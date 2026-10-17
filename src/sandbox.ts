@@ -94,7 +94,7 @@ while True:
 // Node 20 (the box's /usr/bin/node) ignores HTTP(S)_PROXY for its built-in fetch. This preload, loaded only in the
 // sandbox via NODE_OPTIONS, points fetch's global dispatcher at the proxy using the undici copy that npm already ships
 // (no installs, no network on load). If that undici is missing it does nothing. Note: undici tunnels every request
-// with CONNECT, so node fetch reaches https:// (port 443) only; plain http:// via node fetch is refused by the proxy.
+// with CONNECT (also http://), which the proxy allows to ports 443 and 80 under the same host/IP checks.
 const NODE_PROXY_PRELOAD = `"use strict";
 try {
   const u = require("/usr/local/lib/node_modules/npm/node_modules/undici");
@@ -238,42 +238,70 @@ export async function confinePath(rootReal: string, cwd: string, p: string): Pro
 
 export const FS_CALL_TIMEOUT_MS = 30_000;
 
+/** Build the fs helper bundle. Test builds keep the `__sleep` RPC; production builds drop it (dead-code eliminated). */
+export async function buildFsHelper(outFile: string, test = false): Promise<void> {
+  const built = await Bun.build({
+    entrypoints: [join(import.meta.dir, "fs-helper.ts")], target: "bun",
+    define: { PIAYN_TEST_BUILD: test ? "true" : "false" }, minify: { syntax: true },
+  });
+  if (!built.success) throw new Error(`cannot bundle fs helper: ${built.logs.map(String).join("; ")}`);
+  writeFileSync(outFile, await built.outputs[0]!.text(), { mode: 0o600 });
+}
+
+export const FS_HELPER_MAX = 8;
+const FS_HELPER_MAX_IDLE = 2;
+
+type Helper = { proc: ReturnType<typeof Bun.spawn>; ready: Promise<void>; cb?: (r: any) => void; dead: boolean };
+
 /**
- * Long-lived file-operation helper running inside the sandbox (no network). Every call has a deadline: on timeout the
- * helper is killed (and restarted on next use) and the call fails cleanly; an unparsable response line also kills it.
- * When the helper dies, every pending call fails at once.
+ * File-operation helpers running inside the sandbox (no network). Each helper serves ONE call at a time (a small
+ * pool: up to FS_HELPER_MAX busy, FS_HELPER_MAX_IDLE kept warm), so a call that times out or a helper that prints an
+ * unparsable line only takes down that call: the helper is killed and other calls continue on their own helpers.
+ * Abnormal helper deaths in the last minute delay the next start (100 ms doubling up to 5 s) so a broken helper
+ * cannot spin.
  */
 export class SandboxFs {
-  private proc: ReturnType<typeof Bun.spawn> | undefined;
-  private pending = new Map<number, (r: any) => void>();
+  private idle: Helper[] = [];
+  private all = new Set<Helper>();
+  private waiters: Array<() => void> = [];
+  private recentFailures: number[] = [];
   private next = 1;
-  private ready: Promise<void> | undefined;
+  private stopped = false;
   restarts = 0;
   constructor(private helperJs: string, private layout: SandboxLayout, private log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS) {}
-  private failAll(message: string) {
-    for (const [, cb] of this.pending) cb({ ok: false, error: { code: "unknown", message } });
-    this.pending.clear();
+
+  /** Current restart delay in ms (exported for tests through the instance). */
+  backoffMs(now = Date.now()): number {
+    this.recentFailures = this.recentFailures.filter((t) => now - t < 60_000);
+    const k = this.recentFailures.length;
+    return k === 0 ? 0 : Math.min(5000, 100 * 2 ** (k - 1));
   }
-  private kill(proc: ReturnType<typeof Bun.spawn> | undefined, why: string) {
-    if (!proc) return;
-    this.log(`fs helper killed: ${why}`);
-    if (this.proc === proc) {
-      this.proc = undefined;
-      this.ready = undefined;
-      this.restarts++;
-      this.failAll(`file helper restarted (${why})`);
-    }
-    try { proc.kill(9); } catch {}
+  get helpers() { return this.all.size; }
+
+  private kill(h: Helper, why: string, abnormal = true) {
+    if (h.dead) return;
+    h.dead = true;
+    this.all.delete(h);
+    this.idle = this.idle.filter((x) => x !== h);
+    if (abnormal) { this.log(`fs helper killed: ${why}`); this.restarts++; this.recentFailures.push(Date.now()); }
+    const cb = h.cb; h.cb = undefined;
+    cb?.({ ok: false, error: { code: "unknown", message: `file helper restarted (${why})` } });
+    try { h.proc.kill(9); } catch {}
+    this.waiters.shift()?.();
   }
-  private start(): Promise<void> {
+
+  private spawn(): Helper {
     const args = bwrapArgs({ ...this.layout, net: "off" }, { ...toolEnv(this.layout.workspace), HOME: "/tmp" },
       ["--ro-bind", this.helperJs, "/run/piayn/fs-helper.js"]);
     const proc = Bun.spawn(["/usr/bin/env", "-i", bwrapPath(), ...args, process.execPath, "/run/piayn/fs-helper.js", this.layout.workspace], {
       stdin: "pipe", stdout: "pipe", stderr: "ignore",
     });
-    this.proc = proc;
     let resolveReady!: () => void;
-    const ready = new Promise<void>((r) => (resolveReady = r));
+    const readyP = new Promise<void>((r) => (resolveReady = r));
+    const h: Helper = { proc, ready: readyP, dead: false };
+    h.ready = Promise.race([readyP, proc.exited.then(() => { throw new Error("file helper failed to start"); })]);
+    h.ready.catch(() => {});
+    this.all.add(h);
     (async () => {
       const dec = new TextDecoder();
       let buf = "";
@@ -284,46 +312,69 @@ export class SandboxFs {
           const line = buf.slice(0, i);
           buf = buf.slice(i + 1);
           let msg: any;
-          try { msg = JSON.parse(line); } catch { this.kill(proc, "unparsable response"); return; }
+          try { msg = JSON.parse(line); } catch { this.kill(h, "unparsable response"); return; }
           if (msg?.ready) { resolveReady(); continue; }
-          const cb = this.pending.get(msg?.id);
-          this.pending.delete(msg?.id);
-          cb?.(msg.r);
+          const cb = h.cb; h.cb = undefined;
+          cb?.(msg?.r);
         }
       }
-    })().catch(() => this.kill(proc, "stdout error"));
-    proc.exited.then((code) => {
-      if (this.proc === proc) {
-        this.log(`fs helper exited (${code}); restarting on next use`);
-        this.proc = undefined;
-        this.ready = undefined;
-        this.failAll("file helper exited");
-      }
-    });
-    return Promise.race([ready, proc.exited.then(() => { throw new Error("file helper failed to start"); })]);
+    })().catch(() => this.kill(h, "stdout error"));
+    proc.exited.then((code) => { if (!h.dead) this.kill(h, `exited (${code})`); });
+    return h;
   }
+
+  private async acquire(): Promise<Helper> {
+    for (;;) {
+      if (this.stopped) throw new Error("file helper stopped");
+      const h = this.idle.pop();
+      if (h && !h.dead) return h;
+      if (this.all.size < FS_HELPER_MAX) {
+        const wait = this.backoffMs();
+        if (wait) await Bun.sleep(wait);
+        const n = this.spawn();
+        await n.ready; // throws if it cannot start
+        return n;
+      }
+      await new Promise<void>((r) => this.waiters.push(r));
+    }
+  }
+
+  private release(h: Helper) {
+    if (h.dead) return;
+    const w = this.waiters.shift();
+    if (w) { this.idle.push(h); w(); return; }
+    if (this.idle.length < FS_HELPER_MAX_IDLE) this.idle.push(h);
+    else this.kill(h, "surplus", false);
+  }
+
   async call(m: string, a: unknown[]): Promise<any> {
-    if (!this.ready) this.ready = this.start();
-    try { await this.ready; } catch (e: any) { this.ready = undefined; return { ok: false, error: { code: "unknown", message: String(e?.message ?? e) } }; }
-    const proc = this.proc!;
+    let h: Helper;
+    try { h = await this.acquire(); } catch (e: any) {
+      this.recentFailures.push(Date.now());
+      return { ok: false, error: { code: "unknown", message: String(e?.message ?? e) } };
+    }
     const id = this.next++;
     const enc = (v: unknown) => (v instanceof Uint8Array ? { __b64: Buffer.from(v).toString("base64") } : v);
     return new Promise((res) => {
       const timer = setTimeout(() => {
-        this.pending.delete(id);
+        h.cb = undefined;
         res({ ok: false, error: { code: "timeout", message: `file operation ${m} timed out after ${this.timeoutMs / 1000}s` } });
-        this.kill(proc, `${m} timed out`);
+        this.kill(h, `${m} timed out`);
       }, this.timeoutMs);
-      this.pending.set(id, (r) => { clearTimeout(timer); res(r); });
+      h.cb = (r) => { clearTimeout(timer); res(r); this.release(h); };
       try {
-        (proc.stdin as any).write(`${JSON.stringify({ id, m, a: a.map(enc) })}\n`);
-        (proc.stdin as any).flush?.();
+        (h.proc.stdin as any).write(`${JSON.stringify({ id, m, a: a.map(enc) })}\n`);
+        (h.proc.stdin as any).flush?.();
       } catch {
-        this.kill(proc, "stdin closed");
+        this.kill(h, "stdin closed");
       }
     });
   }
-  stop() { const p = this.proc; this.proc = undefined; this.ready = undefined; try { p?.kill(9); } catch {} }
+  stop() {
+    this.stopped = true;
+    for (const h of [...this.all]) this.kill(h, "stop", false);
+    for (const w of this.waiters.splice(0)) w();
+  }
 }
 
 const decodeValue = (v: any): any => {

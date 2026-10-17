@@ -4,7 +4,8 @@
 // never reach ~/.pi, $PIAYN_HOME, ~/.ssh, etc.: there is nothing there to reach (no TOCTOU window to the host fs).
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 
 const workspace = process.argv[2]!;
 const env: any = new NodeExecutionEnv({ cwd: workspace });
@@ -25,25 +26,59 @@ const result = (r: any) => (r && typeof r === "object" && "ok" in r)
 const ALLOWED = new Set(["absolutePath", "canonicalPath", "exists", "fileInfo", "readTextFile", "readTextLines", "readBinaryFile",
   "writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile", "listDir"]);
 
+// One size cap for whole-file reads (edit reads the whole file, then diffs it in the server process; the read tool's
+// window reads and images go through r.read). Checked with fstat on an O_NONBLOCK descriptor BEFORE any content is read.
+export const MAX_FILE_BYTES = 10 * 1024 * 1024; // the single read/edit size cap
+const MIB = (n: number) => `${(n / 1048576).toFixed(n < 1048576 ? 2 : 1)} MiB`;
+// The edit tool reports only the error code ("Could not edit file: x. Error code: file_too_large."), so the code itself
+// says what happened; the message carries the details.
+const tooLarge = (path: string, size: number) => ({ ok: false, error: { code: "file_too_large",
+  message: `file too large: ${path} is ${MIB(size)}, over the ${MIB(MAX_FILE_BYTES)} limit for read/edit (use bash, e.g. head/tail/sed, for big files)`, path } });
+
 // Operations that open the file's contents. A FIFO, device or socket would block (or worse) instead of behaving like a
-// file, so they are refused up front; a non-existent path is left to the operation (writes create regular files).
+// file, so they are refused. The check opens the path with O_NONBLOCK (a FIFO open never blocks) and fstat()s that
+// descriptor; whole-file reads then read from that same descriptor, so nothing can be swapped in between.
+const READ_WHOLE = new Set(["readTextFile", "readBinaryFile"]);
 const CONTENT_OPS = new Set(["readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile", "flushFile", "openBinaryReader"]);
-async function nonRegular(path: string): Promise<string | undefined> {
+const WRITE_OPS = new Set(["writeFile", "appendFile", "truncateFile", "flushFile"]);
+const refuse = (kind: string, path: string) => ({ ok: false, error: { code: "invalid", message: `refusing to open ${kind}: ${path}`, path } });
+const kindOf = (st: import("node:fs").Stats) => st.isFIFO() ? "a FIFO" : st.isSocket() ? "a socket" : st.isCharacterDevice() || st.isBlockDevice() ? "a device" : "not a regular file";
+
+/** Returns a refusal, a whole-file read result, or undefined (let the env do the operation, e.g. to create a file). */
+async function guarded(m: string, path: string): Promise<unknown | undefined> {
+  const write = WRITE_OPS.has(m);
+  let fh: import("node:fs/promises").FileHandle;
   try {
-    const st = await stat(path); // follows symlinks: inside the sandbox they can only point at sandbox paths
-    if (st.isFile() || st.isDirectory()) return undefined;
-    return st.isFIFO() ? "a FIFO" : st.isSocket() ? "a socket" : st.isCharacterDevice() || st.isBlockDevice() ? "a device" : "not a regular file";
-  } catch {
+    fh = await open(path, (write ? constants.O_WRONLY : constants.O_RDONLY) | constants.O_NONBLOCK | constants.O_NOCTTY);
+  } catch (e: any) {
+    if (e?.code === "ENXIO") return refuse("a FIFO or socket", path); // write-open of a FIFO without a reader
+    return undefined; // ENOENT (writes create it), EISDIR, EACCES...: the env reports it with its own error codes
+  }
+  try {
+    const st = await fh.stat();
+    if (st.isDirectory()) return undefined;
+    if (!st.isFile()) return refuse(kindOf(st), path);
+    if (!write && (READ_WHOLE.has(m) || m === "readTextLines") && st.size > MAX_FILE_BYTES) return tooLarge(path, st.size);
+    if (READ_WHOLE.has(m)) {
+      const buf = await fh.readFile();
+      if (buf.length > MAX_FILE_BYTES) return tooLarge(path, buf.length); // grew after fstat
+      return m === "readTextFile" ? { ok: true, value: buf.toString("utf8") } : { ok: true, value: enc(new Uint8Array(buf)) };
+    }
     return undefined;
+  } finally {
+    await fh.close().catch(() => {});
   }
 }
 
+declare const PIAYN_TEST_BUILD: boolean;
+
 async function call(m: string, a: any[]): Promise<unknown> {
   if (CONTENT_OPS.has(m) && typeof a[0] === "string") {
-    const kind = await nonRegular(a[0]);
-    if (kind) return { ok: false, error: { code: "invalid", message: `refusing to open ${kind}: ${a[0]}`, path: a[0] } };
+    const g = await guarded(m, a[0]);
+    if (g !== undefined) return g;
   }
-  if (m === "__sleep") { await new Promise((r) => setTimeout(r, Number(a[0]) || 0)); return { ok: true, value: null }; } // tests
+  // Test builds only (buildFsHelper(…, true)); the production bundle defines PIAYN_TEST_BUILD=false and drops this.
+  if (typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD && m === "__sleep") { await new Promise((r) => setTimeout(r, Number(a[0]) || 0)); return { ok: true, value: null }; }
   if (ALLOWED.has(m)) return result(await env[m](...a.map(dec), ctx));
   if (m === "openBinaryReader") {
     const r = await env.openBinaryReader(a[0], a[1], ctx);
@@ -55,7 +90,10 @@ async function call(m: string, a: any[]): Promise<unknown> {
   const reader = readers.get(a[0]);
   if (!reader) return { ok: false, error: { code: "invalid", message: "unknown reader" } };
   if (m === "r.info") return result(await reader.info(ctx));
-  if (m === "r.read") return result(await reader.read(a[1], a[2], ctx));
+  if (m === "r.read") {
+    if (Number(a[2]) > MAX_FILE_BYTES) return { ok: false, error: { code: "file_too_large", message: `read of ${MIB(Number(a[2]))} refused: over the ${MIB(MAX_FILE_BYTES)} limit` } };
+    return result(await reader.read(a[1], a[2], ctx));
+  }
   if (m === "r.scanLines") return result(await reader.scanLines(a[1], ctx));
   if (m === "r.close") { readers.delete(a[0]); await reader.close(ctx); return { ok: true, value: null }; }
   return { ok: false, error: { code: "not_supported", message: `unsupported ${m}` } };

@@ -12,6 +12,7 @@ BUN=$(bun -e 'console.log(process.execPath)')   # the real binary: /usr/local/bi
 QH=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
 PORT=${PIAYN_QA_PORT:-${QA_PORT:-8792}}; HOST=${PIAYN_QA_HOST:-${QA_HOST:-100.101.102.103}}; TS=${PIAYN_QA_TAILSCALE:-100.101.102.103}
 LOG=$QH/qa-run.log
+QTAG=$((RANDOM % 9000 + 1000))   # marker sleeps are "sleep 91.$QTAG" so another QA run on the box is never counted
 STUB_SECRET="stub-secret-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 PASS=0; FAIL=0
 ok()   { echo "PASS  $*"; PASS=$((PASS+1)); }
@@ -46,7 +47,7 @@ T=$(piayn token)
 if ss -ltn | grep -qE "$(echo "$HOST" | sed 's/\./\\./g'):$PORT |\]:$PORT "; then echo "port $HOST:$PORT is busy; stop that server first"; exit 1; fi
 
 echo "== 1. unit tests (home rules, sandbox, network isolation, TOCTOU race, pgid reaper, flock, masking)"
-if setsid "$BUN" test tests/unit.test.ts > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
+if PIAYN_TEST_NET=1 setsid "$BUN" test tests/unit.test.ts > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
 grep -E "^race " "$QH/unit.log" | sed 's/^/   /'
 
 echo "== 2. startup rules"
@@ -133,9 +134,70 @@ send $SR2 'config.apiKey = loadKey(); def check(password=default_password): apiK
 check "user input persisted verbatim (SQLite holds the code as typed)" bash -c "grep -qaF 'config.apiKey = loadKey(); def check(password=default_password): apiKey: process.env.OPENAI_API_KEY,' '$QH'/data/piayn.sqlite*"
 check "display keeps the code too (no punctuation swallowed)" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SR2/state | jq -r '.items[]|select(.type==\"user\")|.text' | grep -qxF 'config.apiKey = loadKey(); def check(password=default_password): apiKey: process.env.OPENAI_API_KEY,'"
 
+echo "== 5c. pattern look-alikes (sk- CSS/package names, jwt.io JWT, PEM fixture, AKIA…EXAMPLE, ghp_x…) survive byte-for-byte"
+SF=$(newsess); FX=$(cat tests/fixtures/pattern-lookalikes.txt); JWT=$(grep '^eyJ' tests/fixtures/pattern-lookalikes.txt)
+send $SF "STUB_TOOL:write $(jq -cn --arg c "$FX" '{path:"fx/all.txt",content:$c}')"; wait_idle $SF
+check "write: fixture file on disk byte-identical" bash -c "[ \"\$(cat '$QH/workspace/fx/all.txt')\" = \"\$(cat tests/fixtures/pattern-lookalikes.txt)\" ]"
+send $SF "STUB_TOOL:write $(jq -cn --arg c "$JWT
+second line" '{path:"fx/jwt.txt",content:$c}')"; wait_idle $SF
+send $SF 'STUB_READ_EDIT:fx/jwt.txt'; for _ in $(seq 1 100); do [ "$(state $SF | jq '[.items[]|select(.type=="tool")]|length')" -ge 4 ] && [ "$(state $SF | jq -r .busy)" = false ] && break; sleep 0.1; done
+check "read -> edit with the JWT line as oldText succeeds" bash -c "[ \"\$(head -1 '$QH/workspace/fx/jwt.txt')\" = '$JWT // edited' ] && curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SF/state | jq -e '[.items[]|select(.type==\"tool\" and .name==\"edit\" and .status==\"done\")]|length==1' >/dev/null"
+send $SF "STUB_BASH:printf '%s\n' '.sk-folding-cube{}' '--sk-spinner-color' 'sk-video-processing' '$JWT' 'AKIAIOSFODNN7EXAMPLE' 'ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' > fx/bash.txt; sha256sum fx/all.txt; cat fx/all.txt"; wait_idle $SF
+check "bash: command unaltered (file written from the command line is byte-identical)" bash -c "[ \"\$(cat '$QH/workspace/fx/bash.txt')\" = \"\$(printf '%s\n' '.sk-folding-cube{}' '--sk-spinner-color' 'sk-video-processing' '$JWT' 'AKIAIOSFODNN7EXAMPLE' 'ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')\" ]"
+check "bash/read output stored verbatim (SQLite has the JWT and the AKIA example)" bash -c "grep -qaF '$JWT' '$QH'/data/piayn.sqlite* && grep -qaF 'AKIAIOSFODNN7EXAMPLE' '$QH'/data/piayn.sqlite*"
+state $SF > "$QH/stf.json"
+check "display still hides them (UI state has no JWT/AKIA/ghp_/PEM body; CSS class names kept)" bash -c "! grep -qF '$JWT' '$QH/stf.json' && ! grep -q 'AKIAIOSFODNN7EXAMPLE' '$QH/stf.json' && ! grep -q 'ghp_xxxxxxxx' '$QH/stf.json' && ! grep -q 'MIIBVAIBADAN' '$QH/stf.json' && grep -q 'sk-folding-cube' '$QH/stf.json' && grep -q REDACTED '$QH/stf.json'"
+
+echo "== 5c2. QA r3 lookalike-e2e inputs (same lines as /workspace/pi-qa/piayn/r3/lookalike-e2e.sh)"
+LW=$QH/workspace/look; mkdir -p "$LW"
+printf '%s\n%s\n%s\n' '.sk-folding-cube-animation-wrapper { display: grid; }' 'OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' 'GITHUB_TOKEN=ghp_EXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLE' > "$LW/orig.txt"
+cp "$LW/orig.txt" "$LW/edit.css"; printf '%s\n' '.sk-folding-cube-animation-wrapper { display: grid; }' > "$LW/bash.css"
+SL=$(newsess)
+send $SL "STUB_TOOL:write $(jq -cn --rawfile c "$LW/orig.txt" '{path:"look/w.txt",content:$c}')"; wait_idle $SL
+check "r3 write: byte-identical" cmp -s "$LW/orig.txt" "$LW/w.txt"
+send $SL "STUB_TOOL:write $(jq -cn --rawfile c README.md '{path:"look/README.md",content:$c}')"; wait_idle $SL
+check "README.md (its example keys/JWT/sk- names) written through the write tool byte-identical" cmp -s README.md "$LW/README.md"
+send $SL 'STUB_READ_EDIT:look/edit.css'; for _ in $(seq 1 100); do [ "$(state $SL | jq '[.items[]|select(.type=="tool")]|length')" -ge 3 ] && [ "$(state $SL | jq -r .busy)" = false ] && break; sleep 0.1; done
+check "r3 read-edit: applied (first line now ends with // edited)" bash -c "[ \"\$(head -1 '$LW/edit.css')\" = '.sk-folding-cube-animation-wrapper { display: grid; } // edited' ] && [ \"\$(tail -n +2 '$LW/edit.css')\" = \"\$(tail -n +2 '$LW/orig.txt')\" ]"
+send $SL "STUB_BASH:grep -c 'sk-folding-cube-animation-wrapper' look/bash.css; echo 'OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' > look/b2.env"; wait_idle $SL
+check "r3 bash: grep found it (1) and b2.env verbatim" bash -c "[ \"\$(cat '$LW/b2.env')\" = 'OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' ] && curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SL/state | jq -r '[.items[]|select(.type==\"tool\")]|last|.output' | grep -qx 1"
+
+echo "== 5d. tool args with a known secret are refused (not run with [REDACTED]); logged without the value"
+SX=$(newsess); mkdir -p "$QH/workspace/sec"; printf 'hello\n' > "$QH/workspace/sec/e.txt"
+send $SX 'STUB_SECRET_TOOL:write {"path":"sec/w.txt","content":"x @STUB_SECRET@ y"}'; wait_idle $SX
+send $SX 'STUB_SECRET_TOOL:edit {"path":"sec/e.txt","edits":[{"oldText":"hello","newText":"@STUB_SECRET@"}]}'; wait_idle $SX
+send $SX 'STUB_SECRET_TOOL:bash {"command":"echo @STUB_SECRET@ > sec/b.txt; touch sec/ran","timeout":10}'; wait_idle $SX
+state $SX > "$QH/stx.json"
+check "write/edit/bash with the secret: 3 tool errors 'refused: arguments contain a secret value'" test "$(jq '[.items[]|select(.type=="tool" and .status=="error" and (.output|test("refused: arguments contain a secret value")))]|length' "$QH/stx.json")" = 3
+check "nothing executed: sec/w.txt absent, sec/e.txt unchanged, bash did not run" bash -c "[ ! -e '$QH/workspace/sec/w.txt' ] && [ \"\$(cat '$QH/workspace/sec/e.txt')\" = hello ] && [ ! -e '$QH/workspace/sec/ran' ] && [ ! -e '$QH/workspace/sec/b.txt' ]"
+check "server.log: 3 refusal lines (tool + session + reason), no secret value" bash -c "[ \$(grep -c 'tool call refused: .* in session .*: arguments contain a secret value' '$QH/logs/server.log') -ge 3 ] && ! grep -qF '$STUB_SECRET' '$QH/logs/server.log'"
+
+echo "== 5e. size cap: edit of a 300 MB single-line file fails fast; the server keeps answering"
+head -c 314572800 /dev/zero | tr '\0' a > "$QH/workspace/huge.txt"
+SH2=$(newsess); MAXLAT=0
+t0=$(date +%s.%N); send $SH2 'STUB_TOOL:edit {"path":"huge.txt","edits":[{"oldText":"aaaa","newText":"b"}]}'
+for _ in $(seq 1 100); do
+  l=$(curl -s -o /dev/null -w '%{time_total}' -H "Authorization: Bearer $T" $B/api/sessions); MAXLAT=$(awk -v a=$MAXLAT -v b=$l 'BEGIN{print (b>a)?b:a}')
+  [ "$(state $SH2 | jq -r '.busy == false and ((.items|length) > 1)')" = true ] && break; sleep 0.05
+done; t1=$(date +%s.%N); EDT=$(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.2f", b-a}')
+state $SH2 | jq -r '[.items[]|select(.type=="tool")]|last|.output' | head -3 | sed 's/^/   /'
+check "edit refused with file_too_large in ${EDT}s (< 5s)" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SH2/state | jq -e '[.items[]|select(.type==\"tool\" and .status==\"error\" and (.output|test(\"file_too_large\")))]|length==1' >/dev/null && awk -v s=$EDT 'BEGIN{exit !(s < 5)}'"
+check "/api/sessions stayed responsive during it (max ${MAXLAT}s < 0.5s)" awk -v s="$MAXLAT" 'BEGIN{exit !(s < 0.5)}'
+t0=$(date +%s.%N); send $SH2 'STUB_TOOL:read {"path":"huge.txt"}'; wait_idle $SH2; t1=$(date +%s.%N)
+echo "   read tool on the 300 MB file: $(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.2f", b-a}')s, status $(state $SH2 | jq -r '[.items[]|select(.type=="tool")]|last|.status')"
+rm -f "$QH/workspace/huge.txt"
+
+echo "== 5f. thinking guard (stub, thinking on): a dropped signature turns thinking off for the rest of that tool loop"
+SK1=$(newsess); send $SK1 'STUB_THINK_SECRET'; wait_idle $SK1; sleep 0.3; wait_idle $SK1
+SK2=$(newsess); send $SK2 'STUB_THINK_PLAIN'; wait_idle $SK2; sleep 0.3; wait_idle $SK2
+r1=$(state $SK1 | jq -r '[.items[]|select(.type=="assistant")]|last|.text'); r2=$(state $SK2 | jq -r '[.items[]|select(.type=="assistant")]|last|.text')
+check "secret in signed thinking -> next request ran with thinking off ($r1)" test "$r1" = "thinking=off"
+check "control: signed thinking without secret keeps thinking on ($r2)" test "$r2" = "thinking=high"
+check "the thinking secret is not in SQLite" bash -c "! grep -qaF '$STUB_SECRET' '$QH'/data/piayn.sqlite*"
+
 echo "== 6. sandbox network from the bash tool (proxy mode)"
 SN=$(newsess)
-send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; for u in https://registry.npmjs.org/left-pad http://127.0.0.1:2375/version https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'
+send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; for u in https://registry.npmjs.org/left-pad http://example.com/ http://127.0.0.1:2375/version http://100.100.100.100:8317/ https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'
 wait_idle $SN; toolout $SN > "$QH/net.txt"; sed 's/^/   /' "$QH/net.txt"
 check "registry.npmjs.org via proxy -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/net.txt"
 check "example.com via proxy -> 200" grep -q '^https://example.com/ 200' "$QH/net.txt"
@@ -146,7 +208,9 @@ check "direct connection (no proxy) to 127.0.0.1:2375 fails" grep -q '^direct 00
 check "deny response is generic (no IP or resolution detail)" grep -qx 'denybody \[piayn proxy: destination not allowed\]' "$QH/net.txt"
 check "details only in logs/proxy.log (600)" bash -c "grep -q 'deny' '$QH/logs/proxy.log' && grep -q '127.0.0.1' '$QH/logs/proxy.log' && [ \$(stat -c %a '$QH/logs/proxy.log') = 600 ]"
 check "node v20 fetch via preload: registry 200" grep -q '^nodefetch https://registry.npmjs.org/left-pad 200$' "$QH/net.txt"
-check "node fetch: 127.0.0.1:2375 and localtest.me blocked" bash -c "grep -q '^nodefetch http://127.0.0.1:2375/version fail$' '$QH/net.txt' && grep -q '^nodefetch https://localtest.me/ fail$' '$QH/net.txt'"
+check "node fetch: http://example.com -> 200 (CONNECT :80)" grep -q '^nodefetch http://example.com/ 200$' "$QH/net.txt"
+check "node fetch: 127.0.0.1:2375, 100.100.100.100:8317, localtest.me blocked" bash -c "grep -q '^nodefetch http://127.0.0.1:2375/version fail$' '$QH/net.txt' && grep -q '^nodefetch http://100.100.100.100:8317/ fail$' '$QH/net.txt' && grep -q '^nodefetch https://localtest.me/ fail$' '$QH/net.txt'"
+check "server.log: proxy denials summarized (target + reason, no resolved IP)" bash -c "grep -q 'sandbox proxy denied .*localtest.me.*: denied address\$' '$QH/logs/server.log' && ! grep 'sandbox proxy denied' '$QH/logs/server.log' | grep -q 'denied address [0-9a-f:.]'"
 
 echo "== 7. masking before persist + spill files"
 SM=$(newsess)
@@ -155,9 +219,9 @@ send $SM "my secret is $STUB_SECRET ok"; wait_idle $SM
 send $SM "STUB_BASH:echo \"out: $STUB_SECRET\"; K=abcdefghijklmn; echo \"OPENAI_API_KEY=sk-proj-\${K}opqrstuvwxyz0123\""; wait_idle $SM
 state $SM > "$QH/stm.json"
 check "stub secret never in UI state (model text, user input, tool output)" bash -c "! grep -qF '$STUB_SECRET' '$QH/stm.json' && grep -q REDACTED '$QH/stm.json'"
-check "fake key pattern masked" bash -c "! grep -q 'abcdefghijklmnopqrstuvwxyz0123' '$QH/stm.json' && ! grep -q 'sk-ant-api03-ZZZZ' '$QH/stm.json'"
+check "fake key pattern masked in the UI (display level)" bash -c "! grep -q 'abcdefghijklmnopqrstuvwxyz0123' '$QH/stm.json' && ! grep -q 'sk-ant-api03-ZZZZ' '$QH/stm.json'"
 check "stub secret not in SQLite (db + wal)" bash -c "! grep -qaF '$STUB_SECRET' '$QH'/data/piayn.sqlite*"
-check "fake keys not in SQLite" bash -c "! grep -qa 'abcdefghijklmnopqrstuvwxyz0123' '$QH'/data/piayn.sqlite* && ! grep -qa 'sk-ant-api03-ZZZZZZZZ' '$QH'/data/piayn.sqlite*"
+check "vendor-shaped fake key kept verbatim in SQLite (storage = execution level, documented tradeoff)" bash -c "grep -qa 'abcdefghijklmnopqrstuvwxyz0123' '$QH'/data/piayn.sqlite*"
 BEFORE=$(ls /tmp | grep -c '^pi-output-' || true)
 send $SM 'STUB_BASH:seq 1 300000'; wait_idle $SM
 check "large output: tail kept (300000 shown)" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SM/state | grep -q 300000"
@@ -184,12 +248,12 @@ check "after rotation: old cookie -> 401, old bearer -> 401, new bearer -> 200" 
 echo "== 9. kill -9 mid-tool (with backgrounded grandchildren)"
 WS=$QH/workspace
 S2=$(newsess); rm -f "$WS/m.txt"
-send $S2 'STUB_BASH:echo start >> m.txt; (sleep 91 &) ; setsid nohup sleep 92 >/dev/null 2>&1 & sleep 93 & sleep 6; echo done >> m.txt' crash-tool-1
+send $S2 'STUB_BASH:echo start >> m.txt; (sleep 91.'"$QTAG"' &) ; setsid nohup sleep 92.'"$QTAG"' >/dev/null 2>&1 & sleep 93.'"$QTAG"' & sleep 6; echo done >> m.txt' crash-tool-1
 wait_tool_running $S2 || bad "tool never ran"
 sleep 1.5
-P=$(rtpid); G=$(pgrep -fxc 'sleep 9[1-3]')
+P=$(rtpid); G=$(pgrep -fxc "sleep 9[1-3]\\.$QTAG")
 kill -9 "$P"; sleep 0.5
-A=$(pgrep -fxc 'sleep 9[1-3]'); echo "   killed runtime $P; sandbox sleeps $G -> $A"
+A=$(pgrep -fxc "sleep 9[1-3]\\.$QTAG"); echo "   killed runtime $P; sandbox sleeps $G -> $A"
 check "grandchildren die with the server (sleeps $G -> $A)" test "$A" -eq 0 -a "$G" -ge 3
 check "lock file left behind by kill -9" test -s "$QH/data/piayn.lock"
 sleep 5
@@ -200,7 +264,7 @@ jq -c '.items[] | if .type=="tool" then {name,status,output:(.output|.[0:120])} 
 check "tool shown as interrupted" jq -e '.items[]|select(.type=="tool" and .status=="interrupted")' "$QH/st2.json"
 check "user message present exactly once" test "$(jq '[.items[]|select(.type=="user")]|length' "$QH/st2.json")" = 1
 check "tool call not re-executed: start=1 done=0" test "$(grep -c start "$WS/m.txt")-$(grep -c done "$WS/m.txt")" = "1-0"
-check "no sandbox sleeps survive restart" test "$(pgrep -fxc 'sleep 9[1-3]')" -eq 0
+check "no sandbox sleeps survive restart" test "$(pgrep -fxc "sleep 9[1-3]\\.$QTAG")" -eq 0
 
 echo "== 10. kill -9 mid-answer (streaming, stub at 60 tokens/s)"
 stop; TPS=60 start "$HOST" || bad "restart (slow stub)"
@@ -228,12 +292,17 @@ for u in / $JS $CSS; do
 done
 check "reload over Tailscale <= 0.5s (${second}s)" awk -v s="$second" 'BEGIN{exit !(s <= 0.5)}'
 
-echo "== 12. rate limit on failed token checks (login AND Bearer share it)"
+echo "== 12. rate limit: 5 failures (login AND Bearer share it) lock the IP out; during lockout even the right token gets 429"
+stop; PIAYN_RATE_WINDOW_MS=4000 start "$HOST" || bad "restart (short rate window)"
+H3=$(hdr -X POST -H "$O" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)
+CK3=$(echo "$H3" | grep -i '^set-cookie:' | sed -E 's/^[Ss]et-[Cc]ookie: ([^;]*);.*/\1/' | tr -d '\r')
 codes=""; for i in 1 2 3 4 5 6; do codes="$codes $(code -H 'Authorization: Bearer wrong-token' $B/api/sessions)"; done
 check "Bearer failures: 5x401 then 429 ($codes)" test "$codes" = " 401 401 401 401 401 429"
-check "login also limited now -> 429" test "$(code -X POST -H "$O" -H 'content-type: application/json' -d '{"token":"x"}' $B/api/login)" = 429
-check "valid token still passes while limited: Bearer 200, login 200" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} -H 'Authorization: Bearer $T' $B/api/sessions) = 200 ] && [ \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -H 'content-type: application/json' -d '{\"token\":\"$T\"}' $B/api/login) = 200 ]"
-check "bad token still 429 after the good one" test "$(code -H 'Authorization: Bearer wrong-token' $B/api/sessions)" = 429
+check "lockout: correct Bearer -> 429 (not compared)" test "$(code -H "Authorization: Bearer $T" $B/api/sessions)" = 429
+check "lockout: correct login -> 429" test "$(code -X POST -H "$O" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)" = 429
+check "lockout: existing cookie session still 200" test "$(code -H "Cookie: $CK3" $B/api/sessions)" = 200
+sleep 4.3
+check "after the window: correct Bearer -> 200, login -> 200" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} -H 'Authorization: Bearer $T' $B/api/sessions) = 200 ] && [ \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -H 'content-type: application/json' -d '{\"token\":\"$T\"}' $B/api/login) = 200 ]"
 stop
 
 echo "== 13. --host ::1 and --sandbox-net off"

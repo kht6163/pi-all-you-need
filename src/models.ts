@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { modelsJsonPath } from "./home.ts";
 import { containsKnownSecret, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, registerSecret, secretName } from "./mask.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -127,20 +127,28 @@ export function createCliproxyModels() {
 // Wrapping the Models object therefore masks everything that reaches SQLite (and the UI) from the model.
 
 // Execution-level masking (see mask.ts): what is persisted is also what the model sees next turn and what tools
-// execute, so only exact known secrets and vendor-prefix patterns are replaced; heuristics are display-only.
+// execute, so only exact secret values the server knows are replaced; vendor patterns and heuristics are display-only.
 const maskContent = (part: any, streaming: boolean) => {
   if (part?.type === "text") return { ...part, text: streaming ? maskedStreamingPrefix(part.text) : maskExec(part.text) };
   if (part?.type === "thinking") {
     // Signed thinking is stored and resent verbatim (masking would break the provider's signature). Exception: an
     // exact known secret (API key, token, header value) is masked and the signature dropped, so pi-ai replays the
-    // block as plain text instead of a signed thinking block. Pattern-only matches stay verbatim (display masks them).
+    // block as plain text instead of a signed thinking block (see thinkingGuard: the next request then runs without
+    // thinking, because Anthropic rejects a thinking-enabled tool loop whose last assistant turn lacks a signed block).
     if (part.redacted || !containsKnownSecret(part.thinking ?? "")) return part;
     const { thinkingSignature: _sig, ...rest } = part;
     return { ...rest, thinking: maskExec(part.thinking) };
   }
-  if (part?.type === "toolCall") return { ...part, arguments: maskExecDeep(part.arguments) };
+  if (part?.type === "toolCall") {
+    // A known secret in tool arguments is masked for storage AND the call is marked: the beforeTool hook (agent.ts)
+    // refuses to run it instead of silently writing/executing "[REDACTED]".
+    if (!containsKnownSecret(JSON.stringify(part.arguments ?? {}))) return part;
+    return { ...part, arguments: maskExecDeep(part.arguments), [SECRET_REFUSED]: true };
+  }
   return part;
 };
+/** Marker on a toolCall content part whose arguments held an exact known secret (survives persistence). */
+export const SECRET_REFUSED = "piaynSecretRefused";
 /** An execution-level masked copy of an assistant message. Streaming partials hold back the last ~128 chars of text. */
 export function maskMessage<T extends { content?: unknown; errorMessage?: string }>(message: T, streaming = false): T {
   if (!message || typeof message !== "object") return message;
@@ -177,12 +185,35 @@ function maskStream(inner: any) {
   return out;
 }
 
+/**
+ * True when the current tool loop (messages after the last user message) holds a non-empty thinking block without a
+ * signature: one whose signature we dropped because it contained an exact known secret, or an aborted stream's.
+ * pi-ai (anthropic-messages) replays such a block as plain text, and Anthropic answers 400 when thinking is enabled
+ * and the assistant turn being continued does not start with a signed thinking block.
+ */
+export function needsThinkingOff(context: any): boolean {
+  const msgs: any[] = Array.isArray(context?.messages) ? context.messages : [];
+  let i = msgs.length - 1;
+  while (i >= 0 && msgs[i]?.role !== "user") i--;
+  return msgs.slice(i + 1).some((m) => m?.role === "assistant" && Array.isArray(m.content) && m.content.some((p: any) =>
+    p?.type === "thinking" && !p.redacted && !(p.thinkingSignature ?? "").trim() && (p.thinking ?? "").trim().length > 0));
+}
+
+/** Disable thinking for this one request when needsThinkingOff (Anthropic Messages API only). */
+export function thinkingGuard(prop: "stream" | "streamSimple", a: any[]): any[] {
+  const [model, context, options] = a;
+  // Anthropic Messages only; the stub provider too, so qa.sh can check the guard end to end without a real model.
+  if ((model?.api !== "anthropic-messages" && model?.provider !== STUB_PROVIDER) || !needsThinkingOff(context)) return a;
+  const opts = prop === "streamSimple" ? { ...options, reasoning: undefined } : { ...options, thinkingEnabled: false };
+  return [model, context, opts, ...a.slice(3)];
+}
+
 export function maskingModels<M extends object>(models: M): M {
   return new Proxy(models, {
     get(target: any, prop, receiver) {
       if (prop === "streamSimple" || prop === "stream") {
         return (...a: any[]) => {
-          try { return maskStream(target[prop](...a)); }
+          try { return maskStream(target[prop](...thinkingGuard(prop, a))); }
           catch (e) { const s = createAssistantMessageEventStream(); const msg = errorMessageFor(e); s.push({ type: "error", reason: "error", error: msg } as any); s.end(msg); return s; }
         };
       }
@@ -200,11 +231,15 @@ export function maskingModels<M extends object>(models: M): M {
 //   "STUB_READ_EDIT:<path>" -> read, then edit the first line exactly as the read result showed it
 //   "STUB_LONG:<n>"    -> streams n numbered words (paced)
 //   "STUB_SECRET"      -> streams text containing $PIAYN_STUB_SECRET and a fake key, split across chunks
+//   "STUB_SECRET_TOOL:<name> <json args>" -> like STUB_TOOL, with "@STUB_SECRET@" in the args replaced by the secret
+//   "STUB_THINK_SECRET" / "STUB_THINK_PLAIN" -> signed thinking (with / without the secret) + a bash call; after the
+//                         tool result it replies "thinking=<reasoning option it was called with>" (stubThinkingOn
+//                         turns thinking on for these sessions, so the thinking guard can be observed)
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
 
-function stubReply(context: any) {
+function stubReply(context: any, options?: any) {
   const msgs = context.messages ?? [];
   const last = msgs[msgs.length - 1];
   const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
@@ -215,10 +250,22 @@ function stubReply(context: any) {
     return fauxAssistantMessage(fauxToolCall("edit", { path: readEdit[1], edits: [{ oldText: first, newText: `${first} // edited` }] }), { stopReason: "toolUse" });
   }
   if (readEdit && last?.role === "user") return fauxAssistantMessage(fauxToolCall("read", { path: readEdit[1] }), { stopReason: "toolUse" });
+  const think = /^STUB_THINK_(SECRET|PLAIN)$/.exec(textOfMsg(lastUser).trim());
+  if (think && last?.role === "toolResult") return fauxAssistantMessage(`thinking=${options?.reasoning ?? "off"}`);
+  if (think && last?.role === "user") {
+    const secret = think[1] === "SECRET" ? ` the value is ${process.env.PIAYN_STUB_SECRET ?? ""}` : "";
+    const thinking: any = { ...fauxThinking(`planning the next step${secret}`), thinkingSignature: "stub-signature-0123456789" };
+    return fauxAssistantMessage([thinking, fauxToolCall("bash", { command: "echo think-ok", timeout: 30 })], { stopReason: "toolUse" });
+  }
   if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${(textOfMsg(last) || JSON.stringify(last.content ?? "")).slice(0, 2000)}`);
   const input = textOfMsg(last);
   const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim());
   if (bash) return fauxAssistantMessage(fauxToolCall("bash", { command: bash[1], timeout: 60 }), { stopReason: "toolUse" });
+  const stool = /^STUB_SECRET_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
+  if (stool) {
+    const args = JSON.parse(stool[2].split("@STUB_SECRET@").join(JSON.stringify(process.env.PIAYN_STUB_SECRET ?? "").slice(1, -1)));
+    return fauxAssistantMessage(fauxToolCall(stool[1], args), { stopReason: "toolUse" });
+  }
   const tool = /^STUB_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
   if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
   const long = /^STUB_LONG:(\d+)$/.exec(input.trim());
@@ -228,6 +275,25 @@ function stubReply(context: any) {
     return fauxAssistantMessage(fauxText(`begin ${process.env.PIAYN_STUB_SECRET ?? ""} middle ${fake} end ${"pad ".repeat(60)}`));
   }
   return fauxAssistantMessage(`stub reply: ${input}`);
+}
+
+/** Stub only: sessions driven by STUB_THINK_* run with reasoning "high", as a thinking-enabled real model would.
+ * Wraps OUTSIDE maskingModels, so the thinking guard inside sees (and may switch off) that option. */
+export function stubThinkingOn<M extends object>(models: M): M {
+  return new Proxy(models, {
+    get(target: any, prop, receiver) {
+      if (prop === "streamSimple") {
+        return (model: any, context: any, options: any, ...rest: any[]) => {
+          const msgs: any[] = context?.messages ?? [];
+          const lastUser = [...msgs].reverse().find((m) => m?.role === "user");
+          const on = /^STUB_THINK_/.test(textOfMsg(lastUser).trim());
+          return target.streamSimple(model, context, on ? { ...options, reasoning: "high" } : options, ...rest);
+        };
+      }
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
 }
 
 export function createStubModels() {
@@ -241,7 +307,7 @@ export function createStubModels() {
     get(target, prop, receiver) {
       if (prop === "streamSimple" || prop === "stream" || prop === "completeSimple" || prop === "complete") {
         return (model: any, context: any, ...rest: any[]) => {
-          faux.appendResponses([(ctx: any) => stubReply(ctx)]);
+          faux.appendResponses([(ctx: any, options: any) => stubReply(ctx, options)]);
           return target[prop](model, context, ...rest);
         };
       }

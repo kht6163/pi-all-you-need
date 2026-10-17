@@ -1,6 +1,7 @@
 // HTTP server (Bun.serve): static UI, cookie login, JSON API, SSE per session.
 import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isIP } from "node:net";
 import { ensureDirs, resolvePaths, sandboxMaskList } from "./home.ts";
 import { context, createSession, getSession, listSessions, openAgent, sendMessage, summarize, type Agent } from "./agent.ts";
 import { Auth } from "./auth.ts";
@@ -9,7 +10,7 @@ import { maskAll, registerSecret } from "./mask.ts";
 import { validateModelsConfig } from "./models.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
-import { bwrapAvailable, DEFAULT_SANDBOX_NET, reapProcessGroups, SandboxFs, type SandboxNet, writeSandboxShell } from "./sandbox.ts";
+import { buildFsHelper, bwrapAvailable, DEFAULT_SANDBOX_NET, reapProcessGroups, SandboxFs, type SandboxNet, writeSandboxShell } from "./sandbox.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 
 export type ServeOptions = {
@@ -54,12 +55,32 @@ const ALLOWLIST_TEMPLATE = `# piayn sandbox allowlist (used with --sandbox-net a
 # *.github.com
 `;
 
+/** True for addresses that bind every interface: "", "*", "0", "0.0.0", "0x0", 0.0.0.0, ::, [::], ::0, 0:0:…:0, ::ffff:0.0.0.0. */
+export function isWildcardHost(host: string): boolean {
+  const h = host.trim().replace(/^\[|\]$/g, "");
+  if (h === "" || h.includes("*")) return true;
+  // inet_aton spellings of 0.0.0.0 that getaddrinfo accepts: "0", "0.0.0", "00", "0x0", "0.0x0.0.0"
+  if (/^(0x0*|0+)(\.(0x0*|0+)){0,3}$/i.test(h)) return true;
+  if (isIP(h) === 4) return h.split(".").every((o) => Number(o) === 0);
+  if (isIP(h) === 6) {
+    const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+    if (v4) return v4[1].split(".").every((o) => Number(o) === 0) && /^[0:]*(ffff:)?[0:]*$/i.test(h.slice(0, -v4[1].length));
+    return /^[0:]+$/.test(h);
+  }
+  return false;
+}
+
+const RATE_WINDOW_MS = Math.max(1000, Number(process.env.PIAYN_RATE_WINDOW_MS) || 60_000);
+
 export async function serve(opts: ServeOptions) {
   installCrashHandlers();
-  if (!["127.0.0.1", "100.101.102.103", "::1", "localhost"].includes(opts.host) && !process.env.PIAYN_ALLOW_HOST) {
-    throw new Error(`refusing to bind ${opts.host}: use 127.0.0.1 or the Tailscale IP 100.101.102.103 (never 0.0.0.0)`);
+  // Wildcard/unspecified addresses are refused even when PIAYN_ALLOW_HOST names them.
+  if (isWildcardHost(opts.host)) throw new Error(`refusing to bind ${opts.host || "(empty)"}: that binds all interfaces (never 0.0.0.0)`);
+  const extra = (process.env.PIAYN_ALLOW_HOST ?? "").trim();
+  if (extra && isWildcardHost(extra)) throw new Error(`PIAYN_ALLOW_HOST=${extra} is a wildcard address; name one specific IP`);
+  if (!["127.0.0.1", "100.101.102.103", "::1", "localhost"].includes(opts.host) && opts.host !== extra) {
+    throw new Error(`refusing to bind ${opts.host}: use 127.0.0.1 or the Tailscale IP 100.101.102.103 (never 0.0.0.0); another specific IP needs PIAYN_ALLOW_HOST=<that IP>`);
   }
-  if (opts.host === "0.0.0.0" || opts.host === "::" || opts.host === "") throw new Error("refusing to bind all interfaces");
   const paths = resolvePaths(opts.home);
   ensureDirs(paths);
   writeLog = rotatingLog(join(paths.logs, "server.log"), { maxBytes: 10 * 1024 * 1024, keep: 2 });
@@ -95,20 +116,18 @@ export async function serve(opts: ServeOptions) {
     let allowHost: ((h: string) => boolean) | undefined;
     if (net === "allowlist") {
       if (!existsSync(allowlistFile)) writeFileSync(allowlistFile, ALLOWLIST_TEMPLATE, { mode: 0o600 });
-      const list = createAllowlist(allowlistFile);
+      const list = createAllowlist(allowlistFile, (w) => { log(w); proxyLog(w); });
       allowHost = (h) => list.allows(h);
       log(`sandbox allowlist ${allowlistFile}: ${list.size()} entr${list.size() === 1 ? "y" : "ies"} (re-read on change)`);
     }
-    try { proxy = await startProxy(proxySocket, proxyLog, { allowHost }); } catch (e: any) { lock.release(); throw new Error(`sandbox proxy: ${e.message}`); }
+    try { proxy = await startProxy(proxySocket, proxyLog, { allowHost, onDeny: (target, reason) => log(`sandbox proxy denied ${target}: ${reason}`) }); } catch (e: any) { lock.release(); throw new Error(`sandbox proxy: ${e.message}`); }
   } else rmSync(proxySocket, { force: true });
   const layout = { workspace: paths.workspace, masks, net, proxySocket: net !== "off" ? proxySocket : undefined, runDir: paths.run };
   const shellPath = writeSandboxShell(paths.run, paths.pgids, layout);
 
   // File tools run their I/O in a helper inside the same sandbox (no network), bundled once per start.
   const helperJs = join(paths.run, "fs-helper.js");
-  const built = await Bun.build({ entrypoints: [join(import.meta.dir, "fs-helper.ts")], target: "bun" });
-  if (!built.success) { lock.release(); throw new Error(`cannot bundle fs helper: ${built.logs.map(String).join("; ")}`); }
-  writeFileSync(helperJs, await built.outputs[0]!.text(), { mode: 0o600 });
+  try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
   const fs = new SandboxFs(helperJs, layout, (l) => log(l));
   log(`PIAYN_HOME ${paths.root}; workspace ${paths.workspace}; sandbox masks ${JSON.stringify(masks)}; sandbox network ${net}`);
 
@@ -218,13 +237,14 @@ export async function serve(opts: ServeOptions) {
       if (stateChanging) {
         if (origin !== null ? !allowedOrigins.has(origin) : bearer === undefined) return json(403, { error: "origin not allowed" });
       }
-      // Failed token checks (login form AND Bearer header) share one per-IP limit: after 5 failures in a minute further
-      // wrong tokens get 429. The check itself always runs first, so the correct token is never locked out.
+      // Failed token checks (login form AND Bearer header) share one per-IP limit: after 5 failures within the window
+      // (60 s; PIAYN_RATE_WINDOW_MS for tests) every token check from that IP gets 429 WITHOUT comparing, so even the
+      // correct token waits until the window ends (no oracle during lockout). Existing cookie sessions are not affected.
       const ip = srv.requestIP(req)?.address ?? "?";
       const limited = () => { const f = failures.get(ip); return f !== undefined && f.until > Date.now() && f.n >= 5; };
       const failed = () => {
         const f = failures.get(ip);
-        const cur = f && f.until > Date.now() ? f : { n: 0, until: Date.now() + 60_000 };
+        const cur = f && f.until > Date.now() ? f : { n: 0, until: Date.now() + RATE_WINDOW_MS };
         cur.n++;
         failures.set(ip, cur);
       };
@@ -233,9 +253,8 @@ export async function serve(opts: ServeOptions) {
       const tokenOk = (t: unknown) => { const ok = auth.checkToken(t); if (ok) registerSecret(t as string); return ok; };
       if (url.pathname === "/api/login" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
-        // Compare first (constant time): a valid token always passes; only failures are counted and throttled.
+        if (limited()) return json(429, { error: "too many attempts; wait a minute" });
         if (!tokenOk(body?.token)) {
-          if (limited()) return json(429, { error: "too many attempts; wait a minute" });
           failed();
           return json(401, { error: "invalid token" });
         }
@@ -243,8 +262,8 @@ export async function serve(opts: ServeOptions) {
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=${auth.newSession()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 24 * 3600}${secure}` });
       }
       if (bearer !== undefined) {
+        if (limited()) return json(429, { error: "too many attempts; wait a minute" });
         if (!tokenOk(bearer)) {
-          if (limited()) return json(429, { error: "too many attempts; wait a minute" });
           failed();
           return json(401, { error: "unauthorized" });
         }

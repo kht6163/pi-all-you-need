@@ -1,5 +1,6 @@
 // Egress proxy for the sandbox. Listens ONLY on a unix socket (bind-mounted into the sandbox; never a host TCP port).
-// - CONNECT host:443 (TLS tunnels) and plain-HTTP absolute-form requests to port 80. Everything else is refused.
+// - CONNECT host:443 (TLS tunnels) and host:80 (clients such as undici/node fetch tunnel plain http:// too), plus
+//   plain-HTTP absolute-form requests to port 80. Everything else is refused. The same host/IP checks apply to all.
 // - The target hostname is resolved ONCE here; every resolved address is checked; we connect to exactly that checked IP
 //   (no second lookup, so no DNS rebinding between check and connect).
 // - Plain HTTP is forced to one request per connection (Connection: close), so a redirect the client follows is a new
@@ -91,21 +92,25 @@ export const MAX_HEAD_BYTES = 16 * 1024;
 
 export type Resolved = { ok: true; ip: string; family: number } | { ok: false; reason: string };
 /** Resolve once and check every address; return the single IP to connect to. */
-export async function resolveChecked(host: string): Promise<Resolved> {
+type LookupFn = (host: string, opts: { all: true; verbatim: true }) => Promise<Array<{ address: string; family: number }>>;
+export async function resolveChecked(host: string, lookupFn: LookupFn = lookup as any, timeoutMs = DNS_TIMEOUT_MS): Promise<Resolved> {
   const bare = host.replace(/^\[|\]$/g, "");
   let addrs: Array<{ address: string; family: number }>;
   if (net.isIP(bare)) addrs = [{ address: bare, family: net.isIP(bare) }];
   else {
     if (!/^[A-Za-z0-9.-]{1,253}$/.test(bare)) return { ok: false, reason: "invalid host" };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      addrs = await Promise.race([
-        lookup(bare, { all: true, verbatim: true }),
-        new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error("dns timeout")), DNS_TIMEOUT_MS); }),
-      ]);
-    } catch (e: any) {
-      return { ok: false, reason: e?.message === "dns timeout" ? "dns timeout" : "dns failure" };
-    } finally { clearTimeout(timer); }
+    // getaddrinfo cannot be cancelled; on timeout the late answer (or error) is discarded: it never settles this call
+    // and never becomes an unhandled rejection.
+    const r = await new Promise<{ addrs?: Array<{ address: string; family: number }>; reason?: string }>((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => { done = true; resolve({ reason: "dns timeout" }); }, timeoutMs);
+      lookupFn(bare, { all: true, verbatim: true }).then(
+        (a) => { if (done) return; done = true; clearTimeout(timer); resolve({ addrs: a }); },
+        () => { if (done) return; done = true; clearTimeout(timer); resolve({ reason: "dns failure" }); },
+      );
+    });
+    if (!r.addrs) return { ok: false, reason: r.reason ?? "dns failure" };
+    addrs = r.addrs;
   }
   if (addrs.length === 0) return { ok: false, reason: "no address" };
   const bad = addrs.find((a) => isDeniedAddress(a.address));
@@ -119,10 +124,11 @@ export type ProxyLog = (line: string) => void;
 /**
  * Allowlist file: one entry per line; blank lines and "#" comments ignored. "example.com" matches exactly that host;
  * "*.example.com" matches any subdomain (a.example.com, a.b.example.com) but not example.com itself. Matching is
- * case-insensitive; IP literals cannot be allowlisted by pattern (list them exactly, and the IP rules still apply).
- * The file is re-read when it changes, so edits take effect without a restart.
+ * case-insensitive and a trailing dot ("example.com.") is ignored on both sides; IP literals cannot be allowlisted by
+ * pattern (list them exactly, and the IP rules still apply). Lines that are not a host or "*.suffix" are skipped and
+ * reported through `warn`. The file is re-read when it changes, so edits take effect without a restart.
  */
-export function createAllowlist(file: string) {
+export function createAllowlist(file: string, warn: (line: string) => void = () => {}) {
   let stamp = "";
   let exact = new Set<string>();
   let suffixes: string[] = [];
@@ -134,12 +140,15 @@ export function createAllowlist(file: string) {
     exact = new Set();
     suffixes = [];
     if (!existsSync(file)) return;
-    for (const raw of readFileSync(file, "utf8").split("\n")) {
-      const line = raw.replace(/#.*/, "").trim().toLowerCase();
-      if (!line) continue;
-      if (line.startsWith("*.") && /^[a-z0-9.-]+$/.test(line.slice(2))) suffixes.push(line.slice(1)); // ".example.com"
-      else if (/^[a-z0-9.:\[\]-]+$/.test(line)) exact.add(line.replace(/^\[|\]$/g, ""));
-    }
+    const lines = readFileSync(file, "utf8").split("\n");
+    lines.forEach((raw, i) => {
+      const line = raw.replace(/#.*/, "").trim().toLowerCase().replace(/\.$/, "");
+      if (!line) return;
+      const host = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+      if (line.startsWith("*.") && host.test(line.slice(2))) suffixes.push(line.slice(1)); // ".example.com"
+      else if (host.test(line) || net.isIP(line.replace(/^\[|\]$/g, ""))) exact.add(line.replace(/^\[|\]$/g, ""));
+      else warn(`allowlist ${file}:${i + 1}: ignoring unparseable entry ${JSON.stringify(raw.trim().slice(0, 80))}`);
+    });
   };
   return {
     allows(host: string): boolean {
@@ -151,7 +160,7 @@ export function createAllowlist(file: string) {
   };
 }
 
-export type ProxyOptions = { maxConnections?: number; allowHost?: (host: string) => boolean };
+export type ProxyOptions = { maxConnections?: number; allowHost?: (host: string) => boolean; onDeny?: (target: string, reason: string) => void };
 
 export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions = {}) {
   rmSync(socketPath, { force: true });
@@ -173,6 +182,8 @@ export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions
     const takeEarly = () => { client.off("data", onEarly); return Buffer.concat(early); };
     const deny = (code: number, why: string, what: string) => {
       log(`proxy deny ${what}: ${why}`);
+      // Summary for server.log: target and reason category only (no resolved addresses).
+      try { opts.onDeny?.(what.slice(0, 300), why.replace(/\s+(?=[0-9a-f:.]*[.:])[0-9a-f:.]+$/i, "")); } catch {}
       const msg = code === 403 ? "destination not allowed" : "bad request";
       if (!client.destroyed) client.end(`HTTP/1.1 ${code} ${code === 403 ? "Forbidden" : "Bad Request"}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\npiayn proxy: ${msg}\n`);
     };
@@ -201,8 +212,8 @@ export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions
     if (method === "CONNECT") {
       const m = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d+)$/.exec(target);
       if (!m) return deny(400, "bad CONNECT target", target);
-      if (m[2] !== "443") return deny(403, "CONNECT only to port 443", target);
-      const c = await connectChecked(m[1], 443, target);
+      if (m[2] !== "443" && m[2] !== "80") return deny(403, "CONNECT only to ports 443 and 80", target);
+      const c = await connectChecked(m[1], Number(m[2]), target);
       if (!c) return;
       c.up.once("connect", () => {
         log(`proxy allow CONNECT ${target} -> ${c.ip}`);

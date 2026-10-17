@@ -3,20 +3,24 @@
 //
 // Two levels:
 // - maskExec (execution path: tool-call arguments, user input given to the agent, tool results incl. read, every
-//   message the model sees and pi-durable persists): exact known secret values + high-confidence vendor-prefix
-//   patterns (SECRET_PATTERNS) only. No heuristics, so `const token = getToken();` or `password = input()` stay
-//   byte-identical and read -> edit round-trips work.
-// - maskAll (display: UI/SSE view, logs, titles): maskExec + the assignment/Bearer/URL heuristics.
+//   message the model sees and pi-durable persists): ONLY exact secret values this server knows (API key, header env
+//   values, registered secrets, the login token). No patterns and no heuristics: code and fixtures such as
+//   `sk-folding-cube`, the jwt.io sample JWT, a test PEM key or `AKIAIOSFODNN7EXAMPLE` stay byte-identical, so
+//   write/read/edit/bash round-trips work.
+// - maskAll (display: UI/SSE view, logs, titles): exact values + vendor patterns (SECRET_PATTERNS) + the
+//   assignment/Bearer/URL heuristics.
+// Display level only. "(?<=\\[nrt])": also match right after a JSON/C escape such as "\n" (where \b fails), e.g. a
+// file's content shown inside a JSON-encoded tool call.
 export const SECRET_PATTERNS: RegExp[] = [
-    /\bsk-ant-[A-Za-z0-9_-]{16,}/g,
-    /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g,
-    /\bgh[pousr]_[A-Za-z0-9]{30,}/g,
-    /\bgithub_pat_[A-Za-z0-9_]{30,}/g,
-    /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
-    /\bAKIA[0-9A-Z]{16}\b/g,
-    /\bAIza[0-9A-Za-z_-]{30,}/g,
-    /\bglpat-[A-Za-z0-9_-]{20,}/g,
-    /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+    /(?:\b|(?<=\\[nrt]))sk-ant-[A-Za-z0-9_-]{16,}/g,
+    /(?:\b|(?<=\\[nrt]))sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g,
+    /(?:\b|(?<=\\[nrt]))gh[pousr]_[A-Za-z0-9]{30,}/g,
+    /(?:\b|(?<=\\[nrt]))github_pat_[A-Za-z0-9_]{30,}/g,
+    /(?:\b|(?<=\\[nrt]))xox[abprs]-[A-Za-z0-9-]{10,}/g,
+    /(?:\b|(?<=\\[nrt]))AKIA[0-9A-Z]{16}\b/g,
+    /(?:\b|(?<=\\[nrt]))AIza[0-9A-Za-z_-]{30,}/g,
+    /(?:\b|(?<=\\[nrt]))glpat-[A-Za-z0-9_-]{20,}/g,
+    /(?:\b|(?<=\\[nrt]))eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 // key = value / key: value / "key": "value". Which names count is up to secretName: whole words only.
@@ -112,11 +116,9 @@ export function containsKnownSecret(text: string): boolean {
     return false;
 }
 
-/** Execution level: exact known secret values, then high-confidence vendor-prefix patterns. Nothing heuristic. */
+/** Execution level: exact known secret values only (no patterns, no heuristics). */
 export function maskExec(text: string): string {
-    let out = maskKnown(text);
-    for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, "[REDACTED]");
-    return out;
+    return maskKnown(text);
 }
 
 /** Display level (UI, logs): exact known secret values first, then every pattern and heuristic. */

@@ -53,15 +53,20 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
 
 ## Security model
 
-- **Bind**: only `127.0.0.1`, `::1` or the Tailscale IP `100.101.102.103`; `0.0.0.0`/`::` are refused. Requests whose
+- **Bind**: only `127.0.0.1`, `::1` or the Tailscale IP `100.101.102.103`, plus one specific extra IP named by
+  `PIAYN_ALLOW_HOST=<ip>`. Wildcard addresses (`0.0.0.0`, `::`, `0`, `0.0.0`, `0x0`, `*`, …) are refused, also when
+  `PIAYN_ALLOW_HOST` names one. An unknown CLI command exits 2 before anything (including the home directory) is
+  created. Requests whose
   `Host` header is not the bound origin get 421 (DNS-rebinding guard).
 - **Auth**: every `/api/*` route including SSE needs a session cookie or `Authorization: Bearer <token>` (static files
   are public). Comparisons use `crypto.timingSafeEqual` on SHA-256 digests. Login (`POST /api/login`) exchanges the
   token for an `HttpOnly; SameSite=Strict` cookie. `Secure` is added when the bound origin is https or with
   `--secure-cookie` / `PIAYN_SECURE_COOKIE=1` (default off, because plain-http Tailscale/loopback would then drop the
-  cookie). Tokens never go in URLs. Failed token checks (login form and Bearer header share the counter): 5 per minute
-  per IP, then 429. The token is compared **before** the limit is applied, so a valid token always passes; only
-  failures are counted and throttled. `piayn token` rotates the token and
+  cookie). Tokens never go in URLs. Failed token checks (login form and Bearer header share the counter): after 5
+  failures within 60 s from one IP, that IP is locked out until the window ends: every login/Bearer request gets 429
+  **without the token being compared**, so even the correct token waits (no guessing oracle during lockout; lead's
+  decision, reversing 1.2). Browser sessions that already hold a valid cookie keep working during the lockout.
+  `PIAYN_RATE_WINDOW_MS` shortens the window for tests. `piayn token` rotates the token and
   takes effect immediately in a running server (it watches `auth.json`): the old token and every browser session stop
   working and open SSE streams are closed. SSE streams are also re-validated every 5 s and closed at once on logout.
   Request bodies are capped at 1 MiB (messages at 200 KB).
@@ -70,24 +75,34 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
 - **Secrets / masking: two levels.** The CLIProxyAPI key stays in the server process. Known values: the API key,
   every `$ENV`-referenced header value, registered secrets, and the login token once the server has seen it (a
   successful login or Bearer request; only its hash is stored, so it cannot know it earlier).
-  - **Execution level** (`maskExec`): what the model sees and what tools execute. Only exact known values and
-    high-confidence vendor-prefix patterns (`sk-…`, `sk-ant-…`, `ghp_…`, `github_pat_…`, `xox…`, `AKIA…`, `AIza…`,
-    PEM private keys, JWTs, …). Applied **before anything is persisted to SQLite**: user messages (before `submit`),
-    model output (a wrapper around the pi-ai `Models` object masks each streamed partial, the final message and
-    compaction summaries; pi-durable stores only those), tool-call arguments, every tool result (an `afterTool` hook)
-    and streamed bash output. Ordinary code therefore passes through unchanged in tool args, user input and tool
-    results: `const token = getToken();`, `password = input()`, `` Authorization: Bearer ${t} ``,
-    `config.apiKey = loadKey();`, `def check(password=default_password):`, `apiKey: process.env.OPENAI_API_KEY,`,
-    `max_tokens = 4096`, `export GITHUB_TOKEN=$GH_TOKEN`, and bash commands are never rewritten.
-  - **Display level** (`maskAll`): additionally the assignment/Bearer heuristics (`password = "…"`, `TOKEN=…`,
-    `Authorization: Bearer <literal>`). Used only for the browser state/SSE, session titles and logs. Function calls,
-    property paths, `$VAR` references and punctuation (`();`, `):`, `,`) are not swallowed.
-  - Streamed text holds back up to the last 128 characters (cut at whitespace, never inside an unterminated
-    `-----BEGIN` block) until more arrives or the stream ends, so a secret split across chunks is still caught.
-    Spilled full bash output lives only in `data/run/spill/` (700) and is deleted when the tool call ends.
-  - Tradeoff: a `read` result that contains an exact known secret or a vendor-pattern key is masked, so the model sees
-    `[REDACTED]` there and an `edit` must not target that text. A secret that only the display heuristics would catch
-    (e.g. `db_password = hunter2xyz`) does reach SQLite and the model; the UI and logs hide it.
+  - **Execution level / storage** (`maskExec`): **only those exact known values** are replaced. Applied before
+    anything is persisted to SQLite and to everything the model sees or tools execute: user messages (before
+    `submit`), model output (a wrapper around the pi-ai `Models` object masks each streamed partial, the final message,
+    errors and compaction summaries; pi-durable stores only those), tool-call arguments, every tool result incl.
+    `read` (an `afterTool` hook) and streamed bash output. No patterns and no heuristics, so code and fixtures survive
+    write/read/edit/bash byte-for-byte: `sk-folding-cube` CSS classes, `--sk-spinner-color`, an `sk-video-processing`
+    package name, the jwt.io sample JWT, a test `-----BEGIN PRIVATE KEY-----` fixture, `AKIAIOSFODNN7EXAMPLE`,
+    `ghp_xxxx…`, `const token = getToken();`, `password = input()`, `` Authorization: Bearer ${t} ``,
+    `apiKey: process.env.OPENAI_API_KEY,`, `export GITHUB_TOKEN=$GH_TOKEN`; bash commands are never rewritten.
+  - **Tool calls carrying a known secret are refused.** If the model puts an exact known secret into tool arguments
+    (write/edit content, `oldText`/`newText`, a bash command), the stored call has it masked and the call is **not
+    executed**: the model gets `Tool call blocked: refused: arguments contain a secret value`, and `logs/server.log`
+    records the tool name, session and reason (never the value). Nothing is silently written as `[REDACTED]`.
+    Limitation: only the literal value is recognized; a bash command that assembles the secret from pieces (quote
+    splitting, concatenation, `base64 -d`, reading it from a file) cannot be detected.
+  - **Display level** (`maskAll`): exact values + vendor-prefix patterns (`sk-…`, `sk-ant-…`, `ghp_…`,
+    `github_pat_…`, `xox…`, `AKIA…`, `AIza…`, `glpat-…`, JWTs, PEM private keys) + assignment/Bearer/URL heuristics.
+    Used for the browser state/SSE, session titles and logs (patterns also match right after a `\n`-style escape, as
+    in file content shown inside a JSON tool call). Function calls, property paths, `$VAR` references and
+    punctuation are not swallowed.
+  - Streamed text holds back up to the last 128 characters (cut at whitespace) until more arrives or the stream ends,
+    so a known secret split across chunks is still caught. Spilled full bash output lives only in `data/run/spill/`
+    (700) and is deleted when the tool call ends.
+  - **Tradeoff**: the server's own secrets never reach SQLite/WAL, the UI or logs. Anything else that merely looks
+    like a credential (a vendor-shaped key in a file the agent reads, `db_password = hunter2xyz`, a JWT) **is stored
+    in SQLite and sent to the model as is**; the UI and logs hide it. Correct code and working edits were chosen over
+    pattern-guessing on the execution path. Keep real third-party credentials out of the work folder, or register
+    them as known secrets, or use `--sandbox-net allowlist` (below).
 - **bash sandbox** (bubblewrap): only `/usr`, a few `/etc` files and the workspace are visible; private
   pid/ipc/uts/user/cgroup **and network** namespaces; environment cleared to `PATH HOME LANG TERM TZ` (`HOME` =
   workspace) plus the proxy variables below. An empty tmpfs is mounted over each directory in the runtime mask list (the
@@ -102,7 +117,7 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   on `127.0.0.1:3128` **inside the sandbox's netns** (never on the host) and relays to the socket; `HTTP(S)_PROXY`,
   `http(s)_proxy`, `npm_config_proxy`, `npm_config_https_proxy` point at it. The proxy resolves the hostname once,
   checks every resolved address, and connects to exactly the checked IP (no re-resolution, so no DNS rebinding). It
-  allows CONNECT only to port 443 and plain `http://` only to port 80, one request per connection, never follows
+  allows CONNECT only to ports 443 and 80 (undici/node fetch tunnel `http://` too) and plain `http://` only to port 80, one request per connection, never follows
   redirects (a redirect the client follows is a new, re-checked request). Denied: 0/8, 10/8, 100.64/10 (incl.
   Tailscale), 127/8, 169.254/16, 172.16/12, 192.168/16, 192.0.0/24, documentation/benchmark ranges, 224/4 and above
   (multicast, reserved, broadcast), `::`, `::1`, fc00::/7, fe80::/10, fec0::/10, ff00::/8, IPv4-mapped/compatible,
@@ -114,27 +129,43 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   `Content-Length` are rejected (400); a forwarded plain-HTTP request gets `Host` rewritten to the URL's host,
   hop-by-hop and `Proxy-*` headers dropped and `Connection: close`; exactly `Content-Length` body bytes are relayed.
   Closing the client destroys the upstream connection (also during DNS/connect). Deny responses are generic
-  (`piayn proxy: destination not allowed` / `… bad request`); the reason and resolved IPs go only to `logs/proxy.log`.
+  (`piayn proxy: destination not allowed` / `… bad request`); the reason and resolved IPs go only to `logs/proxy.log`,
+  and `logs/server.log` gets a one-line summary per denial (`sandbox proxy denied <target>: <reason>`, no addresses).
   In `allowlist` mode the hostname must also be listed in `$PIAYN_HOME/sandbox-allowlist.txt` (re-read when it
   changes). Format: one entry per line, `#` comments and blank lines ignored, case-insensitive; `example.com` matches
   exactly that host; `*.example.com` matches subdomains only (not `example.com` itself); IP literals match only when
-  listed exactly. The IP deny rules still apply to listed hosts (listing `127.0.0.1` or `localtest.me` does not open
-  them). The default mode is the single line `DEFAULT_SANDBOX_NET` in `src/sandbox.ts`. In `off` mode there is no
+  listed exactly; a trailing dot (`example.com.`) is ignored on both the entry and the request; lines that are not a
+  hostname, `*.suffix` or IP literal are skipped with a warning in `logs/server.log` and `logs/proxy.log`. The IP
+  deny rules still apply to listed hosts (listing `127.0.0.1` or `localtest.me` does not open
+  them). The default mode stays `proxy` (the single line `DEFAULT_SANDBOX_NET` in `src/sandbox.ts`).
+  **Recommendation**: use `allowlist` when the work folder will hold `.env` files, credentials or private code: in
+  `proxy` mode anything the agent can read it can also send to any public host. Limitation: the allowlist checks the
+  hostname the client asks for (CONNECT target / URL host); the TLS SNI and HTTP `Host` inside a CONNECT tunnel are
+  not inspected (plain-HTTP `Host` is rewritten), so an
+  allowed CDN-fronted host can be used for domain fronting to another site behind the same CDN; list narrow hosts,
+  not broad CDN wildcards. In `off` mode there is no
   socket and no proxy: no network at all. No server credential is involved.
   Node: the box's `/usr/bin/node` (v20) ignores `HTTPS_PROXY` for built-in `fetch`. In `proxy`/`allowlist` mode the
   sandbox sets `NODE_OPTIONS=--require /run/piayn/node-proxy.cjs`, a preload that installs undici's
   `EnvHttpProxyAgent` as fetch's global dispatcher, using the undici copy npm already ships
   (`/usr/local/lib/node_modules/npm/node_modules/undici`; nothing installed, no network on load; silently skipped if
-  absent). undici tunnels every request with CONNECT, so node `fetch` reaches `https://` only; plain `http://` from
-  node fetch is refused by the proxy (curl/npm/Bun are unaffected). Elsewhere, use undici's `ProxyAgent` or Node ≥ 24
+  absent). undici tunnels every request with CONNECT, including `http://` (to port 80, which the proxy allows with the
+  same host/IP checks), so node `fetch` reaches public `http://` and `https://` hosts. Elsewhere, use undici's `ProxyAgent` or Node ≥ 24
   with `NODE_USE_ENV_PROXY=1`.
 - **read / write / edit**: every path is first resolved with `realpath` on the host and must stay inside the workspace
   (`../`, absolute paths, `~`, symlinks and dangling symlinks pointing out are refused, with clear errors). The actual
   I/O then runs in a long-lived helper (`src/fs-helper.ts`, bundled at start) inside the same bwrap sandbox (no
   network), so a symlink swapped in after the check (TOCTOU) resolves inside the sandbox's mount namespace where host
   files do not exist. The helper refuses to open non-regular files (FIFO, socket, device) for read/write/append, so a
-  FIFO can't hang it. Each call has a 30 s deadline: on timeout, or if the helper prints a line that is not valid JSON,
-  the helper is killed and restarted and the pending calls fail with a clear error. Tool calls run one at a time (`toolExecution: "sequential"`). Temp-file prefixes are confined too.
+  FIFO can't hang it: the helper opens the path with `O_NONBLOCK`, `fstat`s that descriptor and, for whole-file reads,
+  reads from the same descriptor (no swap between check and read). **Size cap**: one constant, `MAX_FILE_BYTES` =
+  10 MiB (`src/fs-helper.ts`), for whole-file reads (`edit`, which then diffs the file in the server process) and for any
+  single read window (the `read` tool already reads files in truncated windows; images are capped too). It is checked
+  with `fstat` before any content is read, so a 300 MB file fails in milliseconds with `file_too_large` (edit:
+  `Could not edit file: … Error code: file_too_large.`) and the server never holds or diffs it. Helpers form a small pool and each serves one call at a time (up to 8 busy, 2 kept warm), so a
+  call that hits its 30 s deadline, or a helper that prints a line that is not valid JSON, only fails that call: that
+  helper is killed and replaced while other calls carry on. Abnormal helper deaths in the last minute delay the next
+  start (100 ms, doubling, max 5 s). The `__sleep` test RPC exists only in test builds of the helper. Tool calls run one at a time (`toolExecution: "sequential"`). Temp-file prefixes are confined too.
 - **Crash safety for processes**: each sandbox leads its own process group and records `pid pgid starttime` in
   `data/run/pgids/`. `--die-with-parent` plus the private pid namespace kill every child and grandchild (including
   `setsid nohup …`) when the server dies. On startup, leftover groups are SIGKILLed only if the leader still has the
@@ -146,11 +177,11 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
 - **Single instance**: `flock(LOCK_EX|LOCK_NB)` on `data/piayn.lock`; the kernel releases it when the process dies, so a
   restart after `kill -9` is never blocked and a reused PID can't fake a live owner. A second live instance exits 3.
 
-Limits: `/usr` is visible read-only. Pattern masking can miss unusual secret formats. **Thinking blocks**: signed
-thinking is stored and resent to the provider verbatim (changing it would invalidate the signature) and is masked only
-for display. So a secret that the model writes into its thinking is stored in SQLite unless it is an exact known value:
-then the block is masked and its signature dropped (pi-ai then replays it as plain text). Tradeoff: provider-valid
-reasoning continuity over guaranteed masking of pattern-only secrets inside thinking. The UI shows streamed text up to
+Limits: `/usr` is visible read-only. **Thinking blocks**: the raw thinking text is stored in SQLite (and resent to the
+provider verbatim with its signature); it is masked only for display. Exception: if it contains an exact known secret,
+the text is masked and the signature dropped. pi-ai replays an unsigned block as plain text, and Anthropic rejects a
+thinking-enabled tool loop whose continued assistant turn lacks a signed thinking block (400), so piayn then sends the
+**next requests of that tool loop with thinking off** (until the next user message); other APIs are untouched. The UI shows streamed text up to
 ~128 characters behind the model.
 
 ## HTTP
@@ -172,8 +203,10 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 ## Tests
 
 ```bash
-bun test tests/unit.test.ts     # no model calls: home rules, sandbox, network isolation, TOCTOU race, reaper, flock,
-                                # masking levels, fs-helper FIFO/timeout, proxy framing/allowlist, node fetch preload
+bun test tests/unit.test.ts     # no model calls, passes offline: home rules, sandbox, network isolation, TOCTOU race,
+                                # reaper, flock, masking levels + look-alike fixtures, thinking guard, fs-helper pool,
+                                # proxy framing/allowlist/DNS timeout. Internet tests (public HTTPS, allowlist 200s,
+                                # node fetch preload) run only with PIAYN_TEST_NET=1 (qa.sh sets it)
 scripts/qa.sh                   # everything against a throwaway PIAYN_HOME and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
                                 # (default 100.101.102.103:8792): stub model for all HTTP tests (PIAYN_STUB=1, no model
                                 # calls), then ONE short real-model turn (QA_SKIP_REAL=1 skips it)

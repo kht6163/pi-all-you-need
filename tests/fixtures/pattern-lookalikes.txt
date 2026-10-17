@@ -1,0 +1,10 @@
+.sk-folding-cube { width: 40px; height: 40px; }
+:root { --sk-spinner-color: #333; }
+{ "name": "sk-video-processing", "version": "1.0.0" }
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
+-----BEGIN PRIVATE KEY-----
+MIIBVAIBADANBgkqhkiG9w0BAQEFAASCAT4wggE6AgEAAkEAtestFixtureOnlyNotARealKey0000000000000000000
+-----END PRIVATE KEY-----
+aws_access_key_id = AKIAIOSFODNN7EXAMPLE
+GITHUB_TOKEN_EXAMPLE=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+const client = new OpenAI({ apiKey: 'sk-proj-testfixture0000000000000000' });

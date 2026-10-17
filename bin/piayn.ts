@@ -22,6 +22,9 @@ const flag = (name: string, def?: string) => {
 };
 const fail = (msg: string, code = 1): never => { console.error(`piayn: ${msg}`); process.exit(code); };
 
+// Validate the command before anything touches the filesystem: a typo must not create a home directory.
+if (!["init", "token", "serve"].includes(cmd)) fail(`unknown command "${cmd}" (use init, token or serve; see the header of bin/piayn.ts)`, 2);
+
 let home = "";
 try { home = initHome(flag("home")); } catch (e: any) { fail(`PIAYN_HOME: ${e?.message ?? e}`); }
 const paths = resolvePaths(home);

@@ -5,8 +5,8 @@ import { createRegistry, defineDoc, defineExtension, Harness, hook, section, Too
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { maskAll, maskDeep, maskExec, maskExecDeep } from "./mask.ts";
-import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, STUB_PROVIDER } from "./models.ts";
+import { containsKnownSecret, maskAll, maskDeep, maskExec, maskExecDeep } from "./mask.ts";
+import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 
 export const context = BACKGROUND_CONTEXT;
@@ -27,7 +27,7 @@ export type AgentOptions = {
 
 export async function openAgent(opts: AgentOptions) {
   // Every model output is masked before pi-durable stores it (see maskingModels in models.ts).
-  const models = maskingModels(opts.stub ? createStubModels() : createCliproxyModels());
+  const models = opts.stub ? stubThinkingOn(maskingModels(createStubModels())) : maskingModels(createCliproxyModels());
   const model = opts.stub ? { provider: STUB_PROVIDER, modelId: "stub" } : { provider: PROVIDER_ID, modelId: opts.modelId };
   const registry = createRegistry();
   registry.install(CodingTools); // read, write, edit, bash
@@ -35,8 +35,16 @@ export async function openAgent(opts: AgentOptions) {
     name: "piayn",
     tools: [createSafeBashTool({ cwd: opts.workspace, spillDir: opts.spillDir })], // same name: replaces CodingTools' bash
     hooks: [hook(ToolTask, {
-      // Execution-level masking of every tool result before it is stored or sent to the model: exact known secrets and
-      // vendor-prefix patterns only, so a read result equals the file on disk unless it holds a real secret.
+      // A tool call whose arguments held an exact known secret (write/edit content, oldText/newText, a bash command) is
+      // refused, not run with "[REDACTED]" in place of the value. The model output was already masked before storage
+      // and the call marked (models.ts); the args check also covers nested calls. Logged without the value.
+      beforeTool: (call: any, api: any) => {
+        if (!call?.[SECRET_REFUSED] && !containsKnownSecret(JSON.stringify(call?.arguments ?? {}))) return undefined;
+        opts.log(`tool call refused: ${String(call?.name).slice(0, 40)} in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
+        return { block: "refused: arguments contain a secret value" };
+      },
+      // Execution-level masking of every tool result before it is stored or sent to the model: exact known secret values
+      // only, so a read result equals the file on disk unless it holds one of the server's own secrets.
       afterTool: (_call, result) => maskExecDeep(result) as any, // output, details and diagnostics
     })],
     sections: [
