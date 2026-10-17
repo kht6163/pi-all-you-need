@@ -97,12 +97,17 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   (practically unreachable: messages are capped at 200 KB, far below the budget). Other cases: streamed bash output
   with no whitespace for 64 KB is released except a held-back tail (≥ 42 characters, moved back before any token or
   known secret it would split), so a token prefix is never emitted; display masking handles at most 1 MiB per string
-  (the cut moves back so it never splits a base64url run; the rest is shown as `[... N more characters not shown]`).
-  When the `read` tool cuts a line longer than 50 KB mid-line, the base64url run ending at the cut loses its last (up
-  to) 42 characters to `[CUT-REDACTED]`, since they may be the start of a token whose rest was cut off. The masking
-  path re-checks `auth.json` at most once per second (the server also watches it, so a rotation applies at once).
+  (the cut moves back so it never splits a base64url run or an occurrence of a known secret; the rest is shown as
+  `[... N more characters not shown]`). When the `read` tool cuts a line longer than 50 KB mid-line, the base64url
+  run ending at the cut loses its last (up to) 42 characters to `[CUT-REDACTED]`, since they may be the start of a
+  token whose rest was cut off; a tail that is the start of a known secret (any characters) is replaced too. The
+  tool's hint `sed -n 'Np' file | tail -c +M` is moved back by the masked bytes, so continuing from it shows them again
+  (the note says so). The masking path re-checks `auth.json` at most once per second (the server also watches it, so
+  a rotation applies at once). A corrupt `auth.json` (invalid JSON, no valid `tokenSha256`) keeps the previous token
+  active and logs one warning per version of the file (never its content); at startup it is refused with its own
+  message (not "no login token yet"); `piayn token` writes a new one.
   **Limits**: a token split across lines or pieces is not recognized (unless this process already knows it); the
-  *rest* of a cut line, read separately (e.g. the suggested `sed … | tail -c +N`), starts with the token's remaining
+  *rest* of a cut line, read separately (e.g. the suggested `sed … | tail -c +M`), starts with the token's remaining
   characters, which no hash can recognize; at most 1 MiB of one string is shown in the UI/logs. **Minimum length 16**: exact-value masking and refusal apply only to known values of at least 16
   characters (shorter ones would match ordinary text); a shorter `$ENV` header value or key is not masked, and startup
   logs a warning naming where it came from (never the value).
@@ -126,9 +131,15 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     `github_pat_…`, `xox…`, `AKIA…`, `AIza…`, `glpat-…`, JWTs, PEM private keys) + assignment/Bearer/URL heuristics.
     Used for the browser state/SSE, session titles and logs (patterns also match right after a `\n`-style escape, as
     in file content shown inside a JSON tool call). Function calls, property paths, `$VAR` references and
-    punctuation are not swallowed.
+    punctuation are not swallowed. Every display regex is linear (a regression test runs each one, the PEM scan and
+    `maskAll` on 119 worst-case 1 MiB inputs, e.g. `eyJ-` or `-----BEGIN PRIVATE KEY-----` repeated: each < 1 s,
+    measured ≤ 20 ms per regex and ≤ 100 ms for `maskAll`). So a JWT is recognized only where a token starts (text
+    start, after whitespace, `=`, `:`, a quote, a `\n` escape…; not inside a longer base64url run such as `x-eyJ…`),
+    PEM blocks are found by a linear scan, and `key = value` names are matched from the start of the name
+    (`--password=…` keeps its dashes).
   - Streamed text and thinking hold back up to the last 128 characters (cut at whitespace) until more arrives or the
-    stream ends, so a known secret split across chunks is still caught. Streaming partials carry **no tool-call
+    stream ends, so a known secret split across chunks is still caught. Each streamed block is masked incrementally
+    (only the newly released part; 1 MiB in 4 KB steps: ~3 ms instead of ~200 ms). Streaming partials carry **no tool-call
     arguments** (an empty object until the call is complete; partial JSON could hold a secret's prefix); the completed
     call and the final message are exact-masked. Spilled full bash output lives only in `data/run/spill/`
     (700) and is deleted when the tool call ends.

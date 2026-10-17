@@ -20,14 +20,34 @@ export const SECRET_PATTERNS: RegExp[] = [
     /(?:\b|(?<=\\[nrt]))AKIA[0-9A-Z]{16}\b/g,
     /(?:\b|(?<=\\[nrt]))AIza[0-9A-Za-z_-]{30,}/g,
     /(?:\b|(?<=\\[nrt]))glpat-[A-Za-z0-9_-]{20,}/g,
-    /(?:\b|(?<=\\[nrt]))eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+    // A JWT only at the start of a base64url run: "\b" let every "eyJ" inside a long run (e.g. "eyJ-eyJ-…") rescan
+    // the run to its end, O(n^2) (1 MiB took ~70 s).
+    /(?:(?<![A-Za-z0-9_-])|(?<=\\[nrt]))eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
 ];
+// PEM private-key blocks are masked by maskPem (a linear scan), not a regex: "BEGIN[\s\S]*?END" rescanned the rest
+// of the text from every BEGIN when no END follows, O(n^2).
+const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
+/** Every complete `-----BEGIN … PRIVATE KEY----- … -----END … PRIVATE KEY-----` block replaced by `rep`. Linear. */
+export function maskPem(text: string, rep: () => string = () => "[REDACTED]"): string {
+    if (!text.includes("-----BEGIN ")) return text;
+    let out = "", pos = 0;
+    PEM_BEGIN.lastIndex = 0;
+    for (let b = PEM_BEGIN.exec(text); b; b = PEM_BEGIN.exec(text)) {
+        PEM_END.lastIndex = b.index + b[0].length;
+        const e = PEM_END.exec(text);
+        if (!e) break; // no END after this BEGIN, so none after any later BEGIN either
+        out += text.slice(pos, b.index) + rep();
+        pos = PEM_END.lastIndex;
+        PEM_BEGIN.lastIndex = pos;
+    }
+    return pos === 0 ? text : out + text.slice(pos);
+}
 // key = value / key: value / "key": "value". Which names count is up to secretName: whole words only.
 // The value never includes brackets, parentheses, colons, "=" or "$", so code punctuation is never swallowed.
-// The name is capped at 128 characters: an unbounded name made this quadratic on long separator-free runs
-// (every word boundary inside the run rescanned it to the end).
-const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]{0,127})(["']?\s*[:=]\s*["']?)([^\s"'`,;()[\]{}<>=:$][^\s"'`,;()[\]{}<>]{5,})/g;
+// Linear: a match starts only at the start of a name run (lookbehind), so no position inside a long run rescans it.
+// Leading non-letters of the run (`--password=`, `9x_token:`) are kept as a prefix group and never part of the name.
+const ASSIGNMENT = /(?<![A-Za-z0-9_.-])([0-9_.-]*)([A-Za-z][A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"'`,;()[\]{}<>=:$][^\s"'`,;()[\]{}<>]{5,})/g;
 /** A code expression rather than a literal: a (dotted) identifier without digits, e.g. `default_password`, `form.password.value`. */
 const IDENTIFIER_EXPR = /^[A-Za-z_][A-Za-z_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 /** Words that make a name a secret on their own (`GITHUB_TOKEN`, `client_secret`, `authorization`). */
@@ -52,6 +72,11 @@ const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/g;
 /** `scheme://user:password@host`: the password part. */
 const URL_USERINFO = /(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]+:)[^\s@/]+@/gi;
 const URL_SECRET = /([?&](?:token|key|api_key|apikey|access_token|secret|password)=)[^&\s#"']+/gi;
+/** Every display-level regex by name (regression benchmarks: each must stay linear on worst-case input). */
+export const DISPLAY_REGEXES: Record<string, RegExp> = {
+    ...Object.fromEntries(SECRET_PATTERNS.map((r, i) => [["sk-ant", "sk", "gh", "github_pat", "xox", "AKIA", "AIza", "glpat", "JWT"][i] ?? `pattern${i}`, r])),
+    BEARER, URL_USERINFO, URL_SECRET, ASSIGNMENT,
+};
 
 /** The text with anything that looks like a key, token, or password replaced by [REDACTED]. */
 export function maskSecrets(text: string): { text: string; count: number } {
@@ -64,6 +89,7 @@ export function maskSecrets(text: string): { text: string; count: number } {
             return "[REDACTED]";
         });
     }
+    out = maskPem(out, () => { count++; return "[REDACTED]"; });
 
     out = out.replace(BEARER, (_m, kind: string) => {
         count++;
@@ -77,7 +103,7 @@ export function maskSecrets(text: string): { text: string; count: number } {
         count++;
         return `${head}[REDACTED]`;
     });
-    out = out.replace(ASSIGNMENT, (whole, name: string, glue: string, value: string, offset: number, all: string) => {
+    out = out.replace(ASSIGNMENT, (whole, lead: string, name: string, glue: string, value: string, offset: number, all: string) => {
         const next = all[offset + whole.length] ?? "";
         if (
             !secretName(name) ||
@@ -94,7 +120,7 @@ export function maskSecrets(text: string): { text: string; count: number } {
         }
 
         count++;
-        return `${name}${glue}[REDACTED]`;
+        return `${lead}${name}${glue}[REDACTED]`;
     });
 
     return { text: out, count };
@@ -260,11 +286,27 @@ export const DISPLAY_MAX_CHARS = 1024 * 1024;
  */
 export function maskAll(text: string): string {
     if (text.length > DISPLAY_MAX_CHARS) {
-        let cut = DISPLAY_MAX_CHARS;
-        while (cut > 0 && IS_B64[text.charCodeAt(cut - 1)] && IS_B64[text.charCodeAt(cut)]) cut--;
+        const cut = safeSplit(text, DISPLAY_MAX_CHARS);
         return `${maskSecrets(maskKnown(text.slice(0, cut))).text}\n[... ${text.length - cut} more characters not shown]`;
     }
     return maskSecrets(maskKnown(text)).text;
+}
+
+/**
+ * A cut point at or before `cut` that splits neither a base64url run (a possible token) nor an occurrence of a known
+ * secret (which may contain `.`, `/`, `+`, … and so not be inside one run). Repeats until both hold.
+ */
+function safeSplit(text: string, cut: number): number {
+    for (let prev = -1; cut !== prev && cut > 0;) {
+        prev = cut;
+        while (cut > 0 && IS_B64[text.charCodeAt(cut - 1)] && IS_B64[text.charCodeAt(cut)]) cut--;
+        for (const sec of known) {
+            for (let i = text.indexOf(sec, Math.max(0, cut - sec.length + 1)); i >= 0 && i < cut; i = text.indexOf(sec, i + 1)) {
+                if (i + sec.length > cut) { cut = i; break; }
+            }
+        }
+    }
+    return Math.max(0, cut);
 }
 
 /**
@@ -272,12 +314,26 @@ export function maskAll(text: string): string {
  * prefix of a token whose rest was cut off, which no hash can recognize. Its last (up to) 42 characters are masked.
  */
 export function maskCutTail(text: string): string {
+    return cutTail(text).text;
+}
+/**
+ * maskCutTail, also reporting how many characters at the end were replaced. Besides the token rule (the trailing
+ * base64url run keeps all but its last 42 characters), a tail that equals the start of a known secret (any characters)
+ * is replaced too; whichever reaches further back wins. Expects exec-masked text (whole known secrets already
+ * replaced), as agent.ts passes it.
+ */
+export function cutTail(text: string): { text: string; removed: string } {
     let i = text.length;
     while (i > 0 && IS_B64[text.charCodeAt(i - 1)]) i--;
-    const run = text.length - i;
-    if (run === 0) return text;
-    const keep = Math.max(0, run - (TOKEN_LENGTH - 1)); // a full token in the run was already checked by the scan
-    return `${text.slice(0, i + keep)}[CUT-REDACTED]`;
+    let from = text.length;
+    if (text.length - i > 0) from = i + Math.max(0, text.length - i - (TOKEN_LENGTH - 1)); // a full token was already checked
+    for (const sec of known) {
+        for (let k = Math.min(sec.length - 1, text.length); k > 0 && text.length - k < from; k--) {
+            if (text.endsWith(sec.slice(0, k))) { from = text.length - k; break; }
+        }
+    }
+    if (from === text.length) return { text, removed: "" };
+    return { text: `${text.slice(0, from)}[CUT-REDACTED]`, removed: text.slice(from) };
 }
 
 const deep = (fn: (s: string) => string) => function walk<T>(value: T): T {
@@ -307,14 +363,45 @@ export function maskedStreamingPrefix(text: string, mask: (s: string) => string 
 }
 
 /**
+ * maskedStreamingPrefix for one growing text (a streamed text/thinking block), incremental: the part already released
+ * is cached and only the newly safe part is masked, so a long stream costs O(n) masking instead of O(n^2). Cuts are at
+ * whitespace (and never inside an open PEM block), which no secret or token straddles, so masking piece by piece gives
+ * the same result. If the text does not extend the cached prefix, it starts over.
+ */
+export class StreamingPrefix {
+    private srcLen = 0; // length of the raw prefix already masked (a safe cut)
+    private srcTail = ""; // its last 256 characters: a cheap check that the next text extends it
+    private out = "";
+    constructor(private mask: (s: string) => string = maskExec) {}
+    get(text: string): string {
+        // Streamed blocks only grow; if this text does not extend the cached prefix, start over. (Everything returned
+        // went through mask() either way, so a wrong guess could only show stale masked text, never an unmasked one.)
+        if (this.srcLen && (text.length < this.srcLen || !text.startsWith(this.srcTail, this.srcLen - this.srcTail.length))) this.reset();
+        let cut = safeCut(text, this.srcLen);
+        if (cut < this.srcLen) { this.reset(); cut = safeCut(text); } // the safe point moved back: recompute
+        if (cut > this.srcLen) {
+            this.out += this.mask(text.slice(this.srcLen, cut));
+            this.srcLen = cut;
+            this.srcTail = text.slice(Math.max(0, cut - 256), cut);
+        }
+        return this.out;
+    }
+    private reset() { this.srcLen = 0; this.srcTail = ""; this.out = ""; }
+}
+
+/**
  * Length of the prefix that can be masked and released now: up to the last whitespace at least HOLD_BACK characters
  * before the end, and never past the start of an unterminated PEM private-key block (which spans lines).
  */
-function safeCut(text: string): number {
+function safeCut(text: string, from = 0): number {
     const limit = text.length - HOLD_BACK;
     if (limit <= 0) return 0;
     let cut = Math.max(text.lastIndexOf(" ", limit), text.lastIndexOf("\n", limit), text.lastIndexOf("\t", limit)) + 1;
-    const begin = text.lastIndexOf("-----BEGIN", cut);
+    // `from`: a previous cut of the same growing text; no open PEM block started before it (else it would not have
+    // been a cut), so only [from, cut] is searched.
+    let begin = -1;
+    if (from === 0) begin = text.lastIndexOf("-----BEGIN", cut);
+    else for (let i = text.indexOf("-----BEGIN", from); i >= 0 && i <= cut; i = text.indexOf("-----BEGIN", i + 1)) begin = i;
     if (begin >= 0 && !/-----END [A-Z ]*PRIVATE KEY-----/.test(text.slice(begin))) cut = Math.min(cut, begin);
     return cut;
 }

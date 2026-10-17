@@ -126,7 +126,9 @@ export async function serve(opts: ServeOptions) {
     try { validateModelsConfig(); } catch (e: any) { lock.release(); throw new Error(`model config: ${e.message}`); }
   }
   const auth = new Auth(paths.data);
+  if (!auth.configured && auth.corrupt) { lock.release(); throw new Error(`${join(paths.data, "auth.json")} exists but cannot be used (unreadable, invalid JSON, or no valid tokenSha256): run \`piayn token\` to write a new login token`); }
   if (!auth.configured) { lock.release(); throw new Error("no login token yet: run `piayn token` first"); }
+  auth.onWarn = (m) => log(m); // a later corrupt auth.json: warned once per version, the previous token stays active
   setTokenHashSource(() => auth.currentTokenHash()); // the login token is masked by sha256 comparison (see mask.ts)
   setMaskLog((l) => log(l)); // token-scan budget exhaustion notices (lengths only)
   if (!bwrapAvailable()) { lock.release(); throw new Error("bubblewrap (bwrap) is not usable here; refusing to run tools unsandboxed"); }
@@ -362,6 +364,7 @@ export async function serve(opts: ServeOptions) {
       if (m[2] === "messages" && req.method === "POST") {
         const raw = await req.text();
         if (raw.length > 200_000) return json(413, { error: "message too large" });
+        // (so InputRejected below cannot happen over HTTP: 200 KB is far below the token-scan budget; see agent.ts)
         let body: any;
         try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON" }); }
         if (typeof body?.text !== "string" || !body.text.trim()) return json(400, { error: "text is required" });

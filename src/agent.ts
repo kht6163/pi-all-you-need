@@ -5,7 +5,7 @@ import { createRegistry, defineDoc, defineExtension, Harness, hook, section, Too
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { containsKnownSecretDeep, maskAll, maskCutTail, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { containsKnownSecretDeep, cutTail as cutTailOf, maskAll, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 
@@ -50,7 +50,8 @@ export async function openAgent(opts: AgentOptions) {
       },
       // Execution-level masking of every tool result before it is stored or sent to the model: exact known secret values
       // only, so a read result equals the file on disk unless it holds one of the server's own secrets.
-      afterTool: (call, result) => maskExecDeep(cutTail(call, result)) as any, // output, details and diagnostics
+      // exact values first (a whole known secret at the cut becomes [REDACTED]), then the cut tail (see cutTail)
+      afterTool: (call, result) => cutTail(call, maskExecDeep(result)) as any, // output, details and diagnostics
     })],
     sections: [
       section("preamble", () => [
@@ -101,18 +102,32 @@ export async function getSession(agent: Agent, id: string) {
   return meta?.createdAt ? conv : undefined; // only sessions created through piayn
 }
 
-/** Input the server refuses to store (the login-token scan could not cover it; see mask.ts, fail closed). */
+/**
+ * Input the server refuses to store (the login-token scan could not cover it; see mask.ts, fail closed). Over HTTP this
+ * is unreachable in practice: a message body over 200 KB gets 413 first, and 200 KB cannot exhaust the 1.5 M-hash
+ * budget (at most ~200 K windows). It guards direct callers and any future larger limit.
+ */
 export class InputRejected extends Error {}
 
 // The read tool cuts a line longer than its byte limit (50KB) mid-line: a base64url run ending at that cut may be the
 // start of a token whose rest was cut off (no hash can recognize a prefix), so the run's last (up to) 42 characters are
-// masked. Other truncation (by lines, or bytes at a line boundary) only outputs whole lines, which never split a token.
+// masked (also a tail that is the start of a known secret). Other truncation (by lines, or bytes at a line boundary)
+// only outputs whole lines, which never split a token. The tool's hint `… | tail -c +N` (continue after the shown part)
+// is moved back by the masked bytes, so continuing from it shows them (the rest of the line is read whole).
 export function cutTail(call: any, result: any) {
   const t = result?.details?.truncation;
   if (call?.name !== "read" || !t?.firstLineExceedsLimit || !Array.isArray(result.output)) return result;
   const out = [...result.output];
-  for (let i = out.length - 1; i >= 0; i--) if (out[i]?.type === "text") { out[i] = { ...out[i], text: maskCutTail(out[i].text) }; break; }
-  return { ...result, output: out };
+  let removed = "";
+  for (let i = out.length - 1; i >= 0; i--) if (out[i]?.type === "text") { const c = cutTailOf(out[i].text); removed = c.removed; out[i] = { ...out[i], text: c.text }; break; }
+  if (!removed) return result;
+  const bytes = Buffer.byteLength(removed, "utf8");
+  const diagnostics = Array.isArray(result.diagnostics)
+    ? result.diagnostics.map((d: any) => typeof d?.message === "string" && /tail -c \+\d+/.test(d.message)
+      ? { ...d, message: `${d.message.replace(/tail -c \+(\d+)/, (_m: string, n: string) => `tail -c +${Number(n) - bytes}`)} (the last ${bytes} bytes shown were masked as [CUT-REDACTED]; this offset starts at them)` }
+      : d)
+    : result.diagnostics;
+  return { ...result, output: out, diagnostics };
 }
 
 export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel) {

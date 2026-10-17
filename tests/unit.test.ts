@@ -1569,7 +1569,7 @@ describe("Stage 1.6 (token scan fails closed)", () => {
           const raw: any = await tool.execute({ path: f }, { env }, ctx);
           expect(raw.details.truncation.firstLineExceedsLimit).toBe(true);
           expect(raw.output[0].text.endsWith(t.slice(0, inToken))).toBe(true); // control: the cut splits the token
-          const seen: any = maskExecDeep(cutTail(call, raw)); // what afterTool stores and the model sees
+          const seen: any = cutTail(call, maskExecDeep(raw)); // what afterTool stores and the model sees
           const text = seen.output[0].text as string;
           expect(text.endsWith("[CUT-REDACTED]")).toBe(true);
           const shown = text.slice(0, -"[CUT-REDACTED]".length);
@@ -1689,4 +1689,185 @@ describe("Stage 1.6 (token scan fails closed)", () => {
     expect(after.length).toBeGreaterThanOrEqual(2);
     for (const e of after) expect(e.partial.content[0].arguments).toEqual({ command: "echo [REDACTED]" });
   });
+});
+
+describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warnings, incremental streaming)", () => {
+  // Worst cases: every pattern prefix repeated (glued, spaced, line-separated), plus plain runs, at 1 MiB.
+  const PREFIXES = ["sk-ant-", "sk-", "sk-proj-", "ghp_", "github_pat_", "xoxb-", "AKIA", "AIza", "glpat-", "eyJ", "eyJ-", "eyJa.", "eyJaaaaaaaaaaa.", "eyJaaaaaaaaaaa.bbbbbbbbbbbb.", "\\neyJ", "\\nsk-", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----\n", "-----BEGIN ", "-----BEGIN AAAA", "-----END PRIVATE KEY-----", "Bearer ", "Basic\t", "Bearer", "a://b:", "http://", "x://", "?token=", "&key=", "token=", "a.token=", "--password=", "api-key:", "x-", "a.", "a", "-", "_", "9"];
+  const worstInputs = (n: number): Array<[string, string]> => {
+    const out: Array<[string, string]> = [];
+    for (const p of PREFIXES) for (const [sep, label] of [["", "glued"], [" ", "spaced"], ["\n", "lines"]] as const) {
+      const unit = p + sep;
+      out.push([`${JSON.stringify(p)} ${label}`, unit.repeat(Math.ceil(n / unit.length)).slice(0, n)]);
+    }
+    out.push(["'A' run", "A".repeat(n)], ["'a ' words", "a ".repeat(n / 2)]);
+    return out;
+  };
+  test("F1: EVERY display regex (and the PEM scan) stays under 1 s on every 1 MiB worst case; maskAll too", async () => {
+    const { DISPLAY_REGEXES, maskPem } = await import("../src/mask.ts");
+    const MiB = 1024 * 1024;
+    const inputs = worstInputs(MiB);
+    const worst: Record<string, [number, string]> = {};
+    const note = (name: string, ms: number, label: string) => { if (!worst[name] || ms > worst[name][0]) worst[name] = [ms, label]; };
+    const fns: Array<[string, (s: string) => unknown]> = [...Object.entries(DISPLAY_REGEXES).map(([k, re]) => [k, (s: string) => s.replace(re, "x")] as [string, (s: string) => unknown]), ["PEM (maskPem)", (s: string) => maskPem(s)], ["maskAll", (s: string) => maskAll(s)]];
+    expect(Object.keys(DISPLAY_REGEXES).sort()).toEqual(["AIza", "AKIA", "ASSIGNMENT", "BEARER", "JWT", "URL_SECRET", "URL_USERINFO", "gh", "github_pat", "glpat", "sk", "sk-ant", "xox"].sort());
+    for (const [label, text] of inputs) {
+      for (const [name, fn] of fns) {
+        const t = performance.now(); fn(text); const ms = performance.now() - t;
+        note(name, ms, label);
+        if (ms >= 1000) throw new Error(`${name} took ${Math.round(ms)} ms on ${label} (1 MiB)`);
+      }
+    }
+    console.log(`display regex worst cases at 1 MiB (${inputs.length} inputs): ${Object.entries(worst).map(([k, [ms, l]]) => `${k} ${ms.toFixed(1)}ms (${l})`).join("; ")}`);
+    for (const [, [ms]] of Object.entries(worst)) expect(ms).toBeLessThan(1000);
+  }, 180000);
+  test("F1: JWTs are still masked where they start a token (text start, after space, =, :, quote, \\n escape); PEM scan equals the old lazy regex", async () => {
+    const { maskSecrets, maskPem } = await import("../src/mask.ts");
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXNpZ25hdHVyZQ";
+    for (const ctx of [`${jwt}`, `a ${jwt} b`, `token=${jwt}`, `"jwt":"${jwt}"`, `Authorization: ${jwt}`, `line\\n${jwt}`, `(${jwt})`]) expect(maskSecrets(ctx).text).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+    expect(maskSecrets(`x-${jwt}`).text).toContain("eyJhbGciOiJIUzI1NiJ9"); // inside a longer run: not a JWT start (documented)
+    const OLD = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+    const pieces = ["-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----", "MIIB", "\n", " ", "-----BEGIN ", "-----END ", "x"];
+    let seed = 7;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    for (let i = 0; i < 3000; i++) {
+      let s = "";
+      for (let k = 0, n = 1 + Math.floor(rnd() * 12); k < n; k++) s += pieces[Math.floor(rnd() * pieces.length)];
+      expect(maskPem(s)).toBe(s.replace(OLD, "[REDACTED]"));
+    }
+  });
+  test("R-A: ASSIGNMENT matches only at the start of a name run (no cap); leading dashes/digits are kept", async () => {
+    const { maskSecrets } = await import("../src/mask.ts");
+    const cases: Array<[string, string]> = [
+      ["--password=hunter2xyz", "--password=[REDACTED]"],
+      ["run --db-password hunter2 --api-key=abcdef123456", "run --db-password hunter2 --api-key=[REDACTED]"],
+      ["9x_token: abcdef12", "9x_token: [REDACTED]"],
+      ["cfg.db.password = 'sekrit-value'", "cfg.db.password = '[REDACTED]'"],
+      [`${"long_name_".repeat(30)}token=abc123xyz`, `${"long_name_".repeat(30)}token=[REDACTED]`], // 300-char name: no cap now
+      ["max_tokens=4096", "max_tokens=4096"],
+      ["author: someone-else", "author: someone-else"],
+      ["const token = getToken();", "const token = getToken();"],
+      ["x=1 token-count: 123456789", "x=1 token-count: 123456789"],
+    ];
+    for (const [i, o] of cases) expect(maskSecrets(i).text).toBe(o);
+  });
+  test("R-B: maskAll's 1 MiB cut and maskCutTail never leave a known secret's prefix (secrets with . / + too)", async () => {
+    const { DISPLAY_MAX_CHARS, cutTail } = await import("../src/mask.ts");
+    const sec = "pass.word/with+chars-24680";
+    registerSecret(sec);
+    for (const back of [1, 5, 12, sec.length - 1]) {
+      const text = `${"x ".repeat(DISPLAY_MAX_CHARS)}`.slice(0, DISPLAY_MAX_CHARS - back) + sec + " tail ".repeat(10);
+      const shown = maskAll(text);
+      expect(shown).not.toContain(sec.slice(0, back)); // the cut moved back to before the secret
+      expect(shown).toMatch(/\n\[\.\.\. \d+ more characters not shown\]$/);
+      expect(shown.length).toBeLessThan(DISPLAY_MAX_CHARS + 60);
+    }
+    for (const k of [1, 4, 5, 10, sec.length - 1]) {
+      const c = cutTail(`abc ${sec.slice(0, k)}`);
+      expect(c.text).toBe("abc [CUT-REDACTED]");
+      expect(c.removed).toBe(sec.slice(0, k));
+    }
+    expect(cutTail("abc pass.zzz/").text).toBe("abc pass.zzz/"); // not a prefix of a known secret, no base64url run
+    expect(cutTail(maskExec(`x ${sec}`)).text).toBe("x [REDACTED]"); // a whole secret: exec-masked first (as agent.ts does)
+  });
+  test("S1: the read hint's `tail -c +N` starts at the masked bytes, so continuing shows them", async () => {
+    const M = await import("../src/mask.ts");
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const { createReadTool } = await import("@earendil-works/pi-durable/tools");
+    const { cutTail } = await import("../src/agent.ts");
+    const dir = join(tmp, "t16f-hint");
+    mkdirSync(dir, { recursive: true });
+    const auth = new Auth(dir, 0);
+    createToken(dir);
+    M.setTokenHashSource(() => auth.currentTokenHash());
+    const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+    const tool: any = createReadTool();
+    const LIMIT = 50 * 1024;
+    mkdirSync(join(ws, "cut"), { recursive: true });
+    try {
+      for (const [filler, inToken] of [["x ", 20], ["Q", 20], ["é ", 7]] as const) {
+        await Bun.sleep(5);
+        const t = createToken(dir);
+        const headBytes = LIMIT - inToken;
+        let head = "";
+        while (Buffer.byteLength(head) < headBytes) head += filler;
+        while (Buffer.byteLength(head) > headBytes) head = head.slice(0, -1);
+        const pad = headBytes - Buffer.byteLength(head); // é is 2 bytes: fill to the exact byte offset
+        head += "x".repeat(pad);
+        const line = `${head}${t} rest of line`;
+        const f = join(ws, "cut", `hint-${inToken}-${filler.length}.txt`);
+        writeFileSync(f, `${line}\nnext\n`);
+        const raw: any = await tool.execute({ path: f }, { env }, ctx);
+        const seen: any = cutTail({ name: "read" }, raw);
+        const shown: string = seen.output[0].text.slice(0, -"[CUT-REDACTED]".length);
+        const msg = seen.diagnostics.find((d: any) => /tail -c \+\d+/.test(d.message)).message as string;
+        const n = Number(/tail -c \+(\d+)/.exec(msg)![1]);
+        expect(n).toBe(Buffer.byteLength(shown) + 1);
+        expect(msg).toContain("bytes shown were masked as [CUT-REDACTED]");
+        // what `sed -n 1p | tail -c +N` prints, glued after what was shown, is the whole line again
+        const rest = Buffer.from(line).subarray(n - 1).toString();
+        expect(shown + rest).toBe(line);
+        expect(Buffer.byteLength(shown)).toBeLessThanOrEqual(headBytes); // what is shown ends before the token
+        expect(rest).toContain(t.slice(0, inToken));
+      }
+    } finally { M.setTokenHashSource(undefined); }
+  }, 30000);
+  test("S3: corrupt auth.json: warned once per version (no content), previous token kept; serve refuses with its own message", async () => {
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const dir = join(tmp, "t16f-corrupt");
+    mkdirSync(dir, { recursive: true });
+    const t = createToken(dir);
+    const warns: string[] = [];
+    const auth = new Auth(dir, 0);
+    auth.onWarn = (m) => warns.push(m);
+    writeFileSync(join(dir, "auth.json"), "{ CONTENT-MARKER-xyz");
+    for (let i = 0; i < 5; i++) expect(auth.checkToken(t)).toBe(true);
+    expect(auth.corrupt).toBe(true);
+    expect(warns.length).toBe(1);
+    expect(warns[0]).toContain("keeping the previous login token");
+    expect(warns[0]).not.toContain("CONTENT-MARKER");
+    await Bun.sleep(5);
+    writeFileSync(join(dir, "auth.json"), JSON.stringify({ tokenSha256: "nothex" }));
+    auth.reload(); auth.reload();
+    expect(warns.length).toBe(2);
+    const fresh = new Auth(dir, 0);
+    expect(fresh.corrupt).toBe(true);
+    expect(fresh.configured).toBe(false);
+    await Bun.sleep(5);
+    createToken(dir);
+    auth.reload();
+    expect(auth.corrupt).toBe(false);
+    // serve: a corrupt auth.json is not "no login token yet"
+    const h = join(tmp, "t16f-serve");
+    expect(cli(["token", "--home", h]).code).toBe(0);
+    writeFileSync(join(h, "data", "auth.json"), "not json");
+    const r = cli(["serve", "--home", h, "--host", "127.0.0.1", "--port", "8799"], { PIAYN_STUB: "1" });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("auth.json exists but cannot be used");
+    expect(r.out).not.toContain("no login token yet");
+    rmSync(join(h, "data", "auth.json"));
+    const r2 = cli(["serve", "--home", h, "--host", "127.0.0.1", "--port", "8799"], { PIAYN_STUB: "1" });
+    expect(r2.out).toContain("no login token yet");
+  }, 30000);
+  test("S4: StreamingPrefix (incremental) equals maskedStreamingPrefix at every step, and is linear", async () => {
+    const { StreamingPrefix, maskedStreamingPrefix } = await import("../src/mask.ts");
+    registerSecret("incremental-secret-13579-abc");
+    const text = `${"w ".repeat(100)}one incremental-secret-13579-abc two\n-----BEGIN PRIVATE KEY-----\nMIIB secret body\n-----END PRIVATE KEY-----\n${"z y ".repeat(200)}incremental-secret-13579-abc end ${"q ".repeat(100)}`;
+    for (const step of [1, 3, 17, 200]) {
+      const sp = new StreamingPrefix();
+      for (let i = 1; i <= text.length; i += step) expect(sp.get(text.slice(0, i))).toBe(maskedStreamingPrefix(text.slice(0, i)));
+      expect(sp.get(text)).toBe(maskedStreamingPrefix(text));
+    }
+    const sp = new StreamingPrefix();
+    expect(sp.get("abc ".repeat(100))).toBe(maskedStreamingPrefix("abc ".repeat(100)));
+    expect(sp.get("different text ".repeat(30))).toBe(maskedStreamingPrefix("different text ".repeat(30))); // not an extension: restart
+    // 1 MiB streamed in 4 KB steps: incremental vs recomputing every prefix
+    const big = "lorem ipsum dolor sit amet ".repeat(40000);
+    const time = (f: () => void) => { const t = performance.now(); f(); return Math.round(performance.now() - t); };
+    const inc = time(() => { const s = new StreamingPrefix(); for (let i = 4096; i <= big.length; i += 4096) s.get(big.slice(0, i)); });
+    const full = time(() => { for (let i = 4096; i <= big.length; i += 4096) maskedStreamingPrefix(big.slice(0, i)); });
+    console.log(`streaming prefix, 1 MiB in 4 KB steps: incremental ${inc} ms, full recompute ${full} ms`);
+    expect(inc * 3).toBeLessThan(full); // measured: ~3 ms vs ~200 ms
+    expect(inc).toBeLessThan(1000);
+  }, 60000);
 });

@@ -31,6 +31,11 @@ export class Auth {
   private sessions = new Map<string, number>(); // sha256(cookie) hex -> expiry
   private stamp = "";
   private lastMaskCheck = 0;
+  /** True while auth.json exists but cannot be used (unreadable, invalid JSON, or no valid tokenSha256). */
+  corrupt = false;
+  private warnedStamp: string | undefined;
+  /** Receives a warning (never file content) once per corrupt version of auth.json. */
+  onWarn: ((message: string) => void) | undefined;
   /** Bumped whenever the token changes (e.g. `piayn token` while the server runs); listeners close their streams. */
   generation = 0;
   private listeners = new Set<() => void>();
@@ -52,9 +57,17 @@ export class Auth {
         if (typeof hex !== "string" || !/^[0-9a-f]{64}$/.test(hex)) throw new Error("bad tokenSha256");
         hash = Buffer.from(hex, "hex");
       } catch {
-        return; // unreadable/unparsable: keep the previous hash and sessions; the stamp is not advanced, so retry later
+        // unreadable/unparsable: keep the previous hash and sessions; the stamp is not advanced, so retry later
+        this.corrupt = true;
+        if (this.warnedStamp !== stamp) {
+          this.warnedStamp = stamp;
+          this.onWarn?.(`warning: ${f} cannot be used (unreadable, invalid JSON, or no valid tokenSha256); ${this.tokenHash ? "keeping the previous login token" : "no login token is active"}. Run \`piayn token\` to write a new one.`);
+        }
+        return;
       }
     }
+    this.corrupt = false;
+    this.warnedStamp = undefined;
     const first = this.stamp === "" && this.generation === 0 && this.tokenHash === undefined;
     const rotated = !first && !(hash && this.tokenHash && hash.equals(this.tokenHash));
     this.stamp = stamp;

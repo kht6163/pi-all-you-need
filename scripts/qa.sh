@@ -239,6 +239,7 @@ sleep 1; kill $SSEP 2>/dev/null; wait $SSEP 2>/dev/null
 cc $B/api/sessions/$STK/state > "$QH/st-tok.json"
 check "5h: cookie-only session ran 7 tools (done)" test "$(jq '[.items[]|select(.type=="tool" and .status=="done")]|length' "$QH/st-tok.json")" = 7
 check "5h: read cut at 50KB inside the token: the text ends in [CUT-REDACTED] (then the truncation notice)" test "$(jq '[.items[]|select(.type=="tool" and ((.output//"")|test("\\[CUT-REDACTED\\]<harness>\\n\\[warn\\] Line 1 is 50.0KB")))]|length' "$QH/st-tok.json")" = 1
+check "5h: read hint continues where the masking began (tail -c +51181: 51201 minus the 20 masked bytes)" bash -c "jq -r '.items[]|select(.type==\"tool\")|.output' '$QH/st-tok.json' | grep -qF 'tail -c +51181 (the last 20 bytes shown were masked as [CUT-REDACTED]'"
 check "5h: every tool output shows [REDACTED] (plain, TOKEN=, glued both sides, JSON, read)" test "$(jq '[.items[]|select(.type=="tool" and ((.output//"")|contains("[REDACTED]")))]|length' "$QH/st-tok.json")" = 6
 check "5h: glued forms masked in place (abc[REDACTED]def, xy-[REDACTED]_z)" bash -c "jq -r '.items[]|select(.type==\"tool\")|.output' '$QH/st-tok.json' | grep -q 'abc\[REDACTED\]def' && jq -r '.items[]|select(.type==\"tool\")|.output' '$QH/st-tok.json' | grep -q 'xy-\[REDACTED\]_z'"
 for f in st-tok.json sse-tok.txt data/piayn.sqlite data/piayn.sqlite-wal data/piayn.sqlite-shm logs/server.log qa-run.log; do

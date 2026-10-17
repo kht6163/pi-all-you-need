@@ -2,7 +2,7 @@
 // The API key is read at request time and never printed, logged, or stored elsewhere.
 import { existsSync, readFileSync } from "node:fs";
 import { modelsJsonPath } from "./home.ts";
-import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, registerSecret, secretName } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, StreamingPrefix, registerSecret, secretName } from "./mask.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
@@ -140,11 +140,13 @@ export function createCliproxyModels() {
 
 // Execution-level masking (see mask.ts): what is persisted is also what the model sees next turn and what tools
 // execute, so only exact secret values the server knows are replaced; vendor patterns and heuristics are display-only.
-const maskContent = (part: any, streaming: boolean) => {
-  if (part?.type === "text") return { ...part, text: streaming ? maskedStreamingPrefix(part.text) : maskExec(part.text) };
+// `prefix` (streaming only): the block's incremental masker, so each partial masks only the newly released text.
+const streamed = (text: string, prefix?: StreamingPrefix) => (prefix ? prefix.get(text) : maskedStreamingPrefix(text));
+const maskContent = (part: any, streaming: boolean, prefix?: StreamingPrefix) => {
+  if (part?.type === "text") return { ...part, text: streaming ? streamed(part.text ?? "", prefix) : maskExec(part.text) };
   if (part?.type === "thinking") {
     // While streaming, a secret could arrive split across chunks: release only the safe prefix (as for text).
-    if (streaming && !part.redacted) return { ...part, thinking: maskedStreamingPrefix(part.thinking ?? "") };
+    if (streaming && !part.redacted) return { ...part, thinking: streamed(part.thinking ?? "", prefix) };
     // Signed thinking is stored and resent verbatim (masking would break the provider's signature). Exception: an
     // exact known secret (API key, token, header value) is masked and the signature dropped, so pi-ai replays the
     // block as plain text instead of a signed thinking block (see thinkingGuard: the next request then runs without
@@ -170,9 +172,16 @@ export const SECRET_REFUSED = "piaynSecretRefused";
  * An execution-level masked copy of an assistant message. Streaming partials hold back the last ~128 chars of text and
  * thinking and carry no tool arguments.
  */
-export function maskMessage<T extends { content?: unknown; errorMessage?: string }>(message: T, streaming = false): T {
+export function maskMessage<T extends { content?: unknown; errorMessage?: string }>(message: T, streaming = false, prefixes?: Map<string, StreamingPrefix>): T {
   if (!message || typeof message !== "object") return message;
-  const content = Array.isArray(message.content) ? message.content.map((p) => maskContent(p, streaming)) : message.content;
+  const prefixOf = (p: any, i: number) => {
+    if (!prefixes || (p?.type !== "text" && p?.type !== "thinking")) return undefined;
+    const key = `${i}:${p.type}`;
+    let sp = prefixes.get(key);
+    if (!sp) prefixes.set(key, (sp = new StreamingPrefix()));
+    return sp;
+  };
+  const content = Array.isArray(message.content) ? message.content.map((p, i) => maskContent(p, streaming, streaming ? prefixOf(p, i) : undefined)) : message.content;
   return { ...message, content, ...(message.errorMessage ? { errorMessage: maskExec(message.errorMessage) } : {}) };
 }
 
@@ -187,9 +196,9 @@ function errorMessageFor(e: unknown): any {
 // A streaming partial: text/thinking hold back their tail; tool arguments are empty while a call is still streaming.
 // A call counts as complete only once its toolcall_end has been received; from then on it keeps its exact-masked
 // arguments in every later partial, so the live view never reverts to {}.
-function maskPartial(event: any, completed: Set<number>) {
+function maskPartial(event: any, completed: Set<number>, prefixes?: Map<string, StreamingPrefix>) {
   if (event.type === "toolcall_end" && Number.isInteger(event.contentIndex)) completed.add(event.contentIndex);
-  const partial = maskMessage(event.partial, true);
+  const partial = maskMessage(event.partial, true, prefixes);
   const orig = event.partial?.content;
   if (Array.isArray(partial?.content) && Array.isArray(orig)) {
     orig.forEach((p: any, i: number) => { if (p?.type === "toolCall" && completed.has(i)) partial.content[i] = maskContent(p, false); });
@@ -202,11 +211,12 @@ function maskStream(inner: any) {
   (async () => {
     let finished = false;
     const completed = new Set<number>(); // content indexes of tool calls whose toolcall_end has been seen
+    const prefixes = new Map<string, StreamingPrefix>(); // per streamed text/thinking block: incremental masking
     try {
       for await (const event of inner) {
         if (event.type === "done") { out.push({ ...event, message: maskMessage(event.message) }); finished = true; }
         else if (event.type === "error") { out.push({ ...event, error: maskMessage(event.error) }); finished = true; }
-        else out.push({ ...event, ...(event.partial ? { partial: maskPartial(event, completed) } : {}), ...("delta" in event ? { delta: "" } : {}), ...("toolCall" in event ? { toolCall: maskContent(event.toolCall, false) } : {}), ...("content" in event && typeof event.content === "string" ? { content: "" } : {}) } as any);
+        else out.push({ ...event, ...(event.partial ? { partial: maskPartial(event, completed, prefixes) } : {}), ...("delta" in event ? { delta: "" } : {}), ...("toolCall" in event ? { toolCall: maskContent(event.toolCall, false) } : {}), ...("content" in event && typeof event.content === "string" ? { content: "" } : {}) } as any);
       }
       out.end(maskMessage(await inner.result()));
     } catch (e) {
