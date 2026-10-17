@@ -50,6 +50,10 @@ const PEM_ARMOR = /^.{0,80}?(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset):
 const PEM_NUMLIKE = /^[\s\d:>|#+\-]*$/; // prefix-only content: line numbers, quote and diff markers, separators
 const PEM_PROSE = /\S\s+\S+\s+\S/;      // at least 3 words
 const looksRandom = (s: string) => /[0-9+/=]|.[A-Z]/.test(s);
+const PEM_HEX = /^(?:[0-9a-f]+|[0-9A-F]+)$/;
+// armor glued or flattened onto the header line (an unfolded encrypted traditional key): `Proc-Type: 4,ENCRYPTED`
+// then `DEK-Info: AES-128-CBC,` (the IV that follows is taken as base64 with the body)
+const PEM_ARMOR_INLINE = /(?:Proc-Type:[ \t]*\d+,[A-Za-z]+?(?=DEK-Info:|[\s\\"]|$)|DEK-Info:[ \t]*[A-Za-z0-9-]+,)[ \t]*/iy;
 type PemLine = { kind: "body" | "short" | "armor" | "blank" | "prose" | "other"; rs: number; te: number; random: boolean };
 /** Classify the line content [s, le). */
 function pemLine(text: string, s: number, le: number, sep: PemSep): PemLine {
@@ -57,15 +61,19 @@ function pemLine(text: string, s: number, le: number, sep: PemSep): PemLine {
     for (;;) { // trailing whitespace (and escaped tabs inside a JSON string)
         if (te > s && (text[te - 1] === " " || text[te - 1] === "\t")) te--;
         else if (sep === "esc" && te - 2 >= s && text[te - 1] === "t" && text[te - 2] === "\\") te -= 2;
+        else if (sep === "esc" && te === text.length && te > s && text[te - 1] === "\\") te--; // an escape still arriving
         else break;
     }
     let rs = te;
     while (rs > s && IS_PEM_BODY[text.charCodeAt(rs - 1)]) rs--;
     const run = te - rs;
     const line = (kind: PemLine["kind"], random = false): PemLine => ({ kind, rs, te, random });
-    if (run >= PEM_RUN_MIN && rs - s <= PEM_PREFIX_MAX) return line("body");
+    // a hex-only run (sha256/sha1 lists, git object ids) is not key body: base64 key lines are never all hex
+    const hex = run >= PEM_RUN_MIN && rs - s <= PEM_PREFIX_MAX && PEM_HEX.test(text.slice(rs, te));
+    if (run >= PEM_RUN_MIN && rs - s <= PEM_PREFIX_MAX && !hex) return line("body");
     const content = text.slice(s, Math.min(te, s + 400));
-    if (PEM_ARMOR.test(content)) return line("armor");
+    if (PEM_ARMOR.test(content)) return line("armor"); // DEK-Info: AES-128-CBC,<hex IV>
+    if (hex) return line("other");
     if (te - s <= 400 && PEM_NUMLIKE.test(content)) return line("blank");
     if (run > 0 && rs - s <= PEM_PREFIX_MAX && PEM_NUMLIKE.test(text.slice(s, rs))) return line("short", looksRandom(text.slice(rs, te)));
     if (PEM_PROSE.test(content)) return line("prose");
@@ -103,6 +111,11 @@ function pemOpenEnd(text: string, hs: number, he: number): number {
     while (isWs(text[k])) k++;
     if (k >= text.length) return text.length;
     let end = he;
+    for (let m; (PEM_ARMOR_INLINE.lastIndex = k, m = PEM_ARMOR_INLINE.exec(text));) { // inline armor: masked, then the body
+        k += m[0].length;
+        end = k;
+        if (k >= text.length) return text.length;
+    }
     let s = -1, sep: PemSep = "nl";
     if (IS_PEM_BODY[text.charCodeAt(k)]) { // same-line run(s)
         for (let first = true; ;) {
@@ -123,7 +136,7 @@ function pemOpenEnd(text: string, hs: number, he: number): number {
         if (s < 0) return end;
     } else {
         const sp = pemSepAt(text, k);
-        if (!sp) return he; // `-----BEGIN … PRIVATE KEY-----` mentioned in prose: only the header
+        if (!sp) return end; // `-----BEGIN … PRIVATE KEY-----` mentioned in prose: only the header (and inline armor)
         s = sp.next; sep = sp.sep;
     }
     let gaps = 0;
@@ -148,20 +161,26 @@ function pemOrphanStart(text: string, at: number, min: number): number {
     let from = at;
     let k = at;
     while (k > min && isWs(text[k - 1])) k--;
-    for (let first = true; k > min && IS_PEM_BODY[text.charCodeAt(k - 1)];) { // same-line run(s)
+    // an escaped newline right before the END (a JSON/C string: `…AAAA\n-----END`): the END starts a line, so the walk
+    // starts above it (the `n` of the escape is not base64 of a same-line run)
+    const escBefore = k - 2 >= min && text[k - 1] === "n" && text[k - 2] === "\\" && text[k - 3] !== "\\";
+    for (; !escBefore && k > min && IS_PEM_BODY[text.charCodeAt(k - 1)];) { // same-line run(s)
         let r = k;
         while (r > min && IS_PEM_BODY[text.charCodeAt(r - 1)]) r--;
         const atLineStart = r === min || r === 0 || text[r - 1] === "\n" || (text[r - 1] === "n" && text[r - 2] === "\\") || text[r - 1] === '"';
-        if (!first && k - r < PEM_RUN_MIN && !atLineStart && !looksRandom(text.slice(r, k))) break;
-        from = r; first = false;
+        // a short word that is neither at a line start nor random-looking (`see the -----END …`) ends the run (also
+        // as the first token, symmetric with pemOpenEnd)
+        if (k - r < PEM_RUN_MIN && !atLineStart && !looksRandom(text.slice(r, k))) break;
+        from = r;
         let w = r;
         while (w > min && isWs(text[w - 1])) w--;
         if (w === r) break;
         k = w;
     }
     // the line holding `from`: a short prefix before it, then a separator (or the text start)
-    let ls = from, sep: PemSep | undefined;
-    while (ls > min && from - ls <= PEM_PREFIX_MAX) {
+    let ls = from, sep: PemSep | undefined = escBefore ? "esc" : undefined;
+    if (escBefore) ls = k;
+    while (!escBefore && ls > min && from - ls <= PEM_PREFIX_MAX) {
         if (text[ls - 1] === "\n") { sep = "nl"; break; }
         if (text[ls - 1] === "n" && text[ls - 2] === "\\") { sep = "esc"; break; }
         if (text[ls - 1] === '"') break;
@@ -232,6 +251,7 @@ export function maskPem(text: string, rep: () => string = () => "[REDACTED]"): s
     }
     return pos === 0 && out === "" ? text : out + text.slice(pos);
 }
+const bodyLike = (l: Pick<PemLine, "kind" | "random">) => l.kind === "body" || l.kind === "armor" || (l.kind === "short" && l.random);
 // key = value / key: value / "key": "value". Which names count is up to secretName: whole words only.
 // The value never includes brackets, parentheses, colons, "=" or "$", so code punctuation is never swallowed.
 // Linear: a match starts only at the start of a name run (lookbehind), so no position inside a long run rescans it.
@@ -548,33 +568,182 @@ export const HOLD_BACK = 128;
  * safeCut), masked.
  */
 export function maskedStreamingPrefix(text: string, mask: (s: string) => string = maskExec): string {
-    const cut = safeCut(text, new PemHold(mask !== maskExec));
-    return cut <= 0 ? "" : mask(text.slice(0, cut));
+    return new StreamingPrefix(mask).get(text);
 }
 
 /**
  * maskedStreamingPrefix for one growing text (a streamed text/thinking block), incremental: the part already released
  * is cached and only the newly safe part is masked, so a long stream costs O(n) masking instead of O(n^2). Cuts are at
  * whitespace, never inside a known secret (even one containing whitespace) or an open PEM block, so masking piece by
- * piece gives the same result. If the text does not extend the cached prefix, it starts over.
+ * piece gives the same result. If the text does not extend the cached prefix, it starts over; once redacting mode
+ * dropped text (see STREAM_HOLD_MAX), a safe point that moves back never re-releases it. `held` is at most the cap plus one
+ * step.
  */
 export class StreamingPrefix {
-    private src = ""; // the raw prefix already masked (ends at a safe cut)
+    private src = ""; // the raw prefix already handled (masked and released, or dropped by redacting mode)
     private out = "";
     private pem: PemHold;
-    constructor(private mask: (s: string) => string = maskExec) { this.pem = new PemHold(mask !== maskExec); }
+    private red: PemRedact | undefined; // redacting mode (a held block passed the cap)
+    private redFrom = 0;                // text position of the redactor's position 0
+    private fed = 0;                    // text fed to the redactor so far
+    private redacted = false;           // some text was dropped: never start over from text before it
+    private redOpen = false;            // the redacted block was an open one (tracking can be reused on resume)
+    private redScanned = 0;             // text tracked when it was dropped
+    private seenUntil = 0;              // text present at the last cap trip (held while over the cap)
+    private last = 0;                   // length of the last text
+    /** Characters of the last text not released or dropped yet (plus what redacting mode keeps). */
+    get held(): number { return this.last - this.src.length + (this.red?.keptLength ?? 0); }
+    constructor(private mask: (s: string) => string = maskExec, private cap = STREAM_HOLD_MAX) { this.pem = new PemHold(mask !== maskExec); }
     get(text: string): string {
         // Streamed blocks only grow; if this text does not extend the cached prefix (full comparison), start over.
         if (this.src && !text.startsWith(this.src)) this.reset();
-        let cut = safeCut(text, this.pem, this.src.length);
-        if (cut < this.src.length) { this.reset(); cut = safeCut(text, this.pem); } // the safe point moved back: recompute
-        if (cut > this.src.length) {
-            this.out += this.mask(text.slice(this.src.length, cut));
-            this.src = text.slice(0, cut);
+        this.last = text.length;
+        for (;;) {
+            if (this.red) {
+                if (text.length <= this.fed) return this.out;
+                const at = this.red.feed(text.slice(this.fed));
+                this.fed = text.length;
+                this.src = text.slice(0, this.fed);
+                if (at < 0) return this.out;
+                const p = this.redFrom + at; // normal streaming resumes here (after an END, or at a line that ends the block)
+                this.red = undefined;
+                this.src = text.slice(0, p);
+                if (this.redOpen && p <= this.redScanned) this.pem.reopen(p, text); // inside text already tracked: no rescan
+                else { this.pem = new PemHold(this.mask !== maskExec); this.pem.skipTo(p); }
+            }
+            let cut = safeCut(text, this.pem, this.src.length);
+            if (cut < this.src.length) { // the safe point moved back: recompute (never before dropped text)
+                if (this.redacted) cut = this.src.length;
+                else { this.reset(); cut = safeCut(text, this.pem); }
+            }
+            if (cut > this.src.length) {
+                this.out += this.mask(text.slice(this.src.length, cut));
+                this.src = text.slice(0, cut);
+            }
+            // A held block (open, or a body-like run) right at the cut that passed the cap: shown as one [REDACTED],
+            // never released; what continues in it is dropped (PemRedact).
+            const hs = this.pem.holdStart();
+            if (hs < 0 || hs !== this.src.length) return this.out;
+            const over = text.length - hs > this.cap;
+            if (this.mask === maskExec) { // execution level: past the cap the held text is released as it is
+                if (!over) return this.out;
+                this.pem.giveUp();
+                continue;
+            }
+            // display level: past the cap; or an open block whose BEGIN was in text held while over the cap (as StreamMasker)
+            if (!over && !(this.pem.open === hs && hs < this.seenUntil)) return this.out;
+            const hdr = this.pem.open === hs ? PEM_BEGIN_AT.exec(text.slice(hs, hs + 256)) : null;
+            const pre = hdr ? 0 : runPrefix(text, hs);
+            this.out += (pre ? this.mask(text.slice(hs, hs + pre)) : "") + "[REDACTED]";
+            this.red = new PemRedact(!!hdr);
+            this.redFrom = this.fed = hs + (hdr ? hdr[0].length : pre);
+            this.redacted = true;
+            this.redOpen = !!hdr;
+            this.redScanned = this.seenUntil = text.length;
         }
-        return this.out;
     }
-    private reset() { this.src = ""; this.out = ""; this.pem = new PemHold(this.mask !== maskExec); }
+    private reset() {
+        this.src = ""; this.out = ""; this.pem = new PemHold(this.mask !== maskExec);
+        this.red = undefined; this.redFrom = 0; this.fed = 0; this.redacted = false; this.redOpen = false; this.redScanned = this.seenUntil = 0;
+    }
+}
+
+const REDACT_KEEP = 4096;
+/**
+ * A body-like run held from `from` (a line start): the length of its first line's prefix (indent, line number, quote
+ * marker; at most 80 characters, before the base64 run) that display masking keeps in front of [REDACTED]; 0 when that
+ * line is not complete yet or has none.
+ */
+function runPrefix(text: string, from: number): number {
+    const nl = text.indexOf("\n", from);
+    if (nl < 0) return 0;
+    const l = pemLine(text, from, nl > from && text[nl - 1] === "\r" ? nl - 1 : nl, "nl");
+    return l.kind === "body" || l.kind === "short" ? l.rs - from : 0;
+}
+const PEM_BEGIN_AT = new RegExp(`^${PEM_HDR.replace("%s", "BEGIN")}`, "i");
+/**
+ * Redacting mode of a stream whose held block passed the hold cap (display level; see STREAM_HOLD_MAX). Text is fed piece by piece and
+ * dropped, except from the position where normal streaming resumes, which feed() returns: right after an END header
+ * (the END itself is dropped), at the start of a prose line, or at the first of three gap lines in a row (the block
+ * ended before them; gap lines right before a prose line are kept too). Body, armor and random short lines are dropped,
+ * and so are gap lines followed by more body. A line longer than REDACT_KEEP is dropped as body when it has a 16+
+ * base64 run, else counted as a gap (and not kept). The same line rules as the display walk (pemOpenEnd), so the
+ * stream ends the block where display masking does. Memory: at most REDACT_KEEP characters (gap lines and the current
+ * line) plus a 300-character tail for an END header split across pieces.
+ */
+export class PemRedact {
+    private pos = 0;        // characters fed
+    private base = 0;       // position of the last piece fed
+    private kept = "";      // text from keptFrom on that may still be released
+    private keptFrom = 0;   // -1: the current line is too long to keep
+    private lineStart = 0;
+    private gapFrom = 0;    // where a resume starts: the newline after the last body line, else the first gap line
+                            // after it (0: the start, e.g. right after the header); -1: lost (too long to keep)
+    private gaps: number;
+    private lineRun = 0;
+    private lineLong = false; // the current line has a 16+ base64 run
+    private tail = "";      // the end of the current line (an END header split across pieces)
+    /** afterHeader: fed from right after a BEGIN header; a blank rest of that line is not a gap. */
+    constructor(afterHeader = false) { this.gaps = afterHeader ? -1 : 0; }
+    get keptLength(): number { return this.kept.length + this.tail.length; }
+    /** Feed the next piece. Returns the position (counted over everything fed) where normal streaming resumes, or -1. */
+    feed(piece: string): number {
+        const base = this.base = this.pos;
+        this.pos += piece.length;
+        for (let i = 0; ;) {
+            const nl = piece.indexOf("\n", i);
+            const le = nl < 0 ? piece.length : nl;
+            // an END header on this line (one never spans lines; it may have started in the last piece: `tail`)
+            const pre = i === 0 ? this.tail : "";
+            const m = PEM_END_ONE.exec(pre + piece.slice(i, le));
+            if (m) return base + i - pre.length + m.index + m[0].length;
+            this.add(piece.slice(i, nl < 0 ? piece.length : nl + 1));
+            if (nl < 0) { this.tail = (pre + piece.slice(i)).slice(-300); return -1; }
+            this.tail = "";
+            const r = this.endLine(base + nl + 1);
+            if (r >= 0) return r;
+            i = nl + 1;
+        }
+    }
+    /** The fed text from position `at` (returned by feed) to the end of `piece` (the last piece fed). */
+    textFrom(at: number, piece: string): string {
+        if (at >= this.base) return piece.slice(at - this.base);
+        return this.kept.slice(at - this.keptFrom, this.base - this.keptFrom) + piece;
+    }
+    private add(seg: string) {
+        for (let k = 0; k < seg.length && !this.lineLong; k++) {
+            if (IS_PEM_BODY[seg.charCodeAt(k)]) { if (++this.lineRun >= PEM_RUN_MIN) this.lineLong = true; } else this.lineRun = 0;
+        }
+        if (this.keptFrom < 0) return;
+        this.kept += seg;
+        if (this.kept.length <= REDACT_KEEP) return;
+        const cur = this.lineStart - this.keptFrom;
+        if (cur > 0 && this.kept.length - cur <= REDACT_KEEP) { // drop the gap lines kept so far (masked), keep this line
+            this.kept = this.kept.slice(cur);
+            this.keptFrom = this.lineStart;
+            if (this.gapFrom >= 0) this.gapFrom = this.lineStart;
+        } else { this.kept = ""; this.keptFrom = -1; this.gapFrom = -1; }
+    }
+    private endLine(next: number): number {
+        const start = this.lineStart;
+        let l: Pick<PemLine, "kind" | "random">;
+        if (this.keptFrom >= 0) {
+            const t = this.kept.slice(start - this.keptFrom).replace(/\r?\n$/, "");
+            l = t.length ? pemLine(t, 0, t.length, "nl") : { kind: "blank", random: false };
+        } else l = { kind: this.lineLong ? "body" : "other", random: false };
+        const long = this.keptFrom < 0;
+        this.lineStart = next; this.lineRun = 0; this.lineLong = false;
+        if (bodyLike(l as PemLine)) { // dropped; a resume starts at this line's newline (display keeps it after [REDACTED])
+            const term = !long && this.kept.endsWith("\r\n") ? "\r\n" : "\n";
+            this.gaps = 0; this.kept = term; this.keptFrom = this.gapFrom = next - term.length;
+            return -1;
+        }
+        if (l.kind === "prose") return this.gapFrom >= 0 ? this.gapFrom : start;
+        if (!long && this.gapFrom < 0) this.gapFrom = start;
+        if (++this.gaps > 2) return this.gapFrom >= 0 ? this.gapFrom : next;
+        if (long) { this.kept = ""; this.keptFrom = next; }
+        return -1;
+    }
 }
 
 /**
@@ -600,6 +769,9 @@ export class PemHold {
     private tailScan = 0;
     private tailRun = 0;
     private tailLong = false;
+    private floor = 0;     // nothing before this position is tracked (skipTo)
+    private openHe = 0;    // end of the open BEGIN header
+    private openDecided = true;
     /** bodyHold: also hold body-like runs (for masks that mask PEM blocks piece by piece; see StreamMasker). */
     constructor(readonly bodyHold = false) {}
     /** The text lost its first n characters (StreamMasker released them; never inside a block or a held run). */
@@ -614,8 +786,28 @@ export class PemHold {
         this.lineFrom = Math.max(0, this.lineFrom - n);
         if (this.run >= 0) this.run = Math.max(0, this.run - n);
         this.tailScan = Math.max(0, this.tailScan - n);
+        this.openHe = Math.max(0, this.openHe - n);
+    }
+    /** Track only text from position n on (the text before it was released or dropped). */
+    skipTo(n: number) { this.done = this.scanned = this.lineFrom = this.tailScan = this.floor = n; }
+    /**
+     * Redacting mode dropped the open block and resumed at p, inside the text already tracked (which therefore holds no
+     * END after that block): headers from p on are searched again (one regex pass; a mention closes at once, see
+     * decide), body-like run state stays valid (a resume is at a line that ended any run, by the same line rules).
+     */
+    reopen(p: number, text: string) {
+        this.open = -1;
+        this.done = this.scanned = this.floor = Math.max(this.floor, p);
+        this.find(text);
+    }
+    /** Start of what is held: an open block or a body-like run (the earlier), or -1. */
+    holdStart(): number {
+        const h = this.holdPoint();
+        return this.open >= 0 ? (h >= 0 ? Math.min(h, this.open) : this.open) : h;
     }
     /** Start of the body-like run that must not be released yet, or -1. */
+    /** holdPoint is only the last, unfinished line (a 16+ base64 run in it, no body-like line above). */
+    get tailOnly(): boolean { return this.bodyHold && this.tailLong && this.run < 0; }
     holdPoint(): number {
         if (!this.bodyHold) return -1;
         if (this.tailLong) return this.run >= 0 ? this.run : this.lineFrom;
@@ -645,13 +837,50 @@ export class PemHold {
         for (let m; (m = PEM_ANY.exec(text));) {
             const e = m.index + m[0].length;
             const isEnd = m[0][5] === "E" || m[0][5] === "e";
+            if (this.open >= 0 && !this.openDecided) this.decide(text, m.index);
             if (this.open >= 0) { if (isEnd) { this.starts.push(this.open); this.ends.push(e); this.open = -1; } }
             else if (isEnd) { this.starts.push(pemOrphanStart(text, m.index, Math.max(min, this.done))); this.ends.push(e); }
-            else this.open = m.index;
+            else { this.open = m.index; this.openHe = e; this.openDecided = false; }
             this.done = e;
         }
         this.scanned = text.length;
+        if (this.open >= 0 && !this.openDecided) this.decide(text, text.length);
         if (this.bodyHold) this.trackBody(text);
+    }
+    /**
+     * Whether a BEGIN with no END yet is an open block (held) or already ended: the walk down (pemOpenEnd) over at most
+     * the first 400 characters after the header. A header mentioned in prose (`grep` output, docs) or followed by prose
+     * ends right there: a closed block [BEGIN, end), so nothing after it is held. Undecided (held) while the text after
+     * the header is still shorter than that and the walk reaches its end. `limit`: the next header (not walked past).
+     */
+    private decide(text: string, limit: number) {
+        const lim = Math.min(limit, this.openHe + 400);
+        let end = pemOpenEnd(lim < text.length ? text.slice(0, lim) : text, this.open, this.openHe);
+        // the walk stopped at the last line, still arriving (inline armor, a word, a header being completed: `-----END
+        // PRIV`): only blanks between the block's end and that line: undecided until it ends
+        if (end < lim && lim === text.length) {
+            const tail = text.slice(end, lim);
+            if (!tail.includes('"')) {
+                const esc = tail.lastIndexOf("\\n");
+                const nl = Math.max(tail.lastIndexOf("\n"), esc < 0 ? -1 : esc + 1);
+                if (nl < 0 || /^(?:\s|\\[nrt])*$/.test(tail.slice(0, nl + 1))) return;
+            }
+        }
+        if (end < lim) {
+            // the block's end leaves the blanks after it (a cut there masks the same as display masking of the whole)
+            while (end > this.openHe && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+            this.starts.push(this.open); this.ends.push(end); this.open = -1;
+        }
+        else if (lim < limit || lim === this.openHe + 400) this.openDecided = true; // body-like content follows: open
+    }
+    /**
+     * Stop holding what is held now (an open block, a body-like run): the stream passed the hold cap and releases it as
+     * it is (StreamMasker/StreamingPrefix with an execution-level mask; display masking of the whole text masks it).
+     */
+    giveUp() {
+        this.open = -1;
+        this.run = -1; this.hasBody = false; this.gaps = 0;
+        this.tailLong = false; this.tailRun = 0;
     }
     /**
      * `cut`, moved to the start of the block it would fall inside (if any), before an open block or a held body-like
@@ -661,11 +890,16 @@ export class PemHold {
         if (this.open >= 0 && this.open < cut) cut = this.open;
         const h = this.holdPoint();
         if (h >= 0 && h < cut) cut = h;
-        const j = text.lastIndexOf("-----", cut - 1);
-        if (j >= 0 && j >= text.length - 300 && /^-----(?:BEGIN|END) [A-Za-z0-9 ]*-{0,4}$/i.test(text.slice(j))) cut = j;
+        const w = Math.max(this.floor, text.length - 300); // only a header still arriving at the end (bounded search)
+        const j = cut > w ? text.slice(w, cut).lastIndexOf("-----") : -1;
+        if (j >= 0 && /^-----(?:BEGIN|END) [A-Za-z0-9 ]*-{0,4}$/i.test(text.slice(w + j))) cut = w + j;
         let lo = 0, hi = this.starts.length - 1, i = -1; // last block starting before the cut
         while (lo <= hi) { const mid = (lo + hi) >> 1; if (this.starts[mid]! < cut) { i = mid; lo = mid + 1; } else hi = mid - 1; }
-        return i >= 0 && cut < this.ends[i]! ? this.starts[i]! : cut;
+        if (i < 0) return cut;
+        const e = this.ends[i]!;
+        if (cut < e) return this.starts[i]!;
+        // not right after a block and blanks: masked alone, a block ending a piece takes the blanks after it
+        return cut > e && /^[ \t]+$/.test(text.slice(e, cut)) ? e : cut;
     }
 }
 
@@ -685,63 +919,128 @@ function safeCut(text: string, pem: PemHold, min = 0): number {
     pem.find(text, min);
     for (let prev = -1; cut > 0 && cut !== prev;) {
         prev = cut;
-        for (const sec of known) {
-            for (let i = text.indexOf(sec, Math.max(0, cut - sec.length + 1)); i >= 0 && i < cut; i = text.indexOf(sec, i + 1)) {
-                if (i + sec.length > cut) { cut = wsBefore(i - 1); break; } // back to whitespace before the secret
-            }
+        for (const sec of known) { // an occurrence straddling the cut lies within sec.length - 1 of it (bounded search)
+            const from = Math.max(0, cut - sec.length + 1);
+            const i = text.slice(from, cut + sec.length - 1).indexOf(sec);
+            if (i >= 0) cut = wsBefore(from + i - 1); // back to whitespace before the secret
         }
         cut = pem.outside(cut, text); // never inside a private-key block: before its start (it is released whole later)
     }
     return Math.max(0, cut);
 }
 
-/** Masks streamed chunks: holds back the unsafe tail until more text arrives or flush() is called. */
+/**
+ * Most a stream holds: the no-whitespace forced release (StreamMasker.forcedFlush) and the hold cap of a private-key
+ * block (an open BEGIN, or with a PEM-masking mask a body-like run). Past the cap an execution-level stream (maskExec:
+ * the bash tool's output, which is also the model's tool result and the stored copy) releases the held text as it is
+ * and stops holding that block: masking it is left to the display stage (maskAll of the whole text; for a live text,
+ * liveVisible). A display-level stream (a PEM-masking mask, nothing after it) instead drops it as one [REDACTED] and
+ * what continues in the block (PemRedact).
+ */
+export const STREAM_HOLD_MAX = 64 * 1024;
+const PARK_MIN = 4096;
+/**
+ * Masks streamed chunks: holds back the unsafe tail until more text arrives or flush() is called. A held private-key
+ * block is held up to the cap (see STREAM_HOLD_MAX); memory stays at most the cap plus one chunk (`held`).
+ */
 export class StreamMasker {
     private pending = "";
     private pem: PemHold;
-    // Held whole behind an unclosed private-key BEGIN (or a held body-like run) at the start of `pending`: new chunks
-    // are only collected and checked for what ends the hold (an END header; for a run, a line that is not body-like),
-    // with no rescans of the growing text: O(n) for the whole stream.
-    private held: string[] | undefined;
-    private heldWhy: "open" | "body" = "open";
-    private heldTail = "";
-    private heldLine = "";
-    constructor(private emit: (text: string) => void, private mask: (s: string) => string = maskExec) { this.pem = new PemHold(mask !== maskExec); }
+    private red: PemRedact | undefined;
+    // Parked: a hold at the start of `pending` (an open block, a held body-like run) longer than PARK_MIN: new chunks are
+    // only collected and checked for what ends the hold (an END header; for a run, a line that is not body-like) or the
+    // cap, with no rescans of the growing text: O(n) for the whole stream.
+    private parked: string[] | undefined;
+    private parkedLen = 0;
+    private parkedWhy: "open" | "body" = "open";
+    private parkedTail = "";
+    private parkedLine = "";
+    private readonly display: boolean;
+    constructor(private emit: (text: string) => void, private mask: (s: string) => string = maskExec, private cap = STREAM_HOLD_MAX) {
+        this.display = mask !== maskExec;
+        this.pem = new PemHold(this.display);
+    }
+    /** Characters held now (pending and parked text, or what redacting mode keeps). */
+    get held(): number { return this.pending.length + this.parkedLen + (this.red?.keptLength ?? 0); }
     push(chunk: string) {
-        if (this.held) {
-            this.held.push(chunk);
-            this.heldTail = (this.heldTail + chunk).slice(-512);
-            let release = PEM_END_ONE.test(this.heldTail);
-            if (!release && this.heldWhy === "body") {
-                this.heldLine += chunk;
+        if (this.red) {
+            const at = this.red.feed(chunk);
+            if (at < 0) return;
+            this.pending = this.red.textFrom(at, chunk);
+            this.red = undefined;
+            this.pem = new PemHold(this.display);
+        } else if (this.parked) {
+            this.parked.push(chunk);
+            this.parkedLen += chunk.length;
+            this.parkedTail = (this.parkedTail + chunk).slice(-512);
+            let release = PEM_END_ONE.test(this.parkedTail);
+            if (!release && this.parkedWhy === "body") {
+                this.parkedLine += chunk;
                 // only a chunk with a newline completes a line (no rescans of a long line)
-                if (chunk.includes("\n")) for (let i; !release && (i = this.heldLine.indexOf("\n")) >= 0;) {
-                    const line = this.heldLine.slice(0, i).replace(/\r$/, "");
-                    this.heldLine = this.heldLine.slice(i + 1);
+                if (chunk.includes("\n")) for (let i; !release && (i = this.parkedLine.indexOf("\n")) >= 0;) {
+                    const line = this.parkedLine.slice(0, i).replace(/\r$/, "");
+                    this.parkedLine = this.parkedLine.slice(i + 1);
                     const k = pemLine(line, 0, line.length, "nl").kind;
                     if (k === "prose" || k === "other") release = true; // the run may end here: back to the full check
                 }
+                if (this.parkedLine.length > 4096) this.parkedLine = this.parkedLine.slice(-4096);
             }
-            if (!release) return;
-            this.pending += this.held.join("");
-            this.held = undefined;
+            if (!release && this.pending.length + this.parkedLen <= this.cap) return;
+            this.pending += this.parked.join("");
+            this.parked = undefined;
+            this.parkedLen = 0;
         } else this.pending += chunk;
-        const cut = safeCut(this.pending, this.pem);
-        if (cut <= 0) {
-            if (this.pending.length > 64 * 1024) this.forcedFlush(); // no whitespace for 64 KB: release a safe part
-            if (this.pending.length > 64 * 1024 && (this.pem.open === 0 || this.pem.holdPoint() === 0)) {
-                this.held = [];
-                this.heldWhy = this.pem.open === 0 ? "open" : "body";
-                this.heldTail = this.pending.slice(-512);
-                this.heldLine = this.pending.slice(this.pending.lastIndexOf("\n") + 1);
+        this.process();
+    }
+    private process() {
+        // `seen` (display level): the start of `pending` that was held while over the cap; a BEGIN in it is over the cap
+        // too (redacted right away, not held up to the cap again: linear for a stream of many BEGIN + prose lines)
+        for (let seen = 0; ;) {
+            const before = this.pending.length;
+            const cut = safeCut(this.pending, this.pem);
+            if (cut > 0) this.release(cut);
+            else if (this.pending.length > STREAM_HOLD_MAX) this.forcedFlush(); // no whitespace for 64 KB: release a safe part
+            seen = Math.max(0, seen - (before - this.pending.length));
+            if (this.pem.holdStart() !== 0) return;
+            const over = this.pending.length > this.cap;
+            if (!this.display) { // execution level: past the cap, release the held text as it is (display masks it)
+                if (!over) { if (this.pending.length > PARK_MIN) this.park(); return; }
+                this.pem.giveUp();
+                continue;
             }
-            return;
+            if (!over && !(this.pem.open === 0 && seen > 0)) { if (this.pending.length > PARK_MIN) this.park(); return; }
+            const hdr = this.pem.open === 0 ? PEM_BEGIN_AT.exec(this.pending.slice(0, 256)) : null;
+            const pre = hdr ? 0 : runPrefix(this.pending, 0);
+            if (pre) this.emit(this.mask(this.pending.slice(0, pre)));
+            this.emit("[REDACTED]"); // display level: the held block passed the cap and is never released
+            const red = new PemRedact(!!hdr);
+            const off = hdr ? hdr[0].length : pre;
+            const at = red.feed(this.pending.slice(off));
+            if (at < 0) { this.red = red; this.pending = ""; this.pem = new PemHold(this.display); return; }
+            this.pending = this.pending.slice(off + at);
+            seen = this.pending.length;
+            if (hdr) { this.pem.shift(off + at); this.pem.reopen(0, this.pending); }
+            else this.pem = new PemHold(this.display);
         }
-        this.release(cut);
+    }
+    private park() {
+        this.parked = [];
+        this.parkedLen = 0;
+        this.parkedWhy = this.pem.open === 0 ? "open" : "body";
+        this.parkedTail = this.pending.slice(-512);
+        this.parkedLine = this.pending.slice(this.pending.lastIndexOf("\n") + 1).slice(-4096);
     }
     flush() {
-        if (this.held) { this.pending += this.held.join(""); this.held = undefined; }
-        if (this.pending) { const out = this.pending; this.pending = ""; this.pem = new PemHold(this.mask !== maskExec); this.emit(this.mask(out)); }
+        if (this.red) { // display level: the stream ended inside a dropped block; its last line ends here (prose after it is kept)
+            const red = this.red;
+            this.red = undefined;
+            const at = red.feed("\n");
+            this.pending = at < 0 ? "" : red.textFrom(at, "\n").slice(0, -1);
+            this.pem = new PemHold(this.display);
+            if (this.pending) { this.process(); if (this.red) { this.red = undefined; this.pending = ""; } }
+        }
+        if (this.parked) { this.pending += this.parked.join(""); this.parked = undefined; this.parkedLen = 0; }
+        if (this.pending) { const out = this.pending; this.pending = ""; this.pem = new PemHold(this.display); this.emit(this.mask(out)); }
     }
     private release(cut: number) {
         const out = this.pending.slice(0, cut);
@@ -780,4 +1079,58 @@ export class StreamMasker {
         if (cut <= 0) return;
         this.release(cut);
     }
+}
+
+/**
+ * A live (still growing) text as the browser may see it, before display masking (agent.ts summarize: maskDeep, i.e.
+ * maskAll): the answer still streaming, a running tool's output. Those come from execution-level streams, which do not
+ * hold body-like runs (maskExec masks no PEM; past the cap they release open blocks too), and display masking of a
+ * growing text cannot know yet whether body lines will be followed by an END (an orphan block: `tail -n +2 key.pem`,
+ * a retained tail). So, fail closed, the trailing body-like run (body, armor and random short lines crossing up to 2
+ * gap lines, or a last line with a 16+ base64 run; see PemHold.trackBody) is replaced by [REDACTED] (its first line's
+ * prefix kept), unless it is the body of a block whose header is not a private key's (a certificate, a public key).
+ * A header still arriving at the end is left out. An open BEGIN at the end is masked by maskAll itself (the walk down
+ * reaches the end of the text). The finished text is shown with maskAll alone: an END that arrives masks the run there
+ * too; a run that ends without one (base64 that is not a key) is shown then.
+ */
+export function liveVisible(text: string): string {
+    const pem = new PemHold(true);
+    pem.find(text);
+    let h = pem.holdPoint();
+    if (h >= 0 && pem.tailOnly) h = bodyTail(text, h);
+    if (h >= 0 && publicBody(text, h)) h = -1;
+    let cut = h >= 0 ? h + runPrefix(text, h) : text.length;
+    const w = Math.max(0, text.length - 300);
+    const j = text.slice(w).lastIndexOf("-----");
+    if (j >= 0 && w + j < cut && /^-----(?:BEGIN|END) [A-Za-z0-9 ]*-{0,4}$/i.test(text.slice(w + j))) cut = w + j; // header arriving
+    return h >= 0 ? `${text.slice(0, cut)}[REDACTED]` : text.slice(0, cut);
+}
+/**
+ * The unfinished last line (from `ls`): only its trailing part that can still turn out to be key body before an END
+ * on this line (base64 tokens, blanks, escaped newlines of a JSON/C string; see pemOrphanStart) matters. Its start
+ * when that part has a 16+ base64 run, else -1 (a long minified line is shown; a data URI at its end is not, yet).
+ */
+function bodyTail(text: string, ls: number): number {
+    let d = text.length, run = 0, long = false;
+    while (d > ls) {
+        const c = text.charCodeAt(d - 1);
+        if (IS_PEM_BODY[c]) { if (++run >= PEM_RUN_MIN) long = true; d--; continue; }
+        run = 0;
+        if (c === 32 || c === 9) { d--; continue; }
+        if (c === 92 && (d === text.length || text[d] === "n" || text[d] === "r")) { d--; continue; } // the backslash of an escaped newline
+        break;
+    }
+    return long ? d : -1;
+}
+/** The run starting at `h` follows (over blank and armor lines) a BEGIN header that is not a private key's. */
+function publicBody(text: string, h: number): boolean {
+    let e = h - 1; // the newline ending the line above
+    for (let n = 0; n < 6 && e > 0; n++) {
+        const s = text.lastIndexOf("\n", e - 1) + 1;
+        const line = text.slice(s, e).trim();
+        if (/^-----BEGIN [A-Z0-9 ]+-----$/i.test(line)) return !/PRIVATE KEY/i.test(line);
+        if (line && !PEM_ARMOR.test(line)) return false;
+        e = s - 1;
+    }
+    return false;
 }

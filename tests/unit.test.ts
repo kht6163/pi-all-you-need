@@ -2073,7 +2073,9 @@ describe("Stage 1.7 (unclosed PEM blocks end with their body; incremental open-b
     const prose = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n".repeat(20);
     for (const hdr of ["-----BEGIN PRIVATE KEY-----", "-----Begin Private Key-----", "-----begin rsa private key-----"]) {
       const text = `intro words\n${hdr}\n${prose}`;
-      expect(maskedStreamingPrefix(text)).toBe("intro words\n"); // held at the header until an END or the end of the stream
+      // 1.7c: a header followed by prose is a mention, not an open block: not held (only never cut inside the header)
+      expect(maskedStreamingPrefix(text).length).toBeGreaterThan(`intro words\n${hdr}`.length);
+      expect(maskedStreamingPrefix(`intro words\n${hdr}\n${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n".repeat(12)}`)).toBe("intro words\n"); // body follows (to the end so far): held
       const closed = `${text}-----END PRIVATE KEY-----\n${prose}`;
       expect(maskedStreamingPrefix(closed).length).toBeGreaterThan(text.length);
       const sp = new StreamingPrefix();
@@ -2082,18 +2084,23 @@ describe("Stage 1.7 (unclosed PEM blocks end with their body; incremental open-b
     // a certificate (not a private key) is not held
     const cert = `a\n-----BEGIN CERTIFICATE-----\n${prose}`;
     expect(maskedStreamingPrefix(cert).length).toBeGreaterThan(cert.length - 200);
-    // 66 KB of prose after an open header, streamed in 16-byte chunks (96191ec: ~324 ms StreamMasker, ~219 ms StreamingPrefix)
+    // 66 KB of prose after a header mention, streamed in 16-byte chunks (96191ec: ~324 ms StreamMasker, ~219 ms
+    // StreamingPrefix). 1.7c: the prose after it is not held (e52e170 held all of it until the stream ended)
     const big = "-----BEGIN PRIVATE KEY-----\n" + prose.repeat(Math.ceil(66 * 1024 / prose.length));
     let t = performance.now();
     const chunks: string[] = [];
     const m = new StreamMasker((x) => chunks.push(x));
-    for (let i = 0; i < big.length; i += 16) m.push(big.slice(i, i + 16));
+    let before = 0;
+    for (let i = 0; i < big.length; i += 16) { m.push(big.slice(i, i + 16)); if (i === 32 * 1024) before = chunks.join("").length; }
     m.flush();
     const a = performance.now() - t;
-    expect(chunks.join("")).toBe(big);
+    expect(chunks.join("")).toBe(big); // execution level: as it is
+    expect(before).toBeGreaterThan(30 * 1024); // live output keeps flowing
     t = performance.now();
     const sp = new StreamingPrefix();
-    for (let i = 16; i < big.length; i += 16) expect(sp.get(big.slice(0, i))).toBe("");
+    let prev = "";
+    for (let i = 16; i < big.length; i += 16) { const cur = sp.get(big.slice(0, i)); expect(cur.startsWith(prev)).toBe(true); prev = cur; }
+    expect(prev.length).toBeGreaterThan(big.length - 300);
     const b = performance.now() - t;
     console.log(`open PEM block, 66 KB in 16-byte chunks: StreamMasker ${a.toFixed(0)}ms, StreamingPrefix ${b.toFixed(0)}ms`);
     expect(a).toBeLessThan(200); // the O(n) search; 96191ec took ~324 ms unloaded
@@ -2199,7 +2206,7 @@ describe("Stage 1.7b orphan END fallback", () => {
   });
 });
 describe("Stage 1.7b hold cost", () => {
-  test("1 MiB after an unclosed private-key BEGIN, 64-byte chunks: held whole in O(n), released at the END or flush", async () => {
+  test("1 MiB of private-key header mentions followed by prose, 64-byte chunks: not held, every header masked; linear", async () => {
     const { StreamMasker, maskAll } = await import("../src/mask.ts");
     const body = "-----BEGIN PRIVATE KEY----- x\nsome words here\n".repeat(Math.floor(((1 << 20) - 8192) / 46)); // under the 1 MiB display cap
     for (const end of ["", "-----END PRIVATE KEY-----\nafter the block words words words\n" + "tail words ".repeat(40)]) {
@@ -2212,25 +2219,39 @@ describe("Stage 1.7b hold cost", () => {
       releasedBeforeFlush = parts.length;
       m.flush();
       const ms = performance.now() - t;
-      expect(ms).toBeLessThan(800); // d2bcfdf+block rule without the held mode: ~1.1 s and quadratic
-      expect(parts.join("")).toBe(maskAll(text));
-      if (end) expect(releasedBeforeFlush).toBeGreaterThan(0); // the block is released (whole) once its END arrives
-      else expect(releasedBeforeFlush).toBe(0); // no END: held until the stream ends
+      console.log(`1 MiB of BEGIN + prose lines${end ? " + END" : ""}, 64-byte chunks: ${ms.toFixed(0)}ms`);
+      expect(ms).toBeLessThan(1000); // d2bcfdf+block rule: ~1.1 s and quadratic
+      const out = parts.join("");
+      expect(releasedBeforeFlush).toBeGreaterThan(0); // mentions are not held (e52e170 held all of it until the stream ended)
+      expect(out).not.toMatch(/-----BEGIN/); // every header is masked
+      // without an END, exactly display masking of the whole text (each header masked, the prose after it shown); with
+      // one, it is an orphan END in the stream (masked with its walk); display masking of the whole stored text pairs
+      // the first BEGIN with it and masks more
+      if (!end) expect(out).toBe(maskAll(text));
+      else expect(out.endsWith("[REDACTED]\nafter the block words words words\n" + "tail words ".repeat(40))).toBe(true);
     }
   }, 30000);
 });
 
+// Fake private keys for the PEM tests (random bytes in real key shapes) and the exposure check (any 16-char body window).
+const { randomBytes } = require("node:crypto") as typeof import("node:crypto");
+const wrap = (s: string, w: number) => s.match(new RegExp(`.{1,${w}}`, "g")) ?? [];
+type Key = { name: string; head: string[]; body: string[]; tail: string[] }; // head: BEGIN + armor (+ blank)
+// fake keys (random bytes in real key shapes); real ones can be added locally via PIAYN_PEM_FIXTURES=<dir> (never committed)
+const fakeKeys = (): Key[] => [
+  { name: "PKCS8", head: ["-----BEGIN PRIVATE KEY-----"], body: wrap(randomBytes(900).toString("base64"), 64), tail: ["-----END PRIVATE KEY-----"] },
+  { name: "RSA encrypted", head: ["-----BEGIN RSA PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF", ""], body: wrap(randomBytes(1200).toString("base64"), 64), tail: ["-----END RSA PRIVATE KEY-----"] },
+  { name: "PGP", head: ["-----BEGIN PGP PRIVATE KEY BLOCK-----", ""], body: [...wrap(randomBytes(700).toString("base64"), 64), "=" + randomBytes(3).toString("base64")], tail: ["-----END PGP PRIVATE KEY BLOCK-----"] },
+  { name: "OpenSSH", head: ["-----BEGIN OPENSSH PRIVATE KEY-----"], body: wrap(randomBytes(400).toString("base64"), 70), tail: ["-----END OPENSSH PRIVATE KEY-----"] },
+];
+const INTRO = "Here is the key you asked for, keep it out of git please:";
+const OUTRO = "That is the whole thing, rotate it after the demo is over.";
+const exposure = (k: Key) => {
+  const wins = new Set<string>();
+  for (const l of k.body) for (let i = 0; i + 16 <= l.length; i++) wins.add(l.slice(i, i + 16));
+  return (s: string) => { for (let i = 0; i + 16 <= s.length; i++) if (wins.has(s.slice(i, i + 16))) return true; return false; };
+};
 describe("Stage 1.7b F-B (fail-closed PEM extents) and F-A (no cut inside a header)", () => {
-  const { randomBytes } = require("node:crypto") as typeof import("node:crypto");
-  const wrap = (s: string, w: number) => s.match(new RegExp(`.{1,${w}}`, "g")) ?? [];
-  type Key = { name: string; head: string[]; body: string[]; tail: string[] }; // head: BEGIN + armor (+ blank)
-  // fake keys (random bytes in real key shapes); real ones can be added locally via PIAYN_PEM_FIXTURES=<dir> (never committed)
-  const fakeKeys = (): Key[] => [
-    { name: "PKCS8", head: ["-----BEGIN PRIVATE KEY-----"], body: wrap(randomBytes(900).toString("base64"), 64), tail: ["-----END PRIVATE KEY-----"] },
-    { name: "RSA encrypted", head: ["-----BEGIN RSA PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF", ""], body: wrap(randomBytes(1200).toString("base64"), 64), tail: ["-----END RSA PRIVATE KEY-----"] },
-    { name: "PGP", head: ["-----BEGIN PGP PRIVATE KEY BLOCK-----", ""], body: [...wrap(randomBytes(700).toString("base64"), 64), "=" + randomBytes(3).toString("base64")], tail: ["-----END PGP PRIVATE KEY BLOCK-----"] },
-    { name: "OpenSSH", head: ["-----BEGIN OPENSSH PRIVATE KEY-----"], body: wrap(randomBytes(400).toString("base64"), 70), tail: ["-----END OPENSSH PRIVATE KEY-----"] },
-  ];
   const loadKeys = (): Key[] => {
     const dir = process.env.PIAYN_PEM_FIXTURES;
     if (!dir) return fakeKeys();
@@ -2243,8 +2264,6 @@ describe("Stage 1.7b F-B (fail-closed PEM extents) and F-A (no cut inside a head
       return { name: `real ${f}`, head: lines.slice(b, h), body: lines.slice(h, e), tail: [lines[e]!] };
     })];
   };
-  const INTRO = "Here is the key you asked for, keep it out of git please:";
-  const OUTRO = "That is the whole thing, rotate it after the demo is over.";
   // every shape: [label, text, whether the prose after the block must survive]
   const shapes = (k: Key): Array<[string, string, boolean]> => {
     const all = [...k.head, ...k.body, ...k.tail];
@@ -2273,11 +2292,6 @@ describe("Stage 1.7b F-B (fail-closed PEM extents) and F-A (no cut inside a head
       ["unclosed, cut mid-line", lines([...k.head, ...k.body.slice(0, half), mid.slice(0, 30)]).replace(new RegExp(`\\n${OUTRO}$`), ""), false],
     ];
     return out;
-  };
-  const exposure = (k: Key) => {
-    const wins = new Set<string>();
-    for (const l of k.body) for (let i = 0; i + 16 <= l.length; i++) wins.add(l.slice(i, i + 16));
-    return (s: string) => { for (let i = 0; i + 16 <= s.length; i++) if (wins.has(s.slice(i, i + 16))) return true; return false; };
   };
   test("F-B: every shape, maskAll + StreamingPrefix + StreamMasker (chunk sizes 1..1024): 0 exposed body fragments >= 16 chars", async () => {
     const { maskAll, StreamingPrefix, StreamMasker } = await import("../src/mask.ts");
@@ -2382,5 +2396,262 @@ describe("Stage 1.7b repo prose sweep", () => {
       expect(`${f}: ${maskPem(t) === t.replace(headers, "[REDACTED]")}`).toBe(`${f}: true`);
       if (f === "README.md") expect(maskAll(t).length).toBeGreaterThan(t.length * 0.97);
     }
+  });
+});
+describe("Stage 1.7c (live display of orphan bodies, hold cap, linear header search, inline armor, escaped END)", () => {
+  const indent = (k: Key, p: string): Key => ({ ...k, head: k.head.map((l) => (l ? p + l : l)), body: k.body.map((l) => p + l), tail: k.tail.map((l) => p + l) });
+  const rsaIndented = () => indent(fakeKeys()[1]!, "    ");
+  const pgp = () => fakeKeys()[2]!;
+  const bigKey = (chars: number): Key => ({ name: "PKCS8 big", head: ["-----BEGIN PRIVATE KEY-----"], body: wrap(randomBytes(Math.ceil(chars * 0.75)).toString("base64"), 64), tail: ["-----END PRIVATE KEY-----"] });
+  // the live server path: bash output from StreamMasker(maskExec) and model text from StreamingPrefix(maskExec) shown by
+  // summarize (agent.ts) while live, and the finished texts shown by summarize too
+  const liveView = (output: string, text: string) => ({
+    entries: [{ kind: "pi.assistant", model: [{ content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "cat key" } }] }] }],
+    docs: { "pi.live": { run: {}, generation: { message: { content: [{ type: "text", text }] } }, tools: [{ callId: "c1", status: "running", output }] } },
+  });
+  const finalView = (text: string) => ({ entries: [{ kind: "pi.assistant", model: [{ content: [{ type: "text", text }] }] }], docs: {} });
+
+  test("1: live display (summarize) never shows an orphan body before its END, nor a truncated or unfolded key; both live sources; 0 fragments", async () => {
+    const { maskExec, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
+    const { summarize } = await import("../src/agent.ts");
+    const fails: string[] = [];
+    let frames = 0;
+    for (const k of [...fakeKeys(), rsaIndented()]) {
+      const exposed = exposure(k);
+      const texts: Array<[string, string]> = [
+        ["paired", [INTRO, ...k.head, ...k.body, ...k.tail, OUTRO].join("\n")],
+        ["orphan (BEGIN line cut off)", [INTRO, ...k.body, ...k.tail, OUTRO].join("\n")],
+        ["orphan, numbered (cat -n)", [INTRO, ...[...k.body, ...k.tail].map((l, i) => `${String(i + 2).padStart(6)}\t${l}`), OUTRO].join("\n")],
+        ["truncated", [INTRO, ...k.head, ...k.body.slice(0, 5)].join("\n")],
+        ["tail cut mid-line", [k.body[3]!.slice(20), ...k.body.slice(4), ...k.tail, OUTRO].join("\n")],
+      ];
+      for (const [label, text] of texts) {
+        for (const size of [1, 16, 65, 200]) {
+          let acc = "";
+          const sm = new StreamMasker((x) => { acc += x; }, maskExec);
+          const sp = new StreamingPrefix(maskExec);
+          for (let i = 0; i < text.length; i += size) {
+            sm.push(text.slice(i, i + size));
+            if (size === 1 && i % 7) continue;
+            frames++;
+            const shown = JSON.stringify(summarize(liveView(acc, sp.get(text.slice(0, i + size)))));
+            if (exposed(shown)) { fails.push(`${k.name}/${label}/${size} at ${i}`); break; }
+          }
+          sm.flush();
+          if (exposed(JSON.stringify(summarize(finalView(acc))))) fails.push(`${k.name}/${label}/${size} final`);
+          if (text.includes(OUTRO) && !JSON.stringify(summarize(liveView(acc, text))).includes(OUTRO)) fails.push(`${k.name}/${label}/${size}: prose lost`);
+        }
+      }
+    }
+    console.log(`1.7c live display: ${frames} live frames checked, ${fails.length} failures`);
+    expect(fails.slice(0, 20)).toEqual([]);
+  }, 120000);
+
+  test("1: live display keeps certificates and public keys, shows a finished header-less base64 run, and leaves out a header still arriving", async () => {
+    const { liveVisible } = await import("../src/mask.ts");
+    const cert = ["intro words here", "-----BEGIN CERTIFICATE-----", ...wrap(randomBytes(600).toString("base64"), 64)].join("\n");
+    expect(liveVisible(cert)).toBe(cert);
+    const pub = ["-----BEGIN PGP PUBLIC KEY BLOCK-----", "Version: x", "", ...wrap(randomBytes(300).toString("base64"), 64)].join("\n");
+    expect(liveVisible(pub)).toBe(pub);
+    const body = wrap(randomBytes(600).toString("base64"), 64);
+    expect(liveVisible(["intro words here", ...body].join("\n"))).toBe("intro words here\n[REDACTED]");
+    expect(liveVisible(["intro words here", ...body, "and then some prose here\n"].join("\n"))).toContain(body[0]!); // finished run: shown
+    expect(liveVisible(["intro words here", ...body, "and then some pro"].join("\n"))).toBe("intro words here\n[REDACTED]"); // a last line still arriving could be an END line
+    expect(liveVisible("intro words here\n-----END RSA PRIV")).toBe("intro words here\n");
+  });
+
+  test("2: execution-level hold cap: a 4 MiB key with no END is held at most 64 KiB + chunk, then released as it is; live output progresses; display masks it (live = final)", async () => {
+    const { maskAll, maskExec, liveVisible, STREAM_HOLD_MAX, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
+    expect(STREAM_HOLD_MAX).toBe(64 * 1024);
+    const k = bigKey(4 << 20);
+    const exposed = exposure(k);
+    const text = [INTRO, ...k.head, ...k.body].join("\n");
+    for (const size of [64, 4096]) {
+      const t = performance.now();
+      let acc = "", maxHeld = 0, firstAt = -1, liveFails = 0;
+      const sm = new StreamMasker((x) => { acc += x; }, maskExec);
+      for (let i = 0; i < text.length; i += size) {
+        sm.push(text.slice(i, i + size));
+        maxHeld = Math.max(maxHeld, sm.held);
+        if (firstAt < 0 && acc.length > INTRO.length + 1) firstAt = i;
+        if (i % (256 * 1024) < size) { // the live view: the whole accumulated output, and a retained 16 KB tail (BEGIN cut off)
+          if (exposed(maskAll(liveVisible(acc)))) liveFails++;
+          if (exposed(maskAll(liveVisible(acc.slice(-16384))))) liveFails++;
+        }
+      }
+      sm.flush();
+      const ms = performance.now() - t;
+      console.log(`1.7c cap: 4 MiB key, no END, ${size}-byte chunks: StreamMasker ${ms.toFixed(0)}ms, held <= ${maxHeld}, first key bytes released after ${firstAt} bytes in`);
+      expect(maxHeld).toBeLessThanOrEqual(STREAM_HOLD_MAX + size);
+      expect(firstAt).toBeGreaterThan(0);
+      expect(firstAt).toBeLessThan(STREAM_HOLD_MAX + 2 * size + INTRO.length + 64);
+      expect(acc).toBe(text); // execution level: as it is (the model's tool result and the stored copy)
+      expect(liveFails).toBe(0);
+      expect(exposed(maskAll(acc))).toBe(false); // the final display (same maskAll)
+      expect(ms).toBeLessThan(3000);
+    }
+    // StreamingPrefix (model text) the same way: never revised, progresses past the cap
+    const sp = new StreamingPrefix(maskExec);
+    let prev = "";
+    for (let i = 4096; i <= 512 * 1024; i += 4096) { const cur = sp.get(text.slice(0, i)); expect(cur.startsWith(prev)).toBe(true); prev = cur; }
+    expect(prev.length).toBeGreaterThan(512 * 1024 - STREAM_HOLD_MAX - 4096);
+    expect(sp.held).toBeLessThanOrEqual(STREAM_HOLD_MAX + 4096);
+  }, 60000);
+
+  test("2: a header mentioned in prose (grep output) does not stall live output; one followed by body is held", async () => {
+    const { maskExec, maskAll, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
+    const grep = 'src/scan.ts:12:  const H = "-----BEGIN RSA PRIVATE KEY-----"; // the header we look for\n' + "lorem ipsum dolor sit amet consectetur\n".repeat(30000);
+    for (const mask of [maskExec, maskAll]) {
+      let n = 0, mid = -1;
+      const sm = new StreamMasker((x) => { n += x.length; }, mask);
+      for (let i = 0; i < grep.length; i += 64) { sm.push(grep.slice(i, i + 64)); if (mid < 0 && i >= grep.length / 2) mid = n; }
+      sm.flush();
+      expect(mid).toBeGreaterThan(grep.length / 2 - 1024);
+      const sp = new StreamingPrefix(mask);
+      expect(sp.get(grep.slice(0, 200000)).length).toBeGreaterThan(190000);
+    }
+    const k = pgp();
+    const held = [INTRO, ...k.head, ...k.body].join("\n");
+    expect(new StreamingPrefix(maskExec).get(held)).toBe(`${INTRO}\n`);
+  });
+
+  test("2: display-level streams (PEM-masking mask) past the cap drop the block instead: 0 fragments, held <= cap + chunk", async () => {
+    const { maskAll, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
+    const CAP = 4096;
+    for (const k of [bigKey(3 * CAP), indent(bigKey(3 * CAP), "    ")]) {
+      const exposed = exposure(k);
+      for (const text of [[INTRO, ...k.head, ...k.body, ...k.tail, OUTRO].join("\n"), [INTRO, ...k.body, OUTRO].join("\n"), [INTRO, ...k.head, ...k.body].join("\n")]) {
+        for (const size of [1, 64, 5000]) {
+          const parts: string[] = [];
+          const sm = new StreamMasker((x) => parts.push(x), maskAll, CAP);
+          for (let i = 0; i < text.length; i += size) { sm.push(text.slice(i, i + size)); expect(sm.held).toBeLessThanOrEqual(CAP + size); }
+          sm.flush();
+          expect(exposed(parts.join(""))).toBe(false);
+          if (text.includes(OUTRO)) expect(parts.join("")).toContain(OUTRO);
+          const sp = new StreamingPrefix(maskAll, CAP);
+          let prev = "";
+          for (let i = size; i < text.length + size; i += Math.max(size, 61)) { const cur = sp.get(text.slice(0, Math.min(i, text.length))); expect(cur.startsWith(prev) && !exposed(cur)).toBe(true); prev = cur; }
+        }
+      }
+    }
+  }, 60000);
+
+  test("3: 1 MiB of prose in 64-character chunks streams in < 1 s (the header-arriving search is bounded)", async () => {
+    const { maskExec, maskAll, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
+    const prose = "the quick brown fox jumps over the lazy dog, then naps in the sun for a while\n".repeat(Math.ceil((1 << 20) / 80));
+    const out: string[] = [];
+    for (const mask of [maskExec, maskAll]) {
+      let t = performance.now();
+      const sm = new StreamMasker(() => {}, mask);
+      for (let i = 0; i < prose.length; i += 64) sm.push(prose.slice(i, i + 64));
+      sm.flush();
+      const a = performance.now() - t;
+      t = performance.now();
+      const sp = new StreamingPrefix(mask);
+      for (let i = 64; i <= prose.length; i += 64) sp.get(prose.slice(0, i));
+      const b = performance.now() - t;
+      out.push(`${mask === maskExec ? "exec" : "all"}: StreamMasker ${a.toFixed(0)}ms, StreamingPrefix ${b.toFixed(0)}ms`);
+      expect(a).toBeLessThan(1000); // e52e170: 6.2 s (lastIndexOf from the cut over the whole pending text)
+      expect(b).toBeLessThan(1500);
+    }
+    console.log(`1.7c 1 MiB prose, 64-char steps: ${out.join("; ")}`);
+  }, 60000);
+
+  test("4: encrypted traditional keys with the armor unfolded onto the header line (spaces or glued): unclosed, head cuts, 1 MiB display cut", async () => {
+    const { maskAll, DISPLAY_MAX_CHARS, maskExec, liveVisible, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
+    const fails: string[] = [];
+    const k = fakeKeys()[1]!;
+    const exposed = exposure(k);
+    const H = "-----BEGIN RSA PRIVATE KEY-----", A1 = "Proc-Type: 4,ENCRYPTED", A2 = "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF";
+    const shapes: Array<[string, string]> = [
+      ["spaces", [H, A1, A2, ...k.body].join(" ")],
+      ["glued", H + A1 + A2 + k.body.join("")],
+      ["glued armor, spaced body", `${H}${A1} ${A2} ${k.body.join(" ")}`],
+      ["armor on the header line, body below", `${H} ${A1} ${A2}\n${k.body.join("\n")}`],
+      ["JSON", JSON.stringify({ k: [H, A1, A2, "", ...k.body].join("\n") }).slice(0, -2)],
+    ];
+    for (const [label, key] of shapes) {
+      for (const end of ["", " -----END RSA PRIVATE KEY-----\n" + OUTRO]) {
+        const text = `${INTRO}\n${key}${end}`;
+        if (exposed(maskAll(text))) fails.push(`${label}${end ? "+END" : ""}: maskAll`);
+        for (const size of [1, 13, 64, 1000]) {
+          const parts: string[] = [];
+          const sm = new StreamMasker((x) => parts.push(x), maskAll);
+          for (let i = 0; i < text.length; i += size) sm.push(text.slice(i, i + size));
+          sm.flush();
+          if (parts.some(exposed)) fails.push(`${label}${end ? "+END" : ""}: StreamMasker(maskAll) ${size}`);
+          let acc = "";
+          const ex = new StreamMasker((x) => { acc += x; }, maskExec);
+          const sp = new StreamingPrefix(maskExec);
+          for (let i = 0; i < text.length; i += size) {
+            ex.push(text.slice(i, i + size));
+            if (exposed(maskAll(liveVisible(acc))) || exposed(maskAll(liveVisible(sp.get(text.slice(0, i + size)))))) { fails.push(`${label}${end ? "+END" : ""}: live ${size} at ${i}`); break; }
+          }
+        }
+      }
+      // head cuts: the text ends at every point of the header + armor + first body bytes (a stream that stopped there)
+      const text = `${INTRO}\n${key}`;
+      for (let n = INTRO.length + 1; n < INTRO.length + 1 + H.length + A1.length + A2.length + 120 && n <= text.length; n++) {
+        if (exposed(maskAll(text.slice(0, n)))) { fails.push(`${label}: head cut ${n - INTRO.length - 1}`); break; }
+      }
+      // the 1 MiB display cap falling inside the key
+      for (const into of [40, 120, Math.floor(key.length / 2)]) {
+        const big = `${"lorem ipsum dolor ".repeat(Math.ceil(DISPLAY_MAX_CHARS / 18)).slice(0, DISPLAY_MAX_CHARS - into)}\n${key}`;
+        if (exposed(maskAll(big))) fails.push(`${label}: 1 MiB cut ${into}`);
+      }
+    }
+    expect(fails.slice(0, 20)).toEqual([]);
+  }, 120000);
+
+  test("5: a JSON-escaped ed25519 OpenSSH key with an unpaired END (\\n and \\r\\n): the whole body is masked", async () => {
+    const { maskAll, maskExec, liveVisible, StreamMasker } = await import("../src/mask.ts");
+    const fails: string[] = [];
+    for (const eol of ["\n", "\r\n"]) {
+      const k: Key = { name: "ed25519", head: ["-----BEGIN OPENSSH PRIVATE KEY-----"], body: wrap(randomBytes(300).toString("base64"), 70), tail: ["-----END OPENSSH PRIVATE KEY-----"] };
+      const exposed = exposure(k);
+      for (const body of [k.body, k.body.slice(-1), [k.body.at(-1)!.slice(0, 64)]]) {
+        const json = JSON.stringify({ id_ed25519: [...body, ...k.tail, ""].join(eol), note: "rotated weekly by the deploy job" });
+        if (exposed(maskAll(json))) fails.push(`${JSON.stringify(eol)} ${body.length} lines: maskAll`);
+        if (!maskAll(json).includes("rotated weekly")) fails.push(`${JSON.stringify(eol)}: prose after lost`);
+        for (const size of [1, 7, 64]) {
+          const parts: string[] = [];
+          const sm = new StreamMasker((x) => parts.push(x), maskAll);
+          for (let i = 0; i < json.length; i += size) sm.push(json.slice(i, i + size));
+          sm.flush();
+          if (parts.some(exposed)) fails.push(`${JSON.stringify(eol)} ${body.length}: StreamMasker ${size}`);
+          let acc = "";
+          const ex = new StreamMasker((x) => { acc += x; }, maskExec);
+          for (let i = 0; i < json.length; i += size) { ex.push(json.slice(i, i + size)); if (exposed(maskAll(liveVisible(acc)))) { fails.push(`${JSON.stringify(eol)}: live ${size}`); break; } }
+        }
+      }
+    }
+    expect(fails).toEqual([]);
+  });
+
+  test("recommended: hex-only lines are not key body (hash lists, git object ids); a short word before an unpaired END stays", async () => {
+    const { maskAll } = await import("../src/mask.ts");
+    const hashes = Array.from({ length: 30 }, (_, i) => `${randomBytes(32).toString("hex")}  pkg-${i}.tgz`).join("\n");
+    const t1 = `checksums:\n${hashes}\nIn the doc the footer -----END PRIVATE KEY----- closes the block, then more prose follows.`;
+    expect(maskAll(t1)).toBe(t1.replace("-----END PRIVATE KEY-----", "[REDACTED]"));
+    const revs = Array.from({ length: 20 }, () => randomBytes(20).toString("hex")).join("\n");
+    const t2 = `${revs}\n-----END PRIVATE KEY-----\nmore words here`;
+    expect(maskAll(t2)).toBe(`${revs}\n[REDACTED]\nmore words here`);
+    expect(maskAll("see the -----END PRIVATE KEY----- header")).toBe("see the [REDACTED] header");
+  });
+
+  test("real files are not wrecked: masked share of the repo texts, bowser bundled.js, ca-certificates.crt (display and live)", async () => {
+    const { maskAll, liveVisible } = await import("../src/mask.ts");
+    const root = join(import.meta.dir, "..");
+    const files = [join(root, "node_modules/bowser/bundled.js"), "/etc/ssl/certs/ca-certificates.crt", join(root, "README.md"), join(root, "src/mask.ts")].filter((f) => existsSync(f));
+    const report: string[] = [];
+    for (const f of files) {
+      const t = readFileSync(f, "utf8").slice(0, 1 << 20);
+      const lost = (s: string) => Math.max(0, t.length - (s.length - (s.split("[REDACTED]").length - 1) * 10));
+      const d = lost(maskAll(t)), l = lost(maskAll(liveVisible(t)));
+      report.push(`${f.split("/").pop()}: ${t.length} chars, display masks ${d}, live ${l}`);
+      expect(d).toBeLessThan(t.length * 0.01);
+      expect(l).toBeLessThan(t.length * 0.01);
+    }
+    console.log(`1.7c real files: ${report.join("; ")}`);
   });
 });
