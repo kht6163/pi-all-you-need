@@ -3,10 +3,10 @@ import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "
 import { join } from "node:path";
 import { isIP } from "node:net";
 import { ensureDirs, resolvePaths, sandboxMaskList } from "./home.ts";
-import { context, createSession, getSession, listSessions, openAgent, sendMessage, summarize, type Agent, type ThinkingLevel } from "./agent.ts";
+import { context, createSession, getSession, listSessions, openAgent, sendMessage, summarize, InputRejected, type Agent, type ThinkingLevel } from "./agent.ts";
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
-import { maskAll, registerSecret, MIN_SECRET_LENGTH, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
+import { maskAll, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { validateModelsConfig, thinkingWarning } from "./models.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
@@ -128,6 +128,7 @@ export async function serve(opts: ServeOptions) {
   const auth = new Auth(paths.data);
   if (!auth.configured) { lock.release(); throw new Error("no login token yet: run `piayn token` first"); }
   setTokenHashSource(() => auth.currentTokenHash()); // the login token is masked by sha256 comparison (see mask.ts)
+  setMaskLog((l) => log(l)); // token-scan budget exhaustion notices (lengths only)
   if (!bwrapAvailable()) { lock.release(); throw new Error("bubblewrap (bwrap) is not usable here; refusing to run tools unsandboxed"); }
 
   const reaped = reapProcessGroups(paths.pgids);
@@ -365,7 +366,10 @@ export async function serve(opts: ServeOptions) {
         try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON" }); }
         if (typeof body?.text !== "string" || !body.text.trim()) return json(400, { error: "text is required" });
         const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
-        return json(202, await sendMessage(conv, body.text, requestId, agent.thinkingLevel));
+        try { return json(202, await sendMessage(conv, body.text, requestId, agent.thinkingLevel)); } catch (e) {
+          if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${body.text.length} chars not fully scannable`); return json(400, { error: e.message }); }
+          throw e;
+        }
       }
       if (m[2] === "abort" && req.method === "POST") {
         await conv.abort(context);

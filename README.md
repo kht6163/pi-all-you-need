@@ -85,13 +85,25 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   hashed and compared with it: the token is masked/refused even if this process never saw it (after a restart, with
   cookie-only sessions) and even when glued to other base64url characters (`abc<token>def`). Only an exact hash match
   masks, so nothing else can be hit (0 false positives over a 20 MiB random base64url corpus, ~5 M hashes). A token
-  found once is then kept in memory as an exact known value. Cost bounds (`src/mask.ts`): only windows whose last
-  character can end a token are hashed (the token's last character carries 4 bits: 1/4 of random text); runs longer
-  than `TOKEN_RUN_CAP` = 8192 characters are **not scanned** and at most `TOKEN_SCAN_BUDGET` = 1.5 M windows are
-  hashed per masking call (≈ 6 MiB of dense random base64url; tool outputs are far smaller). Measured on this box:
-  ~18 MiB/s on dense random base64url, a 10 MiB worst case (runs at the cap made only of token-ending characters)
-  ≈ 0.3–0.45 s, a single 10 MiB run (over the cap) ~6 ms. **Limit**: a token inside a longer base64url blob, after the
-  budget is spent, or split across lines/pieces is not recognized (unless this process already knows the token). **Minimum length 16**: exact-value masking and refusal apply only to known values of at least 16
+  found once is then kept in memory as an exact known value. Cost bound (`src/mask.ts`): only windows whose last
+  character can end a token are hashed (the token's last character carries 4 bits: 1/4 of random text). Runs of **any
+  length** are scanned; the only limit is `TOKEN_SCAN_BUDGET` = 1.5 M hashes per masking call (≈ 6 MiB of dense random
+  base64url; tool outputs are far smaller). Measured on this box: ~18 MiB/s on dense random base64url, a 10 MiB worst
+  case (all windows hashed) stops at the budget after ≈ 0.35–0.4 s, a 50 KB single run ~3 ms (~11 ms when every window is hashed).
+  **Fail closed when the budget runs out** (logged in `logs/server.log` with lengths and offset only, at most one
+  line per second): the display *and* the execution/storage path replace the base64url run where scanning stopped and
+  every later run of 43+ characters with `[UNSCANNED]`; the tool-call secret check answers "contains a secret" (the
+  call is refused); a user message that cannot be fully scanned is **rejected** with HTTP 400 instead of being stored
+  (practically unreachable: messages are capped at 200 KB, far below the budget). Other cases: streamed bash output
+  with no whitespace for 64 KB is released except a held-back tail (≥ 42 characters, moved back before any token or
+  known secret it would split), so a token prefix is never emitted; display masking handles at most 1 MiB per string
+  (the cut moves back so it never splits a base64url run; the rest is shown as `[... N more characters not shown]`).
+  When the `read` tool cuts a line longer than 50 KB mid-line, the base64url run ending at the cut loses its last (up
+  to) 42 characters to `[CUT-REDACTED]`, since they may be the start of a token whose rest was cut off. The masking
+  path re-checks `auth.json` at most once per second (the server also watches it, so a rotation applies at once).
+  **Limits**: a token split across lines or pieces is not recognized (unless this process already knows it); the
+  *rest* of a cut line, read separately (e.g. the suggested `sed … | tail -c +N`), starts with the token's remaining
+  characters, which no hash can recognize; at most 1 MiB of one string is shown in the UI/logs. **Minimum length 16**: exact-value masking and refusal apply only to known values of at least 16
   characters (shorter ones would match ordinary text); a shorter `$ENV` header value or key is not masked, and startup
   logs a warning naming where it came from (never the value).
   - **Execution level / storage** (`maskExec`): **only those exact known values** are replaced. Applied before

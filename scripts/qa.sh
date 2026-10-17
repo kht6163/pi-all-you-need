@@ -221,6 +221,8 @@ curl -s -c "$JAR" -o /dev/null -X POST -H "$O" -H 'content-type: application/jso
 stop; start "$HOST" || bad "restart for 5h"   # the new process never sees the plaintext token
 TKW="$QH/workspace/tk"; mkdir -p "$TKW"
 printf '%s\n' "$T" > "$TKW/tok.txt"; printf 'TOKEN=%s\n' "$T" > "$TKW/env.txt"; printf 'abc%sdef\nxy-%s_z\n' "$T" "$T" > "$TKW/glued.txt"
+# R4: a first line longer than the read tool's 50KB limit, cut 20 characters into the token
+{ head -c $((51200 - 20)) < <(yes 'x' | tr '\n' ' '); printf '%s tail\nline2\n' "$T"; } > "$TKW/cut.txt"
 cc(){ curl -s -b "$JAR" -H "$O" "$@"; }
 STK=$(cc -X POST $B/api/sessions | jq -r .id)
 ( timeout 40 curl -s -N -b "$JAR" $B/api/sessions/$STK/events > "$QH/sse-tok.txt" ) & SSEP=$!; sleep 0.5
@@ -232,13 +234,16 @@ tkrun 'STUB_BASH:cat tk/env.txt'
 tkrun 'STUB_BASH:cat tk/glued.txt'
 tkrun 'STUB_BASH:printf "{\"t\":\"%s\"}\n" "$(cat tk/tok.txt)"'
 tkrun 'STUB_TOOL:read {"path":"tk/glued.txt"}'
+tkrun 'STUB_TOOL:read {"path":"tk/cut.txt"}'
 sleep 1; kill $SSEP 2>/dev/null; wait $SSEP 2>/dev/null
 cc $B/api/sessions/$STK/state > "$QH/st-tok.json"
-check "5h: cookie-only session ran 6 tools (done)" test "$(jq '[.items[]|select(.type=="tool" and .status=="done")]|length' "$QH/st-tok.json")" = 6
+check "5h: cookie-only session ran 7 tools (done)" test "$(jq '[.items[]|select(.type=="tool" and .status=="done")]|length' "$QH/st-tok.json")" = 7
+check "5h: read cut at 50KB inside the token: the text ends in [CUT-REDACTED] (then the truncation notice)" test "$(jq '[.items[]|select(.type=="tool" and ((.output//"")|test("\\[CUT-REDACTED\\]<harness>\\n\\[warn\\] Line 1 is 50.0KB")))]|length' "$QH/st-tok.json")" = 1
 check "5h: every tool output shows [REDACTED] (plain, TOKEN=, glued both sides, JSON, read)" test "$(jq '[.items[]|select(.type=="tool" and ((.output//"")|contains("[REDACTED]")))]|length' "$QH/st-tok.json")" = 6
 check "5h: glued forms masked in place (abc[REDACTED]def, xy-[REDACTED]_z)" bash -c "jq -r '.items[]|select(.type==\"tool\")|.output' '$QH/st-tok.json' | grep -q 'abc\[REDACTED\]def' && jq -r '.items[]|select(.type==\"tool\")|.output' '$QH/st-tok.json' | grep -q 'xy-\[REDACTED\]_z'"
 for f in st-tok.json sse-tok.txt data/piayn.sqlite data/piayn.sqlite-wal data/piayn.sqlite-shm logs/server.log qa-run.log; do
   check "5h: token occurrences in $f = 0" bash -c '[ ! -e "$1" ] || [ "$(grep -caF -- "$2" "$1")" = 0 ]' _ "$QH/$f" "$T"
+  check "5h: token 20-char prefix (the read cut) occurrences in $f = 0" bash -c '[ ! -e "$1" ] || [ "$(grep -caF -- "$2" "$1")" = 0 ]' _ "$QH/$f" "${T:0:20}"
 done
 check "5h: control: glued.txt on disk still holds the token (2 lines)" bash -c '[ "$(grep -cF -- "$2" "$1")" = 2 ]' _ "$TKW/glued.txt" "$T"
 rm -rf "$TKW" "$JAR"

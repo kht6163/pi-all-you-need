@@ -1096,7 +1096,7 @@ describe("masking", () => {
     const dir = join(tmp, "tokhash");
     mkdirSync(dir, { recursive: true });
     createToken(dir);
-    const auth = new Auth(dir);
+    const auth = new Auth(dir, 0); // no rate limit: every case rotates the token
     setTokenHashSource(() => auth.currentTokenHash());
     // every case uses a NEW token, so only the hash comparison can find it (a found token is remembered afterwards)
     const fresh = async () => { await Bun.sleep(5); return createToken(dir); };
@@ -1121,24 +1121,25 @@ describe("masking", () => {
       // look-alikes (same shape, same alphabet) are untouched on the execution path
       const look = ["A".repeat(43), "A".repeat(200), `x${"Q".repeat(43)}y`, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLXNpZ25hdHVyZS1zaWc"];
       for (const l of look) expect(maskExec(l)).toBe(l);
-      // a run longer than TOKEN_RUN_CAP is not scanned (documented limit)
+      // runs of any length are scanned (no run cap since 1.6; only the hash budget bounds a call)
       t = await fresh();
-      expect(findLoginTokens(`${"a".repeat(9000)}${t}`)).toEqual([]);
+      expect(findLoginTokens(`${"a".repeat(9000)}${t}`)).toEqual([[9000, 9043]]);
     } finally {
       setTokenHashSource(undefined);
     }
   });
   test("login token: 0 false positives on a large random base64url corpus; throughput and 10 MiB worst cases", async () => {
-    const { setTokenHashSource, findLoginTokens, TOKEN_RUN_CAP, TOKEN_SCAN_BUDGET } = await import("../src/mask.ts");
+    const { setTokenHashSource, findLoginTokens, scanLoginTokens, setMaskLog, TOKEN_SCAN_BUDGET, UNSCANNED } = await import("../src/mask.ts");
     const { randomBytes, createHash } = await import("node:crypto");
     const hash = createHash("sha256").update(randomBytes(32).toString("base64url")).digest(); // token never appears
     setTokenHashSource(() => hash);
+    setMaskLog(() => {});
     try {
-      // corpus: 20 MiB of random base64url split into runs of random length 43..TOKEN_RUN_CAP (all scanned)
+      // corpus: 20 MiB of random base64url split into runs of random length 43..20000 (all scanned)
       const runs: string[] = [];
       let total = 0;
       while (total < 20 * 1024 * 1024) {
-        const len = 43 + Math.floor(Math.random() * (TOKEN_RUN_CAP - 43));
+        const len = 43 + Math.floor(Math.random() * (20000 - 43));
         runs.push(randomBytes(Math.ceil(len * 0.75) + 3).toString("base64url").slice(0, len));
         total += len + 1;
       }
@@ -1149,27 +1150,29 @@ describe("masking", () => {
       let fp = 0;
       for (let i = 0; i < corpus.length; i += 4 * 1024 * 1024) fp += findLoginTokens(corpus.slice(i, i + 4 * 1024 * 1024)).length;
       const corpusMs = performance.now() - t0;
-      // worst cases at 10 MiB: (a) one big run (over the cap: skipped), (b) random runs at the cap, (c) runs at the cap
-      // made only of prefilter-passing characters ("A..." / "Q..." mixed, every window hashed: the budget bounds it)
+      // worst cases at 10 MiB: (a) one random run, (b) random 8 KB runs, (c) runs made only of prefilter-passing
+      // characters (every window hashed). The budget bounds each call; past it the scan reports where it stopped.
       const ten = 10 * 1024 * 1024;
-      const timed = (label: string, text: string) => { const t = performance.now(); const n = findLoginTokens(text).length; const ms = performance.now() - t; return { label, ms: Math.round(ms), found: n }; };
+      const timed = (label: string, text: string) => { const t = performance.now(); const r = scanLoginTokens(text); const ms = performance.now() - t; return { label, ms: Math.round(ms), found: r.found.length, unscannedFrom: r.unscannedFrom }; };
       const bigRun = randomBytes(Math.ceil(ten * 0.75)).toString("base64url").slice(0, ten);
       const capRuns: string[] = []; let n = 0;
-      while (n < ten) { const r = randomBytes(Math.ceil(TOKEN_RUN_CAP * 0.75) + 3).toString("base64url").slice(0, TOKEN_RUN_CAP); capRuns.push(r); n += r.length + 1; }
+      while (n < ten) { const r = randomBytes(6147).toString("base64url").slice(0, 8192); capRuns.push(r); n += r.length + 1; }
       const adv: string[] = []; n = 0;
       const alpha = "AEQgw048"; // all can end a token: every window is hashed
-      while (n < ten) { let r = ""; for (let i = 0; i < TOKEN_RUN_CAP; i++) r += alpha[(i * 7 + (n % 13)) & 3]; adv.push(r); n += r.length + 1; }
-      const res = [timed("10MiB single run", bigRun), timed("10MiB random runs at cap", capRuns.join(" ")), timed("10MiB adversarial runs at cap", adv.join(" "))];
+      while (n < ten) { let r = ""; for (let i = 0; i < 8192; i++) r += alpha[(i * 7 + (n % 13)) & 3]; adv.push(r); n += r.length + 1; }
+      const res = [timed("10MiB single run", bigRun), timed("10MiB random 8K runs", capRuns.join(" ")), timed("10MiB adversarial 8K runs", adv.join(" "))];
       t0 = performance.now();
       const masked = maskExec(adv.join(" "));
       const maskMs = Math.round(performance.now() - t0);
-      console.log(`token scan: cap=${TOKEN_RUN_CAP} budget=${TOKEN_SCAN_BUDGET}; random corpus ${(corpus.length / 1048576).toFixed(1)} MiB, ${windows} windows, false positives=${fp}, ${Math.round(corpusMs)} ms (${(corpus.length / 1048576 / (corpusMs / 1000)).toFixed(0)} MiB/s); ${JSON.stringify(res)}; maskExec(10MiB adversarial)=${maskMs} ms`);
+      console.log(`token scan: no run cap, budget=${TOKEN_SCAN_BUDGET}; random corpus ${(corpus.length / 1048576).toFixed(1)} MiB, ${windows} windows, false positives=${fp}, ${Math.round(corpusMs)} ms (${(corpus.length / 1048576 / (corpusMs / 1000)).toFixed(0)} MiB/s); ${JSON.stringify(res)}; maskExec(10MiB adversarial)=${maskMs} ms, ${masked.split(UNSCANNED).length - 1} runs [UNSCANNED]`);
       expect(fp).toBe(0);
-      for (const r of res) { expect(r.found).toBe(0); expect(r.ms).toBeLessThan(1000); }
+      for (const r of res) { expect(r.found).toBe(0); expect(r.ms).toBeLessThan(1000); expect(r.unscannedFrom).toBeGreaterThan(0); } // all exceed the budget
       expect(maskMs).toBeLessThan(1500);
-      expect(masked.length).toBe(adv.join(" ").length);
+      expect(masked.startsWith(adv[0]!)).toBe(true); // scanned part kept as is; the rest is fail-closed
+      expect(masked).toContain(UNSCANNED);
     } finally {
       setTokenHashSource(undefined);
+      setMaskLog(undefined);
     }
   }, 120000);
   test("login token split across streaming chunks never shows up in a partial (hold-back keeps base64url runs whole)", async () => {
@@ -1177,7 +1180,7 @@ describe("masking", () => {
     const { createToken, Auth } = await import("../src/auth.ts");
     const dir = join(tmp, "tokstream");
     mkdirSync(dir, { recursive: true });
-    const auth = new Auth(dir);
+    const auth = new Auth(dir, 0);
     setTokenHashSource(() => auth.currentTokenHash());
     try {
       for (const size of [1, 5, 17, 60]) {
@@ -1413,6 +1416,7 @@ describe("Stage 1.5", () => {
       expect(maskExec(`a ${t1}`)).toBe("a [REDACTED]");
       await Bun.sleep(20);
       const t2 = createToken(dir); // like `piayn token` from another process; nothing else touches auth
+      await Bun.sleep(1100); // the masking path re-checks auth.json at most once per second (the server also fs.watches it)
       expect(maskExec(`b x${t2}y`)).toBe("b x[REDACTED]y");
       expect(maskExec(`c ${t1}`)).toBe("c [REDACTED]"); // an old token once seen stays masked (in memory only)
     } finally { setTokenHashSource(undefined); }
@@ -1431,5 +1435,258 @@ describe("Stage 1.5", () => {
       expect([args, r.code]).toEqual([args, 2]);
       expect(existsSync(h)).toBe(false);
     }
+  });
+});
+
+describe("Stage 1.6 (token scan fails closed)", () => {
+  const setup = async (name: string) => {
+    const M = await import("../src/mask.ts");
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const dir = join(tmp, name);
+    mkdirSync(dir, { recursive: true });
+    createToken(dir);
+    const auth = new Auth(dir, 0);
+    M.setTokenHashSource(() => auth.currentTokenHash());
+    const fresh = async () => { await Bun.sleep(5); return createToken(dir); };
+    return { M, dir, auth, fresh };
+  };
+  test("R1: a token inside base64url runs of 8193 and 20000 characters is found and masked", async () => {
+    const { M, fresh } = await setup("t16-long");
+    try {
+      for (const len of [8193, 20000]) {
+        for (const at of [0, 4000, len - 43]) {
+          const t = await fresh();
+          const pad = "Zq9_".repeat(len).slice(0, len - 43);
+          const run = pad.slice(0, at) + t + pad.slice(at);
+          expect(run.length).toBe(len);
+          expect(M.findLoginTokens(`x ${run} y`)).toEqual([[2 + at, 2 + at + 43]]);
+          const t2 = await fresh(); // a fresh one for the masking call (a found token is remembered as an exact value)
+          const run2 = pad.slice(0, at) + t2 + pad.slice(at);
+          expect(maskExec(run2)).toBe(`${pad.slice(0, at)}[REDACTED]${pad.slice(at)}`);
+          const t3 = await fresh();
+          expect(maskAll(pad.slice(0, at) + t3 + pad.slice(at))).not.toContain(t3.slice(0, 20));
+        }
+      }
+    } finally { M.setTokenHashSource(undefined); }
+  }, 30000);
+  test("R2: a token after 1.5 MB of 'A' padding: budget exhausted -> display/exec mask [UNSCANNED], tool call refused, input rejected, logged with lengths only", async () => {
+    const { M, fresh } = await setup("t16-budget");
+    const { sendMessage, InputRejected } = await import("../src/agent.ts");
+    const logs: string[] = [];
+    M.setMaskLog((l) => logs.push(l));
+    try {
+      await Bun.sleep(1100); // exhaustion notices are throttled to one per second
+      const pad = "A".repeat(1.5 * 1024 * 1024); // 'A' passes the prefilter: every window is hashed
+      for (const sep of ["", " ", "\n"]) {
+        const t = await fresh();
+        const text = `${pad}${sep}${t}`;
+        const r = M.scanLoginTokens(text);
+        expect(r.found).toEqual([]);
+        expect(r.unscannedFrom).toBe(M.TOKEN_SCAN_BUDGET); // the window where the budget ran out
+        expect(M.scanExhausted(text)).toBe(true);
+        const e = maskExec(text);
+        expect(e).not.toContain(t.slice(0, 10));
+        expect(e).toBe(sep ? `${M.UNSCANNED}${sep}${M.UNSCANNED}` : M.UNSCANNED);
+        const d = maskAll(text);
+        expect(d).not.toContain(t.slice(0, 10));
+        expect(d.length).toBeLessThan(200); // the 1 MiB display cut lands at the start of the padding run
+        expect(M.containsKnownSecret(text)).toBe(true); // fail closed: refuse
+        const msg: any = maskMessage({ content: [{ type: "toolCall", id: "x", name: "bash", arguments: { command: `echo ${text}` } }] } as any);
+        expect(msg.content[0].piaynSecretRefused).toBe(true);
+        expect(JSON.stringify(msg)).not.toContain(t.slice(0, 10));
+        let err: unknown;
+        try { await sendMessage(undefined as any, text); } catch (x) { err = x; }
+        expect(err).toBeInstanceOf(InputRejected);
+        expect((err as Error).message).toContain(`${text.length} characters cannot be fully scanned`);
+      }
+      // a short tail after the padding but no token: still refused (no content-based exceptions)
+      expect(M.containsKnownSecret(`${pad} hello`)).toBe(true);
+      // below the budget nothing is exhausted, and the token is found
+      const t = await fresh();
+      expect(M.scanExhausted(`${"A".repeat(1_400_000)}${t}`)).toBe(false);
+      expect(M.findLoginTokens(`${"A".repeat(1_400_000)}${t}`)).toEqual([[1_400_000, 1_400_043]]);
+      expect(logs.length).toBeGreaterThan(0);
+      for (const l of logs) {
+        expect(l).toMatch(/^token scan budget \(1500000 hashes\) exhausted on a \d+-char text at offset \d+; the rest is treated as unscanned \(fail closed\)/);
+        expect(l).not.toContain("AAAA");
+      }
+    } finally { M.setTokenHashSource(undefined); M.setMaskLog(undefined); }
+  }, 60000);
+  test("R2 minor: a text shorter than 43 characters never consults the hash source", async () => {
+    const M = await import("../src/mask.ts");
+    let calls = 0;
+    M.setTokenHashSource(() => { calls++; return new Uint8Array(32); });
+    try {
+      for (const s of ["", "short", "x".repeat(42)]) { maskExec(s); M.containsKnownSecret(s); M.scanLoginTokens(s); }
+      expect(calls).toBe(0);
+      M.scanLoginTokens("x".repeat(43));
+      expect(calls).toBe(1);
+    } finally { M.setTokenHashSource(undefined); }
+  });
+  test("R3: a 64 KB stream without whitespace never emits a token prefix at the forced flush", async () => {
+    const { M, fresh } = await setup("t16-stream");
+    const { randomBytes } = await import("node:crypto");
+    try {
+      const F = 64 * 1024;
+      for (const kind of ["random", "AAAA"]) {
+        for (const off of [-43, -42, -21, -1, 0, 1, 20, 42, 43, 1000]) {
+          for (const size of [97, 4096, 70000]) {
+            const t = await fresh();
+            const n1 = F + off;
+            const n2 = 3 * F;
+            const fill = (n: number) => kind === "AAAA" ? "A".repeat(n) : randomBytes(Math.ceil(n * 0.75) + 3).toString("base64url").slice(0, n);
+            const a = fill(n1), b = fill(n2);
+            const text = a + t + b;
+            const chunks: string[] = [];
+            const m = new M.StreamMasker((x) => chunks.push(x));
+            for (let i = 0; i < text.length; i += size) m.push(text.slice(i, i + size));
+            const beforeFlush = chunks.length;
+            m.flush();
+            expect(beforeFlush).toBeGreaterThan(0); // forced flushes happened (no whitespace at all)
+            for (const c of chunks) for (let k = 4; k <= 43; k += 13) expect(c.endsWith(t.slice(0, k))).toBe(false);
+            expect(chunks.join("")).toBe(`${a}[REDACTED]${b}`);
+          }
+        }
+      }
+    } finally { M.setTokenHashSource(undefined); }
+  }, 120000);
+  test("R4: the read tool's 50KB cut: a trailing base64url run that may be a token prefix is masked", async () => {
+    const { M, fresh } = await setup("t16-read");
+    const { createReadTool } = await import("@earendil-works/pi-durable/tools");
+    const { cutTail } = await import("../src/agent.ts");
+    const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+    const tool: any = createReadTool();
+    const LIMIT = 50 * 1024;
+    mkdirSync(join(ws, "cut"), { recursive: true });
+    try {
+      for (const [label, filler] of [["spaces", "x "], ["glued", "Q"]] as const) {
+        for (const inToken of [1, 20, 42]) {
+          const t = await fresh();
+          const head = filler.repeat(LIMIT).slice(0, LIMIT - inToken);
+          const f = join(ws, "cut", `${label}-${inToken}.txt`);
+          writeFileSync(f, `${head}${t} tail\nsecond line\n`);
+          const call = { name: "read", arguments: { path: f } };
+          const raw: any = await tool.execute({ path: f }, { env }, ctx);
+          expect(raw.details.truncation.firstLineExceedsLimit).toBe(true);
+          expect(raw.output[0].text.endsWith(t.slice(0, inToken))).toBe(true); // control: the cut splits the token
+          const seen: any = maskExecDeep(cutTail(call, raw)); // what afterTool stores and the model sees
+          const text = seen.output[0].text as string;
+          expect(text.endsWith("[CUT-REDACTED]")).toBe(true);
+          const shown = text.slice(0, -"[CUT-REDACTED]".length);
+          expect((head + t.slice(0, inToken)).startsWith(shown)).toBe(true); // a prefix of what was read...
+          expect(shown.length).toBeLessThanOrEqual(LIMIT - inToken); // ...ending before the token starts
+          expect(shown.length).toBeGreaterThan(LIMIT - 64); // only the tail of the run is masked
+          if (inToken >= 8) expect(JSON.stringify(seen)).not.toContain(t.slice(0, 8));
+        }
+      }
+      // not cut mid-line: unchanged byte for byte (whole lines never split a token)
+      const f = join(ws, "cut", "lines.txt");
+      const body = Array.from({ length: 3000 }, (_, i) => `line ${i} ${"Zq9_".repeat(11)}`).join("\n");
+      writeFileSync(f, body);
+      const raw: any = await tool.execute({ path: f }, { env }, ctx);
+      expect(raw.details.truncation.truncated).toBe(true);
+      expect(raw.details.truncation.firstLineExceedsLimit).toBe(false);
+      expect(cutTail({ name: "read" }, raw)).toEqual(raw);
+      // other tools are never touched
+      expect(cutTail({ name: "bash" }, { output: [{ type: "text", text: "abcQQQQ" }], details: { truncation: { firstLineExceedsLimit: true } } }).output[0].text).toBe("abcQQQQ");
+      expect(M.maskCutTail("x abc")).toBe("x [CUT-REDACTED]");
+      expect(M.maskCutTail(`x ${"Q".repeat(50)}`)).toBe(`x ${"Q".repeat(8)}[CUT-REDACTED]`);
+      expect(M.maskCutTail("ends with space ")).toBe("ends with space ");
+    } finally { M.setTokenHashSource(undefined); }
+  }, 30000);
+  test("display masking of 10 MiB is bounded (1 MiB cut, linear patterns) and never cuts inside a base64url run", async () => {
+    const { randomBytes } = await import("node:crypto");
+    const { DISPLAY_MAX_CHARS, maskSecrets } = await import("../src/mask.ts");
+    const ten = 10 * 1024 * 1024;
+    const words = Array.from({ length: 2000 }, () => randomBytes(6).toString("base64url"));
+    let prose = "";
+    while (prose.length < ten) prose += words[(Math.random() * 2000) | 0] + (Math.random() < 0.1 ? "\n" : " ");
+    const b64 = randomBytes(Math.ceil(ten * 0.75)).toString("base64url").slice(0, ten);
+    const time = (f: () => unknown) => { const t = performance.now(); const r = f(); return [Math.round(performance.now() - t), r] as const; };
+    const [p1, outP] = time(() => maskAll(prose));
+    const [p2, outB] = time(() => maskAll(b64));
+    const [p3] = time(() => maskSecrets(b64.slice(0, 1024 * 1024))); // was quadratic (assignment/URL name scans)
+    console.log(`display: maskAll(10MiB prose)=${p1} ms, maskAll(10MiB single base64url run)=${p2} ms, maskSecrets(1MiB base64url)=${p3} ms`);
+    for (const ms of [p1, p2, p3]) expect(ms).toBeLessThan(1000);
+    expect((outP as string).length).toBeLessThan(DISPLAY_MAX_CHARS + 100);
+    expect(outP as string).toMatch(/\n\[\.\.\. \d+ more characters not shown\]$/);
+    expect(outB as string).toBe(`\n[... ${ten} more characters not shown]`); // the whole text is one run: nothing of it shown
+  }, 60000);
+  test("auth: unparsable auth.json keeps the previous hash; writes are atomic (unique temp, renamed, 600); mask check at most once per second", async () => {
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const { readdirSync } = await import("node:fs");
+    const dir = join(tmp, "t16-auth");
+    mkdirSync(dir, { recursive: true });
+    const t1 = createToken(dir);
+    const auth = new Auth(dir, 0);
+    const h1 = Buffer.from(auth.currentTokenHash()!).toString("hex");
+    for (const bad of ["{not json", "", JSON.stringify({ tokenSha256: "zz" }), JSON.stringify({ other: 1 })]) {
+      writeFileSync(join(dir, "auth.json"), bad);
+      expect(Buffer.from(auth.currentTokenHash()!).toString("hex")).toBe(h1);
+      expect(auth.checkToken(t1)).toBe(true);
+    }
+    await Bun.sleep(5);
+    const t2 = createToken(dir);
+    expect(Buffer.from(auth.currentTokenHash()!).toString("hex")).not.toBe(h1); // a valid file is picked up again
+    expect(auth.checkToken(t2)).toBe(true);
+    expect(auth.checkToken(t1)).toBe(false);
+    for (let i = 0; i < 5; i++) createToken(dir);
+    expect(readdirSync(dir).filter((f) => f.includes(".tmp"))).toEqual([]);
+    expect(statSync(join(dir, "auth.json")).mode & 0o777).toBe(0o600);
+    // rotation race (QA section 8 flake): the server sees the new auth.json while sessions.json still lists an old
+    // session (or it re-saved one mid-rotation): a new token hash drops every session and rewrites sessions.json
+    const srv = new Auth(dir, 0);
+    const ck = srv.newSession();
+    expect(srv.checkSession(ck)).toBe(true);
+    const stale = readFileSync(join(dir, "sessions.json"), "utf8");
+    await Bun.sleep(5);
+    createToken(dir);
+    writeFileSync(join(dir, "sessions.json"), stale);
+    let closed = 0;
+    srv.onChange(() => closed++);
+    srv.reload();
+    expect(closed).toBe(1);
+    expect(srv.checkSession(ck)).toBe(false);
+    expect(JSON.parse(readFileSync(join(dir, "sessions.json"), "utf8"))).toEqual({});
+    expect(new Auth(dir, 0).checkSession(ck)).toBe(false); // nor after a restart
+    // default rate limit: a rotation is seen by the masking path within ~1 s, not on every call
+    const limited = new Auth(dir);
+    const a = Buffer.from(limited.currentTokenHash()!).toString("hex");
+    await Bun.sleep(5);
+    createToken(dir);
+    expect(Buffer.from(limited.currentTokenHash()!).toString("hex")).toBe(a);
+    await Bun.sleep(1050);
+    expect(Buffer.from(limited.currentTokenHash()!).toString("hex")).not.toBe(a);
+  });
+  test("partials: a tool call counts as complete only after its toolcall_end (a later block starting is not enough)", async () => {
+    registerSecret("partial-end-secret-97531864");
+    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
+    const c0 = { type: "toolCall", id: "a", name: "bash", arguments: { command: "echo partial-end-secret-97531864" } };
+    const txt = { type: "text", text: "hello" };
+    const fake = {
+      streamSimple: () => {
+        const s = createAssistantMessageEventStream();
+        (async () => {
+          s.push({ type: "toolcall_delta", contentIndex: 0, delta: "x", partial: { role: "assistant", content: [c0] } } as any);
+          s.push({ type: "text_start", contentIndex: 1, partial: { role: "assistant", content: [c0, txt] } } as any); // no toolcall_end yet
+          s.push({ type: "text_delta", contentIndex: 1, delta: "hello", partial: { role: "assistant", content: [c0, txt] } } as any);
+          s.push({ type: "toolcall_end", contentIndex: 0, toolCall: c0, partial: { role: "assistant", content: [c0, txt] } } as any);
+          s.push({ type: "text_delta", contentIndex: 1, delta: "!", partial: { role: "assistant", content: [c0, txt] } } as any);
+          const m: any = { role: "assistant", content: [c0, txt], stopReason: "toolUse" };
+          s.push({ type: "done", reason: "toolUse", message: m } as any);
+          s.end(m);
+        })();
+        return s;
+      },
+    };
+    const seen: any[] = [];
+    for await (const e of (maskingModels(fake) as any).streamSimple()) { expect(JSON.stringify(e)).not.toContain("partial-end-secret"); seen.push(e); }
+    const end = seen.findIndex((e) => e.type === "toolcall_end");
+    const before = seen.slice(0, end).filter((e) => e.partial && e.contentIndex === 1); // a later block is streaming
+    expect(before.length).toBeGreaterThan(0);
+    for (const e of before) expect(e.partial.content[0].arguments).toEqual({});
+    const after = seen.slice(end).filter((e) => e.partial);
+    expect(after.length).toBeGreaterThanOrEqual(2);
+    for (const e of after) expect(e.partial.content[0].arguments).toEqual({ command: "echo [REDACTED]" });
   });
 });

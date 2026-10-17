@@ -25,7 +25,9 @@ export const SECRET_PATTERNS: RegExp[] = [
 ];
 // key = value / key: value / "key": "value". Which names count is up to secretName: whole words only.
 // The value never includes brackets, parentheses, colons, "=" or "$", so code punctuation is never swallowed.
-const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"'`,;()[\]{}<>=:$][^\s"'`,;()[\]{}<>]{5,})/g;
+// The name is capped at 128 characters: an unbounded name made this quadratic on long separator-free runs
+// (every word boundary inside the run rescanned it to the end).
+const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]{0,127})(["']?\s*[:=]\s*["']?)([^\s"'`,;()[\]{}<>=:$][^\s"'`,;()[\]{}<>]{5,})/g;
 /** A code expression rather than a literal: a (dotted) identifier without digits, e.g. `default_password`, `form.password.value`. */
 const IDENTIFIER_EXPR = /^[A-Za-z_][A-Za-z_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 /** Words that make a name a secret on their own (`GITHUB_TOKEN`, `client_secret`, `authorization`). */
@@ -48,7 +50,7 @@ export function secretName(name: string): boolean {
 }
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/g;
 /** `scheme://user:password@host`: the password part. */
-const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi;
+const URL_USERINFO = /(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]+:)[^\s@/]+@/gi;
 const URL_SECRET = /([?&](?:token|key|api_key|apikey|access_token|secret|password)=)[^&\s#"']+/gi;
 
 /** The text with anything that looks like a key, token, or password replaced by [REDACTED]. */
@@ -130,41 +132,60 @@ export function containsKnownSecretDeep(value: unknown): boolean {
 // hash, so the token is found even when glued to other base64url characters ("abc<token>def"). Only an exact hash
 // match masks: no false positives are possible. A token found this way is then also kept as an exact known value (in
 // memory only, like a token seen in a login), so later occurrences are masked by exact match, at any length.
-// Cost bounds (measured, see README): the token is 32 random bytes = 256 bits in 43 characters (258 bits), so its last
-// character carries 4 bits and its two low bits are 0: only 16 of the 64 characters can end a token (A E I M Q U Y c g
-// k o s w 0 4 8); other windows are skipped without hashing (3/4 of random text). Runs longer than TOKEN_RUN_CAP
-// characters are not scanned, and at most TOKEN_SCAN_BUDGET windows are hashed per call (a 10 MiB worst case stays
-// well under 1 s).
+// Cost bound: the token is 32 random bytes = 256 bits in 43 characters (258 bits), so its last character carries 4 bits
+// and its two low bits are 0: only 16 of the 64 characters can end a token (A E I M Q U Y c g k o s w 0 4 8); other
+// windows are skipped without hashing. At most TOKEN_SCAN_BUDGET windows are hashed per call (runs of any length are
+// scanned). FAIL CLOSED: when the budget runs out, every base64url run of 43+ characters from the run where it ran out
+// onward is replaced by "[UNSCANNED]" (display and storage alike), containsKnownSecret() answers true (tool calls are
+// refused), and user input that cannot be fully scanned is rejected (scanExhausted(); agent.ts). Exhaustion is logged
+// with lengths only.
 export const TOKEN_LENGTH = 43;
-export const TOKEN_RUN_CAP = 8192;
 export const TOKEN_SCAN_BUDGET = 1_500_000;
+export const UNSCANNED = "[UNSCANNED]";
 const B64_RUN = /[A-Za-z0-9_-]{43,}/g;
 const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const IS_B64 = new Uint8Array(128);
+for (let i = 0; i < 64; i++) IS_B64[B64_ALPHABET.charCodeAt(i)] = 1;
 const CAN_END = new Uint8Array(128);
 for (let i = 0; i < 64; i += 4) CAN_END[B64_ALPHABET.charCodeAt(i)] = 1;
 let tokenHash: (() => Uint8Array | undefined) | undefined;
-/** Source of the current login-token sha256 (re-checked once per masking call, so a rotated token counts at once). */
+/** Source of the current login-token sha256 (consulted once per masking call; auth.ts rate-limits its file check). */
 export function setTokenHashSource(fn: (() => Uint8Array | undefined) | undefined): void {
     tokenHash = fn;
+}
+let maskLog: ((line: string) => void) | undefined;
+let lastExhaustLog = 0, suppressed = 0;
+/** Where budget-exhaustion notices go (server.log). Lengths only, never content; at most one line per second. */
+export function setMaskLog(fn: ((line: string) => void) | undefined): void {
+    maskLog = fn;
+}
+function logExhausted(textLength: number, unscannedFrom: number) {
+    const now = Date.now();
+    if (now - lastExhaustLog < 1000) { suppressed++; return; }
+    lastExhaustLog = now;
+    maskLog?.(`token scan budget (${TOKEN_SCAN_BUDGET} hashes) exhausted on a ${textLength}-char text at offset ${unscannedFrom}; the rest is treated as unscanned (fail closed)${suppressed ? `; ${suppressed} more since the last notice` : ""}`);
+    suppressed = 0;
 }
 const sameBytes = (a: Uint8Array, b: Uint8Array) => {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
     return true;
 };
-/** [start, end) ranges of the login token inside text (sliding sha256 window over base64url runs, bounded). */
-export function findLoginTokens(text: string): Array<[number, number]> {
+/** Result of one bounded scan: token ranges, and where scanning stopped (-1: the whole text was scanned). */
+export type TokenScan = { found: Array<[number, number]>; unscannedFrom: number };
+/** Sliding sha256 window over every base64url run of 43+ characters, bounded by TOKEN_SCAN_BUDGET hashes. */
+export function scanLoginTokens(text: string): TokenScan {
+    if (text.length < TOKEN_LENGTH) return { found: [], unscannedFrom: -1 }; // before touching the hash source
     let h: Uint8Array | undefined;
     try { h = tokenHash?.(); } catch { h = undefined; }
-    if (!h || text.length < TOKEN_LENGTH) return [];
+    if (!h) return { found: [], unscannedFrom: -1 };
     const found: Array<[number, number]> = [];
     let budget = TOKEN_SCAN_BUDGET;
     for (const m of text.matchAll(B64_RUN)) {
         const run = m[0];
-        if (run.length > TOKEN_RUN_CAP) continue;
         for (let k = 0; k + TOKEN_LENGTH <= run.length;) {
             if (CAN_END[run.charCodeAt(k + TOKEN_LENGTH - 1)]) {
-                if (budget-- <= 0) return found;
+                if (budget-- <= 0) return { found, unscannedFrom: m.index! + k };
                 if (sameBytes(Bun.SHA256.hash(run.slice(k, k + TOKEN_LENGTH)) as Uint8Array, h)) {
                     found.push([m.index! + k, m.index! + k + TOKEN_LENGTH]);
                     k += TOKEN_LENGTH;
@@ -174,28 +195,55 @@ export function findLoginTokens(text: string): Array<[number, number]> {
             k++;
         }
     }
-    return found;
+    return { found, unscannedFrom: -1 };
+}
+/** Token ranges only (tests, callers that do their own fail-closed handling). */
+export function findLoginTokens(text: string): Array<[number, number]> {
+    return scanLoginTokens(text).found;
+}
+/** True when the token scan cannot cover this whole text within the budget (callers reject such input). */
+export function scanExhausted(text: string): boolean {
+    return scanLoginTokens(text).unscannedFrom >= 0;
 }
 
 const maskKnown = (text: string) => {
     let out = text;
     for (const s of known) if (out.includes(s)) out = out.split(s).join("[REDACTED]");
-    if (tokenHash) {
-        const ranges = findLoginTokens(out);
-        for (let i = ranges.length - 1; i >= 0; i--) {
-            const [a, b] = ranges[i]!;
-            known.add(out.slice(a, b)); // memory only: from now on an exact known value
-            out = out.slice(0, a) + "[REDACTED]" + out.slice(b);
-        }
+    if (!tokenHash || out.length < TOKEN_LENGTH) return out;
+    const { found, unscannedFrom } = scanLoginTokens(out);
+    for (const [a, b] of found) known.add(out.slice(a, b)); // memory only: from now on an exact known value
+    let tail = "";
+    let ranges = found;
+    if (unscannedFrom >= 0) {
+        logExhausted(out.length, unscannedFrom);
+        // the run where the budget ran out, and every later run of 43+ base64url characters, is not shown/stored
+        let from = unscannedFrom;
+        while (from > 0 && IS_B64[out.charCodeAt(from - 1)]) from--;
+        tail = out.slice(from).replace(B64_RUN, UNSCANNED);
+        out = out.slice(0, from);
+        ranges = found.filter(([, b]) => b <= from);
     }
-    return out;
+    for (let i = ranges.length - 1; i >= 0; i--) {
+        const [a, b] = ranges[i]!;
+        out = out.slice(0, a) + "[REDACTED]" + out.slice(b);
+    }
+    return out + tail;
 };
 
-/** True if the text contains an exact registered secret value (or the login token, by hash). */
+/** True if the text contains an exact registered secret value or the login token (by hash); true if not scannable. */
 export function containsKnownSecret(text: string): boolean {
     for (const s of known) if (text.includes(s)) return true;
-    if (tokenHash && findLoginTokens(text).length) return true;
-    return false;
+    if (!tokenHash || text.length < TOKEN_LENGTH) return false;
+    const { found, unscannedFrom } = scanLoginTokens(text);
+    if (unscannedFrom >= 0) { logExhausted(text.length, unscannedFrom); return true; } // fail closed: refuse
+    return found.length > 0;
+}
+
+/** Longest registered exact value (streaming hold-back must keep at least that much minus one). */
+export function longestKnownSecret(): number {
+    let n = 0;
+    for (const s of known) if (s.length > n) n = s.length;
+    return n;
 }
 
 /** Execution level: exact known secret values only (no patterns, no heuristics). */
@@ -203,9 +251,33 @@ export function maskExec(text: string): string {
     return maskKnown(text);
 }
 
-/** Display level (UI, logs): exact known secret values first, then every pattern and heuristic. */
+/** Display masking processes at most this many characters of one string; the rest is cut (shown as a note). */
+export const DISPLAY_MAX_CHARS = 1024 * 1024;
+/**
+ * Display level (UI, logs): exact known secret values first, then every pattern and heuristic. Strings longer than
+ * DISPLAY_MAX_CHARS are cut first (pattern masking of 10 MiB took ~3 s of blocking CPU); the cut point is moved back
+ * to before a base64url run it would split, so no token prefix is shown.
+ */
 export function maskAll(text: string): string {
+    if (text.length > DISPLAY_MAX_CHARS) {
+        let cut = DISPLAY_MAX_CHARS;
+        while (cut > 0 && IS_B64[text.charCodeAt(cut - 1)] && IS_B64[text.charCodeAt(cut)]) cut--;
+        return `${maskSecrets(maskKnown(text.slice(0, cut))).text}\n[... ${text.length - cut} more characters not shown]`;
+    }
     return maskSecrets(maskKnown(text)).text;
+}
+
+/**
+ * For a text cut at a size limit (the read tool's truncation): a base64url run ending exactly at the cut may be the
+ * prefix of a token whose rest was cut off, which no hash can recognize. Its last (up to) 42 characters are masked.
+ */
+export function maskCutTail(text: string): string {
+    let i = text.length;
+    while (i > 0 && IS_B64[text.charCodeAt(i - 1)]) i--;
+    const run = text.length - i;
+    if (run === 0) return text;
+    const keep = Math.max(0, run - (TOKEN_LENGTH - 1)); // a full token in the run was already checked by the scan
+    return `${text.slice(0, i + keep)}[CUT-REDACTED]`;
 }
 
 const deep = (fn: (s: string) => string) => function walk<T>(value: T): T {
@@ -255,7 +327,7 @@ export class StreamMasker {
         this.pending += chunk;
         const cut = safeCut(this.pending);
         if (cut <= 0) {
-            if (this.pending.length > 64 * 1024) this.flush(); // no whitespace at all for 64 KB: emit masked anyway
+            if (this.pending.length > 64 * 1024) this.forcedFlush(); // no whitespace for 64 KB: release a safe part
             return;
         }
         const out = this.pending.slice(0, cut);
@@ -264,5 +336,28 @@ export class StreamMasker {
     }
     flush() {
         if (this.pending) { const out = this.pending; this.pending = ""; this.emit(this.mask(out)); }
+    }
+    /**
+     * 64 KB without whitespace: release everything except a tail that could still be the start of a secret. The tail
+     * kept is at least max(42, longest known secret - 1) characters; the cut prefers the start of a trailing base64url
+     * run (kept whole when it is not longer than 1 KB) and is moved back before any token or known secret that would
+     * straddle it, so nothing emitted can be a secret prefix.
+     */
+    private forcedFlush() {
+        const p = this.pending;
+        const hold = Math.max(TOKEN_LENGTH - 1, longestKnownSecret() - 1);
+        let cut = p.length - hold;
+        let runStart = p.length;
+        while (runStart > 0 && IS_B64[p.charCodeAt(runStart - 1)]) runStart--;
+        if (runStart <= cut && cut - runStart <= 1024) cut = runStart;
+        for (const [a, b] of findLoginTokens(p)) if (a < cut && b > cut) cut = a;
+        for (const sec of known) {
+            for (let i = p.indexOf(sec, Math.max(0, cut - sec.length + 1)); i >= 0 && i < cut; i = p.indexOf(sec, i + 1)) {
+                if (i + sec.length > cut) { cut = i; break; }
+            }
+        }
+        if (cut <= 0) return;
+        this.pending = p.slice(cut);
+        this.emit(this.mask(p.slice(0, cut)));
     }
 }

@@ -185,17 +185,14 @@ function errorMessageFor(e: unknown): any {
 }
 
 // A streaming partial: text/thinking hold back their tail; tool arguments are empty while a call is still streaming.
-// A completed call (its toolcall_end was seen, or a later content block has started) keeps its exact-masked arguments
-// in every later partial, so the live view never reverts to {}.
+// A call counts as complete only once its toolcall_end has been received; from then on it keeps its exact-masked
+// arguments in every later partial, so the live view never reverts to {}.
 function maskPartial(event: any, completed: Set<number>) {
   if (event.type === "toolcall_end" && Number.isInteger(event.contentIndex)) completed.add(event.contentIndex);
   const partial = maskMessage(event.partial, true);
   const orig = event.partial?.content;
   if (Array.isArray(partial?.content) && Array.isArray(orig)) {
-    const current = Number.isInteger(event.contentIndex) ? event.contentIndex : orig.length - 1;
-    orig.forEach((p: any, i: number) => {
-      if (p?.type === "toolCall" && (completed.has(i) || i < current)) partial.content[i] = maskContent(p, false);
-    });
+    orig.forEach((p: any, i: number) => { if (p?.type === "toolCall" && completed.has(i)) partial.content[i] = maskContent(p, false); });
   }
   return partial;
 }

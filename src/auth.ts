@@ -1,23 +1,28 @@
 // Login token: stored only as a SHA-256 hash (data/auth.json, 600). Browser sessions: random cookie value, stored hashed
 // (data/sessions.json, 600). Comparisons use crypto.timingSafeEqual. Nothing here is ever logged.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest();
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 
+// Atomic replace: a unique temp file (exclusive create, 600), fsync, then rename over the target. A reader sees the old
+// or the new file, never a partial one; two writers never share a temp file.
 function writePrivate(path: string, data: string) {
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, data, { mode: 0o600 });
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = openSync(tmp, "wx", 0o600);
+  try { writeSync(fd, data); fsyncSync(fd); } finally { closeSync(fd); }
   chmodSync(tmp, 0o600);
   renameSync(tmp, path);
 }
 
 export function createToken(dataDir: string): string {
   const token = randomBytes(32).toString("base64url");
-  writePrivate(join(dataDir, "auth.json"), JSON.stringify({ tokenSha256: sha256(token).toString("hex"), createdAt: Date.now() }));
   writePrivate(join(dataDir, "sessions.json"), "{}"); // a new token logs everyone out
+  // auth.json last: its replacement is what a running server reacts to (and a reload that sees a new hash drops every
+  // session without reading sessions.json, so a server racing these two writes never keeps an old session).
+  writePrivate(join(dataDir, "auth.json"), JSON.stringify({ tokenSha256: sha256(token).toString("hex"), createdAt: Date.now() }));
   return token;
 }
 
@@ -25,10 +30,12 @@ export class Auth {
   private tokenHash: Buffer | undefined;
   private sessions = new Map<string, number>(); // sha256(cookie) hex -> expiry
   private stamp = "";
+  private lastMaskCheck = 0;
   /** Bumped whenever the token changes (e.g. `piayn token` while the server runs); listeners close their streams. */
   generation = 0;
   private listeners = new Set<() => void>();
-  constructor(private dataDir: string) { this.reload(); }
+  /** maskCheckMs: minimum interval between auth.json checks from the masking hot path (tests pass 0). */
+  constructor(private dataDir: string, private maskCheckMs = 1000) { this.reload(); }
   /**
    * Re-reads auth.json/sessions.json when auth.json changed on disk (a cheap stat per call). `piayn token` replaces
    * both files, so a new token takes effect immediately and every old browser session is dropped.
@@ -38,12 +45,24 @@ export class Auth {
     let stamp = "";
     try { const st = statSync(f); stamp = `${st.ino}:${st.mtimeMs}:${st.size}`; } catch {}
     if (stamp === this.stamp) return;
+    let hash: Buffer | undefined;
+    if (existsSync(f)) {
+      try {
+        const hex = JSON.parse(readFileSync(f, "utf8")).tokenSha256;
+        if (typeof hex !== "string" || !/^[0-9a-f]{64}$/.test(hex)) throw new Error("bad tokenSha256");
+        hash = Buffer.from(hex, "hex");
+      } catch {
+        return; // unreadable/unparsable: keep the previous hash and sessions; the stamp is not advanced, so retry later
+      }
+    }
     const first = this.stamp === "" && this.generation === 0 && this.tokenHash === undefined;
+    const rotated = !first && !(hash && this.tokenHash && hash.equals(this.tokenHash));
     this.stamp = stamp;
-    this.tokenHash = existsSync(f) ? Buffer.from(JSON.parse(readFileSync(f, "utf8")).tokenSha256, "hex") : undefined;
+    this.tokenHash = hash;
     this.sessions.clear();
     const s = join(this.dataDir, "sessions.json");
-    try { for (const [k, v] of Object.entries<number>(JSON.parse(readFileSync(s, "utf8")))) if (v > Date.now()) this.sessions.set(k, v); } catch {}
+    if (!rotated) try { for (const [k, v] of Object.entries<number>(JSON.parse(readFileSync(s, "utf8")))) if (v > Date.now()) this.sessions.set(k, v); } catch {}
+    else try { this.persist(); } catch {} // a new token: no session survives, even one this process saved mid-rotation
     if (!first) { this.generation++; for (const l of this.listeners) l(); }
   }
   onChange(l: () => void): () => void { this.listeners.add(l); return () => this.listeners.delete(l); }
@@ -54,11 +73,13 @@ export class Auth {
     return timingSafeEqual(sha256(token), this.tokenHash);
   }
   /**
-   * The current token's sha256, for masking (mask.ts compares token-shaped windows with it). Re-checks auth.json first
-   * (one stat; a re-read only when it changed), so a token rotated by `piayn token` while the server runs counts at once.
+   * The current token's sha256, for masking (mask.ts compares token-shaped windows with it). Re-checks auth.json at most
+   * once per second (one stat; a re-read only when it changed), so a token rotated by `piayn token` while the server runs
+   * counts within 1 s (login/Bearer checks still re-check on every request).
    */
   currentTokenHash(): Uint8Array | undefined {
-    this.reload();
+    const now = Date.now();
+    if (now - this.lastMaskCheck >= this.maskCheckMs) { this.lastMaskCheck = now; this.reload(); } // hot path: at most one stat/s
     return this.tokenHash;
   }
   newSession(): string {

@@ -5,7 +5,7 @@ import { createRegistry, defineDoc, defineExtension, Harness, hook, section, Too
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { containsKnownSecretDeep, maskAll, maskDeep, maskExec, maskExecDeep } from "./mask.ts";
+import { containsKnownSecretDeep, maskAll, maskCutTail, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 
@@ -50,7 +50,7 @@ export async function openAgent(opts: AgentOptions) {
       },
       // Execution-level masking of every tool result before it is stored or sent to the model: exact known secret values
       // only, so a read result equals the file on disk unless it holds one of the server's own secrets.
-      afterTool: (_call, result) => maskExecDeep(result) as any, // output, details and diagnostics
+      afterTool: (call, result) => maskExecDeep(cutTail(call, result)) as any, // output, details and diagnostics
     })],
     sections: [
       section("preamble", () => [
@@ -101,7 +101,22 @@ export async function getSession(agent: Agent, id: string) {
   return meta?.createdAt ? conv : undefined; // only sessions created through piayn
 }
 
+/** Input the server refuses to store (the login-token scan could not cover it; see mask.ts, fail closed). */
+export class InputRejected extends Error {}
+
+// The read tool cuts a line longer than its byte limit (50KB) mid-line: a base64url run ending at that cut may be the
+// start of a token whose rest was cut off (no hash can recognize a prefix), so the run's last (up to) 42 characters are
+// masked. Other truncation (by lines, or bytes at a line boundary) only outputs whole lines, which never split a token.
+export function cutTail(call: any, result: any) {
+  const t = result?.details?.truncation;
+  if (call?.name !== "read" || !t?.firstLineExceedsLimit || !Array.isArray(result.output)) return result;
+  const out = [...result.output];
+  for (let i = out.length - 1; i >= 0; i--) if (out[i]?.type === "text") { out[i] = { ...out[i], text: maskCutTail(out[i].text) }; break; }
+  return { ...result, output: out };
+}
+
 export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel) {
+  if (scanExhausted(text)) throw new InputRejected(`message refused: ${text.length} characters cannot be fully scanned for secrets (token scan budget); send it in smaller parts`);
   // The server's thinking level applies to every session, also ones created under an earlier setting.
   if (thinkingLevel && (await conv.agent(context)).thinkingLevel !== thinkingLevel) await conv.configure({ thinkingLevel }, context);
   await conv.commit(async (tx: any) => {
