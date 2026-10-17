@@ -25,23 +25,66 @@ export const SECRET_PATTERNS: RegExp[] = [
     /(?:(?<![A-Za-z0-9_-])|(?<=\\[nrt]))eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
 ];
 // PEM private-key blocks are masked by maskPem (a linear scan), not a regex: "BEGIN[\s\S]*?END" rescanned the rest
-// of the text from every BEGIN when no END follows, O(n^2).
-const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
-const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
-/** Every complete `-----BEGIN … PRIVATE KEY----- … -----END … PRIVATE KEY-----` block replaced by `rep`. Linear. */
+// of the text from every BEGIN when no END follows, O(n^2). Headers: `-----BEGIN … PRIVATE KEY-----` and PGP's
+// `… PRIVATE KEY BLOCK-----`, any case. Certificates, public keys and PuTTY .ppk files are not matched.
+const PEM_HDR = "-----%s [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----";
+const PEM_BEGIN = new RegExp(PEM_HDR.replace("%s", "BEGIN"), "gi");
+const PEM_END = new RegExp(PEM_HDR.replace("%s", "END"), "gi");
+const PEM_END_ONE = new RegExp(PEM_HDR.replace("%s", "END"), "i");
+const IS_PEM_BODY = new Uint8Array(128); // base64 body characters (plus = padding)
+for (const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") IS_PEM_BODY[c.charCodeAt(0)] = 1;
+/**
+ * Private-key material replaced by `rep` (display level). Linear. A BEGIN with its END: the whole block. A BEGIN with
+ * no END after it (a cut or partial key): from BEGIN to the end of the text. An END with no BEGIN before it: the END
+ * line and the base64 body lines right above it (only base64 characters, optional \r; equal width except the last).
+ */
 export function maskPem(text: string, rep: () => string = () => "[REDACTED]"): string {
-    if (!text.includes("-----BEGIN ")) return text;
+    if (!/-----(?:BEGIN|END) /i.test(text)) return text;
     let out = "", pos = 0;
-    PEM_BEGIN.lastIndex = 0;
-    for (let b = PEM_BEGIN.exec(text); b; b = PEM_BEGIN.exec(text)) {
-        PEM_END.lastIndex = b.index + b[0].length;
+    // next match at or after `pos` for each regex, cached until passed (no rescans: linear even with many headers)
+    let nb: RegExpExecArray | null | undefined, ne: RegExpExecArray | null | undefined;
+    const next = (re: RegExp, cur: RegExpExecArray | null | undefined) => {
+        if (cur === null || (cur && cur.index >= pos)) return cur;
+        re.lastIndex = pos;
+        return re.exec(text);
+    };
+    for (;;) {
+        nb = next(PEM_BEGIN, nb);
+        ne = next(PEM_END, ne);
+        if (ne && (!nb || ne.index < nb.index)) {
+            // an END with no BEGIN: mask it and the whole base64 lines directly above it (only lines not yet emitted)
+            let from = ne.index;
+            let bottom: number | undefined, width: number | undefined;
+            if (from === 0 || text[from - 1] === "\n") {
+                while (from - 1 >= pos && text[from - 1] === "\n") {
+                    let end = from - 1;
+                    if (end > pos && text[end - 1] === "\r") end--;
+                    let ls = end;
+                    while (ls > pos && IS_PEM_BODY[text.charCodeAt(ls - 1)]) ls--;
+                    if (ls === end) break; // an empty or non-base64 line ends the body
+                    if (!(ls === 0 || text[ls - 1] === "\n")) break; // the line has other characters before
+                    // PEM bodies are fixed-width lines (usually 64) and only the last one is shorter: lines above the
+                    // bottom one must all have one width, at least the bottom line's (so `intro` above is not taken)
+                    const len = end - ls;
+                    if (bottom === undefined) bottom = len;
+                    else if (width === undefined) { if (len < bottom) break; width = len; }
+                    else if (len !== width) break;
+                    from = ls;
+                }
+            }
+            out += text.slice(pos, from) + rep();
+            pos = ne.index + ne[0].length;
+            continue;
+        }
+        if (!nb) break;
+        PEM_END.lastIndex = nb.index + nb[0].length;
         const e = PEM_END.exec(text);
-        if (!e) break; // no END after this BEGIN, so none after any later BEGIN either
-        out += text.slice(pos, b.index) + rep();
-        pos = PEM_END.lastIndex;
-        PEM_BEGIN.lastIndex = pos;
+        out += text.slice(pos, nb.index) + rep();
+        if (!e) { pos = text.length; break; } // no END: the rest of the text may be key material
+        pos = e.index + e[0].length;
+        ne = e; // consumed; the next lookup starts past it
     }
-    return pos === 0 ? text : out + text.slice(pos);
+    return pos === 0 && out === "" ? text : out + text.slice(pos);
 }
 // key = value / key: value / "key": "value". Which names count is up to secretName: whole words only.
 // The value never includes brackets, parentheses, colons, "=" or "$", so code punctuation is never swallowed.
@@ -355,7 +398,8 @@ export const maskExecDeep: <T>(value: T) => T = deep(maskExec);
 export const HOLD_BACK = 128;
 /**
  * The part of a growing text that is safe to show while it streams: everything up to the last whitespace at least
- * HOLD_BACK characters before the end (secrets do not contain whitespace, so no secret straddles the cut), masked.
+ * max(HOLD_BACK, longest known secret - 1) characters before the end and outside every known-secret occurrence (see
+ * safeCut), masked.
  */
 export function maskedStreamingPrefix(text: string, mask: (s: string) => string = maskExec): string {
     const cut = safeCut(text);
@@ -365,44 +409,57 @@ export function maskedStreamingPrefix(text: string, mask: (s: string) => string 
 /**
  * maskedStreamingPrefix for one growing text (a streamed text/thinking block), incremental: the part already released
  * is cached and only the newly safe part is masked, so a long stream costs O(n) masking instead of O(n^2). Cuts are at
- * whitespace (and never inside an open PEM block), which no secret or token straddles, so masking piece by piece gives
- * the same result. If the text does not extend the cached prefix, it starts over.
+ * whitespace, never inside a known secret (even one containing whitespace) or an open PEM block, so masking piece by
+ * piece gives the same result. If the text does not extend the cached prefix, it starts over.
  */
 export class StreamingPrefix {
-    private srcLen = 0; // length of the raw prefix already masked (a safe cut)
-    private srcTail = ""; // its last 256 characters: a cheap check that the next text extends it
+    private src = ""; // the raw prefix already masked (ends at a safe cut)
     private out = "";
     constructor(private mask: (s: string) => string = maskExec) {}
     get(text: string): string {
-        // Streamed blocks only grow; if this text does not extend the cached prefix, start over. (Everything returned
-        // went through mask() either way, so a wrong guess could only show stale masked text, never an unmasked one.)
-        if (this.srcLen && (text.length < this.srcLen || !text.startsWith(this.srcTail, this.srcLen - this.srcTail.length))) this.reset();
-        let cut = safeCut(text, this.srcLen);
-        if (cut < this.srcLen) { this.reset(); cut = safeCut(text); } // the safe point moved back: recompute
-        if (cut > this.srcLen) {
-            this.out += this.mask(text.slice(this.srcLen, cut));
-            this.srcLen = cut;
-            this.srcTail = text.slice(Math.max(0, cut - 256), cut);
+        // Streamed blocks only grow; if this text does not extend the cached prefix (full comparison), start over.
+        if (this.src && !text.startsWith(this.src)) this.reset();
+        let cut = safeCut(text, this.src.length);
+        if (cut < this.src.length) { this.reset(); cut = safeCut(text); } // the safe point moved back: recompute
+        if (cut > this.src.length) {
+            this.out += this.mask(text.slice(this.src.length, cut));
+            this.src = text.slice(0, cut);
         }
         return this.out;
     }
-    private reset() { this.srcLen = 0; this.srcTail = ""; this.out = ""; }
+    private reset() { this.src = ""; this.out = ""; }
 }
 
 /**
- * Length of the prefix that can be masked and released now: up to the last whitespace at least HOLD_BACK characters
- * before the end, and never past the start of an unterminated PEM private-key block (which spans lines).
+ * Length of the prefix that can be masked and released now: up to the last whitespace at least
+ * max(HOLD_BACK, longest known secret - 1) characters before the end, never inside an occurrence of a known secret
+ * (which may itself contain whitespace: a `Bearer …` header value, a passphrase), and never past the start of an
+ * unterminated PEM private-key block (which spans lines).
+ * Why that is enough: with that hold-back, any secret starting before the cut is already complete in `text`, so a
+ * straddling occurrence is found by search and the cut moves before it; nothing released can end in a secret's prefix.
  */
 function safeCut(text: string, from = 0): number {
-    const limit = text.length - HOLD_BACK;
+    const limit = text.length - Math.max(HOLD_BACK, longestKnownSecret() - 1);
     if (limit <= 0) return 0;
-    let cut = Math.max(text.lastIndexOf(" ", limit), text.lastIndexOf("\n", limit), text.lastIndexOf("\t", limit)) + 1;
+    const wsBefore = (i: number) => Math.max(text.lastIndexOf(" ", i), text.lastIndexOf("\n", i), text.lastIndexOf("\t", i)) + 1;
+    let cut = wsBefore(limit);
+    for (let prev = -1; cut > 0 && cut !== prev;) {
+        prev = cut;
+        for (const sec of known) {
+            for (let i = text.indexOf(sec, Math.max(0, cut - sec.length + 1)); i >= 0 && i < cut; i = text.indexOf(sec, i + 1)) {
+                if (i + sec.length > cut) { cut = wsBefore(i - 1); break; } // back to whitespace before the secret
+            }
+        }
+    }
+    if (cut <= 0) return 0;
     // `from`: a previous cut of the same growing text; no open PEM block started before it (else it would not have
     // been a cut), so only [from, cut] is searched.
     let begin = -1;
-    if (from === 0) begin = text.lastIndexOf("-----BEGIN", cut);
-    else for (let i = text.indexOf("-----BEGIN", from); i >= 0 && i <= cut; i = text.indexOf("-----BEGIN", i + 1)) begin = i;
-    if (begin >= 0 && !/-----END [A-Z ]*PRIVATE KEY-----/.test(text.slice(begin))) cut = Math.min(cut, begin);
+    for (const tag of ["-----BEGIN", "-----begin"]) {
+        if (from === 0) begin = Math.max(begin, text.lastIndexOf(tag, cut));
+        else for (let i = text.indexOf(tag, from); i >= 0 && i <= cut; i = text.indexOf(tag, i + 1)) begin = Math.max(begin, i);
+    }
+    if (begin >= 0 && !PEM_END_ONE.test(text.slice(begin))) cut = Math.min(cut, begin);
     return cut;
 }
 
@@ -437,10 +494,17 @@ export class StreamMasker {
         let runStart = p.length;
         while (runStart > 0 && IS_B64[p.charCodeAt(runStart - 1)]) runStart--;
         if (runStart <= cut && cut - runStart <= 1024) cut = runStart;
-        for (const [a, b] of findLoginTokens(p)) if (a < cut && b > cut) cut = a;
-        for (const sec of known) {
-            for (let i = p.indexOf(sec, Math.max(0, cut - sec.length + 1)); i >= 0 && i < cut; i = p.indexOf(sec, i + 1)) {
-                if (i + sec.length > cut) { cut = i; break; }
+        // Moving the cut back for one secret can make another one straddle it: repeat until stable. A token straddling
+        // the cut lies within TOKEN_LENGTH - 1 characters on either side of it, so only that window is scanned here
+        // (scanning all of `p` hashed the whole text twice: here and again in mask() below, the scan that masks).
+        for (let prev = -1; cut !== prev && cut > 0;) {
+            prev = cut;
+            const lo = Math.max(0, cut - TOKEN_LENGTH + 1);
+            for (const [a, b] of findLoginTokens(p.slice(lo, cut + TOKEN_LENGTH - 1))) if (lo + a < cut && lo + b > cut) { cut = lo + a; break; }
+            for (const sec of known) {
+                for (let i = p.indexOf(sec, Math.max(0, cut - sec.length + 1)); i >= 0 && i < cut; i = p.indexOf(sec, i + 1)) {
+                    if (i + sec.length > cut) { cut = i; break; }
+                }
             }
         }
         if (cut <= 0) return;

@@ -1693,7 +1693,7 @@ describe("Stage 1.6 (token scan fails closed)", () => {
 
 describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warnings, incremental streaming)", () => {
   // Worst cases: every pattern prefix repeated (glued, spaced, line-separated), plus plain runs, at 1 MiB.
-  const PREFIXES = ["sk-ant-", "sk-", "sk-proj-", "ghp_", "github_pat_", "xoxb-", "AKIA", "AIza", "glpat-", "eyJ", "eyJ-", "eyJa.", "eyJaaaaaaaaaaa.", "eyJaaaaaaaaaaa.bbbbbbbbbbbb.", "\\neyJ", "\\nsk-", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----\n", "-----BEGIN ", "-----BEGIN AAAA", "-----END PRIVATE KEY-----", "Bearer ", "Basic\t", "Bearer", "a://b:", "http://", "x://", "?token=", "&key=", "token=", "a.token=", "--password=", "api-key:", "x-", "a.", "a", "-", "_", "9"];
+  const PREFIXES = ["sk-ant-", "sk-", "sk-proj-", "ghp_", "github_pat_", "xoxb-", "AKIA", "AIza", "glpat-", "eyJ", "eyJ-", "eyJa.", "eyJaaaaaaaaaaa.", "eyJaaaaaaaaaaa.bbbbbbbbbbbb.", "\\neyJ", "\\nsk-", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----\n", "-----BEGIN ", "-----BEGIN AAAA", "-----END PRIVATE KEY-----", "Bearer ", "Basic\t", "Bearer", "a://b:", "http://", "x://", "?token=", "&key=", "token=", "a.token=", "--password=", "api-key:", "x-", "a.", "a", "-", "_", "9", "-1-1", "1-1", "---a", "-a=", "1.2_3-a.b_", "9a:x", 'a"=', "-----begin private key-----", "-----BEGIN PGP PRIVATE KEY BLOCK-----", "MIIBVAIBADAN\n-----END PRIVATE KEY-----"];
   const worstInputs = (n: number): Array<[string, string]> => {
     const out: Array<[string, string]> = [];
     for (const p of PREFIXES) for (const [sep, label] of [["", "glued"], [" ", "spaced"], ["\n", "lines"]] as const) {
@@ -1721,20 +1721,30 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     console.log(`display regex worst cases at 1 MiB (${inputs.length} inputs): ${Object.entries(worst).map(([k, [ms, l]]) => `${k} ${ms.toFixed(1)}ms (${l})`).join("; ")}`);
     for (const [, [ms]] of Object.entries(worst)) expect(ms).toBeLessThan(1000);
   }, 180000);
-  test("F1: JWTs are still masked where they start a token (text start, after space, =, :, quote, \\n escape); PEM scan equals the old lazy regex", async () => {
+  test("F1: JWTs are still masked where they start a token (text start, after space, =, :, quote, \\n escape); PEM: paired blocks as the old lazy regex, no private-key header ever left", async () => {
     const { maskSecrets, maskPem } = await import("../src/mask.ts");
     const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXNpZ25hdHVyZQ";
     for (const ctx of [`${jwt}`, `a ${jwt} b`, `token=${jwt}`, `"jwt":"${jwt}"`, `Authorization: ${jwt}`, `line\\n${jwt}`, `(${jwt})`]) expect(maskSecrets(ctx).text).not.toContain("eyJhbGciOiJIUzI1NiJ9");
     expect(maskSecrets(`x-${jwt}`).text).toContain("eyJhbGciOiJIUzI1NiJ9"); // inside a longer run: not a JWT start (documented)
+    // paired blocks behave as before (the old lazy regex), on random pieces with every BEGIN closed
     const OLD = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
     const pieces = ["-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----", "MIIB", "\n", " ", "-----BEGIN ", "-----END ", "x"];
     let seed = 7;
     const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const hdr = /-----(BEGIN|END) [A-Z ]*PRIVATE KEY-----/g;
+    let compared = 0;
     for (let i = 0; i < 3000; i++) {
       let s = "";
       for (let k = 0, n = 1 + Math.floor(rnd() * 12); k < n; k++) s += pieces[Math.floor(rnd() * pieces.length)];
-      expect(maskPem(s)).toBe(s.replace(OLD, "[REDACTED]"));
+      const m = maskPem(s);
+      // invariant: no private-key header (BEGIN or END) is ever left in the output; idempotent
+      expect(m.match(hdr)).toBeNull();
+      expect(maskPem(m)).toBe(m);
+      // strings whose headers alternate BEGIN, END, BEGIN, END… (all paired): same as the old regex
+      const seq = [...s.matchAll(hdr)].map((x) => x[1]);
+      if (seq.length && seq.every((t, j) => t === (j % 2 ? "END" : "BEGIN")) && seq.length % 2 === 0) { compared++; expect(m).toBe(s.replace(OLD, "[REDACTED]")); }
     }
+    expect(compared).toBeGreaterThan(50);
   });
   test("R-A: ASSIGNMENT matches only at the start of a name run (no cap); leading dashes/digits are kept", async () => {
     const { maskSecrets } = await import("../src/mask.ts");
@@ -1869,5 +1879,131 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     console.log(`streaming prefix, 1 MiB in 4 KB steps: incremental ${inc} ms, full recompute ${full} ms`);
     expect(inc * 3).toBeLessThan(full); // measured: ~3 ms vs ~200 ms
     expect(inc).toBeLessThan(1000);
+  }, 60000);
+});
+
+describe("Stage 1.6 review 3 (whitespace secrets in streams, PEM edges)", () => {
+  test("R-1: maskPem: unclosed BEGIN masks to the end, unpaired END masks its body lines, PGP and any case; certificates/public/PuTTY untouched", async () => {
+    const { maskPem } = await import("../src/mask.ts");
+    const L64 = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+    const cases: Array<[string, string]> = [
+      ["a\n-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\nb", "a\n[REDACTED]\nb"],
+      [`a\n-----BEGIN RSA PRIVATE KEY-----\n${L64}\n${L64}\npartial`, "a\n[REDACTED]"],
+      [`intro text\n${L64}\n${L64}\nAAAAB3NzaC1yc2E=\n-----END PRIVATE KEY-----\nafter`, "intro text\n[REDACTED]\nafter"],
+      [`intro\r\n${L64}\r\nQUJD\r\n-----END EC PRIVATE KEY-----\r\nafter`, "intro\r\n[REDACTED]\r\nafter"],
+      ["Hello\nAbcdefghijklmnop\nAbcdefghijklmnop\nAbc\n-----END PRIVATE KEY-----", "Hello\n[REDACTED]"],
+      ["x: -----END PRIVATE KEY-----", "x: [REDACTED]"], // END mid-line: only the header
+      ["x\n-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----\ny", "x\n[REDACTED]\ny"],
+      ["x -----begin private key----- abc -----end private key----- y", "x [REDACTED] y"],
+      ["-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----", "[REDACTED]"],
+    ];
+    for (const [i, o] of cases) expect(maskPem(i)).toBe(o);
+    for (const keep of [
+      `-----BEGIN CERTIFICATE-----\n${L64}\n-----END CERTIFICATE-----`,
+      `-----BEGIN PUBLIC KEY-----\n${L64}\n-----END PUBLIC KEY-----`,
+      "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENBF\n-----END PGP PUBLIC KEY BLOCK-----",
+      `PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPublic-Lines: 2\n${L64}\nPrivate-Lines: 1\n${L64}\nPrivate-MAC: 0123abcd`,
+    ]) {
+      expect(maskPem(keep)).toBe(keep);
+      expect(maskAll(keep)).toContain(keep.slice(0, 27));
+    }
+  });
+  // Secrets that contain whitespace: a "$VAR" header value like `Bearer …`, a passphrase with spaces/tabs/newline.
+  const WS_SECRETS = ["Bearer ws-secret-token-0123456789abcdef", "correct horse battery staple 9f8e7d", "tab\tseparated\tsecret-value-42", "two line\nsecret value-77x"];
+  const buildText = (rnd: () => number) => {
+    let t = "";
+    for (let i = 0; i < 40; i++) {
+      const r = rnd();
+      if (r < 0.2) t += WS_SECRETS[Math.floor(rnd() * WS_SECRETS.length)];
+      else if (r < 0.3) t += WS_SECRETS[Math.floor(rnd() * WS_SECRETS.length)].slice(0, 5 + Math.floor(rnd() * 10)); // a mere prefix (not a secret)
+      else t += ["word ", "  ", "\n", "x", "Bearer ", "correct horse ", "tab\t", "two line\n"][Math.floor(rnd() * 8)].repeat(1 + Math.floor(rnd() * 20));
+    }
+    return t;
+  };
+  const N = 8; // no emitted piece may contain this many leading characters of a secret... beyond what the full text shows
+  test("F-1: whitespace-containing known secrets never leak from StreamingPrefix / maskedStreamingPrefix / StreamMasker (fuzz, many chunk sizes)", async () => {
+    const { StreamingPrefix, maskedStreamingPrefix, StreamMasker } = await import("../src/mask.ts");
+    for (const sec of WS_SECRETS) expect(registerSecret(sec)).toBe(true);
+    let seed = 99;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    let checked = 0;
+    for (let round = 0; round < 60; round++) {
+      const text = buildText(rnd);
+      const full = maskExec(text);
+      for (const sec of WS_SECRETS) expect(full).not.toContain(sec);
+      // what a correct prefix may show: only what the fully masked text shows (prefix-only fragments are not secrets)
+      const allowedPrefix = (shown: string) => full.startsWith(shown);
+      for (const size of [1, 2, 3, 5, 7, 11, 16, 31, 64, 127, 300]) {
+        const sp = new StreamingPrefix();
+        let last = "";
+        for (let i = size; i < text.length + size; i += size) {
+          const part = text.slice(0, Math.min(i, text.length));
+          const a = sp.get(part);
+          const b = maskedStreamingPrefix(part);
+          expect(a).toBe(b);
+          for (const sec of WS_SECRETS) expect(a).not.toContain(sec);
+          if (!allowedPrefix(a)) throw new Error(`partial is not a prefix of the masked text (round ${round}, size ${size})`);
+          expect(a.startsWith(last)).toBe(true); // never revised: what was shown stays shown
+          last = a;
+          checked++;
+        }
+        // live bash output
+        const chunks: string[] = [];
+        const m = new StreamMasker((x) => chunks.push(x));
+        for (let i = 0; i < text.length; i += size) m.push(text.slice(i, i + size));
+        m.flush();
+        for (const c of chunks) {
+          for (const sec of WS_SECRETS) {
+            expect(c).not.toContain(sec);
+            for (let k = N; k < sec.length; k++) if (c.endsWith(sec.slice(0, k)) && !full.includes(c)) throw new Error(`chunk ends with a ${k}-char secret prefix`);
+          }
+        }
+        expect(chunks.join("")).toBe(full);
+      }
+    }
+    expect(checked).toBeGreaterThan(5000);
+  }, 120000);
+  test("F-1: a Bearer header value split right at the space never shows up in a model stream (maskingModels)", async () => {
+    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
+    const sec = "Bearer hdr-value-55443322110099887766";
+    registerSecret(sec);
+    const text = `${"pad ".repeat(60)}auth is ${sec} ok ${"tail ".repeat(60)}`;
+    const fake = { streamSimple: () => { const s = createAssistantMessageEventStream(); (async () => {
+      let t = "";
+      for (const ch of text.match(/.{1,3}/gs)!) { t += ch; s.push({ type: "text_delta", contentIndex: 0, delta: ch, partial: { role: "assistant", content: [{ type: "text", text: t }] } } as any); await Bun.sleep(0); }
+      const m: any = { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" };
+      s.push({ type: "done", reason: "stop", message: m } as any); s.end(m);
+    })(); return s; } };
+    let n = 0;
+    for await (const e of (maskingModels(fake) as any).streamSimple()) {
+      const j = JSON.stringify(e);
+      expect(j).not.toContain("hdr-value-5544");
+      n++;
+    }
+    expect(n).toBeGreaterThan(100);
+  });
+  test("stall: a forced flush hashes the streamed text once (only a window around the cut for the straddle check)", async () => {
+    const M = await import("../src/mask.ts");
+    const { randomBytes } = await import("node:crypto");
+    const h = randomBytes(32); // never matches: every candidate window is hashed
+    M.setTokenHashSource(() => new Uint8Array(h));
+    const orig = Bun.SHA256.hash;
+    let n = 0;
+    (Bun.SHA256 as any).hash = (...a: any[]) => { n++; return (orig as any).apply(Bun.SHA256, a); };
+    try {
+      const text = randomBytes(300_000).toString("base64url"); // 400 000 characters, no whitespace
+      n = 0;
+      M.maskExec(text);
+      const once = n;
+      for (const size of [4096, 180_224, text.length]) {
+        n = 0;
+        const out: string[] = [];
+        const m = new M.StreamMasker((x) => out.push(x));
+        for (let i = 0; i < text.length; i += size) m.push(text.slice(i, i + size));
+        m.flush();
+        expect(out.join("")).toBe(text);
+        expect(n).toBeLessThan(once * 1.05 + 100); // before: about twice `once` (whole pending scanned, then masked)
+      }
+    } finally { (Bun.SHA256 as any).hash = orig; M.setTokenHashSource(undefined); }
   }, 60000);
 });
