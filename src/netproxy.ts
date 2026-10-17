@@ -1,6 +1,7 @@
 // Egress proxy for the sandbox. Listens ONLY on a unix socket (bind-mounted into the sandbox; never a host TCP port).
-// - CONNECT host:443 (TLS tunnels) and host:80 (clients such as undici/node fetch tunnel plain http:// too), plus
-//   plain-HTTP absolute-form requests to port 80. Everything else is refused. The same host/IP checks apply to all.
+// - CONNECT host:443 (TLS tunnels) and plain-HTTP absolute-form requests to port 80. CONNECT host:80 only in proxy mode
+//   (IP checks are the criterion there); in allowlist mode it is refused, because the Host header inside an opaque
+//   tunnel could name a different site on the same CDN IP and bypass the hostname allowlist. Everything else is refused.
 // - The target hostname is resolved ONCE here; every resolved address is checked; we connect to exactly that checked IP
 //   (no second lookup, so no DNS rebinding between check and connect).
 // - Plain HTTP is forced to one request per connection (Connection: close), so a redirect the client follows is a new
@@ -9,7 +10,8 @@
 //   documentation/benchmark ranges, IPv6 ULA/link-local/site-local/multicast, IPv4-mapped/compatible, NAT64 and 6to4
 //   with a denied embedded IPv4 (local-use NAT64 64:ff9b:1::/48 and Teredo always), discard-only 100::/64, ORCHIDv2
 //   2001:10::/28, documentation 2001:db8::/32 and 3fff::/20, and this box's own addresses.
-// - Optional domain allowlist (allowlist mode): the hostname must match first; the IP rules above still apply.
+// - Optional domain allowlist (allowlist mode): the hostname must match first; the IP rules above still apply; no
+//   CONNECT :80 (plain http:// goes through the forward path, where Host is forced to the checked hostname).
 // - Robustness: 5 s DNS timeout, 10 s absolute deadline for the request head (16 KB cumulative), upstream destroyed as
 //   soon as the client goes away, generic deny messages (details, incl. resolved IPs, only in the log).
 // - Plain HTTP: Host is rewritten to the target, Transfer-Encoding is refused (no chunked bodies, so TE/CL smuggling is
@@ -212,6 +214,7 @@ export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions
     if (method === "CONNECT") {
       const m = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d+)$/.exec(target);
       if (!m) return deny(400, "bad CONNECT target", target);
+      if (m[2] === "80" && opts.allowHost) return deny(403, "CONNECT :80 refused in allowlist mode (use plain http forwarding)", target);
       if (m[2] !== "443" && m[2] !== "80") return deny(403, "CONNECT only to ports 443 and 80", target);
       const c = await connectChecked(m[1], Number(m[2]), target);
       if (!c) return;

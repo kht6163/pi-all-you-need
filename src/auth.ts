@@ -53,6 +53,10 @@ export class Auth {
     if (typeof token !== "string" || !this.tokenHash || token.length > 512) return false;
     return timingSafeEqual(sha256(token), this.tokenHash);
   }
+  /** Hash comparison against the token as last loaded (no file stat), for masking token-shaped candidates. */
+  matchesToken(candidate: string): boolean {
+    return !!this.tokenHash && candidate.length <= 512 && timingSafeEqual(sha256(candidate), this.tokenHash);
+  }
   newSession(): string {
     const value = randomBytes(32).toString("base64url");
     this.sessions.set(sha256(value).toString("hex"), Date.now() + SESSION_TTL_MS);

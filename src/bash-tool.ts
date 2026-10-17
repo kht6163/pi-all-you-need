@@ -1,6 +1,7 @@
 // The bash tool: fixed cwd (the workspace), hard timeout cap, smaller output cap, allowlisted environment.
 // The command itself runs through the environment's shell, which in piayn is the bwrap sandbox (see sandbox.ts).
-// Streamed output is masked before it reaches pi.live / the transcript: exact known secrets first, then patterns, and
+// Streamed output is masked at the execution level before it reaches pi.live / the transcript: exact known secret values
+// only (API key, $ENV header values, login token; vendor patterns and heuristics are display-only, see mask.ts), and
 // the last 128 characters are held back until more output arrives or the command ends, so a secret split across two
 // chunks is still caught. Spilled full-output files (unmasked) live in $PIAYN_HOME/data/run/spill (700) and are
 // deleted as soon as the tool finishes.

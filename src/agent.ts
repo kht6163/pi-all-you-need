@@ -5,7 +5,7 @@ import { createRegistry, defineDoc, defineExtension, Harness, hook, section, Too
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { containsKnownSecret, maskAll, maskDeep, maskExec, maskExecDeep } from "./mask.ts";
+import { containsKnownSecretDeep, maskAll, maskDeep, maskExec, maskExecDeep } from "./mask.ts";
 import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 
@@ -23,7 +23,12 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
 export type AgentOptions = {
   dbPath: string; workspace: string; shellPath: string; masks: string[]; modelId: string; log: (...a: unknown[]) => void;
   fs?: SandboxFs; spillDir?: string; stub?: boolean; netNote?: string;
+  /** `piayn serve --thinking` / PIAYN_THINKING (default "off"); see THINKING_LEVELS. */
+  thinkingLevel?: ThinkingLevel;
 };
+/** Thinking levels `piayn serve --thinking` accepts. "off" sends no reasoning option at all. */
+export const THINKING_LEVELS = ["off", "low", "medium", "high"] as const;
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 export async function openAgent(opts: AgentOptions) {
   // Every model output is masked before pi-durable stores it (see maskingModels in models.ts).
@@ -39,7 +44,7 @@ export async function openAgent(opts: AgentOptions) {
       // refused, not run with "[REDACTED]" in place of the value. The model output was already masked before storage
       // and the call marked (models.ts); the args check also covers nested calls. Logged without the value.
       beforeTool: (call: any, api: any) => {
-        if (!call?.[SECRET_REFUSED] && !containsKnownSecret(JSON.stringify(call?.arguments ?? {}))) return undefined;
+        if (!call?.[SECRET_REFUSED] && !containsKnownSecretDeep(call?.arguments ?? {})) return undefined;
         opts.log(`tool call refused: ${String(call?.name).slice(0, 40)} in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
         return { block: "refused: arguments contain a secret value" };
       },
@@ -64,7 +69,7 @@ export async function openAgent(opts: AgentOptions) {
     settings: { toolExecution: "sequential" },
     onReport: (e: any) => opts.log("pi-durable:", maskAll(String(e?.message ?? e))),
   }, context);
-  return { harness, model };
+  return { harness, model, thinkingLevel: opts.thinkingLevel ?? ("off" as ThinkingLevel) };
 }
 
 export type Agent = Awaited<ReturnType<typeof openAgent>>;
@@ -81,7 +86,7 @@ export async function listSessions(agent: Agent) {
 }
 
 export async function createSession(agent: Agent, workspace: string) {
-  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: agent.model, cwd: workspace } }, context);
+  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: agent.model, thinkingLevel: agent.thinkingLevel, cwd: workspace } }, context);
   const now = Date.now();
   await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now }); }, context);
   return conv;
@@ -96,7 +101,9 @@ export async function getSession(agent: Agent, id: string) {
   return meta?.createdAt ? conv : undefined; // only sessions created through piayn
 }
 
-export async function sendMessage(conv: any, text: string, requestId?: string) {
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel) {
+  // The server's thinking level applies to every session, also ones created under an earlier setting.
+  if (thinkingLevel && (await conv.agent(context)).thinkingLevel !== thinkingLevel) await conv.configure({ thinkingLevel }, context);
   await conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.title) m.title = maskAll(text).replace(/\s+/g, " ").slice(0, 80);

@@ -3,10 +3,10 @@ import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "
 import { join } from "node:path";
 import { isIP } from "node:net";
 import { ensureDirs, resolvePaths, sandboxMaskList } from "./home.ts";
-import { context, createSession, getSession, listSessions, openAgent, sendMessage, summarize, type Agent } from "./agent.ts";
+import { context, createSession, getSession, listSessions, openAgent, sendMessage, summarize, type Agent, type ThinkingLevel } from "./agent.ts";
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
-import { maskAll, registerSecret } from "./mask.ts";
+import { maskAll, registerSecret, MIN_SECRET_LENGTH, setTokenMatcher, takeShortSecretWarnings } from "./mask.ts";
 import { validateModelsConfig } from "./models.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
@@ -14,7 +14,7 @@ import { buildFsHelper, bwrapAvailable, DEFAULT_SANDBOX_NET, reapProcessGroups, 
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 
 export type ServeOptions = {
-  host: string; port: number; home: string; modelId: string; allowedOrigins: string[]; sandboxNet?: SandboxNet; stub?: boolean;
+  host: string; port: number; home: string; modelId: string; allowedOrigins: string[]; sandboxNet?: SandboxNet; stub?: boolean; thinkingLevel?: ThinkingLevel;
   /** Always mark the session cookie Secure (use behind an https front end). Otherwise Secure only on https requests. */
   secureCookie?: boolean;
 };
@@ -55,19 +55,46 @@ const ALLOWLIST_TEMPLATE = `# piayn sandbox allowlist (used with --sandbox-net a
 # *.github.com
 `;
 
-/** True for addresses that bind every interface: "", "*", "0", "0.0.0", "0x0", 0.0.0.0, ::, [::], ::0, 0:0:…:0, ::ffff:0.0.0.0. */
+/** The 8 hextets of an IPv6 address (zone id dropped, embedded dotted IPv4 converted), or undefined if not IPv6. */
+export function ipv6Hextets(host: string): number[] | undefined {
+  let h = host.trim().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (isIP(h) !== 6) return undefined;
+  const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number);
+    h = h.slice(0, -v4[0].length) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = h.includes("::") ? h.split("::") : [h, undefined];
+  const hs = (x: string) => (x ? x.split(":").map((p) => parseInt(p, 16)) : []);
+  const a = hs(head), b = tail === undefined ? [] : hs(tail);
+  const out = tail === undefined ? a : [...a, ...new Array(8 - a.length - b.length).fill(0), ...b];
+  return out.length === 8 && out.every((n) => Number.isInteger(n) && n >= 0 && n <= 0xffff) ? out : undefined;
+}
+
+/** Canonical spelling for comparing bind addresses (IPv6 fully expanded, lowercase; anything else trimmed). */
+export function canonicalHost(host: string): string {
+  const v6 = ipv6Hextets(host);
+  return v6 ? v6.map((n) => n.toString(16)).join(":") : host.trim().toLowerCase();
+}
+
+/**
+ * True for addresses that bind every interface: "", "*", "0", "0.0.0", "0x0", 0.0.0.0, and every IPv6 spelling of the
+ * unspecified address or of 0.0.0.0 mapped/compatible/translated (::, [::], ::0, 0:0:…:0, ::ffff:0.0.0.0, ::ffff:0:0,
+ * 0:0:0:0:0:ffff:0:0, ::0.0.0.0, ::ffff:0:0:0, with or without a zone id).
+ */
 export function isWildcardHost(host: string): boolean {
   const h = host.trim().replace(/^\[|\]$/g, "");
   if (h === "" || h.includes("*")) return true;
   // inet_aton spellings of 0.0.0.0 that getaddrinfo accepts: "0", "0.0.0", "00", "0x0", "0.0x0.0.0"
   if (/^(0x0*|0+)(\.(0x0*|0+)){0,3}$/i.test(h)) return true;
   if (isIP(h) === 4) return h.split(".").every((o) => Number(o) === 0);
-  if (isIP(h) === 6) {
-    const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(h);
-    if (v4) return v4[1].split(".").every((o) => Number(o) === 0) && /^[0:]*(ffff:)?[0:]*$/i.test(h.slice(0, -v4[1].length));
-    return /^[0:]+$/.test(h);
+  const v6 = ipv6Hextets(h);
+  if (v6) {
+    // all zero, except possibly one 0xffff marker (IPv4-mapped at index 5, IPv4-translated at index 4)
+    const nonZero = v6.map((n, i) => [n, i]).filter(([n]) => n !== 0);
+    return nonZero.length === 0 || (nonZero.length === 1 && nonZero[0][0] === 0xffff && (nonZero[0][1] === 4 || nonZero[0][1] === 5));
   }
-  return false;
+  return /^[0:.]+$/.test(h.replace(/%.*$/, "")) && h.includes(":"); // anything else made only of zeros and colons
 }
 
 const RATE_WINDOW_MS = Math.max(1000, Number(process.env.PIAYN_RATE_WINDOW_MS) || 60_000);
@@ -78,7 +105,7 @@ export async function serve(opts: ServeOptions) {
   if (isWildcardHost(opts.host)) throw new Error(`refusing to bind ${opts.host || "(empty)"}: that binds all interfaces (never 0.0.0.0)`);
   const extra = (process.env.PIAYN_ALLOW_HOST ?? "").trim();
   if (extra && isWildcardHost(extra)) throw new Error(`PIAYN_ALLOW_HOST=${extra} is a wildcard address; name one specific IP`);
-  if (!["127.0.0.1", "100.101.102.103", "::1", "localhost"].includes(opts.host) && opts.host !== extra) {
+  if (!["127.0.0.1", "100.101.102.103", "::1", "localhost"].map(canonicalHost).includes(canonicalHost(opts.host)) && (!extra || canonicalHost(opts.host) !== canonicalHost(extra))) {
     throw new Error(`refusing to bind ${opts.host}: use 127.0.0.1 or the Tailscale IP 100.101.102.103 (never 0.0.0.0); another specific IP needs PIAYN_ALLOW_HOST=<that IP>`);
   }
   const paths = resolvePaths(opts.home);
@@ -100,6 +127,7 @@ export async function serve(opts: ServeOptions) {
   }
   const auth = new Auth(paths.data);
   if (!auth.configured) { lock.release(); throw new Error("no login token yet: run `piayn token` first"); }
+  setTokenMatcher((c) => auth.matchesToken(c)); // the login token is masked by sha256 comparison (see mask.ts)
   if (!bwrapAvailable()) { lock.release(); throw new Error("bubblewrap (bwrap) is not usable here; refusing to run tools unsandboxed"); }
 
   const reaped = reapProcessGroups(paths.pgids);
@@ -137,7 +165,8 @@ export async function serve(opts: ServeOptions) {
       ? "Network: only HTTPS/HTTP to allowlisted public hosts through a filtering proxy (already configured via HTTPS_PROXY)."
       : "Network: none (sandbox networking is off).";
   const dbPath = join(paths.data, "piayn.sqlite");
-  const agent: Agent = await openAgent({ dbPath, workspace: paths.workspace, shellPath, masks, modelId: opts.modelId, log, fs, spillDir: paths.spill, stub: opts.stub, netNote });
+  const agent: Agent = await openAgent({ dbPath, workspace: paths.workspace, shellPath, masks, modelId: opts.modelId, log, fs, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel });
+  for (const label of takeShortSecretWarnings()) log(`warning: ${label} is shorter than ${MIN_SECRET_LENGTH} characters; it is not masked or refused by exact match (use a longer secret)`);
   for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
   agent.harness.resume();
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
@@ -276,7 +305,7 @@ export async function serve(opts: ServeOptions) {
         auth.endSession(cookieOf(req));
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
       }
-      if (url.pathname === "/api/me" && req.method === "GET") return json(200, { ok: true, model: `${agent.model.provider}/${agent.model.modelId}`, sandboxNet: net });
+      if (url.pathname === "/api/me" && req.method === "GET") return json(200, { ok: true, model: `${agent.model.provider}/${agent.model.modelId}`, thinking: agent.thinkingLevel, sandboxNet: net });
       if (url.pathname === "/api/debug/streams" && req.method === "GET" && opts.stub) return json(200, { streams: streams.size, ...hubStats() });
       if (url.pathname === "/api/sessions" && req.method === "GET") return json(200, { sessions: await listSessions(agent) });
       if (url.pathname === "/api/sessions" && req.method === "POST") {
@@ -335,7 +364,7 @@ export async function serve(opts: ServeOptions) {
         try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON" }); }
         if (typeof body?.text !== "string" || !body.text.trim()) return json(400, { error: "text is required" });
         const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
-        return json(202, await sendMessage(conv, body.text, requestId));
+        return json(202, await sendMessage(conv, body.text, requestId, agent.thinkingLevel));
       }
       if (m[2] === "abort" && req.method === "POST") {
         await conv.abort(context);
@@ -348,7 +377,7 @@ export async function serve(opts: ServeOptions) {
       return new Response(JSON.stringify({ error: "internal error" }), { status: 500, headers: { "content-type": "application/json", "cache-control": "private, no-store" } });
     },
   });
-  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (model ${agent.model.provider}/${agent.model.modelId}, bun ${Bun.version}, execPath ${process.execPath})`);
+  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (model ${agent.model.provider}/${agent.model.modelId}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
 
   let closing = false;
   const shutdown = async (sig: string) => {

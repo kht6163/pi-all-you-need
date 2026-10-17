@@ -3,7 +3,7 @@
 //   piayn init [--import-pi [--force]]  create $PIAYN_HOME (700); --import-pi copies Pi's models.json once (600),
 //                                       keeping apiKey as a $ENV reference (a literal key is never copied)
 //   piayn token                         create a new login token (printed once, stored hashed); logs out all sessions
-//   piayn serve [--host 127.0.0.1|100.101.102.103] [--port 8788] [--model ID] [--sandbox-net proxy|allowlist|off]
+//   piayn serve [--host 127.0.0.1|100.101.102.103] [--port 8788] [--model ID] [--sandbox-net proxy|allowlist|off] [--thinking off|low|medium|high]
 //               [--secure-cookie]
 // Global: --home DIR  (precedence: --home > $PIAYN_HOME > ~/.piayn)
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -77,6 +77,9 @@ if (cmd === "init") {
     if (v !== "proxy" && v !== "allowlist" && v !== "off") fail(`--sandbox-net must be "proxy", "allowlist" or "off" (got ${v})`, 2);
     return v as "proxy" | "allowlist" | "off";
   };
+  const { THINKING_LEVELS } = await import("../src/agent.ts");
+  const thinking = flag("thinking", process.env.PIAYN_THINKING || undefined) ?? "off"; // flag > env > default "off"
+  if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) fail(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})`, 2);
   const { serve } = await import("../src/server.ts");
   const { LockHeld } = await import("../src/lock.ts");
   try {
@@ -87,6 +90,7 @@ if (cmd === "init") {
       modelId: flag("model", process.env.PIAYN_MODEL ?? "claude-haiku-4-5-20251001")!,
       allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").filter(Boolean),
       sandboxNet: sandboxNet(),
+      thinkingLevel: thinking as any,
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
     });
@@ -94,5 +98,5 @@ if (cmd === "init") {
     fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : 1);
   }
 } else {
-  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn serve [--host H] [--port P] [--model ID] [--sandbox-net proxy|allowlist|off] [--secure-cookie]   (global: --home DIR)", 2);
+  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn serve [--host H] [--port P] [--model ID] [--sandbox-net proxy|allowlist|off] [--thinking off|low|medium|high] [--secure-cookie]   (global: --home DIR)", 2);
 }

@@ -1,4 +1,5 @@
-# Anchored to the repo root ("/x") so source or fixture files with these names deeper in the tree are never hidden.
+# Build outputs and runtime state are anchored to the repo root ("/x") so source or fixture files with these names deeper
+# in the tree are never hidden. Secret files are ignored at every depth.
 # dependencies
 /node_modules/
 # runtime state (normally under $PIAYN_HOME, but never commit a project-local one either)
@@ -13,6 +14,7 @@
 /*.db
 /*.db-*
 /piayn.lock
+*.lock.pid
 /auth.json
 /sessions.json
 /models.json
@@ -21,13 +23,14 @@
 /*.sock
 /*.log
 /*.log.[0-9]
-# secrets / tokens at the root
-/.env
-/.env.*
-/*.tok
-/.tok
-/*.pem
-/*.key
+# secrets / tokens, at any depth
+.env
+.env.*
+.envrc
+*.tok
+.tok
+*.pem
+*.key
 # test artifacts
 /*.png
 /tmp/

@@ -4,7 +4,7 @@
 // never reach ~/.pi, $PIAYN_HOME, ~/.ssh, etc.: there is nothing there to reach (no TOCTOU window to the host fs).
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { constants } from "node:fs";
+import { constants, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 
 const workspace = process.argv[2]!;
@@ -32,8 +32,8 @@ export const MAX_FILE_BYTES = 10 * 1024 * 1024; // the single read/edit size cap
 const MIB = (n: number) => `${(n / 1048576).toFixed(n < 1048576 ? 2 : 1)} MiB`;
 // The edit tool reports only the error code ("Could not edit file: x. Error code: file_too_large."), so the code itself
 // says what happened; the message carries the details.
-const tooLarge = (path: string, size: number) => ({ ok: false, error: { code: "file_too_large",
-  message: `file too large: ${path} is ${MIB(size)}, over the ${MIB(MAX_FILE_BYTES)} limit for read/edit (use bash, e.g. head/tail/sed, for big files)`, path } });
+const tooLarge = (path: string, size: number, grew = false) => ({ ok: false, error: { code: "file_too_large",
+  message: `file too large: ${path} is ${grew ? "now more than " + MIB(MAX_FILE_BYTES) + " (it grew while being read)" : MIB(size)}, over the ${MIB(MAX_FILE_BYTES)} limit for read/edit (use bash, e.g. head/tail/sed, for big files)`, path } });
 
 // Operations that open the file's contents. A FIFO, device or socket would block (or worse) instead of behaving like a
 // file, so they are refused. The check opens the path with O_NONBLOCK (a FIFO open never blocks) and fstat()s that
@@ -60,8 +60,18 @@ async function guarded(m: string, path: string): Promise<unknown | undefined> {
     if (!st.isFile()) return refuse(kindOf(st), path);
     if (!write && (READ_WHOLE.has(m) || m === "readTextLines") && st.size > MAX_FILE_BYTES) return tooLarge(path, st.size);
     if (READ_WHOLE.has(m)) {
-      const buf = await fh.readFile();
-      if (buf.length > MAX_FILE_BYTES) return tooLarge(path, buf.length); // grew after fstat
+      // Read at most MAX+1 bytes from the checked descriptor: a file that grew after fstat cannot make us read it all.
+      const chunks: Buffer[] = [];
+      let n = 0;
+      while (n <= MAX_FILE_BYTES) {
+        const b = Buffer.allocUnsafe(Math.min(1024 * 1024, MAX_FILE_BYTES + 1 - n));
+        const { bytesRead } = await fh.read(b, 0, b.length, n);
+        if (bytesRead === 0) break;
+        chunks.push(b.subarray(0, bytesRead));
+        n += bytesRead;
+      }
+      if (n > MAX_FILE_BYTES) return tooLarge(path, n, true);
+      const buf = Buffer.concat(chunks, n);
       return m === "readTextFile" ? { ok: true, value: buf.toString("utf8") } : { ok: true, value: enc(new Uint8Array(buf)) };
     }
     return undefined;
@@ -78,7 +88,10 @@ async function call(m: string, a: any[]): Promise<unknown> {
     if (g !== undefined) return g;
   }
   // Test builds only (buildFsHelper(…, true)); the production bundle defines PIAYN_TEST_BUILD=false and drops this.
-  if (typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD && m === "__sleep") { await new Promise((r) => setTimeout(r, Number(a[0]) || 0)); return { ok: true, value: null }; }
+  if (typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD) {
+    if (m === "__sleep") { await new Promise((r) => setTimeout(r, Number(a[0]) || 0)); return { ok: true, value: null }; }
+    if (m === "__fds") return { ok: true, value: { fds: readdirSync("/proc/self/fd").length, readers: readers.size } };
+  }
   if (ALLOWED.has(m)) return result(await env[m](...a.map(dec), ctx));
   if (m === "openBinaryReader") {
     const r = await env.openBinaryReader(a[0], a[1], ctx);

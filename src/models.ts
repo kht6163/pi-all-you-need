@@ -2,7 +2,7 @@
 // The API key is read at request time and never printed, logged, or stored elsewhere.
 import { existsSync, readFileSync } from "node:fs";
 import { modelsJsonPath } from "./home.ts";
-import { containsKnownSecret, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, registerSecret, secretName } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, registerSecret, secretName } from "./mask.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
@@ -44,7 +44,7 @@ export function resolveHeaders(headers: Record<string, unknown> | undefined, whe
     if (ref) {
       const v = process.env[ref[1]];
       if (!v) throw new Error(`models.json ${where} header ${name} refers to env var ${ref[1]}, which is not set`);
-      registerSecret(v);
+      registerSecret(v, `${where} header ${name} ($${ref[1]})`);
       out[name] = v;
       continue;
     }
@@ -74,7 +74,7 @@ export function resolveProviderKey(): string {
 /** Validates models.json (key reference, header values) and registers every resolved secret for masking. */
 export function validateModelsConfig(): void {
   const p = readProvider();
-  registerSecret(resolveKey(p.apiKey));
+  registerSecret(resolveKey(p.apiKey), `apiKey (${p.apiKey})`);
   resolveHeaders(p.headers, "provider");
   for (const m of p.models) resolveHeaders(m.headers, `model ${m.id}`);
 }
@@ -131,6 +131,8 @@ export function createCliproxyModels() {
 const maskContent = (part: any, streaming: boolean) => {
   if (part?.type === "text") return { ...part, text: streaming ? maskedStreamingPrefix(part.text) : maskExec(part.text) };
   if (part?.type === "thinking") {
+    // While streaming, a secret could arrive split across chunks: release only the safe prefix (as for text).
+    if (streaming && !part.redacted) return { ...part, thinking: maskedStreamingPrefix(part.thinking ?? "") };
     // Signed thinking is stored and resent verbatim (masking would break the provider's signature). Exception: an
     // exact known secret (API key, token, header value) is masked and the signature dropped, so pi-ai replays the
     // block as plain text instead of a signed thinking block (see thinkingGuard: the next request then runs without
@@ -140,16 +142,22 @@ const maskContent = (part: any, streaming: boolean) => {
     return { ...rest, thinking: maskExec(part.thinking) };
   }
   if (part?.type === "toolCall") {
+    // Partial arguments are parsed from incomplete JSON and could hold a secret's prefix: they are not streamed at all
+    // (empty object); the completed call (toolcall_end, done) carries the exact-masked arguments.
+    if (streaming) return { ...part, arguments: {} };
     // A known secret in tool arguments is masked for storage AND the call is marked: the beforeTool hook (agent.ts)
     // refuses to run it instead of silently writing/executing "[REDACTED]".
-    if (!containsKnownSecret(JSON.stringify(part.arguments ?? {}))) return part;
+    if (!containsKnownSecretDeep(part.arguments ?? {})) return part;
     return { ...part, arguments: maskExecDeep(part.arguments), [SECRET_REFUSED]: true };
   }
   return part;
 };
 /** Marker on a toolCall content part whose arguments held an exact known secret (survives persistence). */
 export const SECRET_REFUSED = "piaynSecretRefused";
-/** An execution-level masked copy of an assistant message. Streaming partials hold back the last ~128 chars of text. */
+/**
+ * An execution-level masked copy of an assistant message. Streaming partials hold back the last ~128 chars of text and
+ * thinking and carry no tool arguments.
+ */
 export function maskMessage<T extends { content?: unknown; errorMessage?: string }>(message: T, streaming = false): T {
   if (!message || typeof message !== "object") return message;
   const content = Array.isArray(message.content) ? message.content.map((p) => maskContent(p, streaming)) : message.content;
@@ -164,6 +172,16 @@ function errorMessageFor(e: unknown): any {
   };
 }
 
+// A streaming partial: text/thinking hold back their tail, tool arguments are empty, except the tool call that this
+// toolcall_end event completes, which is masked exactly like the final message.
+function maskPartial(event: any) {
+  const partial = maskMessage(event.partial, true);
+  if (event.type === "toolcall_end" && Array.isArray(partial?.content) && Array.isArray(event.partial.content) && event.partial.content[event.contentIndex]) {
+    partial.content[event.contentIndex] = maskContent(event.partial.content[event.contentIndex], false);
+  }
+  return partial;
+}
+
 function maskStream(inner: any) {
   const out = createAssistantMessageEventStream();
   (async () => {
@@ -172,7 +190,7 @@ function maskStream(inner: any) {
       for await (const event of inner) {
         if (event.type === "done") { out.push({ ...event, message: maskMessage(event.message) }); finished = true; }
         else if (event.type === "error") { out.push({ ...event, error: maskMessage(event.error) }); finished = true; }
-        else out.push({ ...event, ...(event.partial ? { partial: maskMessage(event.partial, true) } : {}), ...("delta" in event ? { delta: "" } : {}), ...("toolCall" in event ? { toolCall: maskContent(event.toolCall, false) } : {}), ...("content" in event && typeof event.content === "string" ? { content: "" } : {}) } as any);
+        else out.push({ ...event, ...(event.partial ? { partial: maskPartial(event) } : {}), ...("delta" in event ? { delta: "" } : {}), ...("toolCall" in event ? { toolCall: maskContent(event.toolCall, false) } : {}), ...("content" in event && typeof event.content === "string" ? { content: "" } : {}) } as any);
       }
       out.end(maskMessage(await inner.result()));
     } catch (e) {
@@ -186,15 +204,18 @@ function maskStream(inner: any) {
 }
 
 /**
- * True when the current tool loop (messages after the last user message) holds a non-empty thinking block without a
+ * True when the current tool loop (messages after the last assistant message without a tool call) holds a non-empty thinking block without a
  * signature: one whose signature we dropped because it contained an exact known secret, or an aborted stream's.
  * pi-ai (anthropic-messages) replays such a block as plain text, and Anthropic answers 400 when thinking is enabled
  * and the assistant turn being continued does not start with a signed thinking block.
  */
 export function needsThinkingOff(context: any): boolean {
   const msgs: any[] = Array.isArray(context?.messages) ? context.messages : [];
+  // The tool loop ends at the last assistant message WITHOUT a tool call (a final answer). A user message alone is not a
+  // boundary: a steer can be inserted after a tool result while the loop continues.
   let i = msgs.length - 1;
-  while (i >= 0 && msgs[i]?.role !== "user") i--;
+  const hasToolCall = (m: any) => Array.isArray(m?.content) && m.content.some((p: any) => p?.type === "toolCall");
+  while (i >= 0 && !(msgs[i]?.role === "assistant" && !hasToolCall(msgs[i]))) i--;
   return msgs.slice(i + 1).some((m) => m?.role === "assistant" && Array.isArray(m.content) && m.content.some((p: any) =>
     p?.type === "thinking" && !p.redacted && !(p.thinkingSignature ?? "").trim() && (p.thinking ?? "").trim().length > 0));
 }
@@ -235,6 +256,7 @@ export function maskingModels<M extends object>(models: M): M {
 //   "STUB_THINK_SECRET" / "STUB_THINK_PLAIN" -> signed thinking (with / without the secret) + a bash call; after the
 //                         tool result it replies "thinking=<reasoning option it was called with>" (stubThinkingOn
 //                         turns thinking on for these sessions, so the thinking guard can be observed)
+//   "STUB_REASONING"   -> "reasoning=<reasoning option it was called with, or off>" (checks --thinking end to end)
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
@@ -270,6 +292,7 @@ function stubReply(context: any, options?: any) {
   if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
   const long = /^STUB_LONG:(\d+)$/.exec(input.trim());
   if (long) return fauxAssistantMessage(Array.from({ length: Number(long[1]) }, (_, i) => `w${i + 1}`).join(" "));
+  if (input.trim() === "STUB_REASONING") return fauxAssistantMessage(`reasoning=${options?.reasoning ?? "off"}`);
   if (input.trim() === "STUB_SECRET") {
     const fake = "sk-ant-api03-" + "Z".repeat(40);
     return fauxAssistantMessage(fauxText(`begin ${process.env.PIAYN_STUB_SECRET ?? ""} middle ${fake} end ${"pad ".repeat(60)}`));
@@ -299,7 +322,7 @@ export function stubThinkingOn<M extends object>(models: M): M {
 export function createStubModels() {
   const tps = Number(process.env.PIAYN_STUB_TPS ?? 400);
   const faux = fauxProvider({ provider: STUB_PROVIDER, models: [{ id: "stub", contextWindow: 200000, maxTokens: 8000 }], tokensPerSecond: tps, tokenSize: { min: 3, max: 6 } });
-  registerSecret(process.env.PIAYN_STUB_SECRET);
+  registerSecret(process.env.PIAYN_STUB_SECRET, "PIAYN_STUB_SECRET");
   const registry = createModels();
   registry.setProvider(faux.provider as any);
   const base: any = registry;

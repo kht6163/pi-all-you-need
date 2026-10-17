@@ -12,6 +12,11 @@ import { createAllowlist, startProxy, upstreamHead } from "../src/netproxy.ts";
 import { rotatingLog } from "../src/logfile.ts";
 import { buildFsHelper, bwrapArgs, bwrapPath, createConfinedEnv, processStartTime, reapProcessGroups, SandboxFs, writeSandboxShell } from "../src/sandbox.ts";
 
+// Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
+// PIAYN_SANDBOX_NET, ...) must not change what these tests see. Every test sets the variables it depends on explicitly;
+// only PIAYN_TEST_NET (selects the network tests) and PIAYN_BWRAP (where bwrap lives) are taken from the caller.
+for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_BWRAP") delete process.env[k];
+
 const ROOT = join(import.meta.dir, "..");
 // Unique fractional suffix for marker sleeps ("sleep 71.0427") so concurrent test runs never count each other's.
 const TAG = String(Math.floor(Math.random() * 9000) + 1000);
@@ -131,8 +136,10 @@ const sandbox = (cmd: string) => {
 
 describe("bash sandbox", () => {
   test("env is an allowlist; no CLIPROXYAPI_API_KEY or other server env, not even via /proc", () => {
-    expect(process.env.CLIPROXYAPI_API_KEY ?? "").not.toBe(""); // the test process has it
+    const had = process.env.CLIPROXYAPI_API_KEY;
+    if (!had) process.env.CLIPROXYAPI_API_KEY = "dummy-key-for-the-env-test"; // the caller's env need not have it
     const r = sandbox("env | cut -d= -f1 | sort | tr '\\n' ' '; echo; cat /proc/*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c CLIPROXY || true");
+    if (!had) delete process.env.CLIPROXYAPI_API_KEY;
     const names = r.out.split("\n")[0].trim().split(" ");
     for (const n of names) expect(["HOME", "LANG", "PATH", "PWD", "SHLVL", "TERM", "TZ", "_"]).toContain(n);
     expect(r.out.split("\n")[1].trim()).toBe("0");
@@ -433,6 +440,132 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     const r2 = await sfs.call("readTextFile", [join(home, "models.json")]);
     expect(r2.ok).toBe(false);
   });
+  test("binary readers lease their own helper: concurrent sessions interleave reads without mixing handles", async () => {
+    writeFileSync(join(ws, "ra.txt"), "A".repeat(5000));
+    writeFileSync(join(ws, "rb.txt"), "B".repeat(5000));
+    const pool = new SandboxFs(helperJs, layout, () => {}, 5000);
+    const e1: any = createConfinedEnv(ws, sh, { masks, fs: pool });
+    const e2: any = createConfinedEnv(ws, sh, { masks, fs: pool });
+    const session = async (env: any, file: string, ch: string) => {
+      let bad = 0;
+      for (let i = 0; i < 15; i++) {
+        const r = await env.openBinaryReader(file, undefined, ctx);
+        if (!r.ok) { bad++; continue; }
+        const [a, b] = await Promise.all([r.value.read(0, 100, ctx), r.value.read(100, 100, ctx)]);
+        for (const c of [a, b]) if (!c.ok || Buffer.from(c.value.bytes ?? c.value).toString() !== ch.repeat(100)) bad++;
+        await r.value.close(ctx);
+      }
+      return bad;
+    };
+    const [b1, b2, b3] = await Promise.all([session(e1, "ra.txt", "A"), session(e2, "rb.txt", "B"), session(e1, "rb.txt", "B")]);
+    expect([b1, b2, b3]).toEqual([0, 0, 0]);
+    // reader methods are not reachable through the generic call path (no cross-session handle guessing)
+    expect((await pool.call("r.read", [1, 0, 10])).error.message).toContain("use openReader()");
+    console.log(`concurrent readers: 3 sessions x 15 open/read/close, errors=${b1 + b2 + b3}, helpers now=${pool.helpers}`);
+    pool.stop();
+  }, 30000);
+  test("no descriptor or helper leaks over many reader open/close cycles, incl. error and timeout paths", async () => {
+    writeFileSync(join(ws, "leak.txt"), "x".repeat(1000));
+    Bun.spawnSync(["mkfifo", join(ws, "leak.fifo")]);
+    const hostFds = () => require("node:fs").readdirSync("/proc/self/fd").length;
+    const pool = new SandboxFs(helperJs, layout, () => {}, 5000, { max: 1, maxIdle: 1 });
+    const base = (await pool.call("__fds", [])).value;
+    const pid0 = pool.helperPids[0];
+    const host0 = hostFds();
+    for (let i = 0; i < 40; i++) {
+      const ok = await pool.openReader(join(ws, "leak.txt"), null);
+      expect(ok.ok).toBe(true);
+      if (ok.ok) { expect((await ok.lease.call("r.read", [ok.lease.handle, 0, 10])).ok).toBe(true); await ok.lease.close(); }
+      expect((await pool.openReader(join(ws, "missing.txt"), null)).ok).toBe(false);
+      expect((await pool.openReader(join(ws, "leak.fifo"), null)).ok).toBe(false);
+    }
+    const after = (await pool.call("__fds", [])).value;
+    console.log(`fd leak: helper fds ${base.fds} -> ${after.fds}, open readers ${after.readers}, same helper=${pool.helperPids[0] === pid0}, host fds ${host0} -> ${hostFds()}`);
+    expect(pool.helperPids).toEqual([pid0]); // one helper served all 120 opens (max 1): its counts are meaningful
+    expect(after.fds).toBe(base.fds);
+    expect(after.readers).toBe(0);
+    pool.stop();
+    // timeout path: a call on a leased reader that hits the deadline kills that helper (its descriptors die with it)
+    const quick = new SandboxFs(helperJs, layout, () => {}, 300, { max: 1, maxIdle: 1 });
+    await quick.call("exists", [ws]);
+    await Bun.sleep(200);
+    const hostT0 = hostFds();
+    for (let i = 0; i < 3; i++) {
+      const o = await quick.openReader(join(ws, "leak.txt"), null);
+      expect(o.ok).toBe(true);
+      if (!o.ok) continue;
+      const r = await o.lease.call("__sleep", [3000]);
+      expect(r.error.code).toBe("timeout");
+      expect(o.lease.closed).toBe(true);
+      expect((await o.lease.call("r.info", [o.lease.handle])).ok).toBe(false);
+      await o.lease.close(); // no-op
+      expect(quick.slots).toBe(0);
+    }
+    const next = await quick.call("__fds", []); // a fresh helper takes the slot (max 1 is not blocked by the dead lease)
+    expect(next.ok && next.value.readers).toBe(0);
+    quick.stop();
+    await Bun.sleep(300);
+    console.log(`timeout path: 3 leased readers timed out, restarts=${quick.restarts}, host fds ${hostT0} -> ${hostFds()}`);
+    expect(hostFds()).toBeLessThanOrEqual(hostT0 + 2); // killed helpers' pipes are closed
+    // a reader that is never closed is reclaimed (helper killed, slot freed)
+    const forgetful = new SandboxFs(helperJs, layout, () => {}, 5000, { max: 1, maxIdle: 1, readerMs: 300 });
+    const f = await forgetful.openReader(join(ws, "leak.txt"), null);
+    expect(f.ok).toBe(true);
+    await Bun.sleep(500);
+    expect(forgetful.slots).toBe(0);
+    expect((await forgetful.call("exists", [ws])).ok).toBe(true);
+    forgetful.stop();
+    rmSync(join(ws, "leak.fifo"), { force: true });
+  }, 60000);
+  test("pool: the slot is reserved during backoff (never above max); stop() during the backoff starts nothing", async () => {
+    const dying = join(tmp, "dying-helper2.js");
+    writeFileSync(dying, `process.stdout.write(JSON.stringify({ready:true})+"\\n"); process.stdin.on("data", () => process.exit(3));`);
+    const d = new SandboxFs(dying, layout, () => {}, 5000, { max: 2, maxIdle: 1 });
+    let peak = 0;
+    const sampler = setInterval(() => { peak = Math.max(peak, d.slots); }, 2);
+    const rs = await Promise.all(Array.from({ length: 6 }, () => d.call("exists", [ws])));
+    clearInterval(sampler);
+    expect(rs.every((r) => !r.ok)).toBe(true);
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(d.restarts).toBe(6); // one failure per death, counted once
+    // next start waits 3.2 s backoff: stop during the sleep, nothing is spawned afterwards
+    const t0 = Date.now();
+    const pending = d.call("exists", [ws]);
+    await Bun.sleep(100);
+    expect(d.slots).toBe(1); // reserved, not yet spawned
+    d.stop();
+    const r = await pending;
+    console.log(`pool: peak slots ${peak} (max 2), restarts ${d.restarts}, call during backoff after stop: ${r.error?.message} in ${Date.now() - t0}ms`);
+    expect(r.ok).toBe(false);
+    expect(r.error.message).toContain("stopped");
+    expect(Date.now() - t0).toBeLessThan(1500); // stop() wakes the backoff wait
+    expect(d.helpers).toBe(0);
+    expect(d.slots).toBe(0);
+  }, 30000);
+  test("pool: a helper that never becomes ready times out; a helper that dies at start counts as one failure", async () => {
+    const mute = join(tmp, "mute-helper.js");
+    writeFileSync(mute, `setInterval(() => {}, 1000);`);
+    const m = new SandboxFs(mute, layout, () => {}, 5000, { readyMs: 400 });
+    const t0 = Date.now();
+    const r = await m.call("exists", [ws]);
+    const el = Date.now() - t0;
+    expect(r.ok).toBe(false);
+    expect(r.error.message).toContain("not ready after 0.4s");
+    expect(el).toBeLessThan(3000);
+    expect(m.restarts).toBe(1);
+    expect(m.backoffMs()).toBe(100);
+    expect(m.helpers).toBe(0);
+    m.stop();
+    const crash = join(tmp, "crash-helper.js");
+    writeFileSync(crash, `process.exit(1);`);
+    const c = new SandboxFs(crash, layout, () => {}, 5000);
+    const rc = await c.call("exists", [ws]);
+    console.log(`ready timeout: failed in ${el}ms (${r.error.message}); crash at start: ${rc.error?.message}, restarts=${c.restarts}, backoff=${c.backoffMs()}ms`);
+    expect(rc.ok).toBe(false);
+    expect(c.restarts).toBe(1);
+    expect(c.backoffMs()).toBe(100);
+    c.stop();
+  }, 30000);
 });
 
 // Network isolation: a sandbox in proxy mode, with the real proxy on a unix socket.
@@ -505,8 +638,8 @@ describe("sandbox network", async () => {
     expect(meta).toContain('"name":"left-pad"');
   }, 90000);
   // Raw requests straight to the proxy's unix socket.
-  const raw = (payload: string | string[], waitMs = 3000) => new Promise<string>((resolve) => {
-    const c = (require("node:net") as typeof import("node:net")).connect(sock);
+  const raw = (payload: string | string[], waitMs = 3000, socket = sock) => new Promise<string>((resolve) => {
+    const c = (require("node:net") as typeof import("node:net")).connect(socket);
     let out = "";
     const done = () => resolve(out);
     c.on("data", (d) => (out += d.toString("latin1")));
@@ -576,8 +709,39 @@ describe("sandbox network", async () => {
     for (const u of ["http://127.0.0.1/", "http://localhost/", "https://localhost./", "https://unlisted.invalid/"]) expect([u, await code(ash, u)]).toEqual([u, expect.stringMatching(/^(403|000) /)]);
     expect(alog.some((l) => l.includes("host not in allowlist") && l.includes("unlisted.invalid"))).toBe(true);
     expect(alog.some((l) => l.includes("localhost") && l.includes("denied address"))).toBe(true);
+    // CONNECT :80 is refused in allowlist mode even for a listed host (Host swapping inside the tunnel); :443 is not
+    writeFileSync(listFile, "example.com\n");
+    const c80 = await raw("CONNECT example.com:80 HTTP/1.1\r\nHost: example.com:80\r\n\r\n", 3000, asock);
+    expect(c80.split("\r\n")[0]).toBe("HTTP/1.1 403 Forbidden");
+    expect(alog.some((l) => l.includes("example.com:80") && l.includes("CONNECT :80 refused in allowlist mode"))).toBe(true);
+    expect(alog.some((l) => l.includes("example.com:443") && l.includes("CONNECT :80 refused"))).toBe(false);
     aproxy.close();
   }, 60000);
+  test("proxy mode: CONNECT :80 is not refused for the port (only the IP rules apply)", async () => {
+    await raw("CONNECT localhost:80 HTTP/1.1\r\nHost: localhost:80\r\n\r\n");
+    expect(proxyLog.some((l) => l.includes("CONNECT :80 refused"))).toBe(false);
+    expect(proxyLog.some((l) => l.includes("deny localhost:80") && l.includes("denied address"))).toBe(true);
+  }, 30000);
+  netTest("CONNECT :80 to a public host: proxy mode 200, allowlist mode 403; node fetch http:// works in both", async () => {
+    const ok = await raw("CONNECT example.com:80 HTTP/1.1\r\nHost: example.com:80\r\n\r\n", 6000);
+    expect(ok.split("\r\n")[0]).toMatch(/^HTTP\/1\.1 200/);
+    const listFile = join(nrun, "allow80.txt");
+    writeFileSync(listFile, "example.com\n");
+    const list = createAllowlist(listFile);
+    const asock = join(nrun, "allow80.sock");
+    const alog: string[] = [];
+    const aproxy: any = await startProxy(asock, (l) => alog.push(l), { allowHost: (h) => list.allows(h) });
+    const bad = await raw("CONNECT example.com:80 HTTP/1.1\r\nHost: example.com:80\r\n\r\n", 3000, asock);
+    expect(bad.split("\r\n")[0]).toBe("HTTP/1.1 403 Forbidden");
+    const ash = writeSandboxShell(join(nrun, "allow80"), join(nrun, "pg"), { workspace: ws, masks, net: "allowlist", proxySocket: asock, runDir: join(nrun, "allow80") });
+    const js = `node -e 'fetch("http://example.com/").then(r=>console.log("status",r.status)).catch(e=>console.log("fail"))' 2>&1`;
+    const viaForward = await run(ash, js);
+    const tunnelled = await code(ash, "-p http://example.com/"); // curl -p forces a CONNECT tunnel for http://
+    console.log(`allowlist http: node fetch=${viaForward.trim()} curl CONNECT:80=${tunnelled}`);
+    expect(viaForward).toContain("status 200");
+    expect(tunnelled).toMatch(/^(403|000) /);
+    aproxy.close();
+  }, 90000);
   netTest("allowlist mode: listed host 200, unlisted blocked, listed internal names/IPs still blocked", async () => {
     const listFile = join(nrun, "allow.txt");
     writeFileSync(listFile, "# test list\nexample.com\n*.npmjs.org\n127.0.0.1\nlocaltest.me  # resolves to ::1\n");
@@ -606,14 +770,15 @@ describe("sandbox network", async () => {
     const js = (u: string) => `node -e 'fetch("${u}").then(r=>console.log("status",r.status)).catch(e=>console.log("fail"))' 2>&1`;
     const ok = await run(nsh, js("https://registry.npmjs.org/left-pad"));
     const okHttp = await run(nsh, js("http://example.com/"));
-    expect(okHttp).toContain("status 200"); // http:// is tunnelled via CONNECT :80
+    expect(okHttp).toContain("status 200"); // http:// goes through the plain forward path (proxyTunnel: false)
     const bad1 = await run(nsh, js("http://127.0.0.1:2375/version"));
     const bad2 = await run(nsh, js("https://localtest.me/"));
-    const npmv = await run(nsh, "npm view left-pad version 2>&1 | tail -1");
+    const npmv = await run(nsh, "NPM_CONFIG_UPDATE_NOTIFIER=false npm view --no-update-notifier left-pad version 2>&1 | tail -1");
     console.log(`node fetch: registry=${ok.trim()} docker=${bad1.trim()} localtest=${bad2.trim()} npm view=${npmv.trim()}`);
     expect(ok).toContain("status 200");
     expect(ok).not.toContain("experimental");
-    expect(bad1.trim()).toBe("fail");
+    expect(bad1.trim()).toMatch(/^(fail|status 403)$/); // http:// goes through the forward path: the proxy answers 403
+    expect(denials.some(([t]) => t.includes("127.0.0.1:2375"))).toBe(true); // the 403 came from the proxy, not Docker
     expect(bad2.trim()).toBe("fail");
     expect(npmv.trim()).toMatch(/^\d+\.\d+\.\d+$/);
   }, 90000);
@@ -744,6 +909,14 @@ describe("masking levels (execution vs display)", () => {
     expect(calls.map((c) => c[2].reasoning)).toEqual([undefined, "high", "high", "high"]);
     expect(calls[0][2].maxTokens).toBe(1000);
     expect(needsThinkingOff({ messages: [user, leaked] })).toBe(true);
+    // a user steer inserted after the tool result does not end the tool loop: the guard stays on
+    const steer = { role: "user", content: "also check the tests" };
+    expect(needsThinkingOff({ messages: [user, leaked, tr("t1"), steer] })).toBe(true);
+    expect(needsThinkingOff({ messages: [user, leaked, tr("t1"), steer, { role: "assistant", content: [{ type: "toolCall", id: "t2", name: "bash", arguments: {} }] }, tr("t2")] })).toBe(true);
+    wrapped.streamSimple(anthropic, { messages: [user, leaked, tr("t1"), steer] }, opts);
+    expect(calls.at(-1)[2].reasoning).toBeUndefined();
+    // the loop ends with an assistant message without a tool call; a new turn starts clean
+    expect(needsThinkingOff({ messages: [user, leaked, tr("t1"), steer, { role: "assistant", content: [{ type: "text", text: "done" }] }, { role: "user", content: "next" }] })).toBe(false);
     // stream() (non-simple) gets thinkingEnabled: false instead
     const c2: any[] = [];
     const w2: any = maskingModels({ stream: (...a: any[]) => { c2.push(a); return { async *[Symbol.asyncIterator]() {}, result: async () => ({ role: "assistant", content: [] }) }; } });
@@ -766,8 +939,14 @@ describe("masking levels (execution vs display)", () => {
 describe("misc", () => {
   test("wildcard bind addresses are refused, also via PIAYN_ALLOW_HOST", async () => {
     const { isWildcardHost } = await import("../src/server.ts");
-    for (const h of ["", "*", "0", "0x0", "00", "0.0.0.0", "0.0.0", "::", "[::]", "::0", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0", "*.example"]) expect([h, isWildcardHost(h)]).toEqual([h, true]);
-    for (const h of ["127.0.0.1", "::1", "100.101.102.103", "10.0.0.5", "localhost"]) expect([h, isWildcardHost(h)]).toEqual([h, false]);
+    for (const h of ["", "*", "0", "0x0", "00", "0.0.0.0", "0.0.0", "::", "[::]", "::0", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0", "*.example",
+      "::ffff:0:0", "0:0:0:0:0:ffff:0:0", "0000:0000:0000:0000:0000:ffff:0000:0000", "::0.0.0.0", "::ffff:0:0:0", "::%eth0", "[0::0]"]) expect([h, isWildcardHost(h)]).toEqual([h, true]);
+    for (const h of ["127.0.0.1", "::1", "100.101.102.103", "10.0.0.5", "localhost", "::ffff:127.0.0.1", "fe80::1%lo", "::ffff:1:0"]) expect([h, isWildcardHost(h)]).toEqual([h, false]);
+    const { canonicalHost } = await import("../src/server.ts");
+    expect(canonicalHost("0:0:0:0:0:0:0:1")).toBe(canonicalHost("::1")); // expanded spellings compare equal
+    const r6 = cli(["serve", "--home", join(tmp, "wild6"), "--host", "::ffff:0:0", "--port", "8799"]);
+    expect(r6.code).not.toBe(0);
+    expect(r6.out).toContain("binds all interfaces");
     const r = cli(["serve", "--home", join(tmp, "wild"), "--host", "10.1.2.3", "--port", "8799"], { PIAYN_ALLOW_HOST: "0.0.0.0" });
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("wildcard");
@@ -882,4 +1061,154 @@ describe("masking", () => {
     expect(out).not.toContain("abcdefghijklmnopq");
     expect(out).not.toContain("sk-ant-");
   });
+  test("the secret check walks every string in tool arguments (a secret with \" or \\ is caught)", async () => {
+    const { containsKnownSecret, containsKnownSecretDeep } = await import("../src/mask.ts");
+    const odd = 'quo"te\\back\\slash-secret-7788';
+    expect(registerSecret(odd)).toBe(true);
+    const args = { path: "a.txt", content: `x = "${odd}"`, edits: [{ oldText: "a", newText: [odd] }] };
+    expect(containsKnownSecret(JSON.stringify(args))).toBe(false); // why stringify was wrong: the JSON text escapes " and \
+    expect(containsKnownSecretDeep(args)).toBe(true);
+    expect(containsKnownSecretDeep({ edits: [{ newText: odd }] })).toBe(true);
+    const m: any = maskMessage({ content: [{ type: "toolCall", name: "write", arguments: args }] } as any);
+    expect(m.content[0].piaynSecretRefused).toBe(true);
+    expect(JSON.stringify(m)).not.toContain("slash-secret");
+  });
+  test("exact-value masking needs >= 16 characters; shorter values only produce a startup warning (no value)", async () => {
+    const { takeShortSecretWarnings, MIN_SECRET_LENGTH } = await import("../src/mask.ts");
+    expect(MIN_SECRET_LENGTH).toBe(16);
+    takeShortSecretWarnings();
+    expect(registerSecret("short-val-15chr", "header X-Short ($SHORT_VAR)")).toBe(false); // 15 characters
+    expect(registerSecret("exactly-16-chars")).toBe(true);
+    expect(maskExec("a short-val-15chr b exactly-16-chars c")).toBe("a short-val-15chr b [REDACTED] c");
+    const w = takeShortSecretWarnings();
+    expect(w).toEqual(["header X-Short ($SHORT_VAR)"]);
+    expect(w.join(" ")).not.toContain("short-val-15chr");
+    expect(takeShortSecretWarnings()).toEqual([]);
+    // resolveHeaders labels the env reference, never the value
+    process.env.PIAYN_TEST_SHORT_HDR = "tiny-value";
+    resolveHeaders({ "X-Tiny": "$PIAYN_TEST_SHORT_HDR" }, "provider");
+    expect(takeShortSecretWarnings()).toEqual(["provider header X-Tiny ($PIAYN_TEST_SHORT_HDR)"]);
+    delete process.env.PIAYN_TEST_SHORT_HDR;
+  });
+  test("login token: token-shaped strings are masked/refused by sha256 comparison with the stored hash only", async () => {
+    const { setTokenMatcher, containsKnownSecret } = await import("../src/mask.ts");
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const dir = join(tmp, "tokhash");
+    mkdirSync(dir, { recursive: true });
+    const token = createToken(dir);
+    const auth = new Auth(dir);
+    setTokenMatcher((c) => auth.matchesToken(c));
+    try {
+      const other = "A".repeat(43);
+      expect(maskExec(`login ${token} done`)).toBe("login [REDACTED] done");
+      expect(maskExec(`curl -H "Authorization: Bearer ${token}"`)).not.toContain(token);
+      expect(maskExec(`not it: ${other} x${token}y`)).toBe(`not it: ${other} x${token}y`); // other strings, longer runs untouched
+      expect(containsKnownSecret(`echo ${token}`)).toBe(true);
+      expect(maskMessage({ content: [{ type: "toolCall", name: "bash", arguments: { command: `echo ${token}` } }] } as any).content[0].piaynSecretRefused).toBe(true);
+    } finally {
+      setTokenMatcher(undefined);
+    }
+    expect(maskExec(`login ${token}`)).toContain(token);
+  });
+  test("streaming partials: thinking held back, tool arguments empty until the call is complete; final exact-masked", async () => {
+    registerSecret("partial-stream-secret-246813579");
+    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
+    const secret = "partial-stream-secret-246813579";
+    const think = `plan ${"p ".repeat(70)}${secret} more ${"q ".repeat(70)}`;
+    const argsJson = JSON.stringify({ command: `echo ${secret}` });
+    const fake = {
+      streamSimple: () => {
+        const s = createAssistantMessageEventStream();
+        (async () => {
+          let t = "";
+          for (const ch of think.match(/.{1,4}/gs)!) {
+            t += ch;
+            s.push({ type: "thinking_delta", contentIndex: 0, delta: ch, partial: { role: "assistant", content: [{ type: "thinking", thinking: t }] } } as any);
+            await Bun.sleep(0);
+          }
+          const thinking = { type: "thinking", thinking: think, thinkingSignature: "SIG" };
+          let j = "";
+          for (const ch of argsJson.match(/.{1,3}/gs)!) {
+            j += ch;
+            let parsed: any = {};
+            try { parsed = JSON.parse(j); } catch { const m = /"command":"([^"]*)/.exec(j); if (m) parsed = { command: m[1] }; }
+            s.push({ type: "toolcall_delta", contentIndex: 1, delta: ch, partial: { role: "assistant", content: [thinking, { type: "toolCall", id: "c1", name: "bash", arguments: parsed }] } } as any);
+            await Bun.sleep(0);
+          }
+          const call = { type: "toolCall", id: "c1", name: "bash", arguments: JSON.parse(argsJson) };
+          s.push({ type: "toolcall_end", contentIndex: 1, toolCall: call, partial: { role: "assistant", content: [thinking, call] } } as any);
+          const message: any = { role: "assistant", content: [thinking, call], stopReason: "toolUse" };
+          s.push({ type: "done", reason: "toolUse", message } as any);
+          s.end(message);
+        })();
+        return s;
+      },
+    };
+    const stream = (maskingModels(fake) as any).streamSimple();
+    let thinkingShown = 0, argsSeen = 0;
+    const prefix = secret.slice(0, 12);
+    for await (const e of stream) {
+      const t = JSON.stringify(e);
+      expect(t).not.toContain(prefix); // not even a prefix of the secret
+      if (e.type === "thinking_delta" && e.partial.content[0].thinking.length) thinkingShown++;
+      if (e.type === "toolcall_delta") expect(e.partial.content[1].arguments).toEqual({});
+      if (e.type === "toolcall_end") { argsSeen++; expect(e.partial.content[1].arguments.command).toBe("echo [REDACTED]"); }
+    }
+    const r: any = await stream.result();
+    expect(JSON.stringify(r)).not.toContain(prefix);
+    expect(r.content[1].arguments.command).toBe("echo [REDACTED]");
+    expect(r.content[1].piaynSecretRefused).toBe(true);
+    expect(thinkingShown).toBeGreaterThan(5); // the safe prefix still streams
+    expect(argsSeen).toBe(1);
+  });
+});
+
+describe("thinking level (serve --thinking / PIAYN_THINKING)", () => {
+  test("invalid values exit 2 with a clear message; flag > env", () => {
+    const h = join(tmp, "think-home");
+    const bad = cli(["serve", "--home", h, "--thinking", "max"]);
+    expect(bad.code).toBe(2);
+    expect(bad.out).toContain("--thinking must be one of off|low|medium|high (got max)");
+    const badEnv = cli(["serve", "--home", h], { PIAYN_THINKING: "extreme" });
+    expect(badEnv.code).toBe(2);
+    expect(badEnv.out).toContain("(got extreme)");
+    const flagWins = cli(["serve", "--home", h, "--thinking", "bogus"], { PIAYN_THINKING: "low" });
+    expect(flagWins.code).toBe(2);
+    expect(flagWins.out).toContain("(got bogus)");
+    const flagWins2 = cli(["serve", "--home", h, "--thinking", "low"], { PIAYN_THINKING: "bogus" }); // valid flag: env ignored
+    expect(flagWins2.code).not.toBe(2);
+  });
+  test("default off; flag and env reach the server (startup log shows the level)", async () => {
+    const h = join(tmp, "think-run");
+    expect(cli(["token", "--home", h]).code).toBe(0);
+    const freePort = () => new Promise<number>((res) => { const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+    const level = async (args: string[], env: Record<string, string>) => {
+      const port = await freePort();
+      const e: Record<string, string> = {};
+      for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v as string;
+      const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", h, "--host", "127.0.0.1", "--port", String(port), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
+      let out = "";
+      const dec = new TextDecoder();
+      const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
+      const until = Date.now() + 20000;
+      while (!out.includes("piayn listening") && Date.now() < until) {
+        const { value, done } = await Promise.race([reader.read(), Bun.sleep(500).then(() => ({ value: undefined, done: false }))]) as any;
+        if (done) break;
+        if (value) out += dec.decode(value);
+      }
+      let me: any = {};
+      try { me = await (await fetch(`http://127.0.0.1:${port}/api/me`)).json(); } catch {}
+      p.kill("SIGTERM");
+      await p.exited;
+      return { log: /thinking (\w+)/.exec(out)?.[1], me };
+    };
+    const results = {
+      default: (await level([], {})).log,
+      flag: (await level(["--thinking", "high"], {})).log,
+      env: (await level([], { PIAYN_THINKING: "medium" })).log,
+      both: (await level(["--thinking", "low"], { PIAYN_THINKING: "high" })).log,
+    };
+    console.log(`thinking levels: ${JSON.stringify(results)}`);
+    expect(results).toEqual({ default: "off", flag: "high", env: "medium", both: "low" });
+  }, 90000);
 });

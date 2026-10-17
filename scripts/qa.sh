@@ -195,12 +195,33 @@ check "secret in signed thinking -> next request ran with thinking off ($r1)" te
 check "control: signed thinking without secret keeps thinking on ($r2)" test "$r2" = "thinking=high"
 check "the thinking secret is not in SQLite" bash -c "! grep -qaF '$STUB_SECRET' '$QH'/data/piayn.sqlite*"
 
+echo "== 5g. thinking level (--thinking / PIAYN_THINKING) and the short-secret startup warning"
+stop
+SHORT_SECRET="tiny-$QTAG"
+STUB_SECRET=$SHORT_SECRET start "$HOST" --thinking medium || bad "start with --thinking medium"
+check "/api/me reports thinking medium" bash -c "[ \"\$(curl -s -H 'Authorization: Bearer $T' $B/api/me | jq -r .thinking)\" = medium ]"
+STL=$(newsess); send $STL 'STUB_REASONING'; wait_idle $STL
+r=$(state $STL | jq -r '[.items[]|select(.type=="assistant")]|last|.text')
+check "model request carried reasoning=medium ($r)" test "$r" = "reasoning=medium"
+check "short PIAYN_STUB_SECRET: startup warning names it, never the value" bash -c "grep -q 'warning: PIAYN_STUB_SECRET is shorter than 16 characters' '$QH/logs/server.log' && ! grep -qF '$SHORT_SECRET' '$QH/logs/server.log'"
+stop
+PIAYN_THINKING=low start "$HOST" || bad "start with PIAYN_THINKING=low"
+send $STL 'STUB_REASONING'; sleep 0.3; wait_idle $STL
+r=$(state $STL | jq -r '[.items[]|select(.type=="assistant")]|last|.text')
+check "env PIAYN_THINKING=low applies, existing session switched ($r)" test "$r" = "reasoning=low"
+stop
+r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --thinking huge 2>&1); c=$?
+check "--thinking huge -> exit 2 with a clear message ($c)" bash -c "[ $c -eq 2 ] && echo '$r' | grep -q 'thinking must be one of off|low|medium|high'"
+start "$HOST" || bad "restart (default thinking)"
+check "default thinking is off" bash -c "[ \"\$(curl -s -H 'Authorization: Bearer $T' $B/api/me | jq -r .thinking)\" = off ]"
+
 echo "== 6. sandbox network from the bash tool (proxy mode)"
 SN=$(newsess)
-send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; for u in https://registry.npmjs.org/left-pad http://example.com/ http://127.0.0.1:2375/version http://100.100.100.100:8317/ https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'
+send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; echo "tunnel80 $(curl -s -m 8 -p -o /dev/null -w %{http_code} http://example.com/)"; for u in https://registry.npmjs.org/left-pad http://example.com/ http://127.0.0.1:2375/version http://100.100.100.100:8317/ https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'
 wait_idle $SN; toolout $SN > "$QH/net.txt"; sed 's/^/   /' "$QH/net.txt"
 check "registry.npmjs.org via proxy -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/net.txt"
 check "example.com via proxy -> 200" grep -q '^https://example.com/ 200' "$QH/net.txt"
+check "proxy mode: CONNECT :80 tunnel to example.com -> 200" grep -q '^tunnel80 200' "$QH/net.txt"
 for u in http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do
   check "blocked: $u" bash -c "grep -F '$u ' '$QH/net.txt' | grep -Eq ' (403|400|000)\$'"
 done
@@ -208,8 +229,8 @@ check "direct connection (no proxy) to 127.0.0.1:2375 fails" grep -q '^direct 00
 check "deny response is generic (no IP or resolution detail)" grep -qx 'denybody \[piayn proxy: destination not allowed\]' "$QH/net.txt"
 check "details only in logs/proxy.log (600)" bash -c "grep -q 'deny' '$QH/logs/proxy.log' && grep -q '127.0.0.1' '$QH/logs/proxy.log' && [ \$(stat -c %a '$QH/logs/proxy.log') = 600 ]"
 check "node v20 fetch via preload: registry 200" grep -q '^nodefetch https://registry.npmjs.org/left-pad 200$' "$QH/net.txt"
-check "node fetch: http://example.com -> 200 (CONNECT :80)" grep -q '^nodefetch http://example.com/ 200$' "$QH/net.txt"
-check "node fetch: 127.0.0.1:2375, 100.100.100.100:8317, localtest.me blocked" bash -c "grep -q '^nodefetch http://127.0.0.1:2375/version fail$' '$QH/net.txt' && grep -q '^nodefetch http://100.100.100.100:8317/ fail$' '$QH/net.txt' && grep -q '^nodefetch https://localtest.me/ fail$' '$QH/net.txt'"
+check "node fetch: http://example.com -> 200 (plain forward path)" grep -q '^nodefetch http://example.com/ 200$' "$QH/net.txt"
+check "node fetch: 127.0.0.1:2375, 100.100.100.100:8317 (proxy 403 or fail), localtest.me blocked" bash -c "grep -Eq '^nodefetch http://127.0.0.1:2375/version (fail|403)$' '$QH/net.txt' && grep -Eq '^nodefetch http://100.100.100.100:8317/ (fail|403)$' '$QH/net.txt' && grep -q '^nodefetch https://localtest.me/ fail$' '$QH/net.txt'"
 check "server.log: proxy denials summarized (target + reason, no resolved IP)" bash -c "grep -q 'sandbox proxy denied .*localtest.me.*: denied address\$' '$QH/logs/server.log' && ! grep 'sandbox proxy denied' '$QH/logs/server.log' | grep -q 'denied address [0-9a-f:.]'"
 
 echo "== 7. masking before persist + spill files"
@@ -318,12 +339,14 @@ stop
 echo "== 13b. --sandbox-net allowlist (list: registry.npmjs.org, *.example.org, 127.0.0.1, localtest.me)"
 printf '%s\n' '# test list' 'registry.npmjs.org' '*.example.org' '127.0.0.1' 'localtest.me' > "$QH/sandbox-allowlist.txt"
 start "$HOST" --sandbox-net allowlist || bad "start with --sandbox-net allowlist"
-SA=$(newsess); send $SA 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ https://github.com/ http://127.0.0.1:2375/version https://localtest.me/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done'; wait_idle $SA
+SA=$(newsess); send $SA 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ https://github.com/ http://127.0.0.1:2375/version https://localtest.me/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "tunnel80 $(curl -s -m 8 -p -o /dev/null -w %{http_code} http://www.example.org/)"; echo "nodehttp $(node -e "fetch(\"http://www.example.org/\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"'; wait_idle $SA
 toolout $SA > "$QH/allow.txt"; sed 's/^/   /' "$QH/allow.txt"
 check "allowlist: listed registry.npmjs.org -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/allow.txt"
 check "allowlist: unlisted example.com, github.com blocked" bash -c "grep -Eq '^https://example.com/ (403|000)\$' '$QH/allow.txt' && grep -Eq '^https://github.com/ (403|000)\$' '$QH/allow.txt'"
 check "allowlist: listed 127.0.0.1 / localtest.me still blocked by IP rules" bash -c "grep -Eq '^http://127.0.0.1:2375/version (403|000)\$' '$QH/allow.txt' && grep -Eq '^https://localtest.me/ (403|000)\$' '$QH/allow.txt'"
 check "allowlist: proxy log names the reason" grep -q 'not in allowlist' "$QH/logs/proxy.log"
+check "allowlist: CONNECT :80 to a listed host refused (403/000), reason logged" bash -c "grep -Eq '^tunnel80 (403|000)\$' '$QH/allow.txt' && grep -q 'CONNECT :80 refused in allowlist mode' '$QH/logs/proxy.log'"
+check "allowlist: node fetch http:// to a listed host -> 200 (plain forward path)" grep -q '^nodehttp 200' "$QH/allow.txt"
 stop
 
 if [ "${QA_SKIP_REAL:-0}" != 1 ]; then

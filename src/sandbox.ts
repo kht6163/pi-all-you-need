@@ -93,8 +93,9 @@ while True:
 
 // Node 20 (the box's /usr/bin/node) ignores HTTP(S)_PROXY for its built-in fetch. This preload, loaded only in the
 // sandbox via NODE_OPTIONS, points fetch's global dispatcher at the proxy using the undici copy that npm already ships
-// (no installs, no network on load). If that undici is missing it does nothing. Note: undici tunnels every request
-// with CONNECT (also http://), which the proxy allows to ports 443 and 80 under the same host/IP checks.
+// (no installs, no network on load). If that undici is missing it does nothing. https:// is tunnelled with
+// CONNECT :443; proxyTunnel:false sends http:// as a plain absolute-form request (the proxy forces Host to the URL's host
+// and one request per connection), so http:// also works in allowlist mode, where CONNECT :80 is refused.
 const NODE_PROXY_PRELOAD = `"use strict";
 try {
   const u = require("/usr/local/lib/node_modules/npm/node_modules/undici");
@@ -105,7 +106,7 @@ try {
       if (code === "UNDICI-EHPA") return;
       return emit.call(process, w, ...rest);
     };
-    u.setGlobalDispatcher(new u.EnvHttpProxyAgent());
+    u.setGlobalDispatcher(new u.EnvHttpProxyAgent({ proxyTunnel: false }));
     process.emitWarning = emit;
   }
 } catch {}
@@ -250,35 +251,99 @@ export async function buildFsHelper(outFile: string, test = false): Promise<void
 
 export const FS_HELPER_MAX = 8;
 const FS_HELPER_MAX_IDLE = 2;
+const FS_HELPER_READY_MS = 10_000;
+/** A binary reader that is never closed gives its helper back after this long (the helper is killed). */
+const FS_READER_MAX_MS = 10 * 60_000;
 
-type Helper = { proc: ReturnType<typeof Bun.spawn>; ready: Promise<void>; cb?: (r: any) => void; dead: boolean };
+type Helper = { proc: ReturnType<typeof Bun.spawn>; ready: Promise<void>; cb?: (r: any) => void; dead: boolean; leased: boolean };
+export type PoolOptions = { max?: number; maxIdle?: number; readyMs?: number; readerMs?: number };
+
+/** One helper exclusively owned by an open binary reader: every reader call goes to that helper only. */
+export class ReaderLease {
+  closed = false;
+  private timer: ReturnType<typeof setTimeout>;
+  constructor(private pool: SandboxFs, private h: Helper, readonly handle: number) {
+    this.timer = setTimeout(() => { if (!this.closed) { this.closed = true; pool._kill(h, "binary reader never closed"); } }, pool.readerMs);
+    (this.timer as any).unref?.();
+  }
+  private queue: Promise<unknown> = Promise.resolve();
+  /** The helper serves one request at a time: calls on one reader are serialized. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const p = this.queue.then(fn, fn);
+    this.queue = p.catch(() => {});
+    return p;
+  }
+  call(m: string, a: unknown[]): Promise<any> {
+    return this.serial(async () => {
+      if (this.closed || this.h.dead) return { ok: false, error: { code: "unknown", message: "binary reader is closed (its helper is gone)" } };
+      const r = await this.pool._send(this.h, m, a);
+      if (this.h.dead) this.finish(); // timeout / crash: the helper (and its descriptors) died with it
+      return r;
+    });
+  }
+  /** Close the reader in the helper, then return the helper to the pool (or kill it if the close fails). */
+  close(): Promise<void> {
+    return this.serial(async () => {
+      if (this.closed) return;
+      if (!this.h.dead) {
+        const r = await this.pool._send(this.h, "r.close", [this.handle]);
+        if (!r?.ok && !this.h.dead) this.pool._kill(this.h, "reader close failed", false);
+      }
+      this.finish();
+    });
+  }
+  private finish() {
+    if (this.closed && !this.h.leased) return;
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.h.leased = false;
+    this.pool._release(this.h);
+  }
+}
 
 /**
  * File-operation helpers running inside the sandbox (no network). Each helper serves ONE call at a time (a small
- * pool: up to FS_HELPER_MAX busy, FS_HELPER_MAX_IDLE kept warm), so a call that times out or a helper that prints an
- * unparsable line only takes down that call: the helper is killed and other calls continue on their own helpers.
- * Abnormal helper deaths in the last minute delay the next start (100 ms doubling up to 5 s) so a broken helper
- * cannot spin.
+ * pool: up to `max` helpers, `maxIdle` kept warm), so a call that times out or a helper that prints an unparsable
+ * line only takes down that call: the helper is killed and other calls continue on their own helpers. An open binary
+ * reader leases one helper exclusively until it is closed (or errors/times out), so its handle is always valid there
+ * and its descriptor dies with the helper at worst. Abnormal helper deaths in the last minute delay the next start
+ * (100 ms doubling up to 5 s); a slot is reserved during that wait, so the pool never exceeds `max`.
  */
 export class SandboxFs {
   private idle: Helper[] = [];
   private all = new Set<Helper>();
+  private reserved = 0;
   private waiters: Array<() => void> = [];
+  private wakers: Array<() => void> = [];
   private recentFailures: number[] = [];
   private next = 1;
   private stopped = false;
+  private max: number;
+  private maxIdle: number;
+  private readyMs: number;
+  readonly readerMs: number;
   restarts = 0;
-  constructor(private helperJs: string, private layout: SandboxLayout, private log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS) {}
+  constructor(private helperJs: string, private layout: SandboxLayout, private log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS, pool: PoolOptions = {}) {
+    this.max = pool.max ?? FS_HELPER_MAX;
+    this.maxIdle = pool.maxIdle ?? FS_HELPER_MAX_IDLE;
+    this.readyMs = pool.readyMs ?? FS_HELPER_READY_MS;
+    this.readerMs = pool.readerMs ?? FS_READER_MAX_MS;
+  }
 
-  /** Current restart delay in ms (exported for tests through the instance). */
+  /** Current restart delay in ms. */
   backoffMs(now = Date.now()): number {
     this.recentFailures = this.recentFailures.filter((t) => now - t < 60_000);
     const k = this.recentFailures.length;
     return k === 0 ? 0 : Math.min(5000, 100 * 2 ** (k - 1));
   }
   get helpers() { return this.all.size; }
+  /** Helpers alive plus slots reserved for helpers being started (never above `max`). */
+  get slots() { return this.all.size + this.reserved; }
+  /** Process ids of the live helpers' outer processes (tests). */
+  get helperPids() { return [...this.all].map((h) => h.proc.pid); }
 
-  private kill(h: Helper, why: string, abnormal = true) {
+  /** Internal (ReaderLease). Kills a helper; abnormal deaths count once toward the backoff. */
+  _kill(h: Helper, why: string, abnormal = true) {
     if (h.dead) return;
     h.dead = true;
     this.all.delete(h);
@@ -298,8 +363,13 @@ export class SandboxFs {
     });
     let resolveReady!: () => void;
     const readyP = new Promise<void>((r) => (resolveReady = r));
-    const h: Helper = { proc, ready: readyP, dead: false };
-    h.ready = Promise.race([readyP, proc.exited.then(() => { throw new Error("file helper failed to start"); })]);
+    const h: Helper = { proc, ready: readyP, dead: false, leased: false };
+    let readyTimer: ReturnType<typeof setTimeout> | undefined;
+    h.ready = Promise.race([
+      readyP,
+      proc.exited.then(() => { throw new Error("file helper failed to start"); }),
+      new Promise<never>((_, rej) => { readyTimer = setTimeout(() => rej(new Error(`file helper not ready after ${this.readyMs / 1000}s`)), this.readyMs); }),
+    ]).finally(() => clearTimeout(readyTimer));
     h.ready.catch(() => {});
     this.all.add(h);
     (async () => {
@@ -312,14 +382,14 @@ export class SandboxFs {
           const line = buf.slice(0, i);
           buf = buf.slice(i + 1);
           let msg: any;
-          try { msg = JSON.parse(line); } catch { this.kill(h, "unparsable response"); return; }
+          try { msg = JSON.parse(line); } catch { this._kill(h, "unparsable response"); return; }
           if (msg?.ready) { resolveReady(); continue; }
           const cb = h.cb; h.cb = undefined;
           cb?.(msg?.r);
         }
       }
-    })().catch(() => this.kill(h, "stdout error"));
-    proc.exited.then((code) => { if (!h.dead) this.kill(h, `exited (${code})`); });
+    })().catch(() => this._kill(h, "stdout error"));
+    proc.exited.then((code) => { if (!h.dead) this._kill(h, `exited (${code})`); });
     return h;
   }
 
@@ -328,52 +398,86 @@ export class SandboxFs {
       if (this.stopped) throw new Error("file helper stopped");
       const h = this.idle.pop();
       if (h && !h.dead) return h;
-      if (this.all.size < FS_HELPER_MAX) {
-        const wait = this.backoffMs();
-        if (wait) await Bun.sleep(wait);
-        const n = this.spawn();
-        await n.ready; // throws if it cannot start
+      if (this.slots < this.max) {
+        this.reserved++; // hold the slot through the backoff wait and the start
+        let n: Helper | undefined;
+        try {
+          const wait = this.backoffMs();
+          if (wait) {
+            await new Promise<void>((r) => {
+              const wake = () => { clearTimeout(t); r(); };
+              const t = setTimeout(() => { this.wakers = this.wakers.filter((w) => w !== wake); r(); }, wait);
+              this.wakers.push(wake); // stop() wakes it
+            });
+          }
+          if (this.stopped) throw new Error("file helper stopped");
+          n = this.spawn();
+        } finally { this.reserved--; }
+        try { await n.ready; } catch (e) { this._kill(n, String((e as any)?.message ?? e)); throw e; } // counted once, in _kill
         return n;
       }
       await new Promise<void>((r) => this.waiters.push(r));
     }
   }
 
-  private release(h: Helper) {
-    if (h.dead) return;
+  /** Internal (ReaderLease). Back to the idle list, to a waiter, or killed when surplus. */
+  _release(h: Helper) {
+    if (h.dead || h.leased) return;
     const w = this.waiters.shift();
     if (w) { this.idle.push(h); w(); return; }
-    if (this.idle.length < FS_HELPER_MAX_IDLE) this.idle.push(h);
-    else this.kill(h, "surplus", false);
+    if (this.idle.length < this.maxIdle && !this.stopped) this.idle.push(h);
+    else this._kill(h, "surplus", false);
   }
 
-  async call(m: string, a: unknown[]): Promise<any> {
-    let h: Helper;
-    try { h = await this.acquire(); } catch (e: any) {
-      this.recentFailures.push(Date.now());
-      return { ok: false, error: { code: "unknown", message: String(e?.message ?? e) } };
-    }
+  /** Internal. One request on one helper with the per-call deadline; on timeout the helper is killed. */
+  _send(h: Helper, m: string, a: unknown[]): Promise<any> {
     const id = this.next++;
     const enc = (v: unknown) => (v instanceof Uint8Array ? { __b64: Buffer.from(v).toString("base64") } : v);
     return new Promise((res) => {
+      if (h.dead) return res({ ok: false, error: { code: "unknown", message: "file helper is gone" } });
       const timer = setTimeout(() => {
         h.cb = undefined;
         res({ ok: false, error: { code: "timeout", message: `file operation ${m} timed out after ${this.timeoutMs / 1000}s` } });
-        this.kill(h, `${m} timed out`);
+        this._kill(h, `${m} timed out`);
       }, this.timeoutMs);
-      h.cb = (r) => { clearTimeout(timer); res(r); this.release(h); };
+      h.cb = (r) => { clearTimeout(timer); res(r); };
       try {
         (h.proc.stdin as any).write(`${JSON.stringify({ id, m, a: a.map(enc) })}\n`);
         (h.proc.stdin as any).flush?.();
       } catch {
-        this.kill(h, "stdin closed");
+        this._kill(h, "stdin closed");
       }
     });
   }
+
+  async call(m: string, a: unknown[]): Promise<any> {
+    if (m.startsWith("r.") || m === "openBinaryReader") return { ok: false, error: { code: "invalid", message: `${m}: use openReader()` } };
+    let h: Helper;
+    try { h = await this.acquire(); } catch (e: any) {
+      return { ok: false, error: { code: "unknown", message: String(e?.message ?? e) } };
+    }
+    const r = await this._send(h, m, a);
+    this._release(h);
+    return r;
+  }
+
+  /** Open a binary reader on a helper it owns exclusively until close(); errors give the helper back at once. */
+  async openReader(path: string, options: unknown): Promise<{ ok: true; lease: ReaderLease } | { ok: false; error: any }> {
+    let h: Helper;
+    try { h = await this.acquire(); } catch (e: any) {
+      return { ok: false, error: { code: "unknown", message: String(e?.message ?? e) } };
+    }
+    h.leased = true;
+    const r = await this._send(h, "openBinaryReader", [path, options ?? null]);
+    if (!r?.ok) { h.leased = false; this._release(h); return { ok: false, error: r?.error }; }
+    return { ok: true, lease: new ReaderLease(this, h, r.value.handle) };
+  }
+
   stop() {
     this.stopped = true;
-    for (const h of [...this.all]) this.kill(h, "stop", false);
+    for (const h of [...this.all]) this._kill(h, "stop", false);
     for (const w of this.waiters.splice(0)) w();
+    for (const w of this.wakers.splice(0)) w();
   }
 }
 
@@ -439,14 +543,15 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { masks
           let s: string;
           try { s = await safe(path); } catch (e) { return denied(path, e); }
           if (!fs) return value.call(target, s, options, context);
-          const r = await fs.call("openBinaryReader", [s, options ?? null]);
+          const r = await fs.openReader(s, options);
           if (!r.ok) return toResult(r);
-          const h = r.value.handle;
+          const { lease } = r;
+          const h = lease.handle;
           return ok({
-            info: async () => toResult(await fs.call("r.info", [h])),
-            read: async (offset: number, length: number) => toResult(await fs.call("r.read", [h, offset, length])),
-            scanLines: async (o: unknown) => toResult(await fs.call("r.scanLines", [h, o])),
-            close: async () => { await fs.call("r.close", [h]); },
+            info: async () => toResult(await lease.call("r.info", [h])),
+            read: async (offset: number, length: number) => toResult(await lease.call("r.read", [h, offset, length])),
+            scanLines: async (o: unknown) => toResult(await lease.call("r.scanLines", [h, o])),
+            close: async () => { await lease.close(); },
           });
         };
       }

@@ -99,20 +99,53 @@ export function maskSecrets(text: string): { text: string; count: number } {
 }
 
 const known = new Set<string>();
-/** Register an exact secret value (never logged) so maskAll() replaces it wherever it appears. */
-export function registerSecret(value: string | undefined): void {
-    if (value && value.length >= 8) known.add(value);
+/** Shorter values are not masked or refused (too many accidental matches in ordinary text); startup warns instead. */
+export const MIN_SECRET_LENGTH = 16;
+const shortLabels: string[] = [];
+/**
+ * Register an exact secret value (never logged) so it is masked/refused wherever it appears. Returns false for a
+ * value shorter than MIN_SECRET_LENGTH; its label (never the value) is kept for takeShortSecretWarnings().
+ */
+export function registerSecret(value: string | undefined, label = "a secret value"): boolean {
+    if (!value) return false;
+    if (value.length < MIN_SECRET_LENGTH) { if (!shortLabels.includes(label)) shortLabels.push(label); return false; }
+    known.add(value);
+    return true;
 }
+/** Labels (never values) of registered secrets that were too short to be masked; cleared when read. */
+export function takeShortSecretWarnings(): string[] {
+    return shortLabels.splice(0);
+}
+
+/** True if any string anywhere inside a JSON-like value contains an exact registered secret (no JSON escaping issues). */
+export function containsKnownSecretDeep(value: unknown): boolean {
+    if (typeof value === "string") return containsKnownSecret(value);
+    if (Array.isArray(value)) return value.some((v) => containsKnownSecretDeep(v));
+    if (value && typeof value === "object" && !(value instanceof Uint8Array)) return Object.values(value).some((v) => containsKnownSecretDeep(v));
+    return false;
+}
+
+// The login token is never held in plaintext by the server (only its sha256). Token-shaped candidates (exactly 43
+// base64url characters, not part of a longer run) are hashed and compared, so a token that leaks into tool output is
+// masked/refused even though it was never registered. No false positives: only an exact hash match counts.
+const TOKEN_CANDIDATE = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+let tokenMatcher: ((candidate: string) => boolean) | undefined;
+export function setTokenMatcher(fn: ((candidate: string) => boolean) | undefined): void {
+    tokenMatcher = fn;
+}
+const isToken = (c: string) => { try { return !!tokenMatcher?.(c); } catch { return false; } };
 
 const maskKnown = (text: string) => {
     let out = text;
     for (const s of known) if (out.includes(s)) out = out.split(s).join("[REDACTED]");
+    if (tokenMatcher) out = out.replace(TOKEN_CANDIDATE, (c) => (isToken(c) ? "[REDACTED]" : c));
     return out;
 };
 
-/** True if the text contains an exact registered secret value. */
+/** True if the text contains an exact registered secret value (or the login token, by hash). */
 export function containsKnownSecret(text: string): boolean {
     for (const s of known) if (text.includes(s)) return true;
+    if (tokenMatcher) for (const m of text.matchAll(TOKEN_CANDIDATE)) if (isToken(m[0])) return true;
     return false;
 }
 
