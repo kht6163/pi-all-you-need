@@ -1693,7 +1693,7 @@ describe("Stage 1.6 (token scan fails closed)", () => {
 
 describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warnings, incremental streaming)", () => {
   // Worst cases: every pattern prefix repeated (glued, spaced, line-separated), plus plain runs, at 1 MiB.
-  const PREFIXES = ["sk-ant-", "sk-", "sk-proj-", "ghp_", "github_pat_", "xoxb-", "AKIA", "AIza", "glpat-", "eyJ", "eyJ-", "eyJa.", "eyJaaaaaaaaaaa.", "eyJaaaaaaaaaaa.bbbbbbbbbbbb.", "\\neyJ", "\\nsk-", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----\n", "-----BEGIN ", "-----BEGIN AAAA", "-----END PRIVATE KEY-----", "Bearer ", "Basic\t", "Bearer", "a://b:", "http://", "x://", "?token=", "&key=", "token=", "a.token=", "--password=", "api-key:", "x-", "a.", "a", "-", "_", "9", "-1-1", "1-1", "---a", "-a=", "1.2_3-a.b_", "9a:x", 'a"=', "-----begin private key-----", "-----BEGIN PGP PRIVATE KEY BLOCK-----", "MIIBVAIBADAN\n-----END PRIVATE KEY-----"];
+  const PREFIXES = ["sk-ant-", "sk-", "sk-proj-", "ghp_", "github_pat_", "xoxb-", "AKIA", "AIza", "glpat-", "eyJ", "eyJ-", "eyJa.", "eyJaaaaaaaaaaa.", "eyJaaaaaaaaaaa.bbbbbbbbbbbb.", "\\neyJ", "\\nsk-", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----\n", "-----BEGIN ", "-----BEGIN AAAA", "-----END PRIVATE KEY-----", "Bearer ", "Basic\t", "Bearer", "a://b:", "http://", "x://", "?token=", "&key=", "token=", "a.token=", "--password=", "api-key:", "x-", "a.", "a", "-", "_", "9", "-1-1", "1-1", "---a", "-a=", "1.2_3-a.b_", "9a:x", 'a"=', "-----begin private key-----", "-----BEGIN PGP PRIVATE KEY BLOCK-----", "MIIBVAIBADAN\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nMIIB", "-----BEGIN PRIVATE KEY-----\\nMIIB", "+-----END PRIVATE KEY-----", "  -----END PRIVATE KEY-----", "MIIB\\n-----END PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED\n", "-----BEGIN PRIVATE KEY----- AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"];
   const worstInputs = (n: number): Array<[string, string]> => {
     const out: Array<[string, string]> = [];
     for (const p of PREFIXES) for (const [sep, label] of [["", "glued"], [" ", "spaced"], ["\n", "lines"]] as const) {
@@ -2006,4 +2006,111 @@ describe("Stage 1.6 review 3 (whitespace secrets in streams, PEM edges)", () => 
       }
     } finally { (Bun.SHA256 as any).hash = orig; M.setTokenHashSource(undefined); }
   }, 60000);
+});
+
+describe("Stage 1.7 (unclosed PEM blocks end with their body; incremental open-block hold)", () => {
+  const L64 = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+  const L64b = "JcKvvG2IWnpY8BPtNTTmLTAdc0KEtJhWmzRhNjH5Rd8xwuh9WIUBhDdZuMcS7Nd4";
+  test("R-N1: display-masking this repo's README keeps its prose (only private-key headers are masked)", async () => {
+    const { maskAll, maskPem } = await import("../src/mask.ts");
+    const readme = readFileSync(join(import.meta.dir, "..", "README.md"), "utf8");
+    expect(readme).toMatch(/-----BEGIN PRIVATE KEY-----/); // the README does mention a header in prose
+    const headers = /-----(?:BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/gi;
+    expect(maskPem(readme)).toBe(readme.replace(headers, "[REDACTED]"));
+    const shown = maskAll(readme);
+    expect(shown.length).toBeGreaterThan(readme.length * 0.97);
+    for (const line of readme.split("\n")) if (!/-----|=|:\/\/|Bearer|token|key|sk-|eyJ|AKIA|gh[pousr]_/i.test(line) && line.length > 20) expect(shown).toContain(line);
+    // an answer explaining PEM keeps its explanation
+    const answer = "A PEM key starts with `-----BEGIN PRIVATE KEY-----` and ends with an END line.\nBetween them is base64.\n\nKeep it out of git.";
+    expect(maskAll(answer)).toBe("A PEM key starts with `[REDACTED]` and ends with an END line.\nBetween them is base64.\n\nKeep it out of git.");
+    const header = "Here is the layout:\n-----BEGIN RSA PRIVATE KEY-----\nthe body goes here, base64 lines\nThat is all.";
+    expect(maskPem(header)).toBe("Here is the layout:\n[REDACTED]\nthe body goes here, base64 lines\nThat is all.");
+  });
+  test("R-N1: an unclosed BEGIN masks header, armor lines, one blank line and the base64 body; to the end only when the body runs to the end", async () => {
+    const { maskPem } = await import("../src/mask.ts");
+    const cases: Array<[string, string]> = [
+      // body then prose: only the block
+      [`a\n-----BEGIN PRIVATE KEY-----\n${L64}\n${L64b}\nQUJD\nprose after\n`, "a\n[REDACTED]\nprose after\n"],
+      [`a\n-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n${L64}\n${L64b}\nend of notes`, "a\n[REDACTED]\nend of notes"],
+      [`x\r\n-----BEGIN EC PRIVATE KEY-----\r\n${L64}\r\nQUJD\r\nmore\r\n`, "x\r\n[REDACTED]\r\nmore\r\n"],
+      [`x\n-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\nlQOYBF${L64.slice(6)}\n=AbCd\ntext`, "x\n[REDACTED]\ntext"],
+      // truncated keys: everything after the header
+      [`a\n-----BEGIN PRIVATE KEY-----\n${L64}\n${L64b}\nMIIBpart`, "a\n[REDACTED]"],
+      [`a\n-----BEGIN PRIVATE KEY-----\n${L64}\n${L64b}\n`, "a\n[REDACTED]"],
+      [`a\n-----BEGIN PRIVATE KEY-----\n${L64}`, "a\n[REDACTED]"],
+      ["a\n-----BEGIN PRIVATE KEY-----\n", "a\n[REDACTED]"],
+      ["a -----BEGIN PRIVATE KEY-----", "a [REDACTED]"],
+      [`a\n-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,01`, "a\n[REDACTED]"],
+      // indented, diff "+", JSON-escaped, flattened with spaces
+      [`key: |\n  -----BEGIN PRIVATE KEY-----\n  ${L64}\n  ${L64b}\n  QUJD\nnext: 1`, "key: |\n  [REDACTED]\nnext: 1"],
+      [`@@ -0,0 +3 @@\n+-----BEGIN PRIVATE KEY-----\n+${L64}\n+QUJD\n context`, "@@ -0,0 +3 @@\n+[REDACTED]\n context"],
+      [`{"k":"-----BEGIN PRIVATE KEY-----\\n${L64}\\n${L64b}\\nQUJD\\n","n":1}`, `{"k":"[REDACTED]\\n","n":1}`],
+      [`{"k":"-----BEGIN PRIVATE KEY-----\\n${L64}\\n${L64b.slice(0, 20)}`, `{"k":"[REDACTED]`],
+      [`K=-----BEGIN PRIVATE KEY----- ${L64} ${L64b} QUJD rest`, "K=[REDACTED] rest"],
+      [`K=-----BEGIN PRIVATE KEY----- ${L64} ${L64b.slice(0, 9)}`, "K=[REDACTED]"],
+    ];
+    for (const [i, o] of cases) { expect(maskPem(i)).toBe(o); expect(maskPem(maskPem(i))).toBe(maskPem(i)); }
+  });
+  test("minor 3: an END with no BEGIN masks the body above it when indented, diff '+'-prefixed or JSON-escaped", async () => {
+    const { maskPem } = await import("../src/mask.ts");
+    const cases: Array<[string, string]> = [
+      [`key: |\n  ${L64}\n  ${L64b}\n  QUJD\n  -----END PRIVATE KEY-----\nnext: 1`, "key: |\n  [REDACTED]\nnext: 1"],
+      [`intro line\n\t${L64}\n\tQUJD\n\t-----END PRIVATE KEY-----`, "intro line\n\t[REDACTED]"],
+      [` context\n+${L64}\n+${L64b}\n+QUJD\n+-----END PRIVATE KEY-----\n context`, " context\n+[REDACTED]\n context"],
+      [`+  ${L64}\n+  QUJD\n+  -----END PRIVATE KEY-----`, "+  [REDACTED]"],
+      [`{"k":"${L64}\\n${L64b}\\nQUJD\\n-----END PRIVATE KEY-----\\n"}`, `{"k":"[REDACTED]\\n"}`],
+      [`{"k":"x\\nnotbase64 here\\n${L64}\\nnQUJD\\n-----END PRIVATE KEY-----"}`, `{"k":"x\\nnotbase64 here\\n[REDACTED]"}`],
+      // other characters before the base64 on a line, or a different prefix: not part of the body
+      [`- ${L64}\n-----END PRIVATE KEY-----`, `- ${L64}\n[REDACTED]`],
+      [`  ${L64}\n-----END PRIVATE KEY-----`, `  ${L64}\n[REDACTED]`],
+      [`Hello\n  Abcdefghijklmnop\n  Abcdefghijklmnop\n  Abc\n  -----END PRIVATE KEY-----`, "Hello\n  [REDACTED]"],
+    ];
+    for (const [i, o] of cases) expect(maskPem(i)).toBe(o);
+  });
+  test("minor 4 + 1: safeCut holds an open private-key block in any case; the open-block search is incremental", async () => {
+    const { maskedStreamingPrefix, StreamingPrefix, StreamMasker } = await import("../src/mask.ts");
+    const prose = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod\n".repeat(20);
+    for (const hdr of ["-----BEGIN PRIVATE KEY-----", "-----Begin Private Key-----", "-----begin rsa private key-----"]) {
+      const text = `intro words\n${hdr}\n${prose}`;
+      expect(maskedStreamingPrefix(text)).toBe("intro words\n"); // held at the header until an END or the end of the stream
+      const closed = `${text}-----END PRIVATE KEY-----\n${prose}`;
+      expect(maskedStreamingPrefix(closed).length).toBeGreaterThan(text.length);
+      const sp = new StreamingPrefix();
+      for (let i = 1; i <= closed.length; i += 7) expect(closed.startsWith(sp.get(closed.slice(0, i)))).toBe(true);
+    }
+    // a certificate (not a private key) is not held
+    const cert = `a\n-----BEGIN CERTIFICATE-----\n${prose}`;
+    expect(maskedStreamingPrefix(cert).length).toBeGreaterThan(cert.length - 200);
+    // 66 KB of prose after an open header, streamed in 16-byte chunks (96191ec: ~324 ms StreamMasker, ~219 ms StreamingPrefix)
+    const big = "-----BEGIN PRIVATE KEY-----\n" + prose.repeat(Math.ceil(66 * 1024 / prose.length));
+    let t = performance.now();
+    const chunks: string[] = [];
+    const m = new StreamMasker((x) => chunks.push(x));
+    for (let i = 0; i < big.length; i += 16) m.push(big.slice(i, i + 16));
+    m.flush();
+    const a = performance.now() - t;
+    expect(chunks.join("")).toBe(big);
+    t = performance.now();
+    const sp = new StreamingPrefix();
+    for (let i = 16; i < big.length; i += 16) expect(sp.get(big.slice(0, i))).toBe("");
+    const b = performance.now() - t;
+    console.log(`open PEM block, 66 KB in 16-byte chunks: StreamMasker ${a.toFixed(0)}ms, StreamingPrefix ${b.toFixed(0)}ms`);
+    expect(a).toBeLessThan(200); // the O(n) search; 96191ec took ~324 ms unloaded
+    expect(b).toBeLessThan(200);
+  });
+  test("R-N1: maskPem invariants on random PEM-ish pieces (no private-key header left, idempotent)", async () => {
+    const { maskPem } = await import("../src/mask.ts");
+    const pieces = ["-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", "-----begin ec private key-----", L64, "QUJD", "\n", "\\n", " ", "  ", "+", "prose words", "Proc-Type: 4,ENCRYPTED", "\r\n", '"'];
+    let seed = 11;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const hdr = /-----(BEGIN|END) [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/i;
+    for (let r = 0; r < 3000; r++) {
+      let s = "";
+      const n = 1 + Math.floor(rnd() * 14);
+      for (let i = 0; i < n; i++) s += pieces[Math.floor(rnd() * pieces.length)];
+      const o = maskPem(s);
+      expect(hdr.test(o)).toBe(false);
+      expect(maskPem(o)).toBe(o);
+    }
+  });
 });

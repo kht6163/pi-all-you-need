@@ -133,14 +133,22 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     Used for the browser state/SSE, session titles and logs (patterns also match right after a `\n`-style escape, as
     in file content shown inside a JSON tool call). Function calls, property paths, `$VAR` references and
     punctuation are not swallowed. Every display regex is linear (a regression test runs each one, the PEM scan and
-    `maskAll` on 119 worst-case 1 MiB inputs, e.g. `eyJ-` or `-----BEGIN PRIVATE KEY-----` repeated: each < 1 s,
+    `maskAll` on 170 worst-case 1 MiB inputs, e.g. `eyJ-` or `-----BEGIN PRIVATE KEY-----` repeated: each < 1 s,
     measured ≤ 20 ms per regex and ≤ 100 ms for `maskAll`). So a JWT is recognized only where a token starts (text
     start, after whitespace, `=`, `:`, a quote, a `\n` escape…), and `key = value` names are matched from the start
     of the name (`--password=…` keeps its dashes). **Limit**: a JWT glued right after a base64url character, e.g.
     `x-eyJ…` or `id_eyJ…` (one run), is not recognized on the display level. PEM private keys (`-----BEGIN … PRIVATE
     KEY-----`, also PGP `… PRIVATE KEY BLOCK-----`, any case) are found by a linear scan: a whole block; a BEGIN with
-    no END masks to the end of the text (a cut or partial key); an END with no BEGIN masks itself and the base64 body
-    lines right above it (equal-width lines). Certificates, public keys and PuTTY `.ppk` files are not masked.
+    no END masks the header, armor lines (`Proc-Type:`, `DEK-Info:`, `Version:`, …), one blank line and the
+    consecutive base64 lines below it (one width, the last may be shorter), and masks to the end of the text only
+    when that body runs to the end (a cut key), so prose that merely mentions a header stays readable; an END with no
+    BEGIN masks itself and the base64 body lines right above it (same rules, upward). Block lines may be indented,
+    prefixed with a diff `+`, JSON/C-escaped (`\n`), or (BEGIN only) flattened onto one line with spaces (first body
+    word ≥ 40 characters). **Limits**: a body whose lines carry other prefixes (`> ` quotes, `# ` comments, line
+    numbers), JSON with `\/` escapes, or lines of varying width is not taken as a body, so only the header is
+    masked. Certificates, public keys and PuTTY `.ppk` files are not masked. Streaming holds back from an open
+    private-key BEGIN (any case) until its END arrives; that search is incremental (66 KB in 16-byte chunks: ~30 ms
+    instead of ~320 ms).
   - Streamed text and thinking hold back up to the last 128 characters (cut at whitespace) until more arrives or the
     stream ends, so a known secret split across chunks is still caught. The hold-back is at least the longest known
     secret minus one, and the cut never falls inside a known secret, so secrets that contain whitespace (a `Bearer …`
