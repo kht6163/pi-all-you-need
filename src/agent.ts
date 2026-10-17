@@ -1,0 +1,140 @@
+// The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createRegistry, defineDoc, defineExtension, Harness, hook, section, ToolTask } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { createSafeBashTool } from "./bash-tool.ts";
+import { maskAll, maskDeep } from "./mask.ts";
+import { createCliproxyModels, PROVIDER_ID } from "./models.ts";
+import { createConfinedEnv } from "./sandbox.ts";
+
+export const context = BACKGROUND_CONTEXT;
+
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number }>({
+  kind: "piayn.meta",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ title: "", createdAt: 0, updatedAt: 0 }),
+});
+
+export async function openAgent(opts: { dbPath: string; workspace: string; shellPath: string; masks: string[]; modelId: string; log: (...a: unknown[]) => void }) {
+  const models = createCliproxyModels();
+  const model = { provider: PROVIDER_ID, modelId: opts.modelId };
+  const registry = createRegistry();
+  registry.install(CodingTools); // read, write, edit, bash
+  registry.install(defineExtension({
+    name: "piayn",
+    tools: [createSafeBashTool({ cwd: opts.workspace })], // same name: replaces CodingTools' bash
+    hooks: [hook(ToolTask, {
+      // Mask secrets in every tool result before it is stored or sent to the model.
+      afterTool: (_call, result) => ({ ...result, output: maskDeep(result.output) } as any),
+    })],
+    sections: [
+      section("preamble", () => [
+        "You are piayn, a concise coding agent. Work in the workspace directory; tools cannot reach files outside it.",
+        "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
+      ].join("\n"), { tag: false }),
+      section("cwd", () => opts.workspace),
+    ],
+  }));
+  const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
+    models,
+    registry,
+    env: () => createConfinedEnv(opts.workspace, opts.shellPath, opts.masks) as any,
+    onReport: (e: any) => opts.log("pi-durable:", maskAll(String(e?.message ?? e))),
+  }, context);
+  return { harness, model };
+}
+
+export type Agent = Awaited<ReturnType<typeof openAgent>>;
+
+export async function listSessions(agent: Agent) {
+  const page = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, 200), context);
+  const out = [];
+  for (const c of page.items as any[]) {
+    if (c.owner) continue; // subagent conversations are not top-level sessions
+    const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
+    out.push({ id: String(c.id), title: meta?.title || "(untitled)", createdAt: meta?.createdAt ?? 0, updatedAt: meta?.updatedAt ?? 0 });
+  }
+  return out.sort((a, b) => b.updatedAt - a.updatedAt || Number(b.id) - Number(a.id));
+}
+
+export async function createSession(agent: Agent, workspace: string) {
+  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: agent.model, cwd: workspace } }, context);
+  const now = Date.now();
+  await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now }); }, context);
+  return conv;
+}
+
+export async function getSession(agent: Agent, id: string) {
+  const n = Number(id);
+  if (!Number.isSafeInteger(n) || n <= 0) return undefined;
+  const conv = await agent.harness.conversation(n as any, context).catch(() => undefined);
+  if (!conv) return undefined;
+  const meta = await agent.harness.snapshot(SessionMeta, conv.id, context);
+  return meta?.createdAt ? conv : undefined; // only sessions created through piayn
+}
+
+export async function sendMessage(conv: any, text: string, requestId?: string) {
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.title) m.title = maskAll(text).replace(/\s+/g, " ").slice(0, 80);
+    m.updatedAt = Date.now();
+  }, context);
+  const sub = await conv.submit({ type: "input", content: text, requestId, whenBusy: "steer" }, context);
+  return { id: String(sub.id) };
+}
+
+const textOf = (content: any) => typeof content === "string" ? content
+  : (content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
+
+/** UI summary of a conversation view. Every string is masked before it leaves the server. */
+export function summarize(value: any) {
+  const items: any[] = [];
+  const tools = new Map<string, any>();
+  const assistant = (message: any, live: boolean, aborted = false) => {
+    for (const part of message.content ?? []) {
+      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live, aborted });
+      if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live });
+      if (part.type === "toolCall") {
+        const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "" };
+        tools.set(part.id, tool);
+        items.push(tool);
+      }
+    }
+    if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", text: `Model error: ${message.errorMessage}` });
+    if (message.stopReason === "aborted") items.push({ type: "note", text: "Answer was cut off (aborted or crashed); it is retried automatically." });
+  };
+  for (const entry of value.entries ?? []) {
+    const message = entry.model?.[0];
+    if (entry.kind === "pi.user") items.push({ type: "user", text: textOf(message?.content) });
+    else if (entry.kind === "pi.assistant" && message) assistant(message, false);
+    else if (entry.kind === "pi.tool-result" && message) {
+      const tool = tools.get(message.toolCallId);
+      const output = textOf(message.content);
+      const status = message.isError ? (/interrupted/i.test(output) ? "interrupted" : "error") : "done";
+      if (tool) Object.assign(tool, { status, output });
+    } else if (entry.kind === "pi.compaction") items.push({ type: "note", text: "Older messages were summarized." });
+    else if (entry.kind === "pi.reset") items.push({ type: "note", text: "Started a fresh context." });
+  }
+  const live = value.docs?.["pi.live"] ?? {};
+  if (live.generation?.message) assistant(live.generation.message, true);
+  for (const running of live.tools ?? []) {
+    const tool = tools.get(running.callId);
+    if (tool && running.status !== "done") Object.assign(tool, { status: running.status, output: running.output ?? "" });
+  }
+  for (const tool of tools.values()) if (typeof tool.output === "string") tool.output = tool.output.slice(-8000);
+  for (const queued of value.docs?.["pi.inbox"]?.items ?? []) {
+    const c = queued.entry?.model?.[0]?.content ?? queued.content;
+    if (c) items.push({ type: "user", text: textOf(c), queued: true });
+  }
+  const agent = value.docs?.["pi.agent"]?.model;
+  return maskDeep({
+    busy: live.run !== undefined,
+    model: agent ? `${agent.provider}/${agent.modelId}` : "",
+    items: items.slice(-400),
+  });
+}

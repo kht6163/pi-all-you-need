@@ -1,25 +1,26 @@
-// Model access through the existing CLIProxyAPI setup in ~/.pi/agent/models.json.
+// Model access through CLIProxyAPI, configured in $PIAYN_HOME/models.json (Pi's models.json schema; see home.ts).
 // The API key is read at request time and never printed, logged, or stored elsewhere.
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { modelsJsonPath } from "./home.ts";
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 
 export const PROVIDER_ID = "cliproxyapi";
-const MODELS_JSON = process.env.PIAYN_MODELS_JSON ?? join(homedir(), ".pi", "agent", "models.json");
 
 type RawProvider = { name?: string; baseUrl: string; api: string; apiKey?: string; models: Array<Record<string, any>> };
 
 function readProvider(): RawProvider {
-  const raw = JSON.parse(readFileSync(MODELS_JSON, "utf8"));
+  const file = modelsJsonPath();
+  if (!existsSync(file)) throw new Error(`${file} not found: run \`piayn init --import-pi\` (or create it with a "cliproxyapi" provider)`);
+  let raw: any;
+  try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e: any) { throw new Error(`cannot parse ${file}: ${e.message}`); }
   const p = raw?.providers?.[PROVIDER_ID];
-  if (!p) throw new Error(`provider "${PROVIDER_ID}" not found in ${MODELS_JSON}`);
+  if (!p) throw new Error(`provider "${PROVIDER_ID}" not found in ${file}`);
   return p;
 }
 
-// pi's models.json convention: "$VAR" (or "${VAR}") names an environment variable; anything else is the literal key.
+// apiKey must be a "$VAR" (or "${VAR}") reference to an environment variable; plaintext keys on disk are refused.
 function resolveKey(value: string | undefined): string {
   if (!value) throw new Error(`no apiKey for provider "${PROVIDER_ID}" in models.json`);
   const ref = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(value);
@@ -28,8 +29,12 @@ function resolveKey(value: string | undefined): string {
     if (!v) throw new Error(`models.json apiKey refers to env var ${ref[1]}, which is not set`);
     return v;
   }
-  if (value.startsWith("!")) throw new Error("command-based apiKey (!cmd) is not supported");
-  return value;
+  throw new Error(`models.json apiKey for "${PROVIDER_ID}" must be an env reference like "$CLIPROXYAPI_API_KEY" (plaintext keys are refused)`);
+}
+
+/** The resolved CLIProxyAPI key, for server-side masking only. Never log or return it. */
+export function resolveProviderKey(): string {
+  return resolveKey(readProvider().apiKey);
 }
 
 export function createCliproxyModels() {
@@ -56,7 +61,7 @@ export function createCliproxyModels() {
     baseUrl: p.baseUrl,
     auth: {
       apiKey: {
-        name: "CLIProxyAPI (~/.pi/agent/models.json)",
+        name: "CLIProxyAPI ($PIAYN_HOME/models.json)",
         // Re-read on every resolve so a rotated key is picked up; never logged.
         resolve: async () => ({ auth: { apiKey: resolveKey(readProvider().apiKey) } }),
       },

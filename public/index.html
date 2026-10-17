@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>piayn</title>
+<link rel="stylesheet" href="{{APP_CSS}}">
+</head>
+<body>
+<div id="login" hidden>
+  <form id="login-form">
+    <h1>Pi All You Need</h1>
+    <input id="token" type="password" autocomplete="current-password" placeholder="Login token (piayn token)" required>
+    <button>Sign in</button>
+    <p id="login-error" class="err"></p>
+  </form>
+</div>
+<div id="app" hidden>
+  <aside>
+    <div class="side-head"><b>piayn</b><button id="new">+ New</button></div>
+    <ul id="sessions"></ul>
+    <button id="logout" class="link">Sign out</button>
+  </aside>
+  <main>
+    <header><span id="title">No session</span><span id="status"></span><button id="stop" hidden>Stop</button></header>
+    <section id="log"></section>
+    <form id="form">
+      <textarea id="text" rows="2" placeholder="Message the agent. Enter sends, Shift+Enter for a new line."></textarea>
+      <button>Send</button>
+    </form>
+  </main>
+</div>
+<script src="{{APP_JS}}" defer></script>
+</body>
+</html>

@@ -8,3 +8,4 @@ scratch/
 .env*
 logs/
 *.log
+workspace/
