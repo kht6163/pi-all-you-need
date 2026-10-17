@@ -13,12 +13,19 @@ Pinned: `@earendil-works/pi-durable@1.3.0`, `@earendil-works/pi-ai@1.3.0`, `@ear
 bun install --frozen-lockfile
 export CLIPROXYAPI_API_KEY=...            # must be in the server's environment; never written anywhere by piayn
 bun bin/piayn.ts init --import-pi         # creates ~/.piayn (700) and copies Pi's models.json once (600)
-bun bin/piayn.ts token                    # prints a new login token ONCE (stored only as a SHA-256 hash)
 bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host 100.101.102.103 (Tailscale)
 ```
 
-Open `http://127.0.0.1:8788/`, paste the token, chat. `bun link` makes the `piayn` command available
-(`package.json` → `bin.piayn`).
+Open `http://127.0.0.1:8788/` and chat: by default there is **no login** (`--auth off`); access is limited to
+loopback and Tailscale addresses (see **Auth modes** below). To require a login token instead:
+
+```bash
+bun bin/piayn.ts token                    # prints a new login token ONCE (stored only as a SHA-256 hash)
+bun bin/piayn.ts serve --auth token --host 100.101.102.103 --port 8788   # or PIAYN_AUTH=token; paste the token in the UI
+```
+
+To open it by its MagicDNS name, allow that Host: `--allowed-host my-box.example-tailnet.ts.net` (or
+`PIAYN_ALLOWED_HOSTS=name[:port],…`). `bun link` makes the `piayn` command available (`package.json` → `bin.piayn`).
 
 **Thinking level**: `serve --thinking off|low|medium|high` or `PIAYN_THINKING` (precedence: flag > env > default
 `off`; any other value exits 2). It is sent as pi-ai's `reasoning` option (`off` sends none), applies to every session
@@ -60,12 +67,44 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
 
 ## Security model
 
-- **Bind**: only `127.0.0.1`, `::1` or the Tailscale IP `100.101.102.103`, plus one specific extra IP named by
-  `PIAYN_ALLOW_HOST=<ip>`. Wildcard addresses (`0.0.0.0`, `::`, `0`, `0.0.0`, `0x0`, `*`, …) are refused, also when
-  `PIAYN_ALLOW_HOST` names one. An unknown CLI command exits 2 before anything (including the home directory) is
-  created. Requests whose
-  `Host` header is not the bound origin get 421 (DNS-rebinding guard).
-- **Auth**: every `/api/*` route including SSE needs a session cookie or `Authorization: Bearer <token>` (static files
+- **Auth modes** (`serve --auth off|token`, env `PIAYN_AUTH`; precedence flag > env > default `off`; `none` is an
+  alias of `off`; any other value exits 2). The login-token code is unchanged and used only with `--auth token`.
+  - **`off` (default): no login.** No login screen, no token (the server starts and works without ever running
+    `piayn token`), no cookie, no 429 lockout; `/api/login` and `/api/logout` answer 404 and Bearer headers are ignored.
+    Access control is by address instead: the **bind address** must be loopback (`127.0.0.0/8`, `::1`, `localhost`) or
+    Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), and **every request's peer address** (the socket's remote IP,
+    never a header) must be loopback or Tailscale too (IPv4-mapped `::ffff:…` spellings count as their IPv4 address),
+    otherwise 403 `remote address not allowed`. This stops e.g. a LAN host that routes packets for 100.x through this
+    box. Bind refusals exit non-zero with the reason: wildcards (`0.0.0.0`, `::`, …: "binds all interfaces"), private
+    LAN (10/8, 172.16/12, 192.168/16), link-local (169.254/16, fe80::/10), unique-local fc00::/7 outside Tailscale's
+    /48, IPv4-mapped IPv6, public addresses, and 100.x outside 100.64/10, each naming `--auth token` as the way to
+    serve such an address. **Hostnames**: only IP literals and `localhost` are accepted; every other name is refused
+    without a DNS lookup, even one that resolves to a Tailscale address (a name can resolve differently later; bind the
+    Tailscale IP and add the name with `--allowed-host`). `PIAYN_ALLOW_HOST` cannot open other addresses in this mode.
+    **Who can reach it with auth off**: Tailscale is the only gate. Any other device on your tailnet, and nodes or
+    users a machine was **shared** with (shared-in nodes/users), can open the UI and run the agent (which can run
+    commands in the sandbox and edit the workspace) if your tailnet ACLs let them reach this port; with a loopback bind
+    (127.0.0.1) every other process and user on this box can. Restrict it with Tailscale ACLs, or use `--auth token`.
+  - **`token`**: exactly the 1.7 behavior described under **Auth** below (login token, cookie, Bearer, lockout), and the
+    1.7 bind rule: only `127.0.0.1`, `::1`, `localhost` or the Tailscale IP `100.101.102.103`, plus one specific extra IP
+    named by `PIAYN_ALLOW_HOST=<ip>` (the only way to serve a LAN address). Wildcard addresses (`0.0.0.0`, `::`, `0`,
+    `0.0.0`, `0x0`, `*`, …) are refused in both modes, also when `PIAYN_ALLOW_HOST` names one.
+  An unknown CLI command exits 2 before anything (including the home directory) is created.
+- **Request checks (both modes, every request, in this order)**: (1) **Host allowlist** (DNS-rebinding guard; static
+  files, GET, SSE and API alike): the bound `host:port`; with a loopback bind also `localhost`, `127.0.0.1` and
+  `[::1]` on that port; names from `--allowed-host` / `PIAYN_ALLOWED_HOSTS` (comma-separated, flag and env merged; a
+  name without a port means the bound port; e.g. the MagicDNS name, which piayn does not detect on its own); hosts of
+  `PIAYN_ALLOWED_ORIGINS`. Anything else gets **421** `unexpected Host header`. The allowed list is logged at startup.
+  (2) Auth off only: the peer address rule above (**403**). (3) **Origin**: the allowed origins are `http://` and
+  `https://` on every allowed host, plus `PIAYN_ALLOWED_ORIGINS`. A request that carries an `Origin` not on that list
+  gets **403** `origin not allowed` (GET and SSE included); a state-changing request (any method but GET/HEAD/OPTIONS,
+  and any request with an `Upgrade` header such as a WebSocket handshake) **without** `Origin` gets **403** `origin
+  required`. There is no Referer fallback and no exception for non-browser clients: curl and scripts must send
+  `-H "Origin: http://<host>:<port>"` (with `--auth token` this now applies to Bearer requests too; 1.7 let them omit
+  it). (4) **Content-Type**: state-changing `/api/*` requests must be `application/json` (parameters such as
+  `; charset=utf-8` allowed), otherwise **415** `content-type must be application/json`: an HTML form or a CORS
+  "simple" request (form-urlencoded, multipart, text/plain) cannot reach the API even with a forged Origin.
+- **Auth** (`--auth token` only): every `/api/*` route including SSE needs a session cookie or `Authorization: Bearer <token>` (static files
   are public). Comparisons use `crypto.timingSafeEqual` on SHA-256 digests. Login (`POST /api/login`) exchanges the
   token for an `HttpOnly; SameSite=Strict` cookie. `Secure` is added when the bound origin is https or with
   `--secure-cookie` / `PIAYN_SECURE_COOKIE=1` (default off, because plain-http Tailscale/loopback would then drop the
@@ -77,10 +116,16 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   takes effect immediately in a running server (it watches `auth.json`): the old token and every browser session stop
   working and open SSE streams are closed. SSE streams are also re-validated every 5 s and closed at once on logout.
   Request bodies are capped at 1 MiB (messages at 200 KB).
-- **CSRF**: every state-changing request must carry an `Origin` from the allowlist (bound origin, plus
-  `PIAYN_ALLOWED_ORIGINS`). A request without an `Origin` header is accepted only with a Bearer token (not from a browser).
+- **CSRF**: see **Request checks** above (Origin required on every state-changing request, JSON only); the cookie is
+  also `SameSite=Strict`.
 - **Secrets / masking: two levels.** The CLIProxyAPI key stays in the server process. Known values: the API key,
-  every `$ENV`-referenced header value, registered secrets, and the login token. The server stores only the token's
+  every `$ENV`-referenced header value, registered secrets, and the login token. **With `--auth off`** the login-token
+  hash scan below runs only if a token is stored (`data/auth.json`, e.g. from an earlier `--auth token` setup or a
+  `piayn token` run while the server runs, picked up within 1 s): such a token is still masked and refused exactly as
+  in token mode (it would log in once token mode is turned back on). Without a stored token there is nothing to
+  compare against, so the sliding-window scan, its budget and its fail-closed `[UNSCANNED]` / HTTP 400 paths are
+  skipped. A corrupt `auth.json` is only a warning with auth off. All other masking (known secrets, display patterns,
+  PEM) is the same in both modes. The server stores only the token's
   SHA-256, so every base64url run of 43+ characters is scanned with a 43-character sliding window and each window is
   hashed and compared with it: the token is masked/refused even if this process never saw it (after a restart, with
   cookie-only sessions) and even when glued to other base64url characters (`abc<token>def`). Only an exact hash match
@@ -307,7 +352,8 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 
 | Route | |
 |---|---|
-| `POST /api/login` `{token}` / `POST /api/logout` | cookie session |
+| `POST /api/login` `{token}` / `POST /api/logout` | cookie session (`--auth token`; 404 with auth off) |
+| `GET /api/me` | `{ok, auth, model, thinking, sandboxNet}`; the UI skips the login screen when it answers (always with auth off) |
 | `GET /api/sessions` / `POST /api/sessions` | list / create sessions |
 | `GET /api/sessions/:id/events` | SSE: full UI state on every change (from pi-durable `viewState` + `pi.live`) |
 | `GET /api/sessions/:id/state` | the same state once |
@@ -321,8 +367,10 @@ bun test tests/unit.test.ts     # no model calls, passes offline: home rules, sa
                                 # reaper, flock, masking levels + look-alike fixtures, thinking guard, fs-helper pool,
                                 # proxy framing/allowlist/DNS timeout. Internet tests (public HTTPS, allowlist 200s,
                                 # node fetch preload) run only with PIAYN_TEST_NET=1 (qa.sh sets it)
-scripts/qa.sh                   # everything against a throwaway PIAYN_HOME and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
-                                # (default 100.101.102.103:8792): stub model for all HTTP tests (PIAYN_STUB=1, no model
-                                # calls), then ONE short real-model turn (QA_SKIP_REAL=1 skips it)
+scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
+                                # (default 100.101.102.103:8792), once per auth mode (QA_MODES, default "off token": the
+                                # default no-login mode first, then --auth token): stub model for all HTTP tests
+                                # (PIAYN_STUB=1, no model calls), then ONE short real-model turn in the first mode
+                                # (QA_SKIP_REAL=1 skips it)
 bun scripts/smoke.ts ab         # Stage 0 smoke test (project-local data/, unsandboxed; kept for reference)
 ```

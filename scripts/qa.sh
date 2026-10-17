@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # QA: every acceptance check against a throwaway PIAYN_HOME (mktemp) and a server on $QA_HOST:$QA_PORT.
+#   The whole suite runs once per auth mode (QA_MODES, default "off token"; each mode has its own PIAYN_HOME):
+#   off   = the default (no login; `piayn token` is never run; checks Host/Origin/Content-Type/peer rules, bind refusals)
+#   token = --auth token (login, cookie, Bearer, lockout, token rotation, login-token masking after a restart)
 #   Phase A: stub model (PIAYN_STUB=1): no model calls at all. Auth, SSE, static, tools, sandbox network, masking,
 #            spill files, crash/resume, token rotation, rate limits.
-#   Phase B: ONE short real-model turn (2 requests) through CLIProxyAPI.
-# Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [8792], PIAYN_QA_HOST [100.101.102.103], QA_HOME; phase B needs CLIPROXYAPI_API_KEY and
+#   Phase B: ONE short real-model turn (2 requests) through CLIProxyAPI (first mode only).
+# Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [8792], PIAYN_QA_HOST [100.101.102.103], QA_HOME, QA_MODES; phase B needs CLIPROXYAPI_API_KEY and
 #                         ~/.pi/agent/models.json to import; QA_SKIP_REAL=1 skips it)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
 BUN=$(bun -e 'console.log(process.execPath)')   # the real binary: /usr/local/bin/bun is a non-exec'ing shim
-QH=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
+QROOT=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
+QA_MODES=${QA_MODES:-off token}; FIRST_MODE=${QA_MODES%% *}
+QH=$QROOT/unit; mkdir -p "$QH"
 PORT=${PIAYN_QA_PORT:-${QA_PORT:-8792}}; HOST=${PIAYN_QA_HOST:-${QA_HOST:-100.101.102.103}}; TS=${PIAYN_QA_TAILSCALE:-100.101.102.103}
-LOG=$QH/qa-run.log
 QTAG=$((RANDOM % 9000 + 1000))   # marker sleeps are "sleep 91.$QTAG" so another QA run on the box is never counted
 STUB_SECRET="stub-secret-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 PASS=0; FAIL=0
@@ -21,39 +25,56 @@ check(){ local name=$1; shift; if "$@" >/dev/null; then ok "$name"; else bad "$n
 piayn(){ "$BUN" "$REPO/bin/piayn.ts" "$@" --home "$QH"; }
 rtpid(){ cut -d' ' -f1 "$QH/data/piayn.lock" 2>/dev/null; }
 urlhost(){ case $1 in *:*) echo "[$1]";; *) echo "$1";; esac; }
-start(){ # $1 host, then extra serve args; stub model unless REAL=1
+start(){ # $1 host, then extra serve args; stub model unless REAL=1; --auth $MODE always
   local h=$1; shift
   if [ "${REAL:-0}" = 1 ]; then
-    setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT "$@" >> "$LOG" 2>&1 < /dev/null &
+    setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
   else
-    PIAYN_STUB=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT "$@" >> "$LOG" 2>&1 < /dev/null &
+    PIAYN_STUB=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
   fi
   for _ in $(seq 1 100); do curl -s -o /dev/null "http://$(urlhost "$h"):$PORT/" && return 0; sleep 0.1; done; return 1; }
 stop(){ local p; p=$(rtpid); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 1 50); do [ -n "$p" ] && kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; }
 code(){ curl -s -o /dev/null -w '%{http_code}' "$@"; }
 hdr(){ curl -s -D - -o /dev/null "$@"; }
-AUTH=(); api(){ curl -s "${AUTH[@]}" "$@"; }
+# 1.8: every state-changing request needs our Origin and Content-Type: application/json (both modes), so api() sends both.
+CT='content-type: application/json'
+AUTH=(); api(){ curl -s "${AUTH[@]}" -H "$O" -H "$CT" "$@"; }
 newsess(){ api -X POST "$B/api/sessions" | jq -r .id; }
-send(){ api -X POST -H 'content-type: application/json' "$B/api/sessions/$1/messages" -d "$(jq -n --arg t "$2" --arg r "${3:-}" '{text:$t} + (if $r == "" then {} else {requestId:$r} end)')" >/dev/null; }
+send(){ api -X POST "$B/api/sessions/$1/messages" -d "$(jq -n --arg t "$2" --arg r "${3:-}" '{text:$t} + (if $r == "" then {} else {requestId:$r} end)')" >/dev/null; }
 state(){ api "$B/api/sessions/$1/state"; }
 wait_idle(){ for _ in $(seq 1 300); do [ "$(state "$1" | jq -r '.busy == false and ((.items|length) > 1)')" = true ] && return 0; sleep 0.2; done; return 1; }
 wait_tool_running(){ for _ in $(seq 1 300); do state "$1" | jq -e '.items[]|select(.type=="tool" and .status=="running")' >/dev/null && return 0; sleep 0.1; done; return 1; }
 toolout(){ state "$1" | jq -r '[.items[]|select(.type=="tool")]|last|.output'; }
 
-echo "== setup: PIAYN_HOME=$QH bun=$BUN port=$PORT host=$HOST"
-piayn init | sed 's/^/   /'
-T=$(piayn token)
-[ "$(stat -c %a "$QH")" = 700 ] && ok "home 700" || bad "home perms"
+echo "== setup: QA root=$QROOT bun=$BUN port=$PORT host=$HOST modes=[$QA_MODES]"
 if ss -ltn | grep -qE "$(echo "$HOST" | sed 's/\./\\./g'):$PORT |\]:$PORT "; then echo "port $HOST:$PORT is busy; stop that server first"; exit 1; fi
 
 echo "== 1. unit tests (home rules, sandbox, network isolation, TOCTOU race, pgid reaper, flock, masking)"
 if PIAYN_TEST_NET=1 setsid "$BUN" test tests/unit.test.ts > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
-grep -E "^race " "$QH/unit.log" | sed 's/^/   /'
+grep -E "^race |^peer check" "$QH/unit.log" | sed 's/^/   /'
+
+T=""; T_OLD=""
+suite(){ # one full pass in auth mode $MODE with its own PIAYN_HOME
+QH=$QROOT/$MODE; LOG=$QH/qa-run.log; AUTH=(); T=""; T_OLD=""   # init creates QH (700)
+echo "################ auth mode: $MODE (PIAYN_HOME=$QH) ################"
+piayn init | sed 's/^/   /'
+[ "$(stat -c %a "$QH")" = 700 ] && ok "[$MODE] home 700" || bad "[$MODE] home perms"
+if [ "$MODE" = token ]; then T=$(piayn token); else check "auth off: no login token was ever created (no data/auth.json)" test ! -e "$QH/data/auth.json"; fi
 
 echo "== 2. startup rules"
-r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 0.0.0.0 --port $PORT 2>&1); c=$?
+r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 0.0.0.0 --port $PORT --auth $MODE 2>&1); c=$?
 check "bind 0.0.0.0 refused with a clear message (exit $c)" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'refusing to bind 0.0.0.0'"
-r=$(PIAYN_WORKSPACE=$HOME "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT 2>&1); c=$?
+if [ "$MODE" = off ]; then
+  for hb in "::|binds all interfaces" "172.30.0.2|private LAN" "192.168.1.10|private LAN" "8.8.8.8|public" "100.128.0.1|public" "fd7a:115c:a1e1::1|unique-local" "my-box.example-tailnet.ts.net|a hostname"; do
+    h=${hb%%|*}; why=${hb#*|}
+    r=$(PIAYN_STUB=1 "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT 2>&1); c=$?
+    check "auth off (default): bind $h refused, exit $c: $(echo "$r" | grep -o 'refusing to bind [^:]*: [^.]*' | head -1)" bash -c '[ "$1" -ne 0 ] && echo "$2" | grep -q "$3"' _ "$c" "$r" "$why"
+  done
+else
+  r=$(PIAYN_STUB=1 "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 172.30.0.2 --port $PORT --auth token 2>&1); c=$?
+  check "auth token: LAN IP without PIAYN_ALLOW_HOST refused (as in 1.7)" bash -c '[ "$1" -ne 0 ] && echo "$2" | grep -q PIAYN_ALLOW_HOST' _ "$c" "$r"
+fi
+r=$(PIAYN_WORKSPACE=$HOME "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --auth $MODE 2>&1); c=$?
 check "workspace = \$HOME refused" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'ancestor'"
 r=$(PIAYN_HOME= "$BUN" "$REPO/bin/piayn.ts" serve --home "" 2>&1); c=$?
 check "empty --home: clear error, no stack trace" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'non-empty' && ! echo '$r' | grep -q '    at '"
@@ -61,15 +82,38 @@ start "$HOST" || { bad "server did not start"; tail "$LOG"; exit 1; }
 B=http://$(urlhost "$HOST"):$PORT; O="Origin: $B"
 L=$(ss -ltnp | grep ":$PORT ")
 check "listener only on $HOST:$PORT" bash -c "ss -ltn | grep ':$PORT ' | awk '{print \$4}' | grep -v '^127.0.0.1:' | grep -qx '$HOST:$PORT' && ! echo '$L' | grep -Eq '(0\.0\.0\.0|\[::\]|\*):$PORT'"
-r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $((PORT+7)) 2>&1); c=$?
+r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $((PORT+7)) --auth $MODE 2>&1); c=$?
 check "concurrent second instance refused (exit $c: ${r:0:80})" test $c -eq 3
 check "sandbox socket dir 700, proxy socket present" bash -c "[ \$(stat -c %a '$QH/data/run/proxy') = 700 ] && [ -S '$QH/data/run/proxy/proxy.sock' ]"
 check "workspace 700, spill dir 700" bash -c "[ \$(stat -c %a '$QH/workspace') = 700 ] && [ \$(stat -c %a '$QH/data/run/spill') = 700 ]"
 
-echo "== 3. auth"
+EV="Host: evil.example:$PORT"
+check "foreign Host (DNS rebinding) -> 421 on GET, SSE, POST and static" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} -H "$1" $2/api/sessions) $(curl -s -o /dev/null -m 2 -w %{http_code} -H "$1" $2/api/sessions/1/events) $(curl -s -o /dev/null -w %{http_code} -X POST -H "$1" -H "$3" -H "$4" $2/api/sessions) $(curl -s -o /dev/null -w %{http_code} -H "$1" $2/)" = "421 421 421 421" ]' _ "$EV" "$B" "$O" "$CT"
+check "foreign Origin on GET and SSE -> 403" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} -H "Origin: http://evil.example" $1/api/sessions) $(curl -s -o /dev/null -m 2 -w %{http_code} -H "Origin: http://evil.example" $1/api/sessions/1/events)" = "403 403" ]' _ "$B"
+if [ "$MODE" = off ]; then
+echo "== 3. no login (auth off): UI and API open directly; cross-site and rebinding defenses"
+H=$(hdr $B/api/me)
+check "GET /api/me without any credential -> 200, auth off, no cookie" bash -c "echo '$H' | head -1 | grep -q ' 200' && ! echo '$H' | grep -qi '^set-cookie' && [ \"\$(curl -s $B/api/me | jq -r .auth)\" = off ]"
+check "GET / (chat UI) -> 200, app.js decides from /api/me (no login screen)" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} $B/) = 200 ] && grep -q 'me.auth === \"off\"' public/app.js"
+H=$(hdr -X POST -H "$O" -H "$CT" $B/api/sessions)
+check "POST /api/sessions with our Origin + JSON -> 201, no cookie" bash -c 'echo "$1" | head -1 | grep -q " 201" && ! echo "$1" | grep -qi "^set-cookie"' _ "$H"
+check "cross-origin POST -> 403" test "$(code -X POST -H 'Origin: http://evil.example' -H "$CT" $B/api/sessions)" = 403
+check "POST without Origin (curl, no -H Origin) -> 403" test "$(code -X POST -H "$CT" $B/api/sessions)" = 403
+check "POST with Origin: null -> 403" test "$(code -X POST -H 'Origin: null' -H "$CT" $B/api/sessions)" = 403
+check "form POST (x-www-form-urlencoded) -> 415; text/plain -> 415; no content-type -> 415" bash -c "[ \"\$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -d text=hi $B/api/sessions/1/messages) \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -H 'content-type: text/plain' -d hi $B/api/sessions/1/messages) \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' $B/api/sessions)\" = '415 415 415' ]"
+check "/api/login and /api/logout -> 404 (login disabled)" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -H '$CT' -d '{}' $B/api/login) = 404 ] && [ \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -H '$CT' $B/api/logout) = 404 ]"
+codes=""; for i in 1 2 3 4 5 6 7; do codes="$codes $(code -H 'Authorization: Bearer wrong-token' $B/api/sessions)"; done
+check "no lockout: 7 bad Bearer headers are ignored ($codes)" test "$codes" = " 200 200 200 200 200 200 200"
+if [ "$HOST" = "$TS" ]; then
+  LAN=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -v '^100\.' | grep -v '^172\.17\.' | head -1)
+  [ -n "$LAN" ] && check "peer address check: request sourced from LAN $LAN -> 403; from 127.0.0.1 -> 200" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} --interface $LAN $B/api/me) = 403 ] && [ \$(curl -s -o /dev/null -w %{http_code} --interface 127.0.0.1 $B/api/me) = 200 ]"
+fi
+check "server.log names the mode and the allowed Host values" grep -q 'auth off; allowed Host values' "$QH/logs/server.log"
+else
+echo "== 3. auth (--auth token)"
 check "unauth GET /api/sessions -> 401" test "$(code $B/api/sessions)" = 401
 check "unauth SSE -> 401" test "$(code -m 2 $B/api/sessions/1/events)" = 401
-check "unauth POST /api/sessions (good Origin) -> 401" test "$(code -X POST -H "$O" $B/api/sessions)" = 401
+check "unauth POST /api/sessions (good Origin) -> 401" test "$(code -X POST -H "$O" -H "$CT" $B/api/sessions)" = 401
 check "token in query string not accepted -> 401" test "$(code "$B/api/sessions?token=$T")" = 401
 check "login from foreign Origin -> 403" test "$(code -X POST -H 'Origin: http://evil.example' -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)" = 403
 check "login without Origin -> 403" test "$(code -X POST -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)" = 403
@@ -84,10 +128,13 @@ check "cookie GET /api/sessions -> 200" test "$(code -H "Cookie: $CK" $B/api/ses
 check "API + 401 responses Cache-Control: no-store" bash -c "curl -s -D - -o /dev/null -H 'Cookie: $CK' $B/api/sessions | grep -qi '^cache-control: private, no-store' && curl -s -D - -o /dev/null $B/api/me | grep -qi '^cache-control: private, no-store'"
 check "cookie POST foreign Origin -> 403" test "$(code -X POST -H "Cookie: $CK" -H 'Origin: http://evil.example' $B/api/sessions)" = 403
 check "cookie POST without Origin -> 403" test "$(code -X POST -H "Cookie: $CK" $B/api/sessions)" = 403
-check "cookie POST same Origin -> 201" test "$(code -X POST -H "Cookie: $CK" -H "$O" $B/api/sessions)" = 201
+check "cookie POST same Origin -> 201" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H "$CT" $B/api/sessions)" = 201
+check "Bearer POST without Origin -> 403 (1.8: Origin always required)" test "$(code -X POST -H "Authorization: Bearer $T" -H "$CT" $B/api/sessions)" = 403
+check "cookie form POST (x-www-form-urlencoded) -> 415" test "$(code -X POST -H "Cookie: $CK" -H "$O" -d text=hi $B/api/sessions/1/messages)" = 415
 head -c 2000000 /dev/zero | tr '\0' 'a' > "$QH/big.txt"
 check "request body > 1 MiB -> 413" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H 'content-type: application/json' --data-binary @"$QH/big.txt" $B/api/sessions/1/messages)" = 413
 AUTH=(-H "Authorization: Bearer $T")
+fi
 
 echo "== 4. static caching / compression"
 HH=$(hdr -H 'Accept-Encoding: gzip' $B/)
@@ -215,6 +262,7 @@ check "--thinking huge -> exit 2 with a clear message ($c)" bash -c "[ $c -eq 2 
 start "$HOST" || bad "restart (default thinking)"
 check "default thinking is off" bash -c "[ \"\$(curl -s -H 'Authorization: Bearer $T' $B/api/me | jq -r .thinking)\" = off ]"
 
+if [ "$MODE" = token ]; then
 echo "== 5h. login token in tool output after a restart, cookie-only (QA r5 token-mask-test steps; counts only, never the token)"
 JAR="$QH/r5.jar"
 curl -s -c "$JAR" -o /dev/null -X POST -H "$O" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login
@@ -223,10 +271,10 @@ TKW="$QH/workspace/tk"; mkdir -p "$TKW"
 printf '%s\n' "$T" > "$TKW/tok.txt"; printf 'TOKEN=%s\n' "$T" > "$TKW/env.txt"; printf 'abc%sdef\nxy-%s_z\n' "$T" "$T" > "$TKW/glued.txt"
 # R4: a first line longer than the read tool's 50KB limit, cut 20 characters into the token
 { head -c $((51200 - 20)) < <(yes 'x' | tr '\n' ' '); printf '%s tail\nline2\n' "$T"; } > "$TKW/cut.txt"
-cc(){ curl -s -b "$JAR" -H "$O" "$@"; }
+cc(){ curl -s -b "$JAR" -H "$O" -H "$CT" "$@"; }
 STK=$(cc -X POST $B/api/sessions | jq -r .id)
 ( timeout 40 curl -s -N -b "$JAR" $B/api/sessions/$STK/events > "$QH/sse-tok.txt" ) & SSEP=$!; sleep 0.5
-tkrun(){ cc -X POST -H 'content-type: application/json' $B/api/sessions/$STK/messages -d "$(jq -n --arg t "$1" --arg r "tk$RANDOM$RANDOM" '{text:$t,requestId:$r}')" >/dev/null
+tkrun(){ cc -X POST $B/api/sessions/$STK/messages -d "$(jq -n --arg t "$1" --arg r "tk$RANDOM$RANDOM" '{text:$t,requestId:$r}')" >/dev/null
   for _ in $(seq 1 100); do [ "$(cc $B/api/sessions/$STK/state | jq -r .busy)" = false ] && break; sleep 0.2; done; sleep 0.2; }
 tkrun 'STUB_BASH:cat tk/tok.txt'
 tkrun 'STUB_TOOL:read {"path":"tk/tok.txt"}'
@@ -248,6 +296,7 @@ for f in st-tok.json sse-tok.txt data/piayn.sqlite data/piayn.sqlite-wal data/pi
 done
 check "5h: control: glued.txt on disk still holds the token (2 lines)" bash -c '[ "$(grep -cF -- "$2" "$1")" = 2 ]' _ "$TKW/glued.txt" "$T"
 rm -rf "$TKW" "$JAR"
+fi
 
 echo "== 5i. live display of private keys over SSE (stub bash prints fake keys line by line; no partial may show a body)"
 # Throwaway fake keys (random bytes in real key shapes): an indented encrypted RSA key and a PGP key with its CRC line.
@@ -313,10 +362,11 @@ SS=$(newsess)
 for i in 1 2 3 4 5 6; do curl -s -m 1 "${AUTH[@]}" $B/api/sessions/$SS/events >/dev/null; done
 sleep 0.5
 check "no SSE streams/hubs left after 6 disconnects" test "$(api $B/api/debug/streams | jq -c .)" = '{"streams":0,"hubs":0}'
+if [ "$MODE" = token ]; then
 H2=$(hdr -X POST -H "$O" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)
 CK2=$(echo "$H2" | grep -i '^set-cookie:' | sed -E 's/^[Ss]et-[Cc]ookie: ([^;]*);.*/\1/' | tr -d '\r')
 curl -sN -m 20 -H "Cookie: $CK2" $B/api/sessions/$SS/events > "$QH/sse-logout.txt" & SP=$!
-sleep 0.5; curl -s -X POST -H "Cookie: $CK2" -H "$O" $B/api/logout >/dev/null
+sleep 0.5; curl -s -X POST -H "Cookie: $CK2" -H "$O" -H "$CT" $B/api/logout >/dev/null
 t0=$(date +%s.%N); wait $SP; t1=$(date +%s.%N)
 check "logout closes that cookie's SSE stream ($(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.2f", b-a}')s)" bash -c "grep -q 'event: logout' '$QH/sse-logout.txt' && awk -v a=$t0 -v b=$t1 'BEGIN{exit !(b-a < 2)}'"
 curl -sN -m 20 -H "Cookie: $CK" $B/api/sessions/$SS/events > "$QH/sse-rot.txt" & SP=$!
@@ -324,6 +374,7 @@ sleep 0.5; T_OLD=$T; T=$(piayn token); AUTH=(-H "Authorization: Bearer $T")
 t0=$(date +%s.%N); wait $SP; t1=$(date +%s.%N)
 check "piayn token closes open SSE streams immediately ($(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.2f", b-a}')s)" bash -c "grep -q 'event: logout' '$QH/sse-rot.txt' && awk -v a=$t0 -v b=$t1 'BEGIN{exit !(b-a < 2)}'"
 check "after rotation: old cookie -> 401, old bearer -> 401, new bearer -> 200" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} -H 'Cookie: $CK' $B/api/sessions) = 401 ] && [ \$(curl -s -o /dev/null -w %{http_code} -H 'Authorization: Bearer $T_OLD' $B/api/sessions) = 401 ] && [ \$(curl -s -o /dev/null -w %{http_code} -H 'Authorization: Bearer $T' $B/api/sessions) = 200 ]"
+fi
 
 echo "== 9. kill -9 mid-tool (with backgrounded grandchildren)"
 WS=$QH/workspace
@@ -372,6 +423,7 @@ for u in / $JS $CSS; do
 done
 check "reload over Tailscale <= 0.5s (${second}s)" awk -v s="$second" 'BEGIN{exit !(s <= 0.5)}'
 
+if [ "$MODE" = token ]; then
 echo "== 12. rate limit: 5 failures (login AND Bearer share it) lock the IP out; during lockout even the right token gets 429"
 stop; PIAYN_RATE_WINDOW_MS=4000 start "$HOST" || bad "restart (short rate window)"
 H3=$(hdr -X POST -H "$O" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)
@@ -383,11 +435,16 @@ check "lockout: correct login -> 429" test "$(code -X POST -H "$O" -H 'content-t
 check "lockout: existing cookie session still 200" test "$(code -H "Cookie: $CK3" $B/api/sessions)" = 200
 sleep 4.3
 check "after the window: correct Bearer -> 200, login -> 200" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} -H 'Authorization: Bearer $T' $B/api/sessions) = 200 ] && [ \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -H 'content-type: application/json' -d '{\"token\":\"$T\"}' $B/api/login) = 200 ]"
+fi
 stop
 
 echo "== 13. --host ::1 and --sandbox-net off"
 start ::1 || bad "start on ::1"
+if [ "$MODE" = token ]; then
 check "::1: login with Origin http://[::1]:$PORT -> 200" test "$(code -X POST -H "Origin: http://[::1]:$PORT" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" "http://[::1]:$PORT/api/login")" = 200
+else
+check "::1 (auth off): GET /api/me 200; POST with Origin http://[::1]:$PORT 201; Host localhost:$PORT accepted" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} 'http://[::1]:$PORT/api/me') = 200 ] && [ \$(curl -s -o /dev/null -w %{http_code} -X POST -H 'Origin: http://[::1]:$PORT' -H '$CT' 'http://[::1]:$PORT/api/sessions') = 201 ] && [ \$(curl -s -o /dev/null -w %{http_code} -H 'Host: localhost:$PORT' 'http://[::1]:$PORT/api/me') = 200 ]"
+fi
 stop
 start "$HOST" --sandbox-net off || bad "start with --sandbox-net off"
 SO=$(newsess); send $SO 'STUB_BASH:echo "proxy=${HTTPS_PROXY:-none} $(curl -s -m 5 -o /dev/null -w %{http_code} https://registry.npmjs.org/)"'; wait_idle $SO
@@ -408,7 +465,7 @@ check "allowlist: CONNECT :80 to a listed host refused (403/000), reason logged"
 check "allowlist: node fetch http:// to a listed host -> 200 (plain forward path)" grep -q '^nodehttp 200' "$QH/allow.txt"
 stop
 
-if [ "${QA_SKIP_REAL:-0}" != 1 ]; then
+if [ "${QA_SKIP_REAL:-0}" != 1 ] && [ "$MODE" = "$FIRST_MODE" ]; then
   echo "== 14. ONE short real-model turn (CLIProxyAPI)"
   piayn init --import-pi --force | sed 's/^/   /'
   [ "$(stat -c %a "$QH/models.json")" = 600 ] && ok "models.json 600" || bad "models.json perms"
@@ -425,16 +482,26 @@ fi
 echo "== 15. secret scan (repo incl. .git, QA home, ~/.piayn)"
 K=${CLIPROXYAPI_API_KEY:-}
 if [ -z "$K" ]; then bad "CLIPROXYAPI_API_KEY not set; cannot scan"; else
-  HITS=$(grep -rlaF -e "$K" "$REPO" "$QH" "$HOME/.piayn" 2>/dev/null | grep -v "^$REPO/node_modules/" || true)
+  HITS=$(grep -rlaF -e "$K" "$REPO" "$QROOT" "$HOME/.piayn" 2>/dev/null | grep -v "^$REPO/node_modules/" || true)
   check "API key string found nowhere (files: $(echo -n "$HITS" | grep -c . || true))" test -z "$HITS"
 fi
-TK=$(grep -rlaF -e "$T" -e "$T_OLD" "$REPO" "$QH" 2>/dev/null | grep -v node_modules || true)
-check "login tokens not stored in plaintext / logs" test -z "$TK"
+if [ "$MODE" = token ]; then
+  TK=$(grep -rlaF -e "$T" -e "$T_OLD" "$REPO" "$QH" "$QROOT/unit" 2>/dev/null | grep -v node_modules || true)
+  check "login tokens not stored in plaintext / logs" test -z "$TK"
+else
+  check "auth off: still no data/auth.json / sessions.json after the whole pass" bash -c "[ ! -e '$QH/data/auth.json' ] && [ ! -e '$QH/data/sessions.json' ]"
+fi
 SK=$(grep -rlaF -e "$STUB_SECRET" "$QH" 2>/dev/null || true)
 check "stub secret nowhere in PIAYN_HOME (db, logs)" test -z "$SK"
-check "SQLite + auth files 600, data dir 700" bash -c "[ \$(stat -c %a '$QH/data') = 700 ] && for f in '$QH'/data/piayn.sqlite* '$QH/data/auth.json' '$QH/data/sessions.json'; do [ \$(stat -c %a \"\$f\") = 600 ] || exit 1; done"
+check "SQLite + auth files 600, data dir 700" bash -c "[ \$(stat -c %a '$QH/data') = 700 ] && for f in '$QH'/data/piayn.sqlite* '$QH/data/auth.json' '$QH/data/sessions.json'; do [ -e \"\$f\" ] || continue; [ \$(stat -c %a \"\$f\") = 600 ] || exit 1; done"
 
 stop
+}  # end of suite()
+
+for MODE in $QA_MODES; do
+  case $MODE in off|token) suite ;; *) bad "unknown QA mode $MODE" ;; esac
+done
+stop
 ss -ltn | grep -qE "($(echo "$HOST" | sed 's/\./\\./g')|\[::1\]):$PORT " && bad "something of ours still listens on $PORT" || ok "port $PORT free after QA"
-echo "== RESULT: $PASS passed, $FAIL failed   (PIAYN_HOME=$QH, server log $LOG)"
+echo "== RESULT: $PASS passed, $FAIL failed   (modes: $QA_MODES; QA root $QROOT, one PIAYN_HOME per mode, server log <home>/qa-run.log)"
 [ $FAIL -eq 0 ]

@@ -1,4 +1,5 @@
-// HTTP server (Bun.serve): static UI, cookie login, JSON API, SSE per session.
+// HTTP server (Bun.serve): static UI, JSON API, SSE per session. Login (token -> cookie) only with --auth token; the
+// default (--auth off) has no login and relies on the bind/peer-address rules below (loopback or Tailscale only).
 import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isIP } from "node:net";
@@ -17,7 +18,19 @@ export type ServeOptions = {
   host: string; port: number; home: string; modelId: string; allowedOrigins: string[]; sandboxNet?: SandboxNet; stub?: boolean; thinkingLevel?: ThinkingLevel;
   /** Always mark the session cookie Secure (use behind an https front end). Otherwise Secure only on https requests. */
   secureCookie?: boolean;
+  /** "off" (default): no login; bind and peer addresses must be loopback or Tailscale. "token": login token + cookie. */
+  auth?: AuthMode;
+  /** Extra names accepted in the Host header (e.g. the MagicDNS name), "name" or "name:port" (no port: the bound port). */
+  allowedHosts?: string[];
 };
+export type AuthMode = "off" | "token";
+/** Parses --auth / PIAYN_AUTH: "off" (alias "none") or "token"; undefined/empty means "off". Throws on anything else. */
+export function parseAuthMode(v: string | undefined): AuthMode {
+  const m = (v ?? "").trim().toLowerCase();
+  if (m === "" || m === "off" || m === "none") return "off";
+  if (m === "token") return "token";
+  throw new Error(`--auth must be "off" or "token" (got ${v})`);
+}
 export const MAX_REQUEST_BODY = 1024 * 1024; // 1 MiB; messages are capped at 200 KB below
 
 const COOKIE = "piayn_session";
@@ -97,16 +110,91 @@ export function isWildcardHost(host: string): boolean {
   return /^[0:.]+$/.test(h.replace(/%.*$/, "")) && h.includes(":"); // anything else made only of zeros and colons
 }
 
+/** The 4 octets of an IPv4 literal, or of an IPv4-mapped IPv6 address (::ffff:a.b.c.d / ::ffff:x:y) when allowMapped. */
+function ipv4Octets(host: string, allowMapped: boolean): number[] | undefined {
+  const h = host.trim().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (isIP(h) === 4) return h.split(".").map(Number);
+  const v6 = ipv6Hextets(h);
+  if (allowMapped && v6 && v6.slice(0, 5).every((n) => n === 0) && v6[5] === 0xffff) return [v6[6] >> 8, v6[6] & 255, v6[7] >> 8, v6[7] & 255];
+  return undefined;
+}
+/**
+ * "loopback" (127.0.0.0/8, ::1), "tailscale" (100.64.0.0/10, fd7a:115c:a1e0::/48) or undefined for any other address
+ * or a non-literal. IPv4-mapped IPv6 spellings count as their IPv4 address only when allowMapped (peer addresses).
+ */
+export function addrClass(host: string, allowMapped = true): "loopback" | "tailscale" | undefined {
+  const v4 = ipv4Octets(host, allowMapped);
+  if (v4) return v4[0] === 127 ? "loopback" : v4[0] === 100 && (v4[1] & 0xc0) === 64 ? "tailscale" : undefined;
+  const v6 = ipv6Hextets(host);
+  if (!v6) return undefined;
+  if (v6.slice(0, 7).every((n) => n === 0) && v6[7] === 1) return "loopback";
+  if (v6[0] === 0xfd7a && v6[1] === 0x115c && v6[2] === 0xa1e0) return "tailscale";
+  return undefined;
+}
+/** A short description of why an address is not loopback/Tailscale (for the refusal message). */
+function addrKind(host: string): string {
+  const v4 = ipv4Octets(host, false);
+  if (v4) {
+    const [a, b] = v4;
+    if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "a private LAN address";
+    if (a === 169 && b === 254) return "a link-local address";
+    if (a === 100 && (b & 0xc0) === 64) return "a Tailscale address";
+    return "a public or non-local address";
+  }
+  const v6 = ipv6Hextets(host);
+  if (v6) {
+    if (v6.slice(0, 5).every((n) => n === 0) && v6[5] === 0xffff) return "an IPv4-mapped IPv6 address (use the plain IPv4 address)";
+    if ((v6[0] & 0xfe00) === 0xfc00) return "a unique-local (private) IPv6 address outside Tailscale's fd7a:115c:a1e0::/48";
+    if ((v6[0] & 0xffc0) === 0xfe80) return "a link-local IPv6 address";
+    return "a public or non-local IPv6 address";
+  }
+  return "not an IP literal";
+}
+/**
+ * Bind policy. --auth off: only loopback (127.0.0.0/8, ::1, "localhost") or Tailscale (100.64.0.0/10,
+ * fd7a:115c:a1e0::/48) literals; every hostname other than "localhost" is refused (no DNS lookup: a name could resolve
+ * differently later). --auth token: unchanged from 1.7 (127.0.0.1, ::1, localhost, 100.101.102.103, or the one IP named
+ * by PIAYN_ALLOW_HOST). Wildcards are refused in both modes. Returns the refusal message, or undefined if allowed.
+ */
+export function bindRefusal(host: string, mode: AuthMode, extra = (process.env.PIAYN_ALLOW_HOST ?? "").trim()): string | undefined {
+  if (isWildcardHost(host)) return `refusing to bind ${host || "(empty)"}: that binds all interfaces (never 0.0.0.0)`;
+  if (extra && isWildcardHost(extra)) return `PIAYN_ALLOW_HOST=${extra} is a wildcard address; name one specific IP`;
+  if (mode === "off") {
+    const h = host.trim().replace(/^\[|\]$/g, "");
+    if (h.toLowerCase() === "localhost" || addrClass(h, false)) return undefined;
+    const why = isIP(h.replace(/%.*$/, "")) ? addrKind(h) : "a hostname (only IP literals and \"localhost\" are accepted with auth off; names are not resolved)";
+    return `refusing to bind ${host} without login (auth off): ${why}. Auth off only binds loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48) addresses; to serve any other address use --auth token (PIAYN_AUTH=token) with a login token`;
+  }
+  if (!["127.0.0.1", "100.101.102.103", "::1", "localhost"].map(canonicalHost).includes(canonicalHost(host)) && (!extra || canonicalHost(host) !== canonicalHost(extra))) {
+    return `refusing to bind ${host}: use 127.0.0.1 or the Tailscale IP 100.101.102.103 (never 0.0.0.0); another specific IP needs PIAYN_ALLOW_HOST=<that IP>`;
+  }
+  return undefined;
+}
+/** Normalized "host[:port]" of a Host header value or allowlist entry (lowercase; default port 80 dropped), or undefined. */
+export function normHostPort(v: string, defaultPort?: number): string | undefined {
+  const t = v.trim();
+  if (!t || /[\/@?#\s*]/.test(t)) return undefined;
+  try {
+    const u = new URL(`http://${t}`);
+    if (u.username || u.password || u.pathname !== "/") return undefined;
+    if (!u.port && defaultPort !== undefined && !/:\d+$/.test(t)) u.port = String(defaultPort);
+    return u.host;
+  } catch { return undefined; }
+}
+
 const RATE_WINDOW_MS = Math.max(1000, Number(process.env.PIAYN_RATE_WINDOW_MS) || 60_000);
 
 export async function serve(opts: ServeOptions) {
   installCrashHandlers();
-  // Wildcard/unspecified addresses are refused even when PIAYN_ALLOW_HOST names them.
-  if (isWildcardHost(opts.host)) throw new Error(`refusing to bind ${opts.host || "(empty)"}: that binds all interfaces (never 0.0.0.0)`);
-  const extra = (process.env.PIAYN_ALLOW_HOST ?? "").trim();
-  if (extra && isWildcardHost(extra)) throw new Error(`PIAYN_ALLOW_HOST=${extra} is a wildcard address; name one specific IP`);
-  if (!["127.0.0.1", "100.101.102.103", "::1", "localhost"].map(canonicalHost).includes(canonicalHost(opts.host)) && (!extra || canonicalHost(opts.host) !== canonicalHost(extra))) {
-    throw new Error(`refusing to bind ${opts.host}: use 127.0.0.1 or the Tailscale IP 100.101.102.103 (never 0.0.0.0); another specific IP needs PIAYN_ALLOW_HOST=<that IP>`);
+  const authMode: AuthMode = opts.auth ?? "off";
+  // Wildcard/unspecified addresses are refused in both modes (even when PIAYN_ALLOW_HOST names them).
+  const refusal = bindRefusal(opts.host, authMode);
+  if (refusal) throw new Error(refusal);
+  const extraHosts: string[] = [];
+  for (const e of opts.allowedHosts ?? []) {
+    const n = normHostPort(e, opts.port);
+    if (!n) throw new Error(`allowed host "${e}" is not a host name or host:port`);
+    extraHosts.push(n);
   }
   const paths = resolvePaths(opts.home);
   ensureDirs(paths);
@@ -126,10 +214,17 @@ export async function serve(opts: ServeOptions) {
     try { validateModelsConfig(); } catch (e: any) { lock.release(); throw new Error(`model config: ${e.message}`); }
   }
   const auth = new Auth(paths.data);
-  if (!auth.configured && auth.corrupt) { lock.release(); throw new Error(`${join(paths.data, "auth.json")} exists but cannot be used (unreadable, invalid JSON, or no valid tokenSha256): run \`piayn token\` to write a new login token`); }
-  if (!auth.configured) { lock.release(); throw new Error("no login token yet: run `piayn token` first"); }
+  if (authMode === "token") {
+    if (!auth.configured && auth.corrupt) { lock.release(); throw new Error(`${join(paths.data, "auth.json")} exists but cannot be used (unreadable, invalid JSON, or no valid tokenSha256): run \`piayn token\` to write a new login token`); }
+    if (!auth.configured) { lock.release(); throw new Error("no login token yet: run `piayn token` first (or serve without --auth token)"); }
+  } else if (auth.corrupt) {
+    log(`warning: ${join(paths.data, "auth.json")} cannot be used (auth is off, so it is ignored for login; no login token is masked by hash)`);
+  }
   auth.onWarn = (m) => log(m); // a later corrupt auth.json: warned once per version, the previous token stays active
-  setTokenHashSource(() => auth.currentTokenHash()); // the login token is masked by sha256 comparison (see mask.ts)
+  // The login token is masked by sha256 comparison (see mask.ts). Auth off: auth.json is never used for login, but a
+  // token stored by an earlier token-mode run (or `piayn token` while this server runs) is still masked the same way;
+  // with no stored token currentTokenHash() is undefined and the sliding-window scan is skipped entirely.
+  setTokenHashSource(() => auth.currentTokenHash());
   setMaskLog((l) => log(l)); // token-scan budget exhaustion notices (lengths only)
   if (!bwrapAvailable()) { lock.release(); throw new Error("bubblewrap (bwrap) is not usable here; refusing to run tools unsandboxed"); }
 
@@ -176,9 +271,16 @@ export async function serve(opts: ServeOptions) {
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
 
   const serveStatic = loadStatic(paths.public);
-  const allowedOrigins = new Set([originFor("http", opts.host, opts.port), originFor("https", opts.host, opts.port), ...opts.allowedOrigins]);
-  if (opts.host === "127.0.0.1" || opts.host === "::1") allowedOrigins.add(originFor("http", "localhost", opts.port));
-  const allowedHosts = new Set([...allowedOrigins].map((o) => new URL(o).host));
+  // Host allowlist (every request; DNS-rebinding guard) and Origin allowlist (state-changing requests, and any request
+  // that carries an Origin): the bound host:port; with a loopback bind also localhost / 127.0.0.1 / [::1] on that port;
+  // the --allowed-host / PIAYN_ALLOWED_HOSTS names (e.g. the MagicDNS name); hosts of PIAYN_ALLOWED_ORIGINS.
+  const bindHosts = [opts.host.replace(/^\[|\]$/g, "")];
+  if (opts.host.toLowerCase() === "localhost" || addrClass(opts.host, false) === "loopback") bindHosts.push("localhost", "127.0.0.1", "::1");
+  const allowedHosts = new Set<string>([...bindHosts.map((h) => new URL(originFor("http", h, opts.port)).host), ...extraHosts]);
+  const allowedOrigins = new Set<string>();
+  for (const h of allowedHosts) for (const scheme of ["http", "https"]) allowedOrigins.add(new URL(`${scheme}://${h}`).origin);
+  for (const o of opts.allowedOrigins) { try { const u = new URL(o); allowedOrigins.add(u.origin); allowedHosts.add(u.host); } catch { throw new Error(`PIAYN_ALLOWED_ORIGINS entry "${o}" is not an origin`); } }
+  log(`auth ${authMode}; allowed Host values ${JSON.stringify([...allowedHosts])}`);
 
   // One live view per watched session, shared by all its SSE clients. The hub is created once (promise-cached, so two
   // concurrent first clients cannot each open a view and leak one) and disposed with its last client.
@@ -256,24 +358,32 @@ export async function serve(opts: ServeOptions) {
     maxRequestBodySize: MAX_REQUEST_BODY,
     async fetch(req, srv) {
       const url = new URL(req.url);
-      const host = req.headers.get("host") ?? "";
-      if (!allowedHosts.has(host)) return json(421, { error: "unexpected Host header" }); // DNS-rebinding guard
+      // These checks run in both auth modes, in this order, before anything else (static files included):
+      // 1. Host must be on the allowlist (DNS-rebinding guard) -> 421.
+      const host = normHostPort(req.headers.get("host") ?? "");
+      if (!host || !allowedHosts.has(host)) return json(421, { error: "unexpected Host header" });
+      // 2. Auth off: the socket peer address (never a header) must be loopback or Tailscale -> 403.
+      const ip = srv.requestIP(req)?.address ?? "?";
+      if (authMode === "off" && !addrClass(ip)) return json(403, { error: "remote address not allowed (auth off: loopback or Tailscale peers only)" });
+      // 3. An Origin header, when present (GET and SSE too), must be ours; state-changing requests (anything but
+      //    GET/HEAD/OPTIONS, and any Upgrade such as WebSocket) must carry one -> 403. No Referer fallback: a client
+      //    that sends no Origin (curl without -H Origin) cannot change state.
+      const origin = req.headers.get("origin");
+      const stateChanging = !["GET", "HEAD", "OPTIONS"].includes(req.method) || req.headers.has("upgrade");
+      if (origin !== null && !allowedOrigins.has(origin)) return json(403, { error: "origin not allowed" });
+      if (stateChanging && origin === null) return json(403, { error: "origin required" });
       const stat = serveStatic(req, url.pathname);
       if (stat) return stat;
       if (!url.pathname.startsWith("/api/")) return json(404, { error: "not found" });
       const len = Number(req.headers.get("content-length") ?? 0);
       if (len > MAX_REQUEST_BODY) return json(413, { error: "request too large" });
+      // 4. State-changing API requests must be JSON (an HTML form cannot send application/json) -> 415.
+      if (stateChanging && (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return json(415, { error: "content-type must be application/json" });
 
-      const stateChanging = !["GET", "HEAD", "OPTIONS"].includes(req.method);
-      const origin = req.headers.get("origin");
       const bearer = bearerOf(req);
-      if (stateChanging) {
-        if (origin !== null ? !allowedOrigins.has(origin) : bearer === undefined) return json(403, { error: "origin not allowed" });
-      }
       // Failed token checks (login form AND Bearer header) share one per-IP limit: after 5 failures within the window
       // (60 s; PIAYN_RATE_WINDOW_MS for tests) every token check from that IP gets 429 WITHOUT comparing, so even the
       // correct token waits until the window ends (no oracle during lockout). Existing cookie sessions are not affected.
-      const ip = srv.requestIP(req)?.address ?? "?";
       const limited = () => { const f = failures.get(ip); return f !== undefined && f.until > Date.now() && f.n >= 5; };
       const failed = () => {
         const f = failures.get(ip);
@@ -284,7 +394,11 @@ export async function serve(opts: ServeOptions) {
       // The server never stores the token, only its hash; once it has seen it (a valid login / Bearer), the exact value
       // is registered for masking so it can never show up in logs, tool output or the UI.
       const tokenOk = (t: unknown) => { const ok = auth.checkToken(t); if (ok) registerSecret(t as string); return ok; };
-      if (url.pathname === "/api/login" && req.method === "POST") {
+      const cookie = cookieOf(req);
+      // Auth off: no login, no cookie, no lockout; every request that passed the checks above is allowed.
+      const isValid = authMode === "off" ? () => true : () => (bearer !== undefined ? auth.checkToken(bearer) : auth.checkSession(cookie)); // re-checked by SSE
+      if (authMode === "off" && (url.pathname === "/api/login" || url.pathname === "/api/logout")) return json(404, { error: "login is disabled (auth off)" });
+      if (authMode === "token" && url.pathname === "/api/login" && req.method === "POST") {
         const body = await req.json().catch(() => ({}));
         if (limited()) return json(429, { error: "too many attempts; wait a minute" });
         if (!tokenOk(body?.token)) {
@@ -294,22 +408,20 @@ export async function serve(opts: ServeOptions) {
         const secure = opts.secureCookie || url.protocol === "https:" ? "; Secure" : "";
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=${auth.newSession()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 24 * 3600}${secure}` });
       }
-      if (bearer !== undefined) {
+      if (authMode === "token" && bearer !== undefined) {
         if (limited()) return json(429, { error: "too many attempts; wait a minute" });
         if (!tokenOk(bearer)) {
           failed();
           return json(401, { error: "unauthorized" });
         }
       }
-      const cookie = cookieOf(req);
-      const isValid = () => (bearer !== undefined ? auth.checkToken(bearer) : auth.checkSession(cookie)); // re-checked by SSE
       if (!isValid()) return json(401, { error: "unauthorized" });
 
       if (url.pathname === "/api/logout" && req.method === "POST") {
         auth.endSession(cookieOf(req));
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
       }
-      if (url.pathname === "/api/me" && req.method === "GET") return json(200, { ok: true, model: `${agent.model.provider}/${agent.model.modelId}`, thinking: agent.thinkingLevel, sandboxNet: net });
+      if (url.pathname === "/api/me" && req.method === "GET") return json(200, { ok: true, auth: authMode, model: `${agent.model.provider}/${agent.model.modelId}`, thinking: agent.thinkingLevel, sandboxNet: net });
       if (url.pathname === "/api/debug/streams" && req.method === "GET" && opts.stub) return json(200, { streams: streams.size, ...hubStats() });
       if (url.pathname === "/api/sessions" && req.method === "GET") return json(200, { sessions: await listSessions(agent) });
       if (url.pathname === "/api/sessions" && req.method === "POST") {
@@ -385,7 +497,7 @@ export async function serve(opts: ServeOptions) {
       return new Response(JSON.stringify({ error: "internal error" }), { status: 500, headers: { "content-type": "application/json", "cache-control": "private, no-store" } });
     },
   });
-  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (model ${agent.model.provider}/${agent.model.modelId}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
+  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (auth ${authMode}, model ${agent.model.provider}/${agent.model.modelId}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
 
   let closing = false;
   const shutdown = async (sig: string) => {

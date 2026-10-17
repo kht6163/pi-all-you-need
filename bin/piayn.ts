@@ -3,8 +3,17 @@
 //   piayn init [--import-pi [--force]]  create $PIAYN_HOME (700); --import-pi copies Pi's models.json once (600),
 //                                       keeping apiKey as a $ENV reference (a literal key is never copied)
 //   piayn token                         create a new login token (printed once, stored hashed); logs out all sessions
+//                                       (only needed for --auth token)
 //   piayn serve [--host 127.0.0.1|100.101.102.103] [--port 8788] [--model ID] [--sandbox-net proxy|allowlist|off] [--thinking off|low|medium|high]
-//               [--secure-cookie]
+//               [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]
+//     --auth off (default; env PIAYN_AUTH=off, alias "none"): no login screen, no token, no cookie. The bind address
+//         must be loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and every
+//         request's peer address must be loopback/Tailscale too. Anyone on the tailnet (incl. shared-in users) and any
+//         process on this box (with a loopback bind) can use it.
+//     --auth token (env PIAYN_AUTH=token): login token required (run `piayn token` first), as in 1.7; bind rules as in
+//         1.7 (127.0.0.1, ::1, localhost, 100.101.102.103, or PIAYN_ALLOW_HOST=<ip>; never a wildcard).
+//     --allowed-host (env PIAYN_ALLOWED_HOSTS, comma-separated, both merged): extra Host header names to accept, e.g.
+//         the MagicDNS name; a name without a port means the bound port. Foreign Host -> 421.
 // Global: --home DIR  (precedence: --home > $PIAYN_HOME > ~/.piayn)
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -28,7 +37,10 @@ if (!["init", "token", "serve"].includes(cmd)) fail(`unknown command "${cmd}" (u
 // serve settings are validated here too, before initHome: an invalid value must not create a home directory.
 let sandboxNet: "proxy" | "allowlist" | "off" | undefined; // undefined: DEFAULT_SANDBOX_NET in src/sandbox.ts
 let thinking = "off";
+let authMode: "off" | "token" = "off";
 if (cmd === "serve") {
+  const { parseAuthMode } = await import("../src/server.ts");
+  try { authMode = parseAuthMode(flag("auth", process.env.PIAYN_AUTH || undefined)); } catch (e: any) { fail(e.message, 2); } // flag > env > "off"
   const net = flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined);
   if (net !== undefined && net !== "proxy" && net !== "allowlist" && net !== "off") fail(`--sandbox-net must be "proxy", "allowlist" or "off" (got ${net})`, 2);
   sandboxNet = net as typeof sandboxNet;
@@ -91,7 +103,9 @@ if (cmd === "init") {
       port: Number(flag("port", process.env.PIAYN_PORT ?? "8788")),
       home,
       modelId: flag("model", process.env.PIAYN_MODEL ?? "claude-haiku-4-5-20251001")!,
-      allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").filter(Boolean),
+      allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").map((x) => x.trim()).filter(Boolean),
+      allowedHosts: [flag("allowed-host") ?? "", process.env.PIAYN_ALLOWED_HOSTS ?? ""].join(",").split(",").map((x) => x.trim()).filter(Boolean),
+      auth: authMode,
       sandboxNet,
       thinkingLevel: thinking as any,
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls
@@ -101,5 +115,5 @@ if (cmd === "init") {
     fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : 1);
   }
 } else {
-  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn serve [--host H] [--port P] [--model ID] [--sandbox-net proxy|allowlist|off] [--thinking off|low|medium|high] [--secure-cookie]   (global: --home DIR)", 2);
+  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn serve [--host H] [--port P] [--model ID] [--sandbox-net proxy|allowlist|off] [--thinking off|low|medium|high] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]   (global: --home DIR)", 2);
 }

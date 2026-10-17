@@ -1,4 +1,5 @@
-// piayn web UI: login (token -> HttpOnly cookie), session list, chat with live tool calls over SSE.
+// piayn web UI: session list, chat with live tool calls over SSE. With --auth token: login (token -> HttpOnly cookie);
+// with the default --auth off the server answers /api/me directly and the login screen never shows.
 "use strict";
 const $ = (id) => document.getElementById(id);
 const icons = { pending: "…", running: "⏳", done: "✓", error: "✗", interrupted: "⚠", aborted: "■" };
@@ -119,6 +120,10 @@ $("stop").onclick = () => current && api(`/api/sessions/${current}/abort`, { met
 
 (async () => {
   const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-  if (r && r.ok) { const h = location.hash.slice(1); if (/^\d+$/.test(h)) current = h; await showApp(); }
+  if (r && r.ok) {
+    const me = await r.json().catch(() => ({}));
+    $("logout").hidden = me.auth === "off"; // no login, nothing to sign out of
+    const h = location.hash.slice(1); if (/^\d+$/.test(h)) current = h; await showApp();
+  }
   else showLogin();
 })();
