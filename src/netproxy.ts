@@ -242,7 +242,7 @@ export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions
     if (!c) return;
     c.up.once("connect", () => {
       log(`proxy allow ${method} http://${url.host}${url.pathname} -> ${c.ip}`);
-      c.up.write(upstreamHead(method, url, version!, headers));
+      c.up.write(upstreamHead(method, url, version!, headers), "latin1"); // the head was decoded as latin1: same bytes back
       // Forward exactly the declared body, never anything after it (no pipelined second request).
       let remaining = bodyLen;
       const forward = (chunk: Buffer) => {
@@ -267,7 +267,13 @@ export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions
  * virtual-host confusion), hop-by-hop and proxy headers dropped, one request per connection.
  */
 export function upstreamHead(method: string, url: URL, version: string, headers: string[]): string {
-  const fwd = headers.filter((l) => !/^(host|proxy-[a-z-]+|connection|keep-alive|te|upgrade|transfer-encoding)\s*:/i.test(l));
+  // Headers the client lists in Connection are hop-by-hop too (RFC 9110 7.6.1) and are dropped. Content-Length is never
+  // dropped: the proxy forwards exactly that many body bytes, so upstream must see the same framing.
+  const listed = new Set(headers.filter((l) => /^connection\s*:/i.test(l))
+    .flatMap((l) => l.slice(l.indexOf(":") + 1).split(",")).map((t) => t.trim().toLowerCase())
+    .filter((t) => /^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(t) && t !== "content-length"));
+  const name = (l: string) => l.slice(0, Math.max(0, l.indexOf(":"))).trim().toLowerCase();
+  const fwd = headers.filter((l) => !/^(host|proxy-[a-z-]+|connection|keep-alive|te|upgrade|transfer-encoding)\s*:/i.test(l) && !listed.has(name(l)));
   return `${method} ${url.pathname}${url.search} ${version}\r\nHost: ${url.host}\r\n${fwd.map((l) => `${l}\r\n`).join("")}Connection: close\r\n\r\n`;
 }
 

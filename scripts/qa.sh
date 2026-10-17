@@ -215,6 +215,34 @@ check "--thinking huge -> exit 2 with a clear message ($c)" bash -c "[ $c -eq 2 
 start "$HOST" || bad "restart (default thinking)"
 check "default thinking is off" bash -c "[ \"\$(curl -s -H 'Authorization: Bearer $T' $B/api/me | jq -r .thinking)\" = off ]"
 
+echo "== 5h. login token in tool output after a restart, cookie-only (QA r5 token-mask-test steps; counts only, never the token)"
+JAR="$QH/r5.jar"
+curl -s -c "$JAR" -o /dev/null -X POST -H "$O" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login
+stop; start "$HOST" || bad "restart for 5h"   # the new process never sees the plaintext token
+TKW="$QH/workspace/tk"; mkdir -p "$TKW"
+printf '%s\n' "$T" > "$TKW/tok.txt"; printf 'TOKEN=%s\n' "$T" > "$TKW/env.txt"; printf 'abc%sdef\nxy-%s_z\n' "$T" "$T" > "$TKW/glued.txt"
+cc(){ curl -s -b "$JAR" -H "$O" "$@"; }
+STK=$(cc -X POST $B/api/sessions | jq -r .id)
+( timeout 40 curl -s -N -b "$JAR" $B/api/sessions/$STK/events > "$QH/sse-tok.txt" ) & SSEP=$!; sleep 0.5
+tkrun(){ cc -X POST -H 'content-type: application/json' $B/api/sessions/$STK/messages -d "$(jq -n --arg t "$1" --arg r "tk$RANDOM$RANDOM" '{text:$t,requestId:$r}')" >/dev/null
+  for _ in $(seq 1 100); do [ "$(cc $B/api/sessions/$STK/state | jq -r .busy)" = false ] && break; sleep 0.2; done; sleep 0.2; }
+tkrun 'STUB_BASH:cat tk/tok.txt'
+tkrun 'STUB_TOOL:read {"path":"tk/tok.txt"}'
+tkrun 'STUB_BASH:cat tk/env.txt'
+tkrun 'STUB_BASH:cat tk/glued.txt'
+tkrun 'STUB_BASH:printf "{\"t\":\"%s\"}\n" "$(cat tk/tok.txt)"'
+tkrun 'STUB_TOOL:read {"path":"tk/glued.txt"}'
+sleep 1; kill $SSEP 2>/dev/null; wait $SSEP 2>/dev/null
+cc $B/api/sessions/$STK/state > "$QH/st-tok.json"
+check "5h: cookie-only session ran 6 tools (done)" test "$(jq '[.items[]|select(.type=="tool" and .status=="done")]|length' "$QH/st-tok.json")" = 6
+check "5h: every tool output shows [REDACTED] (plain, TOKEN=, glued both sides, JSON, read)" test "$(jq '[.items[]|select(.type=="tool" and ((.output//"")|contains("[REDACTED]")))]|length' "$QH/st-tok.json")" = 6
+check "5h: glued forms masked in place (abc[REDACTED]def, xy-[REDACTED]_z)" bash -c "jq -r '.items[]|select(.type==\"tool\")|.output' '$QH/st-tok.json' | grep -q 'abc\[REDACTED\]def' && jq -r '.items[]|select(.type==\"tool\")|.output' '$QH/st-tok.json' | grep -q 'xy-\[REDACTED\]_z'"
+for f in st-tok.json sse-tok.txt data/piayn.sqlite data/piayn.sqlite-wal data/piayn.sqlite-shm logs/server.log qa-run.log; do
+  check "5h: token occurrences in $f = 0" bash -c '[ ! -e "$1" ] || [ "$(grep -caF -- "$2" "$1")" = 0 ]' _ "$QH/$f" "$T"
+done
+check "5h: control: glued.txt on disk still holds the token (2 lines)" bash -c '[ "$(grep -cF -- "$2" "$1")" = 2 ]' _ "$TKW/glued.txt" "$T"
+rm -rf "$TKW" "$JAR"
+
 echo "== 6. sandbox network from the bash tool (proxy mode)"
 SN=$(newsess)
 send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; echo "tunnel80 $(curl -s -m 8 -p -o /dev/null -w %{http_code} http://example.com/)"; for u in https://registry.npmjs.org/left-pad http://example.com/ http://127.0.0.1:2375/version http://100.100.100.100:8317/ https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'

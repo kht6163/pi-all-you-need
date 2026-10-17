@@ -1090,26 +1090,117 @@ describe("masking", () => {
     expect(takeShortSecretWarnings()).toEqual(["provider header X-Tiny ($PIAYN_TEST_SHORT_HDR)"]);
     delete process.env.PIAYN_TEST_SHORT_HDR;
   });
-  test("login token: token-shaped strings are masked/refused by sha256 comparison with the stored hash only", async () => {
-    const { setTokenMatcher, containsKnownSecret } = await import("../src/mask.ts");
+  test("login token: found by sha256 sliding window, also glued to base64url text; only a real hash match masks", async () => {
+    const { setTokenHashSource, containsKnownSecret, findLoginTokens } = await import("../src/mask.ts");
     const { createToken, Auth } = await import("../src/auth.ts");
     const dir = join(tmp, "tokhash");
     mkdirSync(dir, { recursive: true });
-    const token = createToken(dir);
+    createToken(dir);
     const auth = new Auth(dir);
-    setTokenMatcher((c) => auth.matchesToken(c));
+    setTokenHashSource(() => auth.currentTokenHash());
+    // every case uses a NEW token, so only the hash comparison can find it (a found token is remembered afterwards)
+    const fresh = async () => { await Bun.sleep(5); return createToken(dir); };
     try {
-      const other = "A".repeat(43);
-      expect(maskExec(`login ${token} done`)).toBe("login [REDACTED] done");
-      expect(maskExec(`curl -H "Authorization: Bearer ${token}"`)).not.toContain(token);
-      expect(maskExec(`not it: ${other} x${token}y`)).toBe(`not it: ${other} x${token}y`); // other strings, longer runs untouched
-      expect(containsKnownSecret(`echo ${token}`)).toBe(true);
-      expect(maskMessage({ content: [{ type: "toolCall", name: "bash", arguments: { command: `echo ${token}` } }] } as any).content[0].piaynSecretRefused).toBe(true);
+      let t = await fresh();
+      expect(maskExec(`login ${t} done`)).toBe("login [REDACTED] done");
+      t = await fresh();
+      expect(maskExec(`abc${t}def`)).toBe("abc[REDACTED]def"); // glued on both sides (QA r5)
+      t = await fresh();
+      expect(maskExec(`abc${t}`)).toBe("abc[REDACTED]");
+      t = await fresh();
+      expect(maskExec(`${t}-tail_x`)).toBe("[REDACTED]-tail_x");
+      t = await fresh();
+      const longRun = `${"Zq9_".repeat(500)}${t}${"-x7Y".repeat(500)}`; // inside a 4043-char base64url run
+      expect(maskExec(longRun)).toBe(`${"Zq9_".repeat(500)}[REDACTED]${"-x7Y".repeat(500)}`);
+      t = await fresh();
+      expect(maskExec(`${t}${t}`)).toBe("[REDACTED][REDACTED]");
+      t = await fresh();
+      expect(containsKnownSecret(`echo x${t}y`)).toBe(true);
+      t = await fresh();
+      expect(maskMessage({ content: [{ type: "toolCall", name: "bash", arguments: { command: `echo ${t}` } }] } as any).content[0].piaynSecretRefused).toBe(true);
+      // look-alikes (same shape, same alphabet) are untouched on the execution path
+      const look = ["A".repeat(43), "A".repeat(200), `x${"Q".repeat(43)}y`, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLXNpZ25hdHVyZS1zaWc"];
+      for (const l of look) expect(maskExec(l)).toBe(l);
+      // a run longer than TOKEN_RUN_CAP is not scanned (documented limit)
+      t = await fresh();
+      expect(findLoginTokens(`${"a".repeat(9000)}${t}`)).toEqual([]);
     } finally {
-      setTokenMatcher(undefined);
+      setTokenHashSource(undefined);
     }
-    expect(maskExec(`login ${token}`)).toContain(token);
   });
+  test("login token: 0 false positives on a large random base64url corpus; throughput and 10 MiB worst cases", async () => {
+    const { setTokenHashSource, findLoginTokens, TOKEN_RUN_CAP, TOKEN_SCAN_BUDGET } = await import("../src/mask.ts");
+    const { randomBytes, createHash } = await import("node:crypto");
+    const hash = createHash("sha256").update(randomBytes(32).toString("base64url")).digest(); // token never appears
+    setTokenHashSource(() => hash);
+    try {
+      // corpus: 20 MiB of random base64url split into runs of random length 43..TOKEN_RUN_CAP (all scanned)
+      const runs: string[] = [];
+      let total = 0;
+      while (total < 20 * 1024 * 1024) {
+        const len = 43 + Math.floor(Math.random() * (TOKEN_RUN_CAP - 43));
+        runs.push(randomBytes(Math.ceil(len * 0.75) + 3).toString("base64url").slice(0, len));
+        total += len + 1;
+      }
+      const corpus = runs.join(" ");
+      let windows = 0;
+      for (const r of runs) windows += r.length - 42;
+      let t0 = performance.now();
+      let fp = 0;
+      for (let i = 0; i < corpus.length; i += 4 * 1024 * 1024) fp += findLoginTokens(corpus.slice(i, i + 4 * 1024 * 1024)).length;
+      const corpusMs = performance.now() - t0;
+      // worst cases at 10 MiB: (a) one big run (over the cap: skipped), (b) random runs at the cap, (c) runs at the cap
+      // made only of prefilter-passing characters ("A..." / "Q..." mixed, every window hashed: the budget bounds it)
+      const ten = 10 * 1024 * 1024;
+      const timed = (label: string, text: string) => { const t = performance.now(); const n = findLoginTokens(text).length; const ms = performance.now() - t; return { label, ms: Math.round(ms), found: n }; };
+      const bigRun = randomBytes(Math.ceil(ten * 0.75)).toString("base64url").slice(0, ten);
+      const capRuns: string[] = []; let n = 0;
+      while (n < ten) { const r = randomBytes(Math.ceil(TOKEN_RUN_CAP * 0.75) + 3).toString("base64url").slice(0, TOKEN_RUN_CAP); capRuns.push(r); n += r.length + 1; }
+      const adv: string[] = []; n = 0;
+      const alpha = "AEQgw048"; // all can end a token: every window is hashed
+      while (n < ten) { let r = ""; for (let i = 0; i < TOKEN_RUN_CAP; i++) r += alpha[(i * 7 + (n % 13)) & 3]; adv.push(r); n += r.length + 1; }
+      const res = [timed("10MiB single run", bigRun), timed("10MiB random runs at cap", capRuns.join(" ")), timed("10MiB adversarial runs at cap", adv.join(" "))];
+      t0 = performance.now();
+      const masked = maskExec(adv.join(" "));
+      const maskMs = Math.round(performance.now() - t0);
+      console.log(`token scan: cap=${TOKEN_RUN_CAP} budget=${TOKEN_SCAN_BUDGET}; random corpus ${(corpus.length / 1048576).toFixed(1)} MiB, ${windows} windows, false positives=${fp}, ${Math.round(corpusMs)} ms (${(corpus.length / 1048576 / (corpusMs / 1000)).toFixed(0)} MiB/s); ${JSON.stringify(res)}; maskExec(10MiB adversarial)=${maskMs} ms`);
+      expect(fp).toBe(0);
+      for (const r of res) { expect(r.found).toBe(0); expect(r.ms).toBeLessThan(1000); }
+      expect(maskMs).toBeLessThan(1500);
+      expect(masked.length).toBe(adv.join(" ").length);
+    } finally {
+      setTokenHashSource(undefined);
+    }
+  }, 120000);
+  test("login token split across streaming chunks never shows up in a partial (hold-back keeps base64url runs whole)", async () => {
+    const { setTokenHashSource, StreamMasker } = await import("../src/mask.ts");
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const dir = join(tmp, "tokstream");
+    mkdirSync(dir, { recursive: true });
+    const auth = new Auth(dir);
+    setTokenHashSource(() => auth.currentTokenHash());
+    try {
+      for (const size of [1, 5, 17, 60]) {
+        await Bun.sleep(5);
+        const t = createToken(dir);
+        const text = `${"w ".repeat(90)}abc${t}def and ${"z ".repeat(90)}`;
+        let out = "";
+        const m = new StreamMasker((x) => { out += x; expect(x).not.toContain(t.slice(0, 20)); });
+        for (let i = 0; i < text.length; i += size) m.push(text.slice(i, i + size));
+        m.flush();
+        expect(out).toContain("abc[REDACTED]def");
+        // model partials: maskedStreamingPrefix of every growing prefix
+        await Bun.sleep(5);
+        const t2 = createToken(dir);
+        const text2 = `${"v ".repeat(90)}q${t2}r ${"y ".repeat(90)}`;
+        const { maskedStreamingPrefix } = await import("../src/mask.ts");
+        for (let i = 1; i <= text2.length; i += size) expect(maskedStreamingPrefix(text2.slice(0, i))).not.toContain(t2.slice(0, 20));
+        expect(maskExec(text2)).toContain("q[REDACTED]r");
+      }
+    } finally {
+      setTokenHashSource(undefined);
+    }
+  }, 30000);
   test("streaming partials: thinking held back, tool arguments empty until the call is complete; final exact-masked", async () => {
     registerSecret("partial-stream-secret-246813579");
     const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
@@ -1211,4 +1302,134 @@ describe("thinking level (serve --thinking / PIAYN_THINKING)", () => {
     console.log(`thinking levels: ${JSON.stringify(results)}`);
     expect(results).toEqual({ default: "off", flag: "high", env: "medium", both: "low" });
   }, 90000);
+});
+
+describe("Stage 1.5", () => {
+  const unsigned = { role: "assistant", stopReason: "toolUse", content: [{ type: "thinking", thinking: "the key is [REDACTED]" }, { type: "toolCall", id: "u1", name: "bash", arguments: { command: "ls" } }] };
+  const tr1 = { role: "toolResult", toolCallId: "u1", content: [{ type: "text", text: "ok" }] };
+  const user = { role: "user", content: "go" };
+  test("thinking guard: an assistant message that ended in error is not a boundary (pi-ai drops it)", () => {
+    const err = { role: "assistant", stopReason: "error", errorMessage: "overloaded", content: [] };
+    expect(needsThinkingOff({ messages: [user, unsigned, tr1, err, { role: "user", content: "retry" }] })).toBe(true);
+  });
+  test("thinking guard: an aborted assistant message is not a boundary either", () => {
+    const aborted = { role: "assistant", stopReason: "aborted", content: [{ type: "text", text: "partial ans" }] };
+    expect(needsThinkingOff({ messages: [user, unsigned, tr1, aborted, { role: "user", content: "continue" }] })).toBe(true);
+    // and unsigned thinking inside a dropped message does not count on its own
+    const abortedThinking = { role: "assistant", stopReason: "aborted", content: [{ type: "thinking", thinking: "half a thought" }] };
+    expect(needsThinkingOff({ messages: [user, abortedThinking, { role: "user", content: "again" }] })).toBe(false);
+  });
+  test("partials: a completed tool call keeps its exact-masked arguments; an aborted message never carries {}", async () => {
+    registerSecret("completed-call-secret-13572468");
+    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
+    const c0 = { type: "toolCall", id: "a", name: "bash", arguments: { command: "echo completed-call-secret-13572468" } };
+    const c1full = { type: "toolCall", id: "b", name: "bash", arguments: { command: "ls -la /tmp" } };
+    const c1part = { type: "toolCall", id: "b", name: "bash", arguments: { command: "ls -l" } };
+    const fake = (abort: boolean) => ({
+      streamSimple: () => {
+        const s = createAssistantMessageEventStream();
+        (async () => {
+          s.push({ type: "toolcall_delta", contentIndex: 0, delta: "x", partial: { role: "assistant", content: [{ ...c0, arguments: { command: "echo comp" } }] } } as any);
+          s.push({ type: "toolcall_end", contentIndex: 0, toolCall: c0, partial: { role: "assistant", content: [c0] } } as any);
+          s.push({ type: "toolcall_start", contentIndex: 1, partial: { role: "assistant", content: [c0, { ...c1part, arguments: {} }] } } as any);
+          s.push({ type: "toolcall_delta", contentIndex: 1, delta: "y", partial: { role: "assistant", content: [c0, c1part] } } as any);
+          if (abort) {
+            const m: any = { role: "assistant", content: [c0, c1part], stopReason: "aborted" };
+            s.push({ type: "error", reason: "aborted", error: m } as any);
+            s.end(m);
+            return;
+          }
+          s.push({ type: "toolcall_end", contentIndex: 1, toolCall: c1full, partial: { role: "assistant", content: [c0, c1full] } } as any);
+          const m: any = { role: "assistant", content: [c0, c1full], stopReason: "toolUse" };
+          s.push({ type: "done", reason: "toolUse", message: m } as any);
+          s.end(m);
+        })();
+        return s;
+      },
+    });
+    const seen: any[] = [];
+    const st = (maskingModels(fake(false)) as any).streamSimple();
+    for await (const e of st) { expect(JSON.stringify(e)).not.toContain("completed-call-secret"); seen.push(e); }
+    const after0 = seen.filter((e) => e.partial && (e.type !== "toolcall_delta" || e.contentIndex === 1));
+    for (const e of after0) expect(e.partial.content[0].arguments).toEqual({ command: "echo [REDACTED]" }); // never back to {}
+    const d1 = seen.find((e) => e.type === "toolcall_delta" && e.contentIndex === 1);
+    expect(d1.partial.content[1].arguments).toEqual({}); // the call still streaming: no partial args
+    const ab = (maskingModels(fake(true)) as any).streamSimple();
+    const evs: any[] = [];
+    for await (const e of ab) evs.push(e);
+    const r: any = await ab.result();
+    const errEv = evs.find((e) => e.type === "error");
+    for (const m of [errEv.error, r]) {
+      expect(m.content[0].arguments).toEqual({ command: "echo [REDACTED]" });
+      expect(m.content[1].arguments).toEqual({ command: "ls -l" }); // exact-masked, not {}
+    }
+  });
+  test("thinking level on a model without reasoning: startup warning", async () => {
+    const { thinkingWarning } = await import("../src/models.ts");
+    const f = join(tmp, "think-models.json");
+    writeFileSync(f, JSON.stringify({ providers: { cliproxyapi: { baseUrl: "http://x", api: "openai-completions", apiKey: "$X", models: [{ id: "r", reasoning: true }, { id: "plain" }] } } }));
+    process.env.PIAYN_MODELS_JSON = f;
+    try {
+      expect(thinkingWarning("r", "high")).toBeUndefined();
+      expect(thinkingWarning("plain", "off")).toBeUndefined();
+      expect(thinkingWarning("plain", "medium")).toContain('model plain has no "reasoning": true');
+      expect(thinkingWarning("ghost", "low")).toContain("not in models.json");
+    } finally { delete process.env.PIAYN_MODELS_JSON; }
+  });
+  test("binary reader: reclaimed after idle time since LAST use (not since open), logged; closed reader says so", async () => {
+    writeFileSync(join(ws, "idle.txt"), "y".repeat(100));
+    const logs: string[] = [];
+    const pool = new SandboxFs(helperJs, layout, (l) => logs.push(l), 5000, { max: 2, maxIdle: 1, readerMs: 400 });
+    const o = await pool.openReader(join(ws, "idle.txt"), null);
+    expect(o.ok).toBe(true);
+    if (!o.ok) return;
+    for (let i = 0; i < 5; i++) { await Bun.sleep(200); expect((await o.lease.call("r.read", [o.lease.handle, 0, 5])).ok).toBe(true); } // 1 s after open, still alive
+    await Bun.sleep(700);
+    const r = await o.lease.call("r.read", [o.lease.handle, 0, 5]);
+    expect(r.ok).toBe(false);
+    expect(r.error.message).toBe("reader is closed (idle for 0.4s, reclaimed)");
+    expect(logs.some((l) => l === `fs binary reader ${o.lease.handle} idle for 0.4s, reclaimed`)).toBe(true);
+    expect(pool.restarts).toBe(0); // a reclaim is not a helper failure (no backoff)
+    const o2 = await pool.openReader(join(ws, "idle.txt"), null);
+    if (o2.ok) { await o2.lease.close(); expect((await o2.lease.call("r.info", [o2.lease.handle])).error.message).toBe("reader is closed"); }
+    // the same through the env's reader object
+    const env: any = createConfinedEnv(ws, sh, { masks, fs: pool });
+    const b = await env.openBinaryReader("idle.txt", undefined, ctx);
+    await b.value.close(ctx);
+    const after = await b.value.read(0, 5, ctx);
+    expect(after.ok).toBe(false);
+    expect(after.error.message).toContain("reader is closed");
+    pool.stop();
+  }, 20000);
+  test("login token: a token rotated while running is masked at once (the hash source re-checks auth.json)", async () => {
+    const { setTokenHashSource } = await import("../src/mask.ts");
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const dir = join(tmp, "tokrot");
+    mkdirSync(dir, { recursive: true });
+    const t1 = createToken(dir);
+    const auth = new Auth(dir);
+    setTokenHashSource(() => auth.currentTokenHash());
+    try {
+      expect(maskExec(`a ${t1}`)).toBe("a [REDACTED]");
+      await Bun.sleep(20);
+      const t2 = createToken(dir); // like `piayn token` from another process; nothing else touches auth
+      expect(maskExec(`b x${t2}y`)).toBe("b x[REDACTED]y");
+      expect(maskExec(`c ${t1}`)).toBe("c [REDACTED]"); // an old token once seen stays masked (in memory only)
+    } finally { setTokenHashSource(undefined); }
+  });
+  test("plain HTTP: headers named in Connection are dropped too (never Content-Length)", () => {
+    const head = upstreamHead("POST", new URL("http://example.com/x"), "HTTP/1.1", ["Connection: close, X-Hop-Secret", "X-Hop-Secret: 1", "Connection: Content-Length", "Content-Length: 5", "X-Keep: yes"]);
+    expect(head).not.toContain("X-Hop-Secret");
+    expect(head).toContain("Content-Length: 5\r\n");
+    expect(head).toContain("X-Keep: yes\r\n");
+    expect(head.match(/^Connection:/gim)).toEqual(["Connection:"]);
+  });
+  test("invalid --sandbox-net / --thinking exit 2 without creating the home directory", () => {
+    for (const [args, env] of [[["--sandbox-net", "wide"], {}], [["--thinking", "max"], {}], [[], { PIAYN_THINKING: "nope" }], [[], { PIAYN_SANDBOX_NET: "open" }]] as Array<[string[], Record<string, string>]>) {
+      const h = join(tmp, `never-${args.join("") || Object.keys(env)[0]}`);
+      const r = cli(["serve", "--home", h, ...args], env);
+      expect([args, r.code]).toEqual([args, 2]);
+      expect(existsSync(h)).toBe(false);
+    }
+  });
 });

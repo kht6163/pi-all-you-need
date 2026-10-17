@@ -25,6 +25,18 @@ const fail = (msg: string, code = 1): never => { console.error(`piayn: ${msg}`);
 // Validate the command before anything touches the filesystem: a typo must not create a home directory.
 if (!["init", "token", "serve"].includes(cmd)) fail(`unknown command "${cmd}" (use init, token or serve; see the header of bin/piayn.ts)`, 2);
 
+// serve settings are validated here too, before initHome: an invalid value must not create a home directory.
+let sandboxNet: "proxy" | "allowlist" | "off" | undefined; // undefined: DEFAULT_SANDBOX_NET in src/sandbox.ts
+let thinking = "off";
+if (cmd === "serve") {
+  const net = flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined);
+  if (net !== undefined && net !== "proxy" && net !== "allowlist" && net !== "off") fail(`--sandbox-net must be "proxy", "allowlist" or "off" (got ${net})`, 2);
+  sandboxNet = net as typeof sandboxNet;
+  const { THINKING_LEVELS } = await import("../src/agent.ts");
+  thinking = flag("thinking", process.env.PIAYN_THINKING || undefined) ?? "off"; // flag > env > default "off"
+  if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) fail(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})`, 2);
+}
+
 let home = "";
 try { home = initHome(flag("home")); } catch (e: any) { fail(`PIAYN_HOME: ${e?.message ?? e}`); }
 const paths = resolvePaths(home);
@@ -71,15 +83,6 @@ if (cmd === "init") {
   ensureDirs(paths);
   process.stdout.write(`${createToken(paths.data)}\n`);
 } else if (cmd === "serve") {
-  const sandboxNet = () => {
-    const v = flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined);
-    if (v === undefined) return undefined; // DEFAULT_SANDBOX_NET in src/sandbox.ts
-    if (v !== "proxy" && v !== "allowlist" && v !== "off") fail(`--sandbox-net must be "proxy", "allowlist" or "off" (got ${v})`, 2);
-    return v as "proxy" | "allowlist" | "off";
-  };
-  const { THINKING_LEVELS } = await import("../src/agent.ts");
-  const thinking = flag("thinking", process.env.PIAYN_THINKING || undefined) ?? "off"; // flag > env > default "off"
-  if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) fail(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})`, 2);
   const { serve } = await import("../src/server.ts");
   const { LockHeld } = await import("../src/lock.ts");
   try {
@@ -89,7 +92,7 @@ if (cmd === "init") {
       home,
       modelId: flag("model", process.env.PIAYN_MODEL ?? "claude-haiku-4-5-20251001")!,
       allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").filter(Boolean),
-      sandboxNet: sandboxNet(),
+      sandboxNet,
       thinkingLevel: thinking as any,
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",

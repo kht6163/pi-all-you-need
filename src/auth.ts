@@ -53,9 +53,13 @@ export class Auth {
     if (typeof token !== "string" || !this.tokenHash || token.length > 512) return false;
     return timingSafeEqual(sha256(token), this.tokenHash);
   }
-  /** Hash comparison against the token as last loaded (no file stat), for masking token-shaped candidates. */
-  matchesToken(candidate: string): boolean {
-    return !!this.tokenHash && candidate.length <= 512 && timingSafeEqual(sha256(candidate), this.tokenHash);
+  /**
+   * The current token's sha256, for masking (mask.ts compares token-shaped windows with it). Re-checks auth.json first
+   * (one stat; a re-read only when it changed), so a token rotated by `piayn token` while the server runs counts at once.
+   */
+  currentTokenHash(): Uint8Array | undefined {
+    this.reload();
+    return this.tokenHash;
   }
   newSession(): string {
     const value = randomBytes(32).toString("base64url");

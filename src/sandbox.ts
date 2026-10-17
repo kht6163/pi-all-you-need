@@ -253,7 +253,7 @@ export const FS_HELPER_MAX = 8;
 const FS_HELPER_MAX_IDLE = 2;
 const FS_HELPER_READY_MS = 10_000;
 /** A binary reader that is never closed gives its helper back after this long (the helper is killed). */
-const FS_READER_MAX_MS = 10 * 60_000;
+const FS_READER_IDLE_MS = 60_000; // an open binary reader unused this long is reclaimed
 
 type Helper = { proc: ReturnType<typeof Bun.spawn>; ready: Promise<void>; cb?: (r: any) => void; dead: boolean; leased: boolean };
 export type PoolOptions = { max?: number; maxIdle?: number; readyMs?: number; readerMs?: number };
@@ -261,9 +261,21 @@ export type PoolOptions = { max?: number; maxIdle?: number; readyMs?: number; re
 /** One helper exclusively owned by an open binary reader: every reader call goes to that helper only. */
 export class ReaderLease {
   closed = false;
-  private timer: ReturnType<typeof setTimeout>;
+  private why = "";
+  private timer: ReturnType<typeof setTimeout> | undefined;
   constructor(private pool: SandboxFs, private h: Helper, readonly handle: number) {
-    this.timer = setTimeout(() => { if (!this.closed) { this.closed = true; pool._kill(h, "binary reader never closed"); } }, pool.readerMs);
+    this.arm();
+  }
+  /** Forced reclaim after `readerMs` without use (measured from the last call, not from open); logged. */
+  private arm() {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      if (this.closed) return;
+      this.closed = true;
+      this.why = `idle for ${this.pool.readerMs / 1000}s, reclaimed`;
+      this.pool.log(`fs binary reader ${this.handle} ${this.why}`);
+      this.pool._kill(this.h, "idle binary reader reclaimed", false); // not a helper failure: no backoff
+    }, this.pool.readerMs);
     (this.timer as any).unref?.();
   }
   private queue: Promise<unknown> = Promise.resolve();
@@ -273,11 +285,17 @@ export class ReaderLease {
     this.queue = p.catch(() => {});
     return p;
   }
+  private closedError() {
+    return { ok: false, error: { code: "invalid", message: this.why ? `reader is closed (${this.why})` : "reader is closed" } };
+  }
   call(m: string, a: unknown[]): Promise<any> {
     return this.serial(async () => {
-      if (this.closed || this.h.dead) return { ok: false, error: { code: "unknown", message: "binary reader is closed (its helper is gone)" } };
+      if (this.closed) return this.closedError();
+      if (this.h.dead) { this.why ||= "its helper is gone"; this.finish(); return this.closedError(); }
+      clearTimeout(this.timer); // no reclaim while a call is in flight (the call has its own deadline)
       const r = await this.pool._send(this.h, m, a);
-      if (this.h.dead) this.finish(); // timeout / crash: the helper (and its descriptors) died with it
+      if (this.h.dead) { this.why ||= "its helper is gone"; this.finish(); } // timeout / crash: its descriptors died with it
+      else this.arm();
       return r;
     });
   }
@@ -323,11 +341,11 @@ export class SandboxFs {
   private readyMs: number;
   readonly readerMs: number;
   restarts = 0;
-  constructor(private helperJs: string, private layout: SandboxLayout, private log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS, pool: PoolOptions = {}) {
+  constructor(private helperJs: string, private layout: SandboxLayout, readonly log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS, pool: PoolOptions = {}) {
     this.max = pool.max ?? FS_HELPER_MAX;
     this.maxIdle = pool.maxIdle ?? FS_HELPER_MAX_IDLE;
     this.readyMs = pool.readyMs ?? FS_HELPER_READY_MS;
-    this.readerMs = pool.readerMs ?? FS_READER_MAX_MS;
+    this.readerMs = pool.readerMs ?? FS_READER_IDLE_MS;
   }
 
   /** Current restart delay in ms. */

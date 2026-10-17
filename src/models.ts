@@ -79,6 +79,18 @@ export function validateModelsConfig(): void {
   for (const m of p.models) resolveHeaders(m.headers, `model ${m.id}`);
 }
 
+/**
+ * Startup check for `--thinking`: a warning when a level other than "off" is set but models.json does not declare the
+ * model with `reasoning: true` (pi-ai then ignores the level for it). Undefined when there is nothing to warn about.
+ */
+export function thinkingWarning(modelId: string, level: string): string | undefined {
+  if (level === "off") return undefined;
+  const m = readProvider().models.find((x: any) => x.id === modelId);
+  if (!m) return `warning: --thinking ${level} is set, but model ${modelId} is not in models.json`;
+  if ((m as any).reasoning !== true) return `warning: --thinking ${level} is set, but model ${modelId} has no "reasoning": true in models.json, so the level is ignored for it`;
+  return undefined;
+}
+
 export function createCliproxyModels() {
   const p = readProvider();
   const models = p.models.map((m) => {
@@ -172,12 +184,18 @@ function errorMessageFor(e: unknown): any {
   };
 }
 
-// A streaming partial: text/thinking hold back their tail, tool arguments are empty, except the tool call that this
-// toolcall_end event completes, which is masked exactly like the final message.
-function maskPartial(event: any) {
+// A streaming partial: text/thinking hold back their tail; tool arguments are empty while a call is still streaming.
+// A completed call (its toolcall_end was seen, or a later content block has started) keeps its exact-masked arguments
+// in every later partial, so the live view never reverts to {}.
+function maskPartial(event: any, completed: Set<number>) {
+  if (event.type === "toolcall_end" && Number.isInteger(event.contentIndex)) completed.add(event.contentIndex);
   const partial = maskMessage(event.partial, true);
-  if (event.type === "toolcall_end" && Array.isArray(partial?.content) && Array.isArray(event.partial.content) && event.partial.content[event.contentIndex]) {
-    partial.content[event.contentIndex] = maskContent(event.partial.content[event.contentIndex], false);
+  const orig = event.partial?.content;
+  if (Array.isArray(partial?.content) && Array.isArray(orig)) {
+    const current = Number.isInteger(event.contentIndex) ? event.contentIndex : orig.length - 1;
+    orig.forEach((p: any, i: number) => {
+      if (p?.type === "toolCall" && (completed.has(i) || i < current)) partial.content[i] = maskContent(p, false);
+    });
   }
   return partial;
 }
@@ -186,11 +204,12 @@ function maskStream(inner: any) {
   const out = createAssistantMessageEventStream();
   (async () => {
     let finished = false;
+    const completed = new Set<number>(); // content indexes of tool calls whose toolcall_end has been seen
     try {
       for await (const event of inner) {
         if (event.type === "done") { out.push({ ...event, message: maskMessage(event.message) }); finished = true; }
         else if (event.type === "error") { out.push({ ...event, error: maskMessage(event.error) }); finished = true; }
-        else out.push({ ...event, ...(event.partial ? { partial: maskPartial(event) } : {}), ...("delta" in event ? { delta: "" } : {}), ...("toolCall" in event ? { toolCall: maskContent(event.toolCall, false) } : {}), ...("content" in event && typeof event.content === "string" ? { content: "" } : {}) } as any);
+        else out.push({ ...event, ...(event.partial ? { partial: maskPartial(event, completed) } : {}), ...("delta" in event ? { delta: "" } : {}), ...("toolCall" in event ? { toolCall: maskContent(event.toolCall, false) } : {}), ...("content" in event && typeof event.content === "string" ? { content: "" } : {}) } as any);
       }
       out.end(maskMessage(await inner.result()));
     } catch (e) {
@@ -213,10 +232,13 @@ export function needsThinkingOff(context: any): boolean {
   const msgs: any[] = Array.isArray(context?.messages) ? context.messages : [];
   // The tool loop ends at the last assistant message WITHOUT a tool call (a final answer). A user message alone is not a
   // boundary: a steer can be inserted after a tool result while the loop continues.
+  // Assistant messages that ended in error/aborted are skipped (pi-ai's transform-messages drops them from the request),
+  // so they are neither a boundary nor a source of unsigned thinking.
   let i = msgs.length - 1;
   const hasToolCall = (m: any) => Array.isArray(m?.content) && m.content.some((p: any) => p?.type === "toolCall");
-  while (i >= 0 && !(msgs[i]?.role === "assistant" && !hasToolCall(msgs[i]))) i--;
-  return msgs.slice(i + 1).some((m) => m?.role === "assistant" && Array.isArray(m.content) && m.content.some((p: any) =>
+  const dropped = (m: any) => m?.role === "assistant" && (m.stopReason === "error" || m.stopReason === "aborted");
+  while (i >= 0 && !(msgs[i]?.role === "assistant" && !dropped(msgs[i]) && !hasToolCall(msgs[i]))) i--;
+  return msgs.slice(i + 1).some((m) => m?.role === "assistant" && !dropped(m) && Array.isArray(m.content) && m.content.some((p: any) =>
     p?.type === "thinking" && !p.redacted && !(p.thinkingSignature ?? "").trim() && (p.thinking ?? "").trim().length > 0));
 }
 

@@ -125,27 +125,76 @@ export function containsKnownSecretDeep(value: unknown): boolean {
     return false;
 }
 
-// The login token is never held in plaintext by the server (only its sha256). Token-shaped candidates (exactly 43
-// base64url characters, not part of a longer run) are hashed and compared, so a token that leaks into tool output is
-// masked/refused even though it was never registered. No false positives: only an exact hash match counts.
-const TOKEN_CANDIDATE = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
-let tokenMatcher: ((candidate: string) => boolean) | undefined;
-export function setTokenMatcher(fn: ((candidate: string) => boolean) | undefined): void {
-    tokenMatcher = fn;
+// The login token is never held in plaintext by the server (only its sha256 in auth.json). Every base64url run of at
+// least 43 characters is scanned with a 43-character sliding window and each window is sha256-compared with the stored
+// hash, so the token is found even when glued to other base64url characters ("abc<token>def"). Only an exact hash
+// match masks: no false positives are possible. A token found this way is then also kept as an exact known value (in
+// memory only, like a token seen in a login), so later occurrences are masked by exact match, at any length.
+// Cost bounds (measured, see README): the token is 32 random bytes = 256 bits in 43 characters (258 bits), so its last
+// character carries 4 bits and its two low bits are 0: only 16 of the 64 characters can end a token (A E I M Q U Y c g
+// k o s w 0 4 8); other windows are skipped without hashing (3/4 of random text). Runs longer than TOKEN_RUN_CAP
+// characters are not scanned, and at most TOKEN_SCAN_BUDGET windows are hashed per call (a 10 MiB worst case stays
+// well under 1 s).
+export const TOKEN_LENGTH = 43;
+export const TOKEN_RUN_CAP = 8192;
+export const TOKEN_SCAN_BUDGET = 1_500_000;
+const B64_RUN = /[A-Za-z0-9_-]{43,}/g;
+const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const CAN_END = new Uint8Array(128);
+for (let i = 0; i < 64; i += 4) CAN_END[B64_ALPHABET.charCodeAt(i)] = 1;
+let tokenHash: (() => Uint8Array | undefined) | undefined;
+/** Source of the current login-token sha256 (re-checked once per masking call, so a rotated token counts at once). */
+export function setTokenHashSource(fn: (() => Uint8Array | undefined) | undefined): void {
+    tokenHash = fn;
 }
-const isToken = (c: string) => { try { return !!tokenMatcher?.(c); } catch { return false; } };
+const sameBytes = (a: Uint8Array, b: Uint8Array) => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+};
+/** [start, end) ranges of the login token inside text (sliding sha256 window over base64url runs, bounded). */
+export function findLoginTokens(text: string): Array<[number, number]> {
+    let h: Uint8Array | undefined;
+    try { h = tokenHash?.(); } catch { h = undefined; }
+    if (!h || text.length < TOKEN_LENGTH) return [];
+    const found: Array<[number, number]> = [];
+    let budget = TOKEN_SCAN_BUDGET;
+    for (const m of text.matchAll(B64_RUN)) {
+        const run = m[0];
+        if (run.length > TOKEN_RUN_CAP) continue;
+        for (let k = 0; k + TOKEN_LENGTH <= run.length;) {
+            if (CAN_END[run.charCodeAt(k + TOKEN_LENGTH - 1)]) {
+                if (budget-- <= 0) return found;
+                if (sameBytes(Bun.SHA256.hash(run.slice(k, k + TOKEN_LENGTH)) as Uint8Array, h)) {
+                    found.push([m.index! + k, m.index! + k + TOKEN_LENGTH]);
+                    k += TOKEN_LENGTH;
+                    continue;
+                }
+            }
+            k++;
+        }
+    }
+    return found;
+}
 
 const maskKnown = (text: string) => {
     let out = text;
     for (const s of known) if (out.includes(s)) out = out.split(s).join("[REDACTED]");
-    if (tokenMatcher) out = out.replace(TOKEN_CANDIDATE, (c) => (isToken(c) ? "[REDACTED]" : c));
+    if (tokenHash) {
+        const ranges = findLoginTokens(out);
+        for (let i = ranges.length - 1; i >= 0; i--) {
+            const [a, b] = ranges[i]!;
+            known.add(out.slice(a, b)); // memory only: from now on an exact known value
+            out = out.slice(0, a) + "[REDACTED]" + out.slice(b);
+        }
+    }
     return out;
 };
 
 /** True if the text contains an exact registered secret value (or the login token, by hash). */
 export function containsKnownSecret(text: string): boolean {
     for (const s of known) if (text.includes(s)) return true;
-    if (tokenMatcher) for (const m of text.matchAll(TOKEN_CANDIDATE)) if (isToken(m[0])) return true;
+    if (tokenHash && findLoginTokens(text).length) return true;
     return false;
 }
 

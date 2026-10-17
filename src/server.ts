@@ -6,8 +6,8 @@ import { ensureDirs, resolvePaths, sandboxMaskList } from "./home.ts";
 import { context, createSession, getSession, listSessions, openAgent, sendMessage, summarize, type Agent, type ThinkingLevel } from "./agent.ts";
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
-import { maskAll, registerSecret, MIN_SECRET_LENGTH, setTokenMatcher, takeShortSecretWarnings } from "./mask.ts";
-import { validateModelsConfig } from "./models.ts";
+import { maskAll, registerSecret, MIN_SECRET_LENGTH, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
+import { validateModelsConfig, thinkingWarning } from "./models.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
 import { buildFsHelper, bwrapAvailable, DEFAULT_SANDBOX_NET, reapProcessGroups, SandboxFs, type SandboxNet, writeSandboxShell } from "./sandbox.ts";
@@ -127,7 +127,7 @@ export async function serve(opts: ServeOptions) {
   }
   const auth = new Auth(paths.data);
   if (!auth.configured) { lock.release(); throw new Error("no login token yet: run `piayn token` first"); }
-  setTokenMatcher((c) => auth.matchesToken(c)); // the login token is masked by sha256 comparison (see mask.ts)
+  setTokenHashSource(() => auth.currentTokenHash()); // the login token is masked by sha256 comparison (see mask.ts)
   if (!bwrapAvailable()) { lock.release(); throw new Error("bubblewrap (bwrap) is not usable here; refusing to run tools unsandboxed"); }
 
   const reaped = reapProcessGroups(paths.pgids);
@@ -166,6 +166,7 @@ export async function serve(opts: ServeOptions) {
       : "Network: none (sandbox networking is off).";
   const dbPath = join(paths.data, "piayn.sqlite");
   const agent: Agent = await openAgent({ dbPath, workspace: paths.workspace, shellPath, masks, modelId: opts.modelId, log, fs, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel });
+  if (!opts.stub) { const w = thinkingWarning(opts.modelId, agent.thinkingLevel); if (w) log(w); }
   for (const label of takeShortSecretWarnings()) log(`warning: ${label} is shorter than ${MIN_SECRET_LENGTH} characters; it is not masked or refused by exact match (use a longer secret)`);
   for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
   agent.harness.resume();

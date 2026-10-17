@@ -23,7 +23,9 @@ Open `http://127.0.0.1:8788/`, paste the token, chat. `bun link` makes the `piay
 **Thinking level**: `serve --thinking off|low|medium|high` or `PIAYN_THINKING` (precedence: flag > env > default
 `off`; any other value exits 2). It is sent as pi-ai's `reasoning` option (`off` sends none), applies to every session
 (an existing session is switched on its next message) and is shown by `GET /api/me` and the startup log line. The
-thinking guard below can still turn it off for the rest of one tool loop.
+thinking guard below can still turn it off for the rest of one tool loop. pi-ai sends a thinking level only for models
+declared with `"reasoning": true` in `models.json`; with `--thinking` other than `off` and a model without it, startup
+logs a warning (the level would be silently ignored).
 
 For supervision (systemd, scripts that send signals), run the **real** Bun binary, not `/usr/local/bin/bun`
 (on this box that is a pnpm `/bin/sh` shim that does not `exec`, so signals would hit the shim):
@@ -79,9 +81,17 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   `PIAYN_ALLOWED_ORIGINS`). A request without an `Origin` header is accepted only with a Bearer token (not from a browser).
 - **Secrets / masking: two levels.** The CLIProxyAPI key stays in the server process. Known values: the API key,
   every `$ENV`-referenced header value, registered secrets, and the login token. The server stores only the token's
-  SHA-256, so token-shaped strings (exactly 43 base64url characters, not part of a longer run) are hashed and compared
-  with it: an exact hash match is masked/refused even before anyone has logged in, and nothing else can match (no
-  false positives). **Minimum length 16**: exact-value masking and refusal apply only to known values of at least 16
+  SHA-256, so every base64url run of 43+ characters is scanned with a 43-character sliding window and each window is
+  hashed and compared with it: the token is masked/refused even if this process never saw it (after a restart, with
+  cookie-only sessions) and even when glued to other base64url characters (`abc<token>def`). Only an exact hash match
+  masks, so nothing else can be hit (0 false positives over a 20 MiB random base64url corpus, ~5 M hashes). A token
+  found once is then kept in memory as an exact known value. Cost bounds (`src/mask.ts`): only windows whose last
+  character can end a token are hashed (the token's last character carries 4 bits: 1/4 of random text); runs longer
+  than `TOKEN_RUN_CAP` = 8192 characters are **not scanned** and at most `TOKEN_SCAN_BUDGET` = 1.5 M windows are
+  hashed per masking call (≈ 6 MiB of dense random base64url; tool outputs are far smaller). Measured on this box:
+  ~18 MiB/s on dense random base64url, a 10 MiB worst case (runs at the cap made only of token-ending characters)
+  ≈ 0.3–0.45 s, a single 10 MiB run (over the cap) ~6 ms. **Limit**: a token inside a longer base64url blob, after the
+  budget is spent, or split across lines/pieces is not recognized (unless this process already knows the token). **Minimum length 16**: exact-value masking and refusal apply only to known values of at least 16
   characters (shorter ones would match ordinary text); a shorter `$ENV` header value or key is not masked, and startup
   logs a warning naming where it came from (never the value).
   - **Execution level / storage** (`maskExec`): **only those exact known values** are replaced. Applied before
@@ -188,8 +198,9 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   start (100 ms, doubling, max 5 s); a slot is reserved during that delay (never more than 8 helpers), a pool stopped
   meanwhile starts nothing, a helper that is not ready within 10 s is killed, and each failure counts once. A `read`
   tool reader (open/info/read/scan/close) **leases one helper exclusively** for its lifetime, so readers of concurrent
-  sessions never share or mix helper state; the helper is released on close and killed on error, timeout, or a reader
-  left open for 10 minutes. The `__sleep` and `__fds` test RPCs exist only in test builds of the helper. Tool calls run one at a time (`toolExecution: "sequential"`). Temp-file prefixes are confined too.
+  sessions never share or mix helper state; the helper is released on close and killed on error, timeout, or when the reader has not been used for
+  60 s (measured from its last call; logged as `fs binary reader <n> idle for 60s, reclaimed`). Using a closed or
+  reclaimed reader fails with `reader is closed`. The `__sleep` and `__fds` test RPCs exist only in test builds of the helper. Tool calls run one at a time (`toolExecution: "sequential"`). Temp-file prefixes are confined too.
 - **Crash safety for processes**: each sandbox leads its own process group and records `pid pgid starttime` in
   `data/run/pgids/`. `--die-with-parent` plus the private pid namespace kill every child and grandchild (including
   `setsid nohup …`) when the server dies. On startup, leftover groups are SIGKILLed only if the leader still has the
@@ -206,10 +217,12 @@ provider verbatim with its signature); it is masked only for display. Exception:
 the text is masked and the signature dropped. pi-ai replays an unsigned block as plain text, and Anthropic rejects a
 thinking-enabled tool loop whose continued assistant turn lacks a signed thinking block (400), so piayn then sends the
 **next requests of that tool loop with thinking off** (until the loop ends with an assistant message without a tool
-call; a user steer inserted after a tool result does not end it); other APIs are untouched. Limitation: a model whose
+call; a user steer inserted after a tool result does not end it, and assistant messages that ended in error or were
+aborted are skipped, as pi-ai drops them from the request); other APIs are untouched. Limitation: a model whose
 `thinkingLevelMap` in `models.json` has `"off": null` declares that thinking cannot be disabled, and pi-ai then keeps
 thinking on even when piayn asks for it off, so for such a model that tool loop can fail with the provider's 400 (the
-error is shown; the next message starts a new loop). Leave `off` unset (or a value) for Anthropic models. The UI shows streamed text up to
+error is shown; an error does not end the loop, so further messages in that session can hit the same 400; start a new
+session). Leave `off` unset (or a value) for Anthropic models. The UI shows streamed text up to
 ~128 characters behind the model.
 
 ## HTTP
