@@ -6,8 +6,8 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { maskAll, maskDeep } from "./mask.ts";
-import { createCliproxyModels, PROVIDER_ID } from "./models.ts";
-import { createConfinedEnv } from "./sandbox.ts";
+import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, STUB_PROVIDER } from "./models.ts";
+import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 
 export const context = BACKGROUND_CONTEXT;
 
@@ -20,14 +20,20 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
   initial: () => ({ title: "", createdAt: 0, updatedAt: 0 }),
 });
 
-export async function openAgent(opts: { dbPath: string; workspace: string; shellPath: string; masks: string[]; modelId: string; log: (...a: unknown[]) => void }) {
-  const models = createCliproxyModels();
-  const model = { provider: PROVIDER_ID, modelId: opts.modelId };
+export type AgentOptions = {
+  dbPath: string; workspace: string; shellPath: string; masks: string[]; modelId: string; log: (...a: unknown[]) => void;
+  fs?: SandboxFs; spillDir?: string; stub?: boolean; netNote?: string;
+};
+
+export async function openAgent(opts: AgentOptions) {
+  // Every model output is masked before pi-durable stores it (see maskingModels in models.ts).
+  const models = maskingModels(opts.stub ? createStubModels() : createCliproxyModels());
+  const model = opts.stub ? { provider: STUB_PROVIDER, modelId: "stub" } : { provider: PROVIDER_ID, modelId: opts.modelId };
   const registry = createRegistry();
   registry.install(CodingTools); // read, write, edit, bash
   registry.install(defineExtension({
     name: "piayn",
-    tools: [createSafeBashTool({ cwd: opts.workspace })], // same name: replaces CodingTools' bash
+    tools: [createSafeBashTool({ cwd: opts.workspace, spillDir: opts.spillDir })], // same name: replaces CodingTools' bash
     hooks: [hook(ToolTask, {
       // Mask secrets in every tool result before it is stored or sent to the model.
       afterTool: (_call, result) => ({ ...result, output: maskDeep(result.output) } as any),
@@ -36,6 +42,7 @@ export async function openAgent(opts: { dbPath: string; workspace: string; shell
       section("preamble", () => [
         "You are piayn, a concise coding agent. Work in the workspace directory; tools cannot reach files outside it.",
         "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
+        opts.netNote ?? "",
       ].join("\n"), { tag: false }),
       section("cwd", () => opts.workspace),
     ],
@@ -43,7 +50,9 @@ export async function openAgent(opts: { dbPath: string; workspace: string; shell
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,
-    env: () => createConfinedEnv(opts.workspace, opts.shellPath, opts.masks) as any,
+    env: () => createConfinedEnv(opts.workspace, opts.shellPath, { masks: opts.masks, fs: opts.fs, spillDir: opts.spillDir }) as any,
+    // One tool at a time: no tool can race another tool's path check (and the file helper serializes I/O anyway).
+    settings: { toolExecution: "sequential" },
     onReport: (e: any) => opts.log("pi-durable:", maskAll(String(e?.message ?? e))),
   }, context);
   return { harness, model };
@@ -84,7 +93,8 @@ export async function sendMessage(conv: any, text: string, requestId?: string) {
     if (!m.title) m.title = maskAll(text).replace(/\s+/g, " ").slice(0, 80);
     m.updatedAt = Date.now();
   }, context);
-  const sub = await conv.submit({ type: "input", content: text, requestId, whenBusy: "steer" }, context);
+  // User input is masked before it is stored (and before the model sees it).
+  const sub = await conv.submit({ type: "input", content: maskAll(text), requestId, whenBusy: "steer" }, context);
   return { id: String(sub.id) };
 }
 
@@ -126,15 +136,14 @@ export function summarize(value: any) {
     const tool = tools.get(running.callId);
     if (tool && running.status !== "done") Object.assign(tool, { status: running.status, output: running.output ?? "" });
   }
-  for (const tool of tools.values()) if (typeof tool.output === "string") tool.output = tool.output.slice(-8000);
   for (const queued of value.docs?.["pi.inbox"]?.items ?? []) {
     const c = queued.entry?.model?.[0]?.content ?? queued.content;
     if (c) items.push({ type: "user", text: textOf(c), queued: true });
   }
   const agent = value.docs?.["pi.agent"]?.model;
-  return maskDeep({
-    busy: live.run !== undefined,
-    model: agent ? `${agent.provider}/${agent.modelId}` : "",
-    items: items.slice(-400),
-  });
+  // Mask first, then truncate: a cut must never split a secret so that the pattern no longer matches.
+  const masked = maskDeep({ busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", items });
+  for (const item of masked.items) if (item.type === "tool" && typeof item.output === "string") item.output = item.output.slice(-8000);
+  masked.items = masked.items.slice(-400);
+  return masked;
 }

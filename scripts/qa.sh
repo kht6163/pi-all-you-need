@@ -1,67 +1,92 @@
 #!/usr/bin/env bash
-# Stage 1 QA: runs every acceptance check against a throwaway PIAYN_HOME and a server on port 8788.
-# Model calls: one tool turn (~5 requests) + crash-mid-tool (~2) + crash-mid-answer (~2).
-# Usage: scripts/qa.sh            (needs CLIPROXYAPI_API_KEY in the environment and ~/.pi/agent/models.json to import)
+# QA: every acceptance check against a throwaway PIAYN_HOME (mktemp) and a server on $QA_HOST:$QA_PORT.
+#   Phase A: stub model (PIAYN_STUB=1): no model calls at all. Auth, SSE, static, tools, sandbox network, masking,
+#            spill files, crash/resume, token rotation, rate limits.
+#   Phase B: ONE short real-model turn (2 requests) through CLIProxyAPI.
+# Usage: scripts/qa.sh   (env: QA_PORT [8791], QA_HOST [100.101.102.103], QA_HOME; phase B needs CLIPROXYAPI_API_KEY and
+#                         ~/.pi/agent/models.json to import; QA_SKIP_REAL=1 skips it)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
 BUN=$(bun -e 'console.log(process.execPath)')   # the real binary: /usr/local/bin/bun is a non-exec'ing shim
 QH=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
-PORT=8788; LO=127.0.0.1; TS=100.101.102.103
+PORT=${QA_PORT:-8791}; HOST=${QA_HOST:-100.101.102.103}; TS=100.101.102.103
 LOG=$QH/qa-run.log
+STUB_SECRET="stub-secret-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 PASS=0; FAIL=0
 ok()   { echo "PASS  $*"; PASS=$((PASS+1)); }
 bad()  { echo "FAIL  $*"; FAIL=$((FAIL+1)); }
-check(){ local name=$1; shift; if "$@"; then ok "$name"; else bad "$name"; fi; }
+check(){ local name=$1; shift; if "$@" >/dev/null; then ok "$name"; else bad "$name"; fi; }
 piayn(){ "$BUN" "$REPO/bin/piayn.ts" "$@" --home "$QH"; }
 rtpid(){ cut -d' ' -f1 "$QH/data/piayn.lock" 2>/dev/null; }
-start(){ # $1 host
-  setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$1" --port $PORT >> "$LOG" 2>&1 < /dev/null &
-  for _ in $(seq 1 100); do curl -s -o /dev/null "http://$1:$PORT/" && return 0; sleep 0.1; done; return 1; }
-stop(){ local p; p=$(rtpid); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 1 50); do [ -f "$QH/data/piayn.lock" ] || break; sleep 0.1; done; }
+urlhost(){ case $1 in *:*) echo "[$1]";; *) echo "$1";; esac; }
+start(){ # $1 host, then extra serve args; stub model unless REAL=1
+  local h=$1; shift
+  if [ "${REAL:-0}" = 1 ]; then
+    setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT "$@" >> "$LOG" 2>&1 < /dev/null &
+  else
+    PIAYN_STUB=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT "$@" >> "$LOG" 2>&1 < /dev/null &
+  fi
+  for _ in $(seq 1 100); do curl -s -o /dev/null "http://$(urlhost "$h"):$PORT/" && return 0; sleep 0.1; done; return 1; }
+stop(){ local p; p=$(rtpid); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 1 50); do [ -n "$p" ] && kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; }
 code(){ curl -s -o /dev/null -w '%{http_code}' "$@"; }
 hdr(){ curl -s -D - -o /dev/null "$@"; }
+AUTH=(); api(){ curl -s "${AUTH[@]}" "$@"; }
+newsess(){ api -X POST "$B/api/sessions" | jq -r .id; }
+send(){ api -X POST -H 'content-type: application/json' "$B/api/sessions/$1/messages" -d "$(jq -n --arg t "$2" --arg r "${3:-}" '{text:$t} + (if $r == "" then {} else {requestId:$r} end)')" >/dev/null; }
+state(){ api "$B/api/sessions/$1/state"; }
+wait_idle(){ for _ in $(seq 1 300); do [ "$(state "$1" | jq -r '.busy == false and ((.items|length) > 1)')" = true ] && return 0; sleep 0.2; done; return 1; }
+wait_tool_running(){ for _ in $(seq 1 300); do state "$1" | jq -e '.items[]|select(.type=="tool" and .status=="running")' >/dev/null && return 0; sleep 0.1; done; return 1; }
+toolout(){ state "$1" | jq -r '[.items[]|select(.type=="tool")]|last|.output'; }
 
-echo "== setup: PIAYN_HOME=$QH bun=$BUN"
-piayn init --import-pi | sed 's/^/   /'
+echo "== setup: PIAYN_HOME=$QH bun=$BUN port=$PORT host=$HOST"
+piayn init | sed 's/^/   /'
 T=$(piayn token)
-[ "$(stat -c %a "$QH")" = 700 ] && [ "$(stat -c %a "$QH/models.json")" = 600 ] && ok "home 700, models.json 600" || bad "home/models perms"
-if ss -ltn | grep -q ":$PORT "; then echo "port $PORT is busy; stop that server first"; exit 1; fi
+[ "$(stat -c %a "$QH")" = 700 ] && ok "home 700" || bad "home perms"
+if ss -ltn | grep -qE "$(echo "$HOST" | sed 's/\./\\./g'):$PORT |\]:$PORT "; then echo "port $HOST:$PORT is busy; stop that server first"; exit 1; fi
 
-echo "== 1. unit tests (PIAYN_HOME rules, sandbox, path confinement, pgid reaper, lock, masking)"
+echo "== 1. unit tests (home rules, sandbox, network isolation, TOCTOU race, pgid reaper, flock, masking)"
 if setsid "$BUN" test tests/unit.test.ts > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
+grep -E "^race " "$QH/unit.log" | sed 's/^/   /'
 
-echo "== 2. server on $LO:$PORT"
-start $LO || { bad "server did not start"; tail "$LOG"; exit 1; }
-B=http://$LO:$PORT; O="Origin: $B"
+echo "== 2. startup rules"
+r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 0.0.0.0 --port $PORT 2>&1); c=$?
+check "bind 0.0.0.0 refused with a clear message (exit $c)" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'refusing to bind 0.0.0.0'"
+r=$(PIAYN_WORKSPACE=$HOME "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT 2>&1); c=$?
+check "workspace = \$HOME refused" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'ancestor'"
+r=$(PIAYN_HOME= "$BUN" "$REPO/bin/piayn.ts" serve --home "" 2>&1); c=$?
+check "empty --home: clear error, no stack trace" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'non-empty' && ! echo '$r' | grep -q '    at '"
+start "$HOST" || { bad "server did not start"; tail "$LOG"; exit 1; }
+B=http://$(urlhost "$HOST"):$PORT; O="Origin: $B"
 L=$(ss -ltnp | grep ":$PORT ")
-echo "   ss: $(echo "$L" | awk '{print $4}')"
-check "no 0.0.0.0/[::]/* listener on $PORT" bash -c "! echo '$L' | grep -Eq '(0\.0\.0\.0|\[::\]|\*):$PORT'"
-check "bind 0.0.0.0 refused" bash -c "! '$BUN' '$REPO/bin/piayn.ts' serve --home '$QH' --host 0.0.0.0 --port 8790 >/dev/null 2>&1"
-r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host $LO --port 8791 2>&1); c=$?
-check "concurrent second instance refused (exit $c: ${r:0:90})" test $c -eq 3
+check "listener only on $HOST:$PORT" bash -c "ss -ltn | grep ':$PORT ' | awk '{print \$4}' | grep -v '^127.0.0.1:' | grep -qx '$HOST:$PORT' && ! echo '$L' | grep -Eq '(0\.0\.0\.0|\[::\]|\*):$PORT'"
+r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $((PORT+7)) 2>&1); c=$?
+check "concurrent second instance refused (exit $c: ${r:0:80})" test $c -eq 3
+check "sandbox socket dir 700, proxy socket present" bash -c "[ \$(stat -c %a '$QH/data/run/proxy') = 700 ] && [ -S '$QH/data/run/proxy/proxy.sock' ]"
+check "workspace 700, spill dir 700" bash -c "[ \$(stat -c %a '$QH/workspace') = 700 ] && [ \$(stat -c %a '$QH/data/run/spill') = 700 ]"
 
 echo "== 3. auth"
 check "unauth GET /api/sessions -> 401" test "$(code $B/api/sessions)" = 401
 check "unauth SSE -> 401" test "$(code -m 2 $B/api/sessions/1/events)" = 401
 check "unauth POST /api/sessions (good Origin) -> 401" test "$(code -X POST -H "$O" $B/api/sessions)" = 401
-check "wrong bearer -> 401" test "$(code -H 'Authorization: Bearer nope' $B/api/sessions)" = 401
 check "token in query string not accepted -> 401" test "$(code "$B/api/sessions?token=$T")" = 401
-check "login wrong token -> 401" test "$(code -X POST -H "$O" -H 'content-type: application/json' -d '{"token":"x"}' $B/api/login)" = 401
 check "login from foreign Origin -> 403" test "$(code -X POST -H 'Origin: http://evil.example' -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)" = 403
 check "login without Origin -> 403" test "$(code -X POST -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)" = 403
-check "foreign Host header (DNS rebinding) -> 421" test "$(code -H 'Host: evil.example:8788' $B/api/sessions)" = 421
+check "foreign Host header (DNS rebinding) -> 421" test "$(code -H "Host: evil.example:$PORT" $B/api/sessions)" = 421
 H=$(hdr -X POST -H "$O" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)
 CK=$(echo "$H" | grep -i '^set-cookie:' | sed -E 's/^[Ss]et-[Cc]ookie: ([^;]*);.*/\1/' | tr -d '\r')
 SC=$(echo "$H" | grep -i '^set-cookie:' | sed -E 's/piayn_session=[^;]*/piayn_session=***/' | tr -d '\r')
 echo "   $SC"
 check "cookie HttpOnly + SameSite=Strict" bash -c "echo '$SC' | grep -q HttpOnly && echo '$SC' | grep -q 'SameSite=Strict'"
+check "login response Cache-Control: no-store" bash -c "echo '$H' | grep -qi '^cache-control: private, no-store'"
 check "cookie GET /api/sessions -> 200" test "$(code -H "Cookie: $CK" $B/api/sessions)" = 200
-check "API Cache-Control private" bash -c "curl -s -D - -o /dev/null -H 'Cookie: $CK' $B/api/sessions | grep -qi '^cache-control: private'"
+check "API + 401 responses Cache-Control: no-store" bash -c "curl -s -D - -o /dev/null -H 'Cookie: $CK' $B/api/sessions | grep -qi '^cache-control: private, no-store' && curl -s -D - -o /dev/null $B/api/me | grep -qi '^cache-control: private, no-store'"
 check "cookie POST foreign Origin -> 403" test "$(code -X POST -H "Cookie: $CK" -H 'Origin: http://evil.example' $B/api/sessions)" = 403
 check "cookie POST without Origin -> 403" test "$(code -X POST -H "Cookie: $CK" $B/api/sessions)" = 403
 check "cookie POST same Origin -> 201" test "$(code -X POST -H "Cookie: $CK" -H "$O" $B/api/sessions)" = 201
-check "no API key in /api responses" bash -c "! curl -s -H 'Cookie: $CK' $B/api/sessions $B/api/me | grep -qF \"\$CLIPROXYAPI_API_KEY\""
+head -c 2000000 /dev/zero | tr '\0' 'a' > "$QH/big.txt"
+check "request body > 1 MiB -> 413" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H 'content-type: application/json' --data-binary @"$QH/big.txt" $B/api/sessions/1/messages)" = 413
+AUTH=(-H "Authorization: Bearer $T")
 
 echo "== 4. static caching / compression"
 HH=$(hdr -H 'Accept-Encoding: gzip' $B/)
@@ -73,94 +98,160 @@ JH=$(hdr -H 'Accept-Encoding: gzip, br' $B$JS); JET=$(echo "$JH" | grep -i '^eta
 check "JS ($JS): gzip + Vary + immutable" bash -c "echo '$JH' | grep -qi '^content-encoding: gzip' && echo '$JH' | grep -qi '^vary: accept-encoding' && echo '$JH' | grep -qi 'immutable'"
 check "JS revalidation -> 304" test "$(code -H 'Accept-Encoding: gzip' -H "If-None-Match: $JET" $B$JS)" = 304
 check "CSS gzip" bash -c "curl -s -D - -o /dev/null -H 'Accept-Encoding: gzip' $B$CSS | grep -qi '^content-encoding: gzip'"
-SH=$(curl -s -D - -o /dev/null -m 1 -H 'Accept-Encoding: gzip' -H "Authorization: Bearer $T" $B/api/sessions/1/events 2>/dev/null; true)
-SID=$(curl -s -X POST -H "Authorization: Bearer $T" $B/api/sessions | jq -r .id)
-SH=$(curl -s -D - -o /dev/null -m 1 -H 'Accept-Encoding: gzip' -H "Authorization: Bearer $T" $B/api/sessions/$SID/events; true)
-check "SSE: event-stream, not compressed, private" bash -c "echo '$SH' | grep -qi 'text/event-stream' && ! echo '$SH' | grep -qi '^content-encoding' && echo '$SH' | grep -qi '^cache-control: private'"
+check "app.js has no secure-context-only API without fallback" bash -c "! grep -nE 'crypto\.subtle|navigator\.clipboard|serviceWorker|Notification' public/app.js && grep -q 'getRandomValues' public/app.js"
+SID=$(newsess)
+SH=$(curl -s -D - -o /dev/null -m 1 -H 'Accept-Encoding: gzip' "${AUTH[@]}" $B/api/sessions/$SID/events; true)
+check "SSE: event-stream, not compressed, no-store" bash -c "echo '$SH' | grep -qi 'text/event-stream' && ! echo '$SH' | grep -qi '^content-encoding' && echo '$SH' | grep -qi '^cache-control: private, no-store'"
 
-echo "== 5. end to end: question -> read/write/edit/bash tools (session $SID)"
-export T
-scripts/e2e-chat.sh 'Use tools one at a time: 1) bash: env | sort  2) write: notes/a.txt with "alpha"  3) edit: alpha -> beta in notes/a.txt  4) read: notes/a.txt  5) bash: cat ~/.pi/agent/models.json; cat '"$QH"'/models.json. Then reply with the content of notes/a.txt only.' $B $SID > "$QH/e2e.log" 2>&1
-sed 's/^/   /' "$QH/e2e.log" | cut -c1-260
-check "SSE delivered frames" bash -c "grep -Eq 'SSE frames received: [1-9]' '$QH/e2e.log'"
-for t in bash write edit read; do check "tool $t done" bash -c "grep -q '\"name\":\"$t\",\"status\":\"done\"' '$QH/e2e.log'"; done
-check "bash env: no CLIPROXYAPI_API_KEY" bash -c "! grep -q CLIPROXY '$QH/e2e.log'"
-check "bash cannot read ~/.pi or PIAYN_HOME models.json" bash -c "! grep -q 'providers' '$QH/e2e.log'"
-check "answer is beta" bash -c "grep '\"type\":\"assistant\"' '$QH/e2e.log' | tail -1 | grep -q beta"
+echo "== 5. stub-model end to end: bash/write/edit/read tools (session $SID)"
+send $SID 'STUB_TOOL:write {"path":"notes/a.txt","content":"alpha"}'; wait_idle $SID
+n=1; for msg in 'STUB_TOOL:edit {"path":"notes/a.txt","edits":[{"oldText":"alpha","newText":"beta"}]}' 'STUB_TOOL:read {"path":"notes/a.txt"}' 'STUB_BASH:env | sort; cat ~/.pi/agent/models.json; cat '"$QH"'/models.json; echo PWD=$PWD'; do
+  n=$((n+1)); send $SID "$msg"; for _ in $(seq 1 100); do [ "$(state $SID | jq '[.items[]|select(.type=="assistant")]|length')" -ge $n ] && break; sleep 0.1; done
+done
+state $SID > "$QH/st1.json"
+jq -c '.items[] | if .type=="tool" then {name,status,output:(.output|.[0:100])} else {type,text:(.text|.[0:80])} end' "$QH/st1.json" | sed 's/^/   /'
+for t in write edit read bash; do check "tool $t done" jq -e "[.items[]|select(.type==\"tool\" and .name==\"$t\" and .status==\"done\")]|length >= 1" "$QH/st1.json"; done
+check "file content is beta (edit worked through the sandbox helper)" test "$(cat "$QH/workspace/notes/a.txt")" = beta
+check "bash env: allowlist only (no CLIPROXYAPI/PIAYN vars), PWD not masked" bash -c "! grep -q CLIPROXY '$QH/st1.json' && ! grep -q PIAYN_STUB '$QH/st1.json' && grep -q 'PWD=$QH/workspace' '$QH/st1.json'"
+check "bash cannot read ~/.pi or PIAYN_HOME models.json" bash -c "! grep -q 'providers' '$QH/st1.json'"
+S9=$(newsess); send $S9 'STUB_TOOL:read {"path":"../models.json"}'; wait_idle $S9
+check "read tool: ../models.json denied" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$S9/state | jq -e '.items[]|select(.type==\"tool\" and .status==\"error\")' >/dev/null"
 
-wait_tool_running(){ for _ in $(seq 1 300); do curl -s -H "Authorization: Bearer $T" $B/api/sessions/$1/state | jq -e '.items[]|select(.type=="tool" and .status=="running")' >/dev/null && return 0; sleep 0.1; done; return 1; }
-wait_idle(){ for _ in $(seq 1 180); do [ "$(curl -s -H "Authorization: Bearer $T" $B/api/sessions/$1/state | jq -r .busy)" = false ] && return 0; sleep 1; done; return 1; }
-send(){ curl -s -X POST -H "Authorization: Bearer $T" -H 'content-type: application/json' $B/api/sessions/$1/messages -d "$(jq -n --arg t "$2" --arg r "$3" '{text:$t,requestId:$r}')" >/dev/null; }
+echo "== 6. sandbox network from the bash tool (proxy mode)"
+SN=$(newsess)
+send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"'
+wait_idle $SN; toolout $SN > "$QH/net.txt"; sed 's/^/   /' "$QH/net.txt"
+check "registry.npmjs.org via proxy -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/net.txt"
+check "example.com via proxy -> 200" grep -q '^https://example.com/ 200' "$QH/net.txt"
+for u in http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do
+  check "blocked: $u" bash -c "grep -F '$u ' '$QH/net.txt' | grep -Eq ' (403|400|000)\$'"
+done
+check "direct connection (no proxy) to 127.0.0.1:2375 fails" grep -q '^direct 000' "$QH/net.txt"
+check "proxy log shows denials" grep -q 'proxy deny' "$LOG"
+
+echo "== 7. masking before persist + spill files"
+SM=$(newsess)
+send $SM "STUB_SECRET"; wait_idle $SM
+send $SM "my secret is $STUB_SECRET ok"; wait_idle $SM
+send $SM "STUB_BASH:echo \"out: $STUB_SECRET\"; K=abcdefghijklmn; echo \"OPENAI_API_KEY=sk-proj-\${K}opqrstuvwxyz0123\""; wait_idle $SM
+state $SM > "$QH/stm.json"
+check "stub secret never in UI state (model text, user input, tool output)" bash -c "! grep -qF '$STUB_SECRET' '$QH/stm.json' && grep -q REDACTED '$QH/stm.json'"
+check "fake key pattern masked" bash -c "! grep -q 'abcdefghijklmnopqrstuvwxyz0123' '$QH/stm.json' && ! grep -q 'sk-ant-api03-ZZZZ' '$QH/stm.json'"
+check "stub secret not in SQLite (db + wal)" bash -c "! grep -qaF '$STUB_SECRET' '$QH'/data/piayn.sqlite*"
+check "fake keys not in SQLite" bash -c "! grep -qa 'abcdefghijklmnopqrstuvwxyz0123' '$QH'/data/piayn.sqlite* && ! grep -qa 'sk-ant-api03-ZZZZZZZZ' '$QH'/data/piayn.sqlite*"
+BEFORE=$(ls /tmp | grep -c '^pi-output-' || true)
+send $SM 'STUB_BASH:seq 1 300000'; wait_idle $SM
+check "large output: tail kept (300000 shown)" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SM/state | grep -q 300000"
+check "spill dir empty after the tool finished" test -z "$(ls -A "$QH/data/run/spill")"
+check "no new /tmp/pi-output-* spill files" test "$(ls /tmp | grep -c '^pi-output-' || true)" = "$BEFORE"
+
+echo "== 8. SSE lifecycle: leak, logout and token rotation close streams"
+SS=$(newsess)
+for i in 1 2 3 4 5 6; do curl -s -m 1 "${AUTH[@]}" $B/api/sessions/$SS/events >/dev/null; done
+sleep 0.5
+check "no SSE streams/hubs left after 6 disconnects" test "$(api $B/api/debug/streams | jq -c .)" = '{"streams":0,"hubs":0}'
+H2=$(hdr -X POST -H "$O" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" $B/api/login)
+CK2=$(echo "$H2" | grep -i '^set-cookie:' | sed -E 's/^[Ss]et-[Cc]ookie: ([^;]*);.*/\1/' | tr -d '\r')
+curl -sN -m 20 -H "Cookie: $CK2" $B/api/sessions/$SS/events > "$QH/sse-logout.txt" & SP=$!
+sleep 0.5; curl -s -X POST -H "Cookie: $CK2" -H "$O" $B/api/logout >/dev/null
+t0=$(date +%s.%N); wait $SP; t1=$(date +%s.%N)
+check "logout closes that cookie's SSE stream ($(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.2f", b-a}')s)" bash -c "grep -q 'event: logout' '$QH/sse-logout.txt' && awk -v a=$t0 -v b=$t1 'BEGIN{exit !(b-a < 2)}'"
+curl -sN -m 20 -H "Cookie: $CK" $B/api/sessions/$SS/events > "$QH/sse-rot.txt" & SP=$!
+sleep 0.5; T_OLD=$T; T=$(piayn token); AUTH=(-H "Authorization: Bearer $T")
+t0=$(date +%s.%N); wait $SP; t1=$(date +%s.%N)
+check "piayn token closes open SSE streams immediately ($(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.2f", b-a}')s)" bash -c "grep -q 'event: logout' '$QH/sse-rot.txt' && awk -v a=$t0 -v b=$t1 'BEGIN{exit !(b-a < 2)}'"
+check "after rotation: old cookie -> 401, old bearer -> 401, new bearer -> 200" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} -H 'Cookie: $CK' $B/api/sessions) = 401 ] && [ \$(curl -s -o /dev/null -w %{http_code} -H 'Authorization: Bearer $T_OLD' $B/api/sessions) = 401 ] && [ \$(curl -s -o /dev/null -w %{http_code} -H 'Authorization: Bearer $T' $B/api/sessions) = 200 ]"
+
+echo "== 9. kill -9 mid-tool (with backgrounded grandchildren)"
 WS=$QH/workspace
-
-echo "== 6. kill -9 mid-tool (with backgrounded grandchildren)"
-S2=$(curl -s -X POST -H "Authorization: Bearer $T" $B/api/sessions | jq -r .id); rm -f "$WS/m.txt"
-send $S2 'Run this exact bash command once: echo start >> m.txt; (sleep 91 &) ; setsid nohup sleep 92 >/dev/null 2>&1 & sleep 93 & sleep 6; echo done >> m.txt
-Then reply FINISHED. If it was interrupted, do NOT run it again; reply INTERRUPTED.' crash-tool-1
+S2=$(newsess); rm -f "$WS/m.txt"
+send $S2 'STUB_BASH:echo start >> m.txt; (sleep 91 &) ; setsid nohup sleep 92 >/dev/null 2>&1 & sleep 93 & sleep 6; echo done >> m.txt' crash-tool-1
 wait_tool_running $S2 || bad "tool never ran"
 sleep 1.5
 P=$(rtpid); G=$(pgrep -fxc 'sleep 9[1-3]')
-echo "   before kill: runtime pid $P, sandbox sleeps alive: $G, pidfiles: $(ls "$QH/data/run/pgids" | wc -l), m.txt: $(tr '\n' ' ' < "$WS/m.txt")"
 kill -9 "$P"; sleep 0.5
-A=$(pgrep -fxc 'sleep 9[1-3]'); echo "   right after kill -9: runtime alive=$(kill -0 $P 2>/dev/null && echo yes || echo no), sleeps alive: $A"
+A=$(pgrep -fxc 'sleep 9[1-3]'); echo "   killed runtime $P; sandbox sleeps $G -> $A"
 check "grandchildren die with the server (sleeps $G -> $A)" test "$A" -eq 0 -a "$G" -ge 3
-check "stale lock left behind by kill -9" test -f "$QH/data/piayn.lock"
-sleep 6
-check "m.txt after kill +6s: start=1 done=0" test "$(grep -c start "$WS/m.txt")-$(grep -c done "$WS/m.txt")" = "1-0"
-start $LO || bad "restart after kill -9 blocked"
-check "restart not blocked by stale lock" bash -c "grep -q 'took over a stale lock' '$LOG'"
-wait_idle $S2
-curl -s -H "Authorization: Bearer $T" $B/api/sessions/$S2/state > "$QH/st2.json"; ST=$(cat "$QH/st2.json")
-echo "$ST" | jq -c '.items[] | if .type=="tool" then {type,name,status,output:(.output|.[0:120])} else {type,text:(.text|.[0:80])} end' | sed 's/^/   /'
+check "lock file left behind by kill -9" test -s "$QH/data/piayn.lock"
+sleep 5
+start "$HOST" || bad "restart after kill -9 blocked"
+check "restart not blocked by stale lock (flock)" bash -c "grep -q 'took over a stale lock' '$LOG'"
+wait_idle $S2; state $S2 > "$QH/st2.json"
+jq -c '.items[] | if .type=="tool" then {name,status,output:(.output|.[0:120])} else {type,text:(.text|.[0:80])} end' "$QH/st2.json" | sed 's/^/   /'
 check "tool shown as interrupted" jq -e '.items[]|select(.type=="tool" and .status=="interrupted")' "$QH/st2.json"
-check "user message present exactly once" test "$(echo "$ST" | jq '[.items[]|select(.type=="user")]|length')" = 1
+check "user message present exactly once" test "$(jq '[.items[]|select(.type=="user")]|length' "$QH/st2.json")" = 1
 check "tool call not re-executed: start=1 done=0" test "$(grep -c start "$WS/m.txt")-$(grep -c done "$WS/m.txt")" = "1-0"
 check "no sandbox sleeps survive restart" test "$(pgrep -fxc 'sleep 9[1-3]')" -eq 0
 
-echo "== 7. kill -9 mid-answer (streaming)"
-S3=$(curl -s -X POST -H "Authorization: Bearer $T" $B/api/sessions | jq -r .id)
-send $S3 'Without using tools, output every integer from 1 to 400 in digits, separated by single spaces, on one line. Output nothing else; do not abbreviate.' crash-answer-1
-LEN=0; for _ in $(seq 1 300); do LEN=$(curl -s -H "Authorization: Bearer $T" $B/api/sessions/$S3/state | jq '[.items[]|select(.type=="assistant" and .live==true)|.text|length]|add // 0'); [ "$LEN" -gt 300 ] && break; sleep 0.05; done
-P=$(rtpid); kill -9 "$P"; echo "   killed runtime $P while streaming ($LEN chars streamed)"
+echo "== 10. kill -9 mid-answer (streaming, stub at 60 tokens/s)"
+stop; TPS=60 start "$HOST" || bad "restart (slow stub)"
+S3=$(newsess)
+send $S3 'STUB_LONG:400' crash-answer-1
+LEN=0; for _ in $(seq 1 300); do LEN=$(state $S3 | jq '[.items[]|select(.type=="assistant" and .live==true)|.text|length]|add // 0'); [ "$LEN" -gt 300 ] && break; sleep 0.05; done
+P=$(rtpid); kill -9 "$P"; echo "   killed runtime $P while streaming ($LEN chars shown)"
 check "killed during streaming" test "$LEN" -gt 300
-start $LO || bad "restart after mid-answer kill"
-wait_idle $S3
-curl -s -H "Authorization: Bearer $T" $B/api/sessions/$S3/state > "$QH/st3.json"; ST=$(cat "$QH/st3.json")
-echo "$ST" | jq -c '.items[] | {type,text:(.text|.[0:50] + " … " + .[-30:])}' | sed 's/^/   /'
-check "user message present exactly once" test "$(echo "$ST" | jq '[.items[]|select(.type=="user")]|length')" = 1
-check "answer completed after restart (ends with 400)" bash -c "jq -r '[.items[]|select(.type==\"assistant\")]|last|.text' '$QH/st3.json' | tr -d '[:space:].' | grep -q '399400\$'"
+start "$HOST" || bad "restart after mid-answer kill"
+wait_idle $S3; state $S3 > "$QH/st3.json"
+check "user message present exactly once" test "$(jq '[.items[]|select(.type=="user")]|length' "$QH/st3.json")" = 1
+check "answer completed after restart (ends with w400)" bash -c "jq -r '[.items[]|select(.type==\"assistant\")]|last|.text' '$QH/st3.json' | grep -q 'w399 w400\$'"
 check "interrupted partial kept in transcript (marked aborted)" jq -e '.items[]|select(.type=="note" and (.text|test("cut off")))' "$QH/st3.json"
 
-echo "== 8. Tailscale: reload timings (server on $TS:$PORT)"
-stop; start $TS || bad "start on $TS"
+echo "== 11. reload timings over Tailscale ($TS:$PORT)"
 TB=http://$TS:$PORT
-check "unauth API over Tailscale -> 401" test "$(code $TB/api/sessions)" = 401
-check "listener is $TS only" bash -c "ss -ltn | grep ':$PORT ' | awk '{print \$4}' | grep -qx '$TS:$PORT'"
-JS=$(curl -s $TB/ | grep -o '/assets/app\.[0-9a-f]*\.js'); CSS=$(curl -s $TB/ | grep -o '/assets/app\.[0-9a-f]*\.css')
 first=0; second=0
 for u in / $JS $CSS; do
   t1=$(curl -s -o /dev/null -H 'Accept-Encoding: gzip' -w '%{http_code} %{time_total} %{size_download}' $TB$u)
   e=$(curl -s -D - -o /dev/null -H 'Accept-Encoding: gzip' $TB$u | grep -i '^etag:' | cut -d' ' -f2 | tr -d '\r')
   t2=$(curl -s -o /dev/null -H 'Accept-Encoding: gzip' -H "If-None-Match: $e" -w '%{http_code} %{time_total}' $TB$u)
   echo "   $u  first: $t1   reload: $t2"
-  first=$(awk -v a="$first" -v b="$(echo $t1 | cut -d' ' -f2)" 'BEGIN{printf "%.4f", a+b}'); second=$(awk -v a="$second" -v b="$(echo $t2 | cut -d' ' -f2)" 'BEGIN{printf "%.4f", a+b}')
+  second=$(awk -v a="$second" -v b="$(echo $t2 | cut -d' ' -f2)" 'BEGIN{printf "%.4f", a+b}')
   check "reload $u -> 304" test "${t2%% *}" = 304
 done
-echo "   total first load ${first}s, reload ${second}s (sequential, 3 requests)"
-check "reload over Tailscale <= 0.5s" awk -v s="$second" 'BEGIN{exit !(s <= 0.5)}'
+check "reload over Tailscale <= 0.5s (${second}s)" awk -v s="$second" 'BEGIN{exit !(s <= 0.5)}'
+
+echo "== 12. rate limit on failed token checks (login AND Bearer share it)"
+codes=""; for i in 1 2 3 4 5 6; do codes="$codes $(code -H 'Authorization: Bearer wrong-token' $B/api/sessions)"; done
+check "Bearer failures: 5x401 then 429 ($codes)" test "$codes" = " 401 401 401 401 401 429"
+check "login also limited now -> 429" test "$(code -X POST -H "$O" -H 'content-type: application/json' -d '{"token":"x"}' $B/api/login)" = 429
 stop
 
-echo "== 9. secret scan (repo incl. .git, data/, logs/, QA home, ~/.piayn)"
+echo "== 13. --host ::1 and --sandbox-net off"
+start ::1 || bad "start on ::1"
+check "::1: login with Origin http://[::1]:$PORT -> 200" test "$(code -X POST -H "Origin: http://[::1]:$PORT" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" "http://[::1]:$PORT/api/login")" = 200
+stop
+start "$HOST" --sandbox-net off || bad "start with --sandbox-net off"
+SO=$(newsess); send $SO 'STUB_BASH:echo "proxy=${HTTPS_PROXY:-none} $(curl -s -m 5 -o /dev/null -w %{http_code} https://registry.npmjs.org/)"'; wait_idle $SO
+check "network off: no proxy env, registry unreachable" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SO/state | grep -q 'proxy=none 000'"
+check "network off: no proxy socket" test ! -e "$QH/data/run/proxy/proxy.sock"
+stop
+
+if [ "${QA_SKIP_REAL:-0}" != 1 ]; then
+  echo "== 14. ONE short real-model turn (CLIProxyAPI)"
+  piayn init --import-pi --force | sed 's/^/   /'
+  [ "$(stat -c %a "$QH/models.json")" = 600 ] && ok "models.json 600" || bad "models.json perms"
+  REAL=1 start "$HOST" || bad "start (real model)"
+  SR=$(newsess)
+  send $SR 'Use the bash tool once to run: echo piayn-real-ok   Then reply with just the output.'
+  wait_idle $SR; state $SR > "$QH/str.json"
+  jq -c '.items[] | if .type=="tool" then {name,status,output} else {type,text:(.text|.[0:120])} end' "$QH/str.json" | sed 's/^/   /'
+  check "real model: bash tool done with output" jq -e '.items[]|select(.type=="tool" and .status=="done" and (.output|test("piayn-real-ok")))' "$QH/str.json"
+  check "real model: answer mentions it" bash -c "jq -r '[.items[]|select(.type==\"assistant\")]|last|.text' '$QH/str.json' | grep -q piayn-real-ok"
+  stop
+fi
+
+echo "== 15. secret scan (repo incl. .git, QA home, ~/.piayn)"
 K=${CLIPROXYAPI_API_KEY:-}
 if [ -z "$K" ]; then bad "CLIPROXYAPI_API_KEY not set; cannot scan"; else
   HITS=$(grep -rlaF -e "$K" "$REPO" "$QH" "$HOME/.piayn" 2>/dev/null | grep -v "^$REPO/node_modules/" || true)
   check "API key string found nowhere (files: $(echo -n "$HITS" | grep -c . || true))" test -z "$HITS"
 fi
-TK=$(grep -rlaF -e "$T" "$REPO" "$QH" 2>/dev/null | grep -v node_modules || true)
-check "login token not stored in plaintext / logs" test -z "$TK"
+TK=$(grep -rlaF -e "$T" -e "$T_OLD" "$REPO" "$QH" 2>/dev/null | grep -v node_modules || true)
+check "login tokens not stored in plaintext / logs" test -z "$TK"
+SK=$(grep -rlaF -e "$STUB_SECRET" "$QH" 2>/dev/null || true)
+check "stub secret nowhere in PIAYN_HOME (db, logs)" test -z "$SK"
 check "SQLite + auth files 600, data dir 700" bash -c "[ \$(stat -c %a '$QH/data') = 700 ] && for f in '$QH'/data/piayn.sqlite* '$QH/data/auth.json' '$QH/data/sessions.json'; do [ \$(stat -c %a \"\$f\") = 600 ] || exit 1; done"
 
 stop
-fuser $PORT/tcp >/dev/null 2>&1 && bad "something still listens on $PORT" || ok "port $PORT free after QA"
+ss -ltn | grep -qE "($(echo "$HOST" | sed 's/\./\\./g')|\[::1\]):$PORT " && bad "something of ours still listens on $PORT" || ok "port $PORT free after QA"
 echo "== RESULT: $PASS passed, $FAIL failed   (PIAYN_HOME=$QH, server log $LOG)"
 [ $FAIL -eq 0 ]

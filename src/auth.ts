@@ -1,7 +1,7 @@
 // Login token: stored only as a SHA-256 hash (data/auth.json, 600). Browser sessions: random cookie value, stored hashed
 // (data/sessions.json, 600). Comparisons use crypto.timingSafeEqual. Nothing here is ever logged.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest();
@@ -24,14 +24,32 @@ export function createToken(dataDir: string): string {
 export class Auth {
   private tokenHash: Buffer | undefined;
   private sessions = new Map<string, number>(); // sha256(cookie) hex -> expiry
-  constructor(private dataDir: string) {
-    const f = join(dataDir, "auth.json");
-    if (existsSync(f)) this.tokenHash = Buffer.from(JSON.parse(readFileSync(f, "utf8")).tokenSha256, "hex");
-    const s = join(dataDir, "sessions.json");
-    if (existsSync(s)) for (const [k, v] of Object.entries<number>(JSON.parse(readFileSync(s, "utf8")))) if (v > Date.now()) this.sessions.set(k, v);
+  private stamp = "";
+  /** Bumped whenever the token changes (e.g. `piayn token` while the server runs); listeners close their streams. */
+  generation = 0;
+  private listeners = new Set<() => void>();
+  constructor(private dataDir: string) { this.reload(); }
+  /**
+   * Re-reads auth.json/sessions.json when auth.json changed on disk (a cheap stat per call). `piayn token` replaces
+   * both files, so a new token takes effect immediately and every old browser session is dropped.
+   */
+  reload(): void {
+    const f = join(this.dataDir, "auth.json");
+    let stamp = "";
+    try { const st = statSync(f); stamp = `${st.ino}:${st.mtimeMs}:${st.size}`; } catch {}
+    if (stamp === this.stamp) return;
+    const first = this.stamp === "" && this.generation === 0 && this.tokenHash === undefined;
+    this.stamp = stamp;
+    this.tokenHash = existsSync(f) ? Buffer.from(JSON.parse(readFileSync(f, "utf8")).tokenSha256, "hex") : undefined;
+    this.sessions.clear();
+    const s = join(this.dataDir, "sessions.json");
+    try { for (const [k, v] of Object.entries<number>(JSON.parse(readFileSync(s, "utf8")))) if (v > Date.now()) this.sessions.set(k, v); } catch {}
+    if (!first) { this.generation++; for (const l of this.listeners) l(); }
   }
-  get configured() { return this.tokenHash !== undefined; }
+  onChange(l: () => void): () => void { this.listeners.add(l); return () => this.listeners.delete(l); }
+  get configured() { this.reload(); return this.tokenHash !== undefined; }
   checkToken(token: unknown): boolean {
+    this.reload();
     if (typeof token !== "string" || !this.tokenHash || token.length > 512) return false;
     return timingSafeEqual(sha256(token), this.tokenHash);
   }
@@ -43,6 +61,7 @@ export class Auth {
   }
   checkSession(value: string | undefined): boolean {
     if (!value || value.length > 256) return false;
+    this.reload();
     const h = sha256(value);
     let found = false;
     // constant-time compare against every stored hash (no early exit on match)
@@ -53,7 +72,7 @@ export class Auth {
   }
   endSession(value: string | undefined) {
     if (!value) return;
-    if (this.sessions.delete(sha256(value).toString("hex"))) this.persist();
+    if (this.sessions.delete(sha256(value).toString("hex"))) { this.persist(); for (const l of this.listeners) l(); }
   }
   private persist() {
     writePrivate(join(this.dataDir, "sessions.json"), JSON.stringify(Object.fromEntries(this.sessions)));

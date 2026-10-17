@@ -2,13 +2,16 @@
 // The API key is read at request time and never printed, logged, or stored elsewhere.
 import { existsSync, readFileSync } from "node:fs";
 import { modelsJsonPath } from "./home.ts";
+import { maskAll, maskDeep, maskedStreamingPrefix, maskSecrets, registerSecret, secretName } from "./mask.ts";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 
 export const PROVIDER_ID = "cliproxyapi";
 
-type RawProvider = { name?: string; baseUrl: string; api: string; apiKey?: string; models: Array<Record<string, any>> };
+type RawProvider = { name?: string; baseUrl: string; api: string; apiKey?: string; headers?: Record<string, string>; models: Array<Record<string, any>> };
 
 function readProvider(): RawProvider {
   const file = modelsJsonPath();
@@ -20,10 +23,36 @@ function readProvider(): RawProvider {
   return p;
 }
 
+const ENV_REF = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/;
+
+/**
+ * Header values: a "$VAR" reference is resolved from the environment (and registered for masking). A literal value is
+ * refused when the header name looks secret (authorization, x-api-key, *token*, ...) or the value looks like a secret.
+ */
+export function resolveHeaders(headers: Record<string, unknown> | undefined, where: string): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (typeof value !== "string") throw new Error(`models.json ${where} header ${name} must be a string`);
+    const ref = ENV_REF.exec(value);
+    if (ref) {
+      const v = process.env[ref[1]];
+      if (!v) throw new Error(`models.json ${where} header ${name} refers to env var ${ref[1]}, which is not set`);
+      registerSecret(v);
+      out[name] = v;
+      continue;
+    }
+    const secretish = secretName(name) || /^(authorization|proxy-authorization|cookie)$/i.test(name) || maskSecrets(`${name}: ${value}`).text !== `${name}: ${value}` || maskSecrets(value).text !== value;
+    if (secretish) throw new Error(`models.json ${where} header ${name} looks secret: use an env reference like "$MY_HEADER_VALUE" (literal secrets are refused)`);
+    out[name] = value;
+  }
+  return out;
+}
+
 // apiKey must be a "$VAR" (or "${VAR}") reference to an environment variable; plaintext keys on disk are refused.
 function resolveKey(value: string | undefined): string {
   if (!value) throw new Error(`no apiKey for provider "${PROVIDER_ID}" in models.json`);
-  const ref = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(value);
+  const ref = ENV_REF.exec(value);
   if (ref) {
     const v = process.env[ref[1]];
     if (!v) throw new Error(`models.json apiKey refers to env var ${ref[1]}, which is not set`);
@@ -37,14 +66,24 @@ export function resolveProviderKey(): string {
   return resolveKey(readProvider().apiKey);
 }
 
+/** Validates models.json (key reference, header values) and registers every resolved secret for masking. */
+export function validateModelsConfig(): void {
+  const p = readProvider();
+  registerSecret(resolveKey(p.apiKey));
+  resolveHeaders(p.headers, "provider");
+  for (const m of p.models) resolveHeaders(m.headers, `model ${m.id}`);
+}
+
 export function createCliproxyModels() {
   const p = readProvider();
   const models = p.models.map((m) => {
     const api = m.api ?? p.api;
     // Claude models: anthropic-messages (/v1/messages, baseUrl without /v1); others: openai-completions (/v1/chat/completions).
-    const { apiKey: _drop, ...rest } = m;
+    const { apiKey: _drop, headers, ...rest } = m;
+    const h = { ...(resolveHeaders(p.headers, "provider") ?? {}), ...(resolveHeaders(headers, `model ${m.id}`) ?? {}) };
     return {
       ...rest,
+      ...(Object.keys(h).length ? { headers: h } : {}),
       api,
       provider: PROVIDER_ID,
       baseUrl: m.baseUrl ?? p.baseUrl,
@@ -75,4 +114,99 @@ export function createCliproxyModels() {
   const registry = createModels();
   registry.setProvider(provider as any);
   return registry;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Mask-before-persist for model output. pi-durable's generation loop stores only `event.partial` of each streamed event
+// (as the live doc) and `events.result()` (as the transcript entry), and compaction stores completeSimple()'s result.
+// Wrapping the Models object therefore masks everything that reaches SQLite (and the UI) from the model.
+
+const maskContent = (part: any, streaming: boolean) => {
+  if (part?.type === "text") return { ...part, text: streaming ? maskedStreamingPrefix(part.text) : maskAll(part.text) };
+  if (part?.type === "thinking") return { ...part, thinking: streaming ? maskedStreamingPrefix(part.thinking) : maskAll(part.thinking) };
+  if (part?.type === "toolCall") return { ...part, arguments: maskDeep(part.arguments) };
+  return part;
+};
+/** A masked copy of an assistant message. Streaming partials hold back the last ~128 chars of each text block. */
+export function maskMessage<T extends { content?: unknown; errorMessage?: string }>(message: T, streaming = false): T {
+  if (!message || typeof message !== "object") return message;
+  const content = Array.isArray(message.content) ? message.content.map((p) => maskContent(p, streaming)) : message.content;
+  return { ...message, content, ...(message.errorMessage ? { errorMessage: maskAll(message.errorMessage) } : {}) };
+}
+
+function maskStream(inner: any) {
+  const out = createAssistantMessageEventStream();
+  (async () => {
+    try {
+      for await (const event of inner) {
+        if (event.type === "done") out.push({ ...event, message: maskMessage(event.message) });
+        else if (event.type === "error") out.push({ ...event, error: maskMessage(event.error) });
+        else out.push({ ...event, ...(event.partial ? { partial: maskMessage(event.partial, true) } : {}), ...("delta" in event ? { delta: "" } : {}), ...("toolCall" in event ? { toolCall: maskContent(event.toolCall, false) } : {}), ...("content" in event && typeof event.content === "string" ? { content: "" } : {}) } as any);
+      }
+      out.end(maskMessage(await inner.result()));
+    } catch (e: any) {
+      out.end();
+      throw e;
+    }
+  })().catch(() => {});
+  return out;
+}
+
+export function maskingModels<M extends object>(models: M): M {
+  return new Proxy(models, {
+    get(target: any, prop, receiver) {
+      if (prop === "streamSimple" || prop === "stream") return (...a: any[]) => maskStream(target[prop](...a));
+      if (prop === "completeSimple" || prop === "complete") return async (...a: any[]) => maskMessage(await target[prop](...a));
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Stub model for tests (PIAYN_STUB=1): no network, deterministic replies driven by the last message.
+//   "STUB_BASH:<cmd>"  -> calls bash with <cmd>, then summarizes the result
+//   "STUB_TOOL:<name> <json args>" -> calls any tool (read/write/edit) with those arguments
+//   "STUB_LONG:<n>"    -> streams n numbered words (paced)
+//   "STUB_SECRET"      -> streams text containing $PIAYN_STUB_SECRET and a fake key, split across chunks
+//   anything else      -> "stub reply: <the input>"
+export const STUB_PROVIDER = "piayn-stub";
+const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
+
+function stubReply(context: any) {
+  const last = context.messages?.[context.messages.length - 1];
+  if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${(textOfMsg(last) || JSON.stringify(last.content ?? "")).slice(0, 2000)}`);
+  const input = textOfMsg(last);
+  const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim());
+  if (bash) return fauxAssistantMessage(fauxToolCall("bash", { command: bash[1], timeout: 60 }), { stopReason: "toolUse" });
+  const tool = /^STUB_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
+  if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
+  const long = /^STUB_LONG:(\d+)$/.exec(input.trim());
+  if (long) return fauxAssistantMessage(Array.from({ length: Number(long[1]) }, (_, i) => `w${i + 1}`).join(" "));
+  if (input.trim() === "STUB_SECRET") {
+    const fake = "sk-ant-api03-" + "Z".repeat(40);
+    return fauxAssistantMessage(fauxText(`begin ${process.env.PIAYN_STUB_SECRET ?? ""} middle ${fake} end ${"pad ".repeat(60)}`));
+  }
+  return fauxAssistantMessage(`stub reply: ${input}`);
+}
+
+export function createStubModels() {
+  const tps = Number(process.env.PIAYN_STUB_TPS ?? 400);
+  const faux = fauxProvider({ provider: STUB_PROVIDER, models: [{ id: "stub", contextWindow: 200000, maxTokens: 8000 }], tokensPerSecond: tps, tokenSize: { min: 3, max: 6 } });
+  registerSecret(process.env.PIAYN_STUB_SECRET);
+  const registry = createModels();
+  registry.setProvider(faux.provider as any);
+  const base: any = registry;
+  return new Proxy(base, {
+    get(target, prop, receiver) {
+      if (prop === "streamSimple" || prop === "stream" || prop === "completeSimple" || prop === "complete") {
+        return (model: any, context: any, ...rest: any[]) => {
+          faux.appendResponses([(ctx: any) => stubReply(ctx)]);
+          return target[prop](model, context, ...rest);
+        };
+      }
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
 }

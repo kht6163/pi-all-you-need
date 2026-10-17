@@ -1,17 +1,23 @@
-// Tool isolation:
-// - bash runs inside bubblewrap (bwrap): only /usr, a few /etc files and the workspace are visible; pid/ipc/uts/user
-//   namespaces are private; the environment is cleared to an allowlist. --die-with-parent + a private pid namespace mean
-//   killing the sandbox's outer process (or the server) kills every child and grandchild, even setsid/nohup ones.
-// - Every sandbox launch records "pid pgid starttime" in a pidfile; on startup we SIGKILL leftover groups, but only
-//   when the live process still has the same pgid and start time (a reused PID is never hit).
-// - read/write/edit go through ConfinedEnv: every path is resolved with realpath and must stay inside the workspace.
+// Tool isolation (all via bubblewrap; nothing to install on Debian 13):
+// - bash runs in bwrap: only /usr (ro), a few /etc files (ro) and the workspace exist; private pid/ipc/uts/user/cgroup
+//   AND network namespaces; the environment is cleared to an allowlist. --die-with-parent + the private pid namespace
+//   mean killing the sandbox's outer process (or the server) kills every child and grandchild, even setsid/nohup ones.
+// - Network: the sandbox has its own netns (only lo). In "proxy" mode the server's egress proxy (netproxy.ts) is
+//   bind-mounted as a unix socket and a tiny forwarder inside the netns exposes it on 127.0.0.1:3128 there (never on
+//   the host); HTTP(S)_PROXY point at it. In "off" mode there is no socket and no proxy: no network at all.
+// - Every sandbox leads its own process group and records "pid pgid starttime" in a pidfile; on startup we SIGKILL
+//   leftover groups, but only when the leader still has the same pgid and start time (a reused PID is never hit).
+// - read/write/edit: host-side realpath confinement for clear errors, then the actual I/O runs in a long-lived helper
+//   inside an identical sandbox (fs-helper.ts), so a symlink swapped after the check cannot reach the host fs (TOCTOU).
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, mkdtemp, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { err, FileError } from "@earendil-works/pi-durable/env";
+import { err, FileError, ok } from "@earendil-works/pi-durable/env";
 
 export const TOOL_ENV_ALLOWLIST = ["PATH", "HOME", "LANG", "TERM", "TZ"] as const;
+export const PROXY_PORT = 3128;
+export type SandboxNet = "proxy" | "off";
 
 const ETC_FILES = [
   "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group", "/etc/ssl",
@@ -19,6 +25,7 @@ const ETC_FILES = [
 ];
 
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
 export function toolEnv(workspace: string): Record<string, string> {
   return {
@@ -30,27 +37,87 @@ export function toolEnv(workspace: string): Record<string, string> {
   };
 }
 
+function proxyEnv(): Record<string, string> {
+  const url = `http://127.0.0.1:${PROXY_PORT}`;
+  return {
+    HTTP_PROXY: url, HTTPS_PROXY: url, http_proxy: url, https_proxy: url, NO_PROXY: "", no_proxy: "",
+    npm_config_proxy: url, npm_config_https_proxy: url, NODE_USE_ENV_PROXY: "1",
+  };
+}
+
 export function bwrapAvailable(): boolean {
   const r = Bun.spawnSync(["bwrap", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
     "--symlink", "usr/lib64", "/lib64", "--unshare-all", "--die-with-parent", "/bin/true"]);
   return r.exitCode === 0;
 }
 
-/** Writes runDir/sandbox-sh, used as the bash tool's shell: records its pidfile, then execs bwrap. */
-export function writeSandboxShell(runDir: string, pgidDir: string, workspace: string, masks: string[] = []): string {
-  mkdirSync(pgidDir, { recursive: true, mode: 0o700 });
-  const env = toolEnv(workspace);
-  const args = [
+const FORWARDER_PY = `# In-sandbox TCP -> unix-socket forwarder (runs inside the sandbox netns only).
+import os, socket, sys, threading
+port, path = int(sys.argv[1]), sys.argv[2]
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", port)); s.listen(64)
+if os.fork(): os._exit(0)  # the parent returns once we are listening
+def pipe(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d: break
+            b.sendall(d)
+    except OSError: pass
+    finally:
+        try: b.shutdown(socket.SHUT_WR)
+        except OSError: pass
+def handle(c):
+    u = socket.socket(socket.AF_UNIX)
+    try: u.connect(path)
+    except OSError: c.close(); return
+    t = threading.Thread(target=pipe, args=(u, c), daemon=True); t.start()
+    pipe(c, u); t.join(); c.close(); u.close()
+while True:
+    c, _ = s.accept(); threading.Thread(target=handle, args=(c,), daemon=True).start()
+`;
+
+const ENTRY_SH = `#!/bin/bash
+# In-sandbox entry: start the proxy forwarder when the proxy socket is mounted, then run the command.
+if [ -S /run/piayn/proxy.sock ]; then
+  /usr/bin/python3 -S /run/piayn/fwd.py ${PROXY_PORT} /run/piayn/proxy.sock </dev/null >/dev/null 2>&1 || echo "piayn: proxy forwarder failed to start" >&2
+fi
+exec /bin/bash "$@"
+`;
+
+export type SandboxLayout = { workspace: string; masks: string[]; net: SandboxNet; proxySocket?: string; runDir: string };
+
+/** bwrap arguments shared by the bash sandbox and the file helper. Masks that contain the workspace go before its bind; all others after it. */
+export function bwrapArgs(l: SandboxLayout, env: Record<string, string>, extraBinds: string[] = []): string[] {
+  const present = l.masks.filter((m) => existsSync(m));
+  const before = present.filter((m) => inside(l.workspace, m));
+  const after = present.filter((m) => !inside(l.workspace, m));
+  return [
     "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin",
     "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
     ...ETC_FILES.flatMap((f) => ["--ro-bind-try", f, f]),
     "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
-    // Explicit masks (built at runtime from PIAYN_HOME, ~/.pi, ~/.piayn): an empty tmpfs over each one that exists.
-    // Missing ones are skipped. The workspace is bound afterwards, so it stays visible even inside PIAYN_HOME.
-    ...masks.filter((m) => existsSync(m)).flatMap((m) => ["--tmpfs", m]),
-    "--bind", workspace, workspace, "--chdir", workspace,
-    "--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--hostname", "piayn-sandbox",
+    ...before.flatMap((m) => ["--tmpfs", m]),
+    "--bind", l.workspace, l.workspace,
+    ...after.flatMap((m) => ["--tmpfs", m]), // masks applied after the workspace bind can never be re-exposed by it
+    ...extraBinds,
+    "--chdir", l.workspace,
+    "--unshare-all", "--die-with-parent", "--new-session", "--hostname", "piayn-sandbox",
     "--clearenv", ...Object.entries(env).flatMap(([k, v]) => ["--setenv", k, v]),
+  ];
+}
+
+/** Writes runDir/sandbox-sh, used as the bash tool's shell: records its pidfile, then execs bwrap. */
+export function writeSandboxShell(runDir: string, pgidDir: string, l: SandboxLayout): string {
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  mkdirSync(pgidDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(runDir, "fwd.py"), FORWARDER_PY, { mode: 0o600 });
+  writeFileSync(join(runDir, "entry.sh"), ENTRY_SH, { mode: 0o700 });
+  const useProxy = l.net === "proxy" && l.proxySocket !== undefined;
+  const env = { ...toolEnv(l.workspace), ...(useProxy ? proxyEnv() : {}) };
+  const binds = [
+    "--ro-bind", join(runDir, "entry.sh"), "/run/piayn/entry.sh",
+    ...(useProxy ? ["--ro-bind", join(runDir, "fwd.py"), "/run/piayn/fwd.py", "--bind", l.proxySocket!, "/run/piayn/proxy.sock"] : []),
   ];
   const script = `#!/bin/bash
 # Generated by piayn at server start. Shell for the bash tool: "$0 -c <command>".
@@ -60,7 +127,7 @@ stat=$(cat /proc/$$/stat); rest=\${stat##*) }; read -r -a f <<< "$rest"
 if [ "\${f[2]}" != "$$" ]; then exec /usr/bin/setsid "$0" "$@"; fi
 printf '%s %s %s\\n' "$$" "\${f[2]}" "\${f[19]}" > ${q(pgidDir)}/$$
 # env -i: not even bwrap itself (pid 1 in the sandbox, readable via /proc/1/environ) keeps any inherited variable.
-exec /usr/bin/env -i /usr/bin/bwrap ${args.map(q).join(" ")} /bin/bash "$@"
+exec /usr/bin/env -i /usr/bin/bwrap ${bwrapArgs(l, env, binds).map(q).join(" ")} /bin/bash /run/piayn/entry.sh "$@"
 `;
   const path = join(runDir, "sandbox-sh");
   writeFileSync(path, script, { mode: 0o700 });
@@ -89,7 +156,9 @@ export function reapProcessGroups(pgidDir: string, onlyDead = false): { killed: 
   if (!existsSync(pgidDir)) return { killed, pruned };
   for (const name of readdirSync(pgidDir)) {
     const file = join(pgidDir, name);
-    const [pid, pgid, start] = readFileSync(file, "utf8").trim().split(" ");
+    let content = "";
+    try { content = readFileSync(file, "utf8"); } catch { continue; }
+    const [pid, pgid, start] = content.trim().split(" ");
     const live = procStat(Number(pid));
     // Only a group whose leader is the recorded PID, with the recorded start time, and never our own group.
     const same = live !== undefined && pgid === pid && String(live.pgid) === pgid && live.start === start && Number(pgid) !== procStat(process.pid)?.pgid;
@@ -111,16 +180,13 @@ export async function confinePath(rootReal: string, cwd: string, p: string): Pro
   let cur = abs;
   for (;;) {
     try {
-      const info = await lstat(cur);
       const real = await realpath(cur); // throws for a dangling symlink
-      void info;
       const full = tail.length ? join(real, ...tail.slice().reverse()) : real;
-      if (full !== rootReal && !full.startsWith(rootReal + sep)) throw new Error(`path outside the workspace: ${p}`);
+      if (!inside(full, rootReal)) throw new Error(`path outside the workspace: ${p}`);
       return full;
     } catch (e: any) {
       if (e?.message?.startsWith("path outside")) throw e;
       if (e?.code === "ENOENT") {
-        // a dangling symlink at this level: refuse (it could point anywhere)
         try { if ((await lstat(cur)).isSymbolicLink()) throw new Error(`path outside the workspace: ${p} (dangling symlink)`); }
         catch (e2: any) { if (e2?.message?.startsWith("path outside")) throw e2; }
         const parent = dirname(cur);
@@ -134,9 +200,72 @@ export async function confinePath(rootReal: string, cwd: string, p: string): Pro
   }
 }
 
-/** Defense in depth: a confined path may still not fall inside a masked directory unless it is inside the workspace. */
+/** Long-lived file-operation helper running inside the sandbox (no network). */
+export class SandboxFs {
+  private proc: ReturnType<typeof Bun.spawn> | undefined;
+  private pending = new Map<number, (r: any) => void>();
+  private next = 1;
+  private ready: Promise<void> | undefined;
+  constructor(private helperJs: string, private layout: SandboxLayout, private log: (s: string) => void = () => {}) {}
+  private start(): Promise<void> {
+    const args = bwrapArgs({ ...this.layout, net: "off" }, { ...toolEnv(this.layout.workspace), HOME: "/tmp" },
+      ["--ro-bind", this.helperJs, "/run/piayn/fs-helper.js"]);
+    const proc = Bun.spawn(["/usr/bin/env", "-i", "/usr/bin/bwrap", ...args, process.execPath, "/run/piayn/fs-helper.js", this.layout.workspace], {
+      stdin: "pipe", stdout: "pipe", stderr: "pipe",
+    });
+    this.proc = proc;
+    let resolveReady!: () => void;
+    const ready = new Promise<void>((r) => (resolveReady = r));
+    (async () => {
+      const dec = new TextDecoder();
+      let buf = "";
+      for await (const chunk of proc.stdout as ReadableStream<Uint8Array>) {
+        buf += dec.decode(chunk, { stream: true });
+        let i: number;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 1);
+          const msg = JSON.parse(line);
+          if (msg.ready) { resolveReady(); continue; }
+          this.pending.get(msg.id)?.(msg.r);
+          this.pending.delete(msg.id);
+        }
+      }
+    })().catch(() => {});
+    proc.exited.then((code) => {
+      this.log(`fs helper exited (${code}); restarting on next use`);
+      for (const [, cb] of this.pending) cb({ ok: false, error: { code: "unknown", message: "file helper exited" } });
+      this.pending.clear();
+      if (this.proc === proc) { this.proc = undefined; this.ready = undefined; }
+    });
+    return Promise.race([ready, proc.exited.then(() => { throw new Error("file helper failed to start"); })]);
+  }
+  async call(m: string, a: unknown[]): Promise<any> {
+    if (!this.ready) this.ready = this.start();
+    await this.ready;
+    const id = this.next++;
+    const enc = (v: unknown) => (v instanceof Uint8Array ? { __b64: Buffer.from(v).toString("base64") } : v);
+    return new Promise((res) => {
+      this.pending.set(id, res);
+      (this.proc!.stdin as any).write(`${JSON.stringify({ id, m, a: a.map(enc) })}\n`);
+      (this.proc!.stdin as any).flush?.();
+    });
+  }
+  stop() { try { this.proc?.kill(9); } catch {} }
+}
+
+const decodeValue = (v: any): any => {
+  if (v && typeof v === "object") {
+    if (typeof v.__b64 === "string") return new Uint8Array(Buffer.from(v.__b64, "base64"));
+    if (Array.isArray(v)) return v.map(decodeValue);
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, decodeValue(x)]));
+  }
+  return v;
+};
+const toResult = (r: any) => (r?.ok ? ok(decodeValue(r.value)) : err(new FileError(r?.error?.code ?? "unknown", r?.error?.message ?? "file helper error", r?.error?.path)));
+
+/** Defense in depth: a confined path may not fall inside a masked directory unless it is inside the workspace. */
 function checkMasks(full: string, rootReal: string, masks: string[], original: string): string {
-  const inside = (p: string, dir: string) => p === dir || p.startsWith(dir + sep);
   if (inside(full, rootReal)) {
     for (const m of masks) if (inside(m, rootReal) && inside(full, m)) throw new Error(`path is masked: ${original}`);
     return full;
@@ -144,44 +273,86 @@ function checkMasks(full: string, rootReal: string, masks: string[], original: s
   throw new Error(`path outside the workspace: ${original}`);
 }
 
-const PATH_METHODS_1 = ["absolutePath", "openTextLineReader", "readTextFile", "readTextLines", "readBinaryFile", "openBinaryReader",
-  "writeFile", "appendFile", "truncateFile", "flushFile", "fileInfo", "listDir", "openDirReader", "canonicalPath", "exists",
-  "createDir", "remove"];
+const PATH_METHODS = ["absolutePath", "readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile",
+  "flushFile", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove"];
 
-/** An ExecutionEnv whose file operations are confined to `root` and whose commands all run in the bwrap sandbox. */
-export function createConfinedEnv(root: string, shellPath: string, masks: string[] = []) {
+/** Temp-name parts may not contain path separators or "..": a prefix like "../" would escape the temp directory. */
+const SAFE_NAME_PART = /^[A-Za-z0-9._-]{0,64}$/;
+const safeNamePart = (v: unknown) => v === undefined || v === null || (typeof v === "string" && SAFE_NAME_PART.test(v) && !v.includes(".."));
+
+/** NodeExecutionEnv whose temp/spill files go to spillDir (700) instead of the host /tmp. */
+class SpillEnv extends NodeExecutionEnv {
+  constructor(opts: ConstructorParameters<typeof NodeExecutionEnv>[0], private spillDir: string) { super(opts); }
+  override async createTempDir(prefix: string | undefined, _context: any): Promise<any> {
+    if (!safeNamePart(prefix)) return err(new FileError("permission_denied", "invalid temp prefix"));
+    try { return ok(await mkdtemp(join(this.spillDir, prefix ?? "tmp-"))); } catch (e: any) { return err(new FileError("unknown", String(e?.message ?? e))); }
+  }
+}
+
+/** The ExecutionEnv handed to tools: file ops confined + executed in the sandbox helper; commands run via sandbox-sh. */
+export function createConfinedEnv(root: string, shellPath: string, opts: { masks?: string[]; fs?: SandboxFs; spillDir?: string } = {}) {
   const rootReal = realpathSync(root);
-  const maskReal = masks.map((m) => { try { return realpathSync(m); } catch { return m; } });
-  const inner = new NodeExecutionEnv({ cwd: rootReal, shellPath, shellEnv: toolEnv(rootReal) as any });
+  const maskReal = (opts.masks ?? []).map((m) => { try { return realpathSync(m); } catch { return m; } });
+  const nodeOpts = { cwd: rootReal, shellPath, shellEnv: toolEnv(rootReal) as any };
+  const inner: any = opts.spillDir ? new SpillEnv(nodeOpts, opts.spillDir) : new NodeExecutionEnv(nodeOpts);
   const denied = (path: string, e: any) => err(new FileError("permission_denied", String(e?.message ?? e), path));
+  const safe = async (p: string) => checkMasks(await confinePath(rootReal, rootReal, p), rootReal, maskReal, p);
+  const fs = opts.fs;
   return new Proxy(inner, {
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver);
       if (typeof value !== "function") return value;
-      if (PATH_METHODS_1.includes(String(prop))) {
+      const name = String(prop);
+      if (PATH_METHODS.includes(name)) {
         return async (path: string, ...rest: unknown[]) => {
-          let safe: string;
-          try { safe = checkMasks(await confinePath(rootReal, rootReal, path), rootReal, maskReal, path); } catch (e) { return denied(path, e); }
-          return (value as Function).call(target, safe, ...rest);
+          let s: string;
+          try { s = await safe(path); } catch (e) { return denied(path, e); }
+          if (!fs) return value.call(target, s, ...rest);
+          return toResult(await fs.call(name, [s, ...rest.slice(0, -1)]));
         };
       }
-      if (prop === "renameFile") {
+      if (name === "openBinaryReader") {
+        return async (path: string, options: unknown, context: unknown) => {
+          let s: string;
+          try { s = await safe(path); } catch (e) { return denied(path, e); }
+          if (!fs) return value.call(target, s, options, context);
+          const r = await fs.call("openBinaryReader", [s, options ?? null]);
+          if (!r.ok) return toResult(r);
+          const h = r.value.handle;
+          return ok({
+            info: async () => toResult(await fs.call("r.info", [h])),
+            read: async (offset: number, length: number) => toResult(await fs.call("r.read", [h, offset, length])),
+            scanLines: async (o: unknown) => toResult(await fs.call("r.scanLines", [h, o])),
+            close: async () => { await fs.call("r.close", [h]); },
+          });
+        };
+      }
+      if (name === "renameFile") {
         return async (a: string, b: string, ...rest: unknown[]) => {
           let sa: string, sb: string;
-          try { sa = checkMasks(await confinePath(rootReal, rootReal, a), rootReal, maskReal, a); sb = checkMasks(await confinePath(rootReal, rootReal, b), rootReal, maskReal, b); } catch (e) { return denied(`${a} -> ${b}`, e); }
-          return (value as Function).call(target, sa, sb, ...rest);
+          try { sa = await safe(a); sb = await safe(b); } catch (e) { return denied(`${a} -> ${b}`, e); }
+          if (!fs) return value.call(target, sa, sb, ...rest);
+          return toResult(await fs.call("renameFile", [sa, sb]));
         };
       }
-      if (prop === "joinPath") return (value as Function).bind(target);
-      if (prop === "watch") return async () => err(new FileError("not_supported", "watch is disabled in piayn"));
-      if (prop === "exec") {
+      if (name === "openTextLineReader" || name === "openDirReader" || name === "watch") {
+        return async () => err(new FileError("not_supported", `${name} is disabled in piayn`));
+      }
+      if (name === "joinPath") return value.bind(target);
+      if (name === "createTempDir") {
+        return (prefix: unknown, context: unknown) => safeNamePart(prefix) ? value.call(target, prefix, context) : err(new FileError("permission_denied", "invalid temp prefix"));
+      }
+      if (name === "createTempFile") {
+        return (o: any, context: unknown) => safeNamePart(o?.prefix) && safeNamePart(o?.suffix) ? value.call(target, o, context) : err(new FileError("permission_denied", "invalid temp file name"));
+      }
+      if (name === "exec") {
         // argv form would bypass the shell (and thus the sandbox): quote it into a shell command instead.
         return (command: string | readonly string[], options: any, context: any) => {
           const cmd = typeof command === "string" ? command : command.map(q).join(" ");
-          return (value as Function).call(target, cmd, { ...(options ?? {}), cwd: rootReal }, context);
+          return value.call(target, cmd, { ...(options ?? {}), cwd: rootReal }, context);
         };
       }
-      return (value as Function).bind(target);
+      return value.bind(target);
     },
   });
 }

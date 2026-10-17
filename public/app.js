@@ -4,6 +4,17 @@ const $ = (id) => document.getElementById(id);
 const icons = { pending: "…", running: "⏳", done: "✓", error: "✗", interrupted: "⚠" };
 let current = null, events = null;
 
+// crypto.randomUUID needs a secure context (https or localhost); over plain http on the Tailscale IP it is undefined.
+// crypto.getRandomValues works everywhere, so build a v4 UUID from it.
+function uuid() {
+  if (window.isSecureContext && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
   if (res.status === 401) { showLogin(); throw new Error("unauthorized"); }
@@ -14,7 +25,7 @@ async function api(path, opts = {}) {
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 
 function showLogin() { if (events) events.close(); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
-async function showApp() { $("login").hidden = true; $("app").hidden = false; await refreshSessions(); }
+async function showApp() { $("login").hidden = true; $("app").hidden = false; await refreshSessions(); if (current) openSession(current, ""); }
 
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -30,6 +41,8 @@ async function refreshSessions() {
   const ul = $("sessions");
   ul.replaceChildren(...sessions.map((s) => {
     const li = el("li", s.id === current ? "active" : "", s.title);
+    li.dataset.id = s.id;
+    li.dataset.title = s.title;
     li.append(el("small", "", `#${s.id} · ${s.updatedAt ? new Date(s.updatedAt).toLocaleString() : ""}`));
     li.onclick = () => openSession(s.id, s.title);
     return li;
@@ -39,15 +52,19 @@ async function refreshSessions() {
 $("new").onclick = async () => { const { id } = await api("/api/sessions", { method: "POST" }); await openSession(id, "(untitled)"); refreshSessions(); };
 
 function openSession(id, title) {
+  id = String(id);
+  if (!title) { const li = [...$("sessions").children].find((n) => n.dataset.id === id); title = li ? li.dataset.title : ""; }
+  $("title").textContent = `#${id} ${title || ""}`;
+  if (current === id && events && events.readyState !== EventSource.CLOSED) return; // already open: no second stream
   current = id;
-  location.hash = id;
-  $("title").textContent = `#${id} ${title}`;
+  history.replaceState(null, "", `#${id}`); // replace, not push: reloads and switches don't pile up history entries
   for (const li of $("sessions").children) li.classList.toggle("active", li.querySelector("small").textContent.startsWith(`#${id} `));
   if (events) events.close();
   $("log").replaceChildren();
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
   events = new EventSource(`/api/sessions/${id}/events`);
   events.onmessage = (ev) => render(JSON.parse(ev.data));
+  events.addEventListener("logout", () => { events.close(); showLogin(); }); // server closed the stream: logged out or token rotated
   events.onerror = async () => {
     $("status").textContent = "reconnecting…";
     const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
@@ -83,16 +100,25 @@ $("form").onsubmit = async (e) => {
   e.preventDefault();
   const text = $("text").value;
   if (!text.trim()) return;
-  if (!current) { const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, text.slice(0, 80)); }
-  $("text").value = "";
-  await api(`/api/sessions/${current}/messages`, { method: "POST", body: JSON.stringify({ text, requestId: crypto.randomUUID() }) });
-  refreshSessions();
+  const button = e.submitter || $("form").querySelector("button[type=submit]");
+  if (button) button.disabled = true;
+  try {
+    if (!current) { const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, text.slice(0, 80)); }
+    await api(`/api/sessions/${current}/messages`, { method: "POST", body: JSON.stringify({ text, requestId: uuid() }) });
+    if ($("text").value === text) $("text").value = ""; // clear only after the server accepted it
+    $("status").textContent = "sent";
+  } catch (err) {
+    $("status").textContent = `send failed: ${err.message} (your text is kept)`;
+  } finally {
+    if (button) button.disabled = false;
+  }
+  refreshSessions().catch(() => {});
 };
 $("text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.target.form.requestSubmit(); } };
 $("stop").onclick = () => current && api(`/api/sessions/${current}/abort`, { method: "POST" });
 
 (async () => {
   const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-  if (r && r.ok) { const h = location.hash.slice(1); if (/^\d+$/.test(h)) current = null, await showApp(), openSession(h, ""); else await showApp(); }
+  if (r && r.ok) { const h = location.hash.slice(1); if (/^\d+$/.test(h)) current = h; await showApp(); }
   else showLogin();
 })();

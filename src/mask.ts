@@ -64,6 +64,7 @@ export function maskSecrets(text: string): { text: string; count: number } {
     out = out.replace(ASSIGNMENT, (whole, name: string, glue: string, value: string) => {
         if (
             !secretName(name) ||
+            /^(OLD)?PWD$/.test(name) || // the shell's working-directory variables, not passwords
             value.startsWith("[REDACTED]") ||
             /^(Bearer|Basic)$/i.test(value) ||
             /^\$\{?[A-Z_]+\}?$/.test(value) ||
@@ -86,7 +87,7 @@ export function registerSecret(value: string | undefined): void {
     if (value && value.length >= 8) known.add(value);
 }
 
-/** maskSecrets plus exact known secret values. */
+/** Exact known secret values first (API key, $ENV-referenced values), then the patterns. */
 export function maskAll(text: string): string {
     let out = text;
     for (const s of known) if (out.includes(s)) out = out.split(s).join("[REDACTED]");
@@ -96,6 +97,7 @@ export function maskAll(text: string): string {
 /** Deep-mask every string inside a JSON-like value. */
 export function maskDeep<T>(value: T): T {
     if (typeof value === "string") return maskAll(value) as T;
+    if (value instanceof Uint8Array) return value;
     if (Array.isArray(value)) return value.map((v) => maskDeep(v)) as T;
     if (value && typeof value === "object") {
         const out: Record<string, unknown> = {};
@@ -103,4 +105,38 @@ export function maskDeep<T>(value: T): T {
         return out as T;
     }
     return value;
+}
+
+export const HOLD_BACK = 128;
+/**
+ * The part of a growing text that is safe to show while it streams: everything up to the last whitespace at least
+ * HOLD_BACK characters before the end (secrets do not contain whitespace, so no secret straddles the cut), masked.
+ */
+export function maskedStreamingPrefix(text: string): string {
+    const limit = text.length - HOLD_BACK;
+    if (limit <= 0) return "";
+    const cut = Math.max(text.lastIndexOf(" ", limit), text.lastIndexOf("\n", limit), text.lastIndexOf("\t", limit));
+    return cut <= 0 ? "" : maskAll(text.slice(0, cut + 1));
+}
+
+/** Masks streamed chunks: holds back the unsafe tail until more text arrives or flush() is called. */
+export class StreamMasker {
+    private pending = "";
+    constructor(private emit: (text: string) => void) {}
+    push(chunk: string) {
+        this.pending += chunk;
+        const limit = this.pending.length - HOLD_BACK;
+        if (limit <= 0) return;
+        const cut = Math.max(this.pending.lastIndexOf(" ", limit), this.pending.lastIndexOf("\n", limit), this.pending.lastIndexOf("\t", limit));
+        if (cut <= 0) {
+            if (this.pending.length > 64 * 1024) this.flush(); // no whitespace at all for 64 KB: emit masked anyway
+            return;
+        }
+        const out = this.pending.slice(0, cut + 1);
+        this.pending = this.pending.slice(cut + 1);
+        this.emit(maskAll(out));
+    }
+    flush() {
+        if (this.pending) { const out = this.pending; this.pending = ""; this.emit(maskAll(out)); }
+    }
 }
