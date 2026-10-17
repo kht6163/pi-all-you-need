@@ -30,133 +30,167 @@ export const SECRET_PATTERNS: RegExp[] = [
 const PEM_HDR = "-----%s [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----";
 const PEM_BEGIN = new RegExp(PEM_HDR.replace("%s", "BEGIN"), "gi");
 const PEM_END = new RegExp(PEM_HDR.replace("%s", "END"), "gi");
+const PEM_END_ONE = new RegExp(PEM_HDR.replace("%s", "END"), "i");
+const PEM_ANY = new RegExp(PEM_HDR.replace("%s", "(?:BEGIN|END)"), "gi");
 const IS_PEM_BODY = new Uint8Array(128); // base64 body characters (plus = padding)
 for (const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") IS_PEM_BODY[c.charCodeAt(0)] = 1;
-// PEM line model, shared by the downward scan (BEGIN with no END) and the upward scan (END with no BEGIN). Lines end
-// in a real newline (optional \r), a JSON/C-escaped "\n" (optional "\r") or, for a key flattened onto one line, a
-// space. Every line of a block carries the header line's prefix: indentation, a diff "+", or "+" then indentation.
-type PemSep = "nl" | "esc" | "sp";
-const PEM_META = /^(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): [^\n\\]*/i; // RFC 1421/4880 armor headers
-const PEM_FLAT_MIN = 40; // a space-separated flattened body: its first line must be at least this long (never prose)
-/** The line starting at `s` is `pre` + base64 only: its content range and where the next line starts (-1: text end). */
-function pemBodyLine(text: string, s: number, pre: string, sep: PemSep): { cs: number; ce: number; next: number } | undefined {
-    if (pre && !text.startsWith(pre, s)) return undefined;
-    const cs = s + pre.length;
-    let k = cs;
-    while (IS_PEM_BODY[text.charCodeAt(k)]) k++;
-    if (k === cs) return undefined;
-    if (k === text.length) return { cs, ce: k, next: -1 };
-    const n = pemSepAt(text, k, sep);
-    return n < 0 ? undefined : { cs, ce: k, next: n };
+// PEM block extents (fail closed). Lines end in a real newline (optional \r) or, inside a JSON/C string, an escaped
+// "\n" (optional "\r"; an unescaped quote ends the string). A line may carry a short arbitrary prefix (line numbers from
+// cat -n / nl / grep -n / grep -A, "> ", diff "+", "-" or " ", tabs, a file name) and trailing whitespace.
+// Line kinds (pemLine): body = prefix (<= 80 chars) + a base64 run of >= 16 characters + whitespace; short = a
+// line-number-like prefix + a shorter base64 run (the last body line, a PGP CRC "=XXXX"; taken when it looks random,
+// or when it starts the text: a body cut at its start); armor = Proc-Type:, DEK-Info:, Version:, …; blank = empty or
+// prefix-only (`     5\t`, `>`, `12-`, `+`); prose = 3+ whitespace-separated words and no long base64 run; other.
+// A walk takes body, short and armor lines, crosses up to 2 blank/other lines when more body follows, and stops at
+// prose (or a third gap line). Reaching the end of the text downward masks to the end (a truncated key).
+type PemSep = "nl" | "esc";
+const PEM_RUN_MIN = 16;
+const PEM_PREFIX_MAX = 80;
+const PEM_ARMOR = /^.{0,80}?(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): /i;
+const PEM_NUMLIKE = /^[\s\d:>|#+\-]*$/; // prefix-only content: line numbers, quote and diff markers, separators
+const PEM_PROSE = /\S\s+\S+\s+\S/;      // at least 3 words
+const looksRandom = (s: string) => /[0-9+/=]|.[A-Z]/.test(s);
+type PemLine = { kind: "body" | "short" | "armor" | "blank" | "prose" | "other"; rs: number; te: number; random: boolean };
+/** Classify the line content [s, le). */
+function pemLine(text: string, s: number, le: number, sep: PemSep): PemLine {
+    let te = le;
+    for (;;) { // trailing whitespace (and escaped tabs inside a JSON string)
+        if (te > s && (text[te - 1] === " " || text[te - 1] === "\t")) te--;
+        else if (sep === "esc" && te - 2 >= s && text[te - 1] === "t" && text[te - 2] === "\\") te -= 2;
+        else break;
+    }
+    let rs = te;
+    while (rs > s && IS_PEM_BODY[text.charCodeAt(rs - 1)]) rs--;
+    const run = te - rs;
+    const line = (kind: PemLine["kind"], random = false): PemLine => ({ kind, rs, te, random });
+    if (run >= PEM_RUN_MIN && rs - s <= PEM_PREFIX_MAX) return line("body");
+    const content = text.slice(s, Math.min(te, s + 400));
+    if (PEM_ARMOR.test(content)) return line("armor");
+    if (te - s <= 400 && PEM_NUMLIKE.test(content)) return line("blank");
+    if (run > 0 && rs - s <= PEM_PREFIX_MAX && PEM_NUMLIKE.test(text.slice(s, rs))) return line("short", looksRandom(text.slice(rs, te)));
+    if (PEM_PROSE.test(content)) return line("prose");
+    return line("other");
 }
-/** Index after a line separator starting at `k`, or -1. */
-function pemSepAt(text: string, k: number, sep: PemSep): number {
-    if (sep === "nl") return text[k] === "\n" ? k + 1 : text[k] === "\r" && text[k + 1] === "\n" ? k + 2 : -1;
-    if (sep === "esc") return text.startsWith("\\n", k) ? k + 2 : text.startsWith("\\r\\n", k) ? k + 4 : -1;
-    return text[k] === " " ? k + 1 : -1;
+const PEM_ESC_STOP = /\\n|(?<!\\)"/g;
+/** The line starting at `s`: content end and the next line's start (-1: none; `stop`: a JSON string ended there). */
+function pemLineAt(text: string, s: number, sep: PemSep): { le: number; next: number; stop: boolean } {
+    if (sep === "nl") {
+        const i = text.indexOf("\n", s);
+        if (i < 0) return { le: text.length, next: -1, stop: false };
+        return { le: i > s && text[i - 1] === "\r" ? i - 1 : i, next: i + 1, stop: false };
+    }
+    PEM_ESC_STOP.lastIndex = s;
+    const m = PEM_ESC_STOP.exec(text);
+    if (!m) return { le: text.length, next: -1, stop: false };
+    if (m[0] === '"') return { le: m.index, next: -1, stop: true };
+    return { le: text.startsWith("\\r", m.index - 2) && m.index - 2 >= s ? m.index - 2 : m.index, next: m.index + 2, stop: false };
 }
-/** True when a line starts at `i` (text start, after a separator; for "esc" also right after the opening quote). */
-function pemLineStart(text: string, i: number, sep: PemSep): boolean {
-    if (i === 0) return true;
-    if (sep === "nl") return text[i - 1] === "\n";
-    if (sep === "esc") return (text[i - 1] === "n" && text[i - 2] === "\\") || text[i - 1] === '"';
-    return text[i - 1] === " ";
-}
-/** The header line's prefix (indentation / diff "+") and separator style, or undefined when the header is mid-line. */
-function pemHeaderLine(text: string, at: number, seps: PemSep[]): { pre: string; sep: PemSep } | undefined {
-    let ws = at;
-    while (ws > 0 && (text[ws - 1] === " " || text[ws - 1] === "\t")) ws--;
-    const starts = ws > 0 && text[ws - 1] === "+" ? [ws - 1, ws] : [ws]; // with a diff "+" first
-    for (const sep of seps) for (const l of starts) if (pemLineStart(text, l, sep)) return { pre: text.slice(l, at), sep };
+/** Separator right at `k` (after optional whitespace already skipped): the style and the next line's start. */
+function pemSepAt(text: string, k: number): { sep: PemSep; next: number } | undefined {
+    if (text[k] === "\n") return { sep: "nl", next: k + 1 };
+    if (text[k] === "\r" && text[k + 1] === "\n") return { sep: "nl", next: k + 2 };
+    if (text.startsWith("\\n", k)) return { sep: "esc", next: k + 2 };
+    if (text.startsWith("\\r\\n", k)) return { sep: "esc", next: k + 4 };
     return undefined;
 }
+const isWs = (c: string | undefined) => c === " " || c === "\t";
 /**
- * End of an unclosed private-key block whose header ends at `he`: the header, armor lines (Proc-Type, DEK-Info, …), one
- * blank line, then consecutive base64 lines of one width (the last may be shorter). text.length when the block runs to
- * the end of the text (a truncated key: everything after the header may be key material).
+ * End of an unclosed private-key block whose header is [hs, he): base64 right after the header on its line (glued, or
+ * flattened with spaces) and then the line walk down. text.length when the walk reaches the end of the text.
  */
 function pemOpenEnd(text: string, hs: number, he: number): number {
-    if (he === text.length) return he;
-    let sep: PemSep;
-    let s = pemSepAt(text, he, "nl");
-    if (s >= 0) sep = "nl";
-    else if ((s = pemSepAt(text, he, "esc")) >= 0) sep = "esc";
-    else if (text[he] === " ") {
-        let k = he + 1;
-        while (IS_PEM_BODY[text.charCodeAt(k)]) k++;
-        if (k - he - 1 < PEM_FLAT_MIN && k !== text.length) return he; // prose after the header, not a flattened key
-        sep = "sp"; s = he + 1;
-    } else return he; // `-----BEGIN … PRIVATE KEY-----` mentioned in prose: only the header
-    const pre = sep === "sp" ? "" : pemHeaderLine(text, hs, [sep])?.pre ?? "";
+    let k = he;
+    while (isWs(text[k])) k++;
+    if (k >= text.length) return text.length;
     let end = he;
-    if (sep !== "sp") {
-        for (;;) { // armor header lines
-            if (s >= text.length || (s + pre.length >= text.length && pre.startsWith(text.slice(s)))) return text.length;
-            const m = text.startsWith(pre, s) ? PEM_META.exec(text.slice(s + pre.length, s + pre.length + 200)) : null;
-            if (!m) break;
-            const e = s + pre.length + m[0].length;
-            if (e === text.length) return text.length;
-            const n = pemSepAt(text, e, sep);
-            if (n < 0) break;
-            end = e; s = n;
+    let s = -1, sep: PemSep = "nl";
+    if (IS_PEM_BODY[text.charCodeAt(k)]) { // same-line run(s)
+        for (let first = true; ;) {
+            let r = k;
+            while (r < text.length && IS_PEM_BODY[text.charCodeAt(r)]) r++;
+            if (r === text.length) return text.length;
+            let w = r;
+            while (isWs(text[w])) w++;
+            if (w >= text.length) return text.length;
+            const sp = pemSepAt(text, w);
+            // a short word: prose after the header, or after the run unless it ends the line or looks random (`QUJD`)
+            if (r - k < PEM_RUN_MIN && (first || (!sp && !looksRandom(text.slice(k, r))))) break;
+            end = r; first = false;
+            if (sp) { s = sp.next; sep = sp.sep; break; }
+            if (w === r || !IS_PEM_BODY[text.charCodeAt(w)]) break;
+            k = w;
         }
-        const blank = pemSepAt(text, s, sep); // one empty line (PGP, or after DEK-Info)
-        if (blank >= 0) s = blank;
+        if (s < 0) return end;
+    } else {
+        const sp = pemSepAt(text, k);
+        if (!sp) return he; // `-----BEGIN … PRIVATE KEY-----` mentioned in prose: only the header
+        s = sp.next; sep = sp.sep;
     }
-    let width: number | undefined;
+    let gaps = 0;
     for (;;) {
-        if (s >= text.length || (s + pre.length >= text.length && pre.startsWith(text.slice(s)))) return text.length;
-        const l = pemBodyLine(text, s, pre, sep);
-        if (!l) return end;
-        if (l.next < 0) return text.length; // the body runs to the end: a truncated key
-        const len = l.ce - l.cs;
-        if (width === undefined) width = len;
-        else if (len > width) return end;
-        end = l.ce;
-        if (len < width) return end; // the shorter last line
-        s = l.next;
+        if (s >= text.length) return text.length;
+        const { le, next, stop } = pemLineAt(text, s, sep);
+        const l = pemLine(text, s, le, sep);
+        if (l.kind === "prose") return end;
+        if (l.kind === "body" || l.kind === "armor" || (l.kind === "short" && l.random)) { end = l.te; gaps = 0; }
+        else if (++gaps > 2) return end;
+        if (next < 0 && !stop) return text.length; // reached the end of the text still inside the block
+        if (stop) return end;
+        s = next;
     }
 }
 /**
- * Start of the masked range for an END with no BEGIN at `at`: the base64 lines directly above it (same prefix, one
- * width; the bottom one may be shorter), never before `min` (text already emitted). `at` itself when there are none.
+ * Start of the masked range for an END with no BEGIN at `at`: base64 right before it on its line (glued or flattened
+ * with spaces), then the line walk up (a PGP CRC line is taken; a first line that starts the text or `min` is taken as a
+ * body cut at its start). Never before `min` (text already emitted).
  */
 function pemOrphanStart(text: string, at: number, min: number): number {
-    const h = pemHeaderLine(text, at, ["nl", "esc"]);
-    if (!h) return at; // END mid-line: only the header
-    const { pre, sep } = h;
-    let from = at, cur = at - pre.length; // start of the current line (prefix included)
-    let bottom: number | undefined, width: number | undefined;
+    let from = at;
+    let k = at;
+    while (k > min && isWs(text[k - 1])) k--;
+    for (let first = true; k > min && IS_PEM_BODY[text.charCodeAt(k - 1)];) { // same-line run(s)
+        let r = k;
+        while (r > min && IS_PEM_BODY[text.charCodeAt(r - 1)]) r--;
+        const atLineStart = r === min || r === 0 || text[r - 1] === "\n" || (text[r - 1] === "n" && text[r - 2] === "\\") || text[r - 1] === '"';
+        if (!first && k - r < PEM_RUN_MIN && !atLineStart && !looksRandom(text.slice(r, k))) break;
+        from = r; first = false;
+        let w = r;
+        while (w > min && isWs(text[w - 1])) w--;
+        if (w === r) break;
+        k = w;
+    }
+    // the line holding `from`: a short prefix before it, then a separator (or the text start)
+    let ls = from, sep: PemSep | undefined;
+    while (ls > min && from - ls <= PEM_PREFIX_MAX) {
+        if (text[ls - 1] === "\n") { sep = "nl"; break; }
+        if (text[ls - 1] === "n" && text[ls - 2] === "\\") { sep = "esc"; break; }
+        if (text[ls - 1] === '"') break;
+        ls--;
+    }
+    if (!sep) return from;
+    let cur = ls, gaps = 0;
     for (;;) {
-        // the separator before `cur`, and the content end of the line above it
-        let end: number;
-        if (sep === "nl") { if (cur < 1 || text[cur - 1] !== "\n") break; end = cur - 1; if (text[end - 1] === "\r") end--; }
-        else { if (cur < 2 || !text.startsWith("\\n", cur - 2)) break; end = cur - 2; if (text.startsWith("\\r", end - 2)) end -= 2; }
-        let k = end;
-        while (k > min && IS_PEM_BODY[text.charCodeAt(k - 1)]) k--;
-        if (k === end) break; // an empty or non-base64 line ends the body
-        // the run may include a diff "+" prefix or the "n" of an escaped "\n": find the real line start
-        let ls = -1;
-        for (const l of [k - pre.length, k, k + 1]) {
-            if (l >= min && l + pre.length < end && text.startsWith(pre, l) && pemLineStart(text, l, sep)) { ls = l; break; }
-        }
-        if (ls < 0) break; // other characters before the base64 on that line
-        // PEM bodies are fixed-width lines (usually 64) and only the last one is shorter: lines above the bottom one
-        // must all have one width, at least the bottom line's (so `intro` above is not taken)
-        const len = end - ls - pre.length;
-        if (bottom === undefined) bottom = len;
-        else if (width === undefined) { if (len < bottom) break; width = len; }
-        else if (len !== width) break;
-        from = ls + pre.length;
-        cur = ls;
+        let le: number;
+        if (sep === "nl") { if (cur - 1 < min || text[cur - 1] !== "\n") break; le = cur - 1; if (le > min && text[le - 1] === "\r") le--; }
+        else { if (cur - 2 < min || text[cur - 1] !== "n" || text[cur - 2] !== "\\") break; le = cur - 2; if (le - 2 >= min && text.startsWith("\\r", le - 2)) le -= 2; }
+        let s = le, quote = false;
+        if (sep === "nl") while (s > min && text[s - 1] !== "\n") s--;
+        else while (s > min && !(text[s - 1] === "n" && text[s - 2] === "\\")) { if (text[s - 1] === '"' && text[s - 2] !== "\\") { quote = true; break; } s--; }
+        const l = pemLine(text, s, le, sep);
+        const atStart = s === min || s === 0;
+        if (l.kind === "prose") break;
+        if (l.kind === "body" || l.kind === "short" && (l.random || atStart)) { from = l.rs; gaps = 0; }
+        else if (l.kind === "armor") { from = s; gaps = 0; }
+        else if (++gaps > 2) break;
+        if (quote) break;
+        cur = s;
     }
     return from;
 }
 /**
  * Private-key material replaced by `rep` (display level). Linear. A BEGIN with its END: the whole block. A BEGIN with
- * no END after it: the header, armor lines and the consecutive base64 lines below it (pemOpenEnd); to the end of the
- * text only when the body runs to the end (a cut key). An END with no BEGIN before it: the END and the base64 lines
- * right above it (pemOrphanStart). Lines may be indented, diff "+"-prefixed or JSON-escaped ("\n").
+ * no END after it: the header and the walk down (pemOpenEnd; to the end of the text when the walk reaches it). An END
+ * with no BEGIN before it: the END and the walk up (pemOrphanStart). Fail closed: see the line kinds above.
  */
 export function maskPem(text: string, rep: () => string = () => "[REDACTED]"): string {
     if (!/-----(?:BEGIN|END) /i.test(text)) return text;
@@ -514,7 +548,7 @@ export const HOLD_BACK = 128;
  * safeCut), masked.
  */
 export function maskedStreamingPrefix(text: string, mask: (s: string) => string = maskExec): string {
-    const cut = safeCut(text, new PemHold());
+    const cut = safeCut(text, new PemHold(mask !== maskExec));
     return cut <= 0 ? "" : mask(text.slice(0, cut));
 }
 
@@ -527,12 +561,12 @@ export function maskedStreamingPrefix(text: string, mask: (s: string) => string 
 export class StreamingPrefix {
     private src = ""; // the raw prefix already masked (ends at a safe cut)
     private out = "";
-    private pem = new PemHold();
-    constructor(private mask: (s: string) => string = maskExec) {}
+    private pem: PemHold;
+    constructor(private mask: (s: string) => string = maskExec) { this.pem = new PemHold(mask !== maskExec); }
     get(text: string): string {
         // Streamed blocks only grow; if this text does not extend the cached prefix (full comparison), start over.
         if (this.src && !text.startsWith(this.src)) this.reset();
-        let cut = safeCut(text, this.pem);
+        let cut = safeCut(text, this.pem, this.src.length);
         if (cut < this.src.length) { this.reset(); cut = safeCut(text, this.pem); } // the safe point moved back: recompute
         if (cut > this.src.length) {
             this.out += this.mask(text.slice(this.src.length, cut));
@@ -540,59 +574,115 @@ export class StreamingPrefix {
         }
         return this.out;
     }
-    private reset() { this.src = ""; this.out = ""; this.pem = new PemHold(); }
+    private reset() { this.src = ""; this.out = ""; this.pem = new PemHold(this.mask !== maskExec); }
 }
 
 /**
- * Incremental open-PEM search for one growing text (safeCut): only text not searched before is searched again (plus a
- * short overlap for a header that was still arriving), so holding back an open block costs O(n) over a whole stream,
- * not O(n) per chunk (a 66 KB stream in 16-byte chunks took 324 ms). `open` is the first private-key BEGIN (any case)
- * after the last END: the start of a block that is still open.
+ * Incremental private-key block tracking for one growing text (safeCut, StreamMasker): every block present (BEGIN to
+ * its END, an orphan END with the body lines above it, or a BEGIN with no END yet: from it onwards), so a cut is never
+ * placed inside one. A cut inside a block left body lines with no header in a later piece, which display masking
+ * cannot recognize. Only text not searched before is searched again (plus a short overlap for a header still
+ * arriving), so tracking costs O(n) over a whole stream, not O(n) per chunk (a 66 KB open block in 16-byte chunks
+ * took 324 ms). Pairing follows maskPem: a BEGIN takes the next END; an END with no open BEGIN is an orphan.
  */
 export class PemHold {
-    lastEnd = 0;   // end of the last END header found (0: none)
-    endTo = 0;     // END searched up to here
-    open = -1;     // first BEGIN after lastEnd, -1: none
-    beginTo = 0;   // BEGIN searched (from lastEnd) up to here
-    /** The text lost its first n characters (StreamMasker released them). */
+    starts: number[] = []; // closed blocks, sorted and disjoint: [starts[i], ends[i])
+    ends: number[] = [];
+    open = -1;             // start of a BEGIN with no END yet, -1: none
+    private done = 0;      // end of the last header consumed (searches never restart before it)
+    private scanned = 0;   // searched up to here
+    // Body-like runs (only with bodyHold): consecutive body/short/armor lines (crossing up to 2 gap lines) that an END
+    // arriving later would turn into an orphan block, and an incomplete last line that already has a 16+ base64 run.
+    private lineFrom = 0;  // start of the first line not classified yet
+    private run = -1;      // start of the current body-like run, -1: none
+    private hasBody = false;
+    private gaps = 0;
+    private tailScan = 0;
+    private tailRun = 0;
+    private tailLong = false;
+    /** bodyHold: also hold body-like runs (for masks that mask PEM blocks piece by piece; see StreamMasker). */
+    constructor(readonly bodyHold = false) {}
+    /** The text lost its first n characters (StreamMasker released them; never inside a block or a held run). */
     shift(n: number) {
-        this.lastEnd = Math.max(0, this.lastEnd - n);
-        this.endTo = Math.max(0, this.endTo - n);
-        this.beginTo = Math.max(0, this.beginTo - n);
-        if (this.open >= 0) { this.open -= n; if (this.open < 0) { this.open = -1; this.beginTo = 0; } }
+        let k = 0;
+        while (k < this.ends.length && this.ends[k]! <= n) k++;
+        this.starts = this.starts.slice(k).map((x) => Math.max(0, x - n));
+        this.ends = this.ends.slice(k).map((x) => x - n);
+        if (this.open >= 0) this.open = Math.max(0, this.open - n);
+        this.done = Math.max(0, this.done - n);
+        this.scanned = Math.max(0, this.scanned - n);
+        this.lineFrom = Math.max(0, this.lineFrom - n);
+        if (this.run >= 0) this.run = Math.max(0, this.run - n);
+        this.tailScan = Math.max(0, this.tailScan - n);
     }
-    /** Start of the open block in `text`, or -1. */
-    find(text: string): number {
+    /** Start of the body-like run that must not be released yet, or -1. */
+    holdPoint(): number {
+        if (!this.bodyHold) return -1;
+        if (this.tailLong) return this.run >= 0 ? this.run : this.lineFrom;
+        return this.run >= 0 && this.hasBody ? this.run : -1;
+    }
+    private trackBody(text: string) {
+        for (let i = text.indexOf("\n", this.lineFrom); i >= 0; i = text.indexOf("\n", this.lineFrom)) {
+            const ls = this.lineFrom;
+            const l = pemLine(text, ls, i > ls && text[i - 1] === "\r" ? i - 1 : i, "nl");
+            if (l.kind === "body" || l.kind === "armor" || (l.kind === "short" && l.random)) {
+                if (this.run < 0) this.run = ls;
+                if (l.kind === "body") this.hasBody = true;
+                this.gaps = 0;
+            } else if (l.kind === "prose" || (this.run >= 0 && ++this.gaps > 2)) { this.run = -1; this.hasBody = false; this.gaps = 0; }
+            this.lineFrom = i + 1;
+        }
+        if (this.tailScan < this.lineFrom) { this.tailScan = this.lineFrom; this.tailRun = 0; this.tailLong = false; }
+        for (let i = this.tailScan; i < text.length; i++) {
+            if (IS_PEM_BODY[text.charCodeAt(i)]) { if (++this.tailRun >= PEM_RUN_MIN) this.tailLong = true; } else this.tailRun = 0;
+        }
+        this.tailScan = text.length;
+    }
+    /** Record the headers in `text` not seen yet; an orphan END's body is searched no further back than `min`. */
+    find(text: string, min = 0): void {
         const OVER = 256; // a header still arriving at the end of the last search is found next time
-        PEM_END.lastIndex = Math.max(this.lastEnd, this.endTo - OVER);
-        for (let m; (m = PEM_END.exec(text));) {
+        PEM_ANY.lastIndex = Math.max(this.done, this.scanned - OVER);
+        for (let m; (m = PEM_ANY.exec(text));) {
             const e = m.index + m[0].length;
-            if (e > this.lastEnd) { this.lastEnd = e; this.open = -1; this.beginTo = e; }
+            const isEnd = m[0][5] === "E" || m[0][5] === "e";
+            if (this.open >= 0) { if (isEnd) { this.starts.push(this.open); this.ends.push(e); this.open = -1; } }
+            else if (isEnd) { this.starts.push(pemOrphanStart(text, m.index, Math.max(min, this.done))); this.ends.push(e); }
+            else this.open = m.index;
+            this.done = e;
         }
-        this.endTo = text.length;
-        if (this.open < 0) {
-            PEM_BEGIN.lastIndex = Math.max(this.lastEnd, this.beginTo - OVER);
-            const m = PEM_BEGIN.exec(text);
-            if (m) this.open = m.index;
-            this.beginTo = text.length;
-        }
-        return this.open;
+        this.scanned = text.length;
+        if (this.bodyHold) this.trackBody(text);
+    }
+    /**
+     * `cut`, moved to the start of the block it would fall inside (if any), before an open block or a held body-like
+     * run, and never inside a header still arriving at the end of `text` (`…-----END RSA PRIVATE `).
+     */
+    outside(cut: number, text: string): number {
+        if (this.open >= 0 && this.open < cut) cut = this.open;
+        const h = this.holdPoint();
+        if (h >= 0 && h < cut) cut = h;
+        const j = text.lastIndexOf("-----", cut - 1);
+        if (j >= 0 && j >= text.length - 300 && /^-----(?:BEGIN|END) [A-Za-z0-9 ]*-{0,4}$/i.test(text.slice(j))) cut = j;
+        let lo = 0, hi = this.starts.length - 1, i = -1; // last block starting before the cut
+        while (lo <= hi) { const mid = (lo + hi) >> 1; if (this.starts[mid]! < cut) { i = mid; lo = mid + 1; } else hi = mid - 1; }
+        return i >= 0 && cut < this.ends[i]! ? this.starts[i]! : cut;
     }
 }
 
 /**
  * Length of the prefix that can be masked and released now: up to the last whitespace at least
  * max(HOLD_BACK, longest known secret - 1) characters before the end, never inside an occurrence of a known secret
- * (which may itself contain whitespace: a `Bearer …` header value, a passphrase), and never past the start of an
- * unterminated PEM private-key block (which spans lines).
+ * (which may itself contain whitespace: a `Bearer …` header value, a passphrase), and never inside a PEM private-key
+ * block (BEGIN to END; from an unterminated BEGIN onwards; an orphan END with its body lines): see PemHold.
  * Why that is enough: with that hold-back, any secret starting before the cut is already complete in `text`, so a
  * straddling occurrence is found by search and the cut moves before it; nothing released can end in a secret's prefix.
  */
-function safeCut(text: string, pem: PemHold): number {
+function safeCut(text: string, pem: PemHold, min = 0): number {
     const limit = text.length - Math.max(HOLD_BACK, longestKnownSecret() - 1);
     if (limit <= 0) return 0;
     const wsBefore = (i: number) => Math.max(text.lastIndexOf(" ", i), text.lastIndexOf("\n", i), text.lastIndexOf("\t", i)) + 1;
     let cut = wsBefore(limit);
+    pem.find(text, min);
     for (let prev = -1; cut > 0 && cut !== prev;) {
         prev = cut;
         for (const sec of known) {
@@ -600,29 +690,58 @@ function safeCut(text: string, pem: PemHold): number {
                 if (i + sec.length > cut) { cut = wsBefore(i - 1); break; } // back to whitespace before the secret
             }
         }
+        cut = pem.outside(cut, text); // never inside a private-key block: before its start (it is released whole later)
     }
-    if (cut <= 0) return 0;
-    const open = pem.find(text); // a private-key block with no END yet (any case): never released past its start
-    if (open >= 0 && open < cut) cut = open;
-    return cut;
+    return Math.max(0, cut);
 }
 
 /** Masks streamed chunks: holds back the unsafe tail until more text arrives or flush() is called. */
 export class StreamMasker {
     private pending = "";
-    private pem = new PemHold();
-    constructor(private emit: (text: string) => void, private mask: (s: string) => string = maskExec) {}
+    private pem: PemHold;
+    // Held whole behind an unclosed private-key BEGIN (or a held body-like run) at the start of `pending`: new chunks
+    // are only collected and checked for what ends the hold (an END header; for a run, a line that is not body-like),
+    // with no rescans of the growing text: O(n) for the whole stream.
+    private held: string[] | undefined;
+    private heldWhy: "open" | "body" = "open";
+    private heldTail = "";
+    private heldLine = "";
+    constructor(private emit: (text: string) => void, private mask: (s: string) => string = maskExec) { this.pem = new PemHold(mask !== maskExec); }
     push(chunk: string) {
-        this.pending += chunk;
+        if (this.held) {
+            this.held.push(chunk);
+            this.heldTail = (this.heldTail + chunk).slice(-512);
+            let release = PEM_END_ONE.test(this.heldTail);
+            if (!release && this.heldWhy === "body") {
+                this.heldLine += chunk;
+                // only a chunk with a newline completes a line (no rescans of a long line)
+                if (chunk.includes("\n")) for (let i; !release && (i = this.heldLine.indexOf("\n")) >= 0;) {
+                    const line = this.heldLine.slice(0, i).replace(/\r$/, "");
+                    this.heldLine = this.heldLine.slice(i + 1);
+                    const k = pemLine(line, 0, line.length, "nl").kind;
+                    if (k === "prose" || k === "other") release = true; // the run may end here: back to the full check
+                }
+            }
+            if (!release) return;
+            this.pending += this.held.join("");
+            this.held = undefined;
+        } else this.pending += chunk;
         const cut = safeCut(this.pending, this.pem);
         if (cut <= 0) {
             if (this.pending.length > 64 * 1024) this.forcedFlush(); // no whitespace for 64 KB: release a safe part
+            if (this.pending.length > 64 * 1024 && (this.pem.open === 0 || this.pem.holdPoint() === 0)) {
+                this.held = [];
+                this.heldWhy = this.pem.open === 0 ? "open" : "body";
+                this.heldTail = this.pending.slice(-512);
+                this.heldLine = this.pending.slice(this.pending.lastIndexOf("\n") + 1);
+            }
             return;
         }
         this.release(cut);
     }
     flush() {
-        if (this.pending) { const out = this.pending; this.pending = ""; this.pem = new PemHold(); this.emit(this.mask(out)); }
+        if (this.held) { this.pending += this.held.join(""); this.held = undefined; }
+        if (this.pending) { const out = this.pending; this.pending = ""; this.pem = new PemHold(this.mask !== maskExec); this.emit(this.mask(out)); }
     }
     private release(cut: number) {
         const out = this.pending.slice(0, cut);
@@ -643,6 +762,7 @@ export class StreamMasker {
         let runStart = p.length;
         while (runStart > 0 && IS_B64[p.charCodeAt(runStart - 1)]) runStart--;
         if (runStart <= cut && cut - runStart <= 1024) cut = runStart;
+        this.pem.find(p);
         // Moving the cut back for one secret can make another one straddle it: repeat until stable. A token straddling
         // the cut lies within TOKEN_LENGTH - 1 characters on either side of it, so only that window is scanned here
         // (scanning all of `p` hashed the whole text twice: here and again in mask() below, the scan that masks).
@@ -655,6 +775,7 @@ export class StreamMasker {
                     if (i + sec.length > cut) { cut = i; break; }
                 }
             }
+            cut = this.pem.outside(cut, p); // never inside a private-key block (one with no END yet is held whole)
         }
         if (cut <= 0) return;
         this.release(cut);

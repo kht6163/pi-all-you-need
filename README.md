@@ -133,22 +133,34 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     Used for the browser state/SSE, session titles and logs (patterns also match right after a `\n`-style escape, as
     in file content shown inside a JSON tool call). Function calls, property paths, `$VAR` references and
     punctuation are not swallowed. Every display regex is linear (a regression test runs each one, the PEM scan and
-    `maskAll` on 170 worst-case 1 MiB inputs, e.g. `eyJ-` or `-----BEGIN PRIVATE KEY-----` repeated: each < 1 s,
+    `maskAll` on 194 worst-case 1 MiB inputs, e.g. `eyJ-` or `-----BEGIN PRIVATE KEY-----` repeated: each < 1 s,
     measured ≤ 20 ms per regex and ≤ 100 ms for `maskAll`). So a JWT is recognized only where a token starts (text
     start, after whitespace, `=`, `:`, a quote, a `\n` escape…), and `key = value` names are matched from the start
     of the name (`--password=…` keeps its dashes). **Limit**: a JWT glued right after a base64url character, e.g.
     `x-eyJ…` or `id_eyJ…` (one run), is not recognized on the display level. PEM private keys (`-----BEGIN … PRIVATE
-    KEY-----`, also PGP `… PRIVATE KEY BLOCK-----`, any case) are found by a linear scan: a whole block; a BEGIN with
-    no END masks the header, armor lines (`Proc-Type:`, `DEK-Info:`, `Version:`, …), one blank line and the
-    consecutive base64 lines below it (one width, the last may be shorter), and masks to the end of the text only
-    when that body runs to the end (a cut key), so prose that merely mentions a header stays readable; an END with no
-    BEGIN masks itself and the base64 body lines right above it (same rules, upward). Block lines may be indented,
-    prefixed with a diff `+`, JSON/C-escaped (`\n`), or (BEGIN only) flattened onto one line with spaces (first body
-    word ≥ 40 characters). **Limits**: a body whose lines carry other prefixes (`> ` quotes, `# ` comments, line
-    numbers), JSON with `\/` escapes, or lines of varying width is not taken as a body, so only the header is
-    masked. Certificates, public keys and PuTTY `.ppk` files are not masked. Streaming holds back from an open
-    private-key BEGIN (any case) until its END arrives; that search is incremental (66 KB in 16-byte chunks: ~30 ms
-    instead of ~320 ms).
+    KEY-----`, also PGP `… PRIVATE KEY BLOCK-----`, any case) are found by a linear scan that **fails closed**: a
+    whole BEGIN…END block; a BEGIN with no END masks the header, base64 right after it on its line (glued or flattened
+    with spaces) and then walks down; an END with no BEGIN masks itself, base64 right before it on its line, and walks
+    up. A walk takes every line that is a short arbitrary prefix (line numbers from `cat -n`/`nl`/`grep -n`/`grep -A`,
+    `> `, diff `+`/`-`/space, tabs, a file name; ≤ 80 characters) plus a base64 run of ≥ 16 characters plus
+    whitespace, armor lines (`Proc-Type:`, `DEK-Info:`, `Version:`, …), short random-looking base64 lines (the last
+    body line, a PGP CRC `=XXXX`), and crosses up to 2 blank, prefix-only or other lines when more body follows; it
+    stops at a prose line (≥ 3 words, no long base64 run) or a third gap line. Lines may end in real newlines or in
+    JSON/C-escaped `\n` (an unescaped quote ends the string). A walk down that reaches the end of the text masks to
+    the end (a cut key); a walk up takes a first line that starts the text (a retained tail cut mid-line). Prose that
+    merely mentions a header stays readable (only the header is masked: this README, every repo file is swept by a
+    test). **Trade-offs** of failing closed: a word that starts the text right above an unpaired END (`Hello`), and
+    one or two short lines between a truncated key and the end of the text, are masked too. Certificates, public keys
+    and PuTTY `.ppk` files are not masked. Streaming (live partials and live bash output) never cuts inside a
+    private-key block present in the pending text (BEGIN to the end of its END header; an orphan END with its walk;
+    from a BEGIN whose END has not arrived), nor inside a header still arriving (`…-----END RSA PRIVATE `): the cut
+    moves to the block start, so a block is always released (and masked) whole. This also applies to the 64 KB
+    no-whitespace release, so output after an unclosed private-key BEGIN is held until the END arrives or the stream
+    ends (memory grows with it; the bash tool spills its full output to disk anyway). When the piece mask itself
+    masks PEM (anything but `maskExec`), body-like runs (body lines, or a line with a 16+ base64 run, until a prose
+    line or a third gap line) are also held, so an END arriving later still masks them; production streams use
+    `maskExec`, whose output is display-masked as one whole text, so they do not pay that hold. Tracking is
+    incremental (66 KB in 16-byte chunks: ~30 ms instead of ~320 ms; 1 MiB of body-like lines held in ~40 ms).
   - Streamed text and thinking hold back up to the last 128 characters (cut at whitespace) until more arrives or the
     stream ends, so a known secret split across chunks is still caught. The hold-back is at least the longest known
     secret minus one, and the cut never falls inside a known secret, so secrets that contain whitespace (a `Bearer …`
