@@ -2,7 +2,7 @@
 // The API key is read at request time and never printed, logged, or stored elsewhere.
 import { existsSync, readFileSync } from "node:fs";
 import { modelsJsonPath } from "./home.ts";
-import { maskAll, maskDeep, maskedStreamingPrefix, maskSecrets, registerSecret, secretName } from "./mask.ts";
+import { containsKnownSecret, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, registerSecret, secretName } from "./mask.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
@@ -25,6 +25,12 @@ function readProvider(): RawProvider {
 
 const ENV_REF = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/;
 
+/** A header whose name or literal value looks like a credential. */
+export function headerLooksSecret(name: string, value: string): boolean {
+  return secretName(name) || /^(authorization|proxy-authorization|cookie|x-api-key|api-key)$/i.test(name)
+    || maskSecrets(`${name}: ${value}`).text !== `${name}: ${value}` || maskSecrets(value).text !== value;
+}
+
 /**
  * Header values: a "$VAR" reference is resolved from the environment (and registered for masking). A literal value is
  * refused when the header name looks secret (authorization, x-api-key, *token*, ...) or the value looks like a secret.
@@ -42,8 +48,7 @@ export function resolveHeaders(headers: Record<string, unknown> | undefined, whe
       out[name] = v;
       continue;
     }
-    const secretish = secretName(name) || /^(authorization|proxy-authorization|cookie)$/i.test(name) || maskSecrets(`${name}: ${value}`).text !== `${name}: ${value}` || maskSecrets(value).text !== value;
-    if (secretish) throw new Error(`models.json ${where} header ${name} looks secret: use an env reference like "$MY_HEADER_VALUE" (literal secrets are refused)`);
+    if (headerLooksSecret(name, value)) throw new Error(`models.json ${where} header ${name} looks secret: use an env reference like "$MY_HEADER_VALUE" (literal secrets are refused)`);
     out[name] = value;
   }
   return out;
@@ -121,41 +126,66 @@ export function createCliproxyModels() {
 // (as the live doc) and `events.result()` (as the transcript entry), and compaction stores completeSimple()'s result.
 // Wrapping the Models object therefore masks everything that reaches SQLite (and the UI) from the model.
 
+// Execution-level masking (see mask.ts): what is persisted is also what the model sees next turn and what tools
+// execute, so only exact known secrets and vendor-prefix patterns are replaced; heuristics are display-only.
 const maskContent = (part: any, streaming: boolean) => {
-  if (part?.type === "text") return { ...part, text: streaming ? maskedStreamingPrefix(part.text) : maskAll(part.text) };
-  if (part?.type === "thinking") return { ...part, thinking: streaming ? maskedStreamingPrefix(part.thinking) : maskAll(part.thinking) };
-  if (part?.type === "toolCall") return { ...part, arguments: maskDeep(part.arguments) };
+  if (part?.type === "text") return { ...part, text: streaming ? maskedStreamingPrefix(part.text) : maskExec(part.text) };
+  if (part?.type === "thinking") {
+    // Signed thinking is stored and resent verbatim (masking would break the provider's signature). Exception: an
+    // exact known secret (API key, token, header value) is masked and the signature dropped, so pi-ai replays the
+    // block as plain text instead of a signed thinking block. Pattern-only matches stay verbatim (display masks them).
+    if (part.redacted || !containsKnownSecret(part.thinking ?? "")) return part;
+    const { thinkingSignature: _sig, ...rest } = part;
+    return { ...rest, thinking: maskExec(part.thinking) };
+  }
+  if (part?.type === "toolCall") return { ...part, arguments: maskExecDeep(part.arguments) };
   return part;
 };
-/** A masked copy of an assistant message. Streaming partials hold back the last ~128 chars of each text block. */
+/** An execution-level masked copy of an assistant message. Streaming partials hold back the last ~128 chars of text. */
 export function maskMessage<T extends { content?: unknown; errorMessage?: string }>(message: T, streaming = false): T {
   if (!message || typeof message !== "object") return message;
   const content = Array.isArray(message.content) ? message.content.map((p) => maskContent(p, streaming)) : message.content;
-  return { ...message, content, ...(message.errorMessage ? { errorMessage: maskAll(message.errorMessage) } : {}) };
+  return { ...message, content, ...(message.errorMessage ? { errorMessage: maskExec(message.errorMessage) } : {}) };
+}
+
+function errorMessageFor(e: unknown): any {
+  return {
+    role: "assistant", content: [], api: "unknown", provider: "unknown", model: "unknown",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: "error", errorMessage: maskExec(String((e as any)?.message ?? e)), timestamp: Date.now(),
+  };
 }
 
 function maskStream(inner: any) {
   const out = createAssistantMessageEventStream();
   (async () => {
+    let finished = false;
     try {
       for await (const event of inner) {
-        if (event.type === "done") out.push({ ...event, message: maskMessage(event.message) });
-        else if (event.type === "error") out.push({ ...event, error: maskMessage(event.error) });
+        if (event.type === "done") { out.push({ ...event, message: maskMessage(event.message) }); finished = true; }
+        else if (event.type === "error") { out.push({ ...event, error: maskMessage(event.error) }); finished = true; }
         else out.push({ ...event, ...(event.partial ? { partial: maskMessage(event.partial, true) } : {}), ...("delta" in event ? { delta: "" } : {}), ...("toolCall" in event ? { toolCall: maskContent(event.toolCall, false) } : {}), ...("content" in event && typeof event.content === "string" ? { content: "" } : {}) } as any);
       }
       out.end(maskMessage(await inner.result()));
-    } catch (e: any) {
-      out.end();
-      throw e;
+    } catch (e) {
+      // Propagate instead of swallowing: the consumer sees a terminal error event and result() resolves to it.
+      const msg = errorMessageFor(e);
+      if (!finished) out.push({ type: "error", reason: "error", error: msg } as any);
+      out.end(msg);
     }
-  })().catch(() => {});
+  })();
   return out;
 }
 
 export function maskingModels<M extends object>(models: M): M {
   return new Proxy(models, {
     get(target: any, prop, receiver) {
-      if (prop === "streamSimple" || prop === "stream") return (...a: any[]) => maskStream(target[prop](...a));
+      if (prop === "streamSimple" || prop === "stream") {
+        return (...a: any[]) => {
+          try { return maskStream(target[prop](...a)); }
+          catch (e) { const s = createAssistantMessageEventStream(); const msg = errorMessageFor(e); s.push({ type: "error", reason: "error", error: msg } as any); s.end(msg); return s; }
+        };
+      }
       if (prop === "completeSimple" || prop === "complete") return async (...a: any[]) => maskMessage(await target[prop](...a));
       const v = Reflect.get(target, prop, receiver);
       return typeof v === "function" ? v.bind(target) : v;
@@ -167,6 +197,7 @@ export function maskingModels<M extends object>(models: M): M {
 // Stub model for tests (PIAYN_STUB=1): no network, deterministic replies driven by the last message.
 //   "STUB_BASH:<cmd>"  -> calls bash with <cmd>, then summarizes the result
 //   "STUB_TOOL:<name> <json args>" -> calls any tool (read/write/edit) with those arguments
+//   "STUB_READ_EDIT:<path>" -> read, then edit the first line exactly as the read result showed it
 //   "STUB_LONG:<n>"    -> streams n numbered words (paced)
 //   "STUB_SECRET"      -> streams text containing $PIAYN_STUB_SECRET and a fake key, split across chunks
 //   anything else      -> "stub reply: <the input>"
@@ -174,7 +205,16 @@ export const STUB_PROVIDER = "piayn-stub";
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
 
 function stubReply(context: any) {
-  const last = context.messages?.[context.messages.length - 1];
+  const msgs = context.messages ?? [];
+  const last = msgs[msgs.length - 1];
+  const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
+  const readEdit = /^STUB_READ_EDIT:(\S+)$/.exec(textOfMsg(lastUser).trim());
+  if (readEdit && last?.role === "toolResult" && last.toolName === "read") {
+    // Like a model: take the first line exactly as the read result showed it and edit it.
+    const first = textOfMsg(last).split("\n")[0];
+    return fauxAssistantMessage(fauxToolCall("edit", { path: readEdit[1], edits: [{ oldText: first, newText: `${first} // edited` }] }), { stopReason: "toolUse" });
+  }
+  if (readEdit && last?.role === "user") return fauxAssistantMessage(fauxToolCall("read", { path: readEdit[1] }), { stopReason: "toolUse" });
   if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${(textOfMsg(last) || JSON.stringify(last.content ?? "")).slice(0, 2000)}`);
   const input = textOfMsg(last);
   const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim());

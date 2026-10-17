@@ -5,7 +5,7 @@ import { createRegistry, defineDoc, defineExtension, Harness, hook, section, Too
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { maskAll, maskDeep } from "./mask.ts";
+import { maskAll, maskDeep, maskExec, maskExecDeep } from "./mask.ts";
 import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, STUB_PROVIDER } from "./models.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 
@@ -35,8 +35,9 @@ export async function openAgent(opts: AgentOptions) {
     name: "piayn",
     tools: [createSafeBashTool({ cwd: opts.workspace, spillDir: opts.spillDir })], // same name: replaces CodingTools' bash
     hooks: [hook(ToolTask, {
-      // Mask secrets in every tool result before it is stored or sent to the model.
-      afterTool: (_call, result) => ({ ...result, output: maskDeep(result.output) } as any),
+      // Execution-level masking of every tool result before it is stored or sent to the model: exact known secrets and
+      // vendor-prefix patterns only, so a read result equals the file on disk unless it holds a real secret.
+      afterTool: (_call, result) => maskExecDeep(result) as any, // output, details and diagnostics
     })],
     sections: [
       section("preamble", () => [
@@ -93,8 +94,8 @@ export async function sendMessage(conv: any, text: string, requestId?: string) {
     if (!m.title) m.title = maskAll(text).replace(/\s+/g, " ").slice(0, 80);
     m.updatedAt = Date.now();
   }, context);
-  // User input is masked before it is stored (and before the model sees it).
-  const sub = await conv.submit({ type: "input", content: maskAll(text), requestId, whenBusy: "steer" }, context);
+  // User input is masked (execution level) before it is stored and before the model sees it.
+  const sub = await conv.submit({ type: "input", content: maskExec(text), requestId, whenBusy: "steer" }, context);
   return { id: String(sub.id) };
 }
 
@@ -125,7 +126,14 @@ export function summarize(value: any) {
     else if (entry.kind === "pi.tool-result" && message) {
       const tool = tools.get(message.toolCallId);
       const output = textOf(message.content);
-      const status = message.isError ? (/interrupted/i.test(output) ? "interrupted" : "error") : "done";
+      // Status from the structured diagnostics pi-durable stores with the entry (code "interrupted"/"abandoned" after a
+      // restart, "aborted" on stop); the text match is only a fallback for entries without data.
+      const codes: string[] = (entry.data?.diagnostics ?? []).map((d: any) => d?.code);
+      const status = !message.isError ? "done"
+        : codes.includes("interrupted") || codes.includes("abandoned") ? "interrupted"
+        : codes.includes("aborted") ? "aborted"
+        : entry.data?.diagnostics === undefined && /was interrupted/i.test(output) ? "interrupted"
+        : "error";
       if (tool) Object.assign(tool, { status, output });
     } else if (entry.kind === "pi.compaction") items.push({ type: "note", text: "Older messages were summarized." });
     else if (entry.kind === "pi.reset") items.push({ type: "note", text: "Started a fresh context." });

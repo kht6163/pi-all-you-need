@@ -6,9 +6,15 @@
 //   connection that is checked again. The proxy never follows redirects itself.
 // - Denied: loopback, private, CGNAT (incl. Tailscale), link-local, multicast/reserved/broadcast (224.0.0.0+), unspecified,
 //   documentation/benchmark ranges, IPv6 ULA/link-local/site-local/multicast, IPv4-mapped/compatible, NAT64 and 6to4
-//   with a denied embedded IPv4 (local-use NAT64 64:ff9b:1::/48 and Teredo always), and this box's own addresses.
+//   with a denied embedded IPv4 (local-use NAT64 64:ff9b:1::/48 and Teredo always), discard-only 100::/64, ORCHIDv2
+//   2001:10::/28, documentation 2001:db8::/32 and 3fff::/20, and this box's own addresses.
+// - Optional domain allowlist (allowlist mode): the hostname must match first; the IP rules above still apply.
+// - Robustness: 5 s DNS timeout, 10 s absolute deadline for the request head (16 KB cumulative), upstream destroyed as
+//   soon as the client goes away, generic deny messages (details, incl. resolved IPs, only in the log).
+// - Plain HTTP: Host is rewritten to the target, Transfer-Encoding is refused (no chunked bodies, so TE/CL smuggling is
+//   impossible), bare LF line endings are refused, exactly Content-Length body bytes are forwarded and nothing after.
 import { lookup } from "node:dns/promises";
-import { chmodSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
 import { networkInterfaces } from "node:os";
 
@@ -69,12 +75,19 @@ export function isDeniedAddress(ip: string): boolean {
   if (w[0] === 0x2002) return v4Denied(v4FromWords(w[1], w[2])); // 6to4
   if (w[0] === 0x2001 && w[1] === 0) return true; // Teredo
   if (w[0] === 0x2001 && w[1] === 0xdb8) return true; // documentation
+  if (w[0] === 0x100 && zeros(1, 4)) return true; // 100::/64 discard-only
+  if (w[0] === 0x2001 && (w[1] & 0xfff0) === 0x10) return true; // 2001:10::/28 ORCHID(v2), 2001:20::/28 lies outside
+  if ((w[0] & 0xffff) === 0x3fff && (w[1] & 0xf000) === 0) return true; // 3fff::/20 documentation
   if ((w[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA (incl. Tailscale fd7a:...)
   if ((w[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
   if ((w[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
   if ((w[0] & 0xff00) === 0xff00) return true; // multicast
   return false;
 }
+
+export const DNS_TIMEOUT_MS = 5_000;
+export const HEAD_DEADLINE_MS = 10_000;
+export const MAX_HEAD_BYTES = 16 * 1024;
 
 export type Resolved = { ok: true; ip: string; family: number } | { ok: false; reason: string };
 /** Resolve once and check every address; return the single IP to connect to. */
@@ -84,7 +97,15 @@ export async function resolveChecked(host: string): Promise<Resolved> {
   if (net.isIP(bare)) addrs = [{ address: bare, family: net.isIP(bare) }];
   else {
     if (!/^[A-Za-z0-9.-]{1,253}$/.test(bare)) return { ok: false, reason: "invalid host" };
-    try { addrs = await lookup(bare, { all: true, verbatim: true }); } catch { return { ok: false, reason: "dns failure" }; }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      addrs = await Promise.race([
+        lookup(bare, { all: true, verbatim: true }),
+        new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error("dns timeout")), DNS_TIMEOUT_MS); }),
+      ]);
+    } catch (e: any) {
+      return { ok: false, reason: e?.message === "dns timeout" ? "dns timeout" : "dns failure" };
+    } finally { clearTimeout(timer); }
   }
   if (addrs.length === 0) return { ok: false, reason: "no address" };
   const bad = addrs.find((a) => isDeniedAddress(a.address));
@@ -95,64 +116,131 @@ export async function resolveChecked(host: string): Promise<Resolved> {
 
 export type ProxyLog = (line: string) => void;
 
-export function startProxy(socketPath: string, log: ProxyLog, opts: { maxConnections?: number } = {}) {
+/**
+ * Allowlist file: one entry per line; blank lines and "#" comments ignored. "example.com" matches exactly that host;
+ * "*.example.com" matches any subdomain (a.example.com, a.b.example.com) but not example.com itself. Matching is
+ * case-insensitive; IP literals cannot be allowlisted by pattern (list them exactly, and the IP rules still apply).
+ * The file is re-read when it changes, so edits take effect without a restart.
+ */
+export function createAllowlist(file: string) {
+  let stamp = "";
+  let exact = new Set<string>();
+  let suffixes: string[] = [];
+  const load = () => {
+    let st = "";
+    try { const s = statSync(file); st = `${s.ino}:${s.mtimeMs}:${s.size}`; } catch {}
+    if (st === stamp) return;
+    stamp = st;
+    exact = new Set();
+    suffixes = [];
+    if (!existsSync(file)) return;
+    for (const raw of readFileSync(file, "utf8").split("\n")) {
+      const line = raw.replace(/#.*/, "").trim().toLowerCase();
+      if (!line) continue;
+      if (line.startsWith("*.") && /^[a-z0-9.-]+$/.test(line.slice(2))) suffixes.push(line.slice(1)); // ".example.com"
+      else if (/^[a-z0-9.:\[\]-]+$/.test(line)) exact.add(line.replace(/^\[|\]$/g, ""));
+    }
+  };
+  return {
+    allows(host: string): boolean {
+      load();
+      const h = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+      return exact.has(h) || suffixes.some((s) => h.endsWith(s) && h.length > s.length);
+    },
+    size() { load(); return exact.size + suffixes.length; },
+  };
+}
+
+export type ProxyOptions = { maxConnections?: number; allowHost?: (host: string) => boolean };
+
+export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions = {}) {
   rmSync(socketPath, { force: true });
   const server = net.createServer({ allowHalfOpen: false }, (client) => handle(client).catch(() => client.destroy()));
   server.maxConnections = opts.maxConnections ?? 64;
   async function handle(client: net.Socket) {
     client.setTimeout(30_000, () => client.destroy());
+    client.on("error", () => client.destroy());
     const head = await readHead(client);
-    if (!head) return client.destroy();
-    const { headText, rest } = head;
-    const lines = headText.split("\r\n");
-    const [method, target, version] = (lines[0] ?? "").split(" ");
+    if (!head) {
+      if (!client.destroyed) client.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    const { headText } = head;
+    // Bytes that arrive while we resolve/connect are kept (the socket keeps reading, so a disconnect is noticed).
+    const early: Buffer[] = [head.rest];
+    const onEarly = (chunk: Buffer) => { early.push(chunk); };
+    client.on("data", onEarly);
+    const takeEarly = () => { client.off("data", onEarly); return Buffer.concat(early); };
     const deny = (code: number, why: string, what: string) => {
       log(`proxy deny ${what}: ${why}`);
-      client.end(`HTTP/1.1 ${code} ${code === 403 ? "Forbidden" : "Bad Request"}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\npiayn proxy: ${why}\n`);
+      const msg = code === 403 ? "destination not allowed" : "bad request";
+      if (!client.destroyed) client.end(`HTTP/1.1 ${code} ${code === 403 ? "Forbidden" : "Bad Request"}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\npiayn proxy: ${msg}\n`);
     };
-    if (!version?.startsWith("HTTP/1.")) return deny(400, "not HTTP/1.x", String(method));
-    if (method === "CONNECT") {
-      const m = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d+)$/.exec(target ?? "");
-      if (!m) return deny(400, "bad CONNECT target", String(target));
-      if (m[2] !== "443") return deny(403, "CONNECT only to port 443", String(target));
-      const r = await resolveChecked(m[1]);
-      if (!r.ok) return deny(403, r.reason, String(target));
-      const up = net.connect({ host: r.ip, port: 443, family: r.family });
+    // Every line must end in CRLF: a bare LF (or CR) is how parsers get confused into seeing different requests.
+    if (/\n|\r(?!\n)/.test(headText.replace(/\r\n/g, ""))) return deny(400, "bare LF/CR in request head", "request");
+    const lines = headText.split("\r\n");
+    const [method, target, version, extra] = (lines[0] ?? "").split(" ");
+    if (extra !== undefined || !method || !target || !/^HTTP\/1\.[01]$/.test(version ?? "")) return deny(400, "malformed request line", String(method));
+    const headers = lines.slice(1);
+    if (headers.some((l) => !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+:/.test(l))) return deny(400, "malformed header line", target);
+    const has = (name: string) => headers.some((l) => l.toLowerCase().startsWith(`${name}:`));
+    const allowedHost = (host: string) => !opts.allowHost || opts.allowHost(host);
+    // Connect to the checked IP; abort if the client disappeared meanwhile, and tie both sockets' lifetimes together.
+    const connectChecked = async (host: string, port: number, what: string) => {
+      if (!allowedHost(host)) { deny(403, "host not in allowlist", what); return undefined; }
+      const r = await resolveChecked(host);
+      if (client.destroyed) return undefined;
+      if (!r.ok) { deny(403, r.reason, what); return undefined; }
+      const up = net.connect({ host: r.ip, port, family: r.family });
       up.setTimeout(30_000, () => up.destroy());
-      up.once("connect", () => {
-        log(`proxy allow CONNECT ${target} -> ${r.ip}`);
-        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-        if (rest.length) up.write(rest);
-        client.setTimeout(0); up.setTimeout(0);
-        client.pipe(up); up.pipe(client);
-      });
       up.on("error", () => { if (!client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); });
-      client.on("error", () => up.destroy());
       client.on("close", () => up.destroy());
       up.on("close", () => client.destroy());
+      return { up, ip: r.ip };
+    };
+    if (method === "CONNECT") {
+      const m = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d+)$/.exec(target);
+      if (!m) return deny(400, "bad CONNECT target", target);
+      if (m[2] !== "443") return deny(403, "CONNECT only to port 443", target);
+      const c = await connectChecked(m[1], 443, target);
+      if (!c) return;
+      c.up.once("connect", () => {
+        log(`proxy allow CONNECT ${target} -> ${c.ip}`);
+        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        const pre = takeEarly();
+        if (pre.length) c.up.write(pre);
+        client.setTimeout(0); c.up.setTimeout(0);
+        client.pipe(c.up); c.up.pipe(client);
+      });
       return;
     }
     // Plain HTTP, absolute-form only, port 80 only.
     let url: URL;
-    try { url = new URL(target ?? ""); } catch { return deny(400, "absolute http:// URL required", String(target)); }
+    try { url = new URL(target); } catch { return deny(400, "absolute http:// URL required", target); }
     if (url.protocol !== "http:") return deny(400, "only http:// via plain proxying (use CONNECT for https)", url.origin);
     if ((url.port || "80") !== "80") return deny(403, "plain HTTP only to port 80", url.host);
-    const r = await resolveChecked(url.hostname);
-    if (!r.ok) return deny(403, r.reason, url.host);
-    const headers = lines.slice(1).filter((l) => l && !/^(proxy-[a-z-]+|connection|keep-alive)\s*:/i.test(l));
-    if (!headers.some((l) => /^host\s*:/i.test(l))) headers.unshift(`Host: ${url.host}`);
-    const up = net.connect({ host: r.ip, port: 80, family: r.family });
-    up.setTimeout(30_000, () => up.destroy());
-    up.once("connect", () => {
-      log(`proxy allow ${method} http://${url.host}${url.pathname} -> ${r.ip}`);
-      up.write(`${method} ${url.pathname}${url.search} ${version}\r\n${headers.join("\r\n")}\r\nConnection: close\r\n\r\n`);
-      if (rest.length) up.write(rest);
-      client.pipe(up); up.pipe(client);
+    if (has("transfer-encoding") && has("content-length")) return deny(400, "both Transfer-Encoding and Content-Length", url.host);
+    if (has("transfer-encoding")) return deny(400, "Transfer-Encoding request bodies are not supported", url.host);
+    const lengths = headers.filter((l) => l.toLowerCase().startsWith("content-length:")).map((l) => l.slice(15).trim());
+    if (lengths.length > 1 || (lengths[0] !== undefined && !/^\d{1,12}$/.test(lengths[0]))) return deny(400, "bad Content-Length", url.host);
+    const bodyLen = lengths[0] === undefined ? 0 : Number(lengths[0]);
+    const c = await connectChecked(url.hostname, 80, url.host);
+    if (!c) return;
+    c.up.once("connect", () => {
+      log(`proxy allow ${method} http://${url.host}${url.pathname} -> ${c.ip}`);
+      c.up.write(upstreamHead(method, url, version!, headers));
+      // Forward exactly the declared body, never anything after it (no pipelined second request).
+      let remaining = bodyLen;
+      const forward = (chunk: Buffer) => {
+        if (remaining <= 0) return;
+        const part = chunk.subarray(0, remaining);
+        remaining -= part.length;
+        c.up.write(part);
+      };
+      forward(takeEarly());
+      client.on("data", forward);
+      c.up.pipe(client);
     });
-    up.on("error", () => { if (!client.destroyed) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n"); });
-    client.on("error", () => up.destroy());
-    client.on("close", () => up.destroy());
-    up.on("close", () => client.destroy());
   }
   return new Promise<net.Server>((resolve, reject) => {
     server.once("error", reject);
@@ -160,17 +248,28 @@ export function startProxy(socketPath: string, log: ProxyLog, opts: { maxConnect
   });
 }
 
+/**
+ * The head sent upstream for a plain-HTTP request: origin-form target, Host always naming the checked target (no
+ * virtual-host confusion), hop-by-hop and proxy headers dropped, one request per connection.
+ */
+export function upstreamHead(method: string, url: URL, version: string, headers: string[]): string {
+  const fwd = headers.filter((l) => !/^(host|proxy-[a-z-]+|connection|keep-alive|te|upgrade|transfer-encoding)\s*:/i.test(l));
+  return `${method} ${url.pathname}${url.search} ${version}\r\nHost: ${url.host}\r\n${fwd.map((l) => `${l}\r\n`).join("")}Connection: close\r\n\r\n`;
+}
+
+/** Reads the request head: at most MAX_HEAD_BYTES in total, within HEAD_DEADLINE_MS of the connection (absolute). */
 function readHead(sock: net.Socket): Promise<{ headText: string; rest: Buffer } | undefined> {
   return new Promise((resolve) => {
     let buf = Buffer.alloc(0);
+    const timer = setTimeout(() => { cleanup(); sock.destroy(); resolve(undefined); }, HEAD_DEADLINE_MS);
     const onData = (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk]);
       const i = buf.indexOf("\r\n\r\n");
-      if (i >= 0) { cleanup(); resolve({ headText: buf.subarray(0, i).toString("latin1"), rest: buf.subarray(i + 4) }); }
-      else if (buf.length > 16384) { cleanup(); resolve(undefined); }
+      if (i >= 0 && i + 4 <= MAX_HEAD_BYTES) { cleanup(); resolve({ headText: buf.subarray(0, i).toString("latin1"), rest: buf.subarray(i + 4) }); }
+      else if (buf.length > MAX_HEAD_BYTES) { cleanup(); resolve(undefined); }
     };
     const onEnd = () => { cleanup(); resolve(undefined); };
-    const cleanup = () => { sock.off("data", onData); sock.off("end", onEnd); sock.off("error", onEnd); };
-    sock.on("data", onData); sock.on("end", onEnd); sock.on("error", onEnd);
+    const cleanup = () => { clearTimeout(timer); sock.off("data", onData); sock.off("end", onEnd); sock.off("error", onEnd); sock.off("close", onEnd); };
+    sock.on("data", onData); sock.on("end", onEnd); sock.on("error", onEnd); sock.on("close", onEnd);
   });
 }

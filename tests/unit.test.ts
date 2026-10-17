@@ -6,10 +6,11 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { acquireLock, LockHeld } from "../src/lock.ts";
-import { maskAll, registerSecret } from "../src/mask.ts";
+import { maskAll, maskExec, registerSecret } from "../src/mask.ts";
 import { maskMessage, maskingModels, resolveHeaders } from "../src/models.ts";
-import { startProxy } from "../src/netproxy.ts";
-import { bwrapArgs, createConfinedEnv, processStartTime, reapProcessGroups, SandboxFs, writeSandboxShell } from "../src/sandbox.ts";
+import { createAllowlist, startProxy, upstreamHead } from "../src/netproxy.ts";
+import { rotatingLog } from "../src/logfile.ts";
+import { bwrapArgs, bwrapPath, createConfinedEnv, processStartTime, reapProcessGroups, SandboxFs, writeSandboxShell } from "../src/sandbox.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const BUN = process.execPath;
@@ -58,7 +59,8 @@ describe("PIAYN_HOME", () => {
     const fakeHome = join(tmp, "importhome");
     mkdirSync(join(fakeHome, ".pi", "agent"), { recursive: true });
     const literal = "DUMMY-NOT-A-REAL-KEY-0000000000"; // obviously fake
-    writeFileSync(join(fakeHome, ".pi", "agent", "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: "http://x/v1", api: "openai-completions", apiKey: literal, models: [{ id: "m", apiKey: "$OTHER_KEY" }] } } }));
+    const hdrLiteral = "Bearer DUMMY-HEADER-NOT-REAL-000000";
+    writeFileSync(join(fakeHome, ".pi", "agent", "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: "http://x/v1", api: "openai-completions", apiKey: literal, headers: { Authorization: hdrLiteral, "X-Title": "piayn" }, models: [{ id: "m", apiKey: "$OTHER_KEY", headers: { "x-api-key": "DUMMY-NOT-REAL-1111" } }] } } }));
     const h = join(tmp, "imported");
     const r1 = cli(["init", "--home", h, "--import-pi"], { HOME: fakeHome });
     expect(r1.code).toBe(0);
@@ -71,6 +73,13 @@ describe("PIAYN_HOME", () => {
     const cfg = JSON.parse(text);
     expect(cfg.providers.cliproxyapi.apiKey).toBe("$CLIPROXYAPI_API_KEY");
     expect(cfg.providers.cliproxyapi.models[0].apiKey).toBe("$OTHER_KEY");
+    // secret-looking header literals become env references; harmless ones stay
+    expect(text).not.toContain("DUMMY-HEADER-NOT-REAL");
+    expect(text).not.toContain("DUMMY-NOT-REAL-1111");
+    expect(cfg.providers.cliproxyapi.headers.Authorization).toBe("$PIAYN_HDR_AUTHORIZATION");
+    expect(cfg.providers.cliproxyapi.headers["X-Title"]).toBe("piayn");
+    expect(cfg.providers.cliproxyapi.models[0].headers["x-api-key"]).toBe("$PIAYN_HDR_X_API_KEY");
+    expect(r1.out).not.toContain("DUMMY-HEADER");
     const r2 = cli(["init", "--home", h, "--import-pi"], { HOME: fakeHome });
     expect(r2.code).not.toBe(0);
     expect(r2.out).toContain("already exists; refusing to overwrite (use --force)");
@@ -323,6 +332,53 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     expect(control.leaked + control.overwritten).toBeGreaterThan(0); // same workload without the helper: the window is real
     expect(st.reads).toBeGreaterThan(50);
   }, 30000);
+  test("FIFO / device / socket: writes and reads fail fast and cleanly (no hang)", async () => {
+    const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+    Bun.spawnSync(["mkfifo", join(ws, "pipe")]);
+    const t0 = Date.now();
+    const w = await env.writeFile("pipe", "x", ctx);
+    const r = await env.readTextFile("pipe", ctx);
+    const a = await env.appendFile("pipe", "x", ctx);
+    const elapsed = Date.now() - t0;
+    console.log(`fifo: write=${w.ok ? "ok" : w.error.message} read=${r.ok ? "ok" : r.error.code} in ${elapsed}ms`);
+    expect(w.ok).toBe(false);
+    expect(r.ok).toBe(false);
+    expect(a.ok).toBe(false);
+    expect(w.error.message).toContain("FIFO");
+    expect(elapsed).toBeLessThan(2000);
+    symlinkSync("/dev/zero", join(ws, "devlink")); // dangling on the host side? no: /dev/zero exists, but outside ws -> denied by the check
+    expect((await env.readTextFile("devlink", ctx)).ok).toBe(false);
+    rmSync(join(ws, "pipe"), { force: true });
+    rmSync(join(ws, "devlink"), { force: true });
+    expect((await env.writeFile("after-fifo.txt", "fine", ctx)).ok).toBe(true); // helper still healthy
+  });
+  test("per-call timeout: the call fails cleanly, the helper is killed and restarted", async () => {
+    const quick = new SandboxFs(helperJs, layout, () => {}, 500);
+    expect((await quick.call("exists", [ws])).ok).toBe(true);
+    const t0 = Date.now();
+    const pendingOther = quick.call("__sleep", [5000]);
+    const r = await quick.call("__sleep", [5000]);
+    const elapsed = Date.now() - t0;
+    expect(r.ok).toBe(false);
+    expect(["timeout", "unknown"]).toContain(r.error.code);
+    expect((await pendingOther).ok).toBe(false); // the other in-flight call fails too, it does not hang
+    expect(elapsed).toBeLessThan(2500);
+    expect(quick.restarts).toBeGreaterThanOrEqual(1);
+    const again = await quick.call("readTextFile", [join(ws, "after-fifo.txt")]);
+    console.log(`helper timeout: failed after ${elapsed}ms (${r.error.code}), restarts=${quick.restarts}, next call ok=${again.ok}`);
+    expect(again.ok && again.value).toBe("fine");
+    quick.stop();
+  });
+  test("an unparsable helper response kills the helper and fails pending calls", async () => {
+    const bad = join(tmp, "bad-helper.js");
+    writeFileSync(bad, `process.stdout.write(JSON.stringify({ready:true})+"\\n"); process.stdin.on("data", () => process.stdout.write("this is not json\\n"));`);
+    const b = new SandboxFs(bad, layout, () => {}, 5000);
+    const r = await b.call("exists", [ws]);
+    expect(r.ok).toBe(false);
+    expect(r.error.message).toContain("unparsable");
+    expect(b.restarts).toBe(1);
+    b.stop();
+  });
   test("the helper itself cannot see host files even when asked directly", async () => {
     const r = await sfs.call("readTextFile", [join(homedir(), ".pi", "agent", "models.json")]);
     expect(r.ok).toBe(false);
@@ -386,10 +442,186 @@ describe("sandbox network", async () => {
     const meta = await run(nsh, "curl -sS -m 15 https://registry.npmjs.org/left-pad/latest");
     expect(meta).toContain('"name":"left-pad"');
   }, 90000);
+  // Raw requests straight to the proxy's unix socket.
+  const raw = (payload: string | string[], waitMs = 3000) => new Promise<string>((resolve) => {
+    const c = (require("node:net") as typeof import("node:net")).connect(sock);
+    let out = "";
+    const done = () => resolve(out);
+    c.on("data", (d) => (out += d.toString("latin1")));
+    c.on("close", done);
+    c.on("error", done);
+    c.on("connect", async () => {
+      for (const p of Array.isArray(payload) ? payload : [payload]) { c.write(p); await Bun.sleep(5); }
+    });
+    setTimeout(() => { c.destroy(); }, waitMs);
+  });
+  test("request smuggling / framing: TE+CL, TE, bare LF, oversized cumulative head are rejected", async () => {
+    const te_cl = await raw("POST http://example.com/ HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n0\r\n\r\n");
+    const te = await raw("POST http://example.com/ HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+    const lf = await raw("GET http://example.com/ HTTP/1.1\nHost: example.com\r\n\r\n");
+    const lf2 = await raw("GET http://example.com/ HTTP/1.1\r\nHost: example.com\nX: y\r\n\r\n");
+    const big = await raw(Array.from({ length: 40 }, (_, i) => (i === 0 ? "GET http://example.com/ HTTP/1.1\r\n" : `X-Pad-${i}: ${"a".repeat(500)}\r\n`)));
+    for (const [name, r] of [["TE+CL", te_cl], ["TE", te], ["bare LF", lf], ["bare LF in header", lf2], ["17KB head in 40 chunks", big]] as const) {
+      expect([name, r.split("\r\n")[0]]).toEqual([name, "HTTP/1.1 400 Bad Request"]);
+    }
+    expect(proxyLog.some((l) => l.includes("both Transfer-Encoding and Content-Length"))).toBe(true);
+    expect(proxyLog.some((l) => l.includes("bare LF"))).toBe(true);
+  }, 30000);
+  test("deny responses are generic: no resolved IP, no reason (details only in the log)", async () => {
+    const r1 = await raw("CONNECT localtest.me:443 HTTP/1.1\r\nHost: localtest.me:443\r\n\r\n");
+    const r2 = await raw("GET http://localhost/ HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    for (const r of [r1, r2]) {
+      expect(r).toContain("403 Forbidden");
+      expect(r).toContain("destination not allowed");
+      expect(r).not.toMatch(/::1|127\.0\.0\.1|denied address/);
+    }
+    expect(proxyLog.some((l) => l.includes("denied address ::1") || l.includes("denied address 127.0.0.1"))).toBe(true);
+  }, 30000);
+  test("head deadline: a client that never finishes its head is cut off after 10 s", async () => {
+    const t0 = Date.now();
+    const r = await raw("GET http://example.com/ HTTP/1.1\r\nHost: exa", 15000);
+    const elapsed = Date.now() - t0;
+    console.log(`head deadline: closed after ${elapsed}ms`);
+    expect(elapsed).toBeGreaterThanOrEqual(9500);
+    expect(elapsed).toBeLessThan(12000);
+    expect(r).not.toContain("200");
+  }, 30000);
+  test("plain HTTP: Host is rewritten to the target; hop-by-hop/proxy/TE headers dropped", () => {
+    const head = upstreamHead("GET", new URL("http://example.com/a?b=1"), "HTTP/1.1", ["Host: internal.evil", "Proxy-Authorization: x", "Connection: keep-alive", "Accept: */*"]);
+    expect(head).toBe("GET /a?b=1 HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+  });
+  test("allowlist mode: listed host 200, unlisted blocked, listed internal names/IPs still blocked", async () => {
+    const listFile = join(nrun, "allow.txt");
+    writeFileSync(listFile, "# test list\nexample.com\n*.npmjs.org\n127.0.0.1\nlocaltest.me  # resolves to ::1\n");
+    const list = createAllowlist(listFile);
+    const asock = join(nrun, "allow.sock");
+    const alog: string[] = [];
+    const aproxy: any = await startProxy(asock, (l) => alog.push(l), { allowHost: (h) => list.allows(h) });
+    const ash = writeSandboxShell(join(nrun, "allow"), join(nrun, "pg"), { workspace: ws, masks, net: "allowlist", proxySocket: asock, runDir: join(nrun, "allow") });
+    const results: Record<string, string> = {};
+    for (const u of ["https://example.com/", "https://registry.npmjs.org/left-pad", "https://npmjs.org/", "https://github.com/", "https://www.example.com/", "http://127.0.0.1/", "https://localtest.me/"]) {
+      results[u] = await code(ash, u);
+    }
+    console.log(`allowlist: ${JSON.stringify(results)}`);
+    expect(results["https://example.com/"]).toBe("200 rc=0");
+    expect(results["https://registry.npmjs.org/left-pad"]).toBe("200 rc=0");
+    for (const u of ["https://npmjs.org/", "https://github.com/", "https://www.example.com/", "http://127.0.0.1/", "https://localtest.me/"]) expect(results[u]).toMatch(/^(403|000) /);
+    expect(alog.some((l) => l.includes("host not in allowlist"))).toBe(true);
+    expect(alog.some((l) => l.includes("localtest.me") && l.includes("denied address"))).toBe(true); // listed, still IP-denied
+    // edits take effect without a restart
+    writeFileSync(listFile, "github.com\n");
+    expect(await code(ash, "https://github.com/")).toMatch(/^(200|301|302) rc=0/);
+    expect(await code(ash, "https://example.com/")).toMatch(/^(403|000) /);
+    aproxy.close();
+  }, 90000);
+  test("node (v20) fetch uses the proxy via the preload; npm works; internal targets stay blocked", async () => {
+    const js = (u: string) => `node -e 'fetch("${u}").then(r=>console.log("status",r.status)).catch(e=>console.log("fail"))' 2>&1`;
+    const ok = await run(nsh, js("https://registry.npmjs.org/left-pad"));
+    const bad1 = await run(nsh, js("http://127.0.0.1:2375/version"));
+    const bad2 = await run(nsh, js("https://localtest.me/"));
+    const npmv = await run(nsh, "npm view left-pad version 2>&1 | tail -1");
+    console.log(`node fetch: registry=${ok.trim()} docker=${bad1.trim()} localtest=${bad2.trim()} npm view=${npmv.trim()}`);
+    expect(ok).toContain("status 200");
+    expect(ok).not.toContain("experimental");
+    expect(bad1.trim()).toBe("fail");
+    expect(bad2.trim()).toBe("fail");
+    expect(npmv.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+  }, 90000);
   test("network off: no proxy, nothing reachable", async () => {
     expect((await run(offsh, "echo ${HTTPS_PROXY:-none}")).trim()).toBe("none");
     expect(await code(offsh, "https://registry.npmjs.org/")).toMatch(/^000 /);
   }, 90000);
+});
+
+describe("masking levels (execution vs display)", () => {
+  const falsePositives = [
+    "const token = getToken();",
+    "password = input()",
+    "Authorization: Bearer ${t}",
+    "headers['Authorization'] = `Bearer ${token}`",
+    "export const API_KEY = process.env.API_KEY;",
+    "db_password=readFromVault('db')",
+    "curl -H \"Authorization: Bearer $TOKEN\" https://api.example.com/v1/items",
+    "config.apiKey = loadKey();",
+    "def check(password=default_password):",
+    "apiKey: process.env.OPENAI_API_KEY,",
+    "max_tokens = 4096",
+    "export GITHUB_TOKEN=$GH_TOKEN",
+    "grep -n 'token = getToken' src/*.ts; export PASSWORD=hunter22x",
+    "const password = form.password.value;",
+    "authorization = buildHeader(user)",
+    "if (pwd === confirmPwd) save();",
+  ];
+  // Code that even the display level must leave alone (the old ASSIGNMENT regex swallowed "();" / "):").
+  const displayKept = ["const token = getToken();", "config.apiKey = loadKey();", "def check(password=default_password):",
+    "apiKey: process.env.OPENAI_API_KEY,", "max_tokens = 4096", "export GITHUB_TOKEN=$GH_TOKEN", "const password = form.password.value;",
+    "authorization = buildHeader(user)", "if (pwd === confirmPwd) save();", "TOKEN_TTL=3600", "const author = getAuthor();"];
+  test("display level no longer swallows code punctuation", () => {
+    for (const t of displayKept) expect(maskAll(t)).toBe(t);
+    expect(maskAll("export PASSWORD=hunter22x")).toBe("export PASSWORD=[REDACTED]");
+  });
+  test("execution level leaves code verbatim (no heuristics)", () => {
+    for (const t of falsePositives) expect(maskExec(t)).toBe(t);
+  });
+  test("execution level still masks exact known secrets and vendor-prefix keys", () => {
+    registerSecret("exact-exec-secret-55667788");
+    const t = `a exact-exec-secret-55667788 b sk-ant-api03-${"A".repeat(30)} ghp_${"b".repeat(36)} AKIA${"C".repeat(16)} xoxb-1234567890-abcdef`;
+    const out = maskExec(t);
+    expect(out).not.toContain("exact-exec-secret");
+    expect(out).not.toContain("AAAAAAAAAA");
+    expect(out).not.toContain("bbbbbbbbbb");
+    expect(out).not.toContain("CCCCCCCCCC");
+    expect(out).not.toContain("xoxb-1234567890");
+  });
+  test("display level additionally applies the heuristics", () => {
+    expect(maskAll('const token = "hunter2hunter2";')).toContain("[REDACTED]");
+    expect(maskAll("Authorization: Bearer abcdefghijklmnopqrstu")).not.toContain("abcdefghijklmnopqrstu");
+  });
+  test("tool-call arguments persisted/executed keep code verbatim; a vendor key in them is still masked", () => {
+    const content = falsePositives.join("\n");
+    const m: any = maskMessage({ content: [{ type: "toolCall", name: "write", arguments: { path: "a.ts", content } }] } as any);
+    expect(m.content[0].arguments.content).toBe(content);
+    const k: any = maskMessage({ content: [{ type: "toolCall", arguments: { content: `key = "sk-ant-api03-${"Z".repeat(30)}"` } }] } as any);
+    expect(k.content[0].arguments.content).toBe('key = "[REDACTED]"');
+  });
+  test("signed thinking is kept verbatim (signature intact); an exact known secret drops the signature and is masked", () => {
+    const signed: any = { type: "thinking", thinking: "maybe password = input() and token = abc123456789", thinkingSignature: "SIG123" };
+    const a: any = maskMessage({ content: [signed] } as any);
+    expect(a.content[0]).toEqual(signed);
+    registerSecret("thinking-known-secret-99887766");
+    const leaked: any = { type: "thinking", thinking: "the key is thinking-known-secret-99887766", thinkingSignature: "SIG456" };
+    const b: any = maskMessage({ content: [leaked] } as any);
+    expect(b.content[0].thinking).not.toContain("thinking-known-secret");
+    expect(b.content[0].thinkingSignature).toBeUndefined();
+  });
+  test("a model stream that throws propagates as an error result (not swallowed)", async () => {
+    const wrapped: any = maskingModels({ streamSimple: () => ({ async *[Symbol.asyncIterator]() { yield { type: "start", partial: { role: "assistant", content: [] } }; throw new Error("upstream broke sk-ant-api03-" + "Q".repeat(30)); }, result: async () => { throw new Error("x"); } }) });
+    const s = wrapped.streamSimple();
+    const events: any[] = [];
+    for await (const e of s) events.push(e);
+    const r = await s.result();
+    expect(events.at(-1).type).toBe("error");
+    expect(r.stopReason).toBe("error");
+    expect(r.errorMessage).toContain("upstream broke");
+    expect(r.errorMessage).not.toContain("QQQQQQQQ");
+  });
+});
+
+describe("misc", () => {
+  test("rotating log keeps at most 2 old files, each capped", () => {
+    const f = join(tmp, "rot", "p.log");
+    mkdirSync(join(tmp, "rot"), { recursive: true });
+    const w = rotatingLog(f, { maxBytes: 200, keep: 2 });
+    for (let i = 0; i < 100; i++) w(`line ${i} ${"x".repeat(20)}`);
+    expect(existsSync(f) && existsSync(`${f}.1`) && existsSync(`${f}.2`)).toBe(true);
+    expect(existsSync(`${f}.3`)).toBe(false);
+    for (const x of [f, `${f}.1`, `${f}.2`]) expect(statSync(x).size).toBeLessThanOrEqual(200);
+    expect(readFileSync(f, "utf8")).toContain("line 99");
+  });
+  test("one bwrap path for everything", () => {
+    expect(readFileSync(sh, "utf8")).toContain(bwrapPath());
+    expect(readFileSync(join(ROOT, "src", "sandbox.ts"), "utf8").match(/\/usr\/bin\/bwrap/g)).toBeNull();
+  });
 });
 
 describe("masking", () => {

@@ -3,7 +3,8 @@
 //   piayn init [--import-pi [--force]]  create $PIAYN_HOME (700); --import-pi copies Pi's models.json once (600),
 //                                       keeping apiKey as a $ENV reference (a literal key is never copied)
 //   piayn token                         create a new login token (printed once, stored hashed); logs out all sessions
-//   piayn serve [--host 127.0.0.1|100.101.102.103] [--port 8788] [--model ID] [--sandbox-net proxy|off]
+//   piayn serve [--host 127.0.0.1|100.101.102.103] [--port 8788] [--model ID] [--sandbox-net proxy|allowlist|off]
+//               [--secure-cookie]
 // Global: --home DIR  (precedence: --home > $PIAYN_HOME > ~/.piayn)
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -39,10 +40,25 @@ if (cmd === "init") {
     let replaced = 0;
     const isRef = (v: unknown) => typeof v === "string" && /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(v);
     const fix = (o: any) => { if (o && typeof o === "object" && "apiKey" in o && !isRef(o.apiKey)) { o.apiKey = "$CLIPROXYAPI_API_KEY"; replaced++; } };
-    for (const prov of Object.values<any>(cfg.providers ?? {})) { fix(prov); for (const m of prov?.models ?? []) fix(m); }
+    // Headers: a literal value that looks secret is never written; it becomes a "$PIAYN_HDR_<NAME>" reference that the
+    // user must export (only header names are printed). Non-secret literals (e.g. X-Title) are kept.
+    const { headerLooksSecret } = await import("../src/models.ts");
+    const hdrRefs: string[] = [];
+    const fixHeaders = (o: any) => {
+      if (!o?.headers || typeof o.headers !== "object") return;
+      for (const [name, value] of Object.entries<any>(o.headers)) {
+        if (typeof value === "string" && !isRef(value) && headerLooksSecret(name, value)) {
+          const ref = `$PIAYN_HDR_${name.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;
+          o.headers[name] = ref;
+          hdrRefs.push(`${name} -> ${ref}`);
+        }
+      }
+    };
+    for (const prov of Object.values<any>(cfg.providers ?? {})) { fix(prov); fixHeaders(prov); for (const m of prov?.models ?? []) { fix(m); fixHeaders(m); } }
     writeFileSync(target, `${JSON.stringify(cfg, null, 2)}\n`, { mode: 0o600 });
     chmodSync(target, 0o600);
     if (replaced) console.log(`replaced ${replaced} literal apiKey value(s) with the $CLIPROXYAPI_API_KEY reference`);
+    if (hdrRefs.length) console.log(`replaced secret-looking header literal(s) with env references (export them before serve): ${hdrRefs.join(", ")}`);
     console.log(`imported models.json -> ${target} (600, ${Object.keys(cfg.providers ?? {}).length} provider(s)); key not shown`);
   } else if (!existsSync(target)) {
     console.log(`next: create ${target} (Pi models.json schema, provider "cliproxyapi") or run: piayn init --import-pi`);
@@ -53,9 +69,10 @@ if (cmd === "init") {
   process.stdout.write(`${createToken(paths.data)}\n`);
 } else if (cmd === "serve") {
   const sandboxNet = () => {
-    const v = flag("sandbox-net", process.env.PIAYN_SANDBOX_NET ?? "proxy");
-    if (v !== "proxy" && v !== "off") fail(`--sandbox-net must be "proxy" or "off" (got ${v})`, 2);
-    return v as "proxy" | "off";
+    const v = flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined);
+    if (v === undefined) return undefined; // DEFAULT_SANDBOX_NET in src/sandbox.ts
+    if (v !== "proxy" && v !== "allowlist" && v !== "off") fail(`--sandbox-net must be "proxy", "allowlist" or "off" (got ${v})`, 2);
+    return v as "proxy" | "allowlist" | "off";
   };
   const { serve } = await import("../src/server.ts");
   const { LockHeld } = await import("../src/lock.ts");
@@ -68,10 +85,11 @@ if (cmd === "init") {
       allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").filter(Boolean),
       sandboxNet: sandboxNet(),
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls
+      secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
     });
   } catch (e: any) {
     fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : 1);
   }
 } else {
-  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn serve [--host H] [--port P] [--model ID] [--sandbox-net proxy|off]   (global: --home DIR)", 2);
+  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn serve [--host H] [--port P] [--model ID] [--sandbox-net proxy|allowlist|off] [--secure-cookie]   (global: --home DIR)", 2);
 }

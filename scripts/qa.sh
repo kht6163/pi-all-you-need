@@ -3,14 +3,14 @@
 #   Phase A: stub model (PIAYN_STUB=1): no model calls at all. Auth, SSE, static, tools, sandbox network, masking,
 #            spill files, crash/resume, token rotation, rate limits.
 #   Phase B: ONE short real-model turn (2 requests) through CLIProxyAPI.
-# Usage: scripts/qa.sh   (env: QA_PORT [8791], QA_HOST [100.101.102.103], QA_HOME; phase B needs CLIPROXYAPI_API_KEY and
+# Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [8792], PIAYN_QA_HOST [100.101.102.103], QA_HOME; phase B needs CLIPROXYAPI_API_KEY and
 #                         ~/.pi/agent/models.json to import; QA_SKIP_REAL=1 skips it)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
 BUN=$(bun -e 'console.log(process.execPath)')   # the real binary: /usr/local/bin/bun is a non-exec'ing shim
 QH=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
-PORT=${QA_PORT:-8791}; HOST=${QA_HOST:-100.101.102.103}; TS=100.101.102.103
+PORT=${PIAYN_QA_PORT:-${QA_PORT:-8792}}; HOST=${PIAYN_QA_HOST:-${QA_HOST:-100.101.102.103}}; TS=${PIAYN_QA_TAILSCALE:-100.101.102.103}
 LOG=$QH/qa-run.log
 STUB_SECRET="stub-secret-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 PASS=0; FAIL=0
@@ -94,10 +94,12 @@ ET=$(echo "$HH" | grep -i '^etag:' | cut -d' ' -f2 | tr -d '\r')
 JS=$(curl -s $B/ | grep -o '/assets/app\.[0-9a-f]*\.js'); CSS=$(curl -s $B/ | grep -o '/assets/app\.[0-9a-f]*\.css')
 check "HTML: no-cache + ETag, not compressed" bash -c "echo '$HH' | grep -qi '^cache-control: no-cache' && [ -n '$ET' ] && ! echo '$HH' | grep -qi '^content-encoding'"
 check "HTML revalidation -> 304" test "$(code -H "If-None-Match: $ET" $B/)" = 304
-JH=$(hdr -H 'Accept-Encoding: gzip, br' $B$JS); JET=$(echo "$JH" | grep -i '^etag:' | cut -d' ' -f2 | tr -d '\r')
+JH=$(hdr -H 'Accept-Encoding: gzip' $B$JS); JET=$(echo "$JH" | grep -i '^etag:' | cut -d' ' -f2 | tr -d '\r')
 check "JS ($JS): gzip + Vary + immutable" bash -c "echo '$JH' | grep -qi '^content-encoding: gzip' && echo '$JH' | grep -qi '^vary: accept-encoding' && echo '$JH' | grep -qi 'immutable'"
 check "JS revalidation -> 304" test "$(code -H 'Accept-Encoding: gzip' -H "If-None-Match: $JET" $B$JS)" = 304
 check "CSS gzip" bash -c "curl -s -D - -o /dev/null -H 'Accept-Encoding: gzip' $B$CSS | grep -qi '^content-encoding: gzip'"
+check "favicon: /favicon.ico and /favicon.svg -> 200 image/svg+xml, linked from index.html" bash -c "curl -s -D - -o /dev/null $B/favicon.ico | grep -qi '^content-type: image/svg+xml' && [ \$(curl -s -o /dev/null -w %{http_code} $B/favicon.svg) = 200 ] && curl -s $B/ | grep -q 'rel=\"icon\"'"
+check "JS brotli when the client offers br (browsers do so only over https)" bash -c "curl -s -D - -o /dev/null -H 'Accept-Encoding: gzip, deflate, br' $B$JS | grep -qi '^content-encoding: br'"
 check "app.js has no secure-context-only API without fallback" bash -c "! grep -nE 'crypto\.subtle|navigator\.clipboard|serviceWorker|Notification' public/app.js && grep -q 'getRandomValues' public/app.js"
 SID=$(newsess)
 SH=$(curl -s -D - -o /dev/null -m 1 -H 'Accept-Encoding: gzip' "${AUTH[@]}" $B/api/sessions/$SID/events; true)
@@ -117,9 +119,23 @@ check "bash cannot read ~/.pi or PIAYN_HOME models.json" bash -c "! grep -q 'pro
 S9=$(newsess); send $S9 'STUB_TOOL:read {"path":"../models.json"}'; wait_idle $S9
 check "read tool: ../models.json denied" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$S9/state | jq -e '.items[]|select(.type==\"tool\" and .status==\"error\")' >/dev/null"
 
+echo "== 5b. execution path is not over-masked (code reaches files/commands verbatim; display may differ)"
+SR2=$(newsess)
+FP=$(printf '%s\n' 'const token = getToken();' 'password = input()' 'headers["Authorization"] = `Bearer ${t}`' 'config.apiKey = loadKey();' \
+  'def check(password=default_password):' '  apiKey: process.env.OPENAI_API_KEY,' 'max_tokens = 4096' 'export GITHUB_TOKEN=$GH_TOKEN')
+send $SR2 "STUB_TOOL:write $(jq -cn --arg c "$FP" '{path:"fp/code.txt",content:$c}')"; wait_idle $SR2
+check "write: all 8 false-positive lines on disk verbatim" bash -c "[ \"\$(cat '$QH/workspace/fp/code.txt')\" = \"\$(printf '%s' \"\$1\")\" ]" _ "$FP"
+send $SR2 'STUB_READ_EDIT:fp/code.txt'; for _ in $(seq 1 100); do [ "$(state $SR2 | jq '[.items[]|select(.type=="tool")]|length')" -ge 3 ] && [ "$(state $SR2 | jq -r .busy)" = false ] && break; sleep 0.1; done
+check "read then edit of that file succeeds (first line edited)" bash -c "[ \"\$(head -1 '$QH/workspace/fp/code.txt')\" = 'const token = getToken(); // edited' ] && curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SR2/state | jq -e '[.items[]|select(.type==\"tool\" and .name==\"edit\" and .status==\"done\")]|length==1' >/dev/null"
+send $SR2 "STUB_BASH:printf '%s\n' 'const token = getToken();' 'password = input()' 'max_tokens = 4096' > fp/bash.txt; export GITHUB_TOKEN=\$GH_TOKEN; echo \"gh=[\$GITHUB_TOKEN]\""; wait_idle $SR2
+check "bash: command ran unaltered (file verbatim, \$GH_TOKEN expanded empty)" bash -c "[ \"\$(cat '$QH/workspace/fp/bash.txt')\" = \"\$(printf '%s\n' 'const token = getToken();' 'password = input()' 'max_tokens = 4096')\" ] && curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SR2/state | grep -qF 'gh=[]'"
+send $SR2 'config.apiKey = loadKey(); def check(password=default_password): apiKey: process.env.OPENAI_API_KEY,'; wait_idle $SR2
+check "user input persisted verbatim (SQLite holds the code as typed)" bash -c "grep -qaF 'config.apiKey = loadKey(); def check(password=default_password): apiKey: process.env.OPENAI_API_KEY,' '$QH'/data/piayn.sqlite*"
+check "display keeps the code too (no punctuation swallowed)" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SR2/state | jq -r '.items[]|select(.type==\"user\")|.text' | grep -qxF 'config.apiKey = loadKey(); def check(password=default_password): apiKey: process.env.OPENAI_API_KEY,'"
+
 echo "== 6. sandbox network from the bash tool (proxy mode)"
 SN=$(newsess)
-send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"'
+send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; for u in https://registry.npmjs.org/left-pad http://127.0.0.1:2375/version https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'
 wait_idle $SN; toolout $SN > "$QH/net.txt"; sed 's/^/   /' "$QH/net.txt"
 check "registry.npmjs.org via proxy -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/net.txt"
 check "example.com via proxy -> 200" grep -q '^https://example.com/ 200' "$QH/net.txt"
@@ -127,7 +143,10 @@ for u in http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100
   check "blocked: $u" bash -c "grep -F '$u ' '$QH/net.txt' | grep -Eq ' (403|400|000)\$'"
 done
 check "direct connection (no proxy) to 127.0.0.1:2375 fails" grep -q '^direct 000' "$QH/net.txt"
-check "proxy log shows denials" grep -q 'proxy deny' "$LOG"
+check "deny response is generic (no IP or resolution detail)" grep -qx 'denybody \[piayn proxy: destination not allowed\]' "$QH/net.txt"
+check "details only in logs/proxy.log (600)" bash -c "grep -q 'deny' '$QH/logs/proxy.log' && grep -q '127.0.0.1' '$QH/logs/proxy.log' && [ \$(stat -c %a '$QH/logs/proxy.log') = 600 ]"
+check "node v20 fetch via preload: registry 200" grep -q '^nodefetch https://registry.npmjs.org/left-pad 200$' "$QH/net.txt"
+check "node fetch: 127.0.0.1:2375 and localtest.me blocked" bash -c "grep -q '^nodefetch http://127.0.0.1:2375/version fail$' '$QH/net.txt' && grep -q '^nodefetch https://localtest.me/ fail$' '$QH/net.txt'"
 
 echo "== 7. masking before persist + spill files"
 SM=$(newsess)
@@ -213,6 +232,8 @@ echo "== 12. rate limit on failed token checks (login AND Bearer share it)"
 codes=""; for i in 1 2 3 4 5 6; do codes="$codes $(code -H 'Authorization: Bearer wrong-token' $B/api/sessions)"; done
 check "Bearer failures: 5x401 then 429 ($codes)" test "$codes" = " 401 401 401 401 401 429"
 check "login also limited now -> 429" test "$(code -X POST -H "$O" -H 'content-type: application/json' -d '{"token":"x"}' $B/api/login)" = 429
+check "valid token still passes while limited: Bearer 200, login 200" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} -H 'Authorization: Bearer $T' $B/api/sessions) = 200 ] && [ \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -H 'content-type: application/json' -d '{\"token\":\"$T\"}' $B/api/login) = 200 ]"
+check "bad token still 429 after the good one" test "$(code -H 'Authorization: Bearer wrong-token' $B/api/sessions)" = 429
 stop
 
 echo "== 13. --host ::1 and --sandbox-net off"
@@ -223,6 +244,17 @@ start "$HOST" --sandbox-net off || bad "start with --sandbox-net off"
 SO=$(newsess); send $SO 'STUB_BASH:echo "proxy=${HTTPS_PROXY:-none} $(curl -s -m 5 -o /dev/null -w %{http_code} https://registry.npmjs.org/)"'; wait_idle $SO
 check "network off: no proxy env, registry unreachable" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SO/state | grep -q 'proxy=none 000'"
 check "network off: no proxy socket" test ! -e "$QH/data/run/proxy/proxy.sock"
+stop
+
+echo "== 13b. --sandbox-net allowlist (list: registry.npmjs.org, *.example.org, 127.0.0.1, localtest.me)"
+printf '%s\n' '# test list' 'registry.npmjs.org' '*.example.org' '127.0.0.1' 'localtest.me' > "$QH/sandbox-allowlist.txt"
+start "$HOST" --sandbox-net allowlist || bad "start with --sandbox-net allowlist"
+SA=$(newsess); send $SA 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ https://github.com/ http://127.0.0.1:2375/version https://localtest.me/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done'; wait_idle $SA
+toolout $SA > "$QH/allow.txt"; sed 's/^/   /' "$QH/allow.txt"
+check "allowlist: listed registry.npmjs.org -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/allow.txt"
+check "allowlist: unlisted example.com, github.com blocked" bash -c "grep -Eq '^https://example.com/ (403|000)\$' '$QH/allow.txt' && grep -Eq '^https://github.com/ (403|000)\$' '$QH/allow.txt'"
+check "allowlist: listed 127.0.0.1 / localtest.me still blocked by IP rules" bash -c "grep -Eq '^http://127.0.0.1:2375/version (403|000)\$' '$QH/allow.txt' && grep -Eq '^https://localtest.me/ (403|000)\$' '$QH/allow.txt'"
+check "allowlist: proxy log names the reason" grep -q 'not in allowlist' "$QH/logs/proxy.log"
 stop
 
 if [ "${QA_SKIP_REAL:-0}" != 1 ]; then

@@ -1,5 +1,12 @@
 // maskSecrets copied from /workspace/archive/pi-pocket-wiki/wiki.ts (Secrets section), plus exact-value masking of
-// secrets this server knows about (the CLIProxyAPI key, the login token).
+// secrets this server knows about (the CLIProxyAPI key, header env values, the login token).
+//
+// Two levels:
+// - maskExec (execution path: tool-call arguments, user input given to the agent, tool results incl. read, every
+//   message the model sees and pi-durable persists): exact known secret values + high-confidence vendor-prefix
+//   patterns (SECRET_PATTERNS) only. No heuristics, so `const token = getToken();` or `password = input()` stay
+//   byte-identical and read -> edit round-trips work.
+// - maskAll (display: UI/SSE view, logs, titles): maskExec + the assignment/Bearer/URL heuristics.
 export const SECRET_PATTERNS: RegExp[] = [
     /\bsk-ant-[A-Za-z0-9_-]{16,}/g,
     /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g,
@@ -13,7 +20,10 @@ export const SECRET_PATTERNS: RegExp[] = [
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 // key = value / key: value / "key": "value". Which names count is up to secretName: whole words only.
-const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"'`,;]{6,})/g;
+// The value never includes brackets, parentheses, colons, "=" or "$", so code punctuation is never swallowed.
+const ASSIGNMENT = /\b([A-Za-z][A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"'`,;()[\]{}<>=:$][^\s"'`,;()[\]{}<>]{5,})/g;
+/** A code expression rather than a literal: a (dotted) identifier without digits, e.g. `default_password`, `form.password.value`. */
+const IDENTIFIER_EXPR = /^[A-Za-z_][A-Za-z_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 /** Words that make a name a secret on their own (`GITHUB_TOKEN`, `client_secret`, `authorization`). */
 const SECRET_WORDS = new Set(["apikey", "secret", "token", "password", "passwd", "pwd", "authorization", "credential", "credentials"]);
 /** Pairs of words that do (`api_key`, `apiKey`, `access-key`, `private_key`). */
@@ -61,13 +71,16 @@ export function maskSecrets(text: string): { text: string; count: number } {
         count++;
         return `${head}[REDACTED]`;
     });
-    out = out.replace(ASSIGNMENT, (whole, name: string, glue: string, value: string) => {
+    out = out.replace(ASSIGNMENT, (whole, name: string, glue: string, value: string, offset: number, all: string) => {
+        const next = all[offset + whole.length] ?? "";
         if (
             !secretName(name) ||
+            next === "(" || next === "." || // a call or member access: `loadKey()`, `obj.method`
+            IDENTIFIER_EXPR.test(value) ||
             /^(OLD)?PWD$/.test(name) || // the shell's working-directory variables, not passwords
             value.startsWith("[REDACTED]") ||
             /^(Bearer|Basic)$/i.test(value) ||
-            /^\$\{?[A-Z_]+\}?$/.test(value) ||
+            /^\$\{?[A-Za-z0-9_]+\}?$/.test(value) ||
             /^[\d_.,]+$/.test(value) ||
             /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
         ) {
@@ -87,56 +100,85 @@ export function registerSecret(value: string | undefined): void {
     if (value && value.length >= 8) known.add(value);
 }
 
-/** Exact known secret values first (API key, $ENV-referenced values), then the patterns. */
-export function maskAll(text: string): string {
+const maskKnown = (text: string) => {
     let out = text;
     for (const s of known) if (out.includes(s)) out = out.split(s).join("[REDACTED]");
-    return maskSecrets(out).text;
+    return out;
+};
+
+/** True if the text contains an exact registered secret value. */
+export function containsKnownSecret(text: string): boolean {
+    for (const s of known) if (text.includes(s)) return true;
+    return false;
 }
 
-/** Deep-mask every string inside a JSON-like value. */
-export function maskDeep<T>(value: T): T {
-    if (typeof value === "string") return maskAll(value) as T;
+/** Execution level: exact known secret values, then high-confidence vendor-prefix patterns. Nothing heuristic. */
+export function maskExec(text: string): string {
+    let out = maskKnown(text);
+    for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, "[REDACTED]");
+    return out;
+}
+
+/** Display level (UI, logs): exact known secret values first, then every pattern and heuristic. */
+export function maskAll(text: string): string {
+    return maskSecrets(maskKnown(text)).text;
+}
+
+const deep = (fn: (s: string) => string) => function walk<T>(value: T): T {
+    if (typeof value === "string") return fn(value) as T;
     if (value instanceof Uint8Array) return value;
-    if (Array.isArray(value)) return value.map((v) => maskDeep(v)) as T;
+    if (Array.isArray(value)) return value.map((v) => walk(v)) as T;
     if (value && typeof value === "object") {
         const out: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(value)) out[k] = maskDeep(v);
+        for (const [k, v] of Object.entries(value)) out[k] = walk(v);
         return out as T;
     }
     return value;
-}
+};
+/** Deep display-level masking of every string inside a JSON-like value. */
+export const maskDeep: <T>(value: T) => T = deep(maskAll);
+/** Deep execution-level masking. */
+export const maskExecDeep: <T>(value: T) => T = deep(maskExec);
 
 export const HOLD_BACK = 128;
 /**
  * The part of a growing text that is safe to show while it streams: everything up to the last whitespace at least
  * HOLD_BACK characters before the end (secrets do not contain whitespace, so no secret straddles the cut), masked.
  */
-export function maskedStreamingPrefix(text: string): string {
+export function maskedStreamingPrefix(text: string, mask: (s: string) => string = maskExec): string {
+    const cut = safeCut(text);
+    return cut <= 0 ? "" : mask(text.slice(0, cut));
+}
+
+/**
+ * Length of the prefix that can be masked and released now: up to the last whitespace at least HOLD_BACK characters
+ * before the end, and never past the start of an unterminated PEM private-key block (which spans lines).
+ */
+function safeCut(text: string): number {
     const limit = text.length - HOLD_BACK;
-    if (limit <= 0) return "";
-    const cut = Math.max(text.lastIndexOf(" ", limit), text.lastIndexOf("\n", limit), text.lastIndexOf("\t", limit));
-    return cut <= 0 ? "" : maskAll(text.slice(0, cut + 1));
+    if (limit <= 0) return 0;
+    let cut = Math.max(text.lastIndexOf(" ", limit), text.lastIndexOf("\n", limit), text.lastIndexOf("\t", limit)) + 1;
+    const begin = text.lastIndexOf("-----BEGIN", cut);
+    if (begin >= 0 && !/-----END [A-Z ]*PRIVATE KEY-----/.test(text.slice(begin))) cut = Math.min(cut, begin);
+    return cut;
 }
 
 /** Masks streamed chunks: holds back the unsafe tail until more text arrives or flush() is called. */
 export class StreamMasker {
     private pending = "";
-    constructor(private emit: (text: string) => void) {}
+    constructor(private emit: (text: string) => void, private mask: (s: string) => string = maskExec) {}
     push(chunk: string) {
         this.pending += chunk;
-        const limit = this.pending.length - HOLD_BACK;
-        if (limit <= 0) return;
-        const cut = Math.max(this.pending.lastIndexOf(" ", limit), this.pending.lastIndexOf("\n", limit), this.pending.lastIndexOf("\t", limit));
+        const cut = safeCut(this.pending);
         if (cut <= 0) {
             if (this.pending.length > 64 * 1024) this.flush(); // no whitespace at all for 64 KB: emit masked anyway
             return;
         }
-        const out = this.pending.slice(0, cut + 1);
-        this.pending = this.pending.slice(cut + 1);
-        this.emit(maskAll(out));
+        const out = this.pending.slice(0, cut);
+        this.pending = this.pending.slice(cut);
+        this.emit(this.mask(out));
     }
     flush() {
-        if (this.pending) { const out = this.pending; this.pending = ""; this.emit(maskAll(out)); }
+        if (this.pending) { const out = this.pending; this.pending = ""; this.emit(this.mask(out)); }
     }
 }

@@ -1,7 +1,7 @@
 // piayn web UI: login (token -> HttpOnly cookie), session list, chat with live tool calls over SSE.
 "use strict";
 const $ = (id) => document.getElementById(id);
-const icons = { pending: "…", running: "⏳", done: "✓", error: "✗", interrupted: "⚠" };
+const icons = { pending: "…", running: "⏳", done: "✓", error: "✗", interrupted: "⚠", aborted: "■" };
 let current = null, events = null;
 
 // crypto.randomUUID needs a secure context (https or localhost); over plain http on the Tailscale IP it is undefined.

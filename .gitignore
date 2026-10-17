@@ -1,11 +1,33 @@
+# dependencies
 node_modules/
+# runtime state (normally under $PIAYN_HOME, but never commit a project-local one either)
+data/
+run/
+spill/
+logs/
+workspace/
+scratch/
 *.sqlite
 *.sqlite-*
-*.sqlite*
-data/
-scratch/
+*.db
+*.db-*
+*.lock.pid
+piayn.lock
+auth.json
+sessions.json
+models.json
+sandbox-allowlist.txt
+fs-helper.js
+*.sock
+*.log
+*.log.[0-9]
+# secrets / tokens
 .env
 .env*
-logs/
-*.log
-workspace/
+.tok
+*.tok
+*.pem
+*.key
+# test artifacts
+*.png
+/tmp/

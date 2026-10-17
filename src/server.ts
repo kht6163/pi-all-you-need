@@ -1,5 +1,5 @@
 // HTTP server (Bun.serve): static UI, cookie login, JSON API, SSE per session.
-import { appendFileSync, chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ensureDirs, resolvePaths, sandboxMaskList } from "./home.ts";
 import { context, createSession, getSession, listSessions, openAgent, sendMessage, summarize, type Agent } from "./agent.ts";
@@ -7,20 +7,29 @@ import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { maskAll, registerSecret } from "./mask.ts";
 import { validateModelsConfig } from "./models.ts";
-import { startProxy } from "./netproxy.ts";
-import { bwrapAvailable, reapProcessGroups, SandboxFs, type SandboxNet, writeSandboxShell } from "./sandbox.ts";
+import { createAllowlist, startProxy } from "./netproxy.ts";
+import { rotatingLog } from "./logfile.ts";
+import { bwrapAvailable, DEFAULT_SANDBOX_NET, reapProcessGroups, SandboxFs, type SandboxNet, writeSandboxShell } from "./sandbox.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 
-export type ServeOptions = { host: string; port: number; home: string; modelId: string; allowedOrigins: string[]; sandboxNet?: SandboxNet; stub?: boolean };
+export type ServeOptions = {
+  host: string; port: number; home: string; modelId: string; allowedOrigins: string[]; sandboxNet?: SandboxNet; stub?: boolean;
+  /** Always mark the session cookie Secure (use behind an https front end). Otherwise Secure only on https requests. */
+  secureCookie?: boolean;
+};
 export const MAX_REQUEST_BODY = 1024 * 1024; // 1 MiB; messages are capped at 200 KB below
 
 const COOKIE = "piayn_session";
-let logFile: string | undefined;
+let writeLog: ((line: string) => void) | undefined;
+let writeProxyLog: ((line: string) => void) | undefined;
+const stamp = () => `[${new Date().toISOString()}] [pid ${process.pid}]`;
 const log = (...a: unknown[]) => {
-  const line = `[${new Date().toISOString()}] [pid ${process.pid}] ${a.map((x) => maskAll(typeof x === "string" ? x : JSON.stringify(x))).join(" ")}`;
+  const line = `${stamp()} ${a.map((x) => maskAll(typeof x === "string" ? x : JSON.stringify(x))).join(" ")}`;
   console.log(line);
-  if (logFile) try { appendFileSync(logFile, `${line}\n`, { mode: 0o600 }); } catch {}
+  writeLog?.(line);
 };
+/** Proxy decisions go to their own size-capped file (logs/proxy.log, 1 MiB, 2 old files kept), not the console. */
+const proxyLog = (l: string) => writeProxyLog?.(`${stamp()} ${maskAll(l)}`);
 
 // Last-resort handlers: log (masked) instead of dying silently or printing a secret-bearing stack.
 let handlersInstalled = false;
@@ -28,11 +37,22 @@ function installCrashHandlers() {
   if (handlersInstalled) return;
   handlersInstalled = true;
   process.on("unhandledRejection", (e: any) => log("unhandledRejection:", String(e?.stack ?? e?.message ?? e)));
-  process.on("uncaughtException", (e: any) => log("uncaughtException:", String(e?.stack ?? e?.message ?? e)));
+  process.on("uncaughtException", (e: any) => {
+    log("uncaughtException (exiting):", String(e?.stack ?? e?.message ?? e));
+    process.exit(70); // state may be inconsistent: exit nonzero; the flock is released by the kernel, restart resumes
+  });
 }
 
 /** "http://host:port" with IPv6 literals bracketed. */
 export const originFor = (scheme: string, host: string, port: number) => `${scheme}://${host.includes(":") ? `[${host}]` : host}:${port}`;
+
+const ALLOWLIST_TEMPLATE = `# piayn sandbox allowlist (used with --sandbox-net allowlist / PIAYN_SANDBOX_NET=allowlist).
+# One host per line; "#" starts a comment. "example.com" allows exactly that host; "*.example.com" allows every
+# subdomain (not example.com itself). The IP deny rules (private, loopback, CGNAT, this box, ...) still apply.
+# Edits take effect immediately (no restart). Nothing is allowed until you add entries, for example:
+# registry.npmjs.org
+# *.github.com
+`;
 
 export async function serve(opts: ServeOptions) {
   installCrashHandlers();
@@ -42,13 +62,14 @@ export async function serve(opts: ServeOptions) {
   if (opts.host === "0.0.0.0" || opts.host === "::" || opts.host === "") throw new Error("refusing to bind all interfaces");
   const paths = resolvePaths(opts.home);
   ensureDirs(paths);
-  logFile = join(paths.logs, "server.log");
+  writeLog = rotatingLog(join(paths.logs, "server.log"), { maxBytes: 10 * 1024 * 1024, keep: 2 });
+  writeProxyLog = rotatingLog(join(paths.logs, "proxy.log"), { maxBytes: 1024 * 1024, keep: 2 });
   const masks = sandboxMaskList(paths.root);
   const insideAny = (p: string, d: string) => p === d || p.startsWith(`${d}/`);
   if (insideAny(paths.workspace, paths.data) || insideAny(paths.data, paths.workspace) || masks.some((m) => m !== paths.root && insideAny(paths.workspace, m) && !insideAny(m, paths.root))) {
     throw new Error(`workspace ${paths.workspace} overlaps piayn data or a masked directory`);
   }
-  const net: SandboxNet = opts.sandboxNet ?? "proxy";
+  const net: SandboxNet = opts.sandboxNet ?? DEFAULT_SANDBOX_NET;
   const lock = acquireLock(join(paths.data, "piayn.lock"));
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
 
@@ -69,10 +90,18 @@ export async function serve(opts: ServeOptions) {
   // Sandbox egress: the proxy listens only on a unix socket under data/run/proxy (700), bind-mounted into sandboxes.
   let proxy: { close: () => void } | undefined;
   const proxySocket = join(paths.proxyDir, "proxy.sock");
-  if (net === "proxy") {
-    try { proxy = await startProxy(proxySocket, (l) => log(l)); } catch (e: any) { lock.release(); throw new Error(`sandbox proxy: ${e.message}`); }
+  const allowlistFile = join(paths.root, "sandbox-allowlist.txt");
+  if (net !== "off") {
+    let allowHost: ((h: string) => boolean) | undefined;
+    if (net === "allowlist") {
+      if (!existsSync(allowlistFile)) writeFileSync(allowlistFile, ALLOWLIST_TEMPLATE, { mode: 0o600 });
+      const list = createAllowlist(allowlistFile);
+      allowHost = (h) => list.allows(h);
+      log(`sandbox allowlist ${allowlistFile}: ${list.size()} entr${list.size() === 1 ? "y" : "ies"} (re-read on change)`);
+    }
+    try { proxy = await startProxy(proxySocket, proxyLog, { allowHost }); } catch (e: any) { lock.release(); throw new Error(`sandbox proxy: ${e.message}`); }
   } else rmSync(proxySocket, { force: true });
-  const layout = { workspace: paths.workspace, masks, net, proxySocket: net === "proxy" ? proxySocket : undefined, runDir: paths.run };
+  const layout = { workspace: paths.workspace, masks, net, proxySocket: net !== "off" ? proxySocket : undefined, runDir: paths.run };
   const shellPath = writeSandboxShell(paths.run, paths.pgids, layout);
 
   // File tools run their I/O in a helper inside the same sandbox (no network), bundled once per start.
@@ -85,7 +114,9 @@ export async function serve(opts: ServeOptions) {
 
   const netNote = net === "proxy"
     ? "Network: only public HTTP(S) through a filtering proxy (already configured via HTTPS_PROXY); local/private addresses are blocked."
-    : "Network: none (sandbox networking is off).";
+    : net === "allowlist"
+      ? "Network: only HTTPS/HTTP to allowlisted public hosts through a filtering proxy (already configured via HTTPS_PROXY)."
+      : "Network: none (sandbox networking is off).";
   const dbPath = join(paths.data, "piayn.sqlite");
   const agent: Agent = await openAgent({ dbPath, workspace: paths.workspace, shellPath, masks, modelId: opts.modelId, log, fs, spillDir: paths.spill, stub: opts.stub, netNote });
   for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
@@ -187,7 +218,8 @@ export async function serve(opts: ServeOptions) {
       if (stateChanging) {
         if (origin !== null ? !allowedOrigins.has(origin) : bearer === undefined) return json(403, { error: "origin not allowed" });
       }
-      // Failed token checks (login form AND Bearer header) share one per-IP limit: 5 failures per minute.
+      // Failed token checks (login form AND Bearer header) share one per-IP limit: after 5 failures in a minute further
+      // wrong tokens get 429. The check itself always runs first, so the correct token is never locked out.
       const ip = srv.requestIP(req)?.address ?? "?";
       const limited = () => { const f = failures.get(ip); return f !== undefined && f.until > Date.now() && f.n >= 5; };
       const failed = () => {
@@ -198,17 +230,24 @@ export async function serve(opts: ServeOptions) {
       };
       // The server never stores the token, only its hash; once it has seen it (a valid login / Bearer), the exact value
       // is registered for masking so it can never show up in logs, tool output or the UI.
-      const tokenOk = (t: unknown) => { const ok = auth.checkToken(t); if (ok) { registerSecret(t as string); failures.delete(ip); } return ok; };
+      const tokenOk = (t: unknown) => { const ok = auth.checkToken(t); if (ok) registerSecret(t as string); return ok; };
       if (url.pathname === "/api/login" && req.method === "POST") {
-        if (limited()) return json(429, { error: "too many attempts; wait a minute" });
         const body = await req.json().catch(() => ({}));
-        if (!tokenOk(body?.token)) { failed(); return json(401, { error: "invalid token" }); }
-        const secure = url.protocol === "https:" ? "; Secure" : "";
+        // Compare first (constant time): a valid token always passes; only failures are counted and throttled.
+        if (!tokenOk(body?.token)) {
+          if (limited()) return json(429, { error: "too many attempts; wait a minute" });
+          failed();
+          return json(401, { error: "invalid token" });
+        }
+        const secure = opts.secureCookie || url.protocol === "https:" ? "; Secure" : "";
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=${auth.newSession()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * 24 * 3600}${secure}` });
       }
       if (bearer !== undefined) {
-        if (limited()) return json(429, { error: "too many attempts; wait a minute" });
-        if (!tokenOk(bearer)) { failed(); return json(401, { error: "unauthorized" }); }
+        if (!tokenOk(bearer)) {
+          if (limited()) return json(429, { error: "too many attempts; wait a minute" });
+          failed();
+          return json(401, { error: "unauthorized" });
+        }
       }
       const cookie = cookieOf(req);
       const isValid = () => (bearer !== undefined ? auth.checkToken(bearer) : auth.checkSession(cookie)); // re-checked by SSE

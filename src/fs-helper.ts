@@ -4,6 +4,7 @@
 // never reach ~/.pi, $PIAYN_HOME, ~/.ssh, etc.: there is nothing there to reach (no TOCTOU window to the host fs).
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { stat } from "node:fs/promises";
 
 const workspace = process.argv[2]!;
 const env: any = new NodeExecutionEnv({ cwd: workspace });
@@ -24,7 +25,25 @@ const result = (r: any) => (r && typeof r === "object" && "ok" in r)
 const ALLOWED = new Set(["absolutePath", "canonicalPath", "exists", "fileInfo", "readTextFile", "readTextLines", "readBinaryFile",
   "writeFile", "appendFile", "truncateFile", "flushFile", "createDir", "remove", "renameFile", "listDir"]);
 
+// Operations that open the file's contents. A FIFO, device or socket would block (or worse) instead of behaving like a
+// file, so they are refused up front; a non-existent path is left to the operation (writes create regular files).
+const CONTENT_OPS = new Set(["readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile", "flushFile", "openBinaryReader"]);
+async function nonRegular(path: string): Promise<string | undefined> {
+  try {
+    const st = await stat(path); // follows symlinks: inside the sandbox they can only point at sandbox paths
+    if (st.isFile() || st.isDirectory()) return undefined;
+    return st.isFIFO() ? "a FIFO" : st.isSocket() ? "a socket" : st.isCharacterDevice() || st.isBlockDevice() ? "a device" : "not a regular file";
+  } catch {
+    return undefined;
+  }
+}
+
 async function call(m: string, a: any[]): Promise<unknown> {
+  if (CONTENT_OPS.has(m) && typeof a[0] === "string") {
+    const kind = await nonRegular(a[0]);
+    if (kind) return { ok: false, error: { code: "invalid", message: `refusing to open ${kind}: ${a[0]}`, path: a[0] } };
+  }
+  if (m === "__sleep") { await new Promise((r) => setTimeout(r, Number(a[0]) || 0)); return { ok: true, value: null }; } // tests
   if (ALLOWED.has(m)) return result(await env[m](...a.map(dec), ctx));
   if (m === "openBinaryReader") {
     const r = await env.openBinaryReader(a[0], a[1], ctx);
