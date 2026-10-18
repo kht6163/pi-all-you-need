@@ -2520,4 +2520,24 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(html).not.toMatch(/https?:\/\//);
     expect([...html.matchAll(/(?:src|href)="([^"]*)"/g)].map((m) => m[1]).filter((u) => !/^(\/|#|\{\{)/.test(u))).toEqual([]);
   });
+  test("session list: title fallback, relative time (오늘/어제/date) and day groups in local time, search filter", () => {
+    expect([UI.sessionTitle("  fix   the\nbug "), UI.sessionTitle("(untitled)"), UI.sessionTitle(""), UI.sessionTitle(undefined)]).toEqual(["fix the bug", "새 세션", "새 세션", "새 세션"]);
+    const now = new Date(2026, 9, 18, 9, 30).getTime(); // local time, so the test holds in any TZ
+    const at = (...a: number[]) => new Date(...(a as [number, number, number, number, number])).getTime();
+    expect([
+      UI.relTime(now - 20_000, now), UI.relTime(now - 5 * 60_000, now), UI.relTime(at(2026, 9, 18, 0, 10), now),
+      UI.relTime(at(2026, 9, 17, 23, 20), now), UI.relTime(at(2026, 9, 17, 0, 5), now), UI.relTime(at(2026, 9, 17, 12, 0), now),
+      UI.relTime(at(2026, 9, 3, 8, 0), now), UI.relTime(at(2025, 11, 31, 8, 0), now), UI.relTime(0, now),
+    ]).toEqual(["방금", "5분 전", "9시간 전", "어제 오후 11:20", "어제 오전 12:05", "어제 오후 12:00", "10월 3일", "2025. 12. 31.", ""]);
+    // just after midnight: 23:59 yesterday is "어제", not "N분 전"
+    const early = at(2026, 9, 18, 0, 1);
+    expect([UI.relTime(at(2026, 9, 17, 23, 59), early), UI.dayGroup(at(2026, 9, 17, 23, 59), early)]).toEqual(["어제 오후 11:59", "어제"]);
+    expect([UI.dayGroup(now - 1000, now), UI.dayGroup(at(2026, 9, 17, 1, 0), now), UI.dayGroup(at(2026, 9, 13, 1, 0), now), UI.dayGroup(at(2026, 9, 1, 1, 0), now), UI.dayGroup(0, now)]).toEqual(["오늘", "어제", "지난 7일", "이전", "이전"]);
+    const list = [{ id: "1", title: "SSE 재연결 버그" }, { id: "2", title: "README auth" }, { id: "3", title: "" }];
+    expect(UI.filterSessions(list, "").map((s: any) => s.id)).toEqual(["1", "2", "3"]);
+    expect(UI.filterSessions(list, "readme").map((s: any) => s.id)).toEqual(["2"]);
+    expect(UI.filterSessions(list, "sse 버그").map((s: any) => s.id)).toEqual(["1"]);
+    expect(UI.filterSessions(list, "새 세션").map((s: any) => s.id)).toEqual(["3"]);
+    expect(UI.filterSessions(list, "nothing").length).toBe(0);
+  });
 });

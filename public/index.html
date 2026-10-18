@@ -58,8 +58,9 @@
     </div>
     <div class="side-actions">
       <button id="new" class="btn btn-outline btn-block"><svg class="i"><use href="#i-plus"/></svg>새 세션</button>
+      <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="search" type="search" placeholder="세션 검색" aria-label="세션 검색" autocomplete="off" enterkeyhint="go"><kbd id="search-kbd">Ctrl K</kbd></label>
     </div>
-    <ul id="sessions" class="sessions"></ul>
+    <nav id="sessions" class="sessions" aria-label="세션 목록"></nav>
     <div class="side-foot">
       <span id="foot-dot" class="dot" aria-hidden="true"></span>
       <div class="foot-meta"><span id="foot-status" class="foot-status">대기</span><span id="foot-model" class="foot-model"></span></div>

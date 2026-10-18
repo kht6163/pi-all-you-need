@@ -83,6 +83,12 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .btn-block{ width:100%; }
 .search{ display:flex; align-items:center; gap:var(--s-2); height:36px; padding:0 var(--s-3); border-radius:var(--r-md); color:var(--fg-muted); font-size:14px; }
 .search:hover{ background:var(--surface-2); }
+.search:focus-within{ background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--border-strong); }
+.search input{ flex:1; min-width:0; height:100%; border:0; outline:0; background:none; color:var(--fg); font:inherit; }
+.search input::placeholder{ color:var(--fg-muted); }
+.search input::-webkit-search-cancel-button{ display:none; }
+.search:focus-within kbd{ display:none; }
+.s-empty{ padding:var(--s-4) var(--s-3); font-size:13px; color:var(--fg-muted); }
 .sessions{ flex:1; overflow-y:auto; padding:0 var(--s-2) var(--s-3); }
 .group{ font-size:12px; font-weight:600; color:var(--fg-subtle); padding:var(--s-4) var(--s-3) var(--s-1); }
 .session{ display:flex; flex-direction:column; gap:1px; padding:7px var(--s-3); border-radius:var(--r-md); color:inherit; text-decoration:none; }

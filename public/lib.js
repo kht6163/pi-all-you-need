@@ -362,6 +362,46 @@
   /** Markdown text -> array of block nodes (each with __src). */
   function renderMarkdown(doc, text) { return blocks(doc, String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0); }
 
-  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, icon, safeHref, renderMarkdown };
+  // ---- session list ----------------------------------------------------------------------------------------------------
+  /** What the list and the top bar show for a session: its title on one line, or "새 세션" while it has none. */
+  function sessionTitle(raw) {
+    const t = String(raw ?? "").replace(/\s+/g, " ").trim();
+    return t === "" || t === "(untitled)" ? "새 세션" : t;
+  }
+  const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  /** Calendar days between ts and now in local time (0 = today, 1 = yesterday; DST-safe via Math.round). */
+  function daysAgo(ts, now) { return Math.round((startOfDay(new Date(now)) - startOfDay(new Date(ts))) / 86400000); }
+  function clock(d) {
+    const h = d.getHours(), m = String(d.getMinutes()).padStart(2, "0");
+    return `${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${m}`;
+  }
+  /**
+   * Relative time for the list, in local time: today "방금" / "N분 전" / "N시간 전"; yesterday "어제 오후 11:20";
+   * older "10월 3일" (this year) or "2025. 10. 3."; no or future-by-more-than-a-minute timestamps fall back sensibly.
+   */
+  function relTime(ts, now = Date.now()) {
+    if (!ts) return "";
+    const d = new Date(ts), days = daysAgo(ts, now), diff = now - ts;
+    if (days <= 0) {
+      if (diff < 60000) return "방금";
+      if (diff < 3600000) return `${Math.floor(diff / 60000)}분 전`;
+      return `${Math.floor(diff / 3600000)}시간 전`;
+    }
+    if (days === 1) return `어제 ${clock(d)}`;
+    if (d.getFullYear() === new Date(now).getFullYear()) return `${d.getMonth() + 1}월 ${d.getDate()}일`;
+    return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
+  }
+  /** List group heading: "오늘", "어제", "지난 7일", "이전". */
+  function dayGroup(ts, now = Date.now()) {
+    const days = ts ? daysAgo(ts, now) : Infinity;
+    return days <= 0 ? "오늘" : days === 1 ? "어제" : days < 7 ? "지난 7일" : "이전";
+  }
+  /** Sessions whose title contains every whitespace-separated word of the query (case-insensitive); "" keeps all. */
+  function filterSessions(sessions, query) {
+    const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? sessions.filter((s) => { const t = sessionTitle(s.title).toLowerCase(); return words.every((w) => t.includes(w)); }) : sessions;
+  }
+
+  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, icon, safeHref, renderMarkdown, sessionTitle, relTime, dayGroup, filterSessions };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

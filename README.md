@@ -312,6 +312,34 @@ error is shown; an error does not end the loop, so further messages in that sess
 session). Leave `off` unset (or a value) for Anthropic models. The UI shows streamed text up to
 ~128 characters behind the model.
 
+## Web UI
+
+Plain HTML/CSS/JS in `public/` (no build step, no framework, no external CDN or fonts; CSP stays `'self'` with no inline
+script or style). Korean UI text. `index.html` loads `theme.js` (applies the saved theme before first paint), `lib.js`
+(pure helpers, unit-tested under bun with a tiny fake DOM) and `app.js`; all three are content-hashed `immutable` assets.
+
+- **Theme**: dark by default; the sidebar toggle switches to light and is remembered in `localStorage` (`piayn-theme`).
+- **Layout**: 272px sidebar on desktop (the panel button collapses it); below 900px it is a drawer (menu button,
+  scrim, Esc). `viewport-fit=cover` plus `env(safe-area-inset-*)` paddings keep the composer clear of notches/home bars.
+- **Sessions**: title (from the first message; "새 세션" until there is one) and relative time in local time ("방금",
+  "N분 전", "N시간 전", "어제 오후 11:20", "10월 3일", older years "2025. 12. 31."), grouped 오늘 / 어제 / 지난 7일 / 이전.
+  **Cmd+K** (macOS) / **Ctrl+K** focuses the session search (opening the drawer on mobile); Enter opens the first match,
+  Esc clears it. The URL `#<id>` reopens a session on reload; a `#id` that names no session is dropped (the newest
+  session opens instead) and never opens an event stream.
+- **Chat log**: updated in place by item key (tool call id + offset), so open/closed cards, text selection and the
+  scroll position survive the full state the server sends on every change; auto-scroll only while at the bottom.
+- **Answers** are rendered as a small markdown subset (headings, lists, quotes, bold/italic/strike, inline code, fenced
+  code blocks, links, hr) built only with `createElement`/text nodes, never by parsing HTML; links are http(s) only and
+  open with `rel="noopener noreferrer"`; display-masked text such as `[REDACTED]` stays literal. Code blocks have a
+  copy button: `navigator.clipboard` in a secure context, else (plain http on the Tailscale IP) a hidden textarea +
+  `document.execCommand("copy")`.
+- **Tool cards** (Lucide icons, verb, target, `L10–20` chip for ranged reads, `+N −M` for edit/write, status badge):
+  collapsed once done, expanded while running and on error/interrupted; a card you toggled keeps your choice.
+  `edit`/`write` show a line diff (up to 400 lines per hunk).
+- **Working state**: a "생각 중…" shimmer while the agent is busy without streaming text or a running tool; a
+  suggestion screen for an empty session; Stop replaces Send while the agent works (Enter sends, Shift+Enter is a
+  new line, IME composition never sends).
+
 ## HTTP
 
 Static: `index.html` (`no-cache`, ETag/304, not compressed), `/assets/app.<hash>.js|css` (`immutable`, brotli or gzip,

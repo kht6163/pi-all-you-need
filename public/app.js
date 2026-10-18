@@ -54,7 +54,11 @@ addEventListener("keydown", (e) => {
 });
 
 function showLogin() { if (events) events.close(); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
-async function showApp() { $("login").hidden = true; $("app").hidden = false; await refreshSessions(); if (current) openSession(current, ""); }
+async function showApp() {
+  $("login").hidden = true; $("app").hidden = false;
+  await refreshSessions();
+  if (current) openSession(current, "");
+}
 
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -65,33 +69,82 @@ $("login-form").onsubmit = async (e) => {
 };
 $("logout").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); showLogin(); };
 
-async function refreshSessions() {
-  const { sessions } = await api("/api/sessions");
-  const ul = $("sessions");
-  ul.replaceChildren(...sessions.map((s) => {
-    const li = el("li", s.id === current ? "session active" : "session");
-    li.dataset.id = s.id;
-    li.dataset.title = s.title;
-    li.title = `#${s.id}`;
-    li.append(el("span", "s-title", s.title), el("span", "s-time", s.updatedAt ? new Date(s.updatedAt).toLocaleString() : ""));
-    li.onclick = () => { openSession(s.id, s.title); setDrawer(false); };
-    return li;
-  }));
-  if (!current && sessions[0]) openSession(sessions[0].id, sessions[0].title);
+// ---- session list: title + relative time, grouped by day (오늘 / 어제 / 지난 7일 / 이전), filtered by the search box
+const { sessionTitle, relTime, dayGroup, filterSessions } = window.PiaynLib;
+let sessionList = [];
+function renderSessions() {
+  const nav = $("sessions"), now = Date.now();
+  const shown = filterSessions(sessionList, $("search").value);
+  const out = [];
+  let group = "";
+  for (const s of shown) {
+    const g = dayGroup(s.updatedAt, now);
+    if (g !== group) { out.push(el("div", "group", g)); group = g; }
+    const a = el("a", s.id === current ? "session active" : "session");
+    a.href = `#${s.id}`;
+    a.dataset.id = s.id;
+    a.dataset.title = sessionTitle(s.title);
+    a.title = `${a.dataset.title} · #${s.id}${s.updatedAt ? ` · ${new Date(s.updatedAt).toLocaleString()}` : ""}`;
+    if (s.id === current) a.setAttribute("aria-current", "page");
+    a.append(el("span", "s-title", a.dataset.title), el("span", "s-time", relTime(s.updatedAt, now)));
+    a.onclick = (e) => { e.preventDefault(); openSession(s.id, a.dataset.title); setDrawer(false); };
+    out.push(a);
+  }
+  if (!out.length && sessionList.length) out.push(el("p", "s-empty", "일치하는 세션이 없어요"));
+  nav.replaceChildren(...out);
 }
-async function newSession() { setDrawer(false); const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, "(untitled)"); refreshSessions(); if (!mobile.matches) text.focus(); }
+async function refreshSessions() {
+  ({ sessions: sessionList } = await api("/api/sessions"));
+  // a #hash naming a session that does not exist (deleted, another home, typo): drop it instead of opening a dead stream
+  if (current && !sessionList.some((s) => s.id === current)) {
+    if (events) events.close();
+    events = null; current = null;
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  renderSessions();
+  if (!current && sessionList[0]) openSession(sessionList[0].id, sessionTitle(sessionList[0].title));
+  if (!current) { $("title").textContent = "새 세션"; $("col").replaceChildren(); setView(true); }
+}
+setInterval(() => { if (!$("app").hidden) renderSessions(); }, 60000); // keep "N분 전" current
+
+// Cmd+K (macOS) / Ctrl+K elsewhere: focus the session search (opening the drawer / expanding the sidebar first).
+// In the search box: Enter opens the first match, Esc clears it and returns to the composer.
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+$("search-kbd").textContent = isMac ? "⌘K" : "Ctrl K";
+$("search").addEventListener("input", renderSessions);
+$("search").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); const first = $("sessions").querySelector(".session"); if (first) first.click(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("search").value = ""; renderSessions(); if (mobile.matches) setDrawer(false); if (!mobile.matches) text.focus(); else $("menu").focus(); }
+});
+addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() !== "k" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey) || $("app").hidden) return;
+  e.preventDefault();
+  openSidebar();
+  $("search").focus();
+  $("search").select();
+});
+// back/forward or an edited URL: open the session the #hash names (an unknown one is dropped by refreshSessions)
+addEventListener("hashchange", () => {
+  const h = location.hash.slice(1);
+  if (!/^\d+$/.test(h) || h === current) return;
+  refreshSessions().then(() => {
+    if (sessionList.some((s) => s.id === h)) openSession(h, "");
+    else if (current) history.replaceState(null, "", `#${current}`); // unknown id: stay where we are
+  }).catch(() => {});
+});
+async function newSession() { setDrawer(false); const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, "새 세션"); refreshSessions(); if (!mobile.matches) text.focus(); }
 $("new").onclick = newSession;
 $("new-top").onclick = newSession;
 
 function openSession(id, title) {
   id = String(id);
-  if (!title) { const li = [...$("sessions").children].find((n) => n.dataset.id === id); title = li ? li.dataset.title : ""; }
+  if (!title) { const s = sessionList.find((x) => x.id === id); title = s ? sessionTitle(s.title) : ""; }
   $("title").textContent = title || `#${id}`;
   $("title").title = `#${id}`;
   if (current === id && events && events.readyState !== EventSource.CLOSED) return; // already open: no second stream
   current = id;
   history.replaceState(null, "", `#${id}`); // replace, not push: reloads and switches don't pile up history entries
-  for (const li of $("sessions").children) li.classList.toggle("active", li.dataset.id === id);
+  for (const a of $("sessions").querySelectorAll(".session")) { a.classList.toggle("active", a.dataset.id === id); if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   if (events) events.close();
   $("col").replaceChildren(); // a different session: start from an empty log
   setView(true);
@@ -273,7 +326,7 @@ $("form").onsubmit = async (e) => {
   syncComposer();
   notice("");
   try {
-    if (!current) { const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, value.slice(0, 80)); }
+    if (!current) { const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, sessionTitle(value.slice(0, 80))); }
     await api(`/api/sessions/${current}/messages`, { method: "POST", body: JSON.stringify({ text: value, requestId: uuid() }) });
     if (text.value === value) { text.value = ""; autosize(); } // clear only after the server accepted it
     stick = true;
