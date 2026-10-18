@@ -2370,3 +2370,95 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     }
   }, 30000);
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Stage 2.0 web UI: public/lib.js (keyed #log updates, markdown, relative time) under a tiny fake DOM (no browser).
+class FakeNode {
+  parentNode: FakeNode | null = null;
+  childNodes: FakeNode[] = [];
+  constructor(public nodeName: string, public data = "") {}
+  get children() { return this.childNodes.filter((c) => c.nodeName !== "#text"); }
+  get firstChild() { return this.childNodes[0] ?? null; }
+  get nextSibling() { const p = this.parentNode; return p ? p.childNodes[p.childNodes.indexOf(this) + 1] ?? null : null; }
+  insertBefore(n: FakeNode, ref: FakeNode | null) {
+    n.remove();
+    const i = ref ? this.childNodes.indexOf(ref) : -1;
+    if (i < 0) this.childNodes.push(n); else this.childNodes.splice(i, 0, n);
+    n.parentNode = this;
+    return n;
+  }
+  appendChild(n: FakeNode) { return this.insertBefore(n, null); }
+  append(...ns: (FakeNode | string)[]) { for (const n of ns) this.appendChild(typeof n === "string" ? new FakeNode("#text", n) : n); }
+  replaceChildren(...ns: (FakeNode | string)[]) { for (const c of [...this.childNodes]) c.remove(); this.append(...ns); }
+  remove() { if (this.parentNode) { this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1); this.parentNode = null; } }
+  get textContent(): string { return this.nodeName === "#text" ? this.data : this.childNodes.map((c) => c.textContent).join(""); }
+  set textContent(v: string) { if (this.nodeName === "#text") this.data = v; else this.replaceChildren(String(v)); }
+}
+class FakeEl extends FakeNode {
+  attrs: Record<string, string> = {};
+  dataset: Record<string, string> = {};
+  className = "";
+  [k: string]: any;
+  setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
+  getAttribute(k: string) { return this.attrs[k] ?? null; }
+  addEventListener() {}
+}
+const fakeDoc = {
+  createElement: (t: string) => new FakeEl(t.toUpperCase()),
+  createElementNS: (_ns: string, t: string) => new FakeEl(t),
+  createTextNode: (s: string) => new FakeNode("#text", s),
+  createDocumentFragment: () => new FakeEl("#fragment"),
+};
+/** Serializes a fake tree to compact HTML-like text for assertions (text escaped, so markup in text stays visible). */
+const ser = (n: FakeNode): string => {
+  if (n.nodeName === "#text") return n.data.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const e = n as FakeEl;
+  const attrs = Object.entries(e.attrs).map(([k, v]) => ` ${k}="${v}"`).join("") + (e.className ? ` class="${e.className}"` : "");
+  return `<${e.nodeName.toLowerCase()}${attrs}>${e.childNodes.map(ser).join("")}</${e.nodeName.toLowerCase()}>`;
+};
+require("../public/lib.js");
+const UI = (globalThis as any).PiaynLib;
+
+describe("Stage 2.0 UI (public/lib.js)", () => {
+  test("itemKeys: tool ids anchor the keys; a live answer keeps its key when stored; window slides keep tool-anchored keys", () => {
+    const live = [{ type: "user", text: "hi" }, { type: "tool", id: "a", name: "bash" }, { type: "thinking", text: "x", live: true }, { type: "assistant", text: "par", live: true }];
+    const done = [{ type: "user", text: "hi" }, { type: "tool", id: "a", name: "bash" }, { type: "thinking", text: "x" }, { type: "assistant", text: "partial and more" }, { type: "user", text: "next", queued: true }];
+    expect(UI.itemKeys(live)).toEqual(["s/0:user", "t:a", "t:a/0:thinking", "t:a/1:assistant"]);
+    expect(UI.itemKeys(done)).toEqual(["s/0:user", "t:a", "t:a/0:thinking", "t:a/1:assistant", "q:0"]);
+    expect(UI.itemKeys(done.slice(1)).slice(0, 3)).toEqual(["t:a", "t:a/0:thinking", "t:a/1:assistant"]); // first item dropped by the 400 window
+    const dup = UI.itemKeys([{ type: "tool", id: "a" }, { type: "tool", id: "a" }]);
+    expect(new Set(dup).size).toBe(2);
+  });
+
+  test("reconcile: only changed items are updated, unchanged nodes are the same objects, removals and order handled", () => {
+    const parent = fakeDoc.createElement("section");
+    let made = 0, updated = 0;
+    const make = (it: any) => { made++; const n = fakeDoc.createElement("div"); n.textContent = it.text ?? ""; return n; };
+    const update = (n: any, it: any) => { updated++; n.textContent = it.text ?? ""; };
+    const run = (items: any[]) => UI.reconcile(parent, UI.itemKeys(items), items, items.map((i) => JSON.stringify(i)), make, update);
+    const a = [{ type: "user", text: "q1" }, { type: "assistant", text: "a", live: true }];
+    expect(run(a)).toMatchObject({ created: 2, updated: 0, removed: 0 });
+    const first = parent.children[0];
+    const second = parent.children[1];
+    // streaming: only the live answer changes
+    expect(run([a[0], { type: "assistant", text: "ab", live: true }])).toMatchObject({ created: 0, updated: 1, kept: 1, placed: 0 });
+    expect(parent.children[0]).toBe(first);
+    expect(parent.children[1]).toBe(second);
+    expect(parent.textContent).toBe("q1ab");
+    // identical state again: nothing touched
+    expect(run([a[0], { type: "assistant", text: "ab", live: true }])).toMatchObject({ created: 0, updated: 0, kept: 2, placed: 0 });
+    // tool appended, then the queued input disappears and becomes a real user item
+    const b = [a[0], { type: "assistant", text: "ab" }, { type: "tool", id: "t1", name: "bash", status: "running" }, { type: "user", text: "more", queued: true }];
+    expect(run(b)).toMatchObject({ created: 2, updated: 1 });
+    const c = [a[0], { type: "assistant", text: "ab" }, { type: "tool", id: "t1", name: "bash", status: "done" }, { type: "user", text: "more" }];
+    expect(run(c)).toMatchObject({ created: 1, updated: 1, removed: 1 });
+    expect(parent.textContent).toBe("q1abmore");
+    expect(parent.children.map((n: any) => n.dataset.key)).toEqual(["s/0:user", "s/1:assistant", "t:t1", "t:t1/0:user"]);
+    expect(made).toBe(5);
+    expect(updated).toBe(3);
+    // switching to an unrelated list replaces everything; stray non-keyed children are dropped
+    parent.appendChild(fakeDoc.createElement("p"));
+    expect(run([{ type: "note", text: "n" }])).toMatchObject({ created: 1, removed: 4 });
+    expect(parent.children.length).toBe(1);
+  });
+});

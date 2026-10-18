@@ -73,25 +73,37 @@ function openSession(id, title) {
   };
 }
 
+// #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
+// open tool cards, text selection and the reading position survive the full state the server sends on every change.
+const { itemKeys, reconcile } = window.PiaynLib;
+const autoOpen = (item) => item.status === "running" || item.status === "interrupted";
+function makeItem(item) {
+  const n = item.type === "tool" ? el("details") : el("div");
+  if (item.type === "tool") n.addEventListener("click", (e) => { if (e.target.closest("summary")) n.dataset.user = "1"; }); // user toggled: keep their choice
+  fillItem(n, item);
+  return n;
+}
+function fillItem(n, item) {
+  if (item.type === "user") { n.className = item.queued ? "user queued" : "user"; n.textContent = item.text; return; }
+  if (item.type === "tool") {
+    n.className = `tool ${item.status}`;
+    if (!n.dataset.user) n.open = autoOpen(item);
+    const a = item.args || {};
+    const arg = a.command ?? a.path ?? JSON.stringify(a);
+    const s = el("summary");
+    s.append(el("span", "st", `${icons[item.status] || ""} ${item.name} `), document.createTextNode(String(arg)));
+    n.replaceChildren(s, el("pre", "", JSON.stringify(a, null, 2)), el("pre", "", item.output || (item.status === "running" ? "(running…)" : "(no output)")));
+    return;
+  }
+  n.className = `${item.type}${item.live ? " live" : ""}`;
+  n.textContent = item.text;
+}
+
 function render(state) {
   const log = $("log");
-  const near = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
-  const open = new Set([...log.querySelectorAll("details[open]")].map((d) => d.dataset.key));
-  log.replaceChildren(...state.items.map((item, i) => {
-    if (item.type === "user") return el("div", item.queued ? "user queued" : "user", item.text);
-    if (item.type === "tool") {
-      const d = el("details", `tool ${item.status}`);
-      d.dataset.key = item.id || String(i);
-      d.open = open.has(d.dataset.key) || item.status === "running" || item.status === "interrupted";
-      const a = item.args || {};
-      const arg = a.command ?? a.path ?? JSON.stringify(a);
-      const s = el("summary");
-      s.append(el("span", "st", `${icons[item.status] || ""} ${item.name} `), document.createTextNode(String(arg)));
-      d.append(s, el("pre", "", JSON.stringify(a, null, 2)), el("pre", "", item.output || (item.status === "running" ? "(running…)" : "(no output)")));
-      return d;
-    }
-    return el("div", `${item.type}${item.live ? " live" : ""}`, item.text);
-  }));
+  const near = log.scrollHeight - log.scrollTop - log.clientHeight < 100; // auto-scroll only when already at the bottom
+  const items = state.items;
+  reconcile(log, itemKeys(items), items, items.map((it) => JSON.stringify(it)), makeItem, fillItem);
   if (near) log.scrollTop = log.scrollHeight;
   $("status").textContent = `${state.model} · ${state.busy ? "working" : "idle"}`;
   $("stop").hidden = !state.busy;

@@ -1,4 +1,4 @@
-// Static files: content-hashed JS/CSS (immutable), index.html (no-cache), favicon. Strong ETags + 304. br (preferred)
+// Static files: content-hashed JS/CSS (immutable; index.html names them by {{NAME_EXT}} placeholders, e.g. {{APP_JS}}), index.html (no-cache), favicon. Strong ETags + 304. br (preferred)
 // or gzip only for JS/CSS (never HTML, SSE, or API responses); Vary: Accept-Encoding on everything compressible.
 // Note: browsers advertise br only over https, so plain-http clients get gzip.
 import { createHash } from "node:crypto";
@@ -19,7 +19,8 @@ export { SECURITY_HEADERS };
 export function loadStatic(publicDir: string) {
   const assets = new Map<string, Asset>();
   const hashed: Record<string, string> = {};
-  for (const [name, type] of [["app.js", "text/javascript; charset=utf-8"], ["app.css", "text/css; charset=utf-8"]] as const) {
+  const JS = "text/javascript; charset=utf-8";
+  for (const [name, type] of [["app.js", JS], ["lib.js", JS], ["app.css", "text/css; charset=utf-8"]] as const) {
     const body = readFileSync(join(publicDir, name));
     const hash = createHash("sha256").update(body).digest("hex").slice(0, 12);
     const [base, ext] = name.split(".");
@@ -29,7 +30,7 @@ export function loadStatic(publicDir: string) {
     assets.set(url, { body, gz: Bun.gzipSync(body, { level: 9 }), br, etag: `"${hash}"`, type, cache: "public, max-age=31536000, immutable" });
   }
   let html = readFileSync(join(publicDir, "index.html"), "utf8");
-  html = html.replace("{{APP_JS}}", hashed["app.js"]).replace("{{APP_CSS}}", hashed["app.css"]);
+  for (const [name, url] of Object.entries(hashed)) html = html.replace(`{{${name.replace(".", "_").toUpperCase()}}}`, url);
   const htmlBody = new TextEncoder().encode(html);
   const htmlEtag = `"${createHash("sha256").update(htmlBody).digest("hex").slice(0, 16)}"`;
   assets.set("/", { body: htmlBody, etag: htmlEtag, type: "text/html; charset=utf-8", cache: "no-cache" });
