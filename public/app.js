@@ -46,6 +46,24 @@ function setTheme(t) {
 $("theme-toggle").onclick = () => setTheme(root.dataset.theme === "light" ? "dark" : "light");
 if (root.dataset.theme === "light") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#ffffff");
 
+// ---- sidebar: a drawer below 900px (menu button + scrim; Esc closes), collapsible on desktop
+const mobile = matchMedia("(max-width: 899px)");
+function setDrawer(open) {
+  document.body.classList.toggle("drawer-open", open);
+  $("menu").setAttribute("aria-expanded", String(open));
+  $("sidebar").inert = mobile.matches && !open; // a closed drawer is off-screen: keep it out of Tab order and screen readers
+}
+function openSidebar() { if (mobile.matches) setDrawer(true); else $("app").classList.remove("side-collapsed"); }
+function closeSidebar() { if (mobile.matches) setDrawer(false); else $("app").classList.add("side-collapsed"); }
+$("menu").onclick = openSidebar;
+$("side-close").onclick = () => { closeSidebar(); $("menu").focus(); };
+$("scrim").onclick = () => setDrawer(false);
+mobile.addEventListener("change", () => setDrawer(false));
+setDrawer(false);
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.body.classList.contains("drawer-open")) { setDrawer(false); $("menu").focus(); }
+});
+
 function showLogin() { if (events) events.close(); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
 async function showApp() { $("login").hidden = true; $("app").hidden = false; await refreshSessions(); if (current) openSession(current, ""); }
 
@@ -67,12 +85,14 @@ async function refreshSessions() {
     li.dataset.title = s.title;
     li.title = `#${s.id}`;
     li.append(el("span", "s-title", s.title), el("span", "s-time", s.updatedAt ? new Date(s.updatedAt).toLocaleString() : ""));
-    li.onclick = () => openSession(s.id, s.title);
+    li.onclick = () => { openSession(s.id, s.title); setDrawer(false); };
     return li;
   }));
   if (!current && sessions[0]) openSession(sessions[0].id, sessions[0].title);
 }
-$("new").onclick = async () => { const { id } = await api("/api/sessions", { method: "POST" }); await openSession(id, "(untitled)"); refreshSessions(); };
+async function newSession() { setDrawer(false); const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, "(untitled)"); refreshSessions(); if (!mobile.matches) text.focus(); }
+$("new").onclick = newSession;
+$("new-top").onclick = newSession;
 
 function openSession(id, title) {
   id = String(id);

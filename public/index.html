@@ -2,7 +2,7 @@
 <html lang="ko" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#0a0a0a">
 <title>piayn</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -54,6 +54,7 @@
   <aside class="sidebar" id="sidebar" aria-label="세션">
     <div class="side-head">
       <div class="brand"><span class="logo">π</span><span>piayn</span></div>
+      <button id="side-close" class="icon-btn" aria-label="사이드바 닫기" title="사이드바 닫기"><svg class="i"><use href="#i-panel"/></svg></button>
     </div>
     <div class="side-actions">
       <button id="new" class="btn btn-outline btn-block"><svg class="i"><use href="#i-plus"/></svg>새 세션</button>
@@ -66,11 +67,14 @@
       <button id="theme-toggle" class="icon-btn" aria-label="테마 전환" title="테마 전환"><svg class="i i-moon"><use href="#i-moon"/></svg><svg class="i i-sun"><use href="#i-sun"/></svg></button>
     </div>
   </aside>
+  <div class="scrim" id="scrim"></div>
 
   <main class="main">
     <header class="topbar">
+      <button id="menu" class="icon-btn only-mobile" aria-label="메뉴" title="메뉴" aria-controls="sidebar" aria-expanded="false"><svg class="i"><use href="#i-menu"/></svg></button>
       <h1 id="title" class="title">새 세션</h1>
       <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile">대기</span></span>
+      <button id="new-top" class="icon-btn only-mobile" aria-label="새 세션" title="새 세션"><svg class="i"><use href="#i-plus"/></svg></button>
     </header>
     <section id="log" class="log"><div id="col" class="col"></div></section>
     <div class="composer-wrap">
