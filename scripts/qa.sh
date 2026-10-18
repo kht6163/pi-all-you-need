@@ -6,7 +6,7 @@
 #   Phase A: stub model (PIAYN_STUB=1): no model calls at all. Auth, SSE, static, tools, sandbox network, masking,
 #            spill files, crash/resume, token rotation, rate limits.
 #   Phase B: ONE short real-model turn (2 requests) through CLIProxyAPI (first mode only).
-# Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [a free port], PIAYN_QA_HOST [100.101.102.103], QA_HOME, QA_MODES; phase B needs CLIPROXYAPI_API_KEY and
+# Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [a free port], PIAYN_QA_HOST [this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1], QA_HOME, QA_MODES; phase B needs CLIPROXYAPI_API_KEY and
 #                         ~/.pi/agent/models.json to import; QA_SKIP_REAL=1 skips it)
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +15,9 @@ BUN=$(bun -e 'console.log(process.execPath)')   # the real binary: /usr/local/bi
 QROOT=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
 QA_MODES=${QA_MODES:-off token}; FIRST_MODE=${QA_MODES%% *}
 QH=$QROOT/unit; mkdir -p "$QH"
-HOST=${PIAYN_QA_HOST:-${QA_HOST:-100.101.102.103}}; TS=${PIAYN_QA_TAILSCALE:-100.101.102.103}
+# Default host: this machine's Tailscale IPv4 (`tailscale ip -4`), else 127.0.0.1.
+TS_DEFAULT=$(tailscale ip -4 2>/dev/null | head -n1); TS_DEFAULT=${TS_DEFAULT:-127.0.0.1}
+HOST=${PIAYN_QA_HOST:-${QA_HOST:-$TS_DEFAULT}}; TS=${PIAYN_QA_TAILSCALE:-$TS_DEFAULT}
 # Port: PIAYN_QA_PORT / QA_PORT / PIAYN_TEST_PORT, else a free port picked on $HOST (no hardcoded default; the unit tests
 # in step 1 use the same port via PIAYN_TEST_PORT, one server at a time).
 PORT=${PIAYN_QA_PORT:-${QA_PORT:-${PIAYN_TEST_PORT:-$(python3 -c 'import socket,sys; s=socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET); s.bind((sys.argv[1], 0)); print(s.getsockname()[1])' "$HOST")}}}

@@ -7,9 +7,9 @@
 //   $PIAYN_HOME/data/         piayn.sqlite (+wal/shm), auth.json, sessions.json, piayn.lock, run/ (sandbox shell, pidfiles),
 //                             provider-key (600: the CLIProxyAPI key + the address it belongs to), provider.json (600),
 //                             credentials.json (600: built-in provider keys and sign-ins, Pi auth.json format; NOT the
-//                             login token, which stays in auth.json), device-id (600: random UUID for ChatGPT sign-in)
-//   $PIAYN_HOME/logs/         server.log
+//                             login token, which stays in auth.json), device-id (600: random UUID for ChatGPT sign-in),
 //                             projects.json (600: the project list; see projects.ts)
+//   $PIAYN_HOME/logs/         server.log
 //   $PIAYN_HOME/homes/<id>/   the sandbox HOME of a non-default project (700, created on first use)
 //   $PIAYN_HOME/workspace/    the default project (기본 프로젝트) [PIAYN_WORKSPACE overrides: any folder]; other
 //                             projects are any readable host folder (projects.ts: no deny list)
