@@ -178,14 +178,15 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     Limitation: only the literal value is recognized; a bash command that assembles the secret from pieces (quote
     splitting, concatenation, `base64 -d`, reading it from a file) cannot be detected.
   - **Display level** (`maskAll`): exact values + vendor-prefix patterns (`sk-…`, `sk-ant-…`, `ghp_…`,
-    `github_pat_…`, `xox…`, `AKIA…`, `AIza…`, `glpat-…`, JWTs) + assignment/Bearer/URL heuristics.
+    `github_pat_…`, `xox…`, `AKIA…`, `AIza…`, `glpat-…`, JWTs) + `Bearer`/`Basic` credentials + secrets in URLs
+    (`scheme://user:password@host`, `?token=`/`key=`/`password=`… query parameters). There is **no key=value
+    guessing** (removed in 2.0a): `credentials: "same-origin"`, `password = hunter2-like-value` or
+    `OPENAI_API_KEY=abc123` are shown as they are unless the value itself is vendor-shaped or a known secret.
     Used for the browser state/SSE, session titles and logs (patterns also match right after a `\n`-style escape, as
-    in file content shown inside a JSON tool call). Function calls, property paths, `$VAR` references and
-    punctuation are not swallowed. Every display regex is linear (a regression test runs each one and `maskAll` on
+    in file content shown inside a JSON tool call). Every display regex is linear (a regression test runs each one and `maskAll` on
     194 worst-case 1 MiB inputs, e.g. `eyJ-` repeated: each < 1 s, measured ≤ 20 ms per regex and ≤ 100 ms for
     `maskAll`). So a JWT is recognized only where a token starts (text
-    start, after whitespace, `=`, `:`, a quote, a `\n` escape…), and `key = value` names are matched from the start
-    of the name (`--password=…` keeps its dashes). **Limit**: a JWT glued right after a base64url character, e.g.
+    start, after whitespace, `=`, `:`, a quote, a `\n` escape…). **Limit**: a JWT glued right after a base64url character, e.g.
     `x-eyJ…` or `id_eyJ…` (one run), is not recognized on the display level.
     **PEM private keys are not masked** (removed in 1.9, user's decision): a `-----BEGIN … PRIVATE KEY-----` block,
     an orphan body or a header-less base64 run is shown, stored and streamed as it is, like any other file content
@@ -208,7 +209,8 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     (700) and is deleted when the tool call ends.
   - **Tradeoff**: the server's own secrets never reach SQLite/WAL, the UI or logs. Anything else that merely looks
     like a credential (a vendor-shaped key in a file the agent reads, `db_password = hunter2xyz`, a JWT) **is stored
-    in SQLite and sent to the model as is**; the UI and logs hide the vendor-shaped ones (private keys are not hidden
+    in SQLite and sent to the model as is**; the UI and logs hide the vendor-shaped ones (`db_password = hunter2xyz`
+    is shown too: no name-based guessing) (private keys are not hidden
     anywhere since 1.9). Correct code and working edits were chosen over
     pattern-guessing on the execution path. Keep real third-party credentials out of the work folder, or register
     them as known secrets, or use `--sandbox-net allowlist` (below).

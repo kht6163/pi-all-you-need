@@ -7,8 +7,9 @@
 //   values, registered secrets, the login token). No patterns and no heuristics: code and fixtures such as
 //   `sk-folding-cube`, the jwt.io sample JWT, a test PEM key or `AKIAIOSFODNN7EXAMPLE` stay byte-identical, so
 //   write/read/edit/bash round-trips work.
-// - maskAll (display: UI/SSE view, logs, titles): exact values + vendor patterns (SECRET_PATTERNS) + the
-//   assignment/Bearer/URL heuristics.
+// - maskAll (display: UI/SSE view, logs, titles): exact values + vendor patterns (SECRET_PATTERNS) + Bearer/Basic
+//   credentials and secrets in URLs (userinfo password, token/key query parameters). No name-based guessing: text
+//   like `credentials: "same-origin"` or `password = value` is shown as is.
 // Display level only. "(?<=\\[nrt])": also match right after a JSON/C escape such as "\n" (where \b fails), e.g. a
 // file's content shown inside a JSON-encoded tool call.
 export const SECRET_PATTERNS: RegExp[] = [
@@ -24,31 +25,6 @@ export const SECRET_PATTERNS: RegExp[] = [
     // the run to its end, O(n^2) (1 MiB took ~70 s).
     /(?:(?<![A-Za-z0-9_-])|(?<=\\[nrt]))eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
 ];
-// key = value / key: value / "key": "value". Which names count is up to secretName: whole words only.
-// The value never includes brackets, parentheses, colons, "=" or "$", so code punctuation is never swallowed.
-// Linear: a match starts only at the start of a name run (lookbehind), so no position inside a long run rescans it.
-// Leading non-letters of the run (`--password=`, `9x_token:`) are kept as a prefix group and never part of the name.
-const ASSIGNMENT = /(?<![A-Za-z0-9_.-])([0-9_.-]*)([A-Za-z][A-Za-z0-9_.-]*)(["']?\s*[:=]\s*["']?)([^\s"'`,;()[\]{}<>=:$][^\s"'`,;()[\]{}<>]{5,})/g;
-/** A code expression rather than a literal: a (dotted) identifier without digits, e.g. `default_password`, `form.password.value`. */
-const IDENTIFIER_EXPR = /^[A-Za-z_][A-Za-z_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
-/** Words that make a name a secret on their own (`GITHUB_TOKEN`, `client_secret`, `authorization`). */
-const SECRET_WORDS = new Set(["apikey", "secret", "token", "password", "passwd", "pwd", "authorization", "credential", "credentials"]);
-/** Pairs of words that do (`api_key`, `apiKey`, `access-key`, `private_key`). */
-const SECRET_PAIRS = new Set(["api key", "access key", "private key", "secret key", "auth key"]);
-
-/**
- * True when a name says it holds a secret, by whole words split at `_`, `.`, `-`, and camelCase: `OPENAI_API_KEY`,
- * `auth_token`, `apiKey`. Not `author`, `max_tokens`, `contextTokens`, or `oauth_provider`.
- */
-export function secretName(name: string): boolean {
-    const words = name
-        .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-        .toLowerCase()
-        .split(/[_.-]+/)
-        .filter((w) => w !== "");
-
-    return words.some((w, i) => SECRET_WORDS.has(w) || (i > 0 && SECRET_PAIRS.has(`${words[i - 1] as string} ${w}`)));
-}
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/g;
 /** `scheme://user:password@host`: the password part. */
 const URL_USERINFO = /(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]+:)[^\s@/]+@/gi;
@@ -56,7 +32,7 @@ const URL_SECRET = /([?&](?:token|key|api_key|apikey|access_token|secret|passwor
 /** Every display-level regex by name (regression benchmarks: each must stay linear on worst-case input). */
 export const DISPLAY_REGEXES: Record<string, RegExp> = {
     ...Object.fromEntries(SECRET_PATTERNS.map((r, i) => [["sk-ant", "sk", "gh", "github_pat", "xox", "AKIA", "AIza", "glpat", "JWT"][i] ?? `pattern${i}`, r])),
-    BEARER, URL_USERINFO, URL_SECRET, ASSIGNMENT,
+    BEARER, URL_USERINFO, URL_SECRET,
 };
 
 /** The text with anything that looks like a key, token, or password replaced by [REDACTED]. */
@@ -83,26 +59,6 @@ export function maskSecrets(text: string): { text: string; count: number } {
         count++;
         return `${head}[REDACTED]`;
     });
-    out = out.replace(ASSIGNMENT, (whole, lead: string, name: string, glue: string, value: string, offset: number, all: string) => {
-        const next = all[offset + whole.length] ?? "";
-        if (
-            !secretName(name) ||
-            next === "(" || next === "." || // a call or member access: `loadKey()`, `obj.method`
-            IDENTIFIER_EXPR.test(value) ||
-            /^(OLD)?PWD$/.test(name) || // the shell's working-directory variables, not passwords
-            value.startsWith("[REDACTED]") ||
-            /^(Bearer|Basic)$/i.test(value) ||
-            /^\$\{?[A-Za-z0-9_]+\}?$/.test(value) ||
-            /^[\d_.,]+$/.test(value) ||
-            /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
-        ) {
-            return whole;
-        }
-
-        count++;
-        return `${lead}${name}${glue}[REDACTED]`;
-    });
-
     return { text: out, count };
 }
 

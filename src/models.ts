@@ -2,7 +2,7 @@
 // The API key is read at request time and never printed, logged, or stored elsewhere.
 import { existsSync, readFileSync } from "node:fs";
 import { modelsJsonPath } from "./home.ts";
-import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, StreamingPrefix, registerSecret, secretName } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, StreamingPrefix, registerSecret } from "./mask.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
@@ -25,10 +25,21 @@ function readProvider(): RawProvider {
 
 const ENV_REF = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/;
 
-/** A header whose name or literal value looks like a credential. */
+/** Words that make a models.json header NAME credential-like (`X-Auth-Token`, `X-Api-Key`, `Client-Secret`). */
+const SECRET_HEADER_WORDS = new Set(["apikey", "secret", "token", "password", "passwd", "pwd", "authorization", "credential", "credentials"]);
+const SECRET_HEADER_PAIRS = new Set(["api key", "access key", "private key", "secret key", "auth key"]);
+/** Header name split into words at `_`, `.`, `-` and camelCase; true if a word (or word pair) names a credential. */
+function secretHeaderName(name: string): boolean {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[_.-]+/).filter((w) => w !== "");
+  return words.some((w, i) => SECRET_HEADER_WORDS.has(w) || (i > 0 && SECRET_HEADER_PAIRS.has(`${words[i - 1]} ${w}`)));
+}
+/**
+ * A models.json header whose name or literal value looks like a credential (config time only: such a literal is
+ * refused / not imported; this is not display masking).
+ */
 export function headerLooksSecret(name: string, value: string): boolean {
-  return secretName(name) || /^(authorization|proxy-authorization|cookie|x-api-key|api-key)$/i.test(name)
-    || maskSecrets(`${name}: ${value}`).text !== `${name}: ${value}` || maskSecrets(value).text !== value;
+  return secretHeaderName(name) || /^(authorization|proxy-authorization|cookie|x-api-key|api-key)$/i.test(name)
+    || maskSecrets(value).text !== value;
 }
 
 /**

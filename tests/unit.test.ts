@@ -862,13 +862,13 @@ describe("masking levels (execution vs display)", () => {
     "authorization = buildHeader(user)",
     "if (pwd === confirmPwd) save();",
   ];
-  // Code that even the display level must leave alone (the old ASSIGNMENT regex swallowed "();" / "):").
+  // Code that the display level leaves alone (2.0a: there is no key=value guessing at all any more).
   const displayKept = ["const token = getToken();", "config.apiKey = loadKey();", "def check(password=default_password):",
     "apiKey: process.env.OPENAI_API_KEY,", "max_tokens = 4096", "export GITHUB_TOKEN=$GH_TOKEN", "const password = form.password.value;",
     "authorization = buildHeader(user)", "if (pwd === confirmPwd) save();", "TOKEN_TTL=3600", "const author = getAuthor();"];
   test("display level no longer swallows code punctuation", () => {
     for (const t of displayKept) expect(maskAll(t)).toBe(t);
-    expect(maskAll("export PASSWORD=hunter22x")).toBe("export PASSWORD=[REDACTED]");
+    expect(maskAll("export PASSWORD=hunter22x")).toBe("export PASSWORD=hunter22x"); // 2.0a: no name-based guessing
   });
   test("execution level leaves code verbatim (no heuristics)", () => {
     for (const t of falsePositives) expect(maskExec(t)).toBe(t);
@@ -880,8 +880,8 @@ describe("masking levels (execution vs display)", () => {
     const shown = maskAll(vendor);
     for (const x of ["AAAAAAAAAA", "bbbbbbbbbb", "CCCCCCCCCC", "xoxb-1234567890"]) expect(shown).not.toContain(x);
   });
-  test("display level additionally applies the heuristics", () => {
-    expect(maskAll('const token = "hunter2hunter2";')).toContain("[REDACTED]");
+  test("display level additionally masks Bearer credentials (but no key=value guessing)", () => {
+    expect(maskAll('const token = "hunter2hunter2";')).toBe('const token = "hunter2hunter2";');
     expect(maskAll("Authorization: Bearer abcdefghijklmnopqrstu")).not.toContain("abcdefghijklmnopqrstu");
   });
   test("tool-call arguments persisted/executed keep code verbatim; only a known secret in them is masked", () => {
@@ -1002,9 +1002,9 @@ describe("misc", () => {
 });
 
 describe("masking", () => {
-  test("PWD/OLDPWD are not treated as passwords; db_password is", () => {
+  test("PWD/OLDPWD and db_password=... are shown as is (2.0a: no key=value guessing)", () => {
     expect(maskAll("PWD=/home/x/ws OLDPWD=/tmp")).toBe("PWD=/home/x/ws OLDPWD=/tmp");
-    expect(maskAll("db_password=hunter2xyz")).not.toContain("hunter2xyz");
+    expect(maskAll("db_password=hunter2xyz")).toBe("db_password=hunter2xyz");
   });
   test("streaming partials hold back the tail; a secret split across chunks never shows up", async () => {
     registerSecret("exact-stream-secret-0987654321");
@@ -1068,7 +1068,7 @@ describe("masking", () => {
     registerSecret("my-exact-secret-value-123");
     const out = maskAll("a my-exact-secret-value-123 b OPENAI_API_KEY=abcdef123456 Authorization: Bearer abcdefghijklmnopq sk-ant-abcdefghijklmnopqrstu");
     expect(out).not.toContain("my-exact-secret-value-123");
-    expect(out).not.toContain("abcdef123456");
+    expect(out).toContain("OPENAI_API_KEY=abcdef123456"); // 2.0a: a name alone never masks a value
     expect(out).not.toContain("abcdefghijklmnopq");
     expect(out).not.toContain("sk-ant-");
   });
@@ -1721,7 +1721,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     const worst: Record<string, [number, string]> = {};
     const note = (name: string, ms: number, label: string) => { if (!worst[name] || ms > worst[name][0]) worst[name] = [ms, label]; };
     const fns: Array<[string, (s: string) => unknown]> = [...Object.entries(DISPLAY_REGEXES).map(([k, re]) => [k, (s: string) => s.replace(re, "x")] as [string, (s: string) => unknown]), ["maskAll", (s: string) => maskAll(s)]];
-    expect(Object.keys(DISPLAY_REGEXES).sort()).toEqual(["AIza", "AKIA", "ASSIGNMENT", "BEARER", "JWT", "URL_SECRET", "URL_USERINFO", "gh", "github_pat", "glpat", "sk", "sk-ant", "xox"].sort());
+    expect(Object.keys(DISPLAY_REGEXES).sort()).toEqual(["AIza", "AKIA", "BEARER", "JWT", "URL_SECRET", "URL_USERINFO", "gh", "github_pat", "glpat", "sk", "sk-ant", "xox"].sort());
     for (const [label, text] of inputs) {
       for (const [name, fn] of fns) {
         const t = performance.now(); fn(text); const ms = performance.now() - t;
@@ -1738,20 +1738,25 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     for (const ctx of [`${jwt}`, `a ${jwt} b`, `token=${jwt}`, `"jwt":"${jwt}"`, `Authorization: ${jwt}`, `line\\n${jwt}`, `(${jwt})`]) expect(maskSecrets(ctx).text).not.toContain("eyJhbGciOiJIUzI1NiJ9");
     expect(maskSecrets(`x-${jwt}`).text).toContain("eyJhbGciOiJIUzI1NiJ9"); // inside a longer run: not a JWT start (documented)
   });
-  test("R-A: ASSIGNMENT matches only at the start of a name run (no cap); leading dashes/digits are kept", async () => {
+  test("2.0a: no key=value guessing on display; vendor keys, Bearer, URL passwords, JWTs and known secrets are still masked", async () => {
     const { maskSecrets } = await import("../src/mask.ts");
-    const cases: Array<[string, string]> = [
-      ["--password=hunter2xyz", "--password=[REDACTED]"],
-      ["run --db-password hunter2 --api-key=abcdef123456", "run --db-password hunter2 --api-key=[REDACTED]"],
-      ["9x_token: abcdef12", "9x_token: [REDACTED]"],
-      ["cfg.db.password = 'sekrit-value'", "cfg.db.password = '[REDACTED]'"],
-      [`${"long_name_".repeat(30)}token=abc123xyz`, `${"long_name_".repeat(30)}token=[REDACTED]`], // 300-char name: no cap now
-      ["max_tokens=4096", "max_tokens=4096"],
-      ["author: someone-else", "author: someone-else"],
-      ["const token = getToken();", "const token = getToken();"],
-      ["x=1 token-count: 123456789", "x=1 token-count: 123456789"],
+    const asIs = [
+      'fetch("/api/me", { credentials: "same-origin" })', 'credentials: "same-origin"', "password = hunter2-like-value",
+      "--password=hunter2xyz", "run --db-password hunter2 --api-key=abcdef123456", "9x_token: abcdef12",
+      "cfg.db.password = 'sekrit-value'", `${"long_name_".repeat(30)}token=abc123xyz`, '"client_secret": "not-a-vendor-shape-123"',
+      "max_tokens=4096", "author: someone-else", "const token = getToken();",
     ];
-    for (const [i, o] of cases) expect(maskSecrets(i).text).toBe(o);
+    for (const t of asIs) { expect(maskSecrets(t).text).toBe(t); expect(maskAll(t)).toBe(t); }
+    registerSecret("known-secret-value-2a-778899");
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+    const masked: Array<[string, string]> = [
+      [`key sk-ant-api03-${"A".repeat(30)}`, "AAAAAAAAAA"], [`ghp_${"b".repeat(36)}`, "bbbbbbbbbb"], [`AKIA${"C".repeat(16)}`, "CCCCCCCCCC"],
+      ["Authorization: Bearer abcdefghijklmnopqrstu", "abcdefghijklmnopqrstu"], ["https://user:hunter2pass@db.example/x", "hunter2pass"],
+      [`token=${jwt}`, "eyJhbGciOiJIUzI1NiJ9"], ["value known-secret-value-2a-778899 here", "known-secret-value-2a-778899"],
+    ];
+    for (const [t, leak] of masked) { const out = maskAll(t); expect(out).toContain("[REDACTED]"); expect(out).not.toContain(leak); }
+    // the execution path is unchanged: only the known secret is masked, everything else verbatim
+    expect(maskExec('credentials: "same-origin" known-secret-value-2a-778899')).toBe('credentials: "same-origin" [REDACTED]');
   });
   test("R-B: maskAll's 1 MiB cut and maskCutTail never leave a known secret's prefix (secrets with . / + too)", async () => {
     const { DISPLAY_MAX_CHARS, cutTail } = await import("../src/mask.ts");

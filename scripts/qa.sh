@@ -190,6 +190,8 @@ check "bash: command ran unaltered (file verbatim, \$GH_TOKEN expanded empty)" b
 send $SR2 'config.apiKey = loadKey(); def check(password=default_password): apiKey: process.env.OPENAI_API_KEY,'; wait_idle $SR2
 check "user input persisted verbatim (SQLite holds the code as typed)" bash -c "grep -qaF 'config.apiKey = loadKey(); def check(password=default_password): apiKey: process.env.OPENAI_API_KEY,' '$QH'/data/piayn.sqlite*"
 check "display keeps the code too (no punctuation swallowed)" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SR2/state | jq -r '.items[]|select(.type==\"user\")|.text' | grep -qxF 'config.apiKey = loadKey(); def check(password=default_password): apiKey: process.env.OPENAI_API_KEY,'"
+send $SR2 'fetch(u, { credentials: "same-origin" }); password = hunter2-like-value; Authorization: Bearer abcdefghijklmnopqrstu'; wait_idle $SR2
+check "2.0a: display shows key=value text as is (credentials: \"same-origin\", password = ...), Bearer still masked" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SR2/state | jq -r '.items[]|select(.type==\"user\")|.text' | grep -qxF 'fetch(u, { credentials: \"same-origin\" }); password = hunter2-like-value; Authorization: Bearer [REDACTED]'"
 
 echo "== 5c. pattern look-alikes (sk- CSS/package names, jwt.io JWT, PEM fixture, AKIA…EXAMPLE, ghp_x…) survive byte-for-byte"
 SF=$(newsess); FX=$(cat tests/fixtures/pattern-lookalikes.txt); JWT=$(grep '^eyJ' tests/fixtures/pattern-lookalikes.txt)
