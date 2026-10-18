@@ -37,3 +37,5 @@
 # local agent notes and LLM wiki (kept out of the repo on purpose)
 /AGENTS.md
 /docs/
+# reference projects for comparison (e.g. example/pi-pocket), not part of piayn
+/example/

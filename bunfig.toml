@@ -1,0 +1,3 @@
+[test]
+# only our own suite (example/ holds reference projects with their own tests)
+root = "tests"
