@@ -68,9 +68,6 @@
     "status.idle": "대기", // SHORT
     "status.working": "작업 중", // SHORT
     "status.reconnecting": "재연결 중…", // SHORT
-    "foot.modelChange": "기본 모델 바꾸기",
-    "foot.modelTitle": "기본 모델: {model} (바꾸기)",
-    "foot.modelSetup": "기본 모델 설정하기",
     "model.unset": "모델 미설정",
     "model.none": "없음",
     "settings.open": "설정",

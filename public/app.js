@@ -1452,7 +1452,6 @@ function closeSettings() {
 function leaveSettings() { if (page === "settings") { hideSettings(); syncHash(); } }
 // the gear: the providers tab while something needs attention there (its dot), else the tab used last
 $("settings-btn").onclick = () => openSettings(!anyConfigured || meNeedsSignIn > 0 ? "providers" : settingsTab);
-$("foot-model-btn").onclick = () => openSettings("models");
 $("setup-cta").onclick = () => openSettings("providers");
 // the setup bar's link: a missing default model is chosen in the model menu, everything else in settings > providers
 $("setup-link").onclick = () => { if (needsChoice()) openModelMenu(); else openSettings("providers"); };
@@ -1505,10 +1504,6 @@ function applyMe(me) {
   mePinned = !!(me.provider && me.provider.pinned);
   providerReady = blockState() === "ok";
   lastModel = me.model || "";
-  const foot = $("foot-model");
-  foot.textContent = lastModel || t("model.unset");
-  foot.classList.toggle("unset", !lastModel || !providerReady);
-  $("foot-model-btn").title = lastModel ? t("foot.modelTitle", { model: lastModel }) : t("foot.modelSetup");
   meVision = me.vision !== false;
   if (Number(me.uploadMax) > 0) uploadMax = Number(me.uploadMax);
   syncReady();

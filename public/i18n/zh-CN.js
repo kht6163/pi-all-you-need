@@ -55,9 +55,6 @@
     "status.idle": "空闲", // SHORT
     "status.working": "运行中", // SHORT
     "status.reconnecting": "重新连接中…", // SHORT
-    "foot.modelChange": "更改默认模型",
-    "foot.modelTitle": "默认模型：{model}（点击更改）",
-    "foot.modelSetup": "设置默认模型",
     "model.unset": "未设置模型",
     "model.none": "无",
     "settings.open": "设置",

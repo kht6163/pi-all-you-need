@@ -54,9 +54,6 @@
     "status.idle": "待機中", // SHORT
     "status.working": "作業中", // SHORT
     "status.reconnecting": "再接続中…", // SHORT
-    "foot.modelChange": "デフォルトモデルを変更",
-    "foot.modelTitle": "デフォルトモデル: {model} (変更)",
-    "foot.modelSetup": "デフォルトモデルを設定",
     "model.unset": "モデル未設定",
     "model.none": "なし",
     "settings.open": "設定",

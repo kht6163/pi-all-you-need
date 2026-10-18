@@ -54,9 +54,6 @@
     "status.idle": "Idle", // SHORT
     "status.working": "Working", // SHORT
     "status.reconnecting": "Reconnecting…", // SHORT
-    "foot.modelChange": "Change the default model",
-    "foot.modelTitle": "Default model: {model} (change)",
-    "foot.modelSetup": "Set a default model",
     "model.unset": "No model set",
     "model.none": "none",
     "settings.open": "Settings",

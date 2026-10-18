@@ -211,9 +211,10 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     for (const h of ["", "12", "providers", "settingsx", "models", "#settings", null, undefined]) expect(UI.settingsRoute(h)).toBeNull();
     expect(["light", "dark", "system", null, "", "blue"].map(UI.themeChoice)).toEqual(["light", "dark", "system", "dark", "dark", "dark"]);
   });
-  test("index.html: the sidebar footer holds only the status, the gear and logout; settings is a modal dialog with a tablist", () => {
+  test("index.html: the sidebar footer holds only the gear and logout (no model name); settings is a modal dialog with a tablist", () => {
     const foot = html.slice(html.indexOf('<div class="side-foot">'), html.indexOf("</aside>"));
-    expect([...foot.matchAll(/<button id="([^"]+)"/g)].map((m) => m[1])).toEqual(["foot-model-btn", "settings-btn", "logout"]);
+    expect([...foot.matchAll(/<button id="([^"]+)"/g)].map((m) => m[1])).toEqual(["settings-btn", "logout"]);
+    for (const gone of ["foot-model", "foot-meta"]) expect(html).not.toContain(gone);
     for (const gone of ["provider-btn", "theme-toggle", "lang-pick", "pv-close", "page-title", 'id="provider"', "view-provider"]) expect(html).not.toContain(gone);
     expect((html.match(/id="i-settings"/g) ?? []).length).toBe(1);
     const st = html.slice(html.indexOf('<div id="settings"'));

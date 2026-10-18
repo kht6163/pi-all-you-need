@@ -140,9 +140,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .title-input{ font:inherit; width:100%; padding:2px 6px; border:1px solid var(--border-strong); border-radius:var(--r-sm); background:var(--surface); color:var(--fg); }
 .pill{ flex:none; font-size:12px; padding:2px 8px; border-radius:var(--r-full); background:var(--surface-2); color:var(--fg-muted); }
 .side-foot{ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-3) var(--s-3) calc(var(--s-3) + env(safe-area-inset-bottom)) var(--s-4); border-top:1px solid var(--border); }
-.side-foot{ gap:var(--s-2); } /* two icon buttons (settings, logout) next to the model name */
-.foot-meta{ display:flex; flex-direction:column; min-width:0; flex:1; line-height:1.35; }
-.foot-model{ font:12px/1.35 var(--font-mono); color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.side-foot{ gap:var(--s-2); justify-content:flex-end; } /* two icon buttons (settings, logout), right-aligned */
 .dot{ width:8px; height:8px; border-radius:50%; background:var(--fg-subtle); flex:none; }
 .dot-busy{ background:var(--accent); box-shadow:0 0 0 0 var(--ring); animation:pulse 1.8s var(--ease) infinite; }
 @keyframes pulse{ 0%{ box-shadow:0 0 0 0 var(--ring);} 70%{ box-shadow:0 0 0 6px transparent;} 100%{ box-shadow:0 0 0 0 transparent;} }
@@ -543,11 +541,6 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .setup-bar .i{ color:var(--warning); }
 .setup-bar .link-btn{ margin-left:auto; }
 .setup-cta{ margin:0 auto var(--s-5); }
-.foot-model-btn{ all:unset; display:block; min-width:0; max-width:100%; cursor:pointer; border-radius:var(--r-sm); }
-.foot-model-btn:hover .foot-model{ color:var(--fg); }
-.foot-model-btn:focus-visible{ outline:2px solid var(--ring); }
-.foot-model{ display:block; }
-.foot-model.unset{ color:var(--warning); }
 #settings-btn{ position:relative; }
 .badge-dot::after{ content:""; position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--warning); box-shadow:0 0 0 2px var(--bg-sidebar); }
 #settings-btn[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
