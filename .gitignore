@@ -34,3 +34,6 @@
 # test artifacts
 /*.png
 /tmp/
+# local agent notes and LLM wiki (kept out of the repo on purpose)
+/AGENTS.md
+/docs/
