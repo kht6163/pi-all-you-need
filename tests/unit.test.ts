@@ -1066,7 +1066,7 @@ describe("masking", () => {
   });
   test("maskSecrets patterns + exact known secret", () => {
     registerSecret("my-exact-secret-value-123");
-    const out = maskAll("a my-exact-secret-value-123 b OPENAI_API_KEY=abcdef123456 Authorization: Bearer abcdefghijklmnopq sk-ant-abcdefghijklmnopqrstu");
+    const out = maskAll("a my-exact-secret-value-123 b OPENAI_API_KEY=abcdef123456 Authorization: Bearer abcdefghijklmnopq sk-ant-api03-abcdefghijklmnopqrstu");
     expect(out).not.toContain("my-exact-secret-value-123");
     expect(out).toContain("OPENAI_API_KEY=abcdef123456"); // 2.0a: a name alone never masks a value
     expect(out).not.toContain("abcdefghijklmnopq");
@@ -1757,6 +1757,27 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     for (const [t, leak] of masked) { const out = maskAll(t); expect(out).toContain("[REDACTED]"); expect(out).not.toContain(leak); }
     // the execution path is unchanged: only the known secret is masked, everything else verbatim
     expect(maskExec('credentials: "same-origin" known-secret-value-2a-778899')).toBe('credentials: "same-origin" [REDACTED]');
+  });
+  test("2.0c: vendor rules match real key shapes only: package names / hyphen-joined words stay visible, fake keys masked", () => {
+    const shown = [
+      "npm i sk-slider-component-for-react-native", "pip install sk-learn-utils-extra-tools", "sk-ant-design-system-icons-pack",
+      "sk-admin-dashboard-components-lib", "github_pat_token_expiry_warning_message_text", "xoxb-my-slack-bot-name-here",
+      'const KEY_PREFIX = "sk-ant-";', "ANTHROPIC_API_KEY=sk-ant-xxxxxxxxxxxxxxxxxxxxxxxx", ".sk-folding-cube-animation-wrapper { display: grid; }",
+    ];
+    for (const t of shown) expect(maskAll(t)).toBe(t);
+    // fakes are assembled at runtime (no key-shaped literal in the repo); deterministic pseudo-random payloads
+    const AL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const r = (n: number, al = AL, seed = 7) => Array.from({ length: n }, (_, i) => al[(i * seed + 3 + (i % 5) * 11) % al.length]).join("");
+    const fakes = [
+      ["sk", "ant", "api03", r(93, AL + "-_")].join("-"), ["sk", "ant", "admin01", r(40)].join("-"), `sk-${r(48)}`,
+      `sk-proj-${r(60)}_${r(40, AL, 5)}-${r(30, AL, 3)}`, `sk-svcacct-${r(64)}`, `sk-admin-${r(64)}`, ["github", "pat", r(22), r(59)].join("_"),
+      ["xoxb", "1".repeat(11), "2".repeat(12), r(24)].join("-"), `gh${"p"}_${r(36)}`, `AKIA${r(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")}`, `AIza${r(35)}`, `glpat-${r(20)}`,
+    ];
+    for (const f of fakes) { const out = maskAll(`key ${f} end`); expect(out).toBe("key [REDACTED] end"); }
+    // a fake key glued after hyphenated words in one run is still masked (the whole run)
+    expect(maskAll(`sk-learn-utils-${r(30)}`)).toBe("[REDACTED]");
+    // the execution level never applies vendor rules
+    for (const f of fakes) expect(maskExec(f)).toBe(f);
   });
   test("R-B: maskAll's 1 MiB cut and maskCutTail never leave a known secret's prefix (secrets with . / + too)", async () => {
     const { DISPLAY_MAX_CHARS, cutTail } = await import("../src/mask.ts");
@@ -2555,7 +2576,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(await UI.checkSession("3", list, fake(200, st))).toEqual({ status: "ok", state: st });
     expect(calls).toEqual(["/api/sessions/3/state"]);
     expect(await UI.checkSession("999", list, fake(404))).toEqual({ status: "missing" });
-    expect(await UI.checkSession("3", list, fake(401))).toEqual({ status: "unauthorized" });
+    expect(await UI.checkSession("3", list, fake(401))).toEqual({ status: "login" });
     expect(await UI.checkSession("3", list, fake(503))).toEqual({ status: "error", error: "HTTP 503" });
     expect(await UI.checkSession("3", list, async () => { throw new Error("Failed to fetch"); })).toEqual({ status: "error", error: "Failed to fetch" });
     expect([UI.titleFromState(st), UI.titleFromState({ items: [] }), UI.titleFromState(null)]).toEqual(["오래된 세션 질문", "새 세션", "새 세션"]);
@@ -2577,5 +2598,127 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
     expect(md("https://en.wikipedia.org/wiki/Foo_(bar)), [a](https://x.example/(y)")).toBe('<p><a href="https://en.wikipedia.org/wiki/Foo_(bar)" target="_blank" rel="noopener noreferrer">https://en.wikipedia.org/wiki/Foo_(bar)</a>), <a href="https://x.example/(y" target="_blank" rel="noopener noreferrer">a</a></p>');
     expect(md("[one](https://a.example/) and [two](https://b.example/x) [no]")).toBe('<p><a href="https://a.example/" target="_blank" rel="noopener noreferrer">one</a> and <a href="https://b.example/x" target="_blank" rel="noopener noreferrer">two</a> [no]</p>');
+  });
+  test("2.0c: header title follows the session title: list entry, else first message in state, else an earlier title", () => {
+    const st = { items: [{ type: "user", text: "titlecheck   first message" }, { type: "assistant", text: "stub reply" }] };
+    expect(UI.headerTitle(undefined, { items: [] }, undefined)).toBe("새 세션"); // brand-new session
+    expect(UI.headerTitle(undefined, st, undefined)).toBe("titlecheck first message"); // first send, list not refreshed yet
+    expect(UI.headerTitle({ id: "7", title: "" }, st, undefined)).toBe("titlecheck first message"); // listed before the first message
+    expect(UI.headerTitle({ id: "7", title: "titlecheck first message" }, null, undefined)).toBe("titlecheck first message"); // list refresh
+    expect(UI.headerTitle({ id: "7", title: "renamed  title" }, st, "old")).toBe("renamed title"); // the server's title wins
+    expect(UI.headerTitle(undefined, null, "오래된 세션 질문")).toBe("오래된 세션 질문"); // outside the 200 list
+    expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "queued", queued: true }] }, undefined)).toBe("새 세션");
+    // app.js wiring: header is synced from renderSessions() and render(state), not only from openSession()
+    const app = require("fs").readFileSync(require("path").join(__dirname, "../public/app.js"), "utf8");
+    expect(app).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*syncHeader\(\);/);
+    expect(app).toMatch(/function render\(state\) \{[\s\S]*?syncHeader\(state\);[\s\S]*?\n\}/);
+  });
+  test("2.0c: GFM tables: alignment, optional outer pipes, escaped \\|, inline markdown, cell count normalization", () => {
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(md("| 이름 | 수량 | 가격 | 메모 |\n|---|:---:|---:|:---|\n| **사과** | 3 | `1,000` | [링크](https://a.example/) |\n| 배 | 10 | 2,500 | a \\| b |")).toBe(
+      '<div class="table-wrap"><table><thead><tr><th>이름</th><th class="ta-center">수량</th><th class="ta-right">가격</th><th class="ta-left">메모</th></tr></thead>' +
+      '<tbody><tr><td><strong>사과</strong></td><td class="ta-center">3</td><td class="ta-right"><code>1,000</code></td><td class="ta-left"><a href="https://a.example/" target="_blank" rel="noopener noreferrer">링크</a></td></tr>' +
+      '<tr><td>배</td><td class="ta-center">10</td><td class="ta-right">2,500</td><td class="ta-left">a | b</td></tr></tbody></table></div>');
+    // no outer pipes, short / long rows padded / truncated to the header, escaped pipe inside code
+    expect(md("a | b\n--- | ---\n1\n1 | 2 | 3\n`x \\| y` | z")).toBe(
+      '<div class="table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td></td></tr><tr><td>1</td><td>2</td></tr><tr><td><code>x | y</code></td><td>z</td></tr></tbody></table></div>');
+    // header only; a table interrupts a paragraph and ends at a blank line / another block
+    expect(md("intro line\n| h |\n| - |\n\nafter")).toBe('<p>intro line</p><div class="table-wrap"><table><thead><tr><th>h</th></tr></thead></table></div><p>after</p>');
+    expect(md("| a | b |\n|---|---|\n| 1 | 2 |\n# Next")).toBe('<div class="table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div><h1>Next</h1>');
+    // not tables: cell count mismatch, bad delimiter, no pipe in the header, pipes inside a code fence
+    expect(md("| a | b |\n|---|\n| 1 | 2 |")).toBe("<p>| a | b |<br></br>|---|<br></br>| 1 | 2 |</p>");
+    expect(md("| a | b |\n|-x-|---|")).toBe("<p>| a | b |<br></br>|-x-|---|</p>");
+    expect(md("a\n---")).not.toContain("table");
+    expect(md("```\n| a | b |\n|---|---|\n```")).not.toContain("<table>");
+    // literal markup in cells stays text (DOM nodes only)
+    expect(md("| x |\n|---|\n| <img src=x onerror=alert(1)> |")).toContain("<td>&lt;img src=x onerror=alert(1)></td>");
+  });
+  test("2.0c: a partially streamed table renders sanely at every prefix and ends as the full table", () => {
+    const full = "표입니다:\n\n| 항목 | 값 |\n|:--|--:|\n| **a** | 1 |\n| b | `2` |\n\n끝.";
+    for (let n = 0; n <= full.length; n++) {
+      const out = UI.renderMarkdown(fakeDoc, full.slice(0, n));
+      for (const b of out) expect(typeof (b as FakeNode).textContent).toBe("string");
+    }
+    const at = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(at("| 항목 | 값 |\n|:-")).toBe("<p>| 항목 | 값 |<br></br>|:-</p>"); // delimiter still incomplete: a paragraph, no crash
+    expect(at("| 항목 | 값 |\n|:--|--:|\n| **a")).toBe('<div class="table-wrap"><table><thead><tr><th class="ta-left">항목</th><th class="ta-right">값</th></tr></thead><tbody><tr><td class="ta-left">**a</td><td class="ta-right"></td></tr></tbody></table></div>');
+    expect(at(full)).toContain('<tr><td class="ta-left">b</td><td class="ta-right"><code>2</code></td></tr></tbody></table></div><p>끝.</p>');
+  });
+  test("2.0c: tables stay linear: 100K rows, a 1 MB row of pipes, many |/- lines without a delimiter (each < 500 ms)", () => {
+    const time = (t: string) => { const t0 = performance.now(); const b = UI.renderMarkdown(fakeDoc, t); return [performance.now() - t0, b] as const; };
+    const rows = "| a | b |\n|---|---|\n" + Array.from({ length: 100000 }, (_, i) => `| ${i} | x |`).join("\n");
+    const [ms1, b1] = time(rows);
+    expect(ms1).toBeLessThan(500);
+    const tb = ((b1[0] as FakeEl).childNodes[0] as FakeEl).childNodes[1] as FakeEl;
+    expect([b1.length, tb.nodeName, tb.childNodes.length, tb.childNodes[99999].textContent]).toEqual([1, "TBODY", 100000, "99999x"]);
+    const pipes = "|".repeat(1 << 20);
+    for (const t of [pipes, pipes + "\n|---|---|", "| a | b |\n|---|---|\n" + pipes, pipes + "\n" + "|-".repeat(1 << 19)]) {
+      const [ms, b] = time(t);
+      expect(ms).toBeLessThan(500);
+      expect(b.map((n: FakeNode) => n.textContent).join("").length).toBeGreaterThan(0);
+    }
+    const noDelim = Array.from({ length: 50000 }, (_, i) => (i % 2 ? "|-|-|-|-|x" : "| a | b | c |")).join("\n");
+    const [ms3, b3] = time(noDelim);
+    expect(ms3).toBeLessThan(500);
+    expect([b3.length, (b3[0] as FakeEl).nodeName]).toEqual([1, "P"]);
+    const dashes = Array.from({ length: 50000 }, (_, i) => (i % 2 ? "-|-|-|- -x" : "|||||||||")).join("\n");
+    const [ms4] = time(dashes);
+    expect(ms4).toBeLessThan(500);
+  });
+  test("2.0c: a fast double hash change never opens the earlier session (out-of-order list/state responses)", async () => {
+    let hash = "";
+    const deferred = () => { let resolve!: (v?: any) => void; const p = new Promise((r) => (resolve = r)); return { p, resolve }; };
+    // #10 then quickly #20: #10's list refresh resolves last
+    const list10 = deferred(), list20 = deferred();
+    hash = "10"; const r10 = UI.resolveHash("10", () => list10.p, async () => "ok", () => hash);
+    hash = "20"; const r20 = UI.resolveHash("20", () => list20.p, async () => "ok", () => hash);
+    list20.resolve(); expect(await r20).toBe("ok");
+    list10.resolve(); expect(await r10).toBe("stale");
+    // the id check (GET /state for an id outside the list) of the earlier change resolves last
+    const st1 = deferred(), st2 = deferred();
+    hash = "1"; const a = UI.resolveHash("1", async () => {}, () => st1.p, () => hash);
+    await Promise.resolve(); await Promise.resolve();
+    hash = "2"; const b = UI.resolveHash("2", async () => {}, () => st2.p, () => hash);
+    st2.resolve("ok"); st1.resolve("ok");
+    expect([await a, await b]).toEqual(["stale", "ok"]);
+    // nothing changed meanwhile: the check's own result
+    hash = "5";
+    for (const r of ["ok", "missing", "login"]) expect(await UI.resolveHash("5", async () => {}, async () => r, () => hash)).toBe(r);
+    // app.js wiring: the hashchange handler goes through resolveHash and only acts on its result
+    const app = require("fs").readFileSync(require("path").join(__dirname, "../public/app.js"), "utf8");
+    const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
+    expect(handler).toContain("resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1))");
+    expect(handler).toMatch(/if \(r === "ok"\) openSession\(h, ""\);/);
+    expect(handler).not.toMatch(/await sessionUsable/);
+  });
+  test("2.0c: a 401 from /state keeps the #hash and shows the login (both call sites)", async () => {
+    const fake = (status: number) => async () => ({ status, ok: false, json: async () => ({}) }) as any;
+    expect(await UI.checkSession("3", [], fake(401))).toEqual({ status: "login" });
+    const app = require("fs").readFileSync(require("path").join(__dirname, "../public/app.js"), "utf8");
+    const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
+    expect(usable).toContain('if (r.status === "login") { showLogin(); return "login"; }');
+    expect(usable).not.toContain("replaceState");
+    const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
+    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(usable === "missing" && current === checked\) \{[\s\S]*replaceState/);
+    const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
+    expect(handler).toMatch(/else if \(r === "login"\) current = h;/);
+    expect(handler).toMatch(/else if \(r === "missing" && current\) history\.replaceState/);
+    expect(app).toMatch(/if \(current && !\$\("app"\)\.hidden\) openSession\(current, ""\);/);
+  });
+  test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays linear and correct", () => {
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t);
+    const long = "https://e.example/" + "a".repeat(200000);
+    const t0 = performance.now(); const b = md("x " + long + " y"); const ms = performance.now() - t0;
+    expect(ms).toBeLessThan(500);
+    const p = b[0] as FakeEl, link = p.childNodes[1] as FakeEl;
+    expect([link.nodeName, link.attrs.href.length, link.attrs.href === long.slice(0, 8 + 2048), p.textContent === "x " + long + " y"]).toEqual(["A", 8 + 2048, true, true]); // "https://" + at most 2048
+    const many = ("https://" + "b".repeat(3000) + " ").repeat(300) + ("http://".repeat(100000));
+    const t1 = performance.now(); const b2 = md(many); const ms2 = performance.now() - t1;
+    expect(ms2).toBeLessThan(500);
+    expect((b2[0] as FakeNode).textContent).toBe(many.trimEnd());
+    // normal URLs unchanged; a quote ends a bare URL
+    const ser1 = (t: string) => md(t).map(ser).join("");
+    expect(ser1("see https://a.example/x?y=1.")).toBe('<p>see <a href="https://a.example/x?y=1" target="_blank" rel="noopener noreferrer">https://a.example/x?y=1</a>.</p>');
+    expect(ser1('src="https://a.example/i.png"')).toBe('<p>src="<a href="https://a.example/i.png" target="_blank" rel="noopener noreferrer">https://a.example/i.png</a>"</p>');
   });
 });

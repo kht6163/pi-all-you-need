@@ -136,6 +136,15 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .md li{ margin:var(--s-1) 0; }
 .md li::marker{ color:var(--fg-subtle); }
 .md code{ font:13px/1.5 var(--font-mono); background:var(--code-bg); border:1px solid var(--border); border-radius:var(--r-sm); padding:1px 5px; }
+/* GFM tables: horizontally scrollable wrapper, both themes via tokens */
+.table-wrap{ overflow-x:auto; max-width:100%; margin:0 0 var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); -webkit-overflow-scrolling:touch; }
+.table-wrap table{ border-collapse:collapse; min-width:100%; font-size:14px; line-height:1.5; }
+.table-wrap th, .table-wrap td{ padding:6px var(--s-3); text-align:left; vertical-align:top; border-bottom:1px solid var(--border); white-space:nowrap; }
+.table-wrap td{ white-space:normal; min-width:6em; }
+.table-wrap th{ background:var(--surface-2); font-weight:600; }
+.table-wrap tbody tr:last-child td{ border-bottom:0; }
+.table-wrap .ta-center{ text-align:center; }
+.table-wrap .ta-right{ text-align:right; }
 .codeblock{ border:1px solid var(--border); border-radius:var(--r-md); background:var(--code-bg); margin:0 0 var(--s-3); overflow:hidden; }
 .cb-head{ display:flex; align-items:center; justify-content:space-between; padding:var(--s-1) var(--s-1) var(--s-1) var(--s-3); border-bottom:1px solid var(--border); }
 .cb-lang{ font:500 12px/1 var(--font-mono); color:var(--fg-muted); }

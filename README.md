@@ -179,7 +179,15 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     splitting, concatenation, `base64 -d`, reading it from a file) cannot be detected.
   - **Display level** (`maskAll`): exact values + vendor-prefix patterns (`sk-…`, `sk-ant-…`, `ghp_…`,
     `github_pat_…`, `xox…`, `AKIA…`, `AIza…`, `glpat-…`, JWTs) + `Bearer`/`Basic` credentials + secrets in URLs
-    (`scheme://user:password@host`, `?token=`/`key=`/`password=`… query parameters). There is **no key=value
+    (`scheme://user:password@host`, `?token=`/`key=`/`password=`… query parameters). Vendor patterns match real key
+    shapes only (2.0c), so package and identifier names stay visible: `sk-ant-` needs `sk-ant-<kind><2 digits>-<20+>`;
+    `sk-…` (also `sk-proj-`/`sk-svcacct-`/`sk-admin-`) and `github_pat_…` need a 20+ letters-and-digits run containing
+    a digit (or 40+ characters mixing upper case, lower case and digits); `xox…-` needs a 6+ digit id or such a run.
+    So `npm i sk-slider-component-for-react-native`, `pip install sk-learn-utils-extra-tools`,
+    `sk-ant-design-system-icons-pack`, `xoxb-my-slack-bot-name-here`, `github_pat_token_expiry_warning_message_text`
+    and an `sk-ant-xxxx…` placeholder are shown. `ghp_`/`gho_`…, `AKIA`, `AIza` and `glpat-` are unchanged (fixed
+    prefixes that do not occur in words). Limit: an `sk-` key whose payload has no digit at all is not recognized
+    by the pattern (exact known secrets are always masked). There is **no key=value
     guessing** (removed in 2.0a): `credentials: "same-origin"`, `password = hunter2-like-value` or
     `OPENAI_API_KEY=abc123` are shown as they are unless the value itself is vendor-shaped or a known secret.
     Used for the browser state/SSE, session titles and logs (patterns also match right after a `\n`-style escape, as
@@ -329,18 +337,24 @@ script or style). Korean UI text. `index.html` loads `theme.js` (applies the sav
   Esc clears it. The relative times refresh every minute by changing only their text (focus, selection and the
   search box are untouched). The URL `#<id>` reopens a session on reload, also one older than the list (the list
   holds the 200 most recent; an id outside it is checked with `GET /api/sessions/<id>/state`). Only a **404** drops
-  the `#id` (the newest session opens instead, and no event stream is opened for it); any other failure (network,
-  5xx) keeps it and shows an error instead of silently switching.
+  the `#id` (the newest session opens instead, and no event stream is opened for it); a **401** keeps it and shows
+  the login form (the session opens after signing in); any other failure (network, 5xx) keeps it and shows an error
+  instead of silently switching. When the hash changes again while the list or that check is still loading (fast
+  back/forward), only the latest hash is opened. The header title follows the session's title as soon as it is known
+  (from the first message, then from the list).
 - **Chat log**: updated in place by item key (tool call id + offset), so open/closed cards, text selection and the
   scroll position survive the full state the server sends on every change; auto-scroll only while at the bottom.
 - **Answers** are rendered as a small markdown subset (headings, lists, quotes, bold/italic/strike, inline code, fenced
-  code blocks, links, hr) built only with `createElement`/text nodes, never by parsing HTML; links are http(s) only and
-  open with `rel="noopener noreferrer"`. Masking happens on the server before rendering, so the renderer sees
+  code blocks, links, hr, GFM tables) built only with `createElement`/text nodes, never by parsing HTML; links are http(s) only and
+  open with `rel="noopener noreferrer"`. Tables: a header row plus a `---` / `:---` / `---:` / `:---:` delimiter row
+  (same cell count), outer pipes optional, `\|` for a literal pipe, inline markdown in cells, short/long rows
+  padded/truncated to the header; shown in a horizontally scrollable box; linear on huge input (more than 128
+  columns stays text); while streaming, a table appears once its delimiter row is complete. Masking happens on the server before rendering, so the renderer sees
   `[REDACTED]` as ordinary characters: it is shown as that text, brackets included, and markdown around it applies
   as usual (`**[REDACTED]**` is bold, inside backticks or a fenced block it is code). Like any `[label](url)`,
   `[REDACTED](https://…)` becomes a link labelled "REDACTED"; a bare URL containing a masked part (e.g.
   `https://user:[REDACTED]@host/`, `?token=[REDACTED]`) is linked with the masked text in its href, never the
-  secret. Code blocks have a
+  secret. A bare URL is linked up to 2048 characters after `https://` (the rest stays text); a `"` ends it. Code blocks have a
   copy button: `navigator.clipboard` in a secure context, else (plain http on the Tailscale IP) a hidden textarea +
   `document.execCommand("copy")`.
 - **Tool cards** (Lucide icons, verb, target, `L10–20` chip for ranged reads, `+N −M` for edit/write, status badge):

@@ -12,9 +12,27 @@
 //   like `credentials: "same-origin"` or `password = value` is shown as is.
 // Display level only. "(?<=\\[nrt])": also match right after a JSON/C escape such as "\n" (where \b fails), e.g. a
 // file's content shown inside a JSON-encoded tool call.
+/** A continuous [A-Za-z0-9]{20,} run that contains both a letter and a digit (random key material, not words). */
+const randomRun = (m: string) => (m.match(/[A-Za-z0-9]{20,}/g) ?? []).some((r) => /\d/.test(r) && /[A-Za-z]/.test(r));
+/** Key-like: such a run, or (base64url payloads whose runs are split by - / _) 40+ characters mixing upper, lower and digits. */
+const keyLike = (m: string) => randomRun(m) || (m.length >= 40 && /[A-Z]/.test(m) && /[a-z]/.test(m) && /\d/.test(m));
+/**
+ * Extra checks per SECRET_PATTERNS index: a candidate that fails is left visible. Each runs only on the (bounded,
+ * non-overlapping) matches, so masking stays linear.
+ */
+const SECRET_CHECKS: Record<number, (m: string) => boolean> = {
+    1: keyLike, // sk-: not sk-slider-component-for-react
+    3: keyLike, // github_pat_<22>_<59>: not github_pat_token_expiry_warning_message
+    4: (m) => /\d{6,}/.test(m) || randomRun(m), // xox?-<team digits>-…: not xoxb-my-slack-bot-name
+};
 export const SECRET_PATTERNS: RegExp[] = [
-    /(?:\b|(?<=\\[nrt]))sk-ant-[A-Za-z0-9_-]{16,}/g,
-    /(?:\b|(?<=\\[nrt]))sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g,
+    // Anthropic: the real shape "sk-ant-<kind><2 digits>-<payload>" (api03, admin01, oat01, sid01, …).
+    /(?:\b|(?<=\\[nrt]))sk-ant-[a-z]{2,8}\d{2}-[A-Za-z0-9_-]{20,}/g,
+    // Any other sk- key (legacy sk-<48>, sk-proj-, sk-svcacct-, sk-admin-, …): a candidate is masked only when it holds
+    // a continuous [A-Za-z0-9]{20,} run with both letters and digits, or is 40+ characters mixing upper/lower case and
+    // digits (SECRET_CHECKS), so package names and hyphen-joined words (sk-slider-component-for-react,
+    // sk-learn-utils) stay visible.
+    /(?:\b|(?<=\\[nrt]))sk-[A-Za-z0-9_-]{20,}/g,
     /(?:\b|(?<=\\[nrt]))gh[pousr]_[A-Za-z0-9]{30,}/g,
     /(?:\b|(?<=\\[nrt]))github_pat_[A-Za-z0-9_]{30,}/g,
     /(?:\b|(?<=\\[nrt]))xox[abprs]-[A-Za-z0-9-]{10,}/g,
@@ -40,12 +58,14 @@ export function maskSecrets(text: string): { text: string; count: number } {
     let count = 0;
     let out = text;
 
-    for (const pattern of SECRET_PATTERNS) {
-        out = out.replace(pattern, () => {
+    SECRET_PATTERNS.forEach((pattern, i) => {
+        const check = SECRET_CHECKS[i];
+        out = out.replace(pattern, (m: string) => {
+            if (check && !check(m)) return m;
             count++;
             return "[REDACTED]";
         });
-    }
+    });
 
     out = out.replace(BEARER, (_m, kind: string) => {
         count++;

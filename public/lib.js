@@ -150,7 +150,7 @@
   const PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
   const isWord = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
   const isSpace = (c) => c === undefined || /\s/.test(c);
-  const AUTO = /https?:\/\/[^\s<>]+/iy, ANGLE = /<(https?:\/\/[^\s<>]+)>/iy;
+  const AUTO = /https?:\/\/[^\s<>"]{1,2048}/iy, ANGLE = /<(https?:\/\/[^\s<>]+)>/iy; // a bare URL links at most 2048 characters
   const URL_TRAIL = ".,;:!?'\"*_~";
   /**
    * A bare URL without trailing sentence punctuation or an unbalanced closing parenthesis. Linear: the parentheses are
@@ -277,6 +277,58 @@
   const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/;
   const startsBlock = (l) => FENCE.test(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || ITEM.test(l);
 
+  // ---- GFM tables: a header row, a delimiter row (---, :---, ---:, :---:) with the same cell count, then body rows up
+  // to a blank line or another block. Linear: every row is split once by a single scan (capped at MAX_COLS + 1 cells).
+  const MAX_COLS = 128; // wider "tables" (e.g. a 1 MB line of pipes) stay paragraphs
+  const DELIM_CHARS = /^[ \t|:-]+$/, DELIM_CELL = /^:?-+:?$/;
+  /** Cells of one row: optional leading/trailing pipe, split at unescaped "|", "\|" kept as a literal "|", trimmed. */
+  function splitRow(line, max = MAX_COLS + 1) {
+    let a = 0, b = line.length;
+    while (a < b && (line[a] === " " || line[a] === "\t")) a++;
+    while (b > a && (line[b - 1] === " " || line[b - 1] === "\t")) b--;
+    if (line[a] === "|") a++;
+    if (b > a && line[b - 1] === "|" && line[b - 2] !== "\\") b--;
+    const cells = [];
+    let start = a;
+    for (let k = a; k < b; k++) {
+      if (line[k] === "\\") { k++; continue; } // an escaped character (incl. "\|") never splits
+      if (line[k] === "|") { cells.push(line.slice(start, k)); start = k + 1; if (cells.length >= max) return cells.map(cleanCell); }
+    }
+    cells.push(line.slice(start, b));
+    return cells.map(cleanCell);
+  }
+  const cleanCell = (c) => c.replace(/\\\|/g, "|").trim();
+  /** Alignments if lines[i] / lines[i + 1] start a table (header with a "|", matching delimiter row), else null. */
+  function tableStart(lines, i) {
+    const head = lines[i], delim = lines[i + 1];
+    if (delim === undefined || head.indexOf("|") < 0 || delim.indexOf("-") < 0 || !DELIM_CHARS.test(delim)) return null;
+    if (delim.indexOf("|") < 0 && !/^\s*\|/.test(head)) return null;
+    const d = splitRow(delim);
+    if (d.length > MAX_COLS || !d.every((c) => DELIM_CELL.test(c))) return null;
+    const h = splitRow(head);
+    if (h.length !== d.length) return null;
+    return { head: h, align: d.map((c) => (c[0] === ":" ? (c[c.length - 1] === ":" ? "center" : "left") : c[c.length - 1] === ":" ? "right" : "")) };
+  }
+  /** <div class="table-wrap"><table> (horizontally scrollable); body rows padded/truncated to the header's cell count. */
+  function tableBlock(doc, t, rows) {
+    const wrap = doc.createElement("div"); wrap.className = "table-wrap";
+    const table = doc.createElement("table");
+    const row = (cells, tag) => {
+      const tr = doc.createElement("tr");
+      for (let c = 0; c < t.head.length; c++) {
+        const cell = doc.createElement(tag);
+        if (t.align[c]) cell.className = `ta-${t.align[c]}`;
+        for (const k of inline(doc, cells[c] ?? "")) cell.appendChild(k);
+        tr.appendChild(cell);
+      }
+      return tr;
+    };
+    const thead = doc.createElement("thead"); thead.appendChild(row(t.head, "th")); table.appendChild(thead);
+    if (rows.length) { const tbody = doc.createElement("tbody"); for (const r of rows) tbody.appendChild(row(splitRow(r, t.head.length), "td")); table.appendChild(tbody); }
+    wrap.appendChild(table);
+    return wrap;
+  }
+
   /** Code block: header with the language and a copy button (app.js handles .cb-copy clicks), then <pre><code>. */
   function codeBlock(doc, lang, code) {
     const wrap = doc.createElement("div"); wrap.className = "codeblock";
@@ -364,9 +416,15 @@
         }
         push(list, lines.slice(i, j).join("\n")); i = j; continue;
       }
+      const table = tableStart(lines, i);
+      if (table) {
+        let j = i + 2;
+        while (j < lines.length && lines[j].trim() && !startsBlock(lines[j])) j++;
+        push(tableBlock(doc, table, lines.slice(i + 2, j)), lines.slice(i, j).join("\n")); i = j; continue;
+      }
       const para = [line];
       let j = i + 1;
-      while (j < lines.length && lines[j].trim() && !startsBlock(lines[j])) para.push(lines[j++]);
+      while (j < lines.length && lines[j].trim() && !startsBlock(lines[j]) && !tableStart(lines, j)) para.push(lines[j++]);
       const p = doc.createElement("p");
       for (const k of inline(doc, para.map((l) => l.trim()).join("\n"))) p.appendChild(k);
       push(p, para.join("\n")); i = j;
@@ -420,17 +478,30 @@
    * Whether a session named by the URL #id can be opened. The list only holds the most recent 200 sessions, so an id
    * missing from it is asked about directly (GET /api/sessions/<id>/state): "ok" (200; its state is returned, e.g. for
    * a title), "missing" (404: deleted, another home, typo: the only case in which the #id is dropped),
-   * "unauthorized" (401), or "error" (anything else, network failure included: keep the id, show an error).
+   * "login" (401: not signed in; the caller shows the login form and keeps the #id), or "error" (anything else, network failure included: keep the id, show an error).
    */
   async function checkSession(id, list, fetchFn) {
     if (list.some((s) => s.id === id)) return { status: "ok" };
     let r;
     try { r = await fetchFn(`/api/sessions/${id}/state`); } catch (e) { return { status: "error", error: (e && e.message) || "network error" }; }
     if (r.status === 404) return { status: "missing" };
-    if (r.status === 401) return { status: "unauthorized" };
+    if (r.status === 401) return { status: "login" };
     if (!r.ok) return { status: "error", error: `HTTP ${r.status}` };
     const state = await r.json().catch(() => null);
     return { status: "ok", state };
+  }
+  /**
+   * Opening the session a changed #hash names: refresh the list, then check the id. Both steps await the network, and
+   * the hash may change again meanwhile (fast back/forward, edited URL): if it no longer names `h` after either step the
+   * result is "stale" and the caller does nothing, so an earlier, slower change can never open its session over a
+   * later one. Otherwise the check's result: "ok" | "missing" | "login".
+   */
+  async function resolveHash(h, refresh, check, hashNow) {
+    await refresh();
+    if (hashNow() !== h) return "stale";
+    const r = await check(h);
+    if (hashNow() !== h) return "stale";
+    return r;
   }
   /** Title for a session known only from its state (outside the list): its first user message, like the server's. */
   function titleFromState(state) {
@@ -438,6 +509,17 @@
     return sessionTitle(first ? String(first.text).slice(0, 80) : "");
   }
 
-  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, icon, safeHref, renderMarkdown, sessionTitle, relTime, dayGroup, filterSessions, checkSession, titleFromState };
+  /**
+   * The header title of the open session, from whatever is known: its list entry (the server's title), else its state
+   * (first user message, e.g. right after the first send, before the list is refreshed), else a title found earlier.
+   */
+  function headerTitle(entry, state, extra) {
+    const fromList = entry ? sessionTitle(entry.title) : "새 세션";
+    if (fromList !== "새 세션") return fromList;
+    const fromState = titleFromState(state);
+    return fromState !== "새 세션" ? fromState : extra || "새 세션";
+  }
+
+  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, icon, safeHref, renderMarkdown, sessionTitle, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

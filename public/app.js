@@ -57,7 +57,7 @@ function showLogin() { if (events) events.close(); $("app").hidden = true; $("lo
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
-  if (current) openSession(current, "");
+  if (current && !$("app").hidden) openSession(current, ""); // still signed in (a 401 while refreshing shows the login)
 }
 
 $("login-form").onsubmit = async (e) => {
@@ -70,7 +70,7 @@ $("login-form").onsubmit = async (e) => {
 $("logout").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); showLogin(); };
 
 // ---- session list: title + relative time, grouped by day (오늘 / 어제 / 지난 7일 / 이전), filtered by the search box
-const { sessionTitle, relTime, dayGroup, filterSessions, checkSession, titleFromState } = window.PiaynLib;
+const { sessionTitle, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash } = window.PiaynLib;
 let sessionList = [];
 function renderSessions() {
   const nav = $("sessions"), now = Date.now();
@@ -92,26 +92,38 @@ function renderSessions() {
   }
   if (!out.length && sessionList.length) out.push(el("p", "s-empty", "일치하는 세션이 없어요"));
   nav.replaceChildren(...out);
+  syncHeader();
+}
+/** Keep the header in step with the open session's title (list refresh, state updates), not only on openSession. */
+let lastState = null;
+function syncHeader(state) {
+  if (!current) return;
+  if (state) lastState = state;
+  const t = headerTitle(sessionList.find((s) => s.id === current), state || lastState, extraTitle[current]);
+  if ($("title").textContent !== t) $("title").textContent = t;
 }
 const fetchState = (path) => fetch(path, { credentials: "same-origin" });
 let extraTitle = {}; // titles of opened sessions that are older than the list's 200 (from their state)
 /**
  * Can the session named by #id be opened? The list holds only the most recent 200, so an id outside it is checked
- * with its state endpoint (PiaynLib.checkSession): only a 404 drops it; any other failure keeps it and shows an error.
+ * with its state endpoint (PiaynLib.checkSession): only a 404 drops it ("missing"); a 401 shows the login form and
+ * keeps the #id ("login"); any other failure keeps it and shows an error ("ok").
  */
 async function sessionUsable(id) {
   const r = await checkSession(id, sessionList, fetchState);
-  if (r.status === "unauthorized") { showLogin(); return false; }
-  if (r.status === "missing") return false;
+  if (r.status === "login") { showLogin(); return "login"; }
+  if (r.status === "missing") return "missing";
   if (r.status === "error") notice(`세션 #${id} 상태를 확인하지 못했어요 (${r.error}). 다시 연결을 시도합니다.`);
   if (r.state) extraTitle[id] = titleFromState(r.state);
-  return true;
+  return "ok";
 }
 async function refreshSessions() {
   ({ sessions: sessionList } = await api("/api/sessions"));
   // a #hash naming a session that does not exist (deleted, another home, typo: 404): drop it instead of opening a
   // dead stream. A session merely older than the list (200 most recent) is kept.
-  if (current && !(await sessionUsable(current))) {
+  const checked = current, usable = current ? await sessionUsable(current) : "ok";
+  if (usable === "login") return; // signed out: keep the #id and current; showApp() reopens it after the login
+  if (usable === "missing" && current === checked) {
     if (events) events.close();
     events = null; current = null;
     history.replaceState(null, "", location.pathname + location.search);
@@ -159,9 +171,12 @@ addEventListener("keydown", (e) => {
 addEventListener("hashchange", () => {
   const h = location.hash.slice(1);
   if (!/^\d+$/.test(h) || h === current) return;
-  refreshSessions().then(async () => {
-    if (await sessionUsable(h)) openSession(h, "");
-    else if (current) history.replaceState(null, "", `#${current}`); // no such session (404): stay where we are
+  // resolveHash returns "stale" if the hash changed again while the list or the id check was loading: then the newer
+  // hashchange handles it, and this (earlier) one must not open its session.
+  resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1)).then((r) => {
+    if (r === "ok") openSession(h, "");
+    else if (r === "login") current = h; // login form shown, hash kept: opened after signing in
+    else if (r === "missing" && current) history.replaceState(null, "", `#${current}`); // no such session (404): stay
   }).catch(() => {});
 });
 async function newSession() { setDrawer(false); const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, "새 세션"); refreshSessions(); if (!mobile.matches) text.focus(); }
@@ -178,6 +193,7 @@ function openSession(id, title) {
   history.replaceState(null, "", `#${id}`); // replace, not push: reloads and switches don't pile up history entries
   for (const a of $("sessions").querySelectorAll(".session")) { a.classList.toggle("active", a.dataset.id === id); if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   if (events) events.close();
+  lastState = null;
   $("col").replaceChildren(); // a different session: start from an empty log
   setView(true);
   stick = true;
@@ -328,6 +344,7 @@ function render(state) {
   if (items.length > keys.length) keys.push("working");
   reconcile($("col"), keys, items, items.map((it) => JSON.stringify(it)), makeItem, fillItem);
   lastModel = state.model || lastModel;
+  syncHeader(state);
   setView(items.length === 0);
   if (stick) log.scrollTop = log.scrollHeight;
   busy = !!state.busy;
