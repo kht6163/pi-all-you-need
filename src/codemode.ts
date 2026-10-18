@@ -1,0 +1,337 @@
+// Code mode: the model may write one short JavaScript script that calls the session's tools (tools.read / write / edit /
+// bash) instead of calling them one by one. pi-durable's code mode extension does the work (a QuickJS wasm VM in a
+// worker thread, nested calls through api.executeTool() with the same hooks and env, deterministic replay after a
+// crash); this module holds what piayn adds around it: the shared sandbox with a worker cap, the setting and its
+// per-model resolution, the per-session read/write lock for nested calls, and the UI rows of a script's calls.
+//
+// Bundled builds: piayn runs unbundled (`bun bin/piayn.ts`), so pi-codemode finds quickjs-wasi/quickjs.wasm and its
+// worker module itself. A future `bun build --compile` must pass `wasm` and `workerUrl` to CodemodeSandbox (as
+// pi-coding-agent does in its dist/config.js).
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { containsKnownSecretDeep, maskExec, maskExecDeep } from "./mask.ts";
+
+export { CODEMODE_TOOL_NAME };
+/**
+ * The setting (Settings -> Models, data/provider.json "codeMode", --code-mode / PIAYN_CODE_MODE):
+ * - off: the model calls read / write / edit / bash directly (the default);
+ * - on: it may also call `codemode` (a script that calls those tools);
+ * - only: it is offered only `codemode`; scripts still call the four tools;
+ * - auto: per model, from the catalog's tool_mode (resolveCodeMode).
+ */
+export const CODE_MODES = ["off", "on", "only", "auto"] as const;
+export type CodeMode = (typeof CODE_MODES)[number];
+/** What a session actually runs with (auto resolved). */
+export type EffectiveCodeMode = "off" | "on" | "only";
+export const isCodeMode = (v: unknown): v is CodeMode => typeof v === "string" && (CODE_MODES as readonly string[]).includes(v);
+/** CLIProxyAPI's tool_mode values piayn keeps (models.json "toolMode"); anything else is treated as absent. */
+export const TOOL_MODES = ["code_mode", "code_mode_only"] as const;
+export type ToolMode = (typeof TOOL_MODES)[number];
+export const isToolMode = (v: unknown): v is ToolMode => typeof v === "string" && (TOOL_MODES as readonly string[]).includes(v);
+
+/**
+ * The mode a send applies: the setting, with auto resolved from the model's toolMode (code_mode_only -> only,
+ * code_mode -> on, anything else -> off). A missing or unknown setting is off.
+ */
+export function resolveCodeMode(setting: unknown, model?: { toolMode?: unknown } | null): EffectiveCodeMode {
+  if (setting === "on" || setting === "only" || setting === "off") return setting;
+  if (setting !== "auto") return "off";
+  const tm = model?.toolMode;
+  return tm === "code_mode_only" ? "only" : tm === "code_mode" ? "on" : "off";
+}
+
+/** Most nested calls one script may make (a runaway guard, counted in memory: a restart starts the count again). */
+export const MAX_NESTED_CALLS = 200;
+
+export type CodemodeRuntime = ReturnType<typeof createCodemodeRuntime>;
+/** Default wall-clock cap of one script, counted from its first start (a resume keeps the same deadline). */
+export const CODEMODE_TIMEOUT_MS = 10 * 60_000;
+/** The error a nested call with a known secret in its arguments gets (the same text as the beforeTool refusal). */
+export const SECRET_REFUSAL = "refused: arguments contain a secret value";
+const refusedResult = () => ({ output: [], isError: true, diagnostics: [{ severity: "error", code: "blocked", message: `Tool call blocked: ${SECRET_REFUSAL}` }] });
+/**
+ * One sandbox per process. Workers alive across all sessions are capped (default 4, PIAYN_CODEMODE_WORKERS 1-16): a
+ * full cap fails the call at once. A worker is released on its actual exit (Bun: may lag the result).
+ *
+ * The sandbox handed to pi-durable is wrapped (guardedSandbox) so that nothing a script holds reaches SQLite unmasked
+ * and no script runs past the cap; see there.
+ */
+export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: number; timeoutMs?: number; log?: (...a: unknown[]) => void } = {}) {
+  const env = Number(process.env.PIAYN_CODEMODE_WORKERS);
+  const max = opts.maxWorkers ?? (Number.isInteger(env) && env >= 1 && env <= 16 ? env : 4);
+  const cap = opts.timeoutMs ?? CODEMODE_TIMEOUT_MS;
+  let live = 0;
+  const sandbox = new CodemodeSandbox({
+    memoryLimitBytes: (opts.memoryMiB ?? 128) * 1024 * 1024,
+    // only execute() reads this; pi-durable uses start(), which guardedSandbox clamps
+    timeoutMs: cap,
+    acquireWorker: () => {
+      if (live >= max) throw new Error(`code mode is busy: ${max} scripts are already running; try again when one finishes`);
+      live++;
+      let done = false;
+      return () => { if (!done) { done = true; live--; } };
+    },
+  });
+  // Argument objects of nested calls that held a known secret (marked in onCall, refused in executeTool).
+  const refusedArgs = new WeakSet<object>();
+  const guarded = guardedSandbox(sandbox, cap, refusedArgs);
+  const base = createCodemodeExtension({ sandbox: guarded, models: false, inlineBudget: 2000 });
+  const tool0: any = base.tools!.find((t) => t.name === CODEMODE_TOOL_NAME)!;
+  // Output files (the full text of a cut output, image copies) are not kept (spec D9): the script's env refuses the temp
+  // directory, so nothing is written anywhere and the result says the output was cut. Nested calls are untouched
+  // (api.executeTool builds their env itself).
+  const tool = {
+    ...tool0,
+    execute: (args: any, api: any, context: any) => tool0.execute(args, guardedApi(api, refusedArgs, opts.log), context),
+  };
+  const extension = { ...base, tools: [tool] };
+  return { sandbox, guarded, extension, tool, stats: () => ({ workers: live, max }), close: () => sandbox.close() };
+}
+
+/**
+ * The sandbox pi-durable runs scripts with, with three guards on start():
+ * - Timeout: pi-durable passes a deadline only for a script's own `// @options: {"timeout_ms": N}`, and start() runs
+ *   without one otherwise. The run gets min(its own remaining time, startedAt + cap - now): startedAt is the stored
+ *   start of the first attempt, so a resume after a restart gets what is left, not a fresh window, and timeout_ms can
+ *   only shorten the cap.
+ * - A nested call whose arguments hold an exact known secret reaches pi-durable (its row, its journal, a divergence
+ *   message) with those arguments masked, and is marked so executeTool refuses it without running or storing it
+ *   (guardedApi): the stored rows hold the masked text, cut after masking. Masking alone would run `echo [REDACTED]`.
+ * - The script's own outcome (text() output, the returned value, the error, store() writes) is masked before
+ *   pi-durable formats and commits it: a script can build a secret from pieces that no exact-value check saw.
+ */
+function guardedSandbox(sandbox: CodemodeSandbox, cap: number, refusedArgs: WeakSet<object>): CodemodeSandbox {
+  return new Proxy(sandbox, {
+    get(t, p) {
+      const v = Reflect.get(t, p, t);
+      if (p !== "start") return typeof v === "function" ? v.bind(t) : v;
+      return (code: string, options: any = {}) => {
+        const startedAt = typeof options.startedAt === "number" ? options.startedAt : Date.now();
+        const left = Math.max(1, startedAt + cap - Date.now());
+        const timeoutMs = Math.min(typeof options.timeoutMs === "number" ? options.timeoutMs : Infinity, left);
+        const onCall = options.onCall;
+        const run: any = t.start(code, {
+          ...options,
+          timeoutMs,
+          ...(onCall ? { onCall: (made: any) => {
+            if (made?.target === "tool" && made.args !== undefined && containsKnownSecretDeep(made.args)) {
+              const args = maskExecDeep(made.args);
+              if (args && typeof args === "object") refusedArgs.add(args);
+              return onCall({ ...made, args });
+            }
+            return onCall(made);
+          } } : {}),
+        });
+        const result = Promise.resolve(run.result).then(maskOutcome);
+        // a Proxy, not a copy: `finished` and the rest are live
+        return new Proxy(run, { get: (r, q) => (q === "result" ? result : (() => { const x = Reflect.get(r, q, r); return typeof x === "function" ? x.bind(r) : x; })()) });
+      };
+    },
+  });
+}
+/** The VM's outcome with every string masked (exact known secrets), when it holds one; unchanged otherwise. */
+function maskOutcome(result: any) {
+  if (!result || typeof result !== "object" || !containsKnownSecretDeep(result)) return result;
+  const out: any = { ...result };
+  for (const k of ["output", "value", "calls", "storeWrites"]) if (k in out) out[k] = maskExecDeep(out[k]);
+  if (out.error && typeof out.error === "object") {
+    const e = out.error;
+    out.error = Object.assign(Object.create(Object.getPrototypeOf(e)), e, typeof e.message === "string" ? { message: maskExec(e.message) } : {});
+    if (typeof e.stack === "string") out.error.stack = maskExec(e.stack);
+  }
+  return out;
+}
+
+/**
+ * The api the script runs with: no output files (createTempDir refused), and a nested call holding a known secret is
+ * refused here, before pi-durable creates its task (whose stored input would hold the raw arguments): the same error
+ * the beforeTool hook gives, logged the same way, deterministic on a resume.
+ */
+function guardedApi(api: any, refusedArgs: WeakSet<object>, log?: (...a: unknown[]) => void) {
+  const env = api?.env;
+  const guarded = env && new Proxy(env, {
+    get(t, p, r) {
+      if (p === "createTempDir") return async () => ({ ok: false, error: new Error("output files are not kept") });
+      const v = Reflect.get(t, p, r);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+  const executeTool = async (name: string, args: any, ctx: any, o: any) => {
+    if ((args && typeof args === "object" && refusedArgs.has(args)) || containsKnownSecretDeep(args ?? {})) {
+      log?.(`tool call refused: ${String(name).slice(0, 40)} (nested in codemode) in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
+      return refusedResult();
+    }
+    return api.executeTool(name, args, ctx, o);
+  };
+  return new Proxy(api, {
+    get(t, p, r) {
+      if (p === "env" && guarded) return guarded;
+      if (p === "executeTool") return executeTool;
+      const v = Reflect.get(t, p, r);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+
+/**
+ * The code mode result's text, made useful where an output file could not be written (§5 D9): the "could not save the
+ * full output" line says what to do instead, and an unsaved image's label is just [Image]. details.fullOutputPath is
+ * dropped if it is ever present.
+ */
+export function fixCodemodeResult(result: any) {
+  if (!result || !Array.isArray(result.output)) return result;
+  const output = result.output.map((p: any) => p?.type === "text" && typeof p.text === "string"
+    ? { ...p, text: p.text
+      .replace(/\[Could not save the full output: [^\n]*\]/g, "[Full output not kept; print less (narrow the script or use text() on a summary).]")
+      .replace(/\[Image \([^)\n]*\) could not be saved: [^\n\]]*\]/g, "[Image]") }
+    : p);
+  let details = result.details;
+  if (details && typeof details === "object" && "fullOutputPath" in details) { const { fullOutputPath: _gone, ...rest } = details; details = rest; }
+  return { ...result, output, ...(details === undefined ? {} : { details }) };
+}
+
+// ---- per-session read/write lock -------------------------------------------------------------------------------------
+// Nested calls of a script may run in parallel (pi-durable ignores toolExecution for them). piayn keeps its guarantee
+// that no tool races another tool's work: bash / write / edit are exclusive, read is shared, per conversation. FIFO, so
+// a waiting writer is not starved by a stream of reads. Path-free. Direct calls are sequential anyway; the codemode
+// tool itself is never locked (it waits for its own nested calls).
+type Waiter = { kind: "shared" | "exclusive"; grant: () => void };
+class RwLock {
+  readers = 0;
+  writer = false;
+  queue: Waiter[] = [];
+  idle() { return !this.writer && this.readers === 0 && this.queue.length === 0; }
+  private fits(kind: Waiter["kind"]) { return kind === "shared" ? !this.writer : !this.writer && this.readers === 0; }
+  pump() {
+    while (this.queue.length && this.fits(this.queue[0]!.kind)) {
+      const w = this.queue.shift()!;
+      if (w.kind === "shared") this.readers++; else this.writer = true;
+      w.grant();
+    }
+  }
+}
+const rwLocks = new Map<string, RwLock>();
+/** Waits for the session's lock (rejects when `signal` aborts first); returns the release function. */
+export function acquireToolLock(session: string, kind: "shared" | "exclusive", signal?: AbortSignal): Promise<() => void> {
+  let lock = rwLocks.get(session);
+  if (!lock) { lock = new RwLock(); rwLocks.set(session, lock); }
+  const l = lock;
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason ?? new Error("aborted")); if (l.idle()) rwLocks.delete(session); return; }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (kind === "shared") l.readers--; else l.writer = false;
+      l.pump();
+      if (l.idle() && rwLocks.get(session) === l) rwLocks.delete(session);
+    };
+    const onAbort = () => {
+      const i = l.queue.indexOf(w);
+      if (i < 0) return;
+      l.queue.splice(i, 1);
+      l.pump();
+      if (l.idle() && rwLocks.get(session) === l) rwLocks.delete(session);
+      reject(signal?.reason ?? new Error("aborted"));
+    };
+    const w: Waiter = { kind, grant: () => { signal?.removeEventListener("abort", onAbort); resolve(release); } };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    l.queue.push(w);
+    l.pump();
+  });
+}
+/** Sessions holding or waiting for a lock (tests). */
+export const toolLockCount = () => rwLocks.size;
+
+/** The tool with its execute behind the session's lock (same name, so it replaces the registered one). */
+export function lockedTool<T extends { name: string; execute: (...a: any[]) => any }>(tool: T, kind: "shared" | "exclusive"): T {
+  return {
+    ...tool,
+    execute: async (args: any, api: any, context: any) => {
+      const release = await acquireToolLock(String(api?.conversationId ?? "?"), kind, context?.abortSignal);
+      try { return await tool.execute(args, api, context); } finally { release(); }
+    },
+  };
+}
+
+// ---- nested call count (beforeTool) ----------------------------------------------------------------------------------
+const nested = new Map<string, number>();
+/** Counts a nested call of the script `parentCallId`; false once it is over `max`. LRU-bounded at 1000 scripts. */
+export function countNested(parentCallId: string, max = MAX_NESTED_CALLS): boolean {
+  const n = (nested.get(parentCallId) ?? 0) + 1;
+  nested.delete(parentCallId);
+  nested.set(parentCallId, n);
+  if (nested.size > 1000) nested.delete(nested.keys().next().value!);
+  return n <= max;
+}
+/** The script settled: forget its count. */
+export const forgetNested = (callId: string) => { nested.delete(callId); };
+
+// ---- UI rows --------------------------------------------------------------------------------------------------------
+const firstLine = (s: string) => s.replace(/\s*\n[\s\S]*$/, "");
+const field = (s: string, name: string): string | undefined => {
+  const m = new RegExp(`"${name}":"((?:[^"\\\\]|\\\\.)*)`).exec(s);
+  if (!m) return undefined;
+  try { return JSON.parse(`"${m[1]}"`); } catch { return m[1]; }
+};
+/**
+ * The short target of one call (public/lib.js compactTarget is the same): `$ command` (first line) for bash, the path
+ * for read / write / edit (`L<offset>–` for a read with an offset), else compact JSON; at most 200 characters. `args` is
+ * an object or a JSON string (details.calls[].args, cut for display: the fields are then taken from the cut text).
+ */
+export function compactTarget(name: string, args: unknown): string {
+  let a: any = args;
+  if (typeof a === "string") {
+    try { a = JSON.parse(a); } catch {
+      const cmd = name === "bash" ? field(a, "command") : undefined;
+      const path = name !== "bash" ? field(a, "path") : undefined;
+      if (cmd !== undefined) return `$ ${firstLine(cmd)}`.slice(0, 200);
+      if (path !== undefined) return path.slice(0, 200);
+      return a.slice(0, 200);
+    }
+  }
+  if (!a || typeof a !== "object") return a === undefined || a === null ? "" : String(a).slice(0, 200);
+  if (name === "bash" && typeof a.command === "string") return `$ ${firstLine(a.command)}`.slice(0, 200);
+  if ((name === "read" || name === "write" || name === "edit") && typeof a.path === "string") {
+    return (name === "read" && a.offset !== undefined ? `${a.path} L${Number(a.offset) || 1}–` : a.path).slice(0, 200);
+  }
+  const s = JSON.stringify(a) ?? "";
+  return s === "{}" ? "" : s.slice(0, 200);
+}
+
+export type CallRow = { id: string; name: string; target: string; status: "pending" | "running" | "ok" | "error" | "cancelled"; durationMs?: number; error?: string; output?: string };
+/** At most this many rows per script card: the first 50 and the last 206 (callsDropped counts the rest). */
+export const MAX_CALL_ROWS = 256;
+/** Rows kept before the gap (public/app.js CALL_ROWS_HEAD puts the "N more calls" line there). */
+export const CALL_ROWS_HEAD = 50;
+const rowId = (callId: unknown) => String(callId ?? "").split("/").pop()!.replace(/^c(?=\d+$)/, "");
+const cutErr = (e: unknown) => (typeof e === "string" && e ? e.slice(0, 300) : undefined);
+
+/**
+ * The script's calls for its card. Before the result exists: from pi.live.nestedTools (the slots below this call, in
+ * start order; a running one carries its output, cut later, after masking). Once it exists: from its details.calls. An
+ * aborted or interrupted result has no details, so no rows.
+ */
+export function codemodeCalls(callId: string, live: any, details: any, done: boolean): { calls: CallRow[]; callsDropped?: number } {
+  let rows: CallRow[] = [];
+  if (done) {
+    for (const c of Array.isArray(details?.calls) ? details.calls : []) {
+      const status = c?.status === "ok" || c?.status === "error" || c?.status === "cancelled" ? c.status : "running";
+      rows.push({ id: String(c?.id), name: String(c?.name ?? ""), target: compactTarget(String(c?.name ?? ""), c?.args), status,
+        ...(typeof c?.durationMs === "number" ? { durationMs: c.durationMs } : {}), ...(cutErr(c?.error) ? { error: cutErr(c.error) } : {}) });
+    }
+  } else {
+    for (const s of Array.isArray(live?.nestedTools) ? live.nestedTools : []) {
+      if (s?.parentCallId !== callId) continue;
+      const status = s.status !== "done" ? (s.status === "running" ? "running" : "pending") : s.summary?.isError ? "error" : "ok";
+      // masked before compactTarget cuts it (a secret split by the cut would no longer match)
+      rows.push({ id: rowId(s.callId), name: String(s.name ?? ""), target: compactTarget(String(s.name ?? ""), maskExecDeep(s.arguments)), status,
+        ...(typeof s.summary?.durationMs === "number" ? { durationMs: s.summary.durationMs } : {}), ...(cutErr(s.summary?.error) ? { error: cutErr(s.summary.error) } : {}),
+        ...(s.status === "running" && s.output ? { output: String(s.output) } : {}) });
+    }
+  }
+  if (rows.length <= MAX_CALL_ROWS) return { calls: rows };
+  const dropped = rows.length - MAX_CALL_ROWS;
+  rows = [...rows.slice(0, CALL_ROWS_HEAD), ...rows.slice(rows.length - (MAX_CALL_ROWS - CALL_ROWS_HEAD))];
+  return { calls: rows, callsDropped: dropped };
+}

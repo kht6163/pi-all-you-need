@@ -1,13 +1,16 @@
 // Runs INSIDE the bwrap sandbox (bundled to data/run/fs-helper.js at server start). Serves the file operations of
 // read/write/edit over JSON lines on stdin/stdout. Because it runs in the sandbox's mount namespace, where only the
-// workspace (plus read-only /usr and a few /etc files) exists, a symlink swapped in after the host's path check can
-// never reach ~/.pi, $PIAYN_HOME, ~/.ssh, etc.: there is nothing there to reach (no TOCTOU window to the host fs).
+// project folder (plus read-only /usr and a few /etc files) exists, a symlink swapped in after the host's path check can
+// never reach a host path outside the project: there is nothing there to reach (no TOCTOU window to the host fs).
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { constants, readdirSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, unlink } from "node:fs/promises";
 
-const workspace = process.argv[2]!;
+// The server's umask (077) is inherited: files written in a project are normal 644 files, as the bash sandbox's
+// (entry.sh umask 022). The default workspace itself stays 700.
+process.umask(0o022);
+const workspace = process.argv[2]!; // the project root
 const env: any = new NodeExecutionEnv({ cwd: workspace });
 const readers = new Map<number, any>();
 let nextReader = 1;
@@ -80,6 +83,35 @@ async function guarded(m: string, path: string): Promise<unknown | undefined> {
   }
 }
 
+// Uploads (src/upload.ts) create NEW files only: O_EXCL fails on any existing name (also a dangling symlink), and
+// O_NOFOLLOW never writes through a link, so an upload can never replace a file the agent or an earlier upload put
+// there. ELOOP (a symlink at the name) is reported as already_exists too: the caller then simply tries the next name.
+async function createNew(path: unknown, bytes: unknown) {
+  if (typeof path !== "string") return { ok: false, error: { code: "invalid", message: "path must be a string" } };
+  if (!(bytes instanceof Uint8Array)) return { ok: false, error: { code: "invalid", message: "content must be bytes", path } };
+  if (bytes.byteLength > MAX_FILE_BYTES) return tooLarge(path, bytes.byteLength);
+  let fh: import("node:fs/promises").FileHandle | undefined;
+  try {
+    fh = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NOCTTY, 0o666);
+  } catch (e: any) {
+    const code = e?.code === "EEXIST" || e?.code === "ELOOP" ? "already_exists" : e?.code === "ENOENT" ? "not_found" : "unknown";
+    return { ok: false, error: { code, message: String(e?.message ?? e), path } };
+  }
+  try {
+    await fh.writeFile(bytes);
+    await fh.sync();
+    return { ok: true, value: null };
+  } catch (e: any) {
+    // our own new file: remove the partial copy (e.g. disk full), so a retry starts clean
+    await fh.close().catch(() => {});
+    fh = undefined;
+    await unlink(path).catch(() => {});
+    return { ok: false, error: { code: "unknown", message: String(e?.message ?? e), path } };
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
 declare const PIAYN_TEST_BUILD: boolean;
 
 async function call(m: string, a: any[]): Promise<unknown> {
@@ -92,6 +124,7 @@ async function call(m: string, a: any[]): Promise<unknown> {
     if (m === "__sleep") { await new Promise((r) => setTimeout(r, Number(a[0]) || 0)); return { ok: true, value: null }; }
     if (m === "__fds") return { ok: true, value: { fds: readdirSync("/proc/self/fd").length, readers: readers.size } };
   }
+  if (m === "createNewFile") return createNew(a[0], dec(a[1]));
   if (ALLOWED.has(m)) return result(await env[m](...a.map(dec), ctx));
   if (m === "openBinaryReader") {
     const r = await env.openBinaryReader(a[0], a[1], ctx);

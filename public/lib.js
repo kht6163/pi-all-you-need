@@ -2,10 +2,15 @@
 // Exposes globalThis.PiaynLib. Nothing here ever parses HTML: every node is built with createElement/createTextNode.
 "use strict";
 (function (root) {
+  // UI texts come from the i18n runtime (public/i18n.js + public/i18n/*.js), looked up at call time so a language
+  // switch applies to everything built afterwards. Without the runtime (never in the page) a key shows as itself.
+  const t = (key, params) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
+  const I18N = () => root.PiaynI18n;
   /**
    * Stable keys for the state items the server sends on every change. Only tool calls carry an id, so every other item
    * is keyed by the nearest preceding tool id plus its offset and type ("t:abc/1:assistant"). Server-side windowing
-   * (the last 400 items) or a live answer turning into a stored one keeps these keys; queued inputs get "q:<n>".
+   * (the last 400 items) or a live answer turning into a stored one keeps these keys. Queued inputs get "q:<submission
+   * id>" (withdrawing a middle one does not shift the later keys and rebuild their bubbles); "q:<n>" without an id.
    */
   function itemKeys(items) {
     let anchor = "s", n = 0, q = 0;
@@ -13,7 +18,7 @@
     return items.map((it) => {
       let key;
       if (it.type === "tool" && it.id) { anchor = `t:${it.id}`; n = 0; key = anchor; }
-      else if (it.queued) key = `q:${q++}`;
+      else if (it.queued) key = it.id ? `q:${it.id}` : `q:${q++}`;
       else key = `${anchor}/${n++}:${it.type}`;
       while (seen.has(key)) key += "'"; // never two nodes with one key
       seen.add(key);
@@ -56,15 +61,19 @@
 
 
   // ---- tool cards ---------------------------------------------------------------------------------------------------
+  // verb / badge are dictionary keys (translated when a card is filled, not here at load time)
   const TOOL = {
-    bash: { icon: "terminal", verb: "실행" }, read: { icon: "file", verb: "읽기" },
-    write: { icon: "file-plus", verb: "쓰기" }, edit: { icon: "pencil", verb: "수정" },
+    bash: { icon: "terminal", verb: "tool.verb.bash" }, read: { icon: "file", verb: "tool.verb.read" },
+    write: { icon: "file-plus", verb: "tool.verb.write" }, edit: { icon: "pencil", verb: "tool.verb.edit" },
+    codemode: { icon: "code", verb: "tool.verb.codemode" },
   };
+  /** A script's call rows: status icons (a cancelled call: stopped). */
+  const CALL_STATUS = { pending: "clock", running: "loader", ok: "check", error: "alert", cancelled: "circle-stop" };
   const STATUS = {
     pending: { icon: "clock" }, running: { icon: "loader" }, done: { icon: "check" },
-    error: { icon: "alert", badge: "실패", tone: "danger" },
-    interrupted: { icon: "triangle-alert", badge: "중단됨", tone: "warning" },
-    aborted: { icon: "circle-stop", badge: "정지됨", tone: "muted" },
+    error: { icon: "alert", badge: "tool.badge.error", tone: "danger" },
+    interrupted: { icon: "triangle-alert", badge: "tool.badge.interrupted", tone: "warning" },
+    aborted: { icon: "circle-stop", badge: "tool.badge.aborted", tone: "muted" },
   };
   /** Cards start collapsed once completed; running ones and failures (error, interrupted) are expanded. */
   const toolOpen = (status) => status === "running" || status === "error" || status === "interrupted";
@@ -93,42 +102,296 @@
     const a = args || {};
     if (name === "write" && typeof a.content === "string") {
       const lines = a.content.replace(/\n$/, "").split("\n");
-      return [{ header: "새 파일 내용", lines: lines.slice(0, MAX_DIFF_LINES).map((s) => ({ t: "add", s })), more: Math.max(0, lines.length - MAX_DIFF_LINES), add: lines.length, del: 0 }];
+      // lang: the write card's content is highlighted by file extension (hunkSegments); edit hunks get none
+      return [{ header: t("tool.newFile"), lines: lines.slice(0, MAX_DIFF_LINES).map((s) => ({ t: "add", s })), more: Math.max(0, lines.length - MAX_DIFF_LINES), add: lines.length, del: 0, lang: langFromPath(a.path) }];
     }
     if (name !== "edit") return [];
     const edits = Array.isArray(a.edits) ? a.edits : a.oldText !== undefined || a.newText !== undefined ? [a] : [];
     return edits.map((e, i) => {
       const lines = lineDiff(e && e.oldText, e && e.newText);
       return {
-        header: edits.length > 1 ? `변경 ${i + 1}/${edits.length}` : "",
+        header: edits.length > 1 ? t("tool.editN", { n: i + 1, total: edits.length }) : "",
         lines: lines.slice(0, MAX_DIFF_LINES), more: Math.max(0, lines.length - MAX_DIFF_LINES),
         add: lines.filter((l) => l.t === "add").length, del: lines.filter((l) => l.t === "del").length,
       };
     });
   }
 
+  const firstLine = (s) => s.replace(/\s*\n[\s\S]*$/, "");
+  const jsonField = (s, name) => {
+    const m = new RegExp(`"${name}":"((?:[^"\\\\]|\\\\.)*)`).exec(s);
+    if (!m) return undefined;
+    try { return JSON.parse(`"${m[1]}"`); } catch { return m[1]; }
+  };
+  /**
+   * The short target of one of a script's calls (src/codemode.ts compactTarget is the same; the server sends it as
+   * `target`): `$ command` (first line) for bash, the path for read / write / edit, else compact JSON; 200 characters.
+   */
+  function compactTarget(name, args) {
+    let a = args;
+    if (typeof a === "string") {
+      try { a = JSON.parse(a); } catch {
+        const cmd = name === "bash" ? jsonField(a, "command") : undefined;
+        const path = name !== "bash" ? jsonField(a, "path") : undefined;
+        if (cmd !== undefined) return `$ ${firstLine(cmd)}`.slice(0, 200);
+        if (path !== undefined) return path.slice(0, 200);
+        return a.slice(0, 200);
+      }
+    }
+    if (!a || typeof a !== "object") return a === undefined || a === null ? "" : String(a).slice(0, 200);
+    if (name === "bash" && typeof a.command === "string") return `$ ${firstLine(a.command)}`.slice(0, 200);
+    if ((name === "read" || name === "write" || name === "edit") && typeof a.path === "string") {
+      return (name === "read" && a.offset !== undefined ? `${a.path} L${Number(a.offset) || 1}–` : a.path).slice(0, 200);
+    }
+    const s = JSON.stringify(a) || "";
+    return s === "{}" ? "" : s.slice(0, 200);
+  }
+  /** The first line of a script that says something (not blank, not its "// @options:" line), cut to 120 characters. */
+  function scriptHead(code) {
+    for (const l of String(code ?? "").split("\n")) {
+      const t = l.trim();
+      if (t && !t.startsWith("// @options:")) return t.length > 120 ? `${t.slice(0, 119)}…` : t;
+    }
+    return "";
+  }
+  /** "1.2s" / "350ms" for a call's duration; "" when unknown. */
+  function fmtDuration(ms) {
+    const v = Number(ms);
+    if (ms === undefined || ms === null || !Number.isFinite(v) || v < 0) return "";
+    return v < 1000 ? `${Math.round(v)}ms` : `${(v / 1000).toFixed(1)}s`;
+  }
+
   /** What a tool card's summary row shows: icons, verb, target, an optional chip, +/- counts and a status badge. */
   function toolSummary(item) {
     const a = item.args || {};
-    const t = TOOL[item.name] || { icon: "wrench", verb: item.name || "도구" };
+    const tool = TOOL[item.name];
     const st = STATUS[item.status] || STATUS.pending;
     let target;
-    if (item.name === "bash" && typeof a.command === "string") target = `$ ${a.command.replace(/\s*\n\s*/g, " ⏎ ")}`;
+    if (item.name === "codemode") target = scriptHead(a.code);
+    else if (item.name === "bash" && typeof a.command === "string") target = `$ ${a.command.replace(/\s*\n\s*/g, " ⏎ ")}`;
     else if (typeof a.path === "string") target = a.path;
     else target = JSON.stringify(a) === "{}" ? "" : JSON.stringify(a);
     let chip = "";
+    if (item.name === "codemode" && Array.isArray(item.calls) && item.calls.length) chip = t("tool.calls", { count: item.calls.length + (Number(item.callsDropped) || 0) });
     if (item.name === "read" && (a.offset !== undefined || a.limit !== undefined)) {
       const from = Number(a.offset) || 1;
       chip = a.limit !== undefined ? `L${from}–${from + Number(a.limit) - 1}` : `L${from}–`;
     }
     const hunks = toolHunks(item.name, a);
     const count = hunks.length ? { add: hunks.reduce((n, h) => n + h.add, 0), del: hunks.reduce((n, h) => n + h.del, 0) } : null;
-    return { icon: t.icon, verb: t.verb, statusIcon: st.icon, target, chip, count, badge: st.badge || "", tone: st.tone || "" };
+    const verb = tool ? t(tool.verb) : item.name || t("tool.verb.generic");
+    return { icon: tool ? tool.icon : "wrench", verb, statusIcon: st.icon, target, chip, count, badge: st.badge ? t(st.badge) : "", tone: st.tone || "" };
+  }
+
+  // ---- syntax highlighting ------------------------------------------------------------------------------------------
+  // Offline, no library. One forward scan per block, no backtracking: every rule either consumes at least one character
+  // or falls through to "plain"; closers are found with indexOf / sticky regexes from the current position, so a run of
+  // unterminated openers ('"' x 20K, "/*" x 10K) is consumed once (an unterminated block comment or multi-line string
+  // runs to the end, a single-line string to the end of its line). Output: [cls, text] segments, cls one of the fixed
+  // classes below ("" = plain); appendSegs maps cls through HL_CLASS, never to anything taken from the input.
+  // A streaming (still open) fence changes its source on every tick and is re-highlighted each time, so the caps bound
+  // that per-tick cost (about 1-2 ms of lexing for 20K characters). Finished blocks are not re-highlighted: fillMarkdown
+  // passes the shown sources and blocks() skips a fence whose source is unchanged. Accepted limits: js regex literals are not
+  // recognized (a /"/ starts a string that ends at the newline, so the damage stays on that line), template ${} is not
+  // parsed, nested rust block comments are not tracked.
+  const HL_MAX_CHARS = 20000, HL_MAX_LINES = 1000; // above either: one plain text node (no highlighting)
+  const words = (s) => new Set(s.split(" "));
+  const JS_KW = words("break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while with yield async await as interface type enum implements declare readonly private protected public abstract namespace keyof infer satisfies is asserts");
+  const LANGS = {
+    js: { line: "//", block: true, q: "\"'`", multi: "`", kw: JS_KW, lit: words("true false null undefined NaN Infinity"), caps: true, fn: true, at: true },
+    json: { line: "//", block: true, q: "\"", kw: new Set(), lit: words("true false null"), key: true },
+    py: { hash: true, q: "\"'", triple: true, kw: words("and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case"), lit: words("True False None"), caps: true, fn: true, at: true },
+    sh: { hash: true, q: "\"'", multi: "\"'", noesc: "'", kw: words("if then else elif fi for while until do done case esac function in return export local readonly declare select time unset shift exit break continue"), lit: new Set(), dollar: true },
+    go: { line: "//", block: true, q: "\"'`", multi: "`", noesc: "`", kw: words("break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var"), lit: words("true false nil iota"), types: words("bool byte complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr any"), caps: true, fn: true },
+    rust: { line: "//", block: true, q: "\"", multi: "\"", rustq: true, kw: words("as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait type unsafe use where while"), lit: words("true false"), types: words("i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option Result Box"), caps: true, fn: true, macro: true },
+    css: { block: true, q: "\"'", kw: new Set(), lit: new Set(), css: true },
+    sql: { line: "--", block: true, q: "'\"", ci: true, kw: words("select from where insert into values update set delete create table drop alter add column join left right inner outer full cross on as and or not is in exists like ilike between group by order having limit offset union all distinct case when then else end primary key foreign references index view returning with begin commit rollback default unique check if asc desc trigger function procedure replace temporary"), lit: words("true false null") },
+    yaml: { hash: true, q: "\"'", kw: new Set(), lit: words("true false null yes no on off ~"), yaml: true },
+  };
+  const ALIAS = { javascript: "js", jsx: "js", mjs: "js", cjs: "js", ts: "js", typescript: "js", tsx: "js", mts: "js", cts: "js", jsonc: "json", json5: "json", python: "py", py3: "py", bash: "sh", shell: "sh", zsh: "sh", console: "sh", shellscript: "sh", golang: "go", rs: "rust", scss: "css", less: "css", yml: "yaml", htm: "html", xml: "html", svg: "html", vue: "html", patch: "diff" };
+  /** Canonical highlighter id for a fence info string ("TS" -> "js"), or "" (no highlighting). Own keys only. */
+  function hlLang(name) {
+    const n = String(name || "").toLowerCase();
+    const id = Object.hasOwn(ALIAS, n) ? ALIAS[n] : n;
+    return Object.hasOwn(LANGS, id) || id === "html" || id === "diff" ? id : "";
+  }
+  const EXT = { js: "js", jsx: "js", mjs: "js", cjs: "js", ts: "js", tsx: "js", mts: "js", cts: "js", json: "json", jsonc: "json", py: "py", sh: "sh", bash: "sh", zsh: "sh", go: "go", rs: "rust", css: "css", scss: "css", less: "css", html: "html", htm: "html", xml: "html", svg: "html", vue: "html", diff: "diff", patch: "diff", yaml: "yaml", yml: "yaml", sql: "sql" };
+  /** Highlighter id for a file path by its extension ("src/a.ts" -> "js"), or "". */
+  function langFromPath(path) {
+    const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(path || ""));
+    return m && Object.hasOwn(EXT, m[1].toLowerCase()) ? EXT[m[1].toLowerCase()] : "";
+  }
+  const IDENT = /[A-Za-z_$][\w$]*/y, IDENT_NO$ = /[A-Za-z_]\w*/y, WORD_DASH = /[A-Za-z_][\w-]*/y, HEX = /#[\da-fA-F]{3,8}\b/y;
+  const NUM = /0[xX][\da-fA-F_]+[a-zA-Z]*|0[bBoO][\d_]+[a-zA-Z]*|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?[a-zA-Z%]*/y;
+  const RUST_CHAR = /'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F]{1,6}\}|.)|[^\\'\n])'/y, LIFETIME = /'[A-Za-z_]\w*/y;
+  const SH_VAR = /\$(?:\{[^}\n]{0,256}\}|[A-Za-z_]\w*|[0-9@#?*!$-])/y;
+  const isIdStart = (c) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+  const isDigit = (c) => c >= "0" && c <= "9";
+
+  /** [cls, text] segments of `code` in language `lang` (a fence info / hlLang id), or null: unknown language or over the caps. */
+  function highlight(lang, code) {
+    const id = hlLang(lang);
+    code = String(code ?? "");
+    if (!id || code.length > HL_MAX_CHARS) return null;
+    let lines = 1;
+    for (let k = code.indexOf("\n"); k >= 0; k = code.indexOf("\n", k + 1)) if (++lines > HL_MAX_LINES) return null;
+    const out = [];
+    const emit = (cls, s) => {
+      if (!s) return;
+      const last = out[out.length - 1];
+      if (last && last[0] === cls) last[1] += s; else out.push([cls, s]);
+    };
+    if (id === "diff") return diffSegs(code, emit, out);
+    if (id === "html") return htmlSegs(code, emit, out);
+    const L = LANGS[id], n = code.length;
+    let i = 0, depth = 0, lineStart = true; // depth: css braces; lineStart: only spaces / "- " since the last newline (yaml)
+    const toEol = (from) => { const e = code.indexOf("\n", from); return e < 0 ? n : e; };
+    while (i < n) {
+      const c = code[i];
+      if (c === "\n") { emit("", c); i++; lineStart = true; continue; }
+      if (c === " " || c === "\t") { emit("", c); i++; continue; }
+      // comments ("#" only at the start or after whitespace: "a#b" and URLs' fragments are not comments)
+      if (L.line && code.startsWith(L.line, i)) { const e = toEol(i); emit("com", code.slice(i, e)); i = e; continue; }
+      if (L.hash && c === "#" && (i === 0 || /\s/.test(code[i - 1]) || (id === "sh" && ";|&(".includes(code[i - 1])))) { const e = toEol(i); emit("com", code.slice(i, e)); i = e; continue; }
+      if (L.block && c === "/" && code[i + 1] === "*") { const e = code.indexOf("*/", i + 2); const end = e < 0 ? n : e + 2; emit("com", code.slice(i, end)); i = end; continue; }
+      // strings
+      if (L.q.includes(c) && !(L.rustq && c === "'")) {
+        let end;
+        if (L.triple && code.startsWith(c + c + c, i)) { const e = code.indexOf(c + c + c, i + 3); end = e < 0 ? n : e + 3; }
+        else {
+          const multi = L.multi && L.multi.includes(c), esc = !(L.noesc && L.noesc.includes(c));
+          let k = i + 1;
+          for (; k < n; k++) {
+            const d = code[k];
+            if (esc && d === "\\") { k++; continue; }
+            if (d === c) { k++; break; }
+            if (d === "\n" && !multi) break;
+          }
+          end = Math.min(k, n);
+        }
+        const s = code.slice(i, end);
+        lineStart = false;
+        // a JSON / YAML key: the string followed by ":" (the whitespace between is peeked, not consumed: scanned at most twice)
+        let j = end; while (j < n && (code[j] === " " || code[j] === "\t")) j++;
+        emit((L.key || L.yaml) && code[j] === ":" ? "prop" : "str", s); i = end; continue;
+      }
+      if (L.rustq && c === "'") { // 'x' / '\n' is a char, 'a a lifetime
+        RUST_CHAR.lastIndex = i; let m = RUST_CHAR.exec(code);
+        if (m) { emit("str", m[0]); i += m[0].length; continue; }
+        LIFETIME.lastIndex = i; m = LIFETIME.exec(code);
+        if (m) { emit("meta", m[0]); i += m[0].length; continue; }
+        emit("", c); i++; continue;
+      }
+      if (L.dollar && c === "$") { SH_VAR.lastIndex = i; const m = SH_VAR.exec(code); if (m) { emit("var", m[0]); i += m[0].length; lineStart = false; continue; } }
+      if (L.css) {
+        if (c === "{") depth++; else if (c === "}") depth = Math.max(0, depth - 1);
+        if (c === "@") { IDENT.lastIndex = i + 1; const m = IDENT.exec(code); if (m) { emit("kw", "@" + m[0]); i += 1 + m[0].length; continue; } }
+        if (c === "#" && depth > 0) { HEX.lastIndex = i; const r = HEX.exec(code); if (r) { emit("num", r[0]); i += r[0].length; continue; } }
+      }
+      if (L.at && c === "@" && isIdStart(code[i + 1] || "")) { IDENT.lastIndex = i + 1; const m = IDENT.exec(code); emit("meta", "@" + m[0]); i += 1 + m[0].length; continue; }
+      // numbers (an identifier is consumed whole below, so a digit here never sits inside one)
+      if (isDigit(c) || (c === "." && isDigit(code[i + 1] || ""))) { NUM.lastIndex = i; const m = NUM.exec(code); emit("num", m[0]); i += m[0].length; lineStart = false; continue; }
+      // identifiers / words
+      if (isIdStart(c) || (c === "$" && !L.dollar && !L.css)) {
+        const re = L.css || L.yaml ? WORD_DASH : L.dollar ? IDENT_NO$ : IDENT;
+        re.lastIndex = i; const m = re.exec(code);
+        if (!m) { emit("", c); i++; lineStart = false; continue; } // "$" in yaml: WORD_DASH cannot start with it
+        const w = m[0], key = L.ci ? w.toLowerCase() : w, after = code[i + w.length];
+        let cls = "";
+        if (L.yaml && lineStart) {
+          // "key:" / "key two:" at the start of a line: scan this line only, once (lineStart is cleared below). Never
+          // indexOf(":") here: on a line without a colon that scans to the end of the document (quadratic).
+          let k = i + w.length;
+          while (k < n && code[k] !== ":" && code[k] !== "\n" && (code[k] === " " || code[k] === "." || code[k] === "-" || /\w/.test(code[k]))) k++;
+          if (code[k] === ":" && (k + 1 === n || code[k + 1] === " " || code[k + 1] === "\n")) { emit("prop", code.slice(i, k)); i = k; lineStart = false; continue; }
+        }
+        if (L.css) cls = depth > 0 ? (after === ":" || (after === " " && code[i + w.length + 1] === ":") ? "prop" : "") : "tag";
+        else if (L.kw.has(key)) cls = "kw";
+        else if (L.lit.has(key)) cls = "lit";
+        else if (L.types && L.types.has(w)) cls = "type";
+        else if (L.macro && after === "!") cls = "fn";
+        else if (L.fn && after === "(") cls = "fn";
+        else if (L.caps && c >= "A" && c <= "Z") cls = "type";
+        emit(cls, w); i += w.length; lineStart = false; continue;
+      }
+      if (L.yaml && c === "-" && lineStart) { emit("", c); i++; continue; } // "- key: value" keeps lineStart
+      emit("", c); i++; lineStart = false;
+    }
+    return out;
+  }
+  /** diff / patch: one class per line (file headers and @@ meta, + ins, - del). */
+  function diffSegs(code, emit, out) {
+    let i = 0;
+    while (i <= code.length) {
+      const e0 = code.indexOf("\n", i), e = e0 < 0 ? code.length : e0;
+      const line = code.slice(i, e);
+      const cls = /^(\+\+\+ |--- |diff |index )/.test(line) || line.startsWith("@@") ? "meta" : line[0] === "+" ? "ins" : line[0] === "-" ? "del" : "";
+      emit(cls, line);
+      if (e0 < 0) break;
+      emit("", "\n"); i = e + 1;
+    }
+    return out;
+  }
+  const TAG = /<\/?[A-Za-z][\w:.-]*/y, ATTR = /[^\s"'<>\/=]+/y;
+  /** html / xml: comments, <!…> / <?…>, tag names, attribute names and quoted values; text and script/style bodies plain. */
+  function htmlSegs(code, emit, out) {
+    const n = code.length;
+    let i = 0;
+    while (i < n) {
+      const lt = code.indexOf("<", i);
+      if (lt < 0) { emit("", code.slice(i)); break; }
+      emit("", code.slice(i, lt)); i = lt;
+      if (code.startsWith("<!--", i)) { const e = code.indexOf("-->", i + 4); const end = e < 0 ? n : e + 3; emit("com", code.slice(i, end)); i = end; continue; }
+      if (code[i + 1] === "!" || code[i + 1] === "?") { const e = code.indexOf(">", i); const end = e < 0 ? n : e + 1; emit("meta", code.slice(i, end)); i = end; continue; }
+      TAG.lastIndex = i; const t = TAG.exec(code);
+      if (!t) { emit("", "<"); i++; continue; }
+      emit("tag", t[0]); i += t[0].length;
+      while (i < n && code[i] !== ">" && code[i] !== "<") { // attributes, until ">" (or a stray "<": a new tag)
+        const c = code[i];
+        if (c === "\"" || c === "'") { const e = code.indexOf(c, i + 1); const end = e < 0 ? n : e + 1; emit("str", code.slice(i, end)); i = end; continue; }
+        ATTR.lastIndex = i; const a = ATTR.exec(code);
+        if (a) { emit("attr", a[0]); i += a[0].length; continue; }
+        emit("", c); i++;
+      }
+      if (code[i] === ">") { emit("tag", ">"); i++; }
+    }
+    return out;
+  }
+  /** Segments split at newlines: one segment array per line (N-1 newlines give N arrays, like text.split("\n")). */
+  function splitLines(segs) {
+    const lines = [[]];
+    for (const [cls, s] of segs) {
+      let a = 0;
+      for (let k = s.indexOf("\n"); k >= 0; k = s.indexOf("\n", a)) { if (k > a) lines[lines.length - 1].push([cls, s.slice(a, k)]); lines.push([]); a = k + 1; }
+      if (a < s.length) lines[lines.length - 1].push([cls, s.slice(a)]);
+    }
+    return lines;
+  }
+  // The only class names highlighting ever produces: fixed, never derived from the input.
+  const HL_CLASS = { kw: "hl-kw", str: "hl-str", com: "hl-com", num: "hl-num", lit: "hl-lit", fn: "hl-fn", type: "hl-type", prop: "hl-prop", tag: "hl-tag", attr: "hl-attr", var: "hl-var", meta: "hl-meta", ins: "hl-ins", del: "hl-del" };
+  /** Appends segments to parent: plain text as text nodes, the rest as <span class="hl-…"> with textContent. */
+  function appendSegs(doc, parent, segs) {
+    for (const [cls, s] of segs) {
+      if (!cls || !Object.hasOwn(HL_CLASS, cls)) { parent.appendChild(doc.createTextNode(s)); continue; }
+      const sp = doc.createElement("span"); sp.className = HL_CLASS[cls]; sp.textContent = s; parent.appendChild(sp);
+    }
+    return parent;
+  }
+  /**
+   * Per-line segments for a write card's hunk (hunk.lang from the path), or null: one highlight pass over the shown
+   * lines (at most MAX_DIFF_LINES), so strings and comments spanning lines are colored right. Edit hunks have no lang:
+   * they join removed and added fragments, and a string opened in a removed line would color the added ones.
+   */
+  function hunkSegments(h) {
+    if (!h || !h.lang) return null;
+    const segs = highlight(h.lang, h.lines.map((l) => l.s).join("\n"));
+    return segs ? splitLines(segs) : null;
   }
 
   // ---- markdown ------------------------------------------------------------------------------------------------------
   // A deliberately small renderer for model answers: paragraphs, headings, **bold**/*italic*/~~strike~~, `code`, fenced
-  // code blocks (with a copy button; an unclosed fence while streaming runs to the end), lists, links, blockquotes, hr.
+  // code blocks (with a copy button and syntax highlighting; longer than FOLD_OVER lines folded behind a "show all N lines" button; an
+  // unclosed fence while streaming runs to the end), lists, links, blockquotes, hr.
   // It only ever creates elements and text nodes (no HTML string is ever parsed), and links are http(s) only. Display-masked text
   // such as "[REDACTED]" is plain text like any other: brackets form a link only as "[label](http(s)://…)".
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -329,21 +592,66 @@
     return wrap;
   }
 
-  /** Code block: header with the language and a copy button (app.js handles .cb-copy clicks), then <pre><code>. */
-  function codeBlock(doc, lang, code) {
+  // Code blocks longer than FOLD_OVER lines show their first 20 lines (the height is CSS: .codeblock[data-fold=closed]
+  // pre, 20 x 13px x 1.6) behind a "show all N lines" button. A streaming (unclosed) block is NOT folded: folded, it would jump
+  // from 40 visible lines to 20 at line 41 and then show no progress while the model keeps writing (only the label's
+  // number would change). It gets the button in its open state ("collapse"), and folds once when its fence closes. A fold the
+  // user set by hand (f.user, set by the click handler) wins: carryFold keeps it through every tick and the close.
+  const FOLD_OVER = 40;
+  /**
+   * Opens / closes a folded code block (wrap.__fold set by codeBlock); false for a block that does not fold. Only
+   * dataset, setAttribute, textContent and expandos: testable with the fake DOM, and no layout read.
+   */
+  function setFold(wrap, open, user) {
+    const f = wrap && wrap.__fold;
+    if (!f) return false;
+    if (user) f.user = true;
+    wrap.dataset.fold = open ? "open" : "closed";
+    f.button.setAttribute("aria-expanded", String(open));
+    f.label.textContent = open ? t("code.fold") : t("code.expand", { count: f.lines });
+    return true;
+  }
+  /** A block replaced by a re-render (its source changed) keeps a fold the user set by hand (open or closed). */
+  function carryFold(oldNode, newNode) {
+    if (oldNode && newNode && oldNode.__fold && oldNode.__fold.user && newNode.__fold && oldNode.dataset) setFold(newNode, oldNode.dataset.fold === "open", true);
+  }
+  /**
+   * Code block: header with the language and a copy button (app.js handles .cb-copy clicks), then <pre><code> with
+   * highlight() spans (plain text for unknown languages or above the caps; copy uses textContent = the source exactly),
+   * then a fold button for long blocks (open while the block still streams).
+   */
+  function codeBlock(doc, lang, code, streaming) {
     const wrap = doc.createElement("div"); wrap.className = "codeblock";
     const head = doc.createElement("div"); head.className = "cb-head";
     const l = doc.createElement("span"); l.className = "cb-lang"; l.textContent = lang || "text";
-    const b = doc.createElement("button"); b.className = "cb-copy"; b.setAttribute("type", "button"); b.setAttribute("aria-label", "코드 복사");
-    b.appendChild(icon(doc, "copy")); const t = doc.createElement("span"); t.textContent = "복사"; b.appendChild(t);
+    const b = doc.createElement("button"); b.className = "cb-copy"; b.setAttribute("type", "button"); b.setAttribute("aria-label", t("code.copyLabel"));
+    b.appendChild(icon(doc, "copy")); const lbl = doc.createElement("span"); lbl.textContent = t("code.copy"); b.appendChild(lbl);
     head.appendChild(l); head.appendChild(b);
-    const pre = doc.createElement("pre"); const c = doc.createElement("code"); c.textContent = code; pre.appendChild(c);
+    const pre = doc.createElement("pre"); const c = doc.createElement("code");
+    const segs = highlight(lang, code);
+    if (segs) appendSegs(doc, c, segs); else c.textContent = code;
+    pre.appendChild(c);
     wrap.appendChild(head); wrap.appendChild(pre);
+    const lines = code.split("\n").length;
+    if (lines > FOLD_OVER) {
+      const fb = doc.createElement("button"); fb.className = "cb-fold"; fb.setAttribute("type", "button");
+      const label = doc.createElement("span");
+      fb.appendChild(icon(doc, "chevron")); fb.appendChild(label);
+      wrap.appendChild(fb);
+      wrap.__fold = { button: fb, label, lines }; // an expando like __src
+      setFold(wrap, !!streaming);
+    }
     return wrap;
   }
 
-  /** Block-level parse of lines -> array of top-level nodes; each carries __src (its source) for in-place updates. */
-  function blocks(doc, lines, depth) {
+  /**
+   * Block-level parse of lines -> array of top-level nodes; each carries __src (its source) for in-place updates.
+   * prev (top level only): the __src of the blocks already shown, by index. A code block whose source equals the shown
+   * one at its index is not built at all (no highlight(), no spans): a {__src, __same: true} stand-in is returned, which
+   * the caller keeps the shown node for. Without this, every 80 ms tick of a streaming answer re-lexed and rebuilt every
+   * FINISHED code block in it (thousands of nodes thrown away per tick); now only the open (streaming) fence is.
+   */
+  function blocks(doc, lines, depth, prev) {
     const out = [];
     const push = (node, src) => { node.__src = src; out.push(node); };
     let i = 0;
@@ -357,7 +665,9 @@
         let j = i + 1;
         while (j < lines.length && !closing.test(lines[j])) body.push(lines[j++]);
         const closed = j < lines.length;
-        push(codeBlock(doc, m[2], body.join("\n")), lines.slice(i, closed ? j + 1 : j).join("\n") + (closed ? "" : "\u0000open"));
+        const src = lines.slice(i, closed ? j + 1 : j).join("\n") + (closed ? "" : "\u0000open");
+        if (prev && prev[out.length] === src) out.push({ __src: src, __same: true });
+        else push(codeBlock(doc, m[2], body.join("\n"), !closed), src);
         i = closed ? j + 1 : j; continue;
       }
       if ((m = HEADING.exec(line)) && (m[2] !== undefined || /^ {0,3}#{1,6}\s*$/.test(line))) {
@@ -431,48 +741,194 @@
     }
     return out;
   }
-  /** Markdown text -> array of block nodes (each with __src). */
-  function renderMarkdown(doc, text) { return blocks(doc, String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0); }
+  /**
+   * Markdown text -> array of block nodes (each with __src). prev: optional array of the __src values already shown
+   * (fillMarkdown); an entry {__src, __same: true} then means "keep the shown node at this index" (see blocks()).
+   */
+  function renderMarkdown(doc, text, prev) { return blocks(doc, String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0, Array.isArray(prev) ? prev : undefined); }
 
   // ---- session list ----------------------------------------------------------------------------------------------------
-  /** What the list and the top bar show for a session: its title on one line, or "새 세션" while it has none. */
-  function sessionTitle(raw) {
-    const t = String(raw ?? "").replace(/\s+/g, " ").trim();
-    return t === "" || t === "(untitled)" ? "새 세션" : t;
+  /** A session's own title on one line, or "" while it has none (the server's "(untitled)" counts as none). */
+  function rawTitle(raw) {
+    const s = String(raw ?? "").replace(/\s+/g, " ").trim();
+    return s === "(untitled)" ? "" : s;
   }
+  /** What the list and the top bar show for a session: its title on one line, or the "new session" text while it has none. */
+  function sessionTitle(raw) { return rawTitle(raw) || t("session.new"); }
   const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   /** Calendar days between ts and now in local time (0 = today, 1 = yesterday; DST-safe via Math.round). */
   function daysAgo(ts, now) { return Math.round((startOfDay(new Date(now)) - startOfDay(new Date(ts))) / 86400000); }
-  function clock(d) {
-    const h = d.getHours(), m = String(d.getMinutes()).padStart(2, "0");
-    return `${h < 12 ? "오전" : "오후"} ${h % 12 || 12}:${m}`;
-  }
+  // Dates and times go through Intl for the active locale (formatters cached by PiaynI18n); for ko the output is the
+  // pre-i18n one (afternoon clock times, "month day" dates, dotted dates in other years, "N minutes ago").
+  const fmtDate = (d, opts) => (I18N() ? I18N().dateTime(d, opts) : d.toISOString());
+  const clock = (d) => fmtDate(d, { hour: "numeric", minute: "2-digit" });
+  const relUnit = (n, unit) => (I18N() ? I18N().relative(-n, unit) : `-${n} ${unit}`);
   /**
-   * Relative time for the list, in local time: today "방금" / "N분 전" / "N시간 전"; yesterday "어제 오후 11:20";
-   * older "10월 3일" (this year) or "2025. 10. 3."; no or future-by-more-than-a-minute timestamps fall back sensibly.
+   * Relative time for the list, in local time: today "just now" / N minutes / N hours ago; yesterday with the clock
+   * time; older the date (without the year in this year); no or future-by-more-than-a-minute timestamps fall back sensibly.
    */
   function relTime(ts, now = Date.now()) {
     if (!ts) return "";
     const d = new Date(ts), days = daysAgo(ts, now), diff = now - ts;
     if (days <= 0) {
-      if (diff < 60000) return "방금";
-      if (diff < 3600000) return `${Math.floor(diff / 60000)}분 전`;
-      return `${Math.floor(diff / 3600000)}시간 전`;
+      if (diff < 60000) return t("time.justNow");
+      if (diff < 3600000) return relUnit(Math.floor(diff / 60000), "minute");
+      return relUnit(Math.floor(diff / 3600000), "hour");
     }
-    if (days === 1) return `어제 ${clock(d)}`;
-    if (d.getFullYear() === new Date(now).getFullYear()) return `${d.getMonth() + 1}월 ${d.getDate()}일`;
-    return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
+    if (days === 1) return t("time.yesterdayAt", { time: clock(d) });
+    if (d.getFullYear() === new Date(now).getFullYear()) return fmtDate(d, { month: "long", day: "numeric" });
+    return fmtDate(d, { year: "numeric", month: "numeric", day: "numeric" });
   }
-  /** List group heading: "오늘", "어제", "지난 7일", "이전". */
+  /** Full local date and time (the list rows' tooltips). */
+  function fullTime(ts) { return ts ? fmtDate(new Date(ts), { dateStyle: "medium", timeStyle: "short" }) : ""; }
+  /** List group heading: today, yesterday, previous 7 days, older. */
   function dayGroup(ts, now = Date.now()) {
     const days = ts ? daysAgo(ts, now) : Infinity;
-    return days <= 0 ? "오늘" : days === 1 ? "어제" : days < 7 ? "지난 7일" : "이전";
+    return t(days <= 0 ? "group.today" : days === 1 ? "group.yesterday" : days < 7 ? "group.week" : "group.older");
   }
-  /** Sessions whose title contains every whitespace-separated word of the query (case-insensitive); "" keeps all. */
-  function filterSessions(sessions, query) {
+  /**
+   * Sessions whose title (plus, with `projectOf`, its project's name and path) contains every whitespace-separated word
+   * of the query (case-insensitive); "" keeps all. projectOf(session) returns the session's project row or undefined.
+   */
+  function filterSessions(sessions, query, projectOf) {
     const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-    return words.length ? sessions.filter((s) => { const t = sessionTitle(s.title).toLowerCase(); return words.every((w) => t.includes(w)); }) : sessions;
+    if (!words.length) return sessions;
+    return sessions.filter((s) => {
+      const p = projectOf ? projectOf(s) : undefined;
+      const hay = (sessionTitle(s.title) + (p ? `\n${projectLabel(p)}\n${p.path || ""}\n${p.display || ""}` : "")).toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
   }
+
+  // ---- projects (GET /api/projects rows: {id, name, defaultName, path, display, color, colorAuto, isDefault, available,
+  // reason?, lastUsed, createdAt}) ------------------------------------------------------------------------------------
+  /** The server's PROJECT_COLORS (src/projects.ts), in its order; app.css has a --proj-<name> token for each. */
+  const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"];
+  const DEFAULT_PROJECT = "default";
+  /** Last path segment, like node's basename (trailing slashes ignored; "/" gives ""). */
+  function baseName(p) { const s = String(p ?? "").replace(/\/+$/, ""); return s.slice(s.lastIndexOf("/") + 1); }
+  /**
+   * A project's color name: its own (one of PROJECT_COLORS), else the automatic one, which is exactly the server's
+   * autoColor: h = h*31 + UTF-16 unit (unsigned 32-bit) over the folder's basename, mod 8.
+   */
+  function projectColor(project) {
+    const c = project && project.color;
+    if (typeof c === "string" && PROJECT_COLORS.includes(c)) return c;
+    const s = baseName(project && project.path);
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) >>> 0;
+    return PROJECT_COLORS[h % PROJECT_COLORS.length];
+  }
+  /** "~", "~/a/b" for a path inside home, else the path itself (the server's displayPath). */
+  function displayPath(path, home) {
+    const p = String(path ?? ""), h = String(home ?? "");
+    if (!h || h === "/") return p;
+    if (p === h) return "~";
+    return p.startsWith(`${h}/`) ? `~/${p.slice(h.length + 1)}` : p;
+  }
+  /** What a project is called: its own name, else the default project's text, else the folder name. */
+  function projectLabel(project) {
+    if (!project) return "";
+    const n = String(project.name ?? "").trim();
+    if (n) return n;
+    if (project.isDefault || project.id === DEFAULT_PROJECT) return t("project.default");
+    return String(project.defaultName || baseName(project.path) || project.id || "");
+  }
+  /** The session's project id ("default" for rows from before projects). */
+  const sessionProject = (s) => (s && typeof s.projectId === "string" && s.projectId ? s.projectId : DEFAULT_PROJECT);
+  /**
+   * The Projects view: one group per project, [{project, sessions, last}]. Groups with sessions come first, newest
+   * session first (by updatedAt); projects without sessions follow by lastUsed, then createdAt (newest first). A session
+   * whose project is not in the list (removed meanwhile, or a stale list) gets a stand-in group, unavailable.
+   */
+  function groupByProject(sessions, projects) {
+    const groups = new Map();
+    for (const p of Array.isArray(projects) ? projects : []) if (p && p.id) groups.set(p.id, { project: p, sessions: [], last: 0 });
+    for (const s of Array.isArray(sessions) ? sessions : []) {
+      const id = sessionProject(s);
+      let g = groups.get(id);
+      if (!g) { g = { project: { id, name: "", defaultName: id, path: "", display: "", color: "gray", isDefault: id === DEFAULT_PROJECT, available: false, reason: "project_removed" }, sessions: [], last: 0 }; groups.set(id, g); }
+      g.sessions.push(s);
+      g.last = Math.max(g.last, Number(s.updatedAt) || 0);
+    }
+    for (const g of groups.values()) g.sessions.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+    const num = (x) => Number(x) || 0;
+    return [...groups.values()].sort((a, b) => {
+      const as = a.sessions.length > 0, bs = b.sessions.length > 0;
+      if (as !== bs) return as ? -1 : 1;
+      if (as) return b.last - a.last;
+      return num(b.project.lastUsed) - num(a.project.lastUsed) || num(b.project.createdAt) - num(a.project.createdAt);
+    });
+  }
+  /** The active list is capped at 200 rows on the server: a list this long may be missing older sessions. */
+  const SESSION_LIST_MAX = 200;
+  const sessionListFull = (list) => Array.isArray(list) && list.length >= SESSION_LIST_MAX;
+  /**
+   * The Projects view's rows: the global list plus every loaded per-project list (?project=<id>, loaded when the global
+   * list is full), one row per id, the global list's row winning (it is the fresher one).
+   */
+  function mergeSessionLists(base, extras) {
+    const byId = new Map();
+    for (const s of Array.isArray(base) ? base : []) if (s && s.id && !byId.has(s.id)) byId.set(s.id, s);
+    for (const list of Array.isArray(extras) ? extras : []) for (const s of Array.isArray(list) ? list : []) if (s && s.id && !byId.has(s.id)) byId.set(s.id, s);
+    return [...byId.values()];
+  }
+  /**
+   * What an expanded project group with no rows says: "none" (project.noSessions) only when that is known: the global
+   * list is not full, or the project's own list has loaded; else "loading", or "failed" when its load failed.
+   * entry: { rows: array|null, loading, failed } or undefined (not requested yet).
+   */
+  function projectEmptyState(full, entry) {
+    if (!full) return "none";
+    if (entry && Array.isArray(entry.rows)) return "none";
+    if (entry && entry.failed && !entry.loading) return "failed";
+    return "loading";
+  }
+  /**
+   * Where "New session" creates one: the open session's project when it can be used, else the most recently used
+   * usable project (its newest session or its lastUsed), else the default project.
+   */
+  function newSessionTarget(currentProjectId, projects, sessions) {
+    const list = Array.isArray(projects) ? projects : [];
+    const ok = (id) => list.some((p) => p.id === id && p.available !== false);
+    if (currentProjectId && ok(currentProjectId)) return currentProjectId;
+    let best = DEFAULT_PROJECT, bestAt = -1;
+    const seen = new Map();
+    for (const s of Array.isArray(sessions) ? sessions : []) { const id = sessionProject(s); seen.set(id, Math.max(seen.get(id) || 0, Number(s.updatedAt) || 0)); }
+    for (const p of list) {
+      if (p.available === false) continue;
+      const at = Math.max(Number(p.lastUsed) || 0, seen.get(p.id) || 0);
+      if (at > bestAt) { best = p.id; bestAt = at; }
+    }
+    return ok(best) || best === DEFAULT_PROJECT ? best : DEFAULT_PROJECT;
+  }
+  /** Why a project cannot be used, as text ("" when it can). */
+  function projectReasonText(project) {
+    if (!project || project.available !== false) return "";
+    const r = typeof project.reason === "string" && /^[a-z_]{1,40}$/.test(project.reason) ? project.reason : "project_missing";
+    return I18N() && !I18N().has(`deny.${r}`) ? t("project.missing") : t(`deny.${r}`);
+  }
+  /**
+   * Breadcrumb buttons of the folder picker for an absolute path: from "~" when it is inside home, else from "/".
+   * [{label, path}], the last one is the folder itself.
+   */
+  function pathCrumbs(path, home) {
+    const p = String(path ?? ""), h = String(home ?? "");
+    if (!p.startsWith("/")) return [];
+    const inHome = h && h !== "/" && (p === h || p.startsWith(`${h}/`));
+    const out = [inHome ? { label: "~", path: h } : { label: "/", path: "/" }];
+    let base = inHome ? h : "";
+    for (const part of (inHome ? p.slice(h.length) : p).split("/").filter(Boolean)) { base = `${base}/${part}`; out.push({ label: part, path: base }); }
+    return out;
+  }
+  /** The picker's recent folders: `path` first, without duplicates, at most `max`; junk entries dropped. */
+  function pushRecent(list, path, max = 8) {
+    const p = String(path ?? "");
+    const old = Array.isArray(list) ? list.filter((x) => typeof x === "string" && x.startsWith("/") && x.length <= 4096 && x !== p) : [];
+    return p.startsWith("/") ? [p, ...old].slice(0, max) : old.slice(0, max);
+  }
+  /** The sidebar view remembered in localStorage: "recent" or "projects" (Archived is never remembered). */
+  const sideViewChoice = (stored) => (stored === "projects" ? "projects" : "recent");
 
   /**
    * Whether a session named by the URL #id can be opened. The list only holds the most recent 200 sessions, so an id
@@ -503,23 +959,541 @@
     if (hashNow() !== h) return "stale";
     return r;
   }
-  /** Title for a session known only from its state (outside the list): its first user message, like the server's. */
-  function titleFromState(state) {
+  /** Own title of a session known only from its state (outside the list): its first user message, like the server's; "" if none. */
+  function rawTitleFromState(state) {
     const first = state && Array.isArray(state.items) ? state.items.find((it) => it.type === "user" && !it.queued) : undefined;
-    return sessionTitle(first ? String(first.text).slice(0, 80) : "");
+    // an attachment-only message: its file names (as the server titles it)
+    const s = first ? String(first.text || (Array.isArray(first.attachments) ? first.attachments.map((a) => a && a.display).filter(Boolean).join(", ") : "")) : "";
+    return rawTitle(s.slice(0, 80));
   }
+  /** Display title from a state (rawTitleFromState, or the "new session" text). */
+  function titleFromState(state) { return rawTitleFromState(state) || t("session.new"); }
 
   /**
    * The header title of the open session, from whatever is known: its list entry (the server's title), else its state
    * (first user message, e.g. right after the first send, before the list is refreshed), else a title found earlier.
    */
   function headerTitle(entry, state, extra) {
-    const fromList = entry ? sessionTitle(entry.title) : "새 세션";
-    if (fromList !== "새 세션") return fromList;
-    const fromState = titleFromState(state);
-    return fromState !== "새 세션" ? fromState : extra || "새 세션";
+    return (entry && rawTitle(entry.title)) || rawTitleFromState(state) || rawTitle(extra) || t("session.new");
   }
 
-  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, icon, safeHref, renderMarkdown, sessionTitle, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash };
+  // ---- session actions (rename / archive) ---------------------------------------------------------------------------
+  /** Longest session title, the server's TITLE_MAX (src/agent.ts). */
+  const TITLE_MAX = 80;
+  /**
+   * The server's title rule (normalizeTitle in src/agent.ts): whitespace runs become one space, trimmed; "" when nothing
+   * is left or it is longer than TITLE_MAX (the server would answer 400, so the UI does not send it). One linear regex.
+   */
+  function normalizeTitle(raw) {
+    const t = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+    return t.length > TITLE_MAX ? "" : t;
+  }
+  /** Whether a list entry is an archived session (GET /api/sessions?archived=1 rows carry archived: true). */
+  function isArchived(entry) { return !!(entry && entry.archived); }
+
+  // ---- usage meter --------------------------------------------------------------------------------------------------
+  /** Compact token count: 999, 1.2k, 12k, 1.2M. */
+  function fmtTokens(n) {
+    const v = Math.max(0, Math.round(Number(n) || 0));
+    if (v < 1000) return String(v);
+    if (v < 10000) return `${(v / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+    if (v < 999500) return `${Math.round(v / 1000)}k`;
+    return `${(v / 1e6).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  /** Cost in dollars: two decimals from a cent, four below ("$1.23", "$0.0042"). */
+  function fmtCost(c) { const v = Number(c) || 0; return `$${v >= 0.01 ? v.toFixed(2) : v.toFixed(4)}`; }
+  /** 1234567 -> "1,234,567" (Intl.NumberFormat of the active locale; plain comma grouping without the runtime). */
+  const group = (n) => { const v = Math.round(Number(n) || 0); return I18N() ? I18N().number(v) : String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ","); };
+  /**
+   * What the top-bar meter shows for state.usage (usageSummary in src/agent.ts), or null: nothing to show (an older
+   * server without usage, or a fresh session). text: token totals (cost only when > 0); pct: context fullness against
+   * the model's window (null when unknown); level: "warn" from the background-compaction threshold, "high" from the
+   * blocking one; title: the full numbers for the tooltip.
+   */
+  function meterView(u) {
+    if (!u || typeof u !== "object") return null;
+    const num = (x) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+    const input = num(u.input), output = num(u.output), cacheRead = num(u.cacheRead), cacheWrite = num(u.cacheWrite), cost = num(u.cost);
+    const context = num(u.context), win = num(u.contextWindow), compactAt = num(u.compactAt), compactBackgroundAt = num(u.compactBackgroundAt);
+    if (input + output + cacheRead + cacheWrite === 0 && !context) return null;
+    const text = t("meter.text", { input: fmtTokens(input), output: fmtTokens(output) }) + (cacheRead > 0 ? ` · ${t("meter.cache", { tokens: fmtTokens(cacheRead) })}` : "") + (cost > 0 ? ` · ${fmtCost(cost)}` : "");
+    const pct = win > 0 ? Math.min(100, Math.round((context * 100) / win)) : null;
+    const pctText = pct === 0 && context > 0 ? "<1%" : `${pct}%`;
+    const level = compactAt && context >= compactAt ? "high" : compactBackgroundAt && context >= compactBackgroundAt ? "warn" : "";
+    // numbers pre-formatted as strings (group): t() would otherwise format them again
+    let title = win > 0
+      ? t("meter.ctx", { used: group(context), window: group(win), pct: pctText })
+      : t("meter.ctxUnknown", { used: group(context) });
+    if (compactAt) title += `\n${t("meter.compact", { tokens: group(compactAt) })}`;
+    title += `\n${t("meter.detail", { input: group(input), output: group(output), cacheRead: group(cacheRead), cacheWrite: group(cacheWrite) })}`;
+    if (cost > 0) title += `\n${t("meter.cost", { cost: fmtCost(cost) })}`;
+    return { text, pct, pctText, level, title };
+  }
+
+  // ---- attachments (uploads) ----------------------------------------------------------------------------------------
+  /** "0 B", "512 B", "1.0 KB", "12.3 KB", "1.5 MB" (base 1024, one decimal). */
+  function formatBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return `${Math.max(0, Math.round(n))} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / 1048576).toFixed(1)} MB`;
+    return `${(n / 1073741824).toFixed(1)} GB`;
+  }
+  /** The server's stored-name rule (STORED_NAME in src/upload.ts): an ASCII slug, safe in a URL path as it is. */
+  const STORED_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+  /** The thumbnail URL of a stored upload; undefined unless the id and the name pass the server's rules (a URL is never built from unchecked text). */
+  function uploadUrl(sessionId, name) {
+    const id = String(sessionId ?? "");
+    if (!/^\d+$/.test(id) || typeof name !== "string" || !STORED_NAME.test(name)) return undefined;
+    return `/api/sessions/${id}/uploads/${name}`;
+  }
+  /**
+   * The attachments of a sent user message (state item.attachments): images as thumbnails linking to the full image
+   * (served by the server, same origin), other files as a chip with name and size. Elements and text nodes only.
+   */
+  function attachmentList(doc, sessionId, atts) {
+    const row = doc.createElement("div");
+    row.className = "attach-row";
+    for (const a of Array.isArray(atts) ? atts : []) {
+      const display = String(a?.display || a?.name || "");
+      const url = a?.image ? uploadUrl(sessionId, a.name) : undefined;
+      if (url) {
+        const link = doc.createElement("a");
+        link.className = a.sent ? "att-img" : "att-img unsent";
+        link.setAttribute("href", url);
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+        link.setAttribute("title", a.sent ? display : t("att.notSent", { name: display }));
+        const img = doc.createElement("img");
+        img.setAttribute("src", url);
+        img.setAttribute("alt", display);
+        img.setAttribute("loading", "lazy");
+        img.setAttribute("decoding", "async");
+        link.appendChild(img);
+        row.appendChild(link);
+        continue;
+      }
+      const chip = doc.createElement("span");
+      chip.className = "att-file";
+      chip.setAttribute("title", `${display} · ${formatBytes(a?.size)}`);
+      const name = doc.createElement("span");
+      name.className = "att-name";
+      name.textContent = display;
+      const size = doc.createElement("span");
+      size.className = "att-size";
+      size.textContent = formatBytes(a?.size);
+      chip.append(icon(doc, "file"), name, size);
+      row.appendChild(chip);
+    }
+    return row;
+  }
+  // Upload/attachment error codes with a text of their own ("upload.err.<code>" in the dictionaries).
+  const UPLOAD_ERRORS = new Set(["too_large", "secret", "unscannable", "too_many", "too_many_attachments", "busy", "not_found", "not_plain", "bad_data", "bad_attachment", "exists", "network", "fs"]);
+  /** Localized text for an upload/attachment error code from the server (or "network"); otherwise the server's message. */
+  function uploadErrorText(code, fallback) {
+    return typeof code === "string" && UPLOAD_ERRORS.has(code) ? t(`upload.err.${code}`) : t("upload.failed", { detail: fallback || code || t("error.unknown") });
+  }
+  // Errors of a message send, rename or archive with a text of their own (code -> dictionary key; params pass through).
+  // "too_large" here is the request-size cap answering a message POST: the message is too long, not a file.
+  const REQUEST_ERRORS = {
+    message_too_large: "send.err.message_too_large", too_large: "send.err.message_too_large", text_required: "send.err.text_required",
+    bad_json_body: "send.err.bad_json_body", input_unscannable: "send.err.input_unscannable", queue_full: "send.err.queue_full",
+    title_required: "rename.err.title_required", title_too_long: "rename.err.title_too_long", title_unscannable: "rename.err.title_unscannable",
+    // the session's model: its provider needs a new sign-in (send gate), or a model choice was refused
+    needs_sign_in: "err.needs_sign_in", unknown_model: "err.unknown_model", bad_thinking: "err.bad_thinking", model_pinned: "err.model_pinned",
+    // projects and the folder picker (/api/projects*, /api/fs*, POST /api/sessions {projectId}); params.reason
+    // (project_unavailable) is a deny.<code> key (requestErrorText localizes it)
+    no_such_project: "err.no_such_project", project_exists: "err.project_exists", project_in_use: "err.project_in_use",
+    project_in_use_unknown: "err.project_in_use_unknown", project_default: "err.project_default", project_unavailable: "err.project_unavailable",
+    projects_unreadable: "err.projects_unreadable", too_many_projects: "err.too_many_projects", path_missing: "err.path_missing",
+    path_exists: "err.path_exists", path_not_absolute: "err.path_not_absolute", not_directory: "err.not_directory", path_loop: "err.path_loop",
+    path_no_access: "err.path_no_access", bad_name: "err.bad_name", bad_color: "err.bad_color", bad_path: "err.bad_path",
+  };
+  /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
+  function requestErrorText(code, message, params) {
+    if (typeof code === "string" && Object.prototype.hasOwnProperty.call(REQUEST_ERRORS, code)) {
+      const p = params && typeof params === "object" ? { ...params } : {};
+      if (typeof p.reason === "string" && /^[a-z_]{1,40}$/.test(p.reason)) p.reason = t(`deny.${p.reason}`);
+      return t(REQUEST_ERRORS[code], p);
+    }
+    if (typeof code === "string" && UPLOAD_ERRORS.has(code)) return t(`upload.err.${code}`);
+    return message || code || t("error.unknown");
+  }
+  /** Errors worth a retry button (the same file may succeed later). */
+  const RETRYABLE = new Set(["busy", "network", "fs"]);
+  const PASTE_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
+  /**
+   * A pasted screenshot arrives as "image.png" (or "blob") every time: name it by local time instead
+   * ("paste-20261018-142233.png"), so pasted files are told apart. Any other name is kept.
+   */
+  function pasteName(name, mime, date) {
+    const n = String(name || "");
+    if (n && !/^(image\.(png|jpe?g|gif|webp)|blob)$/i.test(n)) return n;
+    const d = date instanceof Date ? date : new Date();
+    const p = (x) => String(x).padStart(2, "0");
+    return `paste-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${PASTE_EXT[mime] || "png"}`;
+  }
+
+
+  // ---- provider page ---------------------------------------------------------------------------------------------------
+  /**
+   * The CLIProxyAPI base address as the server stores it (src/provider.ts normalizeBaseUrl, same rule): http(s) only,
+   * no user:pass@, query or fragment; trailing "/" and "/v1" dropped. -> {ok:true, url} | {ok:false, code:"invalid_url"}.
+   */
+  function normalizeBaseUrl(raw) {
+    const bad = { ok: false, code: "invalid_url" };
+    const t = String(raw ?? "").trim();
+    if (!t || t.length > 2048 || /\s/.test(t) || t.includes("?") || t.includes("#")) return bad;
+    let u;
+    try { u = new URL(t); } catch { return bad; }
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.username || u.password || u.search || u.hash) return bad;
+    let path = u.pathname.replace(/\/+$/, "");
+    if (path.endsWith("/v1")) path = path.slice(0, -3).replace(/\/+$/, "");
+    return { ok: true, url: `${u.origin}${path}` };
+  }
+  // Provider error codes with a text of their own ("pv.err.<code>"). The server sends a stable code (plus params where
+  // the text needs them) and an English message; the code's localized text wins, the message is only for unknown codes.
+  const PROVIDER_ERRORS = new Set(["invalid_url", "key_required", "bad_key", "unreachable", "timeout", "unauthorized", "redirect", "http_error", "too_large", "bad_json", "bad_shape", "empty", "busy", "unconfigured", "managed_externally", "model_pinned", "unknown_model", "fs", "network"]);
+  /**
+   * Text for a provider error: the code's localized text (params: {status} for http_error, {seconds} for timeout,
+   * {baseChanged} for key_required, {model} for model_pinned), else the server's message, else a generic line naming the code.
+   */
+  function providerErrorText(code, message, params) {
+    const p = params && typeof params === "object" ? params : {};
+    if (typeof code === "string" && PROVIDER_ERRORS.has(code)) {
+      if (code === "http_error" && p.status) return t("pv.err.http_error_status", { status: String(p.status) });
+      if (code === "key_required" && p.baseChanged) return t("pv.err.key_required_base");
+      if (code === "model_pinned" && p.model) return t("pv.err.model_pinned_to", { model: String(p.model) });
+      if (code === "timeout") return t("pv.err.timeout", { seconds: Number(p.seconds) > 0 ? Number(p.seconds) : 15 });
+      return t(`pv.err.${code}`);
+    }
+    if (message) return String(message);
+    return t("pv.err.generic", { code: code || t("error.unknown") });
+  }
+  /** Localized text of a success warning ({warningCode, warningParams} from the server), else its English warning. */
+  function providerWarningText(res) {
+    if (!res) return "";
+    const code = res.warningCode, p = res.warningParams || {};
+    if (code === "short_key") return t("pv.warn.short_key", { min: Number(p.min) || 0 });
+    if (code === "thinking_unused") return t("pv.warn.thinking_unused", { level: String(p.level || "") });
+    return res.warning ? String(res.warning) : "";
+  }
+  /** Context window for a tag: 1000000 -> "1M", 1500000 -> "1.5M", 272000 -> "272K"; nothing for 0 / missing. */
+  function fmtContext(n) {
+    const v = Number(n) || 0;
+    if (v <= 0) return "";
+    if (v >= 1e6) return `${Math.round(v / 1e5) / 10}M`;
+    if (v >= 1e3) return `${Math.round(v / 1e3)}K`;
+    return String(v);
+  }
+  function modelTags(m) {
+    return [fmtContext(m.contextWindow), m.vision ? t("pv.tag.vision") : "", m.reasoning ? t("pv.tag.reasoning") : "", hasCodeTag(m) ? t("model.tag.codeMode") : "", m.hidden ? t("pv.tag.hidden") : ""].filter(Boolean);
+  }
+  /** The model's provider marks it for code mode (CLIProxyAPI's tool_mode: code_mode or code_mode_only). */
+  const hasCodeTag = (m) => !!m && (m.toolMode === "code_mode" || m.toolMode === "code_mode_only");
+  /** Settings > Models' code mode values (src/codemode.ts CODE_MODES). */
+  const CODE_MODES = ["off", "on", "only", "auto"];
+  /**
+   * Groups by owner (alphabetical; "other" for none, last), server order inside each; models marked hidden (image / voice /
+   * video, not for chat) go into one last group, omitted when empty.
+   */
+  function groupModels(models) {
+    const by = new Map(), hidden = [];
+    for (const m of models || []) {
+      if (m.hidden) { hidden.push(m); continue; }
+      const o = m.ownedBy && m.ownedBy !== "unknown" ? m.ownedBy : "";
+      if (!by.has(o)) by.set(o, []);
+      by.get(o).push(m);
+    }
+    const owners = [...by.keys()].filter((o) => o).sort();
+    if (by.has("")) owners.push("");
+    const out = owners.map((o) => ({ owner: o, label: o || t("pv.group.other"), models: by.get(o), hidden: false }));
+    if (hidden.length) out.push({ owner: "", label: t("pv.group.hidden"), models: hidden, hidden: true });
+    return out;
+  }
+  /** Ids of the models matching every word of the query (id, name, owner; case-insensitive); "" keeps all. Linear. */
+  function filterModels(models, query) {
+    const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const keep = new Set();
+    for (const m of models || []) {
+      const hay = `${m.id} ${m.name || ""} ${m.ownedBy || ""}`.toLowerCase();
+      if (words.every((w) => hay.includes(w))) keep.add(m.id);
+    }
+    return keep;
+  }
+  function modelLabel(id, models) {
+    if (!id) return t("model.unset");
+    const m = (models || []).find((x) => x.id === id);
+    return (m && m.name) || id;
+  }
+  /** Changes only when the list itself changes (then the rows are rebuilt; otherwise only filtered / re-marked). */
+  function modelsSig(models) {
+    return `${(models || []).length}:${(models || []).map((m) => `${m.id}\u0000${m.name}\u0000${m.ownedBy}\u0000${m.hidden ? 1 : 0}`).join("\u0001")}`;
+  }
+  /** Status lines of the page from GET /api/provider (which never holds the key, only whether one is stored). */
+  function providerStatus(p, now = Date.now()) {
+    p = p || {};
+    const count = Number(p.modelCount) || 0;
+    let meta, level = "ok";
+    if (!count) { meta = t("pv.notFetched"); level = p.status === "error" ? "error" : "warn"; }
+    else {
+      const when = p.fetchedAt ? relTime(p.fetchedAt, now) : "";
+      // yesterday has its own wording ("loaded yesterday at 11:20 PM", not "loaded Yesterday 11:20 PM")
+      const fetched = !when ? "" : when === t("time.justNow") ? t("pv.fetchedJustNow")
+        : daysAgo(p.fetchedAt, now) === 1 ? t("pv.fetchedYesterday", { time: clock(new Date(p.fetchedAt)) })
+        : t("pv.fetchedAgo", { time: when });
+      meta = t("pv.count", { count }) + (fetched ? ` · ${fetched}` : "");
+      if (p.lastError) { meta += ` · ${t("pv.usingLastGood")}`; level = "warn"; }
+      if (p.status === "error") level = "error";
+    }
+    const keyHint = p.source === "env" ? t("pv.keyHintEnv", { name: p.envVar || "" }) : p.keyStored ? t("pv.keyHintStored") : t("pv.keyHintNew");
+    return { level, meta, keyHint, keyPlaceholder: p.keyStored ? t("pv.keyPlaceholderStored") : t("pv.keyPlaceholder") };
+  }
+  function lockText(source, model) {
+    if (source === "flag") return t("pv.lockFlag", { model: String(model) });
+    if (source === "env") return t("pv.lockEnv", { model: String(model) });
+    return "";
+  }
+  function sendBlockReason(ready) { return ready ? "" : t("send.blockReason"); }
+  /**
+   * The model list: one radio row per model, grouped (groupModels); the hidden group is a collapsed <details>. Every
+   * server string goes in as a text node or attribute value (model names come from upstream and are untrusted).
+   */
+  function modelListDom(doc, groups, selectedId) {
+    const frag = doc.createDocumentFragment();
+    for (const g of groups) {
+      let box, head;
+      if (g.hidden) {
+        box = doc.createElement("details");
+        box.className = "pv-group pv-hidden";
+        head = doc.createElement("summary");
+      } else {
+        box = doc.createElement("div");
+        box.className = "pv-group";
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", t("pv.group.label", { label: g.label, count: g.models.length }));
+        head = doc.createElement("div");
+        head.className = "pv-group-h";
+      }
+      head.appendChild(doc.createTextNode(g.hidden ? t("pv.group.hiddenFull") : g.label));
+      const count = doc.createElement("span");
+      count.className = "pv-count";
+      count.textContent = String(g.models.length);
+      head.appendChild(count);
+      box.appendChild(head);
+      for (const m of g.models) {
+        const row = doc.createElement("label");
+        row.className = m.id === selectedId ? "pv-model selected" : "pv-model";
+        row.dataset.id = m.id;
+        row.setAttribute("title", m.api === "anthropic-messages" ? "Anthropic Messages API" : "OpenAI Chat Completions API");
+        const input = doc.createElement("input");
+        input.type = "radio";
+        input.name = "pv-model";
+        input.value = m.id;
+        if (m.id === selectedId) { input.checked = true; input.setAttribute("checked", ""); }
+        const text = doc.createElement("span");
+        text.className = "pv-text";
+        const name = doc.createElement("span");
+        name.className = "pv-name";
+        name.textContent = m.name || m.id;
+        const id = doc.createElement("span");
+        id.className = "pv-id";
+        id.textContent = m.id;
+        text.appendChild(name);
+        text.appendChild(id);
+        const tags = doc.createElement("span");
+        tags.className = "pv-tags";
+        for (const tg of modelTags(m)) { const tag = doc.createElement("span"); tag.className = "tag"; tag.textContent = tg; tags.appendChild(tag); }
+        row.appendChild(input);
+        row.appendChild(text);
+        row.appendChild(tags);
+        box.appendChild(row);
+      }
+      frag.appendChild(box);
+    }
+    return frag;
+  }
+
+  // ---- providers page (built-in providers, sign-in flows) and the composer's model picker ------------------------------
+  // Rows come from GET /api/providers, models from GET /api/models (src/registry.ts ProviderDirectory). Every server
+  // string goes in as text or an attribute value; links only after safeHref.
+  const has = (k) => !!(I18N() && I18N().has && I18N().has(k));
+  /** Text for a sign-in / model error code ("err.<code>", params pass through), else the server's message. */
+  function errText(code, message, params) {
+    if (typeof code === "string" && /^[a-z_]{1,40}$/.test(code) && has(`err.${code}`)) return t(`err.${code}`, params && typeof params === "object" ? params : {});
+    return message ? String(message) : code ? String(code) : t("error.unknown");
+  }
+  const lower = (s) => String(s ?? "").toLowerCase();
+  /** CLIProxyAPI (kind custom) first, then needs sign-in, then configured, then by name. A sorted copy. */
+  function sortProviders(rows) {
+    const rank = (r) => (r.kind === "custom" ? 0 : r.needsSignIn ? 1 : r.configured ? 2 : 3);
+    return [...(rows || [])].sort((a, b) => rank(a) - rank(b) || (lower(a.name) < lower(b.name) ? -1 : lower(a.name) > lower(b.name) ? 1 : 0));
+  }
+  /** Rows matching every word of the query (id, name, sign-in label; case-insensitive); "" keeps all. Linear. */
+  function filterProviders(rows, query) {
+    const words = lower(query).split(/\s+/).filter(Boolean);
+    return (rows || []).filter((r) => {
+      const hay = lower(`${r.id} ${r.name} ${r.oauth ? r.oauth.label : ""} ${r.kind === "custom" ? "custom proxy" : ""}`);
+      return words.every((w) => hay.includes(w));
+    });
+  }
+  /** Where a configured provider's credential comes from, as shown text (a variable NAME at most, never a value). */
+  function providerSourceText(row) {
+    if (!row) return "";
+    if (row.source === "stored") return t(row.authType === "oauth" ? "prov.source_oauth" : "prov.source_stored");
+    if (row.source === "env") return t("prov.source_env", { name: String(row.sourceLabel || "") });
+    if (row.source === "ambient") return t("prov.source_ambient");
+    return "";
+  }
+  /** Status of a row: tone ok | warn | none, its text, and whether this page can log it out (stored here only). */
+  function providerRowStatus(row) {
+    row = row || {};
+    const stored = row.source === "stored";
+    const envManaged = !!row.configured && (row.source === "env" || row.source === "ambient");
+    if (row.needsSignIn) return { tone: "warn", text: t("prov.needs_sign_in"), canLogout: stored, envManaged };
+    if (row.configured) {
+      const src = providerSourceText(row);
+      return { tone: "ok", text: src ? t("prov.signed_in", { source: src }) : t("prov.configured"), canLogout: stored, envManaged };
+    }
+    return { tone: "none", text: t("prov.not_configured"), canLogout: false, envManaged: false };
+  }
+  /**
+   * The subscription's own name for the sign-in button: pi-ai labels are "Sign in with ChatGPT", "Anthropic (Claude
+   * Pro/Max)" or plain names; the button text supplies "Sign in with" in the UI language.
+   */
+  function oauthLabel(row) {
+    let l = String((row && row.oauth && row.oauth.label) || (row && row.name) || "").trim();
+    l = l.replace(/^sign in with\s+/i, "");
+    const name = String((row && row.name) || "");
+    if (name && l.startsWith(`${name} (`) && l.endsWith(")")) l = l.slice(name.length + 2, -1);
+    return l || name;
+  }
+  const signInText = (row) => t("prov.sign_in", { label: oauthLabel(row) });
+  /** "think.<level>" in the UI language; an unknown level as is. */
+  function thinkingLabel(level) { return has(`think.${level}`) ? t(`think.${level}`) : String(level ?? ""); }
+  /** One key per model across providers ("provider/id"; ids may hold "/", provider ids never do). */
+  const modelKey = (provider, id) => `${provider}/${id}`;
+  /** Groups /api/models rows by provider (by provider name; server order inside a group). */
+  function groupModelRows(models) {
+    const by = new Map();
+    for (const m of models || []) {
+      if (!by.has(m.provider)) by.set(m.provider, { provider: m.provider, label: m.providerName || m.provider, models: [] });
+      by.get(m.provider).models.push(m);
+    }
+    return [...by.values()].sort((a, b) => (lower(a.label) < lower(b.label) ? -1 : lower(a.label) > lower(b.label) ? 1 : 0));
+  }
+  /** Keys (modelKey) of the rows matching every word of the query (provider, provider name, id, name). Linear. */
+  function filterModelRows(models, query) {
+    const words = lower(query).split(/\s+/).filter(Boolean);
+    const keep = new Set();
+    for (const m of models || []) {
+      const hay = lower(`${m.provider} ${m.providerName || ""} ${m.id} ${m.name || ""}`);
+      if (words.every((w) => hay.includes(w))) keep.add(modelKey(m.provider, m.id));
+    }
+    return keep;
+  }
+  /** Short name of a model reference {provider, modelId}: its catalog name when the list has it, else the id. */
+  function modelRefLabel(ref, models) {
+    if (!ref || !ref.modelId) return t("model.unset");
+    const m = (models || []).find((x) => x.provider === ref.provider && x.id === ref.modelId);
+    return (m && m.name) || ref.modelId;
+  }
+  /** Next / previous index in a list of n with wrap-around (arrow keys); Home / End; -1 for an empty list. */
+  function stepIndex(n, i, key) {
+    if (!(n > 0)) return -1;
+    if (key === "Home") return 0;
+    if (key === "End") return n - 1;
+    const step = key === "ArrowDown" ? 1 : key === "ArrowUp" ? -1 : 0;
+    if (i < 0) return step < 0 ? n - 1 : 0;
+    return (i + step + n) % n;
+  }
+  /**
+   * Why a message cannot be sent, from the next model's state (/api/me provider.modelState or the session's
+   * /model state), the number of configured providers and whether there is a model at all (a default whose provider was
+   * logged out is still a model): "" when it can.
+   */
+  function blockReason(state, configured, hasModel) {
+    if (!state || state === "ok") return "";
+    if (state === "needs_sign_in") return t("err.needs_sign_in");
+    if (state === "model_unavailable") return t("err.model_unavailable");
+    if (hasModel) return t("err.provider_unconfigured");
+    return Number(configured) > 0 ? t("model.choose") : t("send.blockReason");
+  }
+  /** The flow card's text for a finished-with-error sign-in: the code's text, else the generic failure. */
+  function flowErrorText(code) { return typeof code === "string" && has(`err.${code}`) ? t(`err.${code}`) : t("err.login_failed"); }
+  /**
+   * A sign-in notice (auth_url, device_code, info, progress) as DOM: links are https (or loopback http) from the server,
+   * re-checked with safeHref; device codes carry data-copy for the page's copy handler. Unknown types give null.
+   */
+  function flowNoticeDom(doc, ev) {
+    const div = (cls, text) => { const n = doc.createElement("div"); n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+    const linkBtn = (href, label) => {
+      const a = link(doc, href, [icon(doc, "external"), doc.createTextNode(label)]);
+      a.setAttribute("class", "btn btn-outline flow-link");
+      return a;
+    };
+    if (!ev || ev.kind !== "event") return null;
+    const box = div(`flow-ev flow-${ev.type}`);
+    if (ev.type === "auth_url") {
+      const href = safeHref(ev.url);
+      if (href) box.appendChild(linkBtn(href, t("flow.open_page")));
+      if (ev.instructions) box.appendChild(div("flow-msg", String(ev.instructions)));
+      return box;
+    }
+    if (ev.type === "device_code") {
+      const href = safeHref(ev.verificationUri);
+      let shown = String(ev.verificationUri || "");
+      try { if (href) { const u = new URL(href); shown = u.host + (u.pathname === "/" ? "" : u.pathname); } } catch {}
+      box.appendChild(div("flow-msg", t("flow.device_code", { uri: shown })));
+      const row = div("flow-code-row");
+      const code = doc.createElement("code");
+      code.className = "flow-code";
+      code.textContent = String(ev.userCode || "");
+      const copy = doc.createElement("button");
+      copy.setAttribute("type", "button");
+      copy.className = "btn btn-outline flow-copy";
+      copy.setAttribute("data-copy", String(ev.userCode || ""));
+      copy.appendChild(icon(doc, "copy"));
+      const label = doc.createElement("span");
+      label.textContent = t("flow.copy_code");
+      copy.appendChild(label);
+      row.appendChild(code);
+      row.appendChild(copy);
+      box.appendChild(row);
+      if (href) box.appendChild(linkBtn(href, t("flow.open_page")));
+      return box;
+    }
+    if (ev.type === "info" || ev.type === "progress") {
+      box.appendChild(div("flow-msg", String(ev.message || "")));
+      for (const l of Array.isArray(ev.links) ? ev.links : []) {
+        const href = safeHref(l && l.url);
+        if (href) box.appendChild(linkBtn(href, String((l && l.label) || href)));
+      }
+      return box;
+    }
+    return null;
+  }
+
+  // ---- settings view (#settings/<tab>) ---------------------------------------------------------------------------
+  const SETTINGS_TABS = ["providers", "models", "projects", "general"];
+  /**
+   * The settings tab a URL hash (without "#") names, or null when it names none: "settings" alone is the first tab,
+   * "settings/<tab>" that tab (an unknown one: the first), and the old "provider" page is the providers tab.
+   */
+  function settingsRoute(h) {
+    h = String(h ?? "");
+    if (h === "provider" || h === "settings") return "providers";
+    if (!h.startsWith("settings/")) return null;
+    const tab = h.slice(9);
+    return SETTINGS_TABS.includes(tab) ? tab : "providers";
+  }
+  /** Theme choice: "light" | "dark" | "system" from the stored value (nothing stored, or junk: dark, the default). */
+  const themeChoice = (stored) => (stored === "light" || stored === "system" ? stored : "dark");
+
+
+  const api = { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice,
+    PROJECT_COLORS, DEFAULT_PROJECT, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
+    SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

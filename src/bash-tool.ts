@@ -1,4 +1,4 @@
-// The bash tool: fixed cwd (the workspace), hard timeout cap, smaller output cap, allowlisted environment.
+// The bash tool: cwd = the session's project root (set by pi-durable from the env), hard timeout cap, smaller output cap, allowlisted environment.
 // The command itself runs through the environment's shell, which in piayn is the bwrap sandbox (see sandbox.ts).
 // Streamed output is masked at the execution level before it reaches pi.live / the transcript: exact known secret values
 // only (API key, $ENV header values, login token; vendor patterns and heuristics are display-only, see mask.ts), and
@@ -11,20 +11,20 @@ import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { StreamMasker } from "./mask.ts";
 import { toolEnv } from "./sandbox.ts";
 
-export type SafeBashOptions = { cwd: string; maxTimeoutSec?: number; maxBytes?: number; maxLines?: number; spillDir?: string };
+export type SafeBashOptions = { maxTimeoutSec?: number; maxBytes?: number; maxLines?: number; spillDir?: string };
 
 export function createSafeBashTool(opts: SafeBashOptions) {
   const maxTimeout = opts.maxTimeoutSec ?? 120;
   const base = createBashTool({
-    prepare: (execution) => {
-      execution.cwd = opts.cwd;
+    // cwd stays pi-durable's (the env's cwd: the project root); HOME is the sandbox's (createConfinedEnv piaynHome)
+    prepare: (execution, api: any) => {
       execution.inheritEnv = false;
-      execution.env = toolEnv(opts.cwd);
+      execution.env = toolEnv(String(api?.env?.piaynHome ?? api?.env?.cwd ?? "/"));
     },
   });
   return {
     ...base,
-    description: `${base.description.replace(/ If truncated, full output is saved to a temp file\./, "")} Runs in a sandbox that only sees the workspace; timeout is capped at ${maxTimeout}s.`,
+    description: `${base.description.replace(/ If truncated, full output is saved to a temp file\./, "")} Runs in a sandbox that only sees the project folder; timeout is capped at ${maxTimeout}s.`,
     outputLimits: { ...(base as any).outputLimits, retain: "tail", maxBytes: opts.maxBytes ?? 16 * 1024, maxLines: opts.maxLines ?? 400 },
     execute: async (args: any, api: any, context: any) => {
       const timeout = Math.min(typeof args.timeout === "number" && args.timeout > 0 ? args.timeout : maxTimeout, maxTimeout);

@@ -1,7 +1,7 @@
 // Model access through CLIProxyAPI, configured in $PIAYN_HOME/models.json (Pi's models.json schema; see home.ts).
 // The API key is read at request time and never printed, logged, or stored elsewhere.
 import { existsSync, readFileSync } from "node:fs";
-import { modelsJsonPath } from "./home.ts";
+import { modelsJsonPath, providerKeyPath } from "./home.ts";
 import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, StreamingPrefix, registerSecret } from "./mask.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
@@ -10,20 +10,37 @@ import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messag
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 
 export const PROVIDER_ID = "cliproxyapi";
+/** Model used when nothing else names one (and it is in the list). */
+export const DEFAULT_MODEL_ID = "claude-haiku-4-5-20251001";
+/**
+ * models.json apiKey value meaning "the key the provider page stored in $PIAYN_HOME/data/provider-key". Not a "$VAR"
+ * (ENV_REF never matches it) and not a "!command" (Pi would run that); it carries no path, so no other file can be named.
+ */
+export const STORED_KEY_REF = "@piayn/stored-key";
 
-type RawProvider = { name?: string; baseUrl: string; api: string; apiKey?: string; headers?: Record<string, string>; models: Array<Record<string, any>> };
+export type RawProvider = { name?: string; baseUrl: string; api: string; apiKey?: string; headers?: Record<string, string>; models: Array<Record<string, any>>; piaynGenerated?: { at: number; source: string } };
 
-function readProvider(): RawProvider {
-  const file = modelsJsonPath();
-  if (!existsSync(file)) throw new Error(`${file} not found: run \`piayn init --import-pi\` (or create it with a "cliproxyapi" provider)`);
+function parseProvider(file: string): RawProvider {
   let raw: any;
   try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e: any) { throw new Error(`cannot parse ${file}: ${e.message}`); }
   const p = raw?.providers?.[PROVIDER_ID];
   if (!p) throw new Error(`provider "${PROVIDER_ID}" not found in ${file}`);
+  if (!Array.isArray(p.models)) throw new Error(`provider "${PROVIDER_ID}" in ${file} has no "models" list`);
   return p;
+}
+function readProvider(): RawProvider {
+  const file = modelsJsonPath();
+  if (!existsSync(file)) throw new Error(`${file} not found: open the web UI's provider page, or run \`piayn init --import-pi\` (or create it with a "cliproxyapi" provider)`);
+  return parseProvider(file);
+}
+/** models.json's provider, or undefined when the file does not exist (parse and shape errors still throw). */
+export function readProviderIfPresent(file = modelsJsonPath()): RawProvider | undefined {
+  return existsSync(file) ? parseProvider(file) : undefined;
 }
 
 const ENV_REF = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/;
+/** The env var name of a "$VAR" / "${VAR}" reference, else undefined. */
+export const envRefName = (v: unknown) => (typeof v === "string" ? ENV_REF.exec(v)?.[1] : undefined);
 
 /** Words that make a models.json header NAME credential-like (`X-Auth-Token`, `X-Api-Key`, `Client-Secret`). */
 const SECRET_HEADER_WORDS = new Set(["apikey", "secret", "token", "password", "passwd", "pwd", "authorization", "credential", "credentials"]);
@@ -65,8 +82,27 @@ export function resolveHeaders(headers: Record<string, unknown> | undefined, whe
   return out;
 }
 
-// apiKey must be a "$VAR" (or "${VAR}") reference to an environment variable; plaintext keys on disk are refused.
-function resolveKey(value: string | undefined): string {
+/** The stored key is missing (or unusable): the provider page fixes this, so the server still starts. */
+export class StoredKeyMissing extends Error {}
+/** models.json sends the stored key to an address other than the one it was saved for. */
+export class StoredKeyMismatch extends Error {}
+const originOf = (u: string) => { try { return new URL(u).origin; } catch { return undefined; } };
+export type StoredKey = { baseUrl: string; apiKey: string };
+/** Reads data/provider-key ({v, baseUrl, apiKey}); registers the key for masking. Never logs or returns it elsewhere. */
+export function readStoredKey(keyPath = providerKeyPath()): StoredKey {
+  let raw: any;
+  try { raw = JSON.parse(readFileSync(keyPath, "utf8")); } catch { throw new StoredKeyMissing("no stored key: open the provider page and save the CLIProxyAPI address and key"); }
+  if (typeof raw?.apiKey !== "string" || !raw.apiKey || typeof raw?.baseUrl !== "string" || !originOf(raw.baseUrl)) throw new StoredKeyMissing("the stored key file is not usable: save the provider again");
+  registerSecret(raw.apiKey, "provider API key");
+  return { baseUrl: raw.baseUrl, apiKey: raw.apiKey };
+}
+
+/**
+ * apiKey: a "$VAR" (or "${VAR}") env reference, or STORED_KEY_REF (the provider page's key file). The stored key is only
+ * handed out when every address it would go to (modelBaseUrls) has the origin it was saved with, so a hand-edited
+ * models.json cannot send it elsewhere. Plaintext keys and any other value are refused.
+ */
+export function resolveKey(value: string | undefined, modelBaseUrls: string[] = [], keyPath?: string): string {
   if (!value) throw new Error(`no apiKey for provider "${PROVIDER_ID}" in models.json`);
   const ref = ENV_REF.exec(value);
   if (ref) {
@@ -74,40 +110,53 @@ function resolveKey(value: string | undefined): string {
     if (!v) throw new Error(`models.json apiKey refers to env var ${ref[1]}, which is not set`);
     return v;
   }
+  if (value === STORED_KEY_REF) {
+    const k = readStoredKey(keyPath);
+    const origin = originOf(k.baseUrl);
+    for (const u of modelBaseUrls) if (originOf(u) !== origin) throw new StoredKeyMismatch(`the stored key belongs to ${origin}; save the provider again`);
+    return k.apiKey;
+  }
   throw new Error(`models.json apiKey for "${PROVIDER_ID}" must be an env reference like "$CLIPROXYAPI_API_KEY" (plaintext keys are refused)`);
 }
+/** Every address a provider sends its key to: the provider's baseUrl and each model's. */
+export const providerBaseUrls = (p: RawProvider) => [p.baseUrl, ...p.models.map((m) => m.baseUrl ?? p.baseUrl)].filter((u) => typeof u === "string");
 
 /** The resolved CLIProxyAPI key, for server-side masking only. Never log or return it. */
 export function resolveProviderKey(): string {
-  return resolveKey(readProvider().apiKey);
+  const p = readProvider();
+  return resolveKey(p.apiKey, providerBaseUrls(p));
 }
 
 /** Validates models.json (key reference, header values) and registers every resolved secret for masking. */
-export function validateModelsConfig(): void {
-  const p = readProvider();
-  registerSecret(resolveKey(p.apiKey), `apiKey (${p.apiKey})`);
+export function validateModelsConfig(p: RawProvider = readProvider(), keyPath?: string): void {
+  registerSecret(resolveKey(p.apiKey, providerBaseUrls(p), keyPath), `apiKey (${p.apiKey})`);
   resolveHeaders(p.headers, "provider");
   for (const m of p.models) resolveHeaders(m.headers, `model ${m.id}`);
 }
 
 /**
  * Startup check for `--thinking`: a warning when a level other than "off" is set but models.json does not declare the
- * model with `reasoning: true` (pi-ai then ignores the level for it). Undefined when there is nothing to warn about.
+ * model with `reasoning: true` (pi-ai then ignores the level for it). Undefined when there is nothing to warn about
+ * (also when there is no models.json yet).
  */
-export function thinkingWarning(modelId: string, level: string): string | undefined {
+export function thinkingWarning(modelId: string, level: string, p?: RawProvider): string | undefined {
   if (level === "off") return undefined;
-  const m = readProvider().models.find((x: any) => x.id === modelId);
+  const prov = p ?? readProviderIfPresent();
+  if (!prov) return undefined;
+  const m = prov.models.find((x: any) => x.id === modelId);
   if (!m) return `warning: --thinking ${level} is set, but model ${modelId} is not in models.json`;
   if ((m as any).reasoning !== true) return `warning: --thinking ${level} is set, but model ${modelId} has no "reasoning": true in models.json, so the level is ignored for it`;
   return undefined;
 }
 
-export function createCliproxyModels() {
-  const p = readProvider();
+/** The pi-ai provider for models.json's "cliproxyapi" entry. The key is resolved per request (rotation applies at once). */
+export function buildCliproxyProvider(p: RawProvider, keyPath?: string) {
+  const urls = providerBaseUrls(p);
   const models = p.models.map((m) => {
     const api = m.api ?? p.api;
     // Claude models: anthropic-messages (/v1/messages, baseUrl without /v1); others: openai-completions (/v1/chat/completions).
-    const { apiKey: _drop, headers, ...rest } = m;
+    // ownedBy / hidden: piayn's own fields (provider page grouping), not pi-ai's.
+    const { apiKey: _drop, headers, ownedBy: _o, hidden: _h, ...rest } = m;
     const h = { ...(resolveHeaders(p.headers, "provider") ?? {}), ...(resolveHeaders(headers, `model ${m.id}`) ?? {}) };
     return {
       ...rest,
@@ -122,15 +171,16 @@ export function createCliproxyModels() {
       maxTokens: m.maxTokens ?? 16000,
     } as Model<any>;
   });
-  const provider = createProvider({
+  const apiKeyRef = p.apiKey;
+  return createProvider({
     id: PROVIDER_ID,
     name: p.name ?? "CLIProxyAPI",
     baseUrl: p.baseUrl,
     auth: {
       apiKey: {
         name: "CLIProxyAPI ($PIAYN_HOME/models.json)",
-        // Re-read on every resolve so a rotated key is picked up; never logged.
-        resolve: async () => ({ auth: { apiKey: resolveKey(readProvider().apiKey) } }),
+        // Re-read on every resolve (env var or key file) so a rotated key is picked up; never logged.
+        resolve: async () => ({ auth: { apiKey: resolveKey(apiKeyRef, urls, keyPath) } }),
       },
     },
     models,
@@ -139,8 +189,12 @@ export function createCliproxyModels() {
       "openai-completions": openAICompletionsApi(),
     } as any,
   });
+}
+
+export function createCliproxyModels() {
   const registry = createModels();
-  registry.setProvider(provider as any);
+  const p = readProviderIfPresent();
+  if (p) registry.setProvider(buildCliproxyProvider(p) as any);
   return registry;
 }
 
@@ -297,12 +351,18 @@ export function maskingModels<M extends object>(models: M): M {
 //                         tool result it replies "thinking=<reasoning option it was called with>" (stubThinkingOn
 //                         turns thinking on for these sessions, so the thinking guard can be observed)
 //   "STUB_REASONING"   -> "reasoning=<reasoning option it was called with, or off>" (checks --thinking end to end)
+//   "STUB_CWD"         -> "cwd=<the system prompt's cwd section>" (the folder the model is told it works in)
+//   "STUB_CODE:<js>"   -> calls codemode with <js> as the script (the rest of the message, newlines kept)
+//   "STUB_TOOLS"       -> "tools=<offered tool names, comma-separated> codemode=<yes|no>" (the <codemode> section)
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
 
 function stubReply(context: any, options?: any) {
-  const msgs = context.messages ?? [];
+  // section patches (a changed cwd section, pi-durable's pi.system entries) arrive as mid-transcript system messages:
+  // the reply is driven by the conversation's own messages
+  const all = context.messages ?? [];
+  const msgs = all.filter((m: any) => m?.role !== "system");
   const last = msgs[msgs.length - 1];
   const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
   const readEdit = /^STUB_READ_EDIT:(\S+)$/.exec(textOfMsg(lastUser).trim());
@@ -332,6 +392,28 @@ function stubReply(context: any, options?: any) {
   if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
   const long = /^STUB_LONG:(\d+)$/.exec(input.trim());
   if (long) return fauxAssistantMessage(Array.from({ length: Number(long[1]) }, (_, i) => `w${i + 1}`).join(" "));
+  if (input.trim() === "STUB_CWD") { // the cwd section in effect: the system prompt's, unless a later patch changed it
+    const texts = [String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map((m: any) => `${textOfMsg(m)}\n${m.sections?.cwd ?? ""}`)];
+    const found = [...texts.join("\n").matchAll(/<cwd>\n([\s\S]*?)\n<\/cwd>/g)];
+    return fauxAssistantMessage(`cwd=${found.length ? found[found.length - 1][1] : "(none)"}`);
+  }
+  const code = /^STUB_CODE:([\s\S]+)$/.exec(input.trim());
+  if (code) return fauxAssistantMessage(fauxToolCall("codemode", { code: code[1] }), { stopReason: "toolUse" });
+  if (input.trim() === "STUB_TOOLS") {
+    // replay the system messages in order (pi-ai SystemMessage): sections replaced / removed (null), tools added / removed
+    const tools = new Map<string, true>(((context.tools ?? []) as any[]).map((t) => [t.name, true]));
+    const sections = new Map<string, string>();
+    let text = String(context.systemPrompt ?? "");
+    for (const m of all) {
+      if (m?.role !== "system") continue;
+      text += `\n${textOfMsg(m)}`;
+      for (const [k, v] of Object.entries(m.sections ?? {})) { if (v === null) sections.delete(k); else sections.set(k, String(v)); }
+      for (const t of m.toolsRemoved ?? []) tools.delete(typeof t === "string" ? t : t?.name);
+      for (const t of m.toolsAdded ?? []) tools.set(t.name, true);
+    }
+    const cm = sections.has("codemode") || (!sections.size && text.includes("<codemode>"));
+    return fauxAssistantMessage(`tools=${[...tools.keys()].join(",")} codemode=${cm ? "yes" : "no"}`);
+  }
   if (input.trim() === "STUB_REASONING") return fauxAssistantMessage(`reasoning=${options?.reasoning ?? "off"}`);
   if (input.trim() === "STUB_SECRET") {
     const fake = "sk-ant-api03-" + "Z".repeat(40);
@@ -359,18 +441,24 @@ export function stubThinkingOn<M extends object>(models: M): M {
   });
 }
 
-export function createStubModels() {
+/**
+ * The stub provider ("piayn-stub", model "stub"), set into `registry` (default: a new empty one; the server passes its
+ * full registry so the built-in and PIAYN_STUB_PROVIDERS providers sit next to it). The model reasons ("reasoning":
+ * true) so the --thinking level survives clampThinkingLevel and STUB_REASONING can report it.
+ */
+export function createStubModels<M extends { setProvider(p: any): void }>(registry?: M): M {
   const tps = Number(process.env.PIAYN_STUB_TPS ?? 400);
-  const faux = fauxProvider({ provider: STUB_PROVIDER, models: [{ id: "stub", contextWindow: 200000, maxTokens: 8000 }], tokensPerSecond: tps, tokenSize: { min: 3, max: 6 } });
+  const faux = fauxProvider({ provider: STUB_PROVIDER, models: [{ id: "stub", reasoning: true, contextWindow: 200000, maxTokens: 8000 }], tokensPerSecond: tps, tokenSize: { min: 3, max: 6 } });
   registerSecret(process.env.PIAYN_STUB_SECRET, "PIAYN_STUB_SECRET");
-  const registry = createModels();
-  registry.setProvider(faux.provider as any);
-  const base: any = registry;
+  const reg: any = registry ?? createModels();
+  reg.setProvider(faux.provider as any);
+  const base: any = reg;
   return new Proxy(base, {
     get(target, prop, receiver) {
       if (prop === "streamSimple" || prop === "stream" || prop === "completeSimple" || prop === "complete") {
         return (model: any, context: any, ...rest: any[]) => {
-          faux.appendResponses([(ctx: any, options: any) => stubReply(ctx, options)]);
+          // only requests to the stub model take a scripted reply (other providers answer on their own)
+          if (model?.provider === STUB_PROVIDER) faux.appendResponses([(ctx: any, options: any) => stubReply(ctx, options)]);
           return target[prop](model, context, ...rest);
         };
       }

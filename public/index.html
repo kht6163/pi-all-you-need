@@ -23,6 +23,7 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8"/></symbol>
     <symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M9 15h6M12 18v-6"/></symbol>
     <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol>
@@ -34,76 +35,331 @@
     <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
     <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></symbol>
+    <symbol id="i-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></symbol>
+    <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5"/></symbol>
+    <symbol id="i-log-in" viewBox="0 0 24 24"><path d="m10 17 5-5-5-5M15 12H3M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M12 10v6M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-hard-drive" viewBox="0 0 24 24"><path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/></symbol>
+    <symbol id="i-corner-left-up" viewBox="0 0 24 24"><path d="M14 9 9 4 4 9"/><path d="M20 20h-7a4 4 0 0 1-4-4V4"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
     <symbol id="i-log-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol>
   </defs>
 </svg>
 
+<!-- UI texts: elements carry data-i18n (text), data-i18n-placeholder / -title / -aria-label (attributes) with keys of
+     public/i18n/*.js; public/i18n.js fills them before #login / #app are shown and again on every language switch.
+     Texts that app.js sets itself (status, title, send/stop labels, ...) have no attribute here. -->
 <div id="login" class="login" hidden>
   <form id="login-form" class="login-card">
-    <div class="brand"><span class="logo">π</span><span>Pi All You Need</span></div>
-    <input id="token" class="input" type="password" autocomplete="current-password" placeholder="로그인 토큰 (piayn token)" aria-label="로그인 토큰" required>
-    <button class="btn btn-primary">로그인</button>
+    <div class="login-top"><div class="brand"><span class="logo">π</span><span>Pi All You Need</span></div>
+      <label class="login-lang"><svg class="i"><use href="#i-globe"/></svg><select id="login-lang" class="lang-select" data-i18n-aria-label="lang.label"></select></label></div>
+    <input id="token" class="input" type="password" autocomplete="current-password" data-i18n-placeholder="login.tokenPlaceholder" data-i18n-aria-label="login.tokenLabel" required>
+    <button class="btn btn-primary" data-i18n="login.submit"></button>
     <p id="login-error" class="err"></p>
   </form>
 </div>
 
 <div id="app" class="app" hidden>
-  <aside class="sidebar" id="sidebar" aria-label="세션">
+  <aside class="sidebar" id="sidebar" data-i18n-aria-label="sidebar.label">
     <div class="side-head">
       <div class="brand"><span class="logo">π</span><span>piayn</span></div>
-      <button id="side-close" class="icon-btn" aria-label="사이드바 닫기" title="사이드바 닫기"><svg class="i"><use href="#i-panel"/></svg></button>
+      <button id="side-close" class="icon-btn" data-i18n-aria-label="sidebar.close" data-i18n-title="sidebar.close"><svg class="i"><use href="#i-panel"/></svg></button>
     </div>
     <div class="side-actions">
-      <button id="new" class="btn btn-outline btn-block"><svg class="i"><use href="#i-plus"/></svg>새 세션</button>
-      <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="search" type="search" placeholder="세션 검색" aria-label="세션 검색" autocomplete="off" enterkeyhint="go"><kbd id="search-kbd">Ctrl K</kbd></label>
+      <!-- "New session" creates it in the target project (the open session's, else the most recently used one; its
+           tooltip names it); the chevron opens the project chooser (#project-menu, rows built by app.js) -->
+      <div class="new-row">
+        <button id="new" class="btn btn-outline new-btn"><svg class="i"><use href="#i-plus"/></svg><span data-i18n="session.new"></span></button>
+        <button id="new-pick" class="btn btn-outline new-pick" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="project-menu" data-i18n-aria-label="project.choose" data-i18n-title="project.choose"><svg class="i"><use href="#i-chevron-down"/></svg></button>
+      </div>
+      <div class="search-row">
+        <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="search" type="search" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.placeholder" autocomplete="off" enterkeyhint="go"><kbd id="search-kbd">Ctrl K</kbd></label>
+      </div>
+      <!-- the list's view: Recent (day groups) | Projects (one group per project) | Archived (one flat list) -->
+      <div id="side-view" class="seg side-seg" role="radiogroup" data-i18n-aria-label="sidebar.view">
+        <button type="button" class="seg-btn" role="radio" data-side="recent" aria-checked="true" data-i18n="sidebar.recent"></button>
+        <button type="button" class="seg-btn" role="radio" data-side="projects" aria-checked="false" tabindex="-1" data-i18n="sidebar.projects"></button>
+        <button type="button" class="seg-btn" role="radio" data-side="archived" aria-checked="false" tabindex="-1" data-i18n="sidebar.archived"></button>
+      </div>
     </div>
-    <nav id="sessions" class="sessions" aria-label="세션 목록"></nav>
+    <nav id="sessions" class="sessions" data-i18n-aria-label="sessions.label"></nav>
+    <!-- one shared per-row menu (the ⋯ button of a row opens it; app.js positions it next to that button) -->
+    <div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden>
+      <button type="button" role="menuitem" data-act="rename"><svg class="i"><use href="#i-pencil"/></svg><span data-i18n="menu.rename"></span></button>
+      <button type="button" role="menuitem" data-act="archive"><svg class="i"><use href="#i-archive"/></svg><span></span></button>
+      <button type="button" role="menuitem" data-act="delete" class="danger"><svg class="i"><use href="#i-trash"/></svg><span data-i18n="menu.delete"></span></button>
+    </div>
+    <div id="project-menu" class="menu proj-menu" role="menu" data-i18n-aria-label="project.choose" hidden></div>
     <div class="side-foot">
-      <span id="foot-dot" class="dot" aria-hidden="true"></span>
-      <div class="foot-meta"><span id="foot-status" class="foot-status">대기</span><span id="foot-model" class="foot-model"></span></div>
-      <button id="logout" class="icon-btn" aria-label="로그아웃" title="로그아웃"><svg class="i"><use href="#i-log-out"/></svg></button>
-      <button id="theme-toggle" class="icon-btn" aria-label="테마 전환" title="테마 전환"><svg class="i i-moon"><use href="#i-moon"/></svg><svg class="i i-sun"><use href="#i-sun"/></svg></button>
+      <div class="foot-meta"><button id="foot-model-btn" class="foot-model-btn" type="button" data-i18n-title="foot.modelChange"><span id="foot-model" class="foot-model"></span></button></div>
+      <button id="settings-btn" class="icon-btn" type="button" aria-haspopup="dialog" data-i18n-aria-label="settings.open" data-i18n-title="settings.open"><svg class="i"><use href="#i-settings"/></svg></button>
+      <button id="logout" class="icon-btn" data-i18n-aria-label="logout" data-i18n-title="logout"><svg class="i"><use href="#i-log-out"/></svg></button>
     </div>
   </aside>
   <div class="scrim" id="scrim"></div>
 
   <main class="main">
     <header class="topbar">
-      <button id="menu" class="icon-btn only-mobile" aria-label="메뉴" title="메뉴" aria-controls="sidebar" aria-expanded="false"><svg class="i"><use href="#i-menu"/></svg></button>
-      <h1 id="title" class="title">새 세션</h1>
-      <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile">대기</span></span>
-      <button id="new-top" class="icon-btn only-mobile" aria-label="새 세션" title="새 세션"><svg class="i"><use href="#i-plus"/></svg></button>
+      <button id="menu" class="icon-btn only-mobile" data-i18n-aria-label="topbar.menu" data-i18n-title="topbar.menu" aria-controls="sidebar" aria-expanded="false"><svg class="i"><use href="#i-menu"/></svg></button>
+      <!-- the open session's project (or, with none open, where the next session goes): opens the Projects view -->
+      <button id="proj-chip" class="proj-chip" type="button" hidden><span class="proj-sq" aria-hidden="true"></span><span id="proj-chip-name" class="proj-chip-name"></span></button>
+      <h1 class="title"><button id="title-btn" class="title-btn" type="button" data-i18n-title="menu.rename" disabled><span id="title"></span></button><input id="title-input" class="title-input" maxlength="80" data-i18n-aria-label="session.nameLabel" autocomplete="off" hidden></h1>
+      <span id="archived-pill" class="pill" data-i18n="pill.archived" hidden></span>
+      <span id="meter" class="meter" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></span>
+      <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile"></span></span>
+      <button id="new-top" class="icon-btn only-mobile" data-i18n-aria-label="session.new" data-i18n-title="session.new"><svg class="i"><use href="#i-plus"/></svg></button>
     </header>
     <section id="log" class="log view-chat"><div id="col" class="col"></div></section>
     <section class="empty view-empty">
       <div class="empty-inner">
         <div class="logo logo-lg">π</div>
-        <h2 class="empty-title">무엇을 할까?</h2>
+        <h2 class="empty-title" data-i18n="empty.title"></h2>
         <p id="empty-sub" class="empty-sub"></p>
+        <button id="setup-cta" class="btn btn-primary setup-cta" type="button" hidden><svg class="i"><use href="#i-plug"/></svg><span data-i18n="empty.setupCta"></span></button>
         <div class="chips">
-          <button type="button" class="chip-btn">이 저장소 구조 요약해줘</button>
-          <button type="button" class="chip-btn">실패하는 테스트 찾아서 고쳐줘</button>
-          <button type="button" class="chip-btn">README에 설치 방법 추가</button>
-          <button type="button" class="chip-btn">최근 커밋 변경점 리뷰</button>
+          <button type="button" class="chip-btn" data-i18n="chip.summarize"></button>
+          <button type="button" class="chip-btn" data-i18n="chip.fixTests"></button>
+          <button type="button" class="chip-btn" data-i18n="chip.readmeInstall"></button>
+          <button type="button" class="chip-btn" data-i18n="chip.reviewCommits"></button>
         </div>
       </div>
     </section>
     <div class="composer-wrap">
+      <!-- shown while the agent works or something is queued; outside the form, which is a flex row below 900px -->
+      <div id="queue-bar" class="queue-bar" hidden>
+        <div class="seg" role="group" data-i18n-aria-label="queue.groupLabel">
+          <button type="button" class="seg-btn" data-mode="steer" aria-pressed="true" data-i18n-title="queue.steerTitle" data-i18n="queue.steer"></button>
+          <button type="button" class="seg-btn" data-mode="followUp" aria-pressed="false" data-i18n-title="queue.followUpTitle" data-i18n="queue.followUp"></button>
+        </div>
+        <span id="queue-count" class="queue-count"></span>
+        <button type="button" id="withdraw-all" class="link-btn" data-i18n="queue.cancelAll" hidden></button>
+      </div>
+      <p id="esc-hint" class="esc-hint" role="status" hidden></p>
+      <p id="setup-bar" class="setup-bar" hidden><svg class="i"><use href="#i-triangle-alert"/></svg><span id="setup-text"></span><button type="button" id="setup-link" class="link-btn"></button></p>
       <p id="notice" class="notice" role="status" hidden></p>
+      <!-- the composer's model menu (the chip below opens it): this session's model, "follow default", a thinking row under
+           the current model, "make default". Rows are built by app.js from GET /api/models. -->
+      <div id="model-menu" class="model-menu" role="dialog" data-i18n-aria-label="model.chip_title" hidden>
+        <div class="mm-head"><span class="mm-title" data-i18n="model.chip_title"></span><button type="button" id="model-manage" class="link-btn" data-i18n="model.manage"></button></div>
+        <p id="model-lock" class="mm-note" hidden></p>
+        <label id="model-search" class="search mm-search" hidden><svg class="i"><use href="#i-search"/></svg><input id="model-q" type="search" data-i18n-placeholder="model.search" data-i18n-aria-label="model.search" autocomplete="off" enterkeyhint="go"></label>
+        <div id="model-list" class="mm-list" role="listbox" data-i18n-aria-label="model.list_label"></div>
+        <p id="model-msg" class="mm-note" role="status" hidden></p>
+        <div class="mm-foot"><button type="button" id="model-default" class="btn btn-outline mm-default" hidden><svg class="i"><use href="#i-check"/></svg><span data-i18n="model.set_default"></span></button></div>
+      </div>
       <form id="form" class="composer">
-        <textarea id="text" rows="1" placeholder="메시지를 입력하세요" aria-label="메시지"></textarea>
+        <!-- attachment chips of this session's draft (uploaded at once into workspace/uploads/<id>/, sent with the next message) -->
+        <ul id="attachments" class="attachments" data-i18n-aria-label="composer.attachments" hidden></ul>
+        <textarea id="text" rows="1" data-i18n-aria-label="composer.label"></textarea><!-- placeholder set by app.js -->
         <div class="composer-row">
-          <span class="hint hide-mobile">Enter 전송 · Shift+Enter 줄바꿈</span>
-          <button type="button" id="stop" class="send stop" aria-label="정지" title="정지" hidden><svg class="i"><use href="#i-square"/></svg></button>
-          <button type="submit" id="send" class="send" aria-label="전송" title="전송" disabled><svg class="i"><use href="#i-arrow-up"/></svg></button>
+          <button type="button" id="attach" class="icon-btn attach" data-i18n-aria-label="att.label" data-i18n-title="att.title"><svg class="i"><use href="#i-paperclip"/></svg></button>
+          <input type="file" id="file-input" multiple hidden>
+          <button type="button" id="model-chip" class="model-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu"><svg class="i"><use href="#i-box"/></svg><span id="model-chip-text" class="mc-text"></span><span id="model-chip-think" class="mc-think" hidden></span><svg class="i mc-chev"><use href="#i-chevron-down"/></svg></button>
+          <span class="hint hide-mobile" data-i18n="composer.hint"></span>
+          <button type="button" id="stop" class="send stop" hidden><svg class="i"><use href="#i-square"/></svg></button>
+          <button type="submit" id="send" class="send" disabled><svg class="i"><use href="#i-arrow-up"/></svg></button>
         </div>
       </form>
     </div>
   </main>
+  <!-- settings (#settings/<tab>): one dialog over the app with a tab list (left on desktop, on top on phones) and three
+       panels. Providers: the built-in providers (rows built by app.js from GET /api/providers, each with an inline
+       sign-in card) and CLIProxyAPI, the custom provider, as a foldable card holding its address + key form, fetched
+       model list and default model; no key or token is ever sent back by the server. Models: the default model and its
+       thinking level (rows built by app.js from GET /api/models). General: language, theme, the busy-input mode. -->
+  <div id="settings" class="settings" hidden>
+    <div class="st-backdrop" id="st-backdrop"></div>
+    <div class="st-panel" role="dialog" aria-modal="true" aria-labelledby="st-title">
+      <header class="st-head">
+        <h2 id="st-title" class="st-title" data-i18n="settings.title"></h2>
+        <button id="st-close" class="icon-btn" type="button" data-i18n-aria-label="settings.close" data-i18n-title="settings.close"><svg class="i"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="st-body">
+        <div id="st-tabs" class="st-tabs" role="tablist" data-i18n-aria-label="settings.tabs">
+          <button id="st-tab-providers" class="st-tab" type="button" role="tab" data-tab="providers" aria-controls="st-providers" aria-selected="true"><svg class="i"><use href="#i-plug"/></svg><span data-i18n="settings.providers"></span></button>
+          <button id="st-tab-models" class="st-tab" type="button" role="tab" data-tab="models" aria-controls="st-models" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-box"/></svg><span data-i18n="settings.models"></span></button>
+          <button id="st-tab-projects" class="st-tab" type="button" role="tab" data-tab="projects" aria-controls="st-projects" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-folder"/></svg><span data-i18n="settings.projects"></span></button>
+          <button id="st-tab-general" class="st-tab" type="button" role="tab" data-tab="general" aria-controls="st-general" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-settings"/></svg><span data-i18n="settings.general"></span></button>
+        </div>
+        <section id="st-providers" class="st-pane provider" role="tabpanel" aria-labelledby="st-tab-providers" tabindex="-1">
+          <div class="pv-col">
+            <p class="pv-lede" data-i18n="prov.lede"></p>
+            <div class="prov-tools">
+              <label class="search prov-search"><svg class="i"><use href="#i-search"/></svg><input id="prov-q" type="search" data-i18n-placeholder="prov.search" data-i18n-aria-label="prov.search" autocomplete="off" enterkeyhint="search"></label>
+              <button id="prov-check" type="button" class="btn btn-outline"><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="prov.check"></span></button>
+            </div>
+            <p id="prov-msg" class="pv-meta" role="status" hidden></p>
+            <details id="pv-card" class="card prov-custom">
+              <summary class="prov-sum"><span class="prov-text"><span class="prov-name" data-i18n="prov.custom_cliproxy"></span><span id="pv-card-status" class="prov-status"></span></span><svg class="i chev"><use href="#i-chevron"/></svg></summary>
+              <div class="prov-custom-body">
+            <p class="pv-lede" data-i18n="pv.lede"></p>
+            <p id="pv-legacy" class="pv-banner" hidden></p>
+            <!-- method=post: should a submit ever bypass app.js, the key never lands in a URL query -->
+            <form id="pv-form" class="card pv-sub" method="post" action="/api/provider" novalidate>
+              <label class="field"><span class="field-label" data-i18n="pv.urlLabel"></span>
+                <input id="pv-url" class="input" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required><!-- placeholder set by app.js (no absolute URL in this file) -->
+                <span class="field-hint" data-i18n="pv.urlHint"></span></label>
+              <label class="field"><span class="field-label" data-i18n="pv.keyLabel"></span>
+                <input id="pv-key" class="input" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"><!-- placeholder set by app.js (stored key or not) -->
+                <span id="pv-key-hint" class="field-hint"></span></label>
+              <div class="pv-actions">
+                <button id="pv-save" type="submit" class="btn btn-primary"><svg class="i"><use href="#i-check"/></svg><span data-i18n="pv.load"></span></button>
+                <button id="pv-refresh" type="button" class="btn btn-outline"><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="pv.reload"></span></button>
+              </div>
+              <p id="pv-error" class="pv-banner error" role="alert" hidden></p>
+              <p id="pv-meta" class="pv-meta" role="status"></p>
+              <button id="pv-start" type="button" class="btn btn-outline" data-i18n="pv.start" hidden></button>
+            </form>
+            <section class="card pv-sub" aria-labelledby="pv-model-h">
+              <h3 id="pv-model-h" class="card-title" data-i18n="pv.modelTitle"></h3>
+              <p class="field-hint" data-i18n="pv.modelHint"></p>
+              <div id="pv-current" class="pv-current"><span id="pv-current-name" class="pv-name"></span><span id="pv-current-id" class="pv-id"></span></div>
+              <p id="pv-model-msg" class="pv-meta" role="status" hidden></p>
+              <p id="pv-lock" class="pv-banner" hidden></p>
+              <label class="search pv-search"><svg class="i"><use href="#i-search"/></svg><input id="pv-q" type="search" data-i18n-placeholder="pv.searchPlaceholder" data-i18n-aria-label="pv.searchLabel" autocomplete="off" enterkeyhint="search"></label>
+              <div id="pv-models" class="pv-models" role="radiogroup" aria-labelledby="pv-model-h"></div>
+              <p id="pv-empty" class="pv-empty" hidden></p>
+            </section>
+            <details class="pv-help card pv-sub"><summary data-i18n="pv.help.summary"></summary>
+              <!-- {path} in the text is replaced by the data-slot="path" child (kept as an element) -->
+              <p data-i18n="pv.help.p1"><code data-slot="path">$PIAYN_HOME/data/provider-key</code></p>
+              <p data-i18n="pv.help.p2"></p>
+            </details>
+              </div>
+            </details>
+            <div id="prov-list" class="prov-list" role="list" data-i18n-aria-label="prov.list_label"></div>
+            <p id="prov-empty" class="pv-empty" hidden></p>
+          </div>
+        </section>
+        <section id="st-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-models" tabindex="-1" hidden>
+          <div class="pv-col">
+            <p class="pv-lede" data-i18n="settings.models.lede"></p>
+            <p id="sm-lock" class="pv-banner" hidden></p>
+            <section class="card st-card" aria-labelledby="sm-model-h">
+              <h3 id="sm-model-h" class="card-title" data-i18n="settings.models.default"></h3>
+              <div class="pv-current"><span id="sm-current-name" class="pv-name"></span><span id="sm-current-id" class="pv-id"></span></div>
+              <p id="sm-msg" class="pv-meta" role="status" hidden></p>
+              <label id="sm-search" class="search pv-search" hidden><svg class="i"><use href="#i-search"/></svg><input id="sm-q" type="search" data-i18n-placeholder="model.search" data-i18n-aria-label="model.search" autocomplete="off" enterkeyhint="search"></label>
+              <div id="sm-list" class="pv-models" role="radiogroup" aria-labelledby="sm-model-h"></div>
+            </section>
+            <section class="card st-card" aria-labelledby="sm-think-h">
+              <h3 id="sm-think-h" class="card-title" data-i18n="settings.models.thinking"></h3>
+              <p id="sm-think-hint" class="field-hint"></p>
+              <div id="sm-think" class="seg st-seg" role="radiogroup" aria-labelledby="sm-think-h"></div>
+            </section>
+            <!-- code mode (off / on / only / auto): saved on the server (POST /api/settings/codemode); filled by app.js -->
+            <section class="card st-card" aria-labelledby="sm-code-h">
+              <h3 id="sm-code-h" class="card-title" data-i18n="settings.codeMode"></h3>
+              <select id="st-codemode" class="input" aria-labelledby="sm-code-h" aria-describedby="sm-code-hint"></select>
+              <p id="sm-code-hint" class="field-hint"></p>
+              <p id="sm-code-model" class="field-hint" hidden></p>
+              <p id="sm-code-lock" class="pv-banner" hidden></p>
+              <p class="field-hint" data-i18n="settings.codeMode.cacheNote"></p>
+              <p id="sm-code-msg" class="pv-meta" role="status" hidden></p>
+            </section>
+          </div>
+        </section>
+        <section id="st-projects" class="st-pane" role="tabpanel" aria-labelledby="st-tab-projects" tabindex="-1" hidden>
+          <div class="pv-col">
+            <p class="pv-lede" data-i18n="settings.projects.lede"></p>
+            <div class="sp-tools"><button id="sp-add" type="button" class="btn btn-primary"><svg class="i"><use href="#i-folder-plus"/></svg><span data-i18n="settings.projects.add"></span></button></div>
+            <p id="sp-msg" class="pv-meta" role="status" hidden></p>
+            <!-- one row per project (built by app.js from GET /api/projects?counts=1): color, name (rename in place), path,
+                 session counts, status, color choice, remove (with an inline confirm; never for the default project) -->
+            <div id="sp-list" class="sp-list" role="list" data-i18n-aria-label="settings.projects.list"></div>
+          </div>
+        </section>
+        <section id="st-general" class="st-pane" role="tabpanel" aria-labelledby="st-tab-general" tabindex="-1" hidden>
+          <div class="pv-col">
+            <p class="pv-lede" data-i18n="settings.general.lede"></p>
+            <section class="card st-card">
+              <label class="field"><span class="field-label" data-i18n="lang.label"></span>
+                <select id="lang-select" class="input lang-select"></select></label>
+            </section>
+            <section class="card st-card" aria-labelledby="sg-theme-h">
+              <h3 id="sg-theme-h" class="card-title" data-i18n="settings.theme"></h3>
+              <div id="sg-theme" class="seg st-seg" role="radiogroup" aria-labelledby="sg-theme-h">
+                <button type="button" class="seg-btn" role="radio" data-theme-opt="light"><svg class="i"><use href="#i-sun"/></svg><span data-i18n="theme.light"></span></button>
+                <button type="button" class="seg-btn" role="radio" data-theme-opt="dark"><svg class="i"><use href="#i-moon"/></svg><span data-i18n="theme.dark"></span></button>
+                <button type="button" class="seg-btn" role="radio" data-theme-opt="system"><svg class="i"><use href="#i-monitor"/></svg><span data-i18n="theme.system"></span></button>
+              </div>
+            </section>
+            <section class="card st-card" aria-labelledby="sg-busy-h">
+              <h3 id="sg-busy-h" class="card-title" data-i18n="queue.groupLabel"></h3>
+              <p class="field-hint" data-i18n="settings.busyHint"></p>
+              <div id="sg-busy" class="seg st-seg" role="radiogroup" aria-labelledby="sg-busy-h">
+                <button type="button" class="seg-btn" role="radio" data-busy-opt="steer" data-i18n-title="queue.steerTitle"><span data-i18n="queue.steer"></span></button>
+                <button type="button" class="seg-btn" role="radio" data-busy-opt="followUp" data-i18n-title="queue.followUpTitle"><span data-i18n="queue.followUp"></span></button>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
 </div>
+<!-- the folder picker (a modal over everything, settings included): places, a breadcrumb path bar (or a typed path),
+     the subfolders of the shown folder (GET /api/fs), a new folder (POST /api/fs/mkdir); Open adds the folder as a project
+     (POST /api/projects) and starts a session there, or (opened from settings) only adds it. -->
+<div id="picker" class="picker" hidden>
+  <div class="pk-backdrop" id="pk-backdrop"></div>
+  <div class="pk-panel" role="dialog" aria-modal="true" aria-labelledby="pk-title">
+    <header class="pk-head">
+      <h2 id="pk-title" class="st-title" data-i18n="picker.title"></h2>
+      <button id="pk-close" class="icon-btn" type="button" data-i18n-aria-label="picker.cancel" data-i18n-title="picker.cancel"><svg class="i"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="pk-body">
+      <nav id="pk-places" class="pk-places" data-i18n-aria-label="picker.places"></nav>
+      <div class="pk-main">
+        <div class="pk-bar">
+          <button id="pk-up" class="icon-btn" type="button" data-i18n-aria-label="picker.up" data-i18n-title="picker.up"><svg class="i"><use href="#i-corner-left-up"/></svg></button>
+          <nav id="pk-crumbs" class="pk-crumbs" data-i18n-aria-label="picker.path"></nav>
+          <button id="pk-type" class="icon-btn" type="button" aria-expanded="false" aria-controls="pk-path-form" data-i18n-aria-label="picker.typePath" data-i18n-title="picker.typePath"><svg class="i"><use href="#i-pencil"/></svg></button>
+        </div>
+        <form id="pk-path-form" class="pk-form" hidden><input id="pk-path" class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" data-i18n-aria-label="picker.typePath" data-i18n-placeholder="picker.typePath"><button type="submit" class="btn btn-outline" data-i18n="picker.go"></button></form>
+        <div class="pk-tools">
+          <label class="pk-check"><input id="pk-hidden" type="checkbox"><span data-i18n="picker.hidden"></span></label>
+          <button id="pk-mkdir" type="button" class="btn btn-sm btn-ghost" aria-expanded="false" aria-controls="pk-new-form"><svg class="i"><use href="#i-folder-plus"/></svg><span data-i18n="picker.newFolder"></span></button>
+        </div>
+        <form id="pk-new-form" class="pk-form" hidden><input id="pk-new" class="input" maxlength="255" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-aria-label="picker.folderName" data-i18n-placeholder="picker.folderName"><button type="submit" class="btn btn-outline" data-i18n="picker.create"></button></form>
+        <div id="pk-msg" class="pk-msg" role="status" hidden></div>
+        <div id="pk-list" class="pk-list" role="listbox" data-i18n-aria-label="picker.folders" data-i18n-title="picker.hint"></div>
+      </div>
+    </div>
+    <footer class="pk-foot">
+      <div class="pk-sel"><span class="proj-sq" id="pk-sel-sq" aria-hidden="true" hidden></span><span id="pk-sel-path" class="pk-sel-path"></span><span id="pk-sel-why" class="pk-sel-why"></span></div>
+      <div class="pk-actions">
+        <button id="pk-cancel" type="button" class="btn btn-outline" data-i18n="picker.cancel"></button>
+        <button id="pk-open" type="button" class="btn btn-primary"></button>
+      </div>
+    </footer>
+  </div>
+</div>
+<!-- dictionaries before the runtime (it applies the texts as it loads), the runtime before lib.js / app.js -->
+<script src="{{I18N_KO_JS}}" defer></script>
+<script src="{{I18N_EN_JS}}" defer></script>
+<script src="{{I18N_JA_JS}}" defer></script>
+<script src="{{I18N_ZH_CN_JS}}" defer></script>
+<script src="{{I18N_JS}}" defer></script>
 <script src="{{LIB_JS}}" defer></script>
 <script src="{{APP_JS}}" defer></script>
 </body>

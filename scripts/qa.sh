@@ -33,7 +33,7 @@ start(){ # $1 host, then extra serve args; stub model unless REAL=1; --auth $MOD
   if [ "${REAL:-0}" = 1 ]; then
     setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
   else
-    PIAYN_STUB=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
+    PIAYN_STUB=1 PIAYN_STUB_PROVIDERS=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
   fi
   for _ in $(seq 1 100); do curl -s -o /dev/null "http://$(urlhost "$h"):$PORT/" && return 0; sleep 0.1; done; return 1; }
 stop(){ local p; p=$(rtpid); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 1 50); do [ -n "$p" ] && kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; }
@@ -159,12 +159,22 @@ check "CSP header unchanged on / and on JS assets (self only, no inline script/s
 check "index.html: viewport-fit=cover, no external URLs, no inline script/style; every src/href is same-origin" bash -c "H=\$(curl -s $B/); echo \"\$H\" | grep -q 'viewport-fit=cover' && ! echo \"\$H\" | grep -qiE 'https?://|//[a-z0-9.-]+\\.[a-z]' && ! echo \"\$H\" | grep -qiE '<script>|<script [^>]*>[^<]|<style|style=|\son[a-z]+=' && ! echo \"\$H\" | grep -oE '(src|href)=\"[^\"]*\"' | grep -vqE '=\"(/|#)'"
 check "theme.js and lib.js are served (hashed, immutable) and loaded by index.html" bash -c "for n in theme lib; do u=\$(curl -s $B/ | grep -o \"/assets/\$n\\.[0-9a-f]*\\.js\"); [ -n \"\$u\" ] && curl -s -D - -o /dev/null $B\$u | grep -qi immutable || exit 1; done"
 check "UI never parses HTML from strings (no innerHTML/outerHTML/insertAdjacentHTML/document.write in public/*.js)" bash -c "! grep -nE 'innerHTML|outerHTML|insertAdjacentHTML|document\.write' public/*.js"
+# Stage 2.1 sessions: rename / archive / delete on a throwaway session (the global checks apply to the new routes; the
+# 403/415 requests need no credential: Origin and Content-Type are checked before auth)
+RS=$(newsess)
+check "rename -> list shows the new title (whitespace collapsed)" bash -c '[ "$(curl -s "${@:3}" -X POST -H "$1" -H "$2" -d "{\"title\":\"  qa   rename \"}" $0/api/sessions/'"$RS"'/rename | jq -r .session.title)" = "qa rename" ] && curl -s "${@:3}" $0/api/sessions | jq -e ".sessions[]|select(.id==\"'"$RS"'\" and .title==\"qa rename\")" >/dev/null' "$B" "$O" "$CT" "${AUTH[@]}"
+api -X POST -d '{"archived":true}' $B/api/sessions/$RS/archive >/dev/null
+check "archive -> hidden from the list, in ?archived=1, /state still 200" bash -c '! curl -s "${@:1}" $0/api/sessions | jq -e ".sessions[]|select(.id==\"'"$RS"'\")" >/dev/null && curl -s "${@:1}" "$0/api/sessions?archived=1" | jq -e ".sessions[]|select(.id==\"'"$RS"'\" and .archived)" >/dev/null && [ "$(curl -s -o /dev/null -w %{http_code} "${@:1}" $0/api/sessions/'"$RS"'/state)" = 200 ]' "$B" "${AUTH[@]}"
+check "cross-origin POST /delete -> 403; text/plain /delete -> 415" bash -c "[ \"\$(curl -s -o /dev/null -w %{http_code} -X POST -H 'Origin: http://evil.example' -H '$CT' $B/api/sessions/$RS/delete) \$(curl -s -o /dev/null -w %{http_code} -X POST -H '$O' -H 'content-type: text/plain' $B/api/sessions/$RS/delete)\" = '403 415' ]"
+api -X POST $B/api/sessions/$RS/delete >/dev/null
+check "delete -> /state 404, listed nowhere" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} "${@:1}" $0/api/sessions/'"$RS"'/state)" = 404 ] && ! curl -s "${@:1}" $0/api/sessions | jq -e ".sessions[]|select(.id==\"'"$RS"'\")" >/dev/null && ! curl -s "${@:1}" "$0/api/sessions?archived=1" | jq -e ".sessions[]|select(.id==\"'"$RS"'\")" >/dev/null' "$B" "${AUTH[@]}"
 SID=$(newsess)
 SH=$(curl -s -D - -o /dev/null -m 1 -H 'Accept-Encoding: gzip' "${AUTH[@]}" $B/api/sessions/$SID/events; true)
 check "SSE: event-stream, not compressed, no-store" bash -c "echo '$SH' | grep -qi 'text/event-stream' && ! echo '$SH' | grep -qi '^content-encoding' && echo '$SH' | grep -qi '^cache-control: private, no-store'"
 
 echo "== 5. stub-model end to end: bash/write/edit/read tools (session $SID)"
 send $SID 'STUB_TOOL:write {"path":"notes/a.txt","content":"alpha"}'; wait_idle $SID
+check "usage meter: state.usage numbers (stub window 200000, faux usage > 0, cost 0)" bash -c 'echo "$1" | jq -e ".usage.context > 0 and .usage.contextWindow == 200000 and .usage.compactAt == 183616 and .usage.compactBackgroundAt == 150848 and .usage.cost == 0 and .usage.input > 0 and ([.usage[]|type]|unique) == [\"number\"]" >/dev/null' _ "$(state $SID)"
 n=1; for msg in 'STUB_TOOL:edit {"path":"notes/a.txt","edits":[{"oldText":"alpha","newText":"beta"}]}' 'STUB_TOOL:read {"path":"notes/a.txt"}' 'STUB_BASH:env | sort; cat ~/.pi/agent/models.json; cat '"$QH"'/models.json; echo PWD=$PWD'; do
   n=$((n+1)); send $SID "$msg"; for _ in $(seq 1 100); do [ "$(state $SID | jq '[.items[]|select(.type=="assistant")]|length')" -ge $n ] && break; sleep 0.1; done
 done
@@ -176,6 +186,18 @@ check "bash env: allowlist only (no CLIPROXYAPI/PIAYN vars), PWD not masked" bas
 check "bash cannot read ~/.pi or PIAYN_HOME models.json" bash -c "! grep -q 'providers' '$QH/st1.json'"
 S9=$(newsess); send $S9 'STUB_TOOL:read {"path":"../models.json"}'; wait_idle $S9
 check "read tool: ../models.json denied" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$S9/state | jq -e '.items[]|select(.type==\"tool\" and .status==\"error\")' >/dev/null"
+
+echo "== 5a. code mode \"only\": the stub model's script writes, reads and runs bash through the sandbox"
+check "code mode -> only (POST /api/settings/codemode)" test "$(api -X POST -d '{"mode":"only"}' $B/api/settings/codemode | jq -r .codeMode)" = only
+SC=$(newsess); send $SC 'STUB_TOOLS'; wait_idle $SC
+check "only: the model is offered codemode alone" bash -c 'echo "$1" | jq -e "[.items[]|select(.type==\"assistant\")][-1].text == \"tools=codemode codemode=yes\"" >/dev/null' _ "$(state $SC)"
+send $SC 'STUB_CODE:await tools.write({path: "cm/a.txt", content: "code-mode-ok"}); const r = await tools.read({path: "cm/a.txt"}); const b = await tools.bash({command: "cat cm/a.txt; echo PWD=$PWD"}); text(r + "|" + b.output.trim() + "|" + b.exitCode);'
+for _ in $(seq 1 100); do [ "$(state $SC | jq '[.items[]|select(.type=="assistant")]|length')" -ge 2 ] && break; sleep 0.1; done; wait_idle $SC
+state $SC > "$QH/stc.json"
+check "codemode card done with 3 ok calls (write, read, bash)" jq -e '[.items[]|select(.type=="tool" and .name=="codemode")][-1] | .status == "done" and ([.calls[]|.name+":"+.status] == ["write:ok","read:ok","bash:ok"])' "$QH/stc.json"
+check "script output: written and read back, bash ran in the project root" bash -c 'jq -r "[.items[]|select(.type==\"tool\" and .name==\"codemode\")][-1].output" "$1" | grep -q "code-mode-ok|code-mode-ok" && grep -q "PWD=$2|" "$1"' _ "$QH/stc.json" "$QH/workspace"
+check "the file is in the project folder" test "$(cat "$QH/workspace/cm/a.txt")" = code-mode-ok
+check "code mode -> off again" test "$(api -X POST -d '{"mode":"off"}' $B/api/settings/codemode | jq -r .codeMode)" = off
 
 echo "== 5b. execution path is not over-masked (code reaches files/commands verbatim; display may differ)"
 SR2=$(newsess)
@@ -271,9 +293,31 @@ r=$(state $STL | jq -r '[.items[]|select(.type=="assistant")]|last|.text')
 check "env PIAYN_THINKING=low applies, existing session switched ($r)" test "$r" = "reasoning=low"
 stop
 r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --thinking huge 2>&1); c=$?
-check "--thinking huge -> exit 2 with a clear message ($c)" bash -c "[ $c -eq 2 ] && echo '$r' | grep -q 'thinking must be one of off|low|medium|high'"
+check "--thinking huge -> exit 2 with a clear message ($c)" bash -c "[ $c -eq 2 ] && echo '$r' | grep -q 'thinking must be one of off|minimal|low|medium|high|xhigh|max'"
 start "$HOST" || bad "restart (default thinking)"
 check "default thinking is off" bash -c "[ \"\$(curl -s -H 'Authorization: Bearer $T' $B/api/me | jq -r .thinking)\" = off ]"
+
+echo "== 5i. built-in providers (stub-key, no network): sign-in over HTTP, a session on its model, credentials.json unreadable from tools"
+SKEY="qa-stub-key-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+FL=$(api -X POST "$B/api/providers/stub-key/login" -d '{"type":"api_key"}' | jq -r .flowId)
+PR=""; for _ in $(seq 1 50); do PR=$(api "$B/api/providers/login/$FL?after=0" | jq -r '.pending // empty'); [ -n "$PR" ] && break; sleep 0.1; done
+api -X POST "$B/api/providers/login/$FL/answer" -d "$(jq -n --arg p "$PR" --arg v "$SKEY" '{promptId:$p,value:$v}')" >/dev/null
+FS=""; for _ in $(seq 1 50); do FS=$(api "$B/api/providers/login/$FL?after=0" | jq -r '"\(.state) \(.defaultSet)"'); [ "${FS%% *}" = done ] && break; sleep 0.1; done
+check "stub-key sign-in over HTTP: done, first sign-in set the default ($FS)" test "$FS" = "done true"
+# back to the stub default for the rest of the suite (every later section drives the stub model)
+r=$(api -X POST "$B/api/models/default" -d '{"model":null}' | jq -r '.default.provider')
+check "default cleared: the stub model again ($r)" test "$r" = piayn-stub
+r=$(api "$B/api/providers" | jq -r '.providers[]|select(.id=="stub-key")|"\(.configured) \(.source)"')
+check "stub-key listed as a stored sign-in ($r)" test "$r" = "true stored"
+SPV=$(newsess); api -X POST "$B/api/sessions/$SPV/model" -d '{"provider":"stub-key","modelId":"stub-key-model"}' >/dev/null
+send $SPV 'hello-provider'; wait_idle $SPV
+r=$(state $SPV | jq -r '[.items[]|select(.type=="assistant")]|last|.text')
+check "a session on stub-key-model answers through it ($r)" test "$r" = "stub-key reply: hello-provider"
+SCR=$(newsess); send $SCR "STUB_BASH:cat '$QH/data/credentials.json' 2>&1; echo cat-done"; wait_idle $SCR
+check "bash in the default project cannot read data/credentials.json (outside the project folder)" bash -c "s=\$(curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SCR/state); echo \"\$s\" | grep -q cat-done && ! echo \"\$s\" | grep -q stub-key"
+check "the typed stub key is in no log and no response" bash -c "! grep -qF '$SKEY' '$QH/logs/server.log' '$LOG' && ! curl -s -H 'Authorization: Bearer $T' $B/api/providers $B/api/models $B/api/me | grep -qF '$SKEY'"
+r=$(api -X POST "$B/api/providers/stub-key/logout" -d '{}' | jq -r .ok)
+check "stub-key logout ($r)" test "$r" = true
 
 if [ "$MODE" = token ]; then
 echo "== 5h. login token in tool output after a restart, cookie-only (QA r5 token-mask-test steps; counts only, never the token)"

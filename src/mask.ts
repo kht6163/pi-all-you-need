@@ -221,6 +221,20 @@ export function containsKnownSecret(text: string): boolean {
     return found.length > 0;
 }
 
+/**
+ * One-pass check of large input (uploads, up to 10 MiB): "unscannable" when the token scan budget runs out, "secret"
+ * when an exact registered value or the login token is in it, else "ok". scanExhausted() followed by
+ * containsKnownSecret() would run the bounded sha256 scan twice over the same text (up to 2 x TOKEN_SCAN_BUDGET hashes,
+ * all synchronous on the server's single event loop); this runs it once. Unscannable wins (as scanExhausted first did).
+ */
+export function checkSecrets(text: string): "ok" | "secret" | "unscannable" {
+    const { found, unscannedFrom } = scanLoginTokens(text);
+    if (unscannedFrom >= 0) { logExhausted(text.length, unscannedFrom); return "unscannable"; }
+    if (found.length > 0) return "secret";
+    for (const s of known) if (text.includes(s)) return "secret";
+    return "ok";
+}
+
 /** Longest registered exact value (streaming hold-back must keep at least that much minus one). */
 export function longestKnownSecret(): number {
     let n = 0;

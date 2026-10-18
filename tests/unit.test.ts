@@ -1,7 +1,7 @@
 // Deterministic QA checks (no model calls): PIAYN_HOME rules, sandbox isolation, path confinement, process-group
 // reaping with PID-reuse guard, single-instance lock, masking. Run: bun test tests/unit.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
@@ -10,6 +10,7 @@ import { maskAll, maskExec, maskExecDeep, registerSecret } from "../src/mask.ts"
 import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "../src/models.ts";
 import { createAllowlist, startProxy, upstreamHead } from "../src/netproxy.ts";
 import { rotatingLog } from "../src/logfile.ts";
+import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { buildFsHelper, bwrapArgs, bwrapPath, createConfinedEnv, processStartTime, reapProcessGroups, SandboxFs, writeSandboxShell } from "../src/sandbox.ts";
 
 // Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
@@ -17,6 +18,10 @@ import { buildFsHelper, bwrapArgs, bwrapPath, createConfinedEnv, processStartTim
 // only PIAYN_TEST_NET (selects the network tests), PIAYN_TEST_PORT (server port) and PIAYN_BWRAP (where bwrap lives)
 // are taken from the caller.
 for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
+// Provider credentials in the caller's environment (pi-ai's env-api-keys names, AWS/Google/Azure ambient auth) would mark
+// built-in providers configured in every spawned server and CLI; CLIProxyAPI's own variables are managed by the tests.
+const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_ACCESS_KEY|_KEY_ID)$|^(AWS|AZURE|GOOGLE|GCLOUD|CLOUDFLARE|OPENAI|ANTHROPIC|GEMINI|XAI|GROQ|MISTRAL|OPENROUTER|COPILOT|VERTEX|BEDROCK)_/;
+for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
 
 const ROOT = join(import.meta.dir, "..");
 // Unique fractional suffix for marker sleeps ("sleep 71.0427") so concurrent test runs never count each other's.
@@ -63,13 +68,18 @@ describe("PIAYN_HOME", () => {
     expect(mode(join(fakeHome, ".piayn"))).toBe("700");
   });
 
-  test("missing models.json: serve fails with a clear error, no fallback to ~/.pi", () => {
-    const h = join(tmp, "nomodels");
+  test("broken models.json (plaintext key / bad JSON): serve still fails with a clear error, no fallback to ~/.pi", () => {
+    // (a MISSING models.json is no longer fatal: see "Stage 2.2 provider" for the unconfigured start)
+    const h = join(tmp, "badmodels");
     cli(["init", "--home", h]);
-    cli(["token", "--home", h]);
+    writeFileSync(join(h, "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions", apiKey: "DUMMY-PLAINTEXT-NOT-REAL-000", models: [{ id: "m" }] } } }));
     const r = cli(["serve", "--home", h, "--port", String(TEST_PORT)]);
     expect(r.code).not.toBe(0);
-    expect(r.out).toContain("models.json not found: run `piayn init --import-pi`");
+    expect(r.out).toContain("must be an env reference");
+    expect(r.out).not.toContain("DUMMY-PLAINTEXT");
+    writeFileSync(join(h, "models.json"), "{ not json");
+    const r2 = cli(["serve", "--home", h, "--port", String(TEST_PORT)]);
+    expect([r2.code !== 0, r2.out.includes("cannot parse")]).toEqual([true, true]);
   });
 
   test("init --import-pi: 600 file, $ENV reference kept, literal keys replaced, refuses overwrite without --force", () => {
@@ -115,25 +125,17 @@ describe("PIAYN_HOME", () => {
     expect(r2.out).toContain("non-empty");
     expect(r2.out).not.toMatch(/\n\s+at /);
   });
-  test("sandbox mask list is built at runtime from the resolved home + ~/.pi + ~/.piayn", async () => {
-    const { initHome, sandboxMaskList } = await import("../src/home.ts");
-    const h = initHome(join(tmp, "maskhome"));
-    const list = sandboxMaskList(h);
-    expect(list).toContain(h);
-    expect(list).toContain(join(homedir(), ".pi"));
-    expect(list).toContain(join(homedir(), ".piayn"));
-  });
 });
 
-// A sandbox exactly like the server's: workspace inside a fake PIAYN_HOME, masks = home + ~/.pi + ~/.piayn.
+// A sandbox exactly like the server's: the default project (workspace) inside a fake PIAYN_HOME. Only the project
+// folder is bound; nothing inside it is hidden (no path masks).
 const home = join(tmp, "sbhome");
 const ws = join(home, "workspace");
 mkdirSync(join(home, "data", "run", "pgids"), { recursive: true });
 mkdirSync(ws, { recursive: true });
 writeFileSync(join(home, "models.json"), '{"secret":"in-home"}');
-const masks = [home, join(homedir(), ".pi"), join(homedir(), ".piayn"), join(homedir(), ".pi-pocket")]; // last one does not exist
 const runDir = join(home, "data", "run");
-const layout = { workspace: ws, masks, net: "off" as const, runDir };
+const layout = { workspace: ws, net: "off" as const, runDir };
 const sh = writeSandboxShell(runDir, join(runDir, "pgids"), layout);
 const helperJs = join(runDir, "fs-helper.js");
 await buildFsHelper(helperJs, true); // test build: keeps the __sleep RPC
@@ -154,7 +156,7 @@ describe("bash sandbox", () => {
     for (const n of names) expect(["HOME", "LANG", "PATH", "PWD", "SHLVL", "TERM", "TZ", "_"]).toContain(n);
     expect(r.out.split("\n")[1].trim()).toBe("0");
   });
-  test("~/.pi, $PIAYN_HOME files, ~/.ssh, piayn data are not readable (absolute, ~, ../, symlink)", () => {
+  test("~/.pi, $PIAYN_HOME files, ~/.ssh, piayn data OUTSIDE the project are not readable (absolute, ~, ../, symlink)", () => {
     const probes = [
       `cat ${homedir()}/.pi/agent/models.json`,
       "cat ~/.pi/agent/models.json",
@@ -177,7 +179,7 @@ describe("bash sandbox", () => {
 });
 
 describe("read/write/edit confinement (ConfinedEnv, used by every file tool)", () => {
-  const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+  const env: any = createConfinedEnv(ws, sh, { fs: sfs });
   symlinkSync(join(homedir(), ".pi"), join(ws, "pilink"));
   symlinkSync(join(home, "models.json"), join(ws, "homelink"));
   symlinkSync(join(tmp, "does-not-exist", "x"), join(ws, "dangling"));
@@ -285,27 +287,66 @@ describe("single-instance lock (flock)", () => {
 });
 
 describe("workspace safety", () => {
-  test("refuses $HOME, an ancestor of $HOME, or a workspace containing a masked dir", async () => {
-    const { checkWorkspace } = await import("../src/home.ts");
-    const hm = realpathSync(homedir());
-    expect(() => checkWorkspace(hm, [])).toThrow(/ancestor/);
-    expect(() => checkWorkspace("/", [])).toThrow(/ancestor/);
-    expect(() => checkWorkspace(join(hm, ".."), [])).toThrow(/ancestor/);
-    expect(() => checkWorkspace(tmp, [join(tmp, "x", "masked")])).toThrow(/contains the masked/);
-    expect(() => checkWorkspace(ws, [join(homedir(), ".pi")])).not.toThrow();
+  test("the default project may be any folder (no path rules); only piayn's own workspace is chmod 700", async () => {
+    const { ensureDirs, resolvePaths } = await import("../src/home.ts");
+    const ph = join(tmp, "dphome");
+    // an existing folder elsewhere (PIAYN_WORKSPACE=~/repo, $HOME, ...): accepted, its mode kept
+    const repo = join(tmp, "dprepo");
+    mkdirSync(repo, { recursive: true });
+    chmodSync(repo, 0o755);
+    const p1 = { ...resolvePaths(ph), workspace: repo };
+    ensureDirs(p1);
+    expect(p1.workspace).toBe(realpathSync(repo));
+    expect((statSync(repo).mode & 0o777).toString(8)).toBe("755");
+    // inside $PIAYN_HOME: piayn's data/ and its workspace are accepted as the default too (no deny list)
+    const p2 = { ...resolvePaths(ph), workspace: join(ph, "data") };
+    expect(() => ensureDirs(p2)).not.toThrow();
+    // the usual workspace: created 700, or tightened to 700 when it already existed inside $PIAYN_HOME
+    const p3 = resolvePaths(ph);
+    mkdirSync(p3.workspace, { recursive: true });
+    chmodSync(p3.workspace, 0o755);
+    ensureDirs(p3);
+    expect((statSync(p3.workspace).mode & 0o777).toString(8)).toBe("700");
+    const fresh = join(tmp, "dpfresh", "ws");
+    const p4 = { ...resolvePaths(ph), workspace: fresh };
+    ensureDirs(p4);
+    expect((statSync(fresh).mode & 0o777).toString(8)).toBe("700");
   });
-  test("masks are mounted after the workspace bind (a mask inside the workspace stays hidden)", () => {
-    const inner = join(ws, "maskedsub");
-    mkdirSync(inner, { recursive: true });
-    writeFileSync(join(inner, "f.txt"), "hidden-by-mask");
-    const args = bwrapArgs({ ...layout, masks: [...masks, inner] }, {});
-    const bindAt = args.indexOf("--bind");
-    expect(args.indexOf(inner)).toBeGreaterThan(bindAt); // after the workspace bind
-    expect(args.indexOf(home)).toBeLessThan(bindAt); // an ancestor of the workspace must come before it
-    const sh2 = writeSandboxShell(join(tmp, "run2"), join(tmp, "run2", "pg"), { ...layout, masks: [...masks, inner], runDir: join(tmp, "run2") });
-    const r = Bun.spawnSync([sh2, "-c", `cat ${inner}/f.txt; ls ${ws}`]);
-    expect(r.stdout.toString()).not.toContain("hidden-by-mask");
-    expect(r.stdout.toString()).toContain("maskedsub");
+  test("no path masks: a project's .ssh / $PIAYN_HOME-like files are visible in the sandbox (bash and file helper)", async () => {
+    const proj = join(tmp, "homelike");
+    mkdirSync(join(proj, ".ssh"), { recursive: true });
+    mkdirSync(join(proj, ".piayn", "data"), { recursive: true });
+    writeFileSync(join(proj, ".ssh", "id_fake"), "fake-ssh-key-body");
+    writeFileSync(join(proj, ".piayn", "data", "credentials.json"), '{"fake":"cred-body"}');
+    const run2 = join(tmp, "run2");
+    const l2 = { workspace: proj, net: "off" as const, runDir: run2 };
+    const args = bwrapArgs(l2, {});
+    expect(args.filter((a, i) => args[i - 1] === "--tmpfs")).toEqual(["/tmp", "/run"]); // only the fixed ones
+    expect(args.indexOf("--bind")).toBeGreaterThan(args.indexOf("/run")); // a non-root project after the fixed mounts
+    const sh2 = writeSandboxShell(run2, join(run2, "pg"), l2);
+    const r = Bun.spawnSync([sh2, "-c", `ls -a ${proj}/.ssh; cat .ssh/id_fake .piayn/data/credentials.json`], { cwd: proj });
+    expect(r.stdout.toString()).toContain("id_fake");
+    expect(r.stdout.toString()).toContain("fake-ssh-key-body");
+    expect(r.stdout.toString()).toContain("cred-body");
+    // the file tools: host-side confinement allows it, and the helper reads it
+    const pool = new SandboxFs(helperJs, l2);
+    try {
+      const env: any = createConfinedEnv(proj, sh2, { fs: pool });
+      const got = await env.readTextFile(".ssh/id_fake");
+      expect(got.ok ? got.value : got.error).toBe("fake-ssh-key-body");
+      expect((await env.readTextFile("/etc/passwd")).ok).toBe(false); // still confined to the project folder
+    } finally { pool.stop(); }
+    // "/" as a project: bound first, so /usr (read-only), /proc, /tmp and /run still go over it
+    const rootArgs = bwrapArgs({ ...l2, workspace: "/" }, {});
+    expect(rootArgs.slice(0, 3)).toEqual(["--bind", "/", "/"]);
+    const sh3 = writeSandboxShell(join(tmp, "run3"), join(tmp, "run3", "pg"), { ...l2, workspace: "/", runDir: join(tmp, "run3") });
+    // (the host's /etc/os-release is only a fixed ro bind; /etc/hostname and the repository come from the "/" bind)
+    const repo = realpathSync(join(import.meta.dir, ".."));
+    const r3 = Bun.spawnSync([sh3, "-c", `head -c 300 ${repo}/package.json; touch /usr/x 2>/dev/null || echo usr-ro; ls ${proj} 2>/dev/null || echo tmp-is-private`]);
+    expect([r3.exitCode, r3.stderr.toString()]).toEqual([0, ""]);
+    expect(r3.stdout.toString()).toContain('"name": "pi-all-you-need"');
+    expect(r3.stdout.toString()).toContain("usr-ro");
+    expect(r3.stdout.toString()).toContain("tmp-is-private"); // /tmp stays the sandbox's own tmpfs
   });
 });
 
@@ -339,8 +380,8 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     return st;
   }
   test("symlink swapped between the host check and the I/O never reaches a host file", async () => {
-    const control = await race(createConfinedEnv(ws, sh, { masks }), 3000); // host-side I/O (the old design), for comparison
-    const st = await race(createConfinedEnv(ws, sh, { masks, fs: sfs }), 4000);
+    const control = await race(createConfinedEnv(ws, sh), 3000); // host-side I/O (the old design), for comparison
+    const st = await race(createConfinedEnv(ws, sh, { fs: sfs }), 4000);
     console.log(`race control (host I/O, no helper): ${JSON.stringify(control)}`);
     console.log(`race sandbox helper: ${JSON.stringify(st)}`);
     expect(st.leaked).toBe(0);
@@ -349,7 +390,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     expect(st.reads).toBeGreaterThan(50);
   }, 30000);
   test("FIFO / device / socket: writes and reads fail fast and cleanly (no hang)", async () => {
-    const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
     Bun.spawnSync(["mkfifo", join(ws, "pipe")]);
     const t0 = Date.now();
     const w = await env.writeFile("pipe", "x", ctx);
@@ -438,7 +479,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     expect(elapsed).toBeLessThan(1000);
     expect(ok9.ok && ok9.value.length).toBe(9 * 1024 * 1024);
     // the edit tool goes through readTextFile: same refusal, through ConfinedEnv
-    const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
     const e = await env.readTextFile("big-sparse.txt", ctx);
     expect(e.ok).toBe(false);
     expect(e.error.code).toBe("file_too_large");
@@ -454,8 +495,8 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     writeFileSync(join(ws, "ra.txt"), "A".repeat(5000));
     writeFileSync(join(ws, "rb.txt"), "B".repeat(5000));
     const pool = new SandboxFs(helperJs, layout, () => {}, 5000);
-    const e1: any = createConfinedEnv(ws, sh, { masks, fs: pool });
-    const e2: any = createConfinedEnv(ws, sh, { masks, fs: pool });
+    const e1: any = createConfinedEnv(ws, sh, { fs: pool });
+    const e2: any = createConfinedEnv(ws, sh, { fs: pool });
     const session = async (env: any, file: string, ch: string) => {
       let bad = 0;
       for (let i = 0; i < 15; i++) {
@@ -590,8 +631,8 @@ describe("sandbox network", async () => {
   const denials: Array<[string, string]> = [];
   const proxy: any = await startProxy(sock, (l) => proxyLog.push(l), { onDeny: (t, why) => denials.push([t, why]) });
   afterAll(() => proxy.close());
-  const nsh = writeSandboxShell(nrun, join(nrun, "pg"), { workspace: ws, masks, net: "proxy", proxySocket: sock, runDir: nrun });
-  const offsh = writeSandboxShell(join(nrun, "off"), join(nrun, "pg"), { workspace: ws, masks, net: "off", runDir: join(nrun, "off") });
+  const nsh = writeSandboxShell(nrun, join(nrun, "pg"), { workspace: ws, net: "proxy", proxySocket: sock, runDir: nrun });
+  const offsh = writeSandboxShell(join(nrun, "off"), join(nrun, "pg"), { workspace: ws, net: "off", runDir: join(nrun, "off") });
   // Async spawns: the proxy runs in this process, so the event loop must keep turning while curl runs.
   const run = async (shell: string, cmd: string) => {
     const p = Bun.spawn([shell, "-c", cmd], { stdout: "pipe", stderr: "pipe" });
@@ -715,7 +756,7 @@ describe("sandbox network", async () => {
     const asock = join(nrun, "allow-off.sock");
     const alog: string[] = [];
     const aproxy: any = await startProxy(asock, (l) => alog.push(l), { allowHost: (h) => list.allows(h) });
-    const ash = writeSandboxShell(join(nrun, "allow-off"), join(nrun, "pg"), { workspace: ws, masks, net: "allowlist", proxySocket: asock, runDir: join(nrun, "allow-off") });
+    const ash = writeSandboxShell(join(nrun, "allow-off"), join(nrun, "pg"), { workspace: ws, net: "allowlist", proxySocket: asock, runDir: join(nrun, "allow-off") });
     for (const u of ["http://127.0.0.1/", "http://localhost/", "https://localhost./", "https://unlisted.invalid/"]) expect([u, await code(ash, u)]).toEqual([u, expect.stringMatching(/^(403|000) /)]);
     expect(alog.some((l) => l.includes("host not in allowlist") && l.includes("unlisted.invalid"))).toBe(true);
     expect(alog.some((l) => l.includes("localhost") && l.includes("denied address"))).toBe(true);
@@ -743,7 +784,7 @@ describe("sandbox network", async () => {
     const aproxy: any = await startProxy(asock, (l) => alog.push(l), { allowHost: (h) => list.allows(h) });
     const bad = await raw("CONNECT example.com:80 HTTP/1.1\r\nHost: example.com:80\r\n\r\n", 3000, asock);
     expect(bad.split("\r\n")[0]).toBe("HTTP/1.1 403 Forbidden");
-    const ash = writeSandboxShell(join(nrun, "allow80"), join(nrun, "pg"), { workspace: ws, masks, net: "allowlist", proxySocket: asock, runDir: join(nrun, "allow80") });
+    const ash = writeSandboxShell(join(nrun, "allow80"), join(nrun, "pg"), { workspace: ws, net: "allowlist", proxySocket: asock, runDir: join(nrun, "allow80") });
     const js = `node -e 'fetch("http://example.com/").then(r=>console.log("status",r.status)).catch(e=>console.log("fail"))' 2>&1`;
     const viaForward = await run(ash, js);
     const tunnelled = await code(ash, "-p http://example.com/"); // curl -p forces a CONNECT tunnel for http://
@@ -759,7 +800,7 @@ describe("sandbox network", async () => {
     const asock = join(nrun, "allow.sock");
     const alog: string[] = [];
     const aproxy: any = await startProxy(asock, (l) => alog.push(l), { allowHost: (h) => list.allows(h) });
-    const ash = writeSandboxShell(join(nrun, "allow"), join(nrun, "pg"), { workspace: ws, masks, net: "allowlist", proxySocket: asock, runDir: join(nrun, "allow") });
+    const ash = writeSandboxShell(join(nrun, "allow"), join(nrun, "pg"), { workspace: ws, net: "allowlist", proxySocket: asock, runDir: join(nrun, "allow") });
     const results: Record<string, string> = {};
     for (const u of ["https://example.com/", "https://registry.npmjs.org/left-pad", "https://npmjs.org/", "https://github.com/", "https://www.example.com/", "http://127.0.0.1/", "https://localtest.me/"]) {
       results[u] = await code(ash, u);
@@ -820,7 +861,7 @@ describe("pattern look-alikes survive the execution path byte-for-byte (sk- clas
     expect(m.errorMessage).toBe(JWT_SAMPLE);
   });
   test("write -> read -> edit (oldText = the JWT line) -> bash through the sandbox helper, with afterTool masking applied", async () => {
-    const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
     const f = join(ws, "fixtures", "lookalikes.txt");
     mkdirSync(dirname(f), { recursive: true });
     const w = maskExecDeep({ path: f, content: FIXTURE }); // what the model's write args become
@@ -1271,16 +1312,17 @@ describe("masking", () => {
 describe("thinking level (serve --thinking / PIAYN_THINKING)", () => {
   test("invalid values exit 2 with a clear message; flag > env", () => {
     const h = join(tmp, "think-home");
-    const bad = cli(["serve", "--home", h, "--thinking", "max"]);
+    const bad = cli(["serve", "--home", h, "--thinking", "huge"]);
     expect(bad.code).toBe(2);
-    expect(bad.out).toContain("--thinking must be one of off|low|medium|high (got max)");
+    expect(bad.out).toContain("--thinking must be one of off|minimal|low|medium|high|xhigh|max (got huge)");
     const badEnv = cli(["serve", "--home", h], { PIAYN_THINKING: "extreme" });
     expect(badEnv.code).toBe(2);
     expect(badEnv.out).toContain("(got extreme)");
     const flagWins = cli(["serve", "--home", h, "--thinking", "bogus"], { PIAYN_THINKING: "low" });
     expect(flagWins.code).toBe(2);
     expect(flagWins.out).toContain("(got bogus)");
-    const flagWins2 = cli(["serve", "--home", h, "--thinking", "low"], { PIAYN_THINKING: "bogus" }); // valid flag: env ignored
+    // valid flag: env ignored (the refused wildcard bind makes serve stop right after option parsing, with code 1)
+    const flagWins2 = cli(["serve", "--home", h, "--host", "0.0.0.0", "--thinking", "low"], { PIAYN_THINKING: "bogus" });
     expect(flagWins2.code).not.toBe(2);
   });
   test("default off; flag and env reach the server (startup log shows the level)", async () => {
@@ -1407,7 +1449,7 @@ describe("Stage 1.5", () => {
     const o2 = await pool.openReader(join(ws, "idle.txt"), null);
     if (o2.ok) { await o2.lease.close(); expect((await o2.lease.call("r.info", [o2.lease.handle])).error.message).toBe("reader is closed"); }
     // the same through the env's reader object
-    const env: any = createConfinedEnv(ws, sh, { masks, fs: pool });
+    const env: any = createConfinedEnv(ws, sh, { fs: pool });
     const b = await env.openBinaryReader("idle.txt", undefined, ctx);
     await b.value.close(ctx);
     const after = await b.value.read(0, 5, ctx);
@@ -1440,7 +1482,7 @@ describe("Stage 1.5", () => {
     expect(head.match(/^Connection:/gim)).toEqual(["Connection:"]);
   });
   test("invalid --sandbox-net / --thinking exit 2 without creating the home directory", () => {
-    for (const [args, env] of [[["--sandbox-net", "wide"], {}], [["--thinking", "max"], {}], [[], { PIAYN_THINKING: "nope" }], [[], { PIAYN_SANDBOX_NET: "open" }]] as Array<[string[], Record<string, string>]>) {
+    for (const [args, env] of [[["--sandbox-net", "wide"], {}], [["--thinking", "huge"], {}], [[], { PIAYN_THINKING: "nope" }], [[], { PIAYN_SANDBOX_NET: "open" }]] as Array<[string[], Record<string, string>]>) {
       const h = join(tmp, `never-${args.join("") || Object.keys(env)[0]}`);
       const r = cli(["serve", "--home", h, ...args], env);
       expect([args, r.code]).toEqual([args, 2]);
@@ -1565,7 +1607,7 @@ describe("Stage 1.6 (token scan fails closed)", () => {
     const { M, fresh } = await setup("t16-read");
     const { createReadTool } = await import("@earendil-works/pi-durable/tools");
     const { cutTail } = await import("../src/agent.ts");
-    const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
     const tool: any = createReadTool();
     const LIMIT = 50 * 1024;
     mkdirSync(join(ws, "cut"), { recursive: true });
@@ -1808,7 +1850,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     const auth = new Auth(dir, 0);
     createToken(dir);
     M.setTokenHashSource(() => auth.currentTokenHash());
-    const env: any = createConfinedEnv(ws, sh, { masks, fs: sfs });
+    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
     const tool: any = createReadTool();
     const LIMIT = 50 * 1024;
     mkdirSync(join(ws, "cut"), { recursive: true });
@@ -2087,29 +2129,31 @@ describe("Stage 1.9 (PEM private-key display masking removed; streams hold only 
 });
 const randomBytesHex = (n: number) => require("node:crypto").randomBytes(n).toString("hex").slice(0, n * 2);
 
+// A stub server on TEST_PORT (one at a time), shared by the Stage 1.8 and Stage 2.1 sessions server tests.
+type Srv = { base: string; stop: () => Promise<void>; log: () => string };
+const startServer = async (home: string, host: string, args: string[] = [], env: Record<string, string> = {}, bin = BUN): Promise<Srv> => {
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v as string;
+  const p = Bun.spawn([bin, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", host, "--port", String(TEST_PORT), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
+  let out = "";
+  const dec = new TextDecoder();
+  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
+  const until = Date.now() + 30000;
+  while (!out.includes("piayn listening") && Date.now() < until) {
+    const { value, done } = await Promise.race([reader.read(), Bun.sleep(500).then(() => ({ value: undefined, done: false }))]) as any;
+    if (done) break;
+    if (value) out += dec.decode(value);
+  }
+  (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; out += dec.decode(value); } } catch {} })();
+  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${(await new Response(p.stderr as any).text()).slice(0, 400)}`); }
+  return { base: `http://${host.includes(":") ? `[${host}]` : host}:${TEST_PORT}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
+};
+const J = { "content-type": "application/json" };
+
 describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type checks; --auth token keeps login)", () => {
   const PORT = TEST_PORT; // the only port these server tests listen on (one server at a time)
   const TS_IP = Object.values(require("node:os").networkInterfaces() as Record<string, any[]>).flat().find((a: any) => a?.family === "IPv4" && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address as string | undefined;
   const OTHER_IP = Object.values(require("node:os").networkInterfaces() as Record<string, any[]>).flat().find((a: any) => a?.family === "IPv4" && !a.internal && !/^100\./.test(a.address))?.address as string | undefined;
-  type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-  const startServer = async (home: string, host: string, args: string[] = [], env: Record<string, string> = {}): Promise<Srv> => {
-    const e: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v as string;
-    const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", host, "--port", String(PORT), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
-    let out = "";
-    const dec = new TextDecoder();
-    const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-    const until = Date.now() + 30000;
-    while (!out.includes("piayn listening") && Date.now() < until) {
-      const { value, done } = await Promise.race([reader.read(), Bun.sleep(500).then(() => ({ value: undefined, done: false }))]) as any;
-      if (done) break;
-      if (value) out += dec.decode(value);
-    }
-    (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; out += dec.decode(value); } } catch {} })();
-    if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${(await new Response(p.stderr as any).text()).slice(0, 400)}`); }
-    return { base: `http://${host.includes(":") ? `[${host}]` : host}:${PORT}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-  };
-  const J = { "content-type": "application/json" };
 
   test("--auth / PIAYN_AUTH parsing: default off, none is an alias, anything else exits 2", async () => {
     const { parseAuthMode } = await import("../src/server.ts");
@@ -2232,6 +2276,18 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect(await raw(["GET /api/me HTTP/1.1", `Host: 127.0.0.1:${PORT}`, "Connection: close"])).toBe(200);
       // WebSocket-style upgrade without Origin is state-changing -> 403
       expect(await raw(["GET /api/sessions HTTP/1.1", `Host: 127.0.0.1:${PORT}`, "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="])).toBe(403);
+      // Stage 2.1 queue routes: the global checks cover DELETE (Origin, JSON content-type); only /queue takes an id
+      const Q = `${B}/api/sessions/${id}/queue`;
+      expect((await fetch(`${Q}/abc`, { method: "DELETE", headers: { ...O, ...J } })).status).toBe(404);
+      expect((await fetch(`${B}/api/sessions/${id}/state/5`, { headers: O })).status).toBe(404);
+      expect((await fetch(Q, { method: "DELETE", headers: J })).status).toBe(403);
+      expect((await fetch(`${Q}/1`, { method: "DELETE", headers: { ...O, "content-type": "text/plain" } })).status).toBe(415);
+      expect((await fetch(Q, { method: "GET", headers: O })).status).toBe(405);
+      const del = await fetch(`${Q}/99999`, { method: "DELETE", headers: { ...O, ...J } });
+      expect([del.status, await del.json()]).toEqual([200, { withdrawn: 0 }]);
+      expect(await (await fetch(Q, { method: "DELETE", headers: { ...O, ...J } })).json()).toEqual({ withdrawn: 0 });
+      const bogus = await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, ...J }, body: JSON.stringify({ text: "x", whenBusy: "bogus" }) });
+      expect([bogus.status, (await bogus.json()).error]).toEqual([400, 'whenBusy must be "steer" or "followUp"']);
       expect(s.log()).toContain("auth off");
     } finally { await s.stop(); }
   }, 90000);
@@ -2442,8 +2498,12 @@ const ser = (n: FakeNode): string => {
   const attrs = Object.entries(e.attrs).map(([k, v]) => ` ${k}="${v}"`).join("") + (e.className ? ` class="${e.className}"` : "");
   return `<${e.nodeName.toLowerCase()}${attrs}>${e.childNodes.map(ser).join("")}</${e.nodeName.toLowerCase()}>`;
 };
+// the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
 require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
+const I18N = (globalThis as any).PiaynI18n;
 
 describe("Stage 2.0 UI (public/lib.js)", () => {
   test("itemKeys: tool ids anchor the keys; a live answer keeps its key when stored; window slides keep tool-anchored keys", () => {
@@ -2519,7 +2579,11 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     const code = md("```ts\nconst a = **1** < 2;\n<b>x</b>\n```\nafter");
     expect(code).toContain('<span class="cb-lang">ts</span>');
     expect(code).toContain('class="cb-copy"');
-    expect(code).toContain("<pre><code>const a = **1** &lt; 2;\n&lt;b>x&lt;/b></code></pre>");
+    // highlighted (ts -> js) but the code text is the source exactly, and no markdown inside it is interpreted
+    const cb = UI.renderMarkdown(fakeDoc, "```ts\nconst a = **1** < 2;\n<b>x</b>\n```\nafter")[0];
+    expect(cb.childNodes[1].childNodes[0].textContent).toBe("const a = **1** < 2;\n<b>x</b>");
+    expect(code).toContain('<code><span class="hl-kw">const</span>');
+    expect(code).not.toContain("<strong>");
     expect(code.endsWith("<p>after</p>")).toBe(true);
     // unclosed fence while streaming runs to the end; its source key changes once it is closed (block gets replaced)
     const open = UI.renderMarkdown(fakeDoc, "```\nabc");
@@ -2540,7 +2604,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(performance.now() - t0).toBeLessThan(3000);
   });
   test("public/*.js never parse HTML strings; index.html loads only same-origin assets and has viewport-fit=cover", () => {
-    for (const f of ["app.js", "lib.js", "theme.js"]) expect(readFileSync(join(ROOT, "public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    for (const f of ["app.js", "lib.js", "theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)]) expect(readFileSync(join(ROOT, "public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
     const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
     expect(html).toContain("viewport-fit=cover");
     expect(html).not.toMatch(/https?:\/\//);
@@ -2720,5 +2784,1477 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     const ser1 = (t: string) => md(t).map(ser).join("");
     expect(ser1("see https://a.example/x?y=1.")).toBe('<p>see <a href="https://a.example/x?y=1" target="_blank" rel="noopener noreferrer">https://a.example/x?y=1</a>.</p>');
     expect(ser1('src="https://a.example/i.png"')).toBe('<p>src="<a href="https://a.example/i.png" target="_blank" rel="noopener noreferrer">https://a.example/i.png</a>"</p>');
+  });
+});
+
+// Stage 2.1: while the agent works a message either steers (placed after the current tool round) or queues (followUp:
+// runs after the answer); queued ones can be withdrawn. No new parser is added here (the queued bubble is plain text),
+// so there is no pathological-input test for this stage.
+describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
+  test("summarize: queued items carry id + mode, image parts never reach state, long queued text is masked then cut", async () => {
+    const { summarize } = await import("../src/agent.ts");
+    const s = summarize({ entries: [], docs: { "pi.inbox": { items: [
+      { id: 7, mode: "followUp", content: "hi" },
+      { id: 8, mode: "steer", content: [{ type: "text", text: "a" }, { type: "image", data: "QUJDREVGR0hJSktMTU5PUA==", mimeType: "image/png" }] },
+      { id: 9, mode: "write", entry: { kind: "x.y", model: [{ role: "user", content: "sum" }] } },
+    ] } } });
+    expect(s.items).toEqual([
+      { type: "user", text: "hi", queued: true, id: "7", mode: "followUp" },
+      { type: "user", text: "a", queued: true, id: "8", mode: "steer" },
+      { type: "user", text: "sum", queued: true, id: "9", mode: "write" },
+    ]);
+    expect(JSON.stringify(s)).not.toContain("QUJD");
+    const sec = "queue-known-secret-11223344";
+    registerSecret(sec);
+    const long = "x".repeat(3990) + sec + "y".repeat(6000);
+    const t = summarize({ entries: [], docs: { "pi.inbox": { items: [{ id: 1, mode: "followUp", content: long }] } } }).items[0].text;
+    expect([t.length, t.endsWith("…"), t.includes(sec.slice(0, 10))]).toEqual([4001, true, false]); // masked before the cut
+  });
+
+  test("itemKeys: queued inputs keyed by submission id; withdrawing a middle one keeps the others' nodes", () => {
+    const items = [{ type: "user", text: "u" }, { type: "user", text: "a", queued: true, id: "5" }, { type: "user", text: "b", queued: true, id: "6" }, { type: "user", text: "c", queued: true, id: "7" }];
+    expect(UI.itemKeys(items).slice(1)).toEqual(["q:5", "q:6", "q:7"]);
+    const after = [items[0], items[1], items[3]];
+    expect(UI.itemKeys(after).slice(1)).toEqual(["q:5", "q:7"]);
+    const parent = fakeDoc.createElement("section");
+    const make = (it: any) => { const n = fakeDoc.createElement("div"); n.textContent = it.text; return n; };
+    const update = (n: any, it: any) => { n.textContent = it.text; };
+    const run = (xs: any[]) => UI.reconcile(parent, UI.itemKeys(xs), xs, xs.map((i) => JSON.stringify(i)), make, update);
+    run(items);
+    expect(run(after)).toMatchObject({ removed: 1, kept: 3, created: 0, updated: 0 });
+    expect(UI.itemKeys([{ type: "user", text: "z", queued: true }])).toEqual(["q:0"]); // no id: fallback counter
+  });
+
+  test("harness: steer / followUp modes, withdraw one / all (never a queued write), cap of 10, withdrawn texts never run", async () => {
+    process.env.PIAYN_STUB_TPS = "200"; // read when the stub models are created: keeps STUB_LONG runs busy for seconds
+    const { openAgent, createSession, sendMessage, withdrawQueued, QueueFull, MAX_QUEUED, summarize, context } = await import("../src/agent.ts");
+    const { InboxDoc } = await import("@earendil-works/pi-durable");
+    const dir = join(tmp, "q21");
+    mkdirSync(dir, { recursive: true });
+    const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    delete process.env.PIAYN_STUB_TPS;
+    const h: any = agent.harness;
+    const inbox = async (c: any) => ((await h.snapshot(InboxDoc, c.id, context))?.items ?? []) as any[];
+    const busySession = async () => { const c: any = await createSession(agent, dir); await sendMessage(c, "STUB_LONG:3000"); return c; };
+    try {
+      // (c) modes: default steer, explicit followUp
+      const a = await busySession();
+      const s1 = await sendMessage(a, "steer-1");
+      const f1 = await sendMessage(a, "follow-1", undefined, undefined, "followUp");
+      const f2 = await sendMessage(a, "follow-2", undefined, undefined, "followUp");
+      expect((await inbox(a)).map((i) => [String(i.id), i.mode, i.content])).toEqual([[s1.id, "steer", "steer-1"], [f1.id, "followUp", "follow-1"], [f2.id, "followUp", "follow-2"]]);
+      // (d) withdraw one: 1, then 0; settled unanswered/aborted; another session's id is not found (0)
+      const b = await busySession();
+      expect(await withdrawQueued(b, Number(f1.id))).toBe(0);
+      expect(await withdrawQueued(a, Number(f1.id))).toBe(1);
+      expect(await withdrawQueued(a, Number(f1.id))).toBe(0);
+      expect(await (await h.submission(Number(f1.id), context)).status(context)).toMatchObject({ status: "unanswered", reason: "aborted" });
+      expect((await inbox(a)).map((i) => i.content)).toEqual(["steer-1", "follow-2"]);
+      // (e) a queued write survives a withdraw by its id and a withdraw-all
+      const w = await a.submit({ type: "write", entry: { kind: "piayn.test", model: [{ role: "user", content: "w", timestamp: 0 }] } }, context);
+      expect((await inbox(a)).find((i) => i.id === w.id)?.mode).toBe("write");
+      expect(await withdrawQueued(a, w.id)).toBe(0);
+      expect(await withdrawQueued(a)).toBe(2);
+      expect((await inbox(a)).map((i) => i.mode)).toEqual(["write"]);
+      expect(summarize((await a.viewState(context)).value).items.filter((i: any) => i.queued).map((i: any) => i.mode)).toEqual(["write"]);
+      // (f) cap: 10 queued inputs (the write does not count), the 11th is refused without touching the meta; a retry of
+      // an admitted requestId is not refused and returns the same submission
+      const ids: string[] = [];
+      for (let i = 0; i < MAX_QUEUED; i++) ids.push((await sendMessage(b, `q${i}`, `req-${i}`, undefined, i % 2 ? "steer" : "followUp")).id);
+      await expect(sendMessage(b, "eleventh", "req-11", undefined, "followUp")).rejects.toBeInstanceOf(QueueFull);
+      expect(await sendMessage(b, "q3", "req-3", undefined, "steer")).toEqual({ id: ids[3] });
+      expect((await inbox(b)).length).toBe(MAX_QUEUED);
+      expect(await withdrawQueued(b)).toBe(MAX_QUEUED);
+      await b.abort(context);
+      await a.abort(context);
+      // (g) withdrawn follow-ups never run; the others do, one per turn in order
+      const g = await createSession(agent, dir);
+      await sendMessage(g, "STUB_LONG:300");
+      await sendMessage(g, "follow-a", undefined, undefined, "followUp");
+      const gb = await sendMessage(g, "follow-b", undefined, undefined, "followUp");
+      await sendMessage(g, "follow-c", undefined, undefined, "followUp");
+      expect(await withdrawQueued(g, Number(gb.id))).toBe(1);
+      await g.waitForIdle(context);
+      const v = await g.viewState(context);
+      expect(summarize(v.value).items.filter((i: any) => i.type === "user").map((i: any) => i.text)).toEqual(["STUB_LONG:300", "follow-a", "follow-c"]);
+      v.dispose?.();
+    } finally { await h.close(context).catch(() => {}); }
+  }, 60000);
+
+  test("UI wiring: whenBusy is sent, Esc-Esc ignores IME/repeat/consumed Escs, Stop warns about the queue", () => {
+    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    expect(app).toContain("whenBusy: busyMode");
+    expect(app).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
+    expect(app).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/);
+    expect(app).toContain('t(queuedCount ? "stop.withQueue" : "stop")');
+    expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지도 취소돼요)");
+    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    expect((html.match(/id="i-x"/g) ?? []).length).toBe(1);
+    expect(html).toContain('data-mode="followUp"');
+  });
+});
+
+// Stage 2.1 sessions: rename / archive / delete. pi-durable 1.3.0 cannot delete a conversation, so delete is a
+// deletedAt tombstone in the piayn.meta document (plus abort); SessionMeta stays at document version 1 with optional
+// fields. No new parser (titles are plain text), so the pathological-input check below is only a cheap guard.
+describe("Stage 2.1 sessions: rename / archive / delete", () => {
+  test("harness: meta v1 + optional fields, rename (titleSet, updatedAt kept), archive, delete (busy, steered), lock order", async () => {
+    process.env.PIAYN_STUB_TPS = "20"; // read when the stub models are created: STUB_LONG:300 stays busy for seconds
+    const A = await import("../src/agent.ts");
+    const { openAgent, createSession, sendMessage, listSessions, getSession, renameSession, archiveSession, deleteSession, SessionMeta, SessionGone, TitleInvalid, summarize, context } = A;
+    const dir = join(tmp, "s21");
+    mkdirSync(dir, { recursive: true });
+    const dbPath = join(dir, "s.sqlite");
+    let agent = await openAgent({ stub: true, dbPath, workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    delete process.env.PIAYN_STUB_TPS;
+    let h: any = agent.harness;
+    h.resume();
+    const row = async (id: string, archived = false) => (await listSessions(agent, { archived })).find((s) => s.id === id);
+    const state = async (c: any) => { const v = await c.viewState(context); const s = summarize(v.value); v.dispose?.(); return s; };
+    try {
+      // (1) version 1; a meta without the new fields lists as archived:false
+      expect((SessionMeta as any).definition.version).toBe(1);
+      const a: any = await createSession(agent, dir);
+      const aid = String(a.id);
+      expect(await row(aid)).toMatchObject({ id: aid, title: "(untitled)", archived: false });
+      // (2) rename: title set, updatedAt unchanged; whitespace collapsed; invalid titles throw TitleInvalid before writing
+      const before = (await row(aid))!.updatedAt;
+      await Bun.sleep(5);
+      expect(await renameSession(a, " a \n b ")).toMatchObject({ id: aid, title: "a b", archived: false, updatedAt: before });
+      expect(await row(aid)).toMatchObject({ title: "a b", updatedAt: before });
+      for (const bad of ["", "   ", "x".repeat(81), 5, null]) await expect(renameSession(a, bad)).rejects.toBeInstanceOf(TitleInvalid);
+      expect((await renameSession(a, "x".repeat(80))).title).toBe("x".repeat(80));
+      await renameSession(a, "내 세션");
+      await sendMessage(a, "first message after rename");
+      await a.waitForIdle(context);
+      expect(await row(aid)).toMatchObject({ title: "내 세션" }); // titleSet: the first message does not set the title
+      expect((await row(aid))!.updatedAt).toBeGreaterThan(before);
+      // (3) archive: hidden from the default list, in the archived one, still openable; a message un-archives it
+      expect(await archiveSession(a, true)).toMatchObject({ id: aid, archived: true });
+      expect([await row(aid), (await row(aid, true))?.archived, !!(await getSession(agent, aid))]).toEqual([undefined, true, true]);
+      expect(await archiveSession(a, false)).toMatchObject({ archived: false });
+      await archiveSession(a, true);
+      await sendMessage(a, "back to the list");
+      await a.waitForIdle(context);
+      expect([(await row(aid))?.archived, await row(aid, true)]).toEqual([false, undefined]);
+      // (1b) the new fields survive close + reopen
+      await archiveSession(a, true);
+      await h.close(context);
+      agent = await openAgent({ stub: true, dbPath, workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+      h = agent.harness;
+      h.resume();
+      const a2: any = await getSession(agent, aid);
+      expect(await row(aid, true)).toMatchObject({ title: "내 세션", archived: true });
+      expect(await h.snapshot(SessionMeta, a2.id, context)).toMatchObject({ titleSet: true });
+      // (4) delete a busy session with a steered message: aborted (no run, no queue), hidden, every action SessionGone
+      process.env.PIAYN_STUB_TPS = "20";
+      const b: any = await createSession(agent, dir);
+      const bid = String(b.id);
+      await sendMessage(b, "STUB_LONG:300");
+      await Bun.sleep(200);
+      await sendMessage(b, "steered while busy");
+      expect((await state(b)).busy).toBe(true);
+      await deleteSession(b);
+      const sb = await state(b);
+      expect([sb.busy, sb.items.filter((i: any) => i.queued).length]).toEqual([false, 0]);
+      expect([await getSession(agent, bid), await row(bid), await row(bid, true)]).toEqual([undefined, undefined, undefined]);
+      await expect(sendMessage(b, "x")).rejects.toBeInstanceOf(SessionGone);
+      await expect(deleteSession(b)).rejects.toBeInstanceOf(SessionGone);
+      await expect(renameSession(b, "y")).rejects.toBeInstanceOf(SessionGone);
+      await expect(archiveSession(b, true)).rejects.toBeInstanceOf(SessionGone);
+      await Bun.sleep(300);
+      expect((await state(b)).busy).toBe(false);
+      // (5) send and delete started together: whichever runs first, nothing is running afterwards
+      for (let i = 0; i < 2; i++) {
+        const c: any = await createSession(agent, dir);
+        const r = i ? await Promise.allSettled([deleteSession(c), sendMessage(c, "STUB_LONG:300")]) : await Promise.allSettled([sendMessage(c, "STUB_LONG:300"), deleteSession(c)]);
+        expect(r.map((x) => x.status)).toEqual(i ? ["fulfilled", "rejected"] : ["fulfilled", "fulfilled"]);
+        await Bun.sleep(500);
+        expect((await state(c)).busy).toBe(false);
+      }
+      delete process.env.PIAYN_STUB_TPS;
+      // (6) a conversation created without piayn's meta is not listed (and getSession 404s it)
+      const raw: any = await h.createConversation({ ownership: { kind: "ownerless" }, agent: { model: agent.model, cwd: dir } }, context);
+      expect([await row(String(raw.id)), await row(String(raw.id), true), await getSession(agent, String(raw.id))]).toEqual([undefined, undefined, undefined]);
+    } finally { delete process.env.PIAYN_STUB_TPS; await h.close(context).catch(() => {}); }
+  }, 60000);
+
+  test("server: rename (masked), archive, delete (SSE `event: gone`, 404 everywhere), validation, Origin/Content-Type", async () => {
+    const secret = "stub-session-title-secret-8812";
+    const h = join(tmp, "s21-srv");
+    const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB_SECRET: secret });
+    try {
+      const B = s.base, O = { origin: B }, OJ = { ...O, ...J };
+      const post = (path: string, body?: unknown, headers: Record<string, string> = OJ) => fetch(`${B}${path}`, { method: "POST", headers, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) });
+      const list = async (q = "") => (await (await fetch(`${B}/api/sessions${q}`)).json()).sessions as any[];
+      const id = (await (await post("/api/sessions")).json()).id;
+      const S = `/api/sessions/${id}`;
+      // (7) rename: display-masked in the response and the list (a known secret and a vendor-shaped key)
+      const r1 = await post(`${S}/rename`, { title: `제목 ${secret} 끝` });
+      const b1 = await r1.json();
+      expect([r1.status, b1.ok, b1.session.title.includes("[REDACTED]"), JSON.stringify(b1).includes(secret)]).toEqual([200, true, true, false]);
+      const listed = JSON.stringify(await list());
+      expect([listed.includes("[REDACTED]"), listed.includes(secret)]).toEqual([true, false]);
+      const key = "sk-ant-api03-" + "Z".repeat(40);
+      const b2 = await (await post(`${S}/rename`, { title: `key ${key}` })).json();
+      expect([b2.session.title.startsWith("key "), b2.session.title.includes("Z".repeat(20)), b2.session.title.includes("REDACTED")]).toEqual([true, false, true]);
+      // (8) validation, size cap, global checks
+      const status = async (p: Promise<Response>) => (await p).status;
+      expect(await status(post(`${S}/rename`, {}))).toBe(400);
+      expect(await status(post(`${S}/rename`, { title: "" }))).toBe(400);
+      expect(await status(post(`${S}/rename`, { title: "  " }))).toBe(400);
+      expect(await status(post(`${S}/rename`, { title: "x".repeat(81) }))).toBe(400);
+      expect(await status(post(`${S}/rename`, { title: "x".repeat(5000) }))).toBe(413);
+      expect(await status(post(`${S}/rename`, "{nope"))).toBe(400);
+      expect(await status(post(`${S}/archive`, { archived: "yes" }))).toBe(400);
+      expect(await status(post(`${S}/archive`, {}))).toBe(400);
+      for (const v of ["rename", "archive", "delete"]) {
+        expect([v, await status(post(`${S}/${v}`, {}, J))]).toEqual([v, 403]);
+        expect([v, await status(post(`${S}/${v}`, {}, { ...O, "content-type": "text/plain" }))]).toEqual([v, 415]);
+        expect([v, await status(post(`/api/sessions/999999/${v}`, {}))]).toEqual([v, 404]);
+        expect([v, await status(fetch(`${B}${S}/${v}`, { headers: O }))]).toEqual([v, 405]);
+        expect([v, await status(post(`${S}/${v}/1`, {}))]).toEqual([v, 404]);
+      }
+      // (9) archive: out of the default list, in ?archived=1, /state 200; a message un-archives it
+      const ar = await (await post(`${S}/archive`, { archived: true })).json();
+      expect(ar.session).toMatchObject({ id, archived: true });
+      expect([(await list()).some((x) => x.id === id), (await list("?archived=1")).find((x) => x.id === id)?.archived, (await list("?archived=yes")).some((x) => x.id === id)]).toEqual([false, true, false]);
+      expect((await fetch(`${B}${S}/state`)).status).toBe(200);
+      expect((await post(`${S}/messages`, { text: "hello again" })).status).toBe(202);
+      expect([(await list()).find((x) => x.id === id)?.archived, (await list("?archived=1")).some((x) => x.id === id)]).toEqual([false, false]);
+      // (10) delete with an open event stream: the stream ends with `event: gone`, hubs are released, everything 404s
+      const ac = new AbortController();
+      const ev = await fetch(`${B}${S}/events`, { signal: ac.signal });
+      const reader = ev.body!.getReader();
+      const dec = new TextDecoder();
+      let text = "";
+      while (!text.includes("data: ")) text += dec.decode((await reader.read()).value);
+      expect(await (await fetch(`${B}/api/debug/streams`)).json()).toEqual({ streams: 1, hubs: 1 });
+      const del = await post(`${S}/delete`);
+      expect([del.status, await del.json()]).toEqual([200, { ok: true }]);
+      for (;;) { const { value, done } = await reader.read(); if (done) break; text += dec.decode(value); }
+      expect(text).toContain("event: gone");
+      expect(text).not.toContain("event: logout");
+      expect(await (await fetch(`${B}/api/debug/streams`)).json()).toEqual({ streams: 0, hubs: 0 });
+      expect((await fetch(`${B}${S}/state`)).status).toBe(404);
+      expect((await fetch(`${B}${S}/events`)).status).toBe(404);
+      for (const [v, body] of [["messages", { text: "x" }], ["abort", {}], ["rename", { title: "t" }], ["archive", { archived: true }], ["delete", {}]] as const) {
+        expect([v, await status(post(`${S}/${v}`, body))]).toEqual([v, 404]);
+      }
+      expect((await fetch(`${B}${S}/queue`, { method: "DELETE", headers: OJ })).status).toBe(404);
+      expect([...(await list()), ...(await list("?archived=1"))].some((x) => x.id === id)).toBe(false);
+      expect(s.log()).toContain(`session ${id} deleted`);
+      expect(s.log()).not.toContain(secret);
+    } finally { await s.stop(); }
+  }, 90000);
+
+  test("lib.js: normalizeTitle (server rule), isArchived; linear on pathological whitespace", () => {
+    expect([UI.TITLE_MAX, UI.normalizeTitle(""), UI.normalizeTitle(" \n\t "), UI.normalizeTitle(" a \n  b "), UI.normalizeTitle(null)]).toEqual([80, "", "", "a b", ""]);
+    expect([UI.normalizeTitle("x".repeat(80)), UI.normalizeTitle("x".repeat(81)), UI.normalizeTitle(` ${"x".repeat(80)}  `)]).toEqual(["x".repeat(80), "", "x".repeat(80)]);
+    expect([UI.isArchived({ archived: true }), UI.isArchived({ archived: false }), UI.isArchived(undefined)]).toEqual([true, false, false]);
+    const t0 = performance.now();
+    expect(UI.normalizeTitle(" \t".repeat(500000) + "x")).toBe("x");
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+
+  test("UI wiring: rows, menu, archived list, gone event, delete confirm, auto-open only active sessions", () => {
+    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
+    expect(refresh).toContain("const first = sessionList[0]; if (!current && first) openSession(first.id");
+    expect(refresh).not.toMatch(/archivedList\[0\]/);
+    expect(refresh).toContain('api("/api/sessions?archived=1")');
+    const gone = app.slice(app.indexOf('events.addEventListener("gone"'), app.indexOf("events.onerror"));
+    expect(gone).toContain("forgetSession(id)");
+    expect(gone).not.toContain("showLogin");
+    const render = app.slice(app.indexOf("function renderSessions"), app.indexOf("function syncHeader"));
+    expect(render).toMatch(/el\("div", s\.id === current \? "s-row active" : "s-row"\)/);
+    expect(render).toContain("row.dataset.id = s.id");
+    expect(render).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*syncHeader\(\);/);
+    expect(app).toMatch(/if \(!confirm\(/);
+    expect(app).toContain("/delete`, { method: \"POST\" }");
+    expect(app).toContain("checkSession(id, knownSessions(), fetchState)");
+    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
+    for (const id of ["side-view", "session-menu", "title-btn", "title-input", "archived-pill"]) expect(html).toContain(`id="${id}"`);
+    expect(html).toMatch(/<span id="title"><\/span>/); // filled by app.js (t("session.new") until a session has a title)
+    expect(app).toContain('$("title").textContent = t("session.new")');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Feature 5: syntax highlighting, folded long code blocks, the token / cost / context meter.
+describe("Feature 5: highlighting, folding, usage meter", () => {
+  const hl = (lang: string, code: string) => UI.highlight(lang, code) as [string, string][] | null;
+  const has = (segs: [string, string][] | null, cls: string, text: string) => !!segs && segs.some(([c, t]) => c === cls && t === text);
+  const joined = (segs: [string, string][] | null) => (segs ?? []).map((x) => x[1]).join("");
+
+  test("highlight: per-language samples, exact round-trip, aliases, extensions, caps", () => {
+    const ts = hl("ts", 'const a: Foo = await bar("x\\"y", `t\n${z}`) // c\n/* b */ 0x1F + 1.5e3');
+    for (const [c, t] of [["kw", "const"], ["type", "Foo"], ["kw", "await"], ["fn", "bar"], ["str", '"x\\"y"'], ["str", "`t\n${z}`"], ["com", "// c"], ["com", "/* b */"], ["num", "0x1F"], ["num", "1.5e3"]]) expect([c, t, has(ts, c, t)]).toEqual([c, t, true]);
+    const py = hl("python", 'def f(x):\n    """doc\n    """\n    return None  # hi\n@dec\nclass A: pass');
+    expect([has(py, "str", '"""doc\n    """'), has(py, "lit", "None"), has(py, "com", "# hi"), has(py, "meta", "@dec"), has(py, "kw", "def")]).toEqual([true, true, true, true, true]);
+    const sh = hl("bash", 'echo "$HOME/${X}" \'lit $x\' # c\nif [ -f a ]; then x=1; fi a#b');
+    expect([has(sh, "str", '"$HOME/${X}"'), has(sh, "str", "'lit $x'"), has(sh, "com", "# c"), has(sh, "kw", "then"), joined(sh).includes("a#b"), sh!.some(([c, t]) => c === "com" && t.includes("a#b"))]).toEqual([true, true, true, true, true, false]);
+    const rs = hl("rs", "fn f<'a>(x: &'a str) -> Option<i32> { let c = 'x'; println!(\"{}\", '\\n'); }");
+    expect([has(rs, "meta", "'a"), has(rs, "str", "'x'"), has(rs, "str", "'\\n'"), has(rs, "fn", "println"), has(rs, "type", "Option")]).toEqual([true, true, true, true, true]);
+    const js = hl("json", '{"a": 1, "b" : [true, null, "s"]}');
+    expect([has(js, "prop", '"a"'), has(js, "prop", '"b"'), has(js, "str", '"s"'), has(js, "lit", "true")]).toEqual([true, true, true, true]);
+    const ym = hl("yml", 'key: value\n- name: "x" # c\n  port: 80\nurl: http://a:b\nflag: true\nprice: $5');
+    expect([has(ym, "prop", "key"), has(ym, "prop", "name"), has(ym, "prop", "port"), has(ym, "prop", "url"), has(ym, "lit", "true"), has(ym, "com", "# c")]).toEqual([true, true, true, true, true, true]);
+    expect(ym!.filter(([c]) => c === "prop").map(([, t]) => t)).toEqual(["key", "name", "port", "url", "flag", "price"]); // "http://a:b" is no key
+    const df = hl("patch", "diff --git a b\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n ctx");
+    expect([has(df, "meta", "--- a"), has(df, "meta", "@@ -1 +1 @@"), has(df, "del", "-old"), has(df, "ins", "+new")]).toEqual([true, true, true, true]);
+    const sq = hl("sql", "SELECT a, 'x''y' FROM t where b = 1 -- c");
+    expect([has(sq, "kw", "SELECT"), has(sq, "kw", "where"), has(sq, "str", "'x''y'"), has(sq, "com", "-- c")]).toEqual([true, true, true, true]);
+    const ht = hl("html", '<!-- c --><div class="x" id=a>t &amp; <br/></div>');
+    expect([has(ht, "com", "<!-- c -->"), has(ht, "tag", "<div"), has(ht, "attr", "class"), has(ht, "str", '"x"')]).toEqual([true, true, true, true]);
+    const css = hl("scss", "@media (x) { .a:hover { color: #fff; } }");
+    expect([has(css, "kw", "@media"), has(css, "num", "#fff"), has(css, "prop", "color")]).toEqual([true, true, true]);
+    // every language round-trips exactly (the text nodes are the source)
+    const src = 'a = "b" # c\n/* d */ `e` \'f\' 1.5 $x ${y} <p q="r"> -- s\n+ t\n- u: v';
+    for (const l of ["js", "json", "py", "sh", "go", "rust", "css", "sql", "yaml", "html", "diff"]) expect([l, joined(hl(l, src))]).toEqual([l, src]);
+    expect(["TS", "tsx", "golang", "zsh", "yml", "svg", "patch", "jsonc"].map(UI.hlLang)).toEqual(["js", "js", "go", "sh", "yaml", "html", "diff", "json"]);
+    expect(["__proto__", "constructor", "toString", "weird", ""].map(UI.hlLang)).toEqual(["", "", "", "", ""]);
+    expect([UI.langFromPath("src/a.TS"), UI.langFromPath("Makefile"), UI.langFromPath("x.__proto__"), UI.langFromPath("a.yml")]).toEqual(["js", "", "", "yaml"]);
+    expect(hl("weird", "x")).toBe(null);
+    expect(hl("js", "a".repeat(20001))).toBe(null);
+    expect(hl("js", "a\n".repeat(1000))).toBe(null); // 1001 lines
+    expect(hl("js", "a\n".repeat(999) + "a")).not.toBe(null);
+    expect(JSON.stringify(UI.splitLines([["kw", "a\nb"], ["", "c\n"]]))).toBe('[[["kw","a"]],[["kw","b"],["","c"]],[]]');
+  });
+
+  test("highlight: pathological inputs stay linear and round-trip", () => {
+    const cases: [string, string][] = [
+      ["js", '"'.repeat(20000)], ["js", "/*".repeat(10000)], ["js", "`".repeat(20000)], ["py", "'''".repeat(6666)],
+      ["html", "<".repeat(20000)], ["html", "<a ".repeat(6666)], ["html", '<a "'.repeat(5000)], ["js", "9".repeat(20000)], ["js", "1.".repeat(10000)],
+      ["yaml", "a:".repeat(10000)], ["yaml", "a".repeat(19999) + ":"], ["yaml", ("a " + "b".repeat(50) + "\n").repeat(300)], ["yaml", "$".repeat(20000)],
+      ["yaml", "a b c d e f\n".repeat(999)], ["sh", "$".repeat(20000)], ["sh", "${".repeat(10000)], ["rust", "'".repeat(20000)],
+      ["css", "{".repeat(10000) + "a".repeat(10000)], ["css", "#".repeat(20000)], ["sql", "'".repeat(20000)], ["diff", "\n".repeat(999)],
+      ["json", '"a"' + " ".repeat(19990) + "x"], ["json", ('"a"' + " ".repeat(100)).repeat(190)], ["js", "a".repeat(20000)], ["py", "#".repeat(20000)],
+    ];
+    let total = 0;
+    for (const [l, s] of cases) {
+      const t0 = performance.now();
+      const r = hl(l, s);
+      const ms = performance.now() - t0;
+      total += ms;
+      expect([l, s.slice(0, 6), r !== null && joined(r) === s, ms < 50]).toEqual([l, s.slice(0, 6), true, true]);
+    }
+    expect(total).toBeLessThan(200);
+    // a streaming open fence re-rendered on every tick: 20K characters of code in 200-character steps
+    const code = readFileSync(join(ROOT, "public/app.js"), "utf8").slice(0, 20000);
+    const t0 = performance.now();
+    for (let i = 200; i <= code.length; i += 200) UI.renderMarkdown(fakeDoc, "```ts\n" + code.slice(0, i));
+    expect(performance.now() - t0).toBeLessThan(3000);
+  }, 30000);
+
+  test("rendered code blocks: hl-* spans only, masked text stays text, unknown languages plain, no class from the input", () => {
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(md('```js\n"[REDACTED]"\n```')).toContain('<code><span class="hl-str">"[REDACTED]"</span></code>');
+    expect(md("```weird\n<b>\n```")).toContain("<code>&lt;b></code>");
+    const all = md('```html\n<div class="hl-x evil" onclick="a">\n```\n```kw\nx\n```');
+    const classes = [...all.matchAll(/class="([^"]*)"/g)].map((m) => m[1]);
+    for (const c of classes) expect(["codeblock", "cb-head", "cb-lang", "cb-copy", "i", "hl-tag", "hl-attr", "hl-str"]).toContain(c);
+  });
+
+  test("fold: > 40 lines fold behind a button; setFold toggles; carryFold keeps an expanded block expanded", () => {
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `l${i}`).join("\n");
+    const [b41] = UI.renderMarkdown(fakeDoc, "```\n" + lines(41) + "\n```");
+    expect([b41.dataset.fold, b41.__fold.label.textContent, b41.__fold.button.getAttribute("aria-expanded"), b41.__fold.button.className]).toEqual(["closed", "전체 41줄 보기", "false", "cb-fold"]);
+    expect(b41.childNodes.length).toBe(3); // head, pre, fold button
+    const [b40] = UI.renderMarkdown(fakeDoc, "```\n" + lines(40) + "\n```");
+    expect([b40.__fold, b40.dataset.fold, b40.childNodes.length, UI.setFold(b40, true)]).toEqual([undefined, undefined, 2, false]);
+    expect(UI.setFold(b41, true)).toBe(true);
+    expect([b41.dataset.fold, b41.__fold.label.textContent, b41.__fold.button.getAttribute("aria-expanded")]).toEqual(["open", "접기", "true"]);
+    // streaming (unclosed) blocks are not folded (no 40 -> 20 line jump, progress stays visible); they fold once on close
+    const [live] = UI.renderMarkdown(fakeDoc, "```\n" + lines(50));
+    expect([live.dataset.fold, live.__fold.label.textContent]).toEqual(["open", "접기"]);
+    const [done] = UI.renderMarkdown(fakeDoc, "```\n" + lines(50) + "\n```");
+    expect(live.__src === done.__src).toBe(false);
+    UI.carryFold(live, done); // not set by hand: the closed block takes its own default
+    expect(done.dataset.fold).toBe("closed");
+    // a fold set by hand wins, open or closed, through ticks and the close
+    const [opened] = UI.renderMarkdown(fakeDoc, "```\n" + lines(50) + "\n```");
+    UI.setFold(live, true, true);
+    UI.carryFold(live, opened);
+    expect(opened.dataset.fold).toBe("open");
+    const [tick1] = UI.renderMarkdown(fakeDoc, "```\n" + lines(50));
+    UI.setFold(tick1, false, true); // the user collapsed the streaming block
+    const [tick2] = UI.renderMarkdown(fakeDoc, "```\n" + lines(51));
+    UI.carryFold(tick1, tick2);
+    expect([tick2.dataset.fold, tick2.__fold.user]).toEqual(["closed", true]);
+    const [closedNew] = UI.renderMarkdown(fakeDoc, "```\n" + lines(51) + "\n```");
+    UI.carryFold(tick2, closedNew);
+    expect(closedNew.dataset.fold).toBe("closed");
+    UI.carryFold(fakeDoc.createElement("p"), closedNew); // a non-block old node: no effect, no throw
+    expect(closedNew.dataset.fold).toBe("closed");
+  });
+
+  test("renderMarkdown with prev: unchanged code blocks are not rebuilt (no highlight per tick), the streaming one is", () => {
+    const fence = (n: number) => "```ts\n" + Array.from({ length: 30 }, (_, i) => `const v${n}_${i} = ${i};`).join("\n") + "\n```";
+    const done = [1, 2, 3, 4].map(fence).join("\n\n");
+    const first = UI.renderMarkdown(fakeDoc, done + "\n\n```ts\nlet x");
+    expect(first.map((b: any) => !!b.__same)).toEqual([false, false, false, false, false]);
+    const prev = first.map((b: any) => b.__src);
+    const next = UI.renderMarkdown(fakeDoc, done + "\n\n```ts\nlet x = 1;\n```\ntail", prev);
+    // the four finished blocks are stand-ins (same source), the closed fence and the new paragraph are built
+    expect(next.map((b: any) => !!b.__same)).toEqual([true, true, true, true, false, false]);
+    expect(next.slice(0, 4).every((b: any, i: number) => b.__src === prev[i] && b.nodeName === undefined)).toBe(true);
+    expect(next[4].className).toBe("codeblock");
+    // a shifted index (a block inserted before) is rebuilt, not mistaken for the shown one
+    const shifted = UI.renderMarkdown(fakeDoc, "intro\n\n" + done, prev);
+    expect(shifted.map((b: any) => !!b.__same)).toEqual([false, false, false, false, false]);
+    // without prev nothing changes: every block is a real node
+    expect(UI.renderMarkdown(fakeDoc, done).every((b: any) => !b.__same && b.className === "codeblock")).toBe(true);
+  });
+
+  test("write cards are highlighted by extension across lines; edit hunks are not", () => {
+    const [w] = UI.toolHunks("write", { path: "src/a.ts", content: "const s = `one\ntwo` + 1;\nx\n" });
+    expect(w.lang).toBe("js");
+    expect([w.add, w.del, w.lines.length]).toEqual([3, 0, 3]);
+    const segs = UI.hunkSegments(w);
+    expect(segs.length).toBe(w.lines.length);
+    expect(segs[1][0]).toEqual(["str", "two`"]); // the template literal opened on line 1 continues on line 2
+    expect(segs.map((l: any) => l.map((x: any) => x[1]).join(""))).toEqual(w.lines.map((l: any) => l.s));
+    expect(UI.hunkSegments(UI.toolHunks("write", { path: "README", content: "x" })[0])).toBe(null);
+    expect(UI.hunkSegments(UI.toolHunks("edit", { path: "a.ts", oldText: "a", newText: "b" })[0])).toBe(null);
+    const body = fakeDoc.createElement("span");
+    UI.appendSegs(fakeDoc, body, [["kw", "if"], ["", " <x>"], ["bogus", "y"]]);
+    expect(ser(body)).toBe('<span><span class="hl-kw">if</span> &lt;x>y</span>'); // unknown classes become text
+  });
+
+  test("summarize: usage totals (models + tools), context from the newest measured response plus estimates, thresholds", async () => {
+    const { summarize, usageSummary } = await import("../src/agent.ts");
+    const { estimateMessageTokens } = await import("@earendil-works/pi-ai/utils/estimate");
+    const usage = { input: 10, output: 5, cacheRead: 900, cacheWrite: 85, totalTokens: 1000, cost: { total: 0.5 } };
+    const tr = { role: "toolResult", toolCallId: "c", content: [{ type: "text", text: "y".repeat(400) }] };
+    const value = {
+      entries: [
+        { kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "hi" }] }] },
+        { kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "x" }], usage }] },
+        { kind: "pi.tool-result", model: [tr] },
+      ],
+      docs: {
+        "pi.agent": { model: { provider: "p", modelId: "m" } },
+        "pi.usage": { models: { "p/m": usage }, tools: { t: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { total: 0.25 } } } },
+      },
+    };
+    const est = estimateMessageTokens(tr as any);
+    expect(est).toBeGreaterThan(0);
+    const s = summarize(value, { contextWindow: (p: string, m: string) => (p === "p" && m === "m" ? 200000 : undefined) });
+    expect(s.usage).toEqual({ input: 11, output: 6, cacheRead: 900, cacheWrite: 85, cost: 0.75, context: 1000 + est, contextWindow: 200000, compactAt: 183616, compactBackgroundAt: 150848 });
+    expect(Object.values(s.usage).every((v) => typeof v === "number")).toBe(true); // numbers only, no per-model keys
+    expect(summarize(value).usage).toMatchObject({ contextWindow: 0, compactAt: 0, compactBackgroundAt: 0, context: 1000 + est });
+    // an errored response (0 usage) after the measured one is estimated, not taken as the measure
+    const errored = { role: "assistant", content: [{ type: "text", text: "z".repeat(40) }], stopReason: "error", usage: { ...usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } };
+    const v2 = { ...value, entries: [...value.entries, { kind: "pi.assistant", model: [errored] }] };
+    expect(usageSummary(v2).context).toBe(1000 + est + estimateMessageTokens(errored as any));
+    // after a compaction: a kept response from before the head marker (id <= marker id) is not the measure, only estimated
+    // (the marker's model message is a user message holding the summary, as compaction.js placeSummary writes it)
+    const summary = { role: "user", content: [{ type: "text", text: "s".repeat(200) }], timestamp: 0 };
+    const kept = { role: "assistant", content: [{ type: "text", text: "k" }], usage: { ...usage, totalTokens: 150000 } };
+    const ents = [{ id: 10, head: 3, kind: "pi.compaction", model: [summary] }, { id: 4, kind: "pi.assistant", model: [kept] }, { id: 5, kind: "pi.tool-result", model: [tr] }];
+    const estAll = (es: any[]) => es.reduce((n, e) => n + e.model.reduce((m: number, x: any) => m + estimateMessageTokens(x), 0), 0);
+    expect(usageSummary({ entries: ents }).context).toBe(estAll(ents));
+    expect(usageSummary({ entries: ents }).context).toBeLessThan(150000);
+    // a response appended after the marker measures again (and the kept one before it stays out)
+    const after = [...ents, { id: 11, kind: "pi.assistant", model: [{ ...kept, usage }] }, { id: 12, kind: "pi.tool-result", model: [tr] }];
+    expect(usageSummary({ entries: after }).context).toBe(1000 + est);
+    expect(usageSummary({})).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 });
+    // a throwing / garbage window callback and junk usage never break the state
+    expect(usageSummary(value, { contextWindow: () => NaN }).contextWindow).toBe(0);
+    expect(usageSummary({ docs: { "pi.usage": { models: { a: { input: "9", output: -1, cost: { total: Infinity } } } } } }).input).toBe(0);
+    // the existing items are unchanged by the new field
+    expect(s.items.map((i: any) => i.type)).toEqual(["user", "assistant"]);
+  });
+
+  test("meterView / fmtTokens / fmtCost", () => {
+    expect([UI.meterView(undefined), UI.meterView(null), UI.meterView({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, context: 0 })]).toEqual([null, null, null]);
+    expect([999, 1234, 9999, 10000, 12345, 999499, 1234567].map(UI.fmtTokens)).toEqual(["999", "1.2k", "10k", "10k", "12k", "999k", "1.2M"]);
+    expect([UI.fmtCost(0.0042), UI.fmtCost(1.234)]).toEqual(["$0.0042", "$1.23"]);
+    const base = { input: 1234, output: 56, cacheRead: 0, cacheWrite: 0, cost: 0, context: 1000, contextWindow: 200000, compactAt: 183616, compactBackgroundAt: 150848 };
+    const v = UI.meterView(base);
+    expect(v).toMatchObject({ text: "입력 1.2k · 출력 56", pct: 1, pctText: "1%", level: "" });
+    expect(v.title).toContain("컨텍스트 1,000 / 200,000 토큰 (1%)");
+    expect(v.title).toContain("자동 요약: 183,616 토큰부터");
+    expect(v.title).not.toContain("비용");
+    expect(UI.meterView({ ...base, cacheRead: 5000, cost: 0.0042 }).text).toBe("입력 1.2k · 출력 56 · 캐시 5k · $0.0042");
+    expect(UI.meterView({ ...base, cost: 1.23 }).title).toContain("비용 $1.23 (models.json 단가 기준)");
+    expect(UI.meterView({ ...base, context: 500 }).pctText).toBe("<1%");
+    expect(UI.meterView({ ...base, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 })).toMatchObject({ pct: null, level: "" });
+    expect(UI.meterView({ ...base, contextWindow: 0, compactAt: 0 }).title).toContain("모델 컨텍스트 크기를 모름");
+    expect(UI.meterView({ ...base, context: 150848 }).level).toBe("warn");
+    expect(UI.meterView({ ...base, context: 183616 }).level).toBe("high");
+    expect(UI.meterView({ ...base, context: 300000 }).pct).toBe(100);
+  });
+
+  test("index.html has the meter; app.css has the hl tokens in all three theme blocks", () => {
+    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    for (const id of ["meter", "meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(html).toContain(`id="${id}"`);
+    const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+    expect((css.match(/--hl-kw:/g) ?? []).length).toBe(3);
+    expect(css).not.toMatch(/style=/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Feature 3: file/image attachments (src/upload.ts, fs-helper createNewFile, /uploads routes, summarize, lib.js).
+const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+/**
+ * The file helper's own protocol, run WITHOUT bwrap (the helper code is what is tested here; its confinement is covered
+ * by the sandbox tests above). It also works where the sandboxed helper cannot start: the sandbox only shows /usr and
+ * the workspace, so a bun binary elsewhere (e.g. a scratch copy under /tmp) is not visible in it.
+ */
+function rawHelper(dir: string) {
+  const p = Bun.spawn([BUN, helperJs, dir], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const waiting = new Map<number, (r: any) => void>();
+  let ready!: () => void;
+  const readyP = new Promise<void>((r) => (ready = r));
+  (async () => {
+    let buf = "";
+    for await (const chunk of p.stdout as any) {
+      buf += Buffer.from(chunk).toString("utf8");
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const msg = JSON.parse(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+        if (msg.ready) ready(); else { waiting.get(msg.id)?.(msg.r); waiting.delete(msg.id); }
+      }
+    }
+  })();
+  let next = 1;
+  return {
+    async call(m: string, a: unknown[]) {
+      await readyP;
+      const id = next++;
+      const enc = (v: unknown) => (v instanceof Uint8Array ? { __b64: Buffer.from(v).toString("base64") } : v);
+      return new Promise<any>((res) => { waiting.set(id, res); p.stdin.write(`${JSON.stringify({ id, m, a: a.map(enc) })}\n`); p.stdin.flush(); });
+    },
+    stop() { p.kill(); },
+  };
+}
+/** A path for a server's bun that the sandbox can see: the binary itself when under /usr, else a hard link (or copy) in the workspace. */
+function sandboxVisibleBun(home: string): string {
+  if (BUN.startsWith("/usr/")) return BUN;
+  const d = join(home, "workspace", ".test-bun");
+  mkdirSync(d, { recursive: true });
+  const dest = join(d, "bun");
+  if (!existsSync(dest)) { try { require("node:fs").linkSync(BUN, dest); } catch { require("node:fs").copyFileSync(BUN, dest); require("node:fs").chmodSync(dest, 0o755); } }
+  return dest;
+}
+
+describe("Feature 3: uploads", () => {
+  test("sniffImage: four signatures, JPEG-LS and PNG without IHDR refused, truncations never throw, O(1) on 10 MiB", async () => {
+    const { sniffImage } = await import("../src/upload.ts");
+    const b = (s: string) => new Uint8Array(Buffer.from(s, "latin1"));
+    const png = new Uint8Array(Buffer.from(PNG_1x1, "base64"));
+    expect(sniffImage(png)).toBe("image/png");
+    expect(sniffImage(b("\xff\xd8\xff\xe0\0\x10JFIF"))).toBe("image/jpeg");
+    expect(sniffImage(b("\xff\xd8\xff\xf7xxxx"))).toBeUndefined(); // JPEG-LS
+    expect(sniffImage(b("GIF89a\x01\0\x01\0"))).toBe("image/gif");
+    expect(sniffImage(b("GIF87a"))).toBe("image/gif");
+    expect(sniffImage(b("RIFF\x10\0\0\0WEBPVP8 "))).toBe("image/webp");
+    expect(sniffImage(b("RIFF\x10\0\0\0WAVEfmt "))).toBeUndefined();
+    const noIhdr = png.slice(); noIhdr[12] = 0x58;
+    expect(sniffImage(noIhdr)).toBeUndefined();
+    expect(sniffImage(b("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeUndefined();
+    for (let n = 0; n <= 16; n++) { expect(() => sniffImage(png.slice(0, n))).not.toThrow(); if (n < 16) expect(sniffImage(png.slice(0, n))).toBeUndefined(); }
+    const big = new Uint8Array(10 * 1024 * 1024); big.set(png.slice(0, 16));
+    const t0 = performance.now();
+    for (let i = 0; i < 1000; i++) sniffImage(big);
+    expect(performance.now() - t0).toBeLessThan(50);
+  });
+
+  test("slugName / candidateName / displayName / isText; linear on pathological names", async () => {
+    const { slugName, candidateName, displayName, isText, STORED_NAME } = await import("../src/upload.ts");
+    const cases: Array<[string, string | undefined, string]> = [
+      ["../../etc/passwd", undefined, "passwd"], [".bashrc", undefined, "bashrc"], ["보고서 최종.pdf", undefined, "file.pdf"],
+      ["-rf", undefined, "rf"], ["a\u202egnp.exe", undefined, "a_gnp.exe"], ["x.txt", "png", "x.png"], ["C:\\\\Users\\\\me\\\\shot 1.PNG", undefined, "shot_1.png"],
+      ["", undefined, "file"], ["...", undefined, "file"], ["a b  c.tar.gz", undefined, "a_b_c.tar.gz"], ["name.verylongextension", undefined, "name.verylongextension"],
+    ];
+    for (const [inp, ext, want] of cases) { const got = slugName(inp, ext); expect([inp, got]).toEqual([inp, want]); expect(STORED_NAME.test(got)).toBe(true); }
+    expect(slugName("x".repeat(300) + ".txt")).toBe("x".repeat(80) + ".txt");
+    expect([candidateName("a.png", 1), candidateName("a.png", 2), candidateName("noext", 3)]).toEqual(["a.png", "a-2.png", "noext-3"]);
+    expect(displayName("dir/보고서\u202e\u0007 최종\n.csv", "f")).toBe("보고서 최종 .csv");
+    expect(displayName("\u200b\u0000", "fallback")).toBe("fallback");
+    expect(Array.from(displayName("가".repeat(500), "f")).length).toBe(200);
+    expect([isText(new TextEncoder().encode("héllo")), isText(new Uint8Array([104, 0, 105])), isText(new Uint8Array([0xff, 0xfe]))]).toEqual([true, false, false]);
+    // INVARIANT 3: linear and bounded on 1e6-character pathological names
+    for (const evil of ["._-".repeat(333_334), "a.".repeat(500_000), "._-".repeat(333_334) + "x", "-".repeat(1e6) + ".png", "\u202e".repeat(1e6)]) {
+      let t = performance.now();
+      const s = slugName(evil);
+      expect(performance.now() - t).toBeLessThan(200);
+      expect(STORED_NAME.test(s)).toBe(true);
+      t = performance.now();
+      displayName(evil, "f");
+      expect(performance.now() - t).toBeLessThan(200);
+    }
+  });
+
+  test("fs-helper createNewFile: creates, never overwrites, never follows a symlink (also dangling), 10 MiB cap", async () => {
+    const d = join(tmp, "f3-helper");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "target.txt"), "keep");
+    symlinkSync(join(d, "target.txt"), join(d, "link.txt"));
+    symlinkSync(join(d, "missing.txt"), join(d, "dangling.txt"));
+    const h = rawHelper(d);
+    try {
+      expect(await h.call("createNewFile", [join(d, "new.bin"), new Uint8Array([1, 2, 3])])).toEqual({ ok: true, value: null });
+      expect([...readFileSync(join(d, "new.bin"))]).toEqual([1, 2, 3]);
+      const again = await h.call("createNewFile", [join(d, "new.bin"), new Uint8Array([9])]);
+      expect([again.ok, again.error?.code, [...readFileSync(join(d, "new.bin"))]]).toEqual([false, "already_exists", [1, 2, 3]]);
+      for (const n of ["link.txt", "dangling.txt"]) expect((await h.call("createNewFile", [join(d, n), new Uint8Array([7])])).error?.code).toBe("already_exists");
+      expect([readFileSync(join(d, "target.txt"), "utf8"), existsSync(join(d, "missing.txt"))]).toEqual(["keep", false]);
+      expect((await h.call("createNewFile", [join(d, "big.bin"), new Uint8Array(10 * 1024 * 1024 + 1)])).error?.code).toBe("file_too_large");
+      expect(existsSync(join(d, "big.bin"))).toBe(false);
+      expect((await h.call("createNewFile", [join(d, "nodir", "x"), new Uint8Array([1])])).error?.code).toBe("not_found");
+      expect((await h.call("createNewFile", [join(d, "s.txt"), "not bytes"])).error?.code).toBe("invalid");
+    } finally { h.stop(); }
+  });
+
+  test("Uploads: dedupe, forced image extension, secret / unscannable refused, symlinked dir refused, per-session cap, forMessage", async () => {
+    const { Uploads, UploadError } = await import("../src/upload.ts");
+    const { setTokenHashSource } = await import("../src/mask.ts");
+    const w = join(tmp, "f3-ws");
+    mkdirSync(w, { recursive: true });
+    const h = rawHelper(w);
+    let prepared = 0;
+    const images = async () => ({ prepare: async (bytes: Uint8Array, mime: string) => { prepared++; return { data: Buffer.from(bytes).toString("base64"), mimeType: mime }; } });
+    const logs: string[] = [];
+    const up = new Uploads({ fs: h, workspace: w, log: (l) => logs.push(l), images: images as any, perSession: 5 });
+    const png = new Uint8Array(Buffer.from(PNG_1x1, "base64"));
+    const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e instanceof UploadError ? e.code : `other: ${e?.message}`; } };
+    try {
+      const a = await up.save("7", "a.png", png);
+      expect(a).toEqual({ name: "a.png", display: "a.png", path: "uploads/7/a.png", size: png.length, mime: "image/png", image: true });
+      expect((await up.save("7", "a.png", png)).name).toBe("a-2.png");
+      expect(await up.save("7", "보고서.txt", png)).toMatchObject({ name: "file.png", display: "보고서.txt", image: true }); // magic wins
+      expect(await up.save("7", "notes.md", new TextEncoder().encode("# hi\n"))).toMatchObject({ name: "notes.md", mime: "text/plain", image: false });
+      expect(readFileSync(join(w, "uploads/7/a-2.png")).equals(Buffer.from(png))).toBe(true);
+      // a name that looks like a key: its slug would be the key itself, so the stored name AND the display are neutral
+      expect(await up.save("8", `sk-ant-api03-${"Q".repeat(40)}.txt`, new TextEncoder().encode("x"))).toMatchObject({ name: "file.txt", display: "file.txt", path: "uploads/8/file.txt" });
+      // known secret: refused, nothing written, logged without the value
+      registerSecret("upload-known-secret-778899");
+      expect(await code(up.save("7", "cfg.env", new TextEncoder().encode("KEY=upload-known-secret-778899\n")))).toBe("secret");
+      expect(existsSync(join(w, "uploads/7/cfg.env"))).toBe(false);
+      expect(logs.some((l) => l.includes("contains a known secret") && !l.includes("778899"))).toBe(true);
+      // a known secret as the file NAME: never written into the workspace as a name, not echoed in name/display/path
+      const sn = await up.save("8", "upload-known-secret-778899.txt", new TextEncoder().encode("x"));
+      expect(sn).toMatchObject({ name: "file-2.txt", display: "file.txt", path: "uploads/8/file-2.txt" });
+      expect(JSON.stringify(sn)).not.toContain("778899");
+      expect(require("node:fs").readdirSync(join(w, "uploads/8")).some((f: string) => f.includes("778899"))).toBe(false);
+      // ...also when the extension holds it, and a stored name planted by other means is not referenced by a message
+      expect((await up.save("8", "a.upload-known-secret-778899", new TextEncoder().encode("x"))).name).not.toContain("778899");
+      writeFileSync(join(w, "uploads/8/upload-known-secret-778899.txt"), "x");
+      expect(await code(up.forMessage("8", [{ name: "upload-known-secret-778899.txt" }], { vision: false, limits: { maxWidth: 1, maxHeight: 1, maxBytes: 1 }, maxImages: 0 }))).toBe("secret");
+      // a thumbnail whose bytes hold a known secret (planted by the agent) is refused like forMessage refuses it
+      writeFileSync(join(w, "uploads/8/s.png"), Buffer.concat([Buffer.from(png), Buffer.from("upload-known-secret-778899")]));
+      expect(await up.readImage("8", "s.png")).toBeUndefined();
+      expect(logs.some((l) => l.includes("thumbnail refused") && !l.includes("778899"))).toBe(true);
+      // ASCII secret inside a binary (lossy UTF-8 keeps ASCII)
+      expect(await code(up.save("7", "x.bin", new Uint8Array([0xff, 0, ...new TextEncoder().encode("upload-known-secret-778899"), 0xfe])))).toBe("secret");
+      // unscannable: a stored login token makes a huge base64url run exceed the scan budget
+      setTokenHashSource(() => require("node:crypto").createHash("sha256").update("nope").digest());
+      try { expect(await code(up.save("7", "big.txt", new TextEncoder().encode("A".repeat(43 * 200_000))))).toBe("unscannable"); }
+      finally { setTokenHashSource(undefined); }
+      // per-session cap (5 here): 4 files now in uploads/7
+      await up.save("7", "five.txt", new TextEncoder().encode("5"));
+      expect(await code(up.save("7", "six.txt", new TextEncoder().encode("6")))).toBe("too_many");
+      // a symlinked uploads/<id> (planted by the agent) is refused, never followed
+      mkdirSync(join(w, "elsewhere"), { recursive: true });
+      symlinkSync(join(w, "elsewhere"), join(w, "uploads", "9"));
+      expect(await code(up.save("9", "a.txt", new TextEncoder().encode("a")))).toBe("not_plain");
+      expect(require("node:fs").readdirSync(join(w, "elsewhere"))).toEqual([]);
+      // thumbnails: images only, re-sniffed
+      expect((await up.readImage("7", "a.png"))?.mime).toBe("image/png");
+      expect(await up.readImage("7", "notes.md")).toBeUndefined();
+      expect(await up.readImage("7", "../x")).toBeUndefined();
+      // forMessage: vision -> image part, note lists paths; no vision -> no part, the note says why
+      const lim = { maxWidth: 2000, maxHeight: 2000, maxBytes: 2 * 1024 * 1024 };
+      const v = await up.forMessage("7", [{ name: "a.png" }, { name: "notes.md", display: "노트.md" }], { vision: true, limits: lim, maxImages: 4 });
+      expect([v.images.length, v.images[0]?.mimeType, v.skipped, v.refs.map((r) => [r.name, r.sent, r.image])]).toEqual([1, "image/png", 0, [["a.png", true, true], ["notes.md", false, false]]]);
+      expect(v.note).toContain("- uploads/7/a.png (image/png, ");
+      expect(v.note).toContain("shown to you as an image");
+      expect(v.note).toContain('- uploads/7/notes.md (5 bytes; original name "노트.md")');
+      const nv = await up.forMessage("7", [{ name: "a.png" }, { name: "a-2.png" }], { vision: false, limits: lim, maxImages: 4 });
+      expect([nv.images.length, nv.skipped, nv.note.includes("the current model does not take images")]).toEqual([0, 2, true]);
+      const capped = await up.forMessage("7", [{ name: "a.png" }, { name: "a-2.png" }], { vision: true, limits: lim, maxImages: 1 });
+      expect([capped.images.length, capped.skipped]).toEqual([1, 1]);
+      // missing, swapped for a symlink, invalid, duplicate, too many
+      expect(await code(up.forMessage("7", [{ name: "gone.png" }], { vision: true, limits: lim, maxImages: 4 }))).toBe("not_found");
+      rmSync(join(w, "uploads/7/a-2.png"));
+      symlinkSync(join(w, "uploads/7/a.png"), join(w, "uploads/7/a-2.png"));
+      expect(await code(up.forMessage("7", [{ name: "a-2.png" }], { vision: true, limits: lim, maxImages: 4 }))).toBe("not_found");
+      expect(await up.readImage("7", "a-2.png")).toBeUndefined();
+      expect(await code(up.forMessage("7", [{ name: "../a.png" }], { vision: true, limits: lim, maxImages: 4 }))).toBe("bad_attachment");
+      expect(await code(up.forMessage("7", [{ name: "a.png" }, { name: "a.png" }], { vision: true, limits: lim, maxImages: 4 }))).toBe("bad_attachment");
+      expect(await code(up.forMessage("7", Array.from({ length: 11 }, (_, i) => ({ name: `f${i}.txt` })), { vision: true, limits: lim, maxImages: 4 }))).toBe("too_many_attachments");
+      // an image rewritten as text after upload: no longer an image, not sent
+      writeFileSync(join(w, "uploads/7/file.png"), "now text");
+      const re = await up.forMessage("7", [{ name: "file.png" }], { vision: true, limits: lim, maxImages: 4 });
+      expect([re.images.length, re.refs[0]!.image, re.note.includes("no longer a valid image")]).toEqual([0, false, true]);
+    } finally { h.stop(); }
+  }, 30000);
+
+  test("pi-durable's Photon processor prepares an upload for the model; imageLimitsOf follows the model", async () => {
+    const { createNodePhotonImages } = await import("@earendil-works/pi-durable/images/node");
+    const { imageLimitsOf, MODEL_IMAGE_MAX_B64 } = await import("../src/upload.ts");
+    const p = await createNodePhotonImages({ worker: false });
+    const r = await p.prepare(new Uint8Array(Buffer.from(PNG_1x1, "base64")), "image/png", { maxWidth: 2000, maxHeight: 2000, maxBytes: MODEL_IMAGE_MAX_B64 });
+    expect(r?.mimeType).toBe("image/png");
+    expect(imageLimitsOf(undefined).vision).toBe(false); // unknown model: no image parts
+    expect(imageLimitsOf({ input: ["text"] }).vision).toBe(false);
+    const l = imageLimitsOf({ input: ["text", "image"], inputLimits: { images: { resize: { maxWidth: 1000, maxBytes: 9e9 }, maxPerMessage: 2 } } });
+    expect(l).toEqual({ vision: true, limits: { maxWidth: 1000, maxHeight: 2000, maxBytes: MODEL_IMAGE_MAX_B64 }, maxImages: 2 });
+  });
+
+  test("summarize: attachment entries show text + references only (no note, no base64), queued ones too", async () => {
+    const { summarize } = await import("../src/agent.ts");
+    const att = { name: "a.png", display: "스크린샷.png", path: "uploads/3/a.png", size: 70, mime: "image/png", image: true, sent: true };
+    const content = (t: string | null) => [...(t ? [{ type: "text", text: t }] : []), { type: "text", text: "[Attached files: ...]\n- uploads/3/a.png" }, { type: "image", data: PNG_1x1, mimeType: "image/png" }];
+    const v = {
+      entries: [
+        { kind: "piayn.user", data: { userText: 1, attachments: [att] }, model: [{ role: "user", content: content("look at this") }] },
+        { kind: "piayn.user", data: { userText: 0, attachments: [att, { name: "b.csv", size: 5 }] }, model: [{ role: "user", content: content(null) }] },
+      ],
+      docs: { "pi.inbox": { items: [{ id: 41, mode: "followUp", content: content("later"), entry: { kind: "piayn.user", data: { userText: 1, attachments: [att] } } }] } },
+    };
+    const s = summarize(v);
+    const { path: _p, ...shown } = att; // the UI gets name/display/size/mime/image/sent (the path is uploads/<id>/<name>)
+    expect(s.items).toEqual([
+      { type: "user", text: "look at this", attachments: [shown] },
+      { type: "user", text: "", attachments: [shown, { name: "b.csv", display: "b.csv", size: 5, mime: "", image: false, sent: false }] },
+      { type: "user", text: "later", attachments: [shown], queued: true, id: "41", mode: "followUp" },
+    ]);
+    const j = JSON.stringify(s);
+    expect([j.includes("iVBOR"), j.includes("Attached files")]).toEqual([false, false]);
+  });
+
+  test("lib.js: formatBytes, uploadUrl, attachmentList (DOM only), uploadErrorText, pasteName, title of an attachment-only message", () => {
+    expect([0, 512, 1024, 12.3 * 1024, 1.5 * 1048576].map(UI.formatBytes)).toEqual(["0 B", "512 B", "1.0 KB", "12.3 KB", "1.5 MB"]);
+    expect(UI.uploadUrl("12", "a.png")).toBe("/api/sessions/12/uploads/a.png");
+    for (const [id, n] of [["12", "../x"], ["12", "a b"], ["12", ".hidden"], ["x", "a.png"], ["12", undefined]]) expect(UI.uploadUrl(id, n)).toBeUndefined();
+    const row = UI.attachmentList(fakeDoc, "12", [
+      { name: "a.png", display: "<b>shot</b>.png", image: true, sent: true, size: 70 },
+      { name: "b.png", display: "b.png", image: true, sent: false, size: 70 },
+      { name: "r.csv", display: "보고서.csv", image: false, size: 2048 },
+      { name: "../evil.png", display: "evil", image: true, size: 1 }, // invalid name: a chip, never a URL
+    ]);
+    const html = ser(row);
+    expect(html).toContain('<a href="/api/sessions/12/uploads/a.png" target="_blank" rel="noopener noreferrer" title="&lt;b>shot&lt;/b>.png" class="att-img">'.replace("&lt;b>shot&lt;/b>", "<b>shot</b>"));
+    expect(html).toContain('<img src="/api/sessions/12/uploads/a.png" alt="<b>shot</b>.png" loading="lazy" decoding="async">');
+    expect(html).toContain("이미지가 모델에 전달되지 않았어요");
+    expect(html).toContain('<span class="att-name">보고서.csv</span><span class="att-size">2.0 KB</span>');
+    expect(html).not.toContain("evil.png\"");
+    expect(row.children.map((c: any) => c.nodeName)).toEqual(["A", "A", "SPAN", "SPAN"]);
+    expect(UI.uploadErrorText("secret")).toBe("서버의 비밀 값이 들어 있어 거부됐어요");
+    expect(UI.uploadErrorText("too_large")).toBe("파일이 너무 커요 (최대 10MB)");
+    expect(UI.uploadErrorText("weird", "boom")).toBe("업로드 실패 (boom)");
+    expect(UI.uploadErrorText("toString", "x")).toBe("업로드 실패 (x)"); // no prototype keys
+    const d = new Date(2026, 9, 18, 14, 2, 33);
+    expect([UI.pasteName("image.png", "image/png", d), UI.pasteName("blob", "image/jpeg", d), UI.pasteName("", "", d), UI.pasteName("memo.txt", "text/plain", d)])
+      .toEqual(["paste-20261018-140233.png", "paste-20261018-140233.jpg", "paste-20261018-140233.png", "memo.txt"]);
+    expect(UI.titleFromState({ items: [{ type: "user", text: "", attachments: [{ display: "a.png" }, { display: "b.csv" }] }] })).toBe("a.png, b.csv");
+    expect([UI.RETRYABLE.has("network"), UI.RETRYABLE.has("secret")]).toEqual([true, false]);
+  });
+
+  test("server: upload + thumbnail routes, per-route body caps (declared and chunked), attachments in messages and state", async () => {
+    const h = join(tmp, "f3-server");
+    mkdirSync(join(h, "workspace"), { recursive: true });
+    const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB_SECRET: "f3-server-secret-12345678" }, sandboxVisibleBun(h));
+    try {
+      const O = { origin: s.base, ...J };
+      const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O })).json()).id;
+      const U = `${s.base}/api/sessions/${id}/uploads`;
+      const body = (name: string, data: string) => JSON.stringify({ name, data });
+      // the global checks apply: Origin required, JSON only
+      expect((await fetch(U, { method: "POST", headers: J, body: body("a.png", PNG_1x1) })).status).toBe(403);
+      expect((await fetch(U, { method: "POST", headers: { origin: s.base, "content-type": "text/plain" }, body: body("a.png", PNG_1x1) })).status).toBe(415);
+      // caps: > 14 MiB on the upload route; > 1 MiB elsewhere (also chunked, no Content-Length)
+      const big = await fetch(U, { method: "POST", headers: O, body: "x".repeat(14 * 1024 * 1024 + 10) });
+      expect(big.status).toBe(413);
+      expect((await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: "x".repeat(1.5 * 1024 * 1024) }) })).status).toBe(413);
+      const chunk = new TextEncoder().encode("x".repeat(64 * 1024));
+      let sent = 0;
+      const stream = new ReadableStream({ pull(c) { if (sent >= 32) c.close(); else { sent++; c.enqueue(chunk); } } }); // 2 MiB
+      expect((await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: stream, duplex: "half" } as any)).status).toBe(413);
+      // a file over 10 MiB decoded, bad base64, missing fields
+      expect((await (await fetch(U, { method: "POST", headers: O, body: body("x.bin", "A".repeat(Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4)) })).json()).code).toBe("too_large");
+      expect((await (await fetch(U, { method: "POST", headers: O, body: body("x.bin", "a$b=") })).json()).code).toBe("bad_data");
+      expect((await fetch(U, { method: "POST", headers: O, body: JSON.stringify({ name: "x" }) })).status).toBe(400);
+      // upload a PNG and a text file
+      const up = await fetch(U, { method: "POST", headers: O, body: body("내 스크린샷.png", PNG_1x1) });
+      const img = await up.json();
+      expect([up.status, img]).toEqual([201, { name: "file.png", display: "내 스크린샷.png", path: `uploads/${id}/file.png`, size: 70, mime: "image/png", image: true }]);
+      const txt = await (await fetch(U, { method: "POST", headers: O, body: body("notes.txt", Buffer.from("hello\n").toString("base64")) })).json();
+      expect(txt).toMatchObject({ name: "notes.txt", mime: "text/plain", image: false });
+      expect(readFileSync(join(h, "workspace", "uploads", id, "file.png")).toString("base64")).toBe(PNG_1x1);
+      // a file holding the server's secret is refused
+      const sec = await fetch(U, { method: "POST", headers: O, body: body("s.txt", Buffer.from("k=f3-server-secret-12345678").toString("base64")) });
+      expect([sec.status, (await sec.json()).code]).toEqual([400, "secret"]);
+      // thumbnail: sniffed type, nosniff, CORP, no-store; cross-site refused; text and unknown names 404
+      const g = await fetch(`${U}/file.png`);
+      expect([g.status, g.headers.get("content-type"), g.headers.get("x-content-type-options"), g.headers.get("cross-origin-resource-policy"), g.headers.get("cache-control")])
+        .toEqual([200, "image/png", "nosniff", "same-origin", "private, no-store"]);
+      expect(Buffer.from(await g.arrayBuffer()).toString("base64")).toBe(PNG_1x1);
+      expect((await fetch(`${U}/file.png`, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+      expect((await fetch(`${U}/file.png`, { headers: { "sec-fetch-site": "same-origin" } })).status).toBe(200);
+      expect((await fetch(`${U}/notes.txt`)).status).toBe(404);
+      expect((await fetch(`${U}/nope.png`)).status).toBe(404);
+      expect((await fetch(`${s.base}/api/sessions/99999/uploads/file.png`)).status).toBe(404);
+      // /api/me: the stub takes images
+      expect(await (await fetch(`${s.base}/api/me`)).json()).toMatchObject({ vision: true, uploadMax: 10 * 1024 * 1024 });
+      // stub mode: the provider page route answers (unconfigured here) while inference stays on the stub
+      expect([(await fetch(`${s.base}/api/me`).then((r) => r.json())).provider.configured, (await fetch(`${s.base}/api/provider`).then((r) => r.json())).configured]).toEqual([true, false]);
+      // message with attachments only: accepted, image sent, state carries references only
+      const msg = await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: "", attachments: [{ name: "file.png", display: "내 스크린샷.png" }, { name: "notes.txt" }] }) });
+      expect([msg.status, (await msg.json()).images]).toEqual([202, { sent: 1, skipped: 0 }]);
+      let st: any = {};
+      for (let i = 0; i < 100; i++) { st = await (await fetch(`${s.base}/api/sessions/${id}/state`)).json(); if (!st.busy && st.items?.some((x: any) => x.type === "assistant")) break; await Bun.sleep(100); }
+      const user = st.items.find((x: any) => x.type === "user");
+      expect(user).toMatchObject({ text: "", attachments: [{ name: "file.png", display: "내 스크린샷.png", image: true, sent: true }, { name: "notes.txt", image: false }] });
+      expect(JSON.stringify(st).includes("iVBOR")).toBe(false);
+      expect(st.items.find((x: any) => x.type === "assistant").text).toContain(`uploads/${id}/file.png`); // the stub echoes the note
+      const list = await (await fetch(`${s.base}/api/sessions`)).json();
+      expect(list.sessions.find((x: any) => x.id === id).title).toBe("내 스크린샷.png, notes.txt");
+      // empty text without attachments, bad / missing attachments
+      expect((await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: " " }) })).status).toBe(400);
+      const miss = await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: "x", attachments: [{ name: "nope.png" }] }) });
+      expect([miss.status, (await miss.json()).code]).toEqual([400, "not_found"]);
+      expect((await (await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: "x", attachments: "a" }) })).json()).code).toBe("bad_attachment");
+      // the agent overwrites the image with text: the thumbnail is gone (sniffed on every request)
+      await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: `STUB_BASH:printf text > uploads/${id}/file.png` }) });
+      let code = 200;
+      for (let i = 0; i < 100 && code === 200; i++) { await Bun.sleep(100); code = (await fetch(`${U}/file.png`)).status; }
+      expect(code).toBe(404);
+      expect(s.log()).toContain(`upload in session ${id}: uploads/${id}/file.png (70 bytes, image/png)`);
+      expect(s.log()).not.toContain("f3-server-secret-12345678");
+    } finally { await s.stop(); }
+  }, 90000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Stage 2.2: provider page (src/provider.ts). A local fake CLIProxyAPI serves both list endpoints and a minimal OpenAI
+// chat stream. The key is a dummy; the real key is never used here.
+describe("Stage 2.2 provider", () => {
+  const DUMMY = "DUMMY-NOT-REAL-cliproxy-0123456789abcdef";
+  const DUMMY2 = "DUMMY-NOT-REAL-second-key-9876543210zyxw";
+  type Hit = { path: string; auth: string | null; body?: string };
+  type Fake = { url: string; hits: Hit[]; cancels: number; mode: string; models: { id: string; owned_by: string }[]; rich?: any; listDelayMs: number; tag: string; stop: () => void };
+  const fake = (tag: string, models: { id: string; owned_by: string }[] = []): Fake => {
+    const f: Fake = { url: "", hits: [], cancels: 0, mode: "normal", models, rich: undefined, listDelayMs: 0, tag, stop: () => {} };
+    const srv = Bun.serve({
+      hostname: "127.0.0.1", port: 0, idleTimeout: 30,
+      async fetch(req) {
+        const u = new URL(req.url);
+        const body = req.method === "POST" ? await req.text() : undefined;
+        f.hits.push({ path: u.pathname + u.search, auth: req.headers.get("authorization"), body });
+        if (u.pathname === "/v1/models") {
+          if (f.listDelayMs) await Bun.sleep(f.listDelayMs);
+          const rich = u.searchParams.get("client_version") === "pi";
+          if (f.mode === "401") return new Response(`{"error":"bad key ${req.headers.get("authorization")}"}`, { status: 401 });
+          if (f.mode === "html") return new Response("<html>login</html>", { headers: { "content-type": "text/html" } });
+          if (f.mode === "hang") { await new Promise(() => {}); }
+          if (f.mode === "redirect") return new Response("", { status: 302, headers: { location: (f as any).target } });
+          if (f.mode === "big-declared") return new Response("x".repeat(2 << 20), { headers: { "content-type": "application/json" } });
+          if (f.mode === "big-chunked") {
+            let n = 0;
+            const chunk = new TextEncoder().encode("[" + "1,".repeat(32 * 1024));
+            return new Response(new ReadableStream({ pull(c) { if (n++ > 200) c.close(); else c.enqueue(chunk); }, cancel() { f.cancels++; } }), { headers: { "content-type": "application/json" } });
+          }
+          if (rich) {
+            if (f.mode === "rich-hang") { await new Promise(() => {}); }
+            if (f.mode === "rich-404" || !f.rich) return new Response("nope", { status: 404 });
+            return Response.json(f.rich);
+          }
+          return Response.json({ object: "list", data: f.models.map((m) => ({ ...m, object: "model" })) });
+        }
+        if (u.pathname === "/v1/chat/completions") {
+          const b = JSON.parse(body || "{}");
+          const last = JSON.stringify(b.messages?.[b.messages.length - 1] ?? "");
+          const parts: string[] = [`${f.tag}:model:${b.model} `];
+          if (last.includes("ECHO_KEY")) parts.push(`the key is ${req.headers.get("authorization")?.slice(7)} ok `);
+          const slow = last.includes("SLOW_REPLY");
+          if (slow) for (let i = 0; i < 30; i++) parts.push(`w${i} `);
+          parts.push("end-of-reply");
+          const enc = new TextEncoder();
+          const chunk = (o: unknown) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
+          return new Response(new ReadableStream({
+            async start(c) {
+              for (const p of parts) {
+                c.enqueue(chunk({ id: "c1", object: "chat.completion.chunk", created: 1, model: b.model, choices: [{ index: 0, delta: { role: "assistant", content: p }, finish_reason: null }] }));
+                if (slow) await Bun.sleep(100);
+              }
+              c.enqueue(chunk({ id: "c1", object: "chat.completion.chunk", created: 1, model: b.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }));
+              c.enqueue(enc.encode("data: [DONE]\n\n"));
+              c.close();
+            },
+          }), { headers: { "content-type": "text/event-stream" } });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    f.url = `http://127.0.0.1:${srv.port}`;
+    f.stop = () => srv.stop(true);
+    return f;
+  };
+  // Optional: a directory holding models-plain.json / models-pi.json saved from a real CLIProxyAPI (no key inside).
+  const samples = process.env.CLIPROXY_SAMPLES_DIR ?? "";
+
+  test("normalizeBaseUrl (server and lib.js agree): forms accepted and stripped; bad schemes, userinfo, query, hash refused", async () => {
+    const { normalizeBaseUrl } = await import("../src/provider.ts");
+    const ok: [string, string][] = [
+      [" http://127.0.0.1:8317/v1/ ", "http://127.0.0.1:8317"], ["http://127.0.0.1:8317", "http://127.0.0.1:8317"], ["https://proxy.example/api/v1", "https://proxy.example/api"],
+      ["http://[::1]:8317/", "http://[::1]:8317"], ["HTTP://Host:80/v1", "http://host"],
+    ];
+    for (const [i, o] of ok) { expect(normalizeBaseUrl(i)).toBe(o); expect(UI.normalizeBaseUrl(i)).toEqual({ ok: true, url: o }); }
+    for (const bad of ["", "ftp://x", "javascript:alert(1)", "http://u:p@h", "http://h/?a=1", "http://h/#x", "http://h /v1", "x".repeat(10), `http://h/${"a".repeat(2050)}`, "file:///etc/passwd"]) {
+      expect(() => normalizeBaseUrl(bad)).toThrow();
+      expect(UI.normalizeBaseUrl(bad).ok).toBe(false);
+    }
+    expect(() => normalizeBaseUrl(42)).toThrow();
+  });
+
+  test("mapCatalog: all models kept, api/baseUrl per owner or claude prefix, defaults, clamps, thinking map, no large fields", async () => {
+    const { mapCatalog } = await import("../src/provider.ts");
+    const plain = { data: [
+      { id: "claude-x", owned_by: "anthropic" }, { id: "devin/claude-y", owned_by: "anthropic" }, { id: "claude-opus-5-5-high", owned_by: "antigravity" },
+      { id: "gpt-z", owned_by: "openai" }, { id: "img-1", owned_by: "openai" }, { id: "plain-only", owned_by: "xai" }, { id: "bad id with space", owned_by: "x" },
+      { id: "gpt-z", owned_by: "openai" }, { id: "<script>", owned_by: "x" }, { id: "grok-big", owned_by: "y".repeat(80) },
+    ] };
+    const rich = { models: [
+      { slug: "gpt-z", display_name: "GPT Z", context_window: 272000, max_tokens: 128000, input_modalities: ["text", "image"], supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }, { effort: "xhigh" }], base_instructions: "HUGE-INSTRUCTIONS", model_messages: { a: "HUGE" } },
+      { slug: "img-1", context_window: 500000, max_tokens: null, supported_reasoning_levels: [{ effort: "minimal" }], visibility: "hide" },
+      { slug: "grok-big", context_window: 500000, max_tokens: 500000, supported_reasoning_levels: [{ effort: "none" }] },
+      { slug: "claude-x", context_window: 200000, max_tokens: 64000, supported_reasoning_levels: [{ effort: "low" }] },
+      { slug: "not-in-plain", display_name: "ghost" },
+    ] };
+    const r = mapCatalog(plain, rich, "http://h:1", "@piayn/stored-key");
+    const ms: any[] = (r.json as any).providers.cliproxyapi.models;
+    const by = (id: string) => ms.find((m) => m.id === id);
+    expect([r.count, r.skipped, r.metadata, ms.map((m) => m.id).includes("not-in-plain")]).toEqual([7, 2, "rich", false]);
+    expect([by("claude-x").api, by("claude-x").baseUrl, by("devin/claude-y").api, by("claude-opus-5-5-high").api, by("gpt-z").api, by("gpt-z").baseUrl])
+      .toEqual(["anthropic-messages", "http://h:1", "anthropic-messages", "anthropic-messages", "openai-completions", "http://h:1/v1"]);
+    expect(by("gpt-z")).toMatchObject({ name: "GPT Z", contextWindow: 272000, maxTokens: 128000, input: ["text", "image"], reasoning: true, thinkingLevelMap: { minimal: null, medium: null, xhigh: "xhigh" }, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+    expect(by("gpt-z").thinkingLevelMap.max).toBeUndefined();
+    expect(by("img-1")).toMatchObject({ maxTokens: 16000, hidden: true, reasoning: true });
+    expect(by("grok-big")).toMatchObject({ maxTokens: 500000, contextWindow: 500000, reasoning: false, ownedBy: "unknown" });
+    expect(by("plain-only")).toMatchObject({ name: "plain-only", contextWindow: 128000, maxTokens: 16000, input: ["text"], reasoning: false });
+    expect(by("claude-x").thinkingLevelMap).toBeUndefined(); // anthropic-messages ignores the map
+    const text = JSON.stringify(r.json);
+    expect([text.includes("HUGE"), text.includes("base_instructions")]).toEqual([false, false]);
+    expect(ms.map((m) => `${m.ownedBy}/${m.id}`)).toEqual([...ms.map((m) => `${m.ownedBy}/${m.id}`)].sort());
+    const basic = mapCatalog(plain, undefined, "http://h:1", "$K", { headers: { "X-Title": "piayn" } });
+    expect([basic.metadata, (basic.json as any).providers.cliproxyapi.apiKey, (basic.json as any).providers.cliproxyapi.headers]).toEqual(["basic", "$K", { "X-Title": "piayn" }]);
+  });
+
+  test.skipIf(!samples || !existsSync(join(samples, "models-pi.json")))("mapCatalog on the saved CLIProxyAPI samples: 109 models, small output, lib groups", async () => {
+    const { mapCatalog } = await import("../src/provider.ts");
+    const plain = JSON.parse(readFileSync(join(samples, "models-plain.json"), "utf8"));
+    const rich = JSON.parse(readFileSync(join(samples, "models-pi.json"), "utf8"));
+    const r = mapCatalog(plain, rich, "http://127.0.0.1:8317", "@piayn/stored-key");
+    const text = JSON.stringify(r.json, null, 2);
+    const ms: any[] = (r.json as any).providers.cliproxyapi.models;
+    expect([r.count, r.metadata, text.length < 100_000, text.includes("base_instructions")]).toEqual([109, "rich", true, false]);
+    expect(ms.filter((m) => m.api === "anthropic-messages").length).toBeGreaterThanOrEqual(26);
+    for (const m of ms) expect(m.maxTokens).toBeLessThanOrEqual(m.contextWindow);
+    const groups = UI.groupModels(ms.map((m) => ({ ...m, vision: m.input.includes("image") })));
+    expect(groups.reduce((n: number, g: any) => n + g.models.length, 0)).toBe(109);
+    expect(groups[groups.length - 1].hidden).toBe(true);
+    console.log(`samples: ${r.count} models, ${text.length} bytes, groups ${groups.map((g: any) => `${g.label}:${g.models.length}`).join(" ")}`);
+  });
+
+  test("resolveKey: $VAR works; the stored-key reference reads the key file, only for its own address; plaintext / other refs refused", async () => {
+    const { resolveKey, STORED_KEY_REF } = await import("../src/models.ts");
+    const kp = join(tmp, "s22-key");
+    process.env.S22_KEY = "env-value-0123456789abcdef";
+    try { expect(resolveKey("$S22_KEY", ["http://anywhere/v1"])).toBe("env-value-0123456789abcdef"); } finally { delete process.env.S22_KEY; }
+    expect(() => resolveKey(STORED_KEY_REF, ["http://h:1/v1"], kp)).toThrow("no stored key");
+    writeFileSync(kp, JSON.stringify({ v: 1, baseUrl: "http://h:1", apiKey: DUMMY }), { mode: 0o600 });
+    expect(resolveKey(STORED_KEY_REF, ["http://h:1/v1", "http://h:1"], kp)).toBe(DUMMY);
+    expect(() => resolveKey(STORED_KEY_REF, ["http://h:1/v1", "http://evil:1/v1"], kp)).toThrow("belongs to http://h:1");
+    expect(() => resolveKey(DUMMY, [], kp)).toThrow("plaintext keys are refused");
+    expect(() => resolveKey("@piayn/other", [], kp)).toThrow("plaintext keys are refused");
+    expect(() => resolveKey("!cat /etc/passwd", [], kp)).toThrow();
+    expect(maskAll(`x ${DUMMY} y`)).not.toContain(DUMMY); // registered for masking when read
+  });
+
+  test("fetchCatalog: Bearer key, 401, HTML, oversize (declared and chunked: read stops), timeout, redirect never followed, unreachable, rich failure", async () => {
+    const { fetchCatalog, ProviderError } = await import("../src/provider.ts");
+    const a = fake("A", [{ id: "fa-1", owned_by: "test" }]), b = fake("B", [{ id: "fb-1", owned_by: "test" }]);
+    try {
+      const ok = await fetchCatalog(a.url, DUMMY);
+      expect([ok.plain.data.length, ok.rich, ok.richError, a.hits[0].auth, a.hits[0].path, a.hits[1].path]).toEqual([1, undefined, "http_error", `Bearer ${DUMMY}`, "/v1/models", "/v1/models?client_version=pi"]);
+      a.rich = { models: [{ slug: "fa-1", display_name: "FA" }] };
+      expect((await fetchCatalog(a.url, DUMMY)).rich.models.length).toBe(1);
+      const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { expect(e).toBeInstanceOf(ProviderError); expect(e.message).not.toContain(DUMMY); return `${e.code}/${e.status}`; } };
+      a.mode = "401";
+      expect(await code(fetchCatalog(a.url, DUMMY))).toBe("unauthorized/502");
+      a.mode = "html";
+      expect(await code(fetchCatalog(a.url, DUMMY))).toBe("bad_json/502");
+      a.mode = "big-declared";
+      expect(await code(fetchCatalog(a.url, DUMMY))).toBe("too_large/502");
+      a.mode = "big-chunked";
+      expect(await code(fetchCatalog(a.url, DUMMY))).toBe("too_large/502");
+      for (let i = 0; i < 20 && a.cancels === 0; i++) await Bun.sleep(50);
+      expect(a.cancels).toBeGreaterThan(0); // the read stopped at the cap
+      a.mode = "hang";
+      const t0 = performance.now();
+      expect(await code(fetchCatalog(a.url, DUMMY, { timeoutMs: 300 }))).toBe("timeout/504");
+      expect(performance.now() - t0).toBeLessThan(2000);
+      a.mode = "redirect"; (a as any).target = `${b.url}/v1/models`;
+      expect(await code(fetchCatalog(a.url, DUMMY))).toBe("redirect/502");
+      expect(b.hits.length).toBe(0); // the key never went to the redirect target
+      expect(await code(fetchCatalog("http://127.0.0.1:1", DUMMY))).toBe("unreachable/502");
+      a.mode = "normal"; a.models = [];
+      expect(await code(fetchCatalog(a.url, DUMMY))).toBe("empty/502");
+    } finally { a.stop(); b.stop(); }
+  }, 30000);
+
+  test("ProviderStore: save writes key (600, with its address), models.json (stored-key ref) and provider.json; hot swap in the same registry; busy; managed externally", async () => {
+    const { ProviderStore, ProviderError } = await import("../src/provider.ts");
+    const { createModels } = await import("@earendil-works/pi-ai/models");
+    const dir = join(tmp, "s22-store"); mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 });
+    const logs: string[] = [];
+    const a = fake("A", [{ id: "fa-1", owned_by: "test" }, { id: "fa-2", owned_by: "test" }]), b = fake("B", [{ id: "fb-1", owned_by: "test" }]);
+    try {
+      const st = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: (...x) => logs.push(x.join(" ")), managedExternally: false });
+      expect(st.load()).toEqual({});
+      expect(st.status).toBe("unconfigured");
+      const reg = createModels();
+      st.attach(reg as any);
+      const err = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e instanceof ProviderError ? `${e.code}/${e.status}` : String(e); } };
+      expect(await err(st.save({ baseUrl: a.url }))).toBe("key_required/400");
+      expect(await err(st.save({ baseUrl: a.url, apiKey: "has space inside" }))).toBe("bad_key/400");
+      expect(await err(st.save({ baseUrl: "ftp://x", apiKey: DUMMY }))).toBe("invalid_url/400");
+      await st.save({ baseUrl: `${a.url}/v1/`, apiKey: DUMMY });
+      expect([st.status, mode(join(dir, "data", "provider-key")), mode(join(dir, "models.json")), mode(join(dir, "data", "provider.json"))]).toEqual(["ready", "600", "600", "600"]);
+      expect(JSON.parse(readFileSync(join(dir, "data", "provider-key"), "utf8"))).toEqual({ v: 1, baseUrl: a.url, apiKey: DUMMY });
+      expect(JSON.parse(readFileSync(join(dir, "models.json"), "utf8")).providers.cliproxyapi.apiKey).toBe("@piayn/stored-key");
+      expect(readFileSync(join(dir, "models.json"), "utf8")).not.toContain(DUMMY);
+      expect(readFileSync(join(dir, "data", "provider.json"), "utf8")).not.toContain(DUMMY);
+      expect([reg.getModel("cliproxyapi", "fa-1")?.id, st.modelRef()?.modelId]).toEqual(["fa-1", "fa-1"]);
+      await st.setModel("fa-2");
+      expect(st.modelRef()?.modelId).toBe("fa-2");
+      expect(await err(st.setModel("nope"))).toBe("unknown_model/400");
+      // another address without the key: refused, the other host is never contacted
+      expect(await err(st.save({ baseUrl: b.url }))).toBe("key_required/400");
+      expect(b.hits.length).toBe(0);
+      await st.save({ baseUrl: b.url, apiKey: DUMMY2 });
+      expect([reg.getModel("cliproxyapi", "fa-1"), reg.getModel("cliproxyapi", "fb-1")?.id, st.modelRef()?.modelId, st.publicStatus().model.savedMissing]).toEqual([undefined, "fb-1", "fb-1", true]);
+      // concurrent refreshes: one runs, the other is refused while it runs
+      b.listDelayMs = 300;
+      const [r1, r2] = await Promise.all([err(st.refresh()), err(st.refresh())]);
+      expect([r1, r2].sort()).toEqual(["busy/409", "ok"]);
+      b.listDelayMs = 0;
+      // a failed refresh keeps the last good list and reports the error
+      b.mode = "401";
+      expect(await err(st.refresh())).toBe("unauthorized/502");
+      const ps = st.publicStatus();
+      expect([ps.configured, ps.modelCount, ps.lastError?.code, JSON.stringify(ps).includes(DUMMY2), JSON.stringify(ps).includes(DUMMY), ps.keyStored]).toEqual([true, 1, "unauthorized", false, false, true]);
+      expect(logs.join("\n")).not.toContain(DUMMY2);
+      const ext = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: () => {}, managedExternally: true });
+      ext.load();
+      expect(await err(ext.save({ baseUrl: b.url, apiKey: DUMMY2 }))).toBe("managed_externally/409");
+      expect(await err(ext.setModel("fb-1"))).toBe("managed_externally/409");
+      const pinned = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: () => {}, managedExternally: false, pinned: "x-pinned", pinnedSource: "env" });
+      pinned.load();
+      expect([pinned.modelRef()?.modelId, pinned.modelSource(), await err(pinned.setModel("fb-1"))]).toEqual(["x-pinned", "env", "model_pinned/409"]);
+    } finally { a.stop(); b.stop(); }
+  }, 30000);
+
+  test("fetchCatalog: one deadline for both requests (a slow detailed list cannot double the stated timeout)", async () => {
+    const { fetchCatalog } = await import("../src/provider.ts");
+    const a = fake("A", [{ id: "fa-1", owned_by: "test" }]);
+    try {
+      a.mode = "rich-hang"; a.listDelayMs = 300;
+      const t0 = performance.now();
+      const r = await fetchCatalog(a.url, DUMMY, { timeoutMs: 700 });
+      const took = performance.now() - t0;
+      expect([r.plain.data.length, r.rich, r.richError]).toEqual([1, undefined, "timeout"]);
+      expect(took).toBeLessThan(950); // separate deadlines: 300 + 300 + 700 = 1300
+    } finally { a.stop(); }
+  }, 15000);
+
+  test("ProviderStore: a stale provider.json never redirects a hand-written env key; failed saves do not register the typed key", async () => {
+    const { ProviderStore, ProviderError } = await import("../src/provider.ts");
+    const { maskAll, containsKnownSecret } = await import("../src/mask.ts");
+    const dir = join(tmp, "s22-stale"); mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 });
+    const a = fake("A", [{ id: "fa-1", owned_by: "test" }]), b = fake("B", [{ id: "fb-1", owned_by: "test" }]);
+    const ENV = "S22_HW_KEY", HW = "DUMMY-NOT-REAL-handwritten-5555aaaa";
+    process.env[ENV] = HW;
+    try {
+      const opts = { dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: () => {}, managedExternally: false };
+      const st = new ProviderStore(opts);
+      st.load();
+      await st.save({ baseUrl: a.url, apiKey: DUMMY }); // page save to A: provider.json and the key file name A
+      // the operator goes back to a hand-written env-ref file for B (piayn init --import-pi --force / a .bak)
+      writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: `${b.url}/v1`, api: "openai-completions", apiKey: `$${ENV}`, headers: { "X-Title": "piayn" }, models: [{ id: "fb-1" }] } } }), { mode: 0o600 });
+      const st2 = new ProviderStore(opts);
+      expect(st2.load()).toEqual({});
+      const ps = st2.publicStatus();
+      expect([ps.baseUrl, ps.source, ps.managed, ps.fetchedAt, ps.metadata]).toEqual([b.url, "env", false, null, null]);
+      const aHits = a.hits.length;
+      await st2.refresh();
+      expect(a.hits.length).toBe(aHits); // A never saw the env key
+      expect(b.hits.filter((x) => x.path.startsWith("/v1/models")).map((x) => x.auth)).toEqual([`Bearer ${HW}`, `Bearer ${HW}`]);
+      const gen = JSON.parse(readFileSync(join(dir, "models.json"), "utf8")).providers.cliproxyapi;
+      expect([gen.piaynGenerated.source, gen.apiKey, gen.headers]).toEqual([b.url, `$${ENV}`, { "X-Title": "piayn" }]);
+      // the env key cannot be pointed at A without typing a key
+      const err = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e instanceof ProviderError ? e.code : String(e); } };
+      expect(await err(st2.save({ baseUrl: a.url }))).toBe("key_required");
+      // a save that fails (unreachable) leaves the typed value out of the mask set
+      const junk = "workspace-file-s22-0042";
+      expect(await err(st2.save({ baseUrl: "http://127.0.0.1:1", apiKey: junk }))).toBe("unreachable");
+      expect([maskAll(`cat ${junk}.txt`), containsKnownSecret(`cat ${junk}.txt`)]).toEqual([`cat ${junk}.txt`, false]);
+    } finally { delete process.env[ENV]; a.stop(); b.stop(); }
+  }, 30000);
+
+  test("server: starts without models.json, provider routes, save, model change and new address apply without restart, key never leaks", async () => {
+    const h = join(tmp, "s22-srv");
+    const a = fake("A", [{ id: "fa-1", owned_by: "test" }, { id: "fa-2", owned_by: "test" }]), b = fake("B", [{ id: "fb-1", owned_by: "test" }]);
+    const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB: "", PIAYN_PROVIDER_TIMEOUT_MS: "3000" });
+    const bodies: string[] = [];
+    const call = async (path: string, init: RequestInit = {}) => { const r = await fetch(`${s.base}${path}`, init); const t = await r.text(); bodies.push(t); let j: any = {}; try { j = JSON.parse(t); } catch {} return { status: r.status, j }; };
+    const O = { origin: s.base }, OJ = { ...O, ...J };
+    const post = (path: string, body: unknown, headers: Record<string, string> = OJ) => call(path, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
+    const reply = async (id: string, text: string, want: string) => {
+      const sent = await post(`/api/sessions/${id}/messages`, { text });
+      expect(sent.status).toBe(202);
+      let st: any = {};
+      for (let i = 0; i < 150; i++) {
+        st = (await call(`/api/sessions/${id}/state`)).j;
+        const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant" || x.type === "note");
+        if (!st.busy && last && JSON.stringify(last).includes(want)) return last.text as string;
+        await Bun.sleep(100);
+      }
+      throw new Error(`no reply containing ${want}: ${JSON.stringify(st).slice(-600)}`);
+    };
+    try {
+      expect(s.log()).toContain("provider not configured");
+      expect(s.log()).toContain("(provider not configured)");
+      const me0 = (await call("/api/me")).j;
+      expect([me0.model, me0.provider.configured, me0.provider.status]).toEqual(["", false, "unconfigured"]);
+      const id = (await post("/api/sessions", {})).j.id;
+      expect(id).toBeDefined();
+      const refused = await post(`/api/sessions/${id}/messages`, { text: "hi" });
+      expect([refused.status, refused.j.code]).toEqual([409, "provider_unconfigured"]);
+      const g0 = (await call("/api/provider")).j;
+      expect([g0.configured, g0.keyStored, g0.modelCount, g0.models]).toEqual([false, false, 0, []]);
+      // route checks: Origin, content type, size cap, method, validation
+      expect((await post("/api/provider", { baseUrl: a.url, apiKey: DUMMY }, J)).status).toBe(403);
+      expect((await post("/api/provider", { baseUrl: a.url, apiKey: DUMMY }, { ...O, "content-type": "text/plain" })).status).toBe(415);
+      expect((await post("/api/provider", { baseUrl: a.url, apiKey: "x".repeat(5000) })).status).toBe(413);
+      expect((await post("/api/provider/model", { model: "x".repeat(2000) })).status).toBe(413);
+      expect((await call("/api/provider", { method: "PUT", headers: OJ, body: "{}" })).status).toBe(405);
+      expect((await post("/api/provider", "{bad")).status).toBe(400);
+      const badUrl = await post("/api/provider", { baseUrl: "javascript:alert(1)", apiKey: DUMMY });
+      expect([badUrl.status, badUrl.j.code]).toEqual([400, "invalid_url"]);
+      expect((await post("/api/provider", { baseUrl: a.url })).j.code).toBe("key_required");
+      expect((await post("/api/provider/refresh", {})).j.code).toBe("unconfigured");
+      expect(a.hits.length).toBe(0);
+      // save: every model, files 600, no restart needed
+      const saved = await post("/api/provider", { baseUrl: `${a.url}/v1`, apiKey: DUMMY });
+      expect([saved.status, saved.j.configured, saved.j.modelCount, saved.j.keyStored, saved.j.model.current]).toEqual([200, true, 2, true, "fa-1"]);
+      expect([mode(join(h, "data", "provider-key")), mode(join(h, "models.json")), mode(join(h, "data", "provider.json"))]).toEqual(["600", "600", "600"]);
+      expect(JSON.parse(readFileSync(join(h, "models.json"), "utf8")).providers.cliproxyapi.apiKey).toBe("@piayn/stored-key");
+      const me1 = (await call("/api/me")).j;
+      expect([me1.model, me1.provider.configured, me1.provider.modelAvailable]).toEqual(["cliproxyapi/fa-1", true, true]);
+      expect(await reply(id, "hello", "end-of-reply")).toContain("A:model:fa-1");
+      expect(a.hits.some((x) => x.path === "/v1/chat/completions" && x.auth === `Bearer ${DUMMY}`)).toBe(true);
+      // default model: the next message of an existing session uses it
+      const chosen = await post("/api/provider/model", { model: "fa-2" });
+      expect([chosen.status, chosen.j.model]).toEqual([200, "fa-2"]);
+      expect((await post("/api/provider/model", { model: "nope" })).j.code).toBe("unknown_model");
+      expect(await reply(id, "again", "fa-2")).toContain("A:model:fa-2");
+      // another address: the key must be typed again (never sent to B otherwise); with it, B serves the next message
+      expect((await post("/api/provider", { baseUrl: b.url })).j.code).toBe("key_required");
+      expect(b.hits.length).toBe(0);
+      const moved = await post("/api/provider", { baseUrl: b.url, apiKey: DUMMY2 });
+      expect([moved.status, moved.j.model.current, moved.j.model.savedMissing]).toEqual([200, "fb-1", true]);
+      expect(await reply(id, "third", "B:model")).toContain("B:model:fb-1");
+      // a slow answer keeps streaming through a refresh (the swap does not touch a running request)
+      const slowSent = await post(`/api/sessions/${id}/messages`, { text: "SLOW_REPLY please" });
+      expect(slowSent.status).toBe(202);
+      await Bun.sleep(700);
+      expect((await post("/api/provider/refresh", {})).status).toBe(200);
+      let slow = "";
+      for (let i = 0; i < 100; i++) { const st = (await call(`/api/sessions/${id}/state`)).j; const last = [...st.items].reverse().find((x: any) => x.type === "assistant"); if (!st.busy && last?.text.includes("w29")) { slow = last.text; break; } await Bun.sleep(100); }
+      expect(slow).toContain("w29 end-of-reply");
+      // the upstream echoes the key: stored and shown masked
+      const echoed = await reply(id, "ECHO_KEY", "the key is");
+      expect([echoed.includes("[REDACTED]"), echoed.includes(DUMMY2)]).toEqual([true, false]);
+      // SSE carries the same masked state
+      const ctl = new AbortController();
+      const ev = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ctl.signal });
+      const rd = ev.body!.getReader();
+      const first = new TextDecoder().decode((await rd.read()).value);
+      ctl.abort();
+      bodies.push(first);
+      expect(first).toContain("[REDACTED]");
+      await call("/api/provider");
+      await call("/api/me");
+      // leak sweep: responses, SSE, logs and every file under PIAYN_HOME except the key file
+      for (const k of [DUMMY, DUMMY2]) {
+        expect(bodies.some((t) => t.includes(k))).toBe(false);
+        expect(s.log().includes(k)).toBe(false);
+      }
+      const walk = (d: string): string[] => require("node:fs").readdirSync(d, { withFileTypes: true }).flatMap((e: any) => e.isDirectory() ? walk(join(d, e.name)) : e.isFile() ? [join(d, e.name)] : []);
+      const leaks = walk(h).filter((f) => f !== join(h, "data", "provider-key")).filter((f) => { const t = readFileSync(f); return t.includes(DUMMY) || t.includes(DUMMY2); });
+      expect(leaks).toEqual([]);
+    } finally { await s.stop(); a.stop(); b.stop(); }
+  }, 120000);
+
+  test("server: hand-written $ENV models.json keeps working (source env), --model pins, refresh keeps the reference and backs the file up; unset env var still fatal", async () => {
+    const h = join(tmp, "s22-env");
+    const a = fake("A", [{ id: "fa-1", owned_by: "test" }, { id: "fa-2", owned_by: "test" }]);
+    mkdirSync(h, { recursive: true, mode: 0o700 });
+    writeFileSync(join(h, "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: `${a.url}/v1`, api: "openai-completions", apiKey: "$TEST_CLIPROXY_KEY", headers: { "X-Title": "piayn" }, models: [{ id: "fa-1" }, { id: "fa-2" }] } } }), { mode: 0o600 });
+    const s = await startServer(h, "127.0.0.1", ["--model", "fa-2"], { PIAYN_STUB: "", TEST_CLIPROXY_KEY: DUMMY });
+    const O = { origin: s.base, ...J };
+    try {
+      const me = await (await fetch(`${s.base}/api/me`)).json();
+      expect([me.model, me.provider.configured, me.provider.pinned, me.provider.modelSource]).toEqual(["cliproxyapi/fa-2", true, true, "flag"]);
+      const g = await (await fetch(`${s.base}/api/provider`)).json();
+      expect([g.source, g.envVar, g.keyStored, g.managed, g.baseUrl]).toEqual(["env", "TEST_CLIPROXY_KEY", true, false, a.url]);
+      const pin = await fetch(`${s.base}/api/provider/model`, { method: "POST", headers: O, body: JSON.stringify({ model: "fa-1" }) });
+      expect([pin.status, (await pin.json()).code]).toEqual([409, "model_pinned"]);
+      const r = await fetch(`${s.base}/api/provider/refresh`, { method: "POST", headers: O, body: "{}" });
+      expect(r.status).toBe(200);
+      const cfg = JSON.parse(readFileSync(join(h, "models.json"), "utf8")).providers.cliproxyapi;
+      expect([cfg.apiKey, cfg.headers, !!cfg.piaynGenerated, existsSync(join(h, "data", "provider-key"))]).toEqual(["$TEST_CLIPROXY_KEY", { "X-Title": "piayn" }, true, false]);
+      expect(require("node:fs").readdirSync(h).some((f: string) => f.startsWith("models.json.bak-"))).toBe(true);
+      expect(a.hits.find((x) => x.path === "/v1/models")?.auth).toBe(`Bearer ${DUMMY}`);
+      expect(s.log()).not.toContain(DUMMY);
+    } finally { await s.stop(); a.stop(); }
+    // the same file without its env var: still a startup error, as before
+    const r2 = cli(["serve", "--home", h, "--port", String(TEST_PORT)], { TEST_CLIPROXY_KEY: undefined, PIAYN_STUB: undefined });
+    expect([r2.code !== 0, r2.out.includes("TEST_CLIPROXY_KEY, which is not set")]).toEqual([true, true]);
+  }, 90000);
+
+  test("UI (lib.js): error texts, context sizes, groups, linear filter, model list built from text nodes only; app.js never stores the key", () => {
+    expect(UI.providerErrorText("unauthorized")).toContain("API 키");
+    // a known code is shown in the UI's language (the server's English message is only for unknown codes)
+    expect(UI.providerErrorText("unauthorized", "API key rejected")).toBe(UI.providerErrorText("unauthorized"));
+    expect(UI.providerErrorText("brand_new_code", "server text")).toBe("server text");
+    expect(UI.providerErrorText("http_error", "x", { status: 503 })).toBe("CLIProxyAPI가 오류를 돌려줬어요 (HTTP 503)");
+    expect(UI.providerErrorText("timeout", "", { seconds: 15 })).toBe("15초 안에 응답이 없어 취소했어요");
+    expect(UI.providerErrorText("key_required", "", { baseChanged: true })).toBe("주소를 바꾸면 API 키를 다시 입력해야 해요");
+    expect(UI.providerErrorText("model_pinned", "x", { model: "fa-2" })).toBe("--model / PIAYN_MODEL로 fa-2에 고정돼 있어요");
+    expect(UI.providerWarningText({ warning: "w", warningCode: "short_key", warningParams: { min: 8 } })).toBe("키가 8자보다 짧아 출력·로그에서 가려지지 않아요");
+    expect(UI.providerWarningText({ warning: "plain" })).toBe("plain");
+    expect(UI.providerErrorText("weird")).toContain("weird");
+    expect([UI.fmtContext(1000000), UI.fmtContext(1500000), UI.fmtContext(272000), UI.fmtContext(0), UI.fmtContext(undefined)]).toEqual(["1M", "1.5M", "272K", "", ""]);
+    const models = [
+      { id: "b", name: "B", ownedBy: "zeta", contextWindow: 200000, vision: true, reasoning: true },
+      { id: "a", name: "<img src=x onerror=alert(1)>", ownedBy: "alpha" },
+      { id: "c", name: "C", ownedBy: "" },
+      { id: "img", name: "Image", ownedBy: "alpha", hidden: true },
+    ];
+    const groups = UI.groupModels(models);
+    expect(groups.map((g: any) => [g.label, g.models.length, g.hidden])).toEqual([["alpha", 1, false], ["zeta", 1, false], ["기타", 1, false], ["채팅용이 아닌 모델", 1, true]]);
+    expect(UI.modelTags(models[0])).toEqual(["200K", "이미지", "추론"]);
+    expect([...UI.filterModels(models, "ALPHA")].sort()).toEqual(["a", "img"]);
+    expect([...UI.filterModels(models, "")].length).toBe(4);
+    const t0 = performance.now();
+    UI.filterModels(Array.from({ length: 2000 }, (_, i) => ({ id: `m${i}`, name: "x".repeat(50), ownedBy: "o" })), "q".repeat(100000));
+    expect(performance.now() - t0).toBeLessThan(1000);
+    const frag = UI.modelListDom(fakeDoc, groups, "b");
+    const html = frag.childNodes.map(ser).join("");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)>");
+    expect(html).not.toContain("<img");
+    expect((html.match(/checked=""/g) ?? []).length).toBe(1);
+    expect(frag.childNodes[3].nodeName).toBe("DETAILS");
+    const st = UI.providerStatus({ modelCount: 3, fetchedAt: Date.now(), keyStored: true, source: "stored" });
+    expect([st.meta, st.keyPlaceholder, st.level]).toEqual(["모델 3개 · 방금 불러옴", "저장된 키 사용 중", "ok"]);
+    expect(UI.providerStatus({ source: "env", envVar: "K", keyStored: true }).keyHint).toContain("환경 변수 K");
+    expect(UI.lockText("flag", "m")).toContain("--model");
+    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    for (const line of app.split("\n").filter((l) => /localStorage|sessionStorage|console\./.test(l))) expect(line).not.toMatch(/pv-key|apiKey/);
+    expect(app).toContain('$("pv-key").value = ""');
+  });
+});
+
+// i18n: public/i18n.js (runtime) + public/i18n/<locale>.js (dictionaries; ko is the source). Locale list: src/static.ts.
+describe("i18n (web UI languages)", () => {
+  const dicts = (globalThis as any).PiaynLocales as Record<string, Record<string, string>>;
+  const KO = dicts.ko;
+  /** Placeholder names of a value: {name}, the variable of {x, plural, ...} and the {names} inside its forms. */
+  const placeholders = (v: string) => new Set([...v.matchAll(/\{\s*(\w+)\s*(?:,\s*plural\s*,|\})/g)].map((m) => m[1]));
+  /** Plural groups of a value: [variable, [categories]]. */
+  const plurals = (v: string) => [...v.matchAll(/\{\s*(\w+)\s*,\s*plural\s*,((?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => [m[1], [...m[2].matchAll(/(=\d+|zero|one|two|few|many|other)\s*\{/g)].map((c) => c[1])] as const);
+  const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
+
+  test("locales: one list (src/static.ts = public/i18n.js), every dictionary registered, lang.name in its own script", () => {
+    expect([...I18N_LOCALES]).toEqual(I18N.LOCALES);
+    expect(Object.keys(dicts).sort()).toEqual([...I18N_LOCALES].sort());
+    expect(I18N_LOCALES.map((l) => I18N.nameOf(l))).toEqual(["한국어", "English", "日本語", "简体中文"]);
+    expect(I18N.locale()).toBe("ko"); // the source locale under bun (no navigator.languages, no localStorage)
+  });
+
+  test("parity: every locale has exactly ko's keys (same order), string values, the same placeholders and valid plurals", () => {
+    const keys = Object.keys(KO);
+    expect(keys.length).toBeGreaterThan(200);
+    for (const l of I18N_LOCALES) {
+      const d = dicts[l];
+      expect(Object.keys(d)).toEqual(keys);
+      for (const k of keys) {
+        expect(typeof d[k]).toBe("string");
+        expect([l, k, [...placeholders(d[k])].sort()]).toEqual([l, k, [...placeholders(KO[k])].sort()]);
+        for (const [v, cats] of plurals(d[k])) {
+          expect([l, k, v, cats.includes("other")]).toEqual([l, k, v, true]);
+        }
+        expect([l, k, (d[k].match(/\{/g) ?? []).length]).toEqual([l, k, (d[k].match(/\}/g) ?? []).length]); // balanced braces
+        expect(d[k]).not.toMatch(/<[a-z/!]/i); // plain text only (values are never parsed as HTML anyway)
+      }
+    }
+    // en is a real translation: no Hangul left in it (ja / zh-CN hold English placeholders until translated)
+    for (const k of keys) if (k !== "lang.name") expect([k, /[가-힣]/.test(dicts.en[k])]).toEqual([k, false]);
+  });
+
+  test("t(): placeholders, numbers per locale, ICU-lite plurals, fallback (locale -> ko -> key)", () => {
+    expect(I18N.t("rename.failed", { error: "boom" })).toBe("이름을 바꾸지 못했어요: boom");
+    expect(I18N.t("rename.failed")).toBe("이름을 바꾸지 못했어요: {error}"); // a missing param stays visible
+    expect(I18N.t("pv.count", { count: 1234 })).toBe("모델 1,234개");
+    expect(I18N.t("no.such.key")).toBe("no.such.key");
+    expect(I18N.interpolate("{a} {b} {c}", { a: "x", b: 0 })).toBe("x 0 {c}");
+    expect(I18N.interpolate("{n, plural, =0 {none} one {# item} other {# items}}", { n: 0 })).toBe("none");
+    expect(I18N.interpolate("{n, plural, one {#} other {}}", {})).toBe(""); // no count: the other form
+    expect(I18N.interpolate("{x, plural, other {a {y} b}}", { x: 2, y: "Y" })).toBe("a Y b");
+    expect(I18N.interpolate("{unterminated", {})).toBe("{unterminated");
+    withLocale("en", () => {
+      expect(I18N.t("code.expand", { count: 1 })).toBe("Show all 1 line");
+      expect(I18N.t("code.expand", { count: 41 })).toBe("Show all 41 lines");
+      expect(I18N.t("pv.loaded", { count: 2, model: "M" })).toBe("Loaded 2 models. Default model: M");
+      expect(I18N.t("diff.more", { count: 1000 })).toBe("… 1,000 more lines");
+      // a key missing in en falls back to ko, then to the key
+      dicts.ko["test.only.ko"] = "한국어만";
+      try { expect(I18N.t("test.only.ko")).toBe("한국어만"); } finally { delete dicts.ko["test.only.ko"]; }
+      expect(I18N.t("test.only.ko")).toBe("test.only.ko");
+    });
+    withLocale("ja", () => expect(I18N.t("code.expand", { count: 1 })).toBe("全1行を表示")); // ja has only "other"
+    // linear on pathological values
+    const t0 = performance.now();
+    I18N.interpolate("{".repeat(50000) + "}".repeat(10), {});
+    I18N.interpolate("{x, plural, ".repeat(5000), { x: 1 });
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+
+  test("locale choice: normalize / detect (ko, en, ja, zh -> zh-CN; nothing matching -> ko); setLocale ignores unknown tags", () => {
+    expect(["ko-KR", "EN-gb", "ja", "zh-TW", "zh-Hans-CN", "zh", "fr", "", undefined].map((x) => I18N.normalize(x))).toEqual(["ko", "en", "ja", "zh-CN", "zh-CN", "zh-CN", "", "", ""]);
+    expect([I18N.detect(["fr-FR", "ja-JP", "en"]), I18N.detect(["de"]), I18N.detect([]), I18N.detect(undefined)]).toEqual(["ja", "ko", "ko", "ko"]);
+    expect(I18N.setLocale("fr", { persist: false })).toBe(false);
+    expect(I18N.locale()).toBe("ko");
+  });
+
+  test("lib.js follows the locale at call time (dates via Intl, labels, error texts); ko output is unchanged", () => {
+    const now = new Date(2026, 9, 18, 9, 30).getTime();
+    const at = (...a: number[]) => new Date(...(a as [number, number, number, number, number])).getTime();
+    const sample = () => [UI.relTime(now - 10_000, now), UI.relTime(now - 5 * 60_000, now), UI.relTime(at(2026, 9, 17, 23, 20), now), UI.relTime(at(2026, 9, 3, 12, 0), now), UI.relTime(at(2025, 11, 31, 12, 0), now), UI.dayGroup(now, now), UI.sessionTitle(""), UI.toolSummary({ name: "edit", status: "error", args: {} }).verb, UI.uploadErrorText("secret"), UI.providerErrorText("unauthorized")];
+    expect(sample()).toEqual(["방금", "5분 전", "어제 오후 11:20", "10월 3일", "2025. 12. 31.", "오늘", "새 세션", "수정", "서버의 비밀 값이 들어 있어 거부됐어요", "API 키가 거부됐어요. 키를 확인하세요"]);
+    expect(withLocale("en", sample)).toEqual(["Just now", "5 minutes ago", "Yesterday 11:20 PM", "October 3", "12/31/2025", "Today", "New session", "Edit", "Refused: it contains a server secret", "The API key was rejected. Check the key"]);
+    expect(withLocale("zh-CN", () => [UI.relTime(now - 5 * 60_000, now), UI.relTime(at(2026, 9, 3, 12, 0), now)])).toEqual(["5分钟前", "10月3日"]);
+    // header titles: the "new session" text is never taken for a real title, in any language
+    expect(withLocale("en", () => UI.headerTitle({ title: "" }, { items: [] }, ""))).toBe("New session");
+    expect(UI.headerTitle({ title: "(untitled)" }, null, "kept")).toBe("kept");
+    // every error / tag code a table names has a text of its own in every locale
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      for (const c of ["too_large", "secret", "unscannable", "too_many", "too_many_attachments", "busy", "not_found", "not_plain", "bad_data", "bad_attachment", "exists", "network", "fs"]) expect([l, c, UI.uploadErrorText(c) === I18N.t("upload.failed", { detail: c }) || /^upload\./.test(UI.uploadErrorText(c))]).toEqual([l, c, false]);
+      for (const c of ["invalid_url", "key_required", "bad_key", "unreachable", "timeout", "unauthorized", "redirect", "http_error", "too_large", "bad_json", "bad_shape", "empty", "busy", "unconfigured", "managed_externally", "model_pinned", "unknown_model", "fs", "network"]) expect(UI.providerErrorText(c, "server")).not.toMatch(/^pv\.err|^server$/);
+    });
+  });
+
+  test("send / rename error codes, server chat notes and the provider fetched line are localized", () => {
+    // send-side codes have their own texts; a too_large on a send is "message too long", never "file too large"
+    expect(UI.requestErrorText("too_large", "request too large")).toBe(I18N.t("send.err.message_too_large"));
+    expect(UI.requestErrorText("message_too_large", "message too large")).not.toBe(UI.uploadErrorText("too_large"));
+    expect(withLocale("ja", () => UI.requestErrorText("queue_full", "queue full", { max: 10 }))).toContain("10");
+    expect(withLocale("en", () => UI.requestErrorText("title_too_long", "x", { max: 80 }))).toBe("The name is too long (max 80 characters)");
+    expect(UI.requestErrorText("not_found", "x")).toBe(UI.uploadErrorText("not_found")); // attachment codes keep theirs
+    expect(UI.requestErrorText("whatever", "server text")).toBe("server text");
+    expect(UI.requestErrorText("toString", "server text")).toBe("server text"); // no prototype keys
+    expect(UI.requestErrorText(undefined, "")).toBe(I18N.t("error.unknown"));
+    // project codes; params.reason (a deny code) is localized
+    expect(withLocale("en", () => UI.requestErrorText("project_in_use", "x", { active: 2, archived: 1 }))).toBe("Can't remove: it still has sessions (2 active, 1 archived)");
+    expect(withLocale("en", () => UI.requestErrorText("project_unavailable", "x", { reason: "project_missing" }))).toBe("The project folder can't be used: Folder not found");
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      for (const c of ["message_too_large", "text_required", "bad_json_body", "input_unscannable", "queue_full", "title_required", "title_too_long", "title_unscannable"]) expect([l, c, UI.requestErrorText(c, "server", { max: 1 })]).not.toEqual([l, c, "server"]);
+      for (const c of ["model_error", "aborted", "compaction", "reset"]) expect([l, c, I18N.has(`note.${c}`)]).toEqual([l, c, true]);
+    });
+    // every note summarize() emits carries a code the dictionaries know
+    const agentSrc = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
+    const noteCodes = [...agentSrc.matchAll(/type: "note", code: "([a-z_]+)"/g)].map((m) => m[1]);
+    expect(noteCodes.sort()).toEqual(["aborted", "compaction", "model_error", "reset"]);
+    expect(agentSrc).not.toMatch(/type: "note", text:/);
+    // yesterday: its own wording (not "loaded Yesterday 11:20 PM"); ko text unchanged
+    const now = new Date(2026, 9, 18, 9, 30).getTime(), y = new Date(2026, 9, 17, 23, 20).getTime();
+    expect(UI.providerStatus({ modelCount: 1, fetchedAt: y }, now).meta).toBe("모델 1개 · 어제 오후 11:20에 불러옴");
+    expect(withLocale("en", () => UI.providerStatus({ modelCount: 1, fetchedAt: y }, now).meta)).toBe("1 model · loaded yesterday at 11:20 PM");
+    expect(withLocale("zh-CN", () => UI.providerStatus({ modelCount: 1, fetchedAt: new Date(2025, 11, 31).getTime() }, now).meta)).toContain("2025/12/31 加载");
+  });
+
+  test("no hardcoded Hangul outside the dictionaries (app.js, lib.js, i18n.js, theme.js, index.html, app.css; server messages English)", () => {
+    for (const f of ["public/app.js", "public/lib.js", "public/i18n.js", "public/theme.js", "public/index.html", "public/app.css", "src/server.ts", "src/provider.ts", "src/upload.ts", "src/agent.ts"]) {
+      const hits = readFileSync(join(ROOT, f), "utf8").split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l));
+      expect([f, hits]).toEqual([f, []]);
+    }
+  });
+
+  test("every key the UI names exists: data-i18n* in index.html, dotted key literals in app.js / lib.js", () => {
+    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
+    expect(htmlKeys.length).toBeGreaterThan(50);
+    for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
+    const PREFIX = /^(login|sidebar|session|search|archived|sessions|group|time|menu|rename|archive|unarchive|delete|status|foot|model|provider|theme|topbar|pill|empty|chip|chat|queue|code|tool|diff|composer|send|stop|esc|setup|att|upload|error|meter|pv|lang|prov|flow|think|err|warn|project|picker|deny|color|settings)\.[\w.]+$/;
+    for (const f of ["public/app.js", "public/lib.js"]) {
+      const lits = [...readFileSync(join(ROOT, f), "utf8").matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter((x) => PREFIX.test(x));
+      expect(lits.length).toBeGreaterThan(20);
+      for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
+    }
+    // every slot a rich text names is in the HTML (pv.help.p1 keeps its <code>)
+    expect(html).toContain('<p data-i18n="pv.help.p1"><code data-slot="path">');
+  });
+
+  test("applyDom: text, attributes and slotted rich text; never HTML", () => {
+    const mk = (attrs: Record<string, string>, kids: any[] = []) => {
+      const n: any = { dataset: {} as Record<string, string>, attrs: {} as Record<string, string>, kids, textContent: "" };
+      for (const [k, v] of Object.entries(attrs)) n.dataset[k.replace(/^data-/, "").replace(/-(\w)/g, (_m: string, c: string) => c.toUpperCase())] = v;
+      n.setAttribute = (k: string, v: string) => { n.attrs[k] = v; };
+      n.querySelectorAll = (sel: string) => (sel === "[data-slot]" ? kids.filter((c) => c.dataset.slot) : []);
+      n.replaceChildren = (...parts: any[]) => { n.kids = parts; };
+      return n;
+    };
+    const code = mk({ "data-slot": "path" });
+    const p = mk({ "data-i18n": "pv.help.p1" }, [code]), b = mk({ "data-i18n": "login.submit" }), inp = mk({ "data-i18n-placeholder": "search.placeholder", "data-i18n-aria-label": "search.placeholder" });
+    const root = { querySelectorAll: (sel: string) => ({ "[data-i18n]": [p, b], "[data-i18n-placeholder]": [inp], "[data-i18n-title]": [], "[data-i18n-aria-label]": [inp] } as any)[sel] ?? [] };
+    withLocale("en", () => I18N.applyDom(root));
+    expect(b.textContent).toBe("Sign in");
+    expect(inp.attrs).toEqual({ placeholder: "Search sessions", "aria-label": "Search sessions" });
+    expect(p.kids[0]).toBe("The key is stored only in this server's ");
+    expect(p.kids[1]).toBe(code); // the <code> element itself is kept
+    expect(p.kids[2]).toStartWith(" file (mode 600)");
+    I18N.applyDom(root); // back in ko
+    expect([b.textContent, p.kids[0], p.kids[1]]).toEqual(["로그인", "키는 이 서버의 ", code]);
+  });
+
+  test("static: dictionaries and runtime are content-hashed immutable assets, in load order, with the CSP; no placeholder left", () => {
+    expect([placeholder("app.js"), placeholder("i18n/zh-CN.js"), placeholder("i18n.js")]).toEqual(["APP_JS", "I18N_ZH_CN_JS", "I18N_JS"]);
+    const serve = loadStatic(join(ROOT, "public"));
+    const get = (path: string, enc = "") => serve(new Request(`http://x${path}`, { headers: enc ? { "accept-encoding": enc } : {} }), path)!;
+    return (async () => {
+      const page = await get("/").text();
+      expect(page).not.toMatch(/\{\{|\}\}/);
+      const scripts = [...page.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
+      const order = scripts.map((u) => u.replace(/\.[0-9a-f]{12}\.js$/, ".js"));
+      expect(order).toEqual(["/assets/theme.js", ...I18N_LOCALES.map((l) => `/assets/i18n/${l}.js`), "/assets/i18n.js", "/assets/lib.js", "/assets/app.js"]);
+      for (const u of scripts) {
+        const r = get(u, "gzip");
+        expect([u, r.status, r.headers.get("content-type"), r.headers.get("cache-control"), r.headers.get("content-encoding")]).toEqual([u, 200, "text/javascript; charset=utf-8", "public, max-age=31536000, immutable", "gzip"]);
+        expect(r.headers.get("content-security-policy")).toContain("script-src 'self'");
+      }
+      const ko = await get(scripts.find((u) => u.startsWith("/assets/i18n/ko."))!).text();
+      expect(ko).toBe(readFileSync(join(ROOT, "public/i18n/ko.js"), "utf8"));
+      expect(get("/assets/i18n/ko.js")).toBeUndefined(); // only hashed names are served
+    })();
   });
 });

@@ -1,17 +1,41 @@
 // The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry, defineDoc, defineExtension, Harness, hook, section, ToolTask } from "@earendil-works/pi-durable";
+import { createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, Harness, hook, InboxDoc, LiveDoc, section, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createSafeBashTool } from "./bash-tool.ts";
+import { CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { containsKnownSecretDeep, cutTail as cutTailOf, maskAll, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
-import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
+import { createStubModels, DEFAULT_MODEL_ID, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
+import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
+import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
+import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
+import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 
 export const context = BACKGROUND_CONTEXT;
 
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number }>({
+// Version stays 1; later fields are optional (absent = 0/false). pi-durable checks the stored version on every read
+// (documents.js:78-97): a stored version above the definition throws "has newer version", one below it without a
+// migrate throws "requires migration". A bump would therefore need a migrate AND would make an older piayn binary throw
+// on every session whose meta was touched since. At equal versions the stored value is returned as-is (no shape check),
+// so an older binary reading this home simply ignores archivedAt/deletedAt/titleSet (those sessions reappear there).
+// - archivedAt: hidden from the default list (still openable via #id); cleared by a new message.
+// - deletedAt: tombstone; getSession 404s, never listed (pi-durable 1.3.0 cannot delete a conversation, see deleteSession).
+// - titleSet: the title was set by the user (rename); the first-message title never overwrites it.
+// - modelSet: the model (and thinking level) was picked for this session (POST /api/sessions/:id/model); the default
+//   model no longer overwrites it on send. Absent (every older session): the session follows the default.
+// - ownModel: that pick ({provider, modelId, thinkingLevel}), kept apart from the conversation's model because a
+//   --model / PIAYN_MODEL pin is written into the conversation on send; once the pin is gone the session gets its own
+//   choice back. Absent with modelSet (sessions picked before this field): the conversation's model is the pick.
+// - projectId: the project the session belongs to (projects.ts), fixed at creation (the conversation's cwd is that
+//   project's root). Absent (every session from before projects, and new ones in the default project): "default".
+//   An older binary ignores it and runs such a session in its workspace (README "Downgrade").
+export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -20,77 +44,346 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
   initial: () => ({ title: "", createdAt: 0, updatedAt: 0 }),
 });
 
+/** What the env factory knows about a conversation (meta.projectId is read here; projects.ts resolveFor picks the project). */
+export type EnvTarget = { conversationId: unknown; cwd?: string; projectId?: string };
 export type AgentOptions = {
-  dbPath: string; workspace: string; shellPath: string; masks: string[]; modelId: string; log: (...a: unknown[]) => void;
+  /** The default project's root (paths.workspace): the cwd of sessions created without a project. */
+  workspace: string;
+  dbPath: string; shellPath?: string; log: (...a: unknown[]) => void;
+  /**
+   * Builds the tools' environment for one conversation (the server: its project's sandbox, checked on every call;
+   * throws when the project is unavailable, which ends that tool call with a clean error). Without it (tests), every
+   * conversation runs in `workspace` with `shellPath` / `fs`.
+   */
+  envFor?: (t: EnvTarget) => unknown | Promise<unknown>;
+  /** The provider page's store: owns the "cliproxyapi" provider in the live registry and picks the model (hot reload). */
+  provider?: ProviderStore;
+  /** Without a provider store: a fixed model id (tests). */
+  modelId?: string;
   fs?: SandboxFs; spillDir?: string; stub?: boolean; netNote?: string;
   /** `piayn serve --thinking` / PIAYN_THINKING (default "off"); see THINKING_LEVELS. */
   thinkingLevel?: ThinkingLevel;
+  /** Built-in providers' credentials (data/credentials.json); default: in memory (tests). */
+  credentials?: CredentialStore;
+  /** PIAYN_STUB_PROVIDERS=1: add registry.ts createStubProviders (stub-key, stub-oauth, ...; no network). */
+  stubProviders?: boolean;
+  /**
+   * The code mode setting (codemode.ts CODE_MODES). Default: the provider store's (data/provider.json, --code-mode),
+   * else "off". Tests pass a value or a getter.
+   */
+  codeMode?: CodeMode | (() => CodeMode);
+  /** Code mode sandbox limits (tests): worker cap, per-run timeout. */
+  codemode?: { maxWorkers?: number; timeoutMs?: number; maxNestedCalls?: number };
+  /** Tests only: extensions installed after piayn's and before code mode (fake tools scripts can call). */
+  extraExtensions?: Extension[];
 };
-/** Thinking levels `piayn serve --thinking` accepts. "off" sends no reasoning option at all. */
-export const THINKING_LEVELS = ["off", "low", "medium", "high"] as const;
+/**
+ * Thinking levels `piayn serve --thinking` accepts (pi-ai's list). "off" sends no reasoning option at all. The level a
+ * request uses is clampThinkingLevel(model, level): the nearest level the model supports.
+ */
+export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
 export async function openAgent(opts: AgentOptions) {
   // Every model output is masked before pi-durable stores it (see maskingModels in models.ts).
-  const models = opts.stub ? stubThinkingOn(maskingModels(createStubModels())) : maskingModels(createCliproxyModels());
-  const model = opts.stub ? { provider: STUB_PROVIDER, modelId: "stub" } : { provider: PROVIDER_ID, modelId: opts.modelId };
+  // The registry (registry.ts buildRegistry) holds pi-ai's built-in providers over the credential store; the provider
+  // store sets (and later swaps) the "cliproxyapi" provider in it; the stub (PIAYN_STUB=1) adds "piayn-stub". pi-durable
+  // looks models up on every request, so a swap or a new sign-in applies to the next request; a running one keeps its
+  // provider.
+  const store = opts.credentials ?? new InMemoryCredentialStore();
+  const base = buildRegistry({ store, log: opts.log, extraProviders: opts.stubProviders ? createStubProviders() : undefined });
+  const models = opts.stub ? stubThinkingOn(maskingModels(createStubModels(base))) : maskingModels(base);
+  if (opts.provider) opts.provider.attach(base as any);
+  const STUB_REF: ModelRef = { provider: STUB_PROVIDER, modelId: "stub" };
+  /**
+   * The default model for the next message (--model, the saved default, the CLIProxyAPI choice), or undefined when no
+   * provider is configured. The stub model is the stub's fallback.
+   */
+  const modelRef = (): ModelRef | undefined => (opts.provider ? opts.provider.modelRef() : opts.modelId && !opts.stub ? { provider: PROVIDER_ID, modelId: opts.modelId } : undefined) ?? (opts.stub ? STUB_REF : undefined);
+  const thinkingLevel = opts.thinkingLevel ?? ("off" as ThinkingLevel);
+  /** The level a request to `ref` uses for the wanted level: clampThinkingLevel (as given for an unknown model). */
+  const clampThinking = (ref: ModelRef | undefined, level: string): string => {
+    if (!ref) return level;
+    try { return resolveThinking(base, ref, level) ?? level; } catch { return level; }
+  };
+  /** The default's thinking level for `ref`: the saved default's level, else --thinking; clamped. */
+  const defaultThinking = (ref: ModelRef | undefined): string => opts.provider ? opts.provider.thinkingFor(ref) : clampThinking(ref, thinkingLevel);
+  const pinnedRef = (): ModelRef | undefined => opts.provider?.pinnedRef();
   const registry = createRegistry();
   registry.install(CodingTools); // read, write, edit, bash
-  registry.install(defineExtension({
+  // Code mode (codemode.ts): one sandbox per process; its extension is installed last but NOT in the default selection
+  // (settings.extensions below), so a session runs without it until a send applies "on" / "only" (codeModeChange).
+  const codemode = createCodemodeRuntime({ ...opts.codemode, log: opts.log });
+  const maxNested = opts.codemode?.maxNestedCalls ?? MAX_NESTED_CALLS;
+  const ct = new Map<string, any>(CodingTools.tools!.map((t: any) => [t.name, t]));
+  const piayn = defineExtension({
     name: "piayn",
-    tools: [createSafeBashTool({ cwd: opts.workspace, spillDir: opts.spillDir })], // same name: replaces CodingTools' bash
+    // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
+    // script's nested calls may run in parallel, and bash / write / edit must never race another tool (read is shared).
+    tools: [lockedTool(ct.get("read"), "shared"), lockedTool(ct.get("write"), "exclusive"), lockedTool(ct.get("edit"), "exclusive"),
+      lockedTool(createSafeBashTool({ spillDir: opts.spillDir }) as any, "exclusive")],
     hooks: [hook(ToolTask, {
-      // A tool call whose arguments held an exact known secret (write/edit content, oldText/newText, a bash command) is
-      // refused, not run with "[REDACTED]" in place of the value. The model output was already masked before storage
-      // and the call marked (models.ts); the args check also covers nested calls. Logged without the value.
+      // A tool call whose arguments held an exact known secret (write/edit content, oldText/newText, a bash command, a
+      // script's code) is refused, not run with "[REDACTED]" in place of the value. The model output was already masked
+      // before storage and the call marked (models.ts); the args check also covers nested calls (a script's tools.*
+      // calls, checked with their final arguments). Logged without the value.
       beforeTool: (call: any, api: any) => {
-        if (!call?.[SECRET_REFUSED] && !containsKnownSecretDeep(call?.arguments ?? {})) return undefined;
-        opts.log(`tool call refused: ${String(call?.name).slice(0, 40)} in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
-        return { block: "refused: arguments contain a secret value" };
+        const inner = call?.parent ? " (nested in codemode)" : "";
+        if (call?.[SECRET_REFUSED] || containsKnownSecretDeep(call?.arguments ?? {})) {
+          opts.log(`tool call refused: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
+          return { block: "refused: arguments contain a secret value" };
+        }
+        // a runaway guard for scripts: at most maxNested tool calls each (counted in memory)
+        if (call?.parent?.callId && !countNested(String(call.parent.callId), maxNested)) {
+          opts.log(`tool call refused: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: over ${maxNested} calls in one script`);
+          return { block: `refused: a script may make at most ${maxNested} tool calls` };
+        }
+        return undefined;
       },
       // Execution-level masking of every tool result before it is stored or sent to the model: exact known secret values
-      // only, so a read result equals the file on disk unless it holds one of the server's own secrets.
+      // only, so a read result equals the file on disk unless it holds one of the server's own secrets. A nested call's
+      // value for the script is built from this masked result, so a script never sees a known secret either.
       // exact values first (a whole known secret at the cut becomes [REDACTED]), then the cut tail (see cutTail)
-      afterTool: (call, result) => cutTail(call, maskExecDeep(result)) as any, // output, details and diagnostics
+      afterTool: (call: any, result: any) => {
+        if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
+        return cutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
+      },
     })],
     sections: [
-      section("preamble", () => [
-        "You are piayn, a concise coding agent. Work in the workspace directory; tools cannot reach files outside it.",
-        "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
-        opts.netNote ?? "",
-      ].join("\n"), { tag: false }),
-      section("cwd", () => opts.workspace),
+      section("preamble", (input: any) => {
+        const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
+        const only = cm && (input?.agent?.tools ?? []).every((t: any) => t?.name === CODEMODE_TOOL_NAME);
+        return [
+          "You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.",
+          "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
+          ...(cm ? [
+            `${only ? "All tool use goes through codemode. " : ""}Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+          ] : []),
+          opts.netNote ?? "",
+        ].join("\n");
+      }, { tag: false }),
+      // the folder the tools actually run in (the env built for this request: the session's project), not the stored
+      // conversation cwd, which may name a folder the session is no longer bound to
+      section("cwd", (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace)),
     ],
-  }));
+  });
+  registry.install(piayn);
+  for (const e of opts.extraExtensions ?? []) registry.install(e);
+  registry.install(codemode.extension as any);
+  const defaultExtensions = [CodingTools, piayn, ...(opts.extraExtensions ?? [])];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,
-    env: () => createConfinedEnv(opts.workspace, opts.shellPath, { masks: opts.masks, fs: opts.fs, spillDir: opts.spillDir }) as any,
+    // Per project (opts.envFor): the session's project is read from its meta on every build, and its folder checked.
+    env: (async (target: any, ctx: any) => {
+      if (!opts.envFor) return createConfinedEnv(opts.workspace, opts.shellPath ?? "/bin/sh", { fs: opts.fs, spillDir: opts.spillDir });
+      const meta: any = await target.read.snapshot(SessionMeta, target.conversationId, ctx).catch(() => undefined);
+      // A piayn session (meta.createdAt) is bound to its stored project, "default" when it has none (sessions from before
+      // projects and default-project sessions): the same rule as listSessions / countByProject (projectOf), so a folder
+      // added as a project later never captures such a session. Only conversations without piayn meta (subagents) are
+      // matched by their cwd in resolveFor.
+      const projectId = meta?.createdAt ? projectOf(meta) : undefined;
+      return opts.envFor({ conversationId: target.conversationId, cwd: target.cwd, projectId });
+    }) as any,
     // One tool at a time: no tool can race another tool's path check (and the file helper serializes I/O anyway).
-    settings: { toolExecution: "sequential" },
+    // A script's nested calls ignore this; the read/write lock (lockedTool) keeps them from racing.
+    // The default selection leaves code mode out: "off" is a session without a stored selection.
+    settings: { toolExecution: "sequential", extensions: defaultExtensions as any },
     onReport: (e: any) => opts.log("pi-durable:", maskAll(String(e?.message ?? e))),
   }, context);
-  return { harness, model, thinkingLevel: opts.thinkingLevel ?? ("off" as ThinkingLevel) };
+  // The model's context window for the top-bar meter (usageSummary): from models.json (cliproxy default 128000 when a
+  // model omits it, models.ts) or the stub's 200000. undefined for a model the registry does not know.
+  const contextWindow = (provider: string, modelId: string): number | undefined => {
+    try { return (models as any).getModel(provider, modelId)?.contextWindow; } catch { return undefined; }
+  };
+  // Attached images are prepared (oriented, resized, re-encoded when needed) by pi-durable's Photon processor, in a
+  // worker thread started on the first image (it exits after 30 s idle). One promise, so concurrent sends share it.
+  let imagesP: Promise<ImageProcessor> | undefined;
+  const images = () => (imagesP ??= createNodePhotonImages().catch((e) => { imagesP = undefined; throw e; }));
+  /**
+   * What a send applies, under the session lock (sendMessage's `choose`): with --model the pin (a session's own thinking
+   * level is kept, clamped); a session with its own model keeps it and only a level it no longer supports is clamped;
+   * every other session follows the default model and level. The session's own pick is meta.ownModel when stored (the
+   * conversation may hold a pin written by an earlier send), else the conversation's model.
+   */
+  const pickModel = (cur: { model?: ModelRef; thinkingLevel?: string } | undefined, modelSet: boolean, own?: OwnModel): { model?: ModelRef; thinkingLevel?: string } => {
+    const mine = modelSet ? (own ? { model: { provider: own.provider, modelId: own.modelId }, thinkingLevel: own.thinkingLevel ?? cur?.thinkingLevel } : cur) : undefined;
+    const pin = pinnedRef();
+    if (pin) return { model: pin, thinkingLevel: mine?.thinkingLevel ? clampThinking(pin, mine.thinkingLevel) : defaultThinking(pin) };
+    if (mine?.model) return { model: mine.model, thinkingLevel: clampThinking(mine.model, mine.thinkingLevel ?? "off") };
+    const ref = modelRef();
+    return ref ? { model: ref, thinkingLevel: defaultThinking(ref) } : {};
+  };
+  /** The code mode setting in effect (--code-mode pin, the saved one, else off). */
+  const codeModeSetting = (): CodeMode => (typeof opts.codeMode === "function" ? opts.codeMode() : opts.codeMode) ?? opts.provider?.codeMode() ?? "off";
+  /** The mode a request to `ref` runs with (auto: from the model's toolMode). */
+  const codeModeFor = (ref: ModelRef | undefined): EffectiveCodeMode => {
+    let m: any;
+    try { m = ref ? (models as any).getModel(ref.provider, ref.modelId) : undefined; } catch { m = undefined; }
+    return resolveCodeMode(codeModeSetting(), m);
+  };
+  /** The agent change that sets `mode` (extensions: the default selection plus code mode; modelTools: only it). */
+  const codeModeChange = (mode: EffectiveCodeMode) => mode === "off"
+    ? { extensions: null, modelTools: null }
+    : { extensions: { add: [codemode.extension as any] }, modelTools: mode === "only" ? [codemode.tool] : null };
+  /**
+   * What a send applies, under the session lock: the model and level (pickModel), and the code mode for that model,
+   * with the configure change when the session's current mode (from its resolved agent) differs.
+   */
+  const chooseNext = (cur: any, modelSet: boolean, own?: OwnModel): NextChoice => {
+    const next: NextChoice = pickModel(cur, modelSet, own);
+    const codeMode = codeModeFor(next.model ?? cur?.model);
+    next.codeMode = codeMode;
+    if (cur && currentCodeMode(cur) !== codeMode) next.codeModeChange = codeModeChange(codeMode);
+    return next;
+  };
+  return {
+    harness, modelRef, pinnedRef, chooseNext, clampThinking, defaultThinking, codemode, codeModeSetting, codeModeFor, codeModeChange,
+    /** The next message's model, with a placeholder when none is configured (new sessions get the real one on send). */
+    get model(): ModelRef { return modelRef() ?? { provider: PROVIDER_ID, modelId: DEFAULT_MODEL_ID }; },
+    thinkingLevel, contextWindow, models, images,
+    /** The unmasked live registry (provider directory, sign-in flows); requests go through `models`. */
+    registry: base, credentials: store,
+  };
 }
 
 export type Agent = Awaited<ReturnType<typeof openAgent>>;
 
-export async function listSessions(agent: Agent) {
-  const page = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, 200), context);
+/** A session's current code mode, from its resolved agent (conv.agent()): no codemode extension = off, only codemode
+ * offered = only, else on. */
+export function currentCodeMode(cur: any): EffectiveCodeMode {
+  if (!(cur?.extensions ?? []).some((e: any) => e?.name === "codemode")) return "off";
+  const names = (cur?.tools ?? []).map((t: any) => t?.name);
+  return names.length === 1 && names[0] === CODEMODE_TOOL_NAME ? "only" : "on";
+}
+/** Whether the session runs an answer now (pi.live run): a code mode change waits for an idle session. */
+async function sessionBusy(conv: any): Promise<boolean> {
+  try { return await conv.commit(async (tx: any) => (await tx.doc(LiveDoc, conv.id)).run !== undefined, context); } catch { return true; }
+}
+
+/**
+ * Does the session's model take images, and within which limits (pi-durable's read tool, tools/read.js, does the
+ * same, but defaults to vision for an unknown model; here an unknown model gets no image parts).
+ */
+export async function imageInput(agent: Pick<Agent, "models">, conv: any, next?: ModelRef): Promise<ModelImageInput> {
+  // the model the message will go to (the server's default is applied on send), else the session's stored one
+  const ref = next ?? (await conv.agent(context))?.model;
+  let m: any;
+  try { m = ref && (agent.models as any).getModel(ref.provider, ref.modelId); } catch { m = undefined; }
+  return imageLimitsOf(m);
+}
+
+/** Session titles: 1-80 characters after collapsing whitespace (the automatic first-message title uses 80 too). */
+export const TITLE_MAX = 80;
+/** The session was deleted (or is not a piayn session) meanwhile; the server answers 404. */
+export class SessionGone extends Error {}
+/** A rename with an unusable title; the server answers 400 with the message. */
+/** A title refused by renameSession; code (+ params) is what the web UI shows in its own language. */
+export class TitleInvalid extends Error {
+  constructor(message: string, readonly code: string, readonly params?: Record<string, unknown>) { super(message); }
+}
+
+// Per-session in-process lock (one process per home, flock): send, rename, archive and delete of the same session run
+// one after another. A message that passed getSession can then never be submitted after a delete committed its flag
+// and aborted the session (it would start a run in a hidden session nobody can open or stop).
+const locks = new Map<string, Promise<unknown>>();
+export function withSessionLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(id) ?? Promise.resolve();
+  const run = prev.catch(() => {}).then(fn);
+  const tail = run.catch(() => {});
+  locks.set(id, tail);
+  tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
+  return run;
+}
+
+/** The server's title rule (public/lib.js normalizeTitle is the same, for the UI): throws TitleInvalid. */
+export function normalizeTitle(raw: unknown): string {
+  if (typeof raw !== "string") throw new TitleInvalid("title must be a string", "title_required");
+  const t = raw.replace(/\s+/g, " ").trim();
+  if (!t) throw new TitleInvalid("title is required", "title_required");
+  if (t.length > TITLE_MAX) throw new TitleInvalid(`title is longer than ${TITLE_MAX} characters`, "title_too_long", { max: TITLE_MAX });
+  // unreachable at 80 characters; kept so every stored user text goes through the same fail-closed scan as messages
+  if (scanExhausted(t)) throw new TitleInvalid("title cannot be scanned for secrets", "title_unscannable");
+  return t;
+}
+
+// One list row. The title is display-masked again on the way out (cheap at <= 80 characters): a login token registered
+// after the title was stored is masked too, so nothing leaves the server unmasked.
+const rowOf = (id: string, m: any) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: projectOf(m) });
+/** The session's project id ("default" when absent: sessions from before projects). */
+export const projectOf = (m: any): string => (typeof m?.projectId === "string" && m.projectId ? m.projectId : "default");
+
+// The list holds the 200 most recent matching sessions. Conversations are scanned newest first in pages of 200 until
+// 200 rows match, the scan ends, or 1000 conversations were looked at: archived and deleted sessions (and subagent
+// conversations) no longer take the active list's slots, and the cap bounds the cost (one snapshot per conversation;
+// qa.sh checks /api/sessions stays under 0.5 s). A per-project list (?project=, the sidebar's Projects view when the
+// global list is full) scans without the cap: otherwise a project whose sessions are older than 1000 conversations
+// would look empty.
+const LIST_MAX = 200, SCAN_MAX = 1000;
+export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string } = {}) {
   const out = [];
-  for (const c of page.items as any[]) {
-    if (c.owner) continue; // subagent conversations are not top-level sessions
-    const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
-    out.push({ id: String(c.id), title: meta?.title || "(untitled)", createdAt: meta?.createdAt ?? 0, updatedAt: meta?.updatedAt ?? 0 });
+  let cursor: any, scanned = 0;
+  const cap = opts.projectId !== undefined ? Infinity : SCAN_MAX;
+  while (out.length < LIST_MAX && scanned < cap) {
+    const c0 = cursor;
+    const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
+    for (const c of page.items as any[]) {
+      if (++scanned > cap || out.length >= LIST_MAX) break;
+      if (c.owner) continue; // subagent conversations are not top-level sessions
+      const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
+      // not created through piayn (getSession 404s these), deleted, or in the other list
+      if (!meta?.createdAt || meta.deletedAt || !!meta.archivedAt !== !!opts.archived) continue;
+      if (opts.projectId !== undefined && projectOf(meta) !== opts.projectId) continue;
+      out.push(rowOf(String(c.id), meta));
+    }
+    if (!page.next) break;
+    cursor = page.next;
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt || Number(b.id) - Number(a.id));
 }
 
-export async function createSession(agent: Agent, workspace: string) {
-  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model: agent.model, thinkingLevel: agent.thinkingLevel, cwd: workspace } }, context);
+/**
+ * Sessions per project for the settings tab and remove: {active, archived} of every non-deleted session, keyed by
+ * project id. One scan of every conversation, with no cap: deletes are tombstones, so a capped scan would leave every
+ * remove refused forever once a home had more conversations than the cap (the scan is one snapshot per conversation;
+ * remove is rare). `complete` stays in the shape (always true) for the countsComplete field.
+ */
+export async function countByProject(agent: Agent): Promise<{ counts: Map<string, { active: number; archived: number }>; complete: boolean }> {
+  const counts = new Map<string, { active: number; archived: number }>();
+  let cursor: any;
+  for (;;) {
+    const c0 = cursor;
+    const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
+    for (const c of page.items as any[]) {
+      if (c.owner) continue;
+      const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
+      if (!meta?.createdAt || meta.deletedAt) continue;
+      const k = projectOf(meta);
+      const n = counts.get(k) ?? { active: 0, archived: 0 };
+      if (meta.archivedAt) n.archived++; else n.active++;
+      counts.set(k, n);
+    }
+    if (!page.next) return { counts, complete: true };
+    cursor = page.next;
+  }
+}
+
+/**
+ * A new session in a project: the conversation's cwd is the project's root (realpath) and meta.projectId its id. The
+ * default project stores no projectId (like every session from before projects). A plain path (tests) is the default.
+ */
+export async function createSession(agent: Agent, project: string | { id: string; path: string; isDefault?: boolean }) {
+  const p = typeof project === "string" ? { id: "default", path: project, isDefault: true } : project;
+  const model = agent.model;
+  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model, thinkingLevel: agent.defaultThinking(model) as any, cwd: p.path } }, context);
   const now = Date.now();
-  await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now }); }, context);
+  const own = p.isDefault || p.id === "default" ? {} : { projectId: p.id };
+  await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now, ...own }); }, context);
   return conv;
+}
+/** The session's project id (meta.projectId, "default" when absent). */
+export async function sessionProject(agent: Agent, conv: any): Promise<string> {
+  return projectOf(await agent.harness.snapshot(SessionMeta, conv.id, context));
 }
 
 export async function getSession(agent: Agent, id: string) {
@@ -99,7 +392,9 @@ export async function getSession(agent: Agent, id: string) {
   const conv = await agent.harness.conversation(n as any, context).catch(() => undefined);
   if (!conv) return undefined;
   const meta = await agent.harness.snapshot(SessionMeta, conv.id, context);
-  return meta?.createdAt ? conv : undefined; // only sessions created through piayn
+  // Only sessions created through piayn and not deleted: the single predicate, so every per-session route answers 404
+  // for a deleted one. Archived sessions are returned (they stay openable via #id).
+  return meta?.createdAt && !meta.deletedAt ? conv : undefined;
 }
 
 /**
@@ -107,7 +402,27 @@ export async function getSession(agent: Agent, id: string) {
  * is unreachable in practice: a message body over 200 KB gets 413 first, and 200 KB cannot exhaust the 1.5 M-hash
  * budget (at most ~200 K windows). It guards direct callers and any future larger limit.
  */
-export class InputRejected extends Error {}
+export class InputRejected extends Error {
+  readonly code = "input_unscannable";
+}
+
+/**
+ * What a message sent while the session works does (pi-durable's inbox, inbox.js / generation.js boundaries):
+ * - "steer": placed at the next boundary, i.e. right after the current tool round, inside the running answer (or at
+ *   its end if no tool runs any more). The old (and default) behavior.
+ * - "followUp": placed only once the answer has ended; each one then starts its own run, one per turn, in send order.
+ * An idle session places the message at once either way (a run starts in the same commit).
+ */
+export type WhenBusy = "steer" | "followUp";
+/**
+ * Queued (not yet placed) inputs per session. The SSE stream sends every queued text on every change (summarize), so
+ * the queue is bounded: 10 x the 4000-character preview, not an unbounded pile of 200 KB messages.
+ */
+export const MAX_QUEUED = 10;
+export class QueueFull extends Error {
+  readonly code = "queue_full";
+  readonly params = { max: MAX_QUEUED };
+}
 
 // The read tool cuts a line longer than its byte limit (50KB) mid-line: a base64url run ending at that cut may be the
 // start of a token whose rest was cut off (no hash can recognize a prefix), so the run's last (up to) 42 characters are
@@ -130,29 +445,333 @@ export function cutTail(call: any, result: any) {
   return { ...result, output: out, diagnostics };
 }
 
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel) {
-  if (scanExhausted(text)) throw new InputRejected(`message refused: ${text.length} characters cannot be fully scanned for secrets (token scan budget); send it in smaller parts`);
-  // The server's thinking level applies to every session, also ones created under an earlier setting.
-  if (thinkingLevel && (await conv.agent(context)).thinkingLevel !== thinkingLevel) await conv.configure({ thinkingLevel }, context);
-  await conv.commit(async (tx: any) => {
+/** What the upload layer adds to a message (Uploads.forMessage): references, image parts, the note for the model. */
+export type MessageAttachments = { refs: AttachmentRef[]; images: ImageContent[]; note: string };
+
+/** What a send applies: the model and level, the code mode, and the configure change for the mode when it differs. */
+export type NextChoice = { model?: ModelRef; thinkingLevel?: string; codeMode?: EffectiveCodeMode; codeModeChange?: Record<string, unknown> };
+/** What a send applies to the session (Agent.chooseNext): its current model/level and whether it has its own model. */
+export type ChooseNext = (cur: any, modelSet: boolean, own?: OwnModel) => NextChoice;
+
+const ownOf = (m: any): OwnModel | undefined => {
+  const o = m?.ownModel;
+  return o && typeof o.provider === "string" && typeof o.modelId === "string" ? { provider: o.provider, modelId: o.modelId, ...(typeof o.thinkingLevel === "string" ? { thinkingLevel: o.thinkingLevel } : {}) } : undefined;
+};
+
+/**
+ * The session's meta.modelSet (false for a session without one) and its own pick. `cur` (the conversation's model
+ * and level) is stored as the pick when the session has its own model but no stored pick yet: done before a send may
+ * write a pin over the conversation's model.
+ */
+async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLevel?: string }): Promise<{ modelSet: boolean; own?: OwnModel }> {
+  return conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
-    if (!m.title) m.title = maskAll(text).replace(/\s+/g, " ").slice(0, 80);
-    m.updatedAt = Date.now();
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const modelSet = m.modelSet === true;
+    if (modelSet && !ownOf(m) && cur?.model) m.ownModel = { provider: cur.model.provider, modelId: cur.model.modelId, ...(cur.thinkingLevel ? { thinkingLevel: cur.thinkingLevel } : {}) };
+    return { modelSet, own: modelSet ? ownOf(m) : undefined };
   }, context);
-  // User input is masked (execution level) before it is stored and before the model sees it.
-  const sub = await conv.submit({ type: "input", content: maskExec(text), requestId, whenBusy: "steer" }, context);
-  return { id: String(sub.id) };
+}
+
+/**
+ * Sends a message. `thinkingLevel` / `model` are the default's; with `choose` (the server passes Agent.chooseNext) the
+ * model and level are picked under the lock from the session's own state instead (a session with its own model keeps
+ * it). Without either, the session's model and level stay as they are.
+ */
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext) {
+  const refs = attachments?.refs ?? [];
+  if (scanExhausted(text)) throw new InputRejected(`message refused: ${text.length} characters cannot be fully scanned for secrets (token scan budget); send it in smaller parts`);
+  // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
+  return withSessionLock(String(conv.id), async () => {
+    // The server's thinking level and default model (saved default / --model) apply to every session that follows the
+    // default, also ones created under an earlier setting: from this message on (a message steered into a running
+    // answer: from the next request). A session with its own model (meta.modelSet, read here under the lock) keeps it.
+    const cur = await conv.agent(context);
+    const { modelSet, own } = await readModelChoice(conv, cur);
+    const want: NextChoice = choose ? choose(cur, modelSet, own) : modelSet ? {} : { model, thinkingLevel };
+    const change: { thinkingLevel?: ThinkingLevel; model?: ModelRef } = {};
+    if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel as ThinkingLevel;
+    if (want.model && (cur.model?.provider !== want.model.provider || cur.model?.modelId !== want.model.modelId)) change.model = { provider: want.model.provider, modelId: want.model.modelId };
+    // Code mode (tools and the system prompt) changes only between answers: a running one keeps its tools (a script it
+    // runs, also one resumed after a restart, needs the codemode tool until it settles). A send while busy leaves it
+    // for a later send. Only when the mode differs: every change restarts the provider's prompt cache.
+    const cm = want.codeModeChange && !(await sessionBusy(conv)) ? want.codeModeChange : undefined;
+    if (change.thinkingLevel || change.model || cm) await conv.configure({ ...change, ...(cm ?? {}) }, context);
+    const full = await conv.commit(async (tx: any) => {
+      // Deleted meanwhile: refused before anything else (a throw rolls the whole commit back).
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+      // Queue cap, checked before the meta write (reads before writes, as pi-durable's admitSubmission does). A full queue
+      // returns before touching the meta, so title and updatedAt stay as they were. A requestId that was already admitted
+      // is an idempotent retry (submit returns that same submission and writes nothing), so it is never refused. Not
+      // atomic with the submit below (a separate commit): two concurrent sends can exceed the cap by one. Acceptable,
+      // since the cap bounds the display size of the state, it is not a security bound. Queued writes (compaction
+      // summary, reset) are not the user's messages and do not count.
+      const known = requestId !== undefined && await tx.submissionByRequest(conv.id, requestId);
+      if (!known && (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length >= MAX_QUEUED) return true;
+      // a title the user set (rename) is never replaced by the first message
+      // (an attachment-only message is titled by its file names)
+      const titleSrc = text.trim() ? text : refs.map((r) => r.display).join(", ");
+      if (!m.title && !m.titleSet) m.title = maskAll(titleSrc).replace(/\s+/g, " ").trim().slice(0, TITLE_MAX);
+      if (m.archivedAt) delete m.archivedAt; // a new message brings an archived session back to the list
+      m.updatedAt = Date.now();
+      return false;
+    }, context);
+    if (full) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
+    // User input is masked (execution level) before it is stored and before the model sees it. With attachments the
+    // content is parts: the text (if any), the note listing the paths, then the image parts. Image base64 is NOT masked:
+    // it must stay byte-exact, and forMessage refused images holding a known secret. The entry records only the
+    // references (summarize shows them; the note and the image parts never reach the UI state).
+    const content = refs.length
+      ? [...(text.trim() ? [{ type: "text", text: maskExec(text) }] : []), { type: "text", text: maskExec(attachments!.note) }, ...attachments!.images]
+      : maskExec(text);
+    const entry = refs.length ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs } } } : {};
+    const sub = await conv.submit({ type: "input", content, requestId, whenBusy, ...entry }, context);
+    return { id: String(sub.id) };
+  });
+}
+
+/** What a model check needs from the provider directory (server.ts passes ProviderDirectory). */
+export type ProviderChecks = { isConfigured(providerId: string): Promise<boolean>; needsSignIn(providerId: string): boolean };
+const choiceError = (code: string, status: number, message: string) => new ProviderError(code, status, message);
+
+/**
+ * The model the session's next message uses and whether it can be sent: GET /api/sessions/:id/model and the send gate.
+ * model: null when nothing is configured (no default). available: the registry has the model, its provider is
+ * configured and does not need a new sign-in.
+ */
+export async function sessionModelInfo(agent: Agent, conv: any, checks: ProviderChecks) {
+  const cur = await conv.agent(context);
+  const meta = await agent.harness.snapshot(SessionMeta, conv.id, context);
+  const modelSet = meta?.modelSet === true;
+  const next = agent.chooseNext(cur, modelSet, modelSet ? ownOf(meta) : undefined);
+  const ref = next.model;
+  let state: "ok" | "model_unavailable" | "provider_unconfigured" | "needs_sign_in" = "ok";
+  if (!ref) state = "provider_unconfigured";
+  else {
+    let m: any;
+    try { m = agent.registry.getModel(ref.provider, ref.modelId); } catch { m = undefined; }
+    if (!m) state = "model_unavailable";
+    else if (ref.provider !== STUB_PROVIDER && !(await checks.isConfigured(ref.provider))) state = "provider_unconfigured";
+    else if (checks.needsSignIn(ref.provider)) state = "needs_sign_in";
+  }
+  // vision: the model takes images (as /api/me's vision, for this session's model): the attach button and the
+  // "images skipped" notice follow the open session
+  let vision = false;
+  try { vision = !!ref && !!(agent.models as any).getModel(ref.provider, ref.modelId)?.input?.includes("image"); } catch {}
+  return {
+    model: ref ? { provider: ref.provider, modelId: ref.modelId } : null,
+    thinkingLevel: next.thinkingLevel ?? cur?.thinkingLevel ?? "off",
+    codeMode: next.codeMode ?? "off", // the mode the session's next message runs with
+    modelSet, pinned: !!agent.pinnedRef(), available: state === "ok", state, vision,
+  };
+}
+
+/**
+ * Picks the session's own model ({provider, modelId, thinkingLevel?}) or makes it follow the default again
+ * ({follow: true}). Checked like the default (ProviderError codes): model_pinned 409 (--model), unknown_model 400,
+ * bad_thinking 400, provider_unconfigured 409, needs_sign_in 409; SessionGone when deleted. The level is clamped to the
+ * model. A running answer switches at its next request (pi-durable looks the model up per request).
+ */
+export async function setSessionModel(agent: Agent, conv: any, input: any, checks: ProviderChecks) {
+  // also {follow: true}: under a pin the session's own pick (kept for when the pin is gone) is not dropped
+  if (agent.pinnedRef()) throw choiceError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
+  if (input?.follow === true) {
+    await withSessionLock(String(conv.id), async () => {
+      await conv.commit(async (tx: any) => {
+        const m = await tx.doc(SessionMeta, conv.id);
+        if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+        delete m.modelSet;
+        delete m.ownModel;
+      }, context);
+      const next = agent.chooseNext(await conv.agent(context), false);
+      const cm = next.codeModeChange && !(await sessionBusy(conv)) ? next.codeModeChange : {};
+      if (next.model) await conv.configure({ model: next.model, ...(next.thinkingLevel ? { thinkingLevel: next.thinkingLevel } : {}), ...cm }, context);
+    });
+    return sessionModelInfo(agent, conv, checks);
+  }
+  const provider = input?.provider, modelId = input?.modelId, level = input?.thinkingLevel;
+  if (typeof provider !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(provider) || typeof modelId !== "string" || !/^[^\s\x00-\x1f\x7f]{1,256}$/.test(modelId)) {
+    throw choiceError("unknown_model", 400, "that model is not available; reload the list");
+  }
+  let m: any;
+  try { m = agent.registry.getModel(provider, modelId); } catch { m = undefined; }
+  if (!m) throw choiceError("unknown_model", 400, "that model is not available; reload the list");
+  if (level !== undefined && level !== null && (typeof level !== "string" || !(THINKING_LEVELS as readonly string[]).includes(level))) throw choiceError("bad_thinking", 400, "unsupported thinking level");
+  if (provider !== STUB_PROVIDER && !(await checks.isConfigured(provider))) throw choiceError("provider_unconfigured", 409, "this model's provider is not set up");
+  if (checks.needsSignIn(provider)) throw choiceError("needs_sign_in", 409, "sign-in expired; sign in again under Providers");
+  const ref = { provider, modelId };
+  const thinkingLevel = agent.clampThinking(ref, typeof level === "string" ? level : agent.defaultThinking(ref));
+  await withSessionLock(String(conv.id), async () => {
+    // the code mode for the new model (auto follows its toolMode), when the session is idle
+    const cur = await conv.agent(context);
+    const want = agent.codeModeFor(ref);
+    const cm = currentCodeMode(cur) !== want && !(await sessionBusy(conv)) ? agent.codeModeChange(want) : {};
+    await conv.configure({ model: ref, thinkingLevel, ...cm }, context);
+    await conv.commit(async (tx: any) => {
+      const mm = await tx.doc(SessionMeta, conv.id);
+      if (!mm.createdAt || mm.deletedAt) throw new SessionGone("no such session");
+      mm.modelSet = true;
+      mm.ownModel = { provider, modelId, thinkingLevel };
+    }, context);
+  });
+  return sessionModelInfo(agent, conv, checks);
+}
+
+// Meta change of one live session under its lock; SessionGone if it was deleted meanwhile. Returns the row after it.
+// The meta document is not part of the conversation view (pi-durable mounts only its own documents, view.js), so
+// these changes fire no SSE update: the UI updates its own list, other tabs on their next list refresh.
+async function changeMeta(conv: any, change: (m: any) => void) {
+  return withSessionLock(String(conv.id), async () => {
+    return conv.commit(async (tx: any) => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+      change(m);
+      return rowOf(String(conv.id), m); // plain values read from the draft after the change
+    }, context);
+  });
+}
+
+/**
+ * Rename: the title is checked first (TitleInvalid, before any write), stored display-masked (mask, then cut, as in
+ * summarize: a cut must never split a secret so that it no longer matches) and marked user-set. updatedAt is not
+ * touched: renaming must not reorder the list.
+ */
+export async function renameSession(conv: any, raw: unknown) {
+  const t = normalizeTitle(raw);
+  return changeMeta(conv, (m) => { m.title = maskAll(t).slice(0, TITLE_MAX); m.titleSet = true; });
+}
+
+/**
+ * Archive / unarchive: only organizes the list (updatedAt untouched). A running session is NOT stopped: it keeps going
+ * and stays visible via #id.
+ */
+export async function archiveSession(conv: any, archived: boolean) {
+  return changeMeta(conv, (m) => { if (archived) m.archivedAt = Date.now(); else delete m.archivedAt; });
+}
+
+/**
+ * Delete. pi-durable 1.3.0 has no hard delete for a conversation or its entries (Tx in types.d.ts has no removal for
+ * them; the sqlite storage only INSERTs conversations and entries, storage.js), and removing rows with SQL would break
+ * invariants it relies on (id order, fork ancestry, task ownership). So delete is a tombstone: deletedAt in the meta,
+ * and the transcript stays in data/piayn.sqlite. retireDoc(SessionMeta) is not used: the conversation would still be
+ * listed, and the next tx.doc() would silently recreate an empty meta.
+ * Flag first, then abort, both under the lock: new requests 404 at once and no concurrent send can slip in; abort
+ * withdraws steered/queued inputs and resolves once idle. Should abort throw, the session is already hidden and a run
+ * still going ends harmlessly in a session nobody can open. The title stays (a possible future "restore").
+ */
+export async function deleteSession(conv: any): Promise<void> {
+  await withSessionLock(String(conv.id), async () => {
+    await conv.commit(async (tx: any) => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+      m.deletedAt = Date.now();
+      delete m.archivedAt;
+    }, context);
+    // The session's uploads are kept on purpose (workspace/uploads/<id> in the default project, <project>/.piayn/uploads/<id>
+    // in others): those are the user's files in the project (the agent may have used them elsewhere); the README says so.
+    await conv.abort(context);
+  });
+}
+
+/**
+ * Withdraw queued (not yet placed) messages: the one with submission id `id`, or all. Returns how many were withdrawn;
+ * 0 for an id that was already placed, already withdrawn or belongs to another session (the inbox doc is per
+ * conversation, so scoping is implicit). One atomic commit, the same effect as pi-durable's unexported
+ * withdrawQueuedInputs (inbox.js), optionally for one id: the submission is settled unanswered/aborted and its inbox
+ * item removed. Harness.abortSubmission is not used on purpose: it checks only the status, never the type, so it would
+ * also withdraw a queued write (a compaction summary or reset) that pi-durable must still place.
+ */
+export async function withdrawQueued(conv: any, id?: number): Promise<number> {
+  return conv.commit(async (tx: any) => {
+    const items = (await tx.doc(InboxDoc, conv.id)).items;
+    let n = 0;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.mode === "write" || (id !== undefined && it.id !== id)) continue;
+      tx.settleSubmission(it.id, { status: "unanswered", reason: "aborted" });
+      items.splice(i, 1);
+      n++;
+    }
+    return n;
+  }, context);
 }
 
 const textOf = (content: any) => typeof content === "string" ? content
   : (content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
+/**
+ * A user item for the UI. A message with attachments (entry kind piayn.user) shows only what the user typed (its first
+ * text part, when userText says there was one) plus the references from the entry data: the note for the model and
+ * the image parts never go into state (image base64 would be resent on every change).
+ */
+const userItem = (content: any, entry: any) => {
+  if (entry?.kind !== ATTACH_ENTRY_KIND) return { type: "user", text: textOf(content) };
+  const data = entry.data ?? {};
+  const first = Array.isArray(content) ? content.find((p: any) => p?.type === "text") : undefined;
+  const text = data.userText ? (typeof content === "string" ? content : String(first?.text ?? "")) : "";
+  const attachments = (Array.isArray(data.attachments) ? data.attachments : []).slice(0, MAX_ATTACHMENTS).map((a: any) => ({
+    name: String(a?.name ?? ""), display: String(a?.display ?? a?.name ?? ""), size: Number(a?.size) || 0, mime: String(a?.mime ?? ""), image: a?.image === true, sent: a?.sent === true,
+  }));
+  return { type: "user", text, attachments };
+};
+
+export type SummarizeOptions = { contextWindow?: (provider: string, modelId: string) => number | undefined };
+const n0 = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+const estimate = (m: any) => { try { return m && typeof m.role === "string" ? estimateMessageTokens(m) : 0; } catch { return 0; } };
+/**
+ * Numbers for the top-bar meter (state is resent on every change: numbers only, never texts). Totals are the session's
+ * pi.usage ledger, both buckets (models: every assistant response and compaction summary; tools: nested usage reported
+ * by tools, none today); per-model keys are not sent. Context fullness is pi-durable's own measure (compaction.js
+ * estimateContext): the newest stored assistant response with usage appended AFTER the head marker, plus estimates of
+ * every message after it. After a compaction value.entries is [head marker (new, high id), the kept entries (older,
+ * lower ids, often including the last pre-compaction responses, whose usage measured the full old context), newer
+ * entries]: like estimateContext, responses with id <= the marker's id are never the measure (only estimated), so the
+ * meter drops right after a compaction instead of waiting for the next response. A live (still streaming)
+ * answer has no usage yet and is ignored; error / aborted responses report 0 tokens and are skipped, i.e. estimated.
+ * The estimate covers only the current tool round (each round ends in a measured assistant entry), so this stays cheap
+ * on the 80 ms ticks.
+ */
+export function usageSummary(value: any, opts: SummarizeOptions = {}) {
+  const doc = value?.docs?.["pi.usage"];
+  const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  for (const u of [...Object.values(doc?.models ?? {}), ...Object.values(doc?.tools ?? {})] as any[]) {
+    t.input += n0(u?.input); t.output += n0(u?.output); t.cacheRead += n0(u?.cacheRead); t.cacheWrite += n0(u?.cacheWrite);
+    t.cost += n0(u?.cost?.total);
+  }
+  const entries: any[] = Array.isArray(value?.entries) ? value.entries : [];
+  // the head marker is always entries[0] (view.js advance puts it in front); without one every response may measure
+  const head = entries[0]?.head !== undefined ? Number(entries[0].id) : undefined;
+  let context = 0, k = entries.length - 1;
+  for (; k >= 0; k--) {
+    if (entries[k]?.kind !== "pi.assistant") continue;
+    if (head !== undefined && !(Number(entries[k].id) > head)) continue; // kept from before the compaction
+    const m = entries[k].model?.[0];
+    let c = 0;
+    try { c = m?.usage ? n0(calculateContextTokens(m.usage)) : 0; } catch { c = 0; }
+    if (c > 0) { context = c; break; }
+  }
+  // k = -1 when no response was measured yet: everything is estimated
+  for (let j = k + 1; j < entries.length; j++) for (const msg of entries[j]?.model ?? []) context += n0(estimate(msg));
+  const ref = value?.docs?.["pi.agent"]?.model;
+  const win = ref && opts.contextWindow ? Math.floor(n0(opts.contextWindow(ref.provider, ref.modelId))) : 0;
+  // pi-durable's thresholds (generation.js): blocking compaction above window - reserveTokens, background compaction
+  // from backgroundTokens below that. These are the defaults because piayn passes no settings.compaction (openAgent);
+  // if one is ever set, use the same object here and there.
+  const P = DEFAULT_COMPACTION_POLICY;
+  const compactAt = win > P.reserveTokens ? win - P.reserveTokens : 0;
+  const compactBackgroundAt = compactAt && P.backgroundTokens > 0 && compactAt > P.backgroundTokens ? compactAt - P.backgroundTokens : 0;
+  return {
+    input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite, cost: Math.round(t.cost * 1e6) / 1e6,
+    context: Math.round(context), contextWindow: win, compactAt, compactBackgroundAt,
+  };
+}
 
 /**
  * UI summary of a conversation view. Every string is masked before it leaves the server (display level, maskAll). Live
  * texts (the answer still streaming, a running tool's output) are execution-masked partials (known secrets never
  * appear, also not split across chunks) and get the same display masking as finished ones.
  */
-export function summarize(value: any) {
+export function summarize(value: any, opts: SummarizeOptions = {}) {
   const items: any[] = [];
   const tools = new Map<string, any>();
   const assistant = (message: any, live: boolean, aborted = false) => {
@@ -165,12 +784,12 @@ export function summarize(value: any) {
         items.push(tool);
       }
     }
-    if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", text: `Model error: ${message.errorMessage}` });
-    if (message.stopReason === "aborted") items.push({ type: "note", text: "Answer was cut off (aborted or crashed); it is retried automatically." });
+    if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}` });
+    if (message.stopReason === "aborted") items.push({ type: "note", code: "aborted", text: "Answer was cut off (aborted or crashed); it is retried automatically." });
   };
   for (const entry of value.entries ?? []) {
     const message = entry.model?.[0];
-    if (entry.kind === "pi.user") items.push({ type: "user", text: textOf(message?.content) });
+    if (entry.kind === "pi.user" || entry.kind === ATTACH_ENTRY_KIND) items.push(userItem(message?.content, entry));
     else if (entry.kind === "pi.assistant" && message) assistant(message, false);
     else if (entry.kind === "pi.tool-result" && message) {
       const tool = tools.get(message.toolCallId);
@@ -183,9 +802,9 @@ export function summarize(value: any) {
         : codes.includes("aborted") ? "aborted"
         : entry.data?.diagnostics === undefined && /was interrupted/i.test(output) ? "interrupted"
         : "error";
-      if (tool) Object.assign(tool, { status, output });
-    } else if (entry.kind === "pi.compaction") items.push({ type: "note", text: "Older messages were summarized." });
-    else if (entry.kind === "pi.reset") items.push({ type: "note", text: "Started a fresh context." });
+      if (tool) Object.assign(tool, { status, output }, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    } else if (entry.kind === "pi.compaction") items.push({ type: "note", code: "compaction", text: "Older messages were summarized." });
+    else if (entry.kind === "pi.reset") items.push({ type: "note", code: "reset", text: "Started a fresh context." });
   }
   const live = value.docs?.["pi.live"] ?? {};
   if (live.generation?.message) assistant(live.generation.message, true);
@@ -193,14 +812,35 @@ export function summarize(value: any) {
     const tool = tools.get(running.callId);
     if (tool && running.status !== "done") Object.assign(tool, { status: running.status, output: String(running.output ?? "") });
   }
+  // A script's card lists its tool calls (codemode.ts codemodeCalls): live slots until its result exists, then the
+  // result's details.calls. Targets only, never full arguments (state is resent on every tick).
+  for (const tool of tools.values()) {
+    if (tool.name !== CODEMODE_TOOL_NAME) continue;
+    const done = "__details" in tool;
+    const r = codemodeCalls(String(tool.id), live, tool.__details, done);
+    delete tool.__details;
+    tool.calls = r.calls;
+    if (r.callsDropped) tool.callsDropped = r.callsDropped;
+  }
+  // Queued inputs last (the UI relies on this to place its "working" row before them), each with its submission id (a
+  // stable item key, and what DELETE /queue/<id> takes) and mode ("steer" / "followUp"; "write" for a queued compaction
+  // summary or reset, which cannot be withdrawn). textOf keeps only text parts: no attachment data ever enters state.
   for (const queued of value.docs?.["pi.inbox"]?.items ?? []) {
+    // (an input item's entry is {kind, data} without model: its content is queued.content; a queued write has model)
     const c = queued.entry?.model?.[0]?.content ?? queued.content;
-    if (c) items.push({ type: "user", text: textOf(c), queued: true });
+    if (c) items.push({ ...userItem(c, queued.entry), queued: true, id: String(queued.id), mode: queued.mode });
   }
   const agent = value.docs?.["pi.agent"]?.model;
+  const thinking = String(value.docs?.["pi.agent"]?.thinkingLevel ?? "off");
   // Mask first, then truncate: a cut must never split a secret so that the pattern no longer matches.
-  const masked = maskDeep({ busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", items });
-  for (const item of masked.items) if (item.type === "tool" && typeof item.output === "string") item.output = item.output.slice(-8000);
+  // usage: numbers only (maskDeep leaves them alone), see usageSummary.
+  const masked = maskDeep({ busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", thinking, items, usage: usageSummary(value, opts) });
+  for (const item of masked.items) {
+    if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string") c.output = c.output.slice(-2000);
+    if (item.type === "tool" && typeof item.output === "string") item.output = item.output.slice(-8000);
+    // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change
+    else if (item.queued && typeof item.text === "string" && item.text.length > 4000) item.text = `${item.text.slice(0, 4000)}…`;
+  }
   masked.items = masked.items.slice(-400);
   return masked;
 }

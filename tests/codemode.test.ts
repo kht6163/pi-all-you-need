@@ -1,0 +1,443 @@
+// Code mode (src/codemode.ts + agent wiring): the setting and its per-model resolution, what the model is offered per
+// mode, nested calls in the session's project with the same secret refusal and masking, the read/write lock, the
+// nested-call cap, abort, the worker cap, crash resume, timeouts / cut output, and the UI rows (summarize). The stub
+// model drives scripts ("STUB_CODE:<js>"); no network.
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Type } from "typebox";
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import * as A from "../src/agent.ts";
+import { acquireToolLock, codemodeCalls, compactTarget, CODE_MODES, fixCodemodeResult, lockedTool, resolveCodeMode, toolLockCount } from "../src/codemode.ts";
+import { createConfinedEnv } from "../src/sandbox.ts";
+import { registerSecret } from "../src/mask.ts";
+
+const ctx = A.context;
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-cm-")));
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const SECRET = "cm-known-secret-value-7f3a9c2e5b81d4";
+registerSecret(SECRET, "codemode test secret");
+
+type Opened = Awaited<ReturnType<typeof A.openAgent>>;
+async function open(name: string, extra: Partial<Parameters<typeof A.openAgent>[0]> = {}, logs: string[] = []): Promise<{ agent: Opened; dir: string; close: () => Promise<void> }> {
+  const dir = join(tmp, name);
+  mkdirSync(dir, { recursive: true });
+  const agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (...a: unknown[]) => { logs.push(a.join(" ")); }, codeMode: "on", ...extra });
+  agent.harness.resume();
+  return { agent, dir, close: async () => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); } };
+}
+const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
+const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
+const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;
+const js = (s: string) => JSON.stringify(s);
+async function until(f: () => boolean | Promise<boolean>, ms = 5000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await f()) return true; await Bun.sleep(20); }
+  return false;
+}
+
+describe("code mode: setting and resolution", () => {
+  test("resolveCodeMode: {off,on,only,auto} x toolMode", () => {
+    const tms = [undefined, "code_mode", "code_mode_only", "bogus"];
+    const got = CODE_MODES.map((m) => tms.map((tm) => resolveCodeMode(m, tm === undefined ? {} : { toolMode: tm })));
+    expect(got).toEqual([
+      ["off", "off", "off", "off"],
+      ["on", "on", "on", "on"],
+      ["only", "only", "only", "only"],
+      ["off", "on", "only", "off"],
+    ]);
+    expect([resolveCodeMode(undefined), resolveCodeMode("junk", { toolMode: "code_mode_only" }), resolveCodeMode("auto", null)]).toEqual(["off", "off", "off"]);
+  });
+
+  test("compactTarget and the result text fix", () => {
+    expect(compactTarget("bash", { command: "ls -la\necho 2" })).toBe("$ ls -la");
+    expect(compactTarget("read", { path: "src/a.ts", offset: 10 })).toBe("src/a.ts L10–");
+    expect(compactTarget("write", { path: "b.txt", content: "x" })).toBe("b.txt");
+    expect(compactTarget("other", { a: 1 })).toBe('{"a":1}');
+    expect(compactTarget("other", {})).toBe("");
+    // details.calls args: compact JSON, possibly cut (then the field is taken from the cut text)
+    expect(compactTarget("bash", '{"command":"echo \\"hi\\"","timeout":5}')).toBe('$ echo "hi"');
+    expect(compactTarget("bash", `{"command":"${"x".repeat(300)}`)).toBe(`$ ${"x".repeat(198)}`);
+    expect(compactTarget("read", '{"path":"deep/file.txt","off...')).toBe("deep/file.txt");
+    expect(compactTarget("zzz", "not json")).toBe("not json");
+    // the public/lib.js copy agrees
+    require("../public/lib.js");
+    const UI = (globalThis as any).PiaynLib;
+    for (const [n, a] of [["bash", { command: "ls -la\necho 2" }], ["read", { path: "src/a.ts", offset: 10 }], ["other", { a: 1 }], ["bash", '{"command":"echo \\"hi\\"","timeout":5}'], ["read", '{"path":"deep/file.txt","off...'], ["zzz", "not json"]] as const) {
+      expect(UI.compactTarget(n, a)).toBe(compactTarget(n, a));
+    }
+    const fixed = fixCodemodeResult({ output: [{ type: "text", text: "head\n\n[Could not save the full output: output files are not kept]" }, { type: "text", text: "[Image (image/png, 70 bytes) could not be saved: output files are not kept]" }], details: { calls: [], fullOutputPath: "/x" } });
+    expect(fixed.output.map((p: any) => p.text)).toEqual(["head\n\n[Full output not kept; print less (narrow the script or use text() on a summary).]", "[Image]"]);
+    expect(fixed.details).toEqual({ calls: [] });
+  });
+});
+
+describe("code mode: agent", () => {
+  test("offered tools per mode; <codemode> only when on; configure only on a change", async () => {
+    let mode: any = "off";
+    const o = await open("modes", { codeMode: () => mode });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      let configures = 0;
+      const orig = c.configure.bind(c);
+      c.configure = (...a: any[]) => { configures++; return orig(...a); };
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=read,write,edit,bash codemode=no");
+      expect(configures).toBe(0); // off is the default selection: nothing to configure
+      expect(A.currentCodeMode(await c.agent(ctx))).toBe("off");
+      mode = "on";
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=read,write,edit,bash,codemode codemode=yes");
+      expect(configures).toBe(1);
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=read,write,edit,bash,codemode codemode=yes");
+      expect(configures).toBe(1); // unchanged mode: no configure (prompt cache kept)
+      mode = "only";
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=codemode codemode=yes");
+      const cur: any = await c.agent(ctx);
+      expect([A.currentCodeMode(cur), cur.callable.map((t: any) => t.name)]).toEqual(["only", ["read", "write", "edit", "bash"]]);
+      // only: the script still reaches the four tools
+      const s = await run(o.agent, c, `STUB_CODE:await tools.write({path: "only.txt", content: "only-ok"}); text(await tools.read({path: "only.txt"}));`);
+      expect(lastTool(s)).toMatchObject({ name: "codemode", status: "done" });
+      expect(lastTool(s).output).toContain("only-ok");
+      mode = "auto"; // the stub has no toolMode: off
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=read,write,edit,bash codemode=no");
+      expect(configures).toBe(3);
+      // off: a codemode call is not available
+      const s2 = await run(o.agent, c, `STUB_CODE:text("x")`);
+      expect(lastTool(s2)).toMatchObject({ name: "codemode", status: "error" });
+      expect(lastTool(s2).output).toContain("not available");
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("a mode change waits for an idle session: a running script keeps its tool", async () => {
+    let mode: any = "on";
+    const o = await open("busy", { codeMode: () => mode });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      await send(o.agent, c, `STUB_CODE:await tools.bash({command: "sleep 1.2"}); text("slept");`);
+      expect(await until(() => o.agent.codemode.stats().workers === 1)).toBe(true);
+      mode = "off";
+      await send(o.agent, c, "STUB_TOOLS"); // steered into the running answer
+      expect(A.currentCodeMode(await c.agent(ctx))).toBe("on");
+      await c.waitForIdle(ctx);
+      const s = await state(c);
+      expect(s.items.find((i: any) => i.type === "tool" && i.name === "codemode")).toMatchObject({ status: "done" });
+      expect(s.items.find((i: any) => i.type === "tool").output).toContain("slept");
+      expect(s.items.filter((i: any) => i.type === "assistant").map((i: any) => i.text).find((t: string) => t.startsWith("tools="))).toBe("tools=read,write,edit,bash,codemode codemode=yes");
+      // the next send on the idle session applies it
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=read,write,edit,bash codemode=no");
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("nested calls run in the session's project (two projects)", async () => {
+    const pa = join(tmp, "proj-a"), pb = join(tmp, "proj-b");
+    mkdirSync(pa, { recursive: true }); mkdirSync(pb, { recursive: true });
+    const roots: Record<string, string> = { a: pa, b: pb };
+    const o = await open("projects", { envFor: (t) => createConfinedEnv(roots[t.projectId ?? ""] ?? join(tmp, "projects"), "/bin/sh", {}) });
+    try {
+      for (const id of ["a", "b"]) {
+        const c: any = await A.createSession(o.agent, { id, path: roots[id]! });
+        const s = await run(o.agent, c, `STUB_CODE:await tools.write({path: "w.txt", content: "from-${id}"});
+const r = await tools.read({path: "w.txt"});
+const b = await tools.bash({command: "pwd"});
+text(r + "|" + b.output.trim() + "|" + b.exitCode);`);
+        const t = lastTool(s);
+        expect(t.status).toBe("done");
+        expect(t.output).toContain(`from-${id}|${roots[id]}|0`);
+        expect(readFileSync(join(roots[id]!, "w.txt"), "utf8")).toBe(`from-${id}`);
+        expect(t.calls.map((x: any) => [x.id, x.name, x.target, x.status])).toEqual([["1", "write", "w.txt", "ok"], ["2", "read", "w.txt", "ok"], ["3", "bash", "$ pwd", "ok"]]);
+      }
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("secrets: a nested call with a known secret is refused; results are masked; a script holding one never starts", async () => {
+    const logs: string[] = [];
+    const o = await open("secrets", {}, logs);
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      const half = SECRET.length >> 1;
+      // assembled inside the script: the nested call's final arguments are checked
+      let s = await run(o.agent, c, `STUB_CODE:const v = [${js(SECRET.slice(0, half))}, ${js(SECRET.slice(half))}].join("");
+try { await tools.write({path: "leak.txt", content: v}); text("written"); } catch (e) { text("rejected: " + e.message); }
+const b = await tools.bash({command: "echo " + v});
+text("bash: " + b.exitCode);`);
+      let t = lastTool(s);
+      expect(t.output).toContain("rejected: Tool call blocked: refused: arguments contain a secret value");
+      expect(existsSync(join(o.dir, "leak.txt"))).toBe(false);
+      expect(t.calls.map((x: any) => x.status)).toEqual(["error", "error"]);
+      expect(logs.filter((l) => l.includes("(nested in codemode)") && l.includes("refused")).length).toBe(2);
+      expect(logs.join("\n")).not.toContain(SECRET);
+      // masking: a file holding the secret, read and cat'ed by the script
+      writeFileSync(join(o.dir, "key.txt"), `token=${SECRET}\n`);
+      s = await run(o.agent, c, `STUB_CODE:text(await tools.read({path: "key.txt"})); text((await tools.bash({command: "cat key.txt"})).output);`);
+      t = lastTool(s);
+      expect(t.status).toBe("done");
+      expect(t.output).toContain("[REDACTED]");
+      expect(JSON.stringify(s)).not.toContain(SECRET);
+      const v = await c.viewState(ctx);
+      expect(JSON.stringify(v.value.entries)).not.toContain(SECRET);
+      v.dispose?.();
+      // a script whose code holds the secret: refused before any VM starts
+      let peak = 0;
+      const timer = setInterval(() => { peak = Math.max(peak, o.agent.codemode.stats().workers); }, 2);
+      // (the stub puts the secret into the call itself: a typed one would be masked in the user message first)
+      const prev = process.env.PIAYN_STUB_SECRET;
+      process.env.PIAYN_STUB_SECRET = SECRET;
+      try { s = await run(o.agent, c, `STUB_SECRET_TOOL:codemode {"code": "text(\\"@STUB_SECRET@\\")"}`); }
+      finally { if (prev === undefined) delete process.env.PIAYN_STUB_SECRET; else process.env.PIAYN_STUB_SECRET = prev; }
+      clearInterval(timer);
+      t = lastTool(s);
+      expect(t.status).toBe("error");
+      expect(t.output).toContain("refused: arguments contain a secret value");
+      expect([peak, t.calls]).toEqual([0, []]);
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("secrets never reach SQLite: a refused nested call, store(), text() and a row cut across the secret", async () => {
+    const logs: string[] = [];
+    const o = await open("secrets-db", {}, logs);
+    // built from 12-character pieces, so no 16+ character piece of it is in the script's own code
+    const build = `const v = [${js(SECRET.slice(0, 12))}, ${js(SECRET.slice(12, 24))}, ${js(SECRET.slice(24))}].join("");`;
+    // 16+ character pieces of the secret's start: what a cut row could keep
+    const prefixes = [16, 20, 24, 30].map((n) => SECRET.slice(0, n));
+    let s: any;
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      // the secret straddles character 200 of the args JSON ({"command":"echo aaa...)
+      s = await run(o.agent, c, `STUB_CODE:${build}
+let e = "";
+try { await tools.bash({command: "echo " + "a".repeat(170) + v}); } catch (x) { e = x.message; }
+store("k", "kept " + v);
+text("out " + v + " / " + e);`);
+      const t = lastTool(s);
+      expect(t.calls.map((x: any) => x.status)).toEqual(["error"]);
+      expect(t.calls[0].error).toContain("refused: arguments contain a secret value");
+      expect(t.output).toContain("out [REDACTED] / Tool call blocked: refused: arguments contain a secret value");
+      expect(logs.filter((l) => l.includes("(nested in codemode)") && l.includes("refused")).length).toBe(1);
+      const v = await c.viewState(ctx);
+      const view = JSON.stringify(s) + JSON.stringify(v.value.entries);
+      v.dispose?.();
+      for (const p of prefixes) expect(view).not.toContain(p);
+      // load() sees the masked value
+      s = await run(o.agent, c, `STUB_CODE:text("loaded " + load("k"))`);
+      expect(lastTool(s).output).toContain("loaded kept [REDACTED]");
+    } finally { await o.close(); }
+    const bytes = ["a.sqlite", "a.sqlite-wal", "a.sqlite-shm"].map((n) => join(o.dir, n)).filter((f) => existsSync(f)).map((f) => readFileSync(f).toString("latin1")).join("");
+    expect(bytes.length).toBeGreaterThan(0);
+    for (const p of prefixes) expect([p, bytes.includes(p)]).toEqual([p, false]);
+    expect(logs.join("\n")).not.toContain(SECRET);
+  }, 60000);
+
+  test("timeout cap: a script without @options stops at the cap; timeout_ms cannot raise it", async () => {
+    const o = await open("timeout-cap", { codemode: { timeoutMs: 600 } });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      let t0 = Date.now();
+      let s = await run(o.agent, c, `STUB_CODE:while (true) {}`);
+      expect(lastTool(s).status).toBe("error");
+      expect(lastTool(s).output).toContain("timed out");
+      expect(Date.now() - t0).toBeLessThan(8000);
+      t0 = Date.now();
+      s = await run(o.agent, c, `STUB_CODE:// @options: {"timeout_ms": 2000000000}
+while (true) {}`);
+      expect(lastTool(s).status).toBe("error");
+      expect(lastTool(s).output).toContain("timed out");
+      expect(Date.now() - t0).toBeLessThan(8000);
+      expect(await until(() => o.agent.codemode.stats().workers === 0)).toBe(true);
+      // a resumed run (startedAt is the stored first start) gets only what is left of the cap, not a fresh window
+      const r0 = Date.now();
+      const resumed: any = o.agent.codemode.guarded.start("while (true) {}", { startedAt: r0 - 450, seed: 1, tools: [], globals: [] });
+      const rr = await resumed.result;
+      expect([rr.ok, rr.error?.kind]).toEqual([false, "timeout"]);
+      expect(Date.now() - r0).toBeLessThan(450);
+      // a quick script is unaffected
+      s = await run(o.agent, c, `STUB_CODE:text("quick")`);
+      expect(lastTool(s).output).toContain("quick");
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("nested-call cap", async () => {
+    const o = await open("cap", { codemode: { maxNestedCalls: 3 } });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      writeFileSync(join(o.dir, "f.txt"), "f");
+      const s = await run(o.agent, c, `STUB_CODE:const r = [];
+for (let i = 0; i < 4; i++) { try { await tools.read({path: "f.txt"}); r.push("ok"); } catch (e) { r.push(e.message); } }
+text(r.join("|"));`);
+      expect(lastTool(s).output).toContain("ok|ok|ok|Tool call blocked: refused: a script may make at most 3 tool calls");
+      // the count is per script: the next one starts again
+      const s2 = await run(o.agent, c, `STUB_CODE:await tools.read({path: "f.txt"}); text("again");`);
+      expect(lastTool(s2).output).toContain("again");
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("abort (Esc / stop) cancels a running script and its bash; workers released", async () => {
+    const o = await open("abort");
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      await send(o.agent, c, `STUB_CODE:await tools.bash({command: "echo $$ > pid; exec sleep 30"}); text("never");`);
+      expect(await until(() => existsSync(join(o.dir, "pid")) && readFileSync(join(o.dir, "pid"), "utf8").trim() !== "")).toBe(true);
+      const live = await state(c);
+      expect(lastTool(live)).toMatchObject({ name: "codemode", status: "running" });
+      expect(lastTool(live).calls).toMatchObject([{ id: "1", name: "bash", status: "running" }]);
+      expect(o.agent.codemode.stats().workers).toBe(1);
+      await c.abort(ctx);
+      await c.waitForIdle(ctx);
+      const s = await state(c);
+      expect(lastTool(s)).toMatchObject({ name: "codemode", status: "aborted" });
+      expect(s.busy).toBe(false);
+      const pid = Number(readFileSync(join(o.dir, "pid"), "utf8"));
+      expect(await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 3000)).toBe(true);
+      expect(await until(() => o.agent.codemode.stats().workers === 0, 2000)).toBe(true);
+      expect(toolLockCount()).toBe(0);
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("worker cap: a second script while the only worker is busy fails at once", async () => {
+    const o = await open("workers", { codemode: { maxWorkers: 1 } });
+    try {
+      const a: any = await A.createSession(o.agent, o.dir), b: any = await A.createSession(o.agent, o.dir);
+      await send(o.agent, a, `STUB_CODE:await tools.bash({command: "sleep 1.5"}); text("first done");`);
+      expect(await until(() => o.agent.codemode.stats().workers === 1)).toBe(true);
+      const sb = await run(o.agent, b, `STUB_CODE:text("second")`);
+      expect(lastTool(sb).status).toBe("error");
+      expect(lastTool(sb).output).toContain("code mode is busy");
+      await a.waitForIdle(ctx);
+      expect(lastTool(await state(a)).output).toContain("first done");
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("timeout and cut output: no files kept", async () => {
+    const spill = join(tmp, "spill-cm");
+    mkdirSync(spill, { recursive: true });
+    const o = await open("timeout", { spillDir: spill });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      let s = await run(o.agent, c, `STUB_CODE:// @options: {"timeout_ms": 500}
+while (true) {}`);
+      expect(lastTool(s).status).toBe("error");
+      expect(lastTool(s).output).toContain("Script timed out");
+      s = await run(o.agent, c, `STUB_CODE:// @options: {"max_output_tokens": 100}
+text("y".repeat(20000));`);
+      const out = lastTool(s).output;
+      expect(out).toContain("Warning: truncated output");
+      expect(out).toContain("[Full output not kept; print less (narrow the script or use text() on a summary).]");
+      expect(readdirSync(spill).filter((n) => n.startsWith("pi-codemode-"))).toEqual([]);
+    } finally { await o.close(); }
+  }, 60000);
+});
+
+describe("code mode: crash resume", () => {
+  for (const safe of [true, false]) {
+    test(`restart while a nested call waits (${safe ? "safe: reruns" : "unsafe: interrupted"}); finished calls never rerun`, async () => {
+      const counts = { count: 0, slow: 0 };
+      let latch = false;
+      const tools = defineExtension({
+        name: "cmtest",
+        tools: [
+          defineTool({ name: "count", description: "counts", parameters: Type.Object({}), replay: "safe",
+            execute: async () => { counts.count++; return { output: [{ type: "text", text: `count ${counts.count}` }] }; } }),
+          defineTool({ name: "slow", description: "waits for the latch", parameters: Type.Object({}), ...(safe ? { replay: "safe" as const } : {}),
+            execute: async (_a: any, _api: any, context: any) => {
+              counts.slow++;
+              while (!latch) {
+                if (context?.abortSignal?.aborted) throw new Error("aborted");
+                await Bun.sleep(20);
+              }
+              return { output: [{ type: "text", text: "slow done" }] };
+            } }),
+        ],
+      });
+      const name = `resume-${safe}`;
+      const dir = join(tmp, name);
+      mkdirSync(dir, { recursive: true });
+      const mk = () => A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, codeMode: "on", extraExtensions: [tools as any] });
+      let agent = await mk();
+      agent.harness.resume();
+      try {
+        const c: any = await A.createSession(agent, dir);
+        await send(agent, c, `STUB_CODE:await tools.count({});
+try { text(await tools.slow({})); } catch (e) { text("caught: " + e.message); }
+text("done");`);
+        expect(await until(() => counts.slow === 1)).toBe(true);
+        await agent.harness.close(ctx);
+        await agent.codemode.close();
+        latch = true;
+        agent = await mk();
+        agent.harness.resume();
+        const c2: any = await A.getSession(agent, String(c.id));
+        await Bun.sleep(100);
+        await c2.waitForIdle(ctx);
+        const s = await state(c2);
+        const t = s.items.find((i: any) => i.type === "tool" && i.name === "codemode");
+        expect(t.status).toBe("done");
+        expect(t.output).toContain("done");
+        expect(counts.count).toBe(1);
+        if (safe) { expect(t.output).toContain("slow done"); expect(counts.slow).toBe(2); }
+        else { expect(t.output).toContain("caught: Tool slow was interrupted"); expect(counts.slow).toBe(1); }
+      } finally { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); }
+    }, 60000);
+  }
+});
+
+describe("code mode: read/write lock", () => {
+  test("exclusive calls never overlap; shared ones do; an aborted waiter frees its place", async () => {
+    const log: [string, number, number][] = [];
+    const fake = (name: string, ms: number) => ({ name, execute: async () => { const s = performance.now(); await Bun.sleep(ms); log.push([name, s, performance.now()]); return { output: [] }; } });
+    const bash = lockedTool(fake("bash", 150), "exclusive"), write = lockedTool(fake("write", 50), "exclusive");
+    const r1 = lockedTool(fake("r1", 120), "shared"), r2 = lockedTool(fake("r2", 120), "shared");
+    const api = { conversationId: "lock-1" };
+    await Promise.all([bash.execute({}, api, {}), write.execute({}, api, {})]);
+    const [b, w] = [log.find((l) => l[0] === "bash")!, log.find((l) => l[0] === "write")!];
+    expect(w[1] >= b[2] - 1 || b[1] >= w[2] - 1).toBe(true);
+    log.length = 0;
+    await Promise.all([r1.execute({}, api, {}), r2.execute({}, api, {})]);
+    const [x, y] = [log[0]!, log[1]!];
+    expect(Math.max(x[1], y[1]) < Math.min(x[2], y[2])).toBe(true); // overlapping
+    // another session is independent
+    log.length = 0;
+    await Promise.all([bash.execute({}, api, {}), write.execute({}, { conversationId: "lock-2" }, {})]);
+    expect(log.map((l) => l[0])).toEqual(["write", "bash"]);
+    // abort while waiting
+    const release = await acquireToolLock("lock-3", "exclusive");
+    const ac = new AbortController();
+    const waiting = acquireToolLock("lock-3", "exclusive", ac.signal);
+    ac.abort(new Error("stop"));
+    await expect(waiting).rejects.toThrow("stop");
+    release();
+    const again = await acquireToolLock("lock-3", "shared");
+    again();
+    expect(toolLockCount()).toBe(0);
+  });
+});
+
+describe("code mode: summarize rows", () => {
+  const value = (live: any, entries: any[] = []) => ({ entries, docs: { "pi.live": live } });
+  const call = (id: string, code = "text(1)") => ({ kind: "pi.assistant", id: 1, model: [{ role: "assistant", content: [{ type: "toolCall", id, name: "codemode", arguments: { code } }] }] });
+  test("live slots: status, target, output tail; masked", () => {
+    const s = A.summarize(value({ tools: [{ callId: "T1", status: "running" }], nestedTools: [
+      { callId: "T1/c1", parentCallId: "T1", name: "bash", status: "running", arguments: { command: `echo ${SECRET}` }, output: `out ${SECRET} ` + "z".repeat(3000) },
+      { callId: "T1/c2", parentCallId: "T1", name: "read", status: "done", arguments: { path: "a.txt" }, summary: { isError: true, durationMs: 12, error: "ENOENT" } },
+      { callId: "T9/c1", parentCallId: "T9", name: "read", status: "running", arguments: { path: "other" } },
+    ] }, [call("T1")]));
+    const t = s.items.find((i: any) => i.type === "tool");
+    expect(t.calls.map((c: any) => [c.id, c.name, c.status, c.durationMs, c.error])).toEqual([["1", "bash", "running", undefined, undefined], ["2", "read", "error", 12, "ENOENT"]]);
+    expect(t.calls[0].target).toBe("$ echo [REDACTED]");
+    expect(t.calls[0].output.length).toBe(2000);
+    expect(JSON.stringify(s)).not.toContain(SECRET);
+  });
+  test("finished: from details.calls; bounds 256 rows", () => {
+    const calls = Array.from({ length: 300 }, (_, i) => ({ id: i + 1, name: "read", args: JSON.stringify({ path: `f${i + 1}` }), status: i === 0 ? "error" : "ok", durationMs: 1, error: i === 0 ? "boom" : undefined }));
+    const s = A.summarize(value({}, [call("T2"), { kind: "pi.tool-result", id: 2, model: [{ role: "toolResult", toolCallId: "T2", toolName: "codemode", content: [{ type: "text", text: "Script completed" }], details: { calls }, isError: false }] }]));
+    const t = s.items.find((i: any) => i.type === "tool");
+    expect([t.status, t.calls.length, t.callsDropped]).toEqual(["done", 256, 44]);
+    expect([t.calls[0], t.calls[49].id, t.calls[50].id, t.calls[255].id]).toEqual([{ id: "1", name: "read", target: "f1", status: "error", durationMs: 1, error: "boom" }, "50", "95", "300"]);
+    // an aborted result without details: no rows
+    const s2 = A.summarize(value({}, [call("T3"), { kind: "pi.tool-result", id: 2, data: { diagnostics: [{ code: "aborted" }] }, model: [{ role: "toolResult", toolCallId: "T3", toolName: "codemode", content: [], isError: true }] }]));
+    expect(s2.items.find((i: any) => i.type === "tool")).toMatchObject({ status: "aborted", calls: [] });
+    // other tools get no calls field
+    const s3 = A.summarize(value({}, [{ kind: "pi.assistant", id: 1, model: [{ role: "assistant", content: [{ type: "toolCall", id: "B", name: "bash", arguments: { command: "ls" } }] }] }]));
+    expect("calls" in s3.items[0]).toBe(false);
+  });
+});

@@ -1,0 +1,528 @@
+// piayn UI dictionary: ko (Korean), the SOURCE locale. Every other locale (en.js, ja.js, zh-CN.js) has exactly these
+// keys; a key missing there falls back to this file, and a key missing here shows as the key itself.
+//
+// FORMAT (for translators)
+// - One flat object of "namespace.name": "text" pairs. Keep the keys and their order; translate only the values.
+// - Placeholders: {name} is replaced at run time (numbers are formatted for the locale: 1234 -> "1,234"). Keep every
+//   placeholder of the Korean value, with the same name; you may move it within the sentence. Unknown names stay as
+//   written, so a typo shows up as a literal "{nmae}".
+// - Plurals (ICU-lite, one level): {count, plural, one {# file} other {# files}}. "#" is the formatted count. The
+//   categories are those of Intl.PluralRules for the locale (zero one two few many other, or =0 / =1 for an exact
+//   number); "other" is required. Korean, Japanese and Chinese only need "other"; English needs "one" and "other".
+// - Plain text only: values go into textContent / attribute values, never HTML. Use the typographic characters you
+//   need directly (… ’ ·).
+// - "lang.name" is the language's own name in its own script (shown in the language picker) — never translated.
+// - Keys marked SHORT below are buttons, badges or status words that must fit narrow phone widths: keep them to about
+//   12 characters (6 CJK characters). pv.help.p1 must keep its {path} placeholder (the code element goes there).
+// - Tests (tests/unit.test.ts) check that every locale has exactly these keys and the same placeholders per key.
+"use strict";
+(function (root) {
+  (root.PiaynLocales = root.PiaynLocales || {}).ko = {
+    "lang.name": "한국어",
+    "lang.label": "언어",
+
+    // login
+    "login.tokenPlaceholder": "로그인 토큰 (piayn token)",
+    "login.tokenLabel": "로그인 토큰",
+    "login.submit": "로그인", // SHORT
+    "login.failed": "로그인하지 못했어요",
+    "login.invalidToken": "토큰이 올바르지 않아요",
+    "login.tooMany": "시도가 너무 많아요. 1분 뒤에 다시 시도하세요",
+
+    // sidebar, session list
+    "sidebar.label": "세션",
+    "sidebar.close": "사이드바 닫기",
+    "session.new": "새 세션",
+    "session.nameLabel": "세션 이름",
+    "search.placeholder": "세션 검색",
+    "sessions.label": "세션 목록",
+    "sessions.noMatch": "일치하는 세션이 없어요",
+    "sessions.noArchived": "보관된 세션이 없어요",
+    "group.today": "오늘",
+    "group.yesterday": "어제",
+    "group.week": "지난 7일",
+    "group.older": "이전",
+    "group.archived": "보관된 세션",
+    "time.justNow": "방금", // SHORT
+    "time.yesterdayAt": "어제 {time}",
+    "menu.label": "세션 메뉴",
+    "menu.rowLabel": "{title} 메뉴",
+    "menu.rename": "이름 바꾸기",
+    "menu.archive": "보관", // SHORT
+    "menu.unarchive": "보관 해제", // SHORT
+    "menu.delete": "삭제", // SHORT
+    "session.checkFailed": "세션 #{id} 상태를 확인하지 못했어요 ({error}). 다시 연결을 시도합니다.",
+    "archived.loadFailed": "보관된 세션을 불러오지 못했어요: {error}",
+    "rename.failed": "이름을 바꾸지 못했어요: {error}",
+    "rename.err.title_required": "이름을 입력하세요",
+    "rename.err.title_too_long": "이름이 너무 길어요 (최대 {max}자)",
+    "rename.err.title_unscannable": "이름의 비밀 값 검사를 끝낼 수 없어요",
+    "archive.failed": "보관하지 못했어요: {error}",
+    "unarchive.failed": "보관을 해제하지 못했어요: {error}",
+    "delete.confirm": "\"{title}\" 세션을 삭제할까요? 목록에서 사라지고 다시 열 수 없어요. (기록은 서버 데이터 파일에 남아요)",
+    "delete.confirmBusy": "\"{title}\" 세션을 삭제할까요? 목록에서 사라지고 다시 열 수 없어요. 진행 중인 작업은 중지돼요. (기록은 서버 데이터 파일에 남아요)",
+    "delete.failed": "삭제하지 못했어요: {error}",
+    "session.deleted": "이 세션은 삭제되었어요.",
+
+    // sidebar footer, top bar
+    "status.idle": "대기", // SHORT
+    "status.working": "작업 중", // SHORT
+    "status.reconnecting": "재연결 중…", // SHORT
+    "foot.modelChange": "기본 모델 바꾸기",
+    "foot.modelTitle": "기본 모델: {model} (바꾸기)",
+    "foot.modelSetup": "기본 모델 설정하기",
+    "model.unset": "모델 미설정",
+    "model.none": "없음",
+    "settings.open": "설정",
+    "logout": "로그아웃",
+    "topbar.menu": "메뉴",
+
+    // settings dialog (the gear in the sidebar footer)
+    "settings.title": "설정",
+    "settings.close": "설정 닫기",
+    "settings.tabs": "설정 항목",
+    "settings.providers": "프로바이더", // SHORT
+    "settings.models": "모델", // SHORT
+    "settings.general": "일반", // SHORT
+    "settings.models.lede": "새 세션과 기본값을 따르는 세션이 쓰는 모델이에요. 세션마다 다른 모델은 입력창의 모델 칩에서 고를 수 있어요.",
+    "settings.models.default": "기본 모델",
+    "settings.models.none": "기본 모델이 정해지지 않았어요",
+    "settings.models.thinking": "기본 추론 수준",
+    "settings.models.thinkingHint": "추론을 지원하는 모델에서만 쓰여요",
+    "settings.models.noThinking": "이 모델은 추론 수준을 고를 수 없어요",
+    "settings.models.thinkingSaved": "기본 추론 수준을 {level}(으)로 바꿨어요",
+    "settings.codeMode": "코드 모드",
+    "settings.codeMode.off": "끄기",
+    "settings.codeMode.on": "켜기 (기존 도구와 함께)",
+    "settings.codeMode.only": "코드 모드만",
+    "settings.codeMode.auto": "모델 설정 따르기",
+    "settings.codeMode.hint.off": "모델이 read, write, edit, bash를 하나씩 호출해요.",
+    "settings.codeMode.hint.on": "모델이 여러 도구를 한 번에 호출하는 짧은 JavaScript 스크립트도 쓸 수 있어요. 도구는 그대로 프로젝트 샌드박스에서 같은 비밀값 검사를 거쳐 실행돼요.",
+    "settings.codeMode.hint.only": "모델에는 스크립트 도구만 주어지고 모든 도구 호출이 스크립트를 거쳐요. 이 방식에 맞춰진 모델(Codex 계열)에 가장 잘 맞아요. 이 모드에서는 모델이 이미지 파일을 볼 수 없어요.",
+    "settings.codeMode.hint.auto": "모델별 힌트를 따라요: 제공자가 코드 모드 전용으로 표시한 모델은 \"코드 모드만\", 코드 모드로 표시한 모델은 \"켜기\", 나머지는 끄기. CLIProxyAPI는 모든 모델을 코드 모드 전용으로 표시해요.",
+    "settings.codeMode.modelHint": "이 모델의 제공자는 코드 모드 전용을 권장해요",
+    "settings.codeMode.modelHintOn": "이 모델의 제공자는 코드 모드를 권장해요",
+    "settings.codeMode.saved": "코드 모드를 바꿨어요: {mode}",
+    "settings.codeMode.error": "코드 모드 설정을 저장하지 못했어요",
+    "settings.codeMode.pinned": "서버 옵션(--code-mode)으로 고정돼 있어요",
+    "settings.codeMode.cacheNote": "변경은 각 세션의 다음 메시지부터 적용되고, 그 세션의 프롬프트 캐시가 새로 시작돼요.",
+    "settings.general.lede": "언어, 테마, 작업 중 입력 방식은 이 브라우저에만 저장돼요.",
+    "settings.theme": "테마",
+    "theme.light": "라이트", // SHORT
+    "theme.dark": "다크", // SHORT
+    "theme.system": "시스템", // SHORT
+    "settings.busyHint": "에이전트가 일하는 동안 Enter로 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
+    "pill.archived": "보관됨", // SHORT
+    "session.lastModel": "이 세션의 마지막 모델: {model}",
+
+    // empty state
+    "empty.title": "무엇을 할까?",
+    "empty.noModel": "모델이 설정되지 않았어요",
+    "empty.setupCta": "프로바이더 설정하기",
+    "chip.summarize": "이 저장소 구조 요약해줘",
+    "chip.fixTests": "실패하는 테스트 찾아서 고쳐줘",
+    "chip.readmeInstall": "README에 설치 방법 추가",
+    "chip.reviewCommits": "최근 커밋 변경점 리뷰",
+
+    // chat log
+    "chat.thinking": "생각 중…",
+    "queue.metaSteer": "끼어들기 대기",
+    "queue.metaFollowUp": "대기열",
+    "queue.metaOther": "대기",
+    "queue.withdraw": "보내기 취소",
+    "queue.alreadySent": "이미 에이전트에 전달된 메시지라 취소할 수 없어요",
+    "queue.withdrawFailed": "취소 실패: {error}",
+    "code.copy": "복사", // SHORT
+    "code.copyLabel": "코드 복사",
+    "code.copied": "복사됨", // SHORT
+    "code.copyFailed": "복사 실패", // SHORT
+    "code.fold": "접기", // SHORT
+    "code.expand": "{count, plural, other {전체 #줄 보기}}",
+    "tool.verb.bash": "실행", // SHORT
+    "tool.verb.read": "읽기", // SHORT
+    "tool.verb.write": "쓰기", // SHORT
+    "tool.verb.edit": "수정", // SHORT
+    "tool.verb.generic": "도구", // SHORT
+    "tool.badge.error": "실패", // SHORT
+    "tool.badge.interrupted": "중단됨", // SHORT
+    "tool.badge.aborted": "정지됨", // SHORT
+    "tool.newFile": "새 파일 내용",
+    "tool.editN": "변경 {n}/{total}",
+    "tool.running": "(실행 중…)",
+    "tool.noOutput": "(출력 없음)",
+    "tool.verb.codemode": "스크립트", // SHORT
+    "tool.calls": "{count, plural, other {도구 호출 #개}}",
+    "tool.callsLabel": "스크립트가 실행한 도구 호출 ({n})",
+    "tool.callsDropped": "{count, plural, other {표시되지 않은 호출 #개}}",
+    "tool.call.cancelled": "취소됨", // SHORT
+    "tool.call.running": "실행 중", // SHORT
+    "tool.call.pending": "대기 중", // SHORT
+    "tool.call.ok": "완료", // SHORT
+    "tool.script": "스크립트",
+    "tool.output": "출력",
+    "diff.label": "변경 내용",
+    "diff.more": "… {count, plural, other {#줄 더}}",
+
+    // composer
+    "composer.placeholder": "메시지를 입력하세요",
+    "composer.label": "메시지",
+    "composer.attachments": "첨부 파일",
+    "composer.hint": "Enter 전송 · Shift+Enter 줄바꿈",
+    "composer.busySteer": "작업 중 · 보내면 다음 단계에 반영돼요",
+    "composer.busyFollowUp": "작업 중 · 보내면 끝난 뒤 실행돼요",
+    "send": "전송",
+    "send.waitUpload": "업로드가 끝나면 보낼 수 있어요",
+    "send.fixFailed": "실패한 첨부를 빼거나 다시 시도하세요",
+    "send.noProvider": "프로바이더가 설정되지 않아 보낼 수 없어요",
+    "send.kept": "{message} (입력한 내용은 그대로 있어요)",
+    "send.failed": "전송 실패: {error} (입력한 내용과 첨부 파일은 그대로 있어요)",
+    "send.imagesSkipped": "이 모델은 이미지를 지원하지 않아 파일 경로만 전달했어요",
+    "send.modelUnavailable": "선택한 모델({model})을 CLIProxyAPI가 제공하지 않아요",
+    "send.blockReason": "프로바이더를 먼저 설정하세요",
+    "send.err.message_too_large": "메시지가 너무 길어요. 나눠서 보내세요",
+    "send.err.text_required": "보낼 내용이 없어요",
+    "send.err.bad_json_body": "서버가 요청을 읽지 못했어요",
+    "send.err.input_unscannable": "메시지가 너무 커서 비밀 값 검사를 끝낼 수 없어요. 나눠서 보내세요",
+    "send.err.queue_full": "대기열이 가득 찼어요 (최대 {max}개). 기다리거나 일부를 취소하세요",
+
+    // notes the server adds to the chat
+    "note.model_error": "모델 오류: {message}",
+    "note.aborted": "답변이 중간에 끊겼어요 (중지 또는 중단). 자동으로 다시 시도해요",
+    "note.compaction": "이전 메시지를 요약했어요",
+    "note.reset": "새 컨텍스트로 시작했어요",
+    "stop": "정지",
+    "stop.withQueue": "정지 (대기 중인 메시지도 취소돼요)",
+    "stop.failed": "정지 실패: {error}",
+    "queue.groupLabel": "작업 중에 보낼 때",
+    "queue.steer": "끼어들기", // SHORT
+    "queue.steerTitle": "지금 작업 중간(다음 도구 실행 뒤)에 바로 전달해요",
+    "queue.followUp": "대기열", // SHORT
+    "queue.followUpTitle": "지금 작업이 끝난 뒤 차례대로 실행해요",
+    "queue.cancelAll": "모두 취소", // SHORT
+    "queue.count": "{count, plural, other {대기 중 #개}}",
+    "esc.hint": "Esc를 한 번 더 누르면 정지",
+    "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개도 취소돼요)}}",
+    "setup.bar": "프로바이더가 설정되지 않아 메시지를 보낼 수 없어요.",
+    "setup.link": "설정하기", // SHORT
+
+    // attachments
+    "att.label": "파일 첨부",
+    "att.title": "파일 첨부 (붙여넣기·끌어다 놓기도 돼요)",
+    "att.titleNoVision": "파일 첨부 (이 모델은 이미지를 볼 수 없어 경로만 전달돼요)",
+    "att.reading": "준비 중…",
+    "att.uploading": "업로드 중 {percent}%",
+    "att.retry": "다시 시도",
+    "att.retryLabel": "다시 시도: {name}",
+    "att.remove": "첨부 빼기 (파일은 작업 폴더에 남아요)",
+    "att.removeLabel": "첨부 빼기: {name}",
+    "att.noProvider": "프로바이더가 설정되지 않아 첨부할 수 없어요",
+    "att.sessionFailed": "세션을 만들지 못했어요: {error}",
+    "att.loginRequired": "로그인이 필요해요",
+    "att.notSent": "{name} · 이미지가 모델에 전달되지 않았어요",
+    "upload.err.too_large": "파일이 너무 커요 (최대 10MB)",
+    "upload.err.secret": "서버의 비밀 값이 들어 있어 거부됐어요",
+    "upload.err.unscannable": "비밀 값 검사를 끝낼 수 없어 거부됐어요",
+    "upload.err.too_many": "이 세션의 첨부 파일이 너무 많아요 (최대 200개)",
+    "upload.err.too_many_attachments": "한 메시지에 최대 10개까지 첨부할 수 있어요",
+    "upload.err.busy": "업로드가 몰려 있어요. 잠시 후 다시 시도하세요",
+    "upload.err.not_found": "첨부 파일을 찾을 수 없어요 (삭제되었거나 바뀌었어요)",
+    "upload.err.not_plain": "uploads 폴더가 일반 폴더가 아니에요",
+    "upload.err.bad_data": "파일을 읽지 못했어요",
+    "upload.err.bad_attachment": "첨부 정보가 올바르지 않아요",
+    "upload.err.exists": "같은 이름의 파일이 너무 많아요",
+    "upload.err.network": "네트워크 오류로 업로드하지 못했어요",
+    "upload.err.fs": "서버에 파일을 저장하지 못했어요 (서버 로그 확인)",
+    "upload.failed": "업로드 실패 ({detail})",
+    "error.unknown": "알 수 없는 오류",
+
+    // usage meter (top bar)
+    "meter.text": "입력 {input} · 출력 {output}",
+    "meter.cache": "캐시 {tokens}",
+    "meter.ctx": "컨텍스트 {used} / {window} 토큰 ({pct}) · 마지막 응답 기준, 이후 메시지는 추정",
+    "meter.ctxUnknown": "컨텍스트 약 {used} 토큰 (모델 컨텍스트 크기를 모름)",
+    "meter.compact": "자동 요약: {tokens} 토큰부터",
+    "meter.detail": "입력 {input} · 출력 {output} · 캐시 읽기 {cacheRead} · 캐시 쓰기 {cacheWrite}",
+    "meter.cost": "비용 {cost} (models.json 단가 기준)",
+
+    // settings > providers: the CLIProxyAPI card
+    "pv.lede": "CLIProxyAPI 주소와 API 키를 넣으면 쓸 수 있는 모델을 모두 불러와요.",
+    "pv.urlLabel": "CLIProxyAPI 주소",
+    "pv.urlHint": "/v1 없이 입력해도 돼요",
+    "pv.keyLabel": "API 키",
+    "pv.keyPlaceholder": "API 키",
+    "pv.keyPlaceholderStored": "저장된 키 사용 중",
+    "pv.keyHintEnv": "환경 변수 {name}에서 읽는 중이에요",
+    "pv.keyHintStored": "키 저장됨 · 바꿀 때만 새 키를 입력하세요",
+    "pv.keyHintNew": "CLIProxyAPI의 API 키",
+    "pv.load": "모델 불러오기",
+    "pv.reload": "다시 불러오기",
+    "pv.loading": "불러오는 중…",
+    "pv.loadingMeta": "CLIProxyAPI에서 모델 목록을 받는 중… (최대 15초)",
+    "pv.start": "대화 시작하기",
+    "pv.modelTitle": "기본 모델",
+    "pv.modelHint": "다음 메시지부터 모든 세션에 적용돼요.",
+    "pv.searchPlaceholder": "모델 검색 (이름, ID, 제공사)",
+    "pv.searchLabel": "모델 검색",
+    "pv.help.summary": "키는 어디에 저장되나요?",
+    "pv.help.p1": "키는 이 서버의 {path} 파일(권한 600)에만 저장되고 브라우저로는 다시 보내지 않아요. 모델 목록을 받을 때와 대화할 때만 입력한 CLIProxyAPI 주소로 전송돼요. 리디렉션은 따라가지 않아요.",
+    "pv.help.p2": "--auth off(기본)이면 접속이 허용된 기기(이 컴퓨터·Tailscale)에서 누구나 이 설정을 바꿀 수 있어요. 저장된 키를 읽어 갈 수는 없고, 주소를 바꾸려면 키를 다시 입력해야 해요.",
+    "pv.notFetched": "아직 모델을 불러오지 않았어요",
+    "pv.count": "{count, plural, other {모델 #개}}",
+    "pv.fetchedJustNow": "방금 불러옴",
+    "pv.fetchedAgo": "{time}에 불러옴",
+    "pv.fetchedYesterday": "어제 {time}에 불러옴",
+    "pv.usingLastGood": "마지막 성공 목록을 계속 쓰는 중",
+    "pv.refreshDirty": "바뀐 주소나 키를 쓰려면 ‘모델 불러오기’를 누르세요",
+    "pv.refreshTitle": "저장된 주소와 키로 목록을 다시 받아요",
+    "pv.configUnusable": "설정을 쓸 수 없어요: {error}",
+    "pv.legacyExternal": "PIAYN_MODELS_JSON으로 지정한 models.json을 쓰고 있어 여기서는 볼 수만 있어요.",
+    "pv.legacyHand": "지금은 직접 작성한 models.json을 쓰고 있어요. 여기서 저장하면 piayn이 관리하는 설정으로 바뀌어요 (기존 파일은 .bak로 남아요).",
+    "pv.legacyHandEnv": "지금은 직접 작성한 models.json을 쓰고 있어요 (키: 환경 변수 {name}). 여기서 저장하면 piayn이 관리하는 설정으로 바뀌어요 (기존 파일은 .bak로 남아요).",
+    "pv.savedMissing": "저장한 모델 {saved}이(가) 새 목록에 없어 {current}을(를) 쓰고 있어요.",
+    "pv.lockFlag": "--model 플래그로 {model}에 고정돼 있어요. 바꾸려면 플래그 없이 서버를 다시 시작하세요",
+    "pv.lockEnv": "PIAYN_MODEL 환경 변수로 {model}에 고정돼 있어요. 바꾸려면 변수 없이 서버를 다시 시작하세요",
+    "pv.emptyList": "주소와 키를 넣고 ‘모델 불러오기’를 누르면 여기에 모델이 나타나요.",
+    "pv.noMatch": "‘{query}’와 일치하는 모델이 없어요",
+    "pv.loaded": "{count, plural, other {모델 #개를 불러왔어요}}. 기본 모델: {model}",
+    "pv.hiddenConfirm": "{model}은(는) 채팅용이 아닌 모델(이미지·음성·동영상)이에요. 모든 세션의 다음 메시지가 실패할 수 있어요. 기본 모델로 할까요?",
+    "pv.modelChanged": "기본 모델을 {model}(으)로 바꿨어요. 다음 메시지부터 적용돼요.",
+    "pv.hiddenWarn": "채팅용이 아닌 모델이라 대화가 실패할 수 있어요",
+    "pv.tag.vision": "이미지", // SHORT
+    "pv.tag.reasoning": "추론", // SHORT
+    "pv.tag.hidden": "비채팅", // SHORT
+    "model.tag.codeMode": "코드", // SHORT
+    "pv.group.other": "기타",
+    "pv.group.hidden": "채팅용이 아닌 모델",
+    "pv.group.hiddenFull": "채팅용이 아닌 모델 (이미지·음성·동영상)",
+    "pv.group.label": "{label} · {count, plural, other {#개}}",
+    "pv.warn.short_key": "키가 {min}자보다 짧아 출력·로그에서 가려지지 않아요",
+    "pv.warn.thinking_unused": "이 모델은 추론 설정(--thinking {level})을 쓰지 않아요",
+    "pv.err.invalid_url": "주소가 올바르지 않아요. http:// 또는 https://로 시작하는 주소를 입력하세요",
+    "pv.err.key_required": "API 키를 입력하세요",
+    "pv.err.key_required_base": "주소를 바꾸면 API 키를 다시 입력해야 해요",
+    "pv.err.bad_key": "API 키는 공백 없는 영문·숫자·기호여야 해요 (최대 512자)",
+    "pv.err.unreachable": "CLIProxyAPI에 연결하지 못했어요. 주소와 서버 실행 여부를 확인하세요",
+    "pv.err.timeout": "{seconds}초 안에 응답이 없어 취소했어요",
+    "pv.err.unauthorized": "API 키가 거부됐어요. 키를 확인하세요",
+    "pv.err.redirect": "주소가 다른 곳으로 리디렉션돼요. 최종 주소를 직접 입력하세요 (키는 리디렉션으로 보내지 않아요)",
+    "pv.err.http_error": "CLIProxyAPI가 오류를 돌려줬어요",
+    "pv.err.http_error_status": "CLIProxyAPI가 오류를 돌려줬어요 (HTTP {status})",
+    "pv.err.too_large": "모델 목록 응답이 너무 커서 받지 않았어요",
+    "pv.err.bad_json": "응답이 JSON이 아니에요. 주소가 CLIProxyAPI를 가리키는지 확인하세요",
+    "pv.err.bad_shape": "모델 목록 형식을 알 수 없어요",
+    "pv.err.empty": "모델이 하나도 없어요",
+    "pv.err.busy": "이미 불러오는 중이에요",
+    "pv.err.unconfigured": "먼저 주소와 API 키를 저장하세요",
+    "pv.err.managed_externally": "PIAYN_MODELS_JSON으로 지정한 models.json을 쓰고 있어 여기서 바꿀 수 없어요",
+    "pv.err.model_pinned": "--model / PIAYN_MODEL로 모델이 고정돼 있어요",
+    "pv.err.model_pinned_to": "--model / PIAYN_MODEL로 {model}에 고정돼 있어요",
+    "pv.err.unknown_model": "목록에 없는 모델이에요. 목록을 다시 불러오세요",
+    "pv.err.fs": "설정을 저장하지 못했어요 (서버 로그를 확인하세요)",
+    "pv.err.network": "piayn 서버에 연결하지 못했어요",
+    "pv.err.generic": "모델 목록을 불러오지 못했어요 ({code})",
+
+    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
+    "err.login_busy": "다른 로그인이 진행 중이에요. 끝내거나 취소한 뒤 다시 시도하세요",
+    "err.unknown_provider": "알 수 없는 프로바이더예요",
+    "err.login_unsupported": "이 프로바이더는 이 방식의 로그인을 지원하지 않아요",
+    "err.flow_gone": "로그인 세션이 끝났어요. 다시 시작하세요",
+    "err.prompt_gone": "이미 답한 단계예요",
+    "err.empty_answer": "값을 입력하세요",
+    "err.bad_answer": "입력 형식이 올바르지 않아요 (공백·제어문자 불가, 길이 제한)",
+    "err.bad_field": "입력한 설정값이 올바르지 않아요",
+    "err.login_failed": "로그인하지 못했어요",
+    "err.login_cancelled": "로그인을 취소했어요",
+    "err.login_timeout": "시간이 지나 로그인이 끝났어요",
+    "err.oauth_port_in_use": "서버의 로그인 콜백 포트가 사용 중이에요. 다른 로그인 창을 닫고 다시 시도하세요",
+    "err.env_managed": "서버 환경변수/로컬 자격증명으로 설정돼 있어 여기서 로그아웃할 수 없어요",
+    "err.not_stored": "저장된 로그인이 없어요",
+    "err.credentials_corrupt": "credentials.json을 읽을 수 없어요 (서버 로그 확인)",
+    "err.credentials_fs": "자격증명을 저장하지 못했어요 (서버 로그 확인)",
+    "err.unknown_model": "사용할 수 없는 모델이에요. 목록을 새로고침하세요",
+    "err.provider_unconfigured": "이 모델의 프로바이더가 설정되지 않았어요",
+    "err.needs_sign_in": "로그인이 만료됐어요. 프로바이더에서 다시 로그인하세요",
+    "err.model_pinned": "--model로 모델이 고정돼 있어요",
+    "err.bad_thinking": "지원하지 않는 추론 단계예요",
+    "err.model_unavailable": "선택한 모델을 쓸 수 없어요",
+    "err.fs": "설정을 저장하지 못했어요 (서버 로그를 확인하세요)",
+    // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
+    "err.no_such_project": "프로젝트를 찾을 수 없어요",
+    "err.project_exists": "이미 등록된 프로젝트예요",
+    "err.project_in_use": "세션이 남아 있어 제거할 수 없어요 (활성 {active}, 보관 {archived})",
+    "err.project_in_use_unknown": "세션 수를 확인할 수 없어 제거하지 않았어요",
+    "err.project_default": "기본 프로젝트는 제거할 수 없어요",
+    "err.project_unavailable": "프로젝트 폴더를 쓸 수 없어요: {reason}",
+    "err.projects_unreadable": "프로젝트 목록 파일을 읽을 수 없어요 (서버 로그 확인)",
+    "err.too_many_projects": "프로젝트가 너무 많아요 (최대 {max}개)",
+    "err.path_missing": "폴더가 없어요",
+    "err.path_exists": "같은 이름이 이미 있어요",
+    "err.path_not_absolute": "절대 경로를 입력하세요",
+    "err.not_directory": "폴더가 아니에요",
+    "err.path_loop": "심볼릭 링크가 순환해요",
+    "err.path_no_access": "접근 권한이 없어요",
+    "err.bad_name": "이름이 올바르지 않아요",
+    "err.bad_color": "알 수 없는 색상이에요",
+    "err.bad_path": "경로가 올바르지 않아요",
+    "err.bad_code_mode": "알 수 없는 코드 모드예요",
+    "err.code_mode_pinned": "코드 모드는 서버 옵션(--code-mode)으로 고정돼 있어요",
+    "deny.project_missing": "폴더를 찾을 수 없어요",
+    "deny.project_replaced": "폴더가 다른 곳을 가리키는 링크로 바뀌었어요",
+    "deny.project_removed": "프로젝트가 목록에서 제거됐어요",
+    // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
+    "sidebar.view": "세션 보기",
+    "sidebar.recent": "최근",
+    "sidebar.projects": "프로젝트",
+    "sidebar.archived": "보관됨",
+    "project.default": "기본 프로젝트",
+    "project.newSession": "{name}에서 새 세션",
+    "project.newSessionIn": "새 세션 ({name})",
+    "project.choose": "프로젝트 선택",
+    "project.add": "프로젝트 추가…",
+    "project.collapse": "{name} 접기",
+    "project.expand": "{name} 펼치기",
+    "project.noSessions": "세션 없음",
+    "project.loadingSessions": "세션을 불러오는 중…",
+    "project.sessionsFailed": "이 프로젝트의 세션을 불러오지 못했어요: {error}",
+    "project.missing": "폴더를 찾을 수 없어요",
+    "project.unavailable": "이 프로젝트 폴더를 쓸 수 없어요: {reason}",
+    "project.chip": "프로젝트: {name}",
+    "project.openFailed": "프로젝트를 열지 못했어요: {error}",
+    "project.loadFailed": "프로젝트 목록을 불러오지 못했어요: {error}",
+    "picker.title": "프로젝트 폴더 선택",
+    "picker.places": "위치",
+    "picker.home": "홈",
+    "picker.computer": "컴퓨터",
+    "picker.projects": "프로젝트",
+    "picker.recent": "최근 폴더",
+    "picker.up": "상위 폴더",
+    "picker.path": "경로",
+    "picker.typePath": "경로 입력",
+    "picker.go": "이동",
+    "picker.hidden": "숨김 폴더 표시",
+    "picker.newFolder": "새 폴더",
+    "picker.folderName": "폴더 이름",
+    "picker.create": "만들기",
+    "picker.createIt": "{path} 만들기",
+    "picker.open": "열기",
+    "picker.add": "추가",
+    "picker.cancel": "취소",
+    "picker.empty": "하위 폴더가 없어요",
+    "picker.loading": "불러오는 중…",
+    "picker.truncated": "처음 {n}개만 표시해요",
+    "picker.folders": "하위 폴더",
+    "picker.isProject": "이미 프로젝트예요: {name}",
+    "picker.readOnly": "piayn이 쓸 수 없는 폴더예요. 도구가 읽기만 할 수 있어요",
+    "picker.hint": "클릭은 선택, 더블 클릭(터치는 탭)은 열기",
+    "settings.projects": "프로젝트",
+    "settings.projects.lede": "세션은 프로젝트 폴더 안에서만 동작해요. 도구는 그 폴더 밖을 볼 수 없어요.",
+    "settings.projects.add": "프로젝트 추가",
+    "settings.projects.list": "프로젝트 목록",
+    "settings.projects.rename": "이름 바꾸기",
+    "settings.projects.nameLabel": "프로젝트 이름",
+    "settings.projects.color": "색상",
+    "settings.projects.colorOf": "색상: {color}",
+    "settings.projects.remove": "목록에서 제거",
+    "settings.projects.removeConfirm": "{name}을(를) 목록에서 제거할까요? 폴더와 파일은 그대로 남아요.",
+    "settings.projects.removeYes": "제거",
+    "settings.projects.keep": "취소",
+    "settings.projects.sessions": "세션 {active}개 · 보관 {archived}개",
+    "settings.projects.countsUnknown": "세션 수 확인 불가",
+    "settings.projects.available": "사용 가능",
+    "settings.projects.defaultNote": "기본 프로젝트는 제거할 수 없어요",
+    "settings.projects.removed": "{name}을(를) 목록에서 제거했어요",
+    "settings.projects.added": "{name} 프로젝트를 추가했어요",
+    "settings.projects.saved": "저장했어요",
+    "color.auto": "자동",
+    "color.blue": "파랑",
+    "color.green": "초록",
+    "color.magenta": "자홍",
+    "color.cyan": "청록",
+    "color.orange": "주황",
+    "color.red": "빨강",
+    "color.yellow": "노랑",
+    "color.gray": "회색",
+    "warn.short_key": "키가 16자보다 짧아 출력·로그에서 가려지지 않아요",
+    "warn.default_set": "기본 모델을 {model}(으)로 정했어요",
+    "warn.env_fallback": "환경변수 키가 대신 쓰여요",
+
+    // settings > providers: built-in providers, sign-in, the CLIProxyAPI card
+    "prov.lede": "API 키를 넣거나 구독 계정으로 로그인하면 그 프로바이더의 모델을 쓸 수 있어요. CLIProxyAPI는 직접 주소를 넣는 사용자 지정 프로바이더예요.",
+    "prov.search": "프로바이더 검색",
+    "prov.list_label": "프로바이더 목록",
+    "prov.check": "로그인 상태 확인",
+    "prov.checking": "확인 중…", // SHORT
+    "prov.checked": "로그인 상태를 확인했어요",
+    "prov.check_timeout": "일부 프로바이더는 아직 확인 중이에요",
+    "prov.signed_in": "로그인됨 · {source}",
+    "prov.configured": "설정됨", // SHORT
+    "prov.not_configured": "설정 안 됨", // SHORT
+    "prov.needs_sign_in": "다시 로그인 필요", // SHORT
+    "prov.models_n": "{count, plural, other {모델 #개}}",
+    "prov.api_key": "API 키", // SHORT
+    "prov.sign_in": "{label}(으)로 로그인",
+    "prov.logout": "로그아웃", // SHORT
+    "prov.logout_confirm": "{name}에 저장된 로그인을 지울까요? 이 프로바이더의 모델을 쓰는 세션은 다음 메시지부터 보낼 수 없어요.",
+    "prov.logged_out": "{name}에서 로그아웃했어요",
+    "prov.legacy": "이전 방식", // SHORT
+    "prov.legacy_group": "이전 방식 로그인 ({count})",
+    "prov.source_stored": "저장된 키",
+    "prov.source_oauth": "구독 로그인",
+    "prov.source_env": "환경변수 {name}",
+    "prov.source_ambient": "서버 로컬 자격증명",
+    "prov.env_hint": "서버 환경에서 설정돼 있어 여기서 로그아웃할 수 없어요. 서버에서 변수를 지우세요",
+    "prov.custom_cliproxy": "CLIProxyAPI (사용자 지정)",
+    "prov.extra.azure": "키 다음에 Azure 리소스 이름이나 기본 URL을 물어봐요",
+    "prov.extra.cloudflare": "키 다음에 계정 ID(와 게이트웨이 ID)를 물어봐요",
+    "prov.extra.bedrock": "Bearer 토큰, AWS 프로필, 서버의 기본 자격증명 중에서 골라요",
+    "prov.extra.vertex": "API 키, ADC, 서비스 계정 키 파일(작업 폴더 밖) 중에서 골라요",
+    "prov.no_match": "‘{query}’와 일치하는 프로바이더가 없어요",
+    "prov.load_failed": "프로바이더 목록을 불러오지 못했어요: {error}",
+    "prov.action_failed": "실패했어요: {error}",
+
+    // sign-in card (inside a provider row)
+    "flow.title": "{name} 로그인",
+    "flow.open_page": "로그인 페이지 열기",
+    "flow.device_code": "이 코드를 {uri}에 입력하세요",
+    "flow.copy_code": "코드 복사", // SHORT
+    "flow.paste_hint": "다른 기기에서 로그인했다면, 마지막 주소창의 URL(또는 코드)을 여기에 붙여넣으세요",
+    "flow.recommended": "원격 접속에 권장",
+    "flow.submit": "확인", // SHORT
+    "flow.cancel": "취소", // SHORT
+    "flow.close": "닫기", // SHORT
+    "flow.retry": "다시 시작", // SHORT
+    "flow.details": "자세히", // SHORT
+    "flow.done": "로그인했어요",
+    "flow.waiting": "기다리는 중…",
+    "flow.answered": "입력함", // SHORT
+    "flow.secret_hint": "이 값은 서버에만 저장되고 다시 표시되지 않아요",
+
+    // model picker (composer chip)
+    "model.chip_title": "이 세션의 모델",
+    "model.chip_label": "이 세션의 모델: {model}",
+    "model.search": "모델 검색",
+    "model.follow_default": "기본값 따르기 ({model})",
+    "model.following": "기본값", // SHORT
+    "model.set_default": "기본 모델로 지정",
+    "model.default_saved": "기본 모델을 {model}(으)로 바꿨어요",
+    "model.thinking": "추론", // SHORT
+    "model.empty": "설정된 프로바이더가 없어요",
+    "model.no_match": "‘{query}’와 일치하는 모델이 없어요",
+    "model.pinned": "--model로 {model}에 고정돼 있어요",
+    "model.manage": "프로바이더 관리",
+    "model.load_failed": "모델 목록을 불러오지 못했어요: {error}",
+    "model.change_failed": "모델을 바꾸지 못했어요: {error}",
+    "model.choose": "기본 모델이 없어요. 쓸 모델을 고르세요.",
+    "model.choose_link": "모델 고르기", // SHORT
+    "model.sign_in_link": "다시 로그인", // SHORT
+    "model.list_label": "모델",
+
+    // thinking levels
+    "think.off": "끔", // SHORT
+    "think.minimal": "최소", // SHORT
+    "think.low": "낮음", // SHORT
+    "think.medium": "보통", // SHORT
+    "think.high": "높음", // SHORT
+    "think.xhigh": "매우 높음", // SHORT
+    "think.max": "최대", // SHORT
+  };
+})(typeof window !== "undefined" ? window : globalThis);

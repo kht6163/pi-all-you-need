@@ -1,0 +1,594 @@
+// The web UI's provider page: the CLIProxyAPI address and key entered there, the model list fetched from it, and the
+// default model (any registry provider's model since the built-in providers; data/provider.json "defaultModel", with the
+// legacy "model" string kept for CLIProxyAPI defaults so an older binary still reads it). The key lives only in $PIAYN_HOME/data/provider-key (600, with the address it belongs to); models.json
+// is generated with every fetched model and apiKey "@piayn/stored-key" (models.ts resolves it per request). A
+// hand-written models.json with a "$ENV" key keeps working unchanged until the page saves over it.
+//
+// What leaves this server: the key goes only to <base>/v1/models (the fetch below) and to inference at that address.
+// Responses from CLIProxyAPI are bounded (timeout, byte caps), never followed through redirects, and never echoed:
+// errors carry fixed Korean messages chosen by code.
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { join } from "node:path";
+import { writeFileAtomic } from "./home.ts";
+import { resolveThinking, THINKING_LEVELS_ALL } from "./registry.ts";
+import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
+import { isCodeMode, isToolMode, type CodeMode } from "./codemode.ts";
+import {
+  buildCliproxyProvider, DEFAULT_MODEL_ID, envRefName, PROVIDER_ID, readProviderIfPresent, readStoredKey, STORED_KEY_REF,
+  StoredKeyMismatch, StoredKeyMissing, thinkingWarning, validateModelsConfig, type RawProvider,
+} from "./models.ts";
+
+export const PROVIDER_TIMEOUT_MS = Number(process.env.PIAYN_PROVIDER_TIMEOUT_MS) || 15_000;
+/** Byte caps for the two list responses. Measured: plain /v1/models 8 KB (109 models); ?client_version=pi 979 KB
+ * (base_instructions / model_messages per model). Generous headroom, still bounded. */
+export const PLAIN_CAP = 1 << 20, RICH_CAP = 8 << 20;
+/** Most models one list may hold (more is refused as bad_shape: a list that large is not a CLIProxyAPI). */
+export const MAX_MODELS = 2000;
+const MODEL_ID = /^[A-Za-z0-9._:@\/+-]{1,200}$/;
+const KEY_SHAPE = /^[\x21-\x7e]{1,512}$/; // printable ASCII, no whitespace / control characters (header-safe)
+
+/**
+ * code: stable, what the web UI shows in its own language (public/i18n/*.js "pv.err.<code>"); params: values that text
+ * needs ({status}, {seconds}, {baseChanged}, {model}); message: English, for logs, curl and codes the UI does not know.
+ */
+export class ProviderError extends Error {
+  constructor(public code: string, public status: number, message: string, public params?: Record<string, string | number | boolean>) { super(message); }
+}
+const MESSAGES: Record<string, string> = {
+  unreachable: "cannot connect to CLIProxyAPI (check the address and port)",
+  timeout: `no response within ${Math.round(PROVIDER_TIMEOUT_MS / 1000)} s`,
+  unauthorized: "the API key was rejected",
+  redirect: "redirect responses are not followed; check the address",
+  http_error: "CLIProxyAPI error",
+  too_large: "response too large",
+  bad_json: "response is not JSON",
+  bad_shape: "not a model list",
+  empty: "the model list is empty",
+};
+const upstream = (code: string, httpStatus?: number) =>
+  new ProviderError(code, code === "timeout" ? 504 : 502, httpStatus ? `${MESSAGES[code]} (HTTP ${httpStatus})` : MESSAGES[code],
+    httpStatus ? { status: httpStatus } : code === "timeout" ? { seconds: Math.round(PROVIDER_TIMEOUT_MS / 1000) } : undefined);
+
+/**
+ * The CLIProxyAPI base address: http(s) only, no user:pass@, query or fragment; trailing "/" and "/v1" dropped
+ * ("http://127.0.0.1:8317/v1/" -> "http://127.0.0.1:8317"). public/lib.js normalizeBaseUrl applies the same rule.
+ */
+export function normalizeBaseUrl(raw: unknown): string {
+  const bad = () => new ProviderError("invalid_url", 400, "the address must be a CLIProxyAPI URL starting with http:// or https://");
+  if (typeof raw !== "string") throw bad();
+  const t = raw.trim();
+  if (!t || t.length > 2048 || /\s/.test(t)) throw bad();
+  let u: URL;
+  try { u = new URL(t); } catch { throw bad(); }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.username || u.password || u.search || u.hash || t.includes("?") || t.includes("#")) throw bad();
+  let path = u.pathname.replace(/\/+$/, "");
+  if (path.endsWith("/v1")) path = path.slice(0, -3).replace(/\/+$/, "");
+  return `${u.origin}${path}`;
+}
+
+async function readCapped(res: Response, cap: number): Promise<string> {
+  const declared = Number(res.headers.get("content-length") ?? NaN);
+  if (Number.isFinite(declared) && declared > cap) { await res.body?.cancel().catch(() => {}); throw upstream("too_large"); }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > cap) { await reader.cancel().catch(() => {}); throw upstream("too_large"); }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks, n));
+}
+
+async function getJson(url: string, key: string, cap: number, signal: AbortSignal): Promise<unknown> {
+  let res: Response;
+  try {
+    // redirect "manual": a 3xx is returned as is and never followed, so the key is never sent to another address
+    res = await fetch(url, { headers: { authorization: `Bearer ${key}`, accept: "application/json" }, redirect: "manual", signal });
+  } catch (e: any) {
+    throw upstream(signal.aborted || e?.name === "TimeoutError" || e?.name === "AbortError" ? "timeout" : "unreachable");
+  }
+  try {
+    if (res.status >= 300 && res.status < 400) throw upstream("redirect");
+    if (res.status === 401 || res.status === 403) throw upstream("unauthorized", res.status);
+    if (res.status < 200 || res.status >= 300) throw upstream("http_error", res.status);
+    let text: string;
+    try { text = await readCapped(res, cap); } catch (e: any) {
+      if (e instanceof ProviderError) throw e;
+      throw upstream(signal.aborted || e?.name === "TimeoutError" || e?.name === "AbortError" ? "timeout" : "unreachable");
+    }
+    try { return JSON.parse(text); } catch { throw upstream("bad_json"); }
+  } finally {
+    if (!res.bodyUsed) await res.body?.cancel().catch(() => {}); // never read an error body
+  }
+}
+
+/**
+ * GET <base>/v1/models (the list of record) and, optionally, <base>/v1/models?client_version=pi (names, context sizes,
+ * reasoning levels). A failure of the second one is not fatal: richError holds its code.
+ */
+export async function fetchCatalog(base: string, key: string, opts: { timeoutMs?: number } = {}): Promise<{ plain: any; rich?: any; richError?: string }> {
+  // one deadline for both requests (headers and bodies): a save never takes longer than the timeout the page states
+  const signal = AbortSignal.timeout(opts.timeoutMs ?? PROVIDER_TIMEOUT_MS);
+  const plain: any = await getJson(`${base}/v1/models`, key, PLAIN_CAP, signal);
+  if (!plain || typeof plain !== "object" || !Array.isArray(plain.data) || plain.data.length > MAX_MODELS) throw upstream("bad_shape");
+  if (!plain.data.some((m: any) => typeof m?.id === "string" && MODEL_ID.test(m.id))) throw upstream("empty");
+  try {
+    const rich: any = await getJson(`${base}/v1/models?client_version=pi`, key, RICH_CAP, signal);
+    if (!rich || typeof rich !== "object" || !Array.isArray(rich.models) || rich.models.length > MAX_MODELS) return { plain, richError: "bad_shape" };
+    return { plain, rich };
+  } catch (e: any) {
+    return { plain, richError: e instanceof ProviderError ? e.code : "unreachable" };
+  }
+}
+
+const posInt = (v: unknown, max: number) => (typeof v === "number" && Number.isInteger(v) && v > 0 && v <= max ? v : undefined);
+const THINK_LEVELS = ["minimal", "low", "medium", "high"] as const;
+
+/**
+ * Every model of the plain list (no curation; ids validated, duplicates dropped), enriched from the rich list where it
+ * has the same slug. Only these rich fields are read: display_name, context_window, max_tokens, input_modalities,
+ * supported_reasoning_levels[].effort, visibility, tool_mode ("code_mode" / "code_mode_only" -> toolMode, a hint
+ * code mode "auto" follows; other values are dropped); everything else (base_instructions, model_messages, ...) is
+ * dropped.
+ * api per model: anthropic-messages for owned_by "anthropic" or ids starting with "claude" (baseUrl without /v1),
+ * openai-completions otherwise (<base>/v1). Costs are unknown: 0.
+ */
+export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: string, keep: { headers?: Record<string, string> } = {}) {
+  const richBySlug = new Map<string, any>();
+  for (const r of Array.isArray(rich?.models) ? rich.models.slice(0, MAX_MODELS) : []) if (typeof r?.slug === "string" && !richBySlug.has(r.slug)) richBySlug.set(r.slug, r);
+  const seen = new Set<string>();
+  const models: any[] = [];
+  let skipped = 0, enriched = 0;
+  for (const m of Array.isArray(plain?.data) ? plain.data.slice(0, MAX_MODELS) : []) {
+    const id = m?.id;
+    if (typeof id !== "string" || !MODEL_ID.test(id)) { skipped++; continue; }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const ownedBy = typeof m.owned_by === "string" && m.owned_by.length > 0 && m.owned_by.length <= 64 ? m.owned_by : "unknown";
+    const r = richBySlug.get(id);
+    if (r) enriched++;
+    const anthropic = ownedBy === "anthropic" || id.startsWith("claude");
+    const name = typeof r?.display_name === "string" && r.display_name.trim() && r.display_name.length <= 200 ? r.display_name.trim() : id;
+    const contextWindow = posInt(r?.context_window, 10_000_000) ?? 128000;
+    const maxTokens = Math.min(posInt(r?.max_tokens, 10_000_000) ?? 16000, contextWindow);
+    const mods = Array.isArray(r?.input_modalities) ? r.input_modalities : [];
+    const efforts = new Set<string>((Array.isArray(r?.supported_reasoning_levels) ? r.supported_reasoning_levels : []).map((x: any) => x?.effort).filter((x: unknown) => typeof x === "string"));
+    efforts.delete("none");
+    const reasoning = efforts.size > 0;
+    const out: any = {
+      id, name,
+      api: anthropic ? "anthropic-messages" : "openai-completions",
+      baseUrl: anthropic ? base : `${base}/v1`,
+      reasoning,
+      input: mods.includes("image") ? ["text", "image"] : ["text"],
+      contextWindow, maxTokens,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      ownedBy,
+    };
+    if (reasoning && !anthropic) {
+      // unsupported levels are null (pi-ai clamps to a supported one); xhigh / max only when listed; "off" untouched
+      const map: Record<string, string | null> = {};
+      for (const l of THINK_LEVELS) if (!efforts.has(l)) map[l] = null;
+      for (const l of ["xhigh", "max"]) if (efforts.has(l)) map[l] = l;
+      if (Object.keys(map).length) out.thinkingLevelMap = map;
+    }
+    if (r?.visibility === "hide") out.hidden = true;
+    if (isToolMode(r?.tool_mode)) out.toolMode = r.tool_mode;
+    models.push(out);
+  }
+  models.sort((a, b) => (a.ownedBy < b.ownedBy ? -1 : a.ownedBy > b.ownedBy ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const provider: any = { name: "CLIProxyAPI", baseUrl: `${base}/v1`, api: "openai-completions", apiKey: apiKeyRef };
+  if (keep.headers && Object.keys(keep.headers).length) provider.headers = keep.headers;
+  provider.piaynGenerated = { at: Date.now(), source: base };
+  provider.models = models;
+  return { json: { providers: { [PROVIDER_ID]: provider } }, count: models.length, skipped, metadata: (enriched > 0 ? "rich" : "basic") as "rich" | "basic" };
+}
+
+/** The saved default model. thinkingLevel: the level chosen with it (undefined: the server's --thinking). */
+export type DefaultModel = { provider: string; modelId: string; thinkingLevel?: string };
+// codeMode: Settings -> Models' code mode (codemode.ts CODE_MODES); absent or invalid = "off". An older binary drops it
+// on its next write (a downgrade resets it to off).
+type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode };
+export type ModelRef = { provider: string; modelId: string };
+export type ModelSource = "flag" | "env" | "saved" | "default";
+type Registry = { setProvider(p: any): void; deleteProvider(id: string): void; getModel(provider: string, id: string): any; getProvider?(id: string): any };
+
+/** Thinking levels pi-ai knows (registry.ts THINKING_LEVELS_ALL). */
+export const ALL_THINKING_LEVELS = THINKING_LEVELS_ALL;
+const PROVIDER_REF = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** A model id as stored or sent: 1-256 characters, no whitespace or control characters (built-in ids hold "/", ":", "@"). */
+export const MODEL_REF_ID = /^[^\s\x00-\x1f\x7f]{1,256}$/;
+
+/**
+ * --model / PIAYN_MODEL: "provider/modelId" when the part before the first "/" is a provider of the registry (other
+ * than CLIProxyAPI, whose ids may contain "/" themselves); otherwise the whole string is a CLIProxyAPI model id.
+ */
+export function parseModelPin(pin: string, isProvider: (id: string) => boolean): ModelRef {
+  const i = pin.indexOf("/");
+  if (i > 0) {
+    const head = pin.slice(0, i), rest = pin.slice(i + 1);
+    if (rest && head !== PROVIDER_ID && isProvider(head)) return { provider: head, modelId: rest };
+    if (rest && head === PROVIDER_ID) return { provider: PROVIDER_ID, modelId: rest };
+  }
+  return { provider: PROVIDER_ID, modelId: pin };
+}
+
+/** Reads a stored defaultModel record (undefined when absent or malformed). */
+function readDefaultModel(v: any): DefaultModel | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  if (typeof v.provider !== "string" || !PROVIDER_REF.test(v.provider) || typeof v.modelId !== "string" || !MODEL_REF_ID.test(v.modelId)) return undefined;
+  const out: DefaultModel = { provider: v.provider, modelId: v.modelId };
+  if (typeof v.thinkingLevel === "string" && (ALL_THINKING_LEVELS as readonly string[]).includes(v.thinkingLevel)) out.thinkingLevel = v.thinkingLevel;
+  return out;
+}
+
+/** Holds the provider configuration, swaps it into the live model registry (hot reload) and serves the page's routes. */
+export class ProviderStore {
+  status: "unconfigured" | "ready" | "error" = "unconfigured";
+  raw?: RawProvider;
+  error?: string;
+  lastError?: { code: string; message: string; params?: Record<string, string | number | boolean> };
+  settings: Settings = { v: 1, model: null };
+  busy = false;
+  private registry?: Registry;
+  readonly keyPath: string;
+  readonly statePath: string;
+
+  constructor(private opts: {
+    dataDir: string; modelsJson: string; log: (...a: unknown[]) => void; pinned?: string; pinnedSource?: "flag" | "env"; managedExternally: boolean; thinking?: () => string;
+    /** --code-mode / PIAYN_CODE_MODE: overrides the saved code mode for this process (the setting is then read-only). */
+    codeModePinned?: CodeMode;
+  }) {
+    this.keyPath = join(opts.dataDir, "provider-key");
+    this.statePath = join(opts.dataDir, "provider.json");
+  }
+
+  get source(): "stored" | "env" | "none" {
+    if (!this.raw) return existsSync(this.keyPath) ? "stored" : "none";
+    return this.raw.apiKey === STORED_KEY_REF ? "stored" : envRefName(this.raw.apiKey) ? "env" : "none";
+  }
+
+  private readSettings(): Settings {
+    try {
+      const s = JSON.parse(readFileSync(this.statePath, "utf8"));
+      const model = typeof s?.model === "string" && MODEL_ID.test(s.model) ? s.model : null;
+      // legacy files: "model" alone is a CLIProxyAPI model id
+      const defaultModel = readDefaultModel(s?.defaultModel) ?? (model ? { provider: PROVIDER_ID, modelId: model } : undefined);
+      return {
+        v: 1,
+        baseUrl: typeof s?.baseUrl === "string" ? s.baseUrl : undefined,
+        model,
+        ...(defaultModel ? { defaultModel } : {}),
+        fetchedAt: typeof s?.fetchedAt === "number" ? s.fetchedAt : undefined,
+        modelCount: typeof s?.modelCount === "number" ? s.modelCount : undefined,
+        metadata: s?.metadata === "rich" || s?.metadata === "basic" ? s.metadata : undefined,
+        // every write spreads readSettings(): a field not parsed here would be dropped by the next model refresh
+        ...(isCodeMode(s?.codeMode) && s.codeMode !== "off" ? { codeMode: s.codeMode } : {}),
+      };
+    } catch { return { v: 1, model: null }; }
+  }
+  private writeSettings() {
+    // "model" (string) only for a CLIProxyAPI default: an older binary reads it; any other default leaves it null there.
+    const d = this.settings.defaultModel;
+    this.settings.model = d && d.provider === PROVIDER_ID && MODEL_ID.test(d.modelId) ? d.modelId : null;
+    writeFileAtomic(this.statePath, `${JSON.stringify(this.settings, null, 2)}\n`);
+  }
+
+  /**
+   * (Re)reads models.json. Startup: a missing file means "not configured" (the page sets it up); a missing / mismatched
+   * stored key is an error state the page can fix; any other config error is fatal as before (returned in `fatal`).
+   */
+  load(): { fatal?: string } {
+    this.settings = this.readSettings();
+    let raw: RawProvider | undefined;
+    try { raw = readProviderIfPresent(this.opts.modelsJson); } catch (e: any) { this.raw = undefined; this.status = "error"; this.error = maskAll(String(e?.message ?? e)); this.apply(); return { fatal: e?.message ?? String(e) }; }
+    this.raw = raw;
+    this.error = undefined;
+    if (!raw) { this.status = "unconfigured"; this.apply(); return {}; }
+    try {
+      validateModelsConfig(raw, this.keyPath);
+    } catch (e: any) {
+      this.status = "error";
+      this.error = maskAll(String(e?.message ?? e));
+      this.apply();
+      if (e instanceof StoredKeyMissing || e instanceof StoredKeyMismatch) return {};
+      return { fatal: e?.message ?? String(e) };
+    }
+    this.status = "ready";
+    this.apply();
+    return {};
+  }
+
+  /** The live (unmasked) registry the agent uses; the provider is set into it now and after every change. */
+  attach(registry: Registry) { this.registry = registry; this.apply(); }
+  private apply() {
+    if (!this.registry) return;
+    if (this.status === "ready" && this.raw) {
+      try { this.registry.setProvider(buildCliproxyProvider(this.raw, this.keyPath)); return; }
+      catch (e: any) { this.status = "error"; this.error = maskAll(String(e?.message ?? e)); }
+    }
+    this.registry.deleteProvider(PROVIDER_ID);
+  }
+
+  private inList(id: string | null | undefined) { return !!id && !!this.raw?.models.some((m) => m.id === id); }
+  /** The model exists now: in the live registry (any provider), or, before attach, in the CLIProxyAPI list. */
+  private exists(ref: ModelRef): boolean {
+    if (ref.provider === PROVIDER_ID && this.status !== "ready") return false;
+    if (!this.registry) return ref.provider === PROVIDER_ID && this.inList(ref.modelId);
+    try { return !!this.registry.getModel(ref.provider, ref.modelId); } catch { return false; }
+  }
+  /** --model / PIAYN_MODEL as a reference (see parseModelPin), undefined without a pin. */
+  pinnedRef(): ModelRef | undefined {
+    if (!this.opts.pinned) return undefined;
+    return parseModelPin(this.opts.pinned, (id) => { try { return !!this.registry?.getProvider?.(id); } catch { return false; } });
+  }
+  get pinned(): boolean { return !!this.opts.pinned; }
+  /** The saved default when the registry has its model now (a provider logged out or a list without it: not used). */
+  private savedRef(): ModelRef | undefined {
+    const d = this.settings.defaultModel;
+    return d && this.exists(d) ? { provider: d.provider, modelId: d.modelId } : undefined;
+  }
+  /** The automatic CLIProxyAPI choice: haiku 4.5 > first Anthropic model > first (only while CLIProxyAPI is ready). */
+  private cliproxyRef(): ModelRef | undefined {
+    const ms = this.status === "ready" ? this.raw?.models ?? [] : [];
+    if (!ms.length) return undefined;
+    const id = this.inList(DEFAULT_MODEL_ID) ? DEFAULT_MODEL_ID
+      : (ms.find((m) => m.ownedBy === "anthropic" || (m.api ?? this.raw!.api) === "anthropic-messages") ?? ms[0]).id;
+    return { provider: PROVIDER_ID, modelId: id };
+  }
+  /**
+   * The default model for the next message: --model / PIAYN_MODEL > the saved default (when the registry has it) > the
+   * automatic CLIProxyAPI choice > undefined (never "the first available model": a surprise provider costs money).
+   */
+  modelRef(): ModelRef | undefined {
+    return this.pinnedRef() ?? this.savedRef() ?? this.cliproxyRef();
+  }
+  modelSource(): ModelSource | null {
+    if (this.opts.pinned) return this.opts.pinnedSource ?? "flag";
+    if (this.savedRef()) return "saved";
+    return this.cliproxyRef() ? "default" : null;
+  }
+  /** The default's thinking level: its saved level, else --thinking; clamped to what the model supports. */
+  thinkingFor(ref: ModelRef | undefined, level?: string): string {
+    const d = this.settings.defaultModel;
+    const want = level ?? (!this.opts.pinned && ref && d && d.provider === ref.provider && d.modelId === ref.modelId && d.thinkingLevel ? d.thinkingLevel : this.opts.thinking?.() ?? "off");
+    return ref ? this.clampThinking(ref, want) : want;
+  }
+  /** clampThinkingLevel for a model of the live registry (the level as given when the model is unknown or not attached). */
+  clampThinking(ref: ModelRef, level: string): string {
+    if (!this.registry) return level;
+    try { return resolveThinking(this.registry, ref, level) ?? level; } catch { return level; }
+  }
+  /** The default with its effective thinking level, or null. */
+  defaultInfo(): { provider: string; modelId: string; thinkingLevel: string } | null {
+    const ref = this.modelRef();
+    return ref ? { ...ref, thinkingLevel: this.thinkingFor(ref) } : null;
+  }
+  /** Whether a default was ever saved (the first sign-in sets one only when none was). */
+  hasSavedDefault(): boolean { return !!this.settings.defaultModel; }
+  modelAvailable(): boolean {
+    const ref = this.modelRef();
+    return !!ref && this.exists(ref);
+  }
+  modelInfo(id?: string) { return id ? this.raw?.models.find((m) => m.id === id) : undefined; }
+
+  private guard() {
+    if (this.opts.managedExternally) throw new ProviderError("managed_externally", 409, "models.json is set by PIAYN_MODELS_JSON and cannot be changed here");
+    if (this.busy) throw new ProviderError("busy", 409, "a model list fetch is already running");
+  }
+  /**
+   * Where the current models.json sends requests. With a models.json, only the file itself counts (a generated file's
+   * own record, a hand-written file's baseUrl without /v1): provider.json may be stale from an earlier page save, and an
+   * env key must never be sent to an address the hand-written file does not name. Without one: the stored key's address.
+   */
+  currentBase(): string | undefined {
+    const norm = (v: unknown) => { try { return normalizeBaseUrl(v); } catch { return undefined; } };
+    const keyBase = () => { try { return normalizeBaseUrl(readStoredKey(this.keyPath).baseUrl); } catch { return undefined; } };
+    const raw = this.raw;
+    if (raw) {
+      const own = norm(raw.piaynGenerated?.source ?? raw.baseUrl);
+      if (own) return own;
+      return raw.apiKey === STORED_KEY_REF ? keyBase() : undefined;
+    }
+    return keyBase() ?? norm(this.settings.baseUrl);
+  }
+  /** provider.json's fetch record describes the current models.json (not a hand-written or older one). */
+  private settingsCurrent(): boolean {
+    const raw = this.raw;
+    if (!raw) return true;
+    if (!raw.piaynGenerated) return false;
+    try { return normalizeBaseUrl(raw.piaynGenerated.source) === this.settings.baseUrl; } catch { return false; }
+  }
+
+  /** Save the address (+ key) and fetch the model list; nothing is written unless the fetch succeeds. */
+  async save(input: { baseUrl?: unknown; apiKey?: unknown }): Promise<{ warning?: string }> {
+    this.guard();
+    this.busy = true;
+    try {
+      const base = normalizeBaseUrl(input.baseUrl);
+      let key: string, keyRef: string, newKey = false;
+      const given = typeof input.apiKey === "string" ? input.apiKey.trim() : input.apiKey === undefined || input.apiKey === null ? "" : undefined;
+      if (given === undefined) throw new ProviderError("bad_key", 400, "the API key must be a string");
+      if (given !== "") {
+        if (!KEY_SHAPE.test(given)) throw new ProviderError("bad_key", 400, "the API key must be printable ASCII without spaces (at most 512 characters)");
+        key = given; keyRef = STORED_KEY_REF; newKey = true;
+      } else {
+        // No key typed: reuse the current one, but only for the address it belongs to (a peer cannot point it elsewhere).
+        const reuse = this.currentKey();
+        if (!reuse || reuse.base !== base) throw new ProviderError("key_required", 400, reuse ? "a new address needs the API key again" : "an API key is required", reuse ? { baseChanged: true } : undefined);
+        key = reuse.key; keyRef = reuse.ref;
+      }
+      // Registered for masking only once the address accepted it (the reused key already is): failed saves must not let
+      // a peer add arbitrary strings to the process-wide mask set. Nothing before this point logs or echoes the key.
+      const cat = await fetchCatalog(base, key);
+      registerSecret(key, "provider API key");
+      // provider-level headers of the current file (env references or harmless literals) stay, for the same address only
+      const mapped = mapCatalog(cat.plain, cat.rich, base, keyRef, { headers: this.currentBase() === base ? this.raw?.headers : undefined });
+      try {
+        this.backupHandWritten();
+        if (newKey) writeFileAtomic(this.keyPath, `${JSON.stringify({ v: 1, baseUrl: base, apiKey: key })}\n`);
+        writeFileAtomic(this.opts.modelsJson, `${JSON.stringify(mapped.json, null, 2)}\n`);
+        this.settings = { ...this.readSettings(), v: 1, baseUrl: base, fetchedAt: Date.now(), modelCount: mapped.count, metadata: mapped.metadata };
+        this.writeSettings();
+      } catch (e: any) {
+        this.opts.log(`provider save failed: ${maskAll(String(e?.message ?? e))}`);
+        throw new ProviderError("fs", 500, "could not save the settings (see the server log)");
+      }
+      this.lastError = undefined;
+      const r = this.load();
+      if (r.fatal || this.status !== "ready") this.opts.log(`provider reload after save: ${maskAll(String(r.fatal ?? this.error ?? this.status))}`);
+      this.opts.log(`provider saved: ${base}, ${mapped.count} models (${mapped.metadata}${cat.richError ? `, details unavailable: ${cat.richError}` : ""}${mapped.skipped ? `, ${mapped.skipped} invalid ids skipped` : ""})`);
+      return newKey && key.length < MIN_SECRET_LENGTH
+        ? { warning: `the key is shorter than ${MIN_SECRET_LENGTH} characters, so it is not masked in output and logs`, warningCode: "short_key", warningParams: { min: MIN_SECRET_LENGTH } }
+        : {};
+    } catch (e: any) {
+      if (e instanceof ProviderError && e.code !== "busy") this.lastError = { code: e.code, message: e.message, ...(e.params ? { params: e.params } : {}) };
+      throw e;
+    } finally { this.busy = false; }
+  }
+
+  /** Fetch the list again with the saved address and key. */
+  async refresh(): Promise<{ warning?: string }> {
+    this.guard();
+    const base = this.currentBase();
+    if (!base || !this.currentKey()) throw new ProviderError("unconfigured", 400, "save an address and an API key first");
+    return this.save({ baseUrl: base });
+  }
+
+  /** The key in use and its reference, with the address it may go to. Never leaves the server. */
+  private currentKey(): { key: string; ref: string; base: string } | undefined {
+    const name = envRefName(this.raw?.apiKey);
+    if (this.raw && name) {
+      const v = process.env[name];
+      const base = this.currentBase();
+      return v && base ? { key: v, ref: this.raw.apiKey!, base } : undefined;
+    }
+    try {
+      const k = readStoredKey(this.keyPath);
+      return { key: k.apiKey, ref: STORED_KEY_REF, base: normalizeBaseUrl(k.baseUrl) };
+    } catch { return undefined; }
+  }
+
+  private backupHandWritten() {
+    const f = this.opts.modelsJson;
+    if (!existsSync(f)) return;
+    let generated = false;
+    try { generated = !!JSON.parse(readFileSync(f, "utf8"))?.providers?.[PROVIDER_ID]?.piaynGenerated; } catch {}
+    if (generated) return;
+    const d = new Date(), p = (x: number) => String(x).padStart(2, "0");
+    const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    renameSync(f, `${f}.bak-${stamp}`);
+    this.opts.log(`provider: kept the hand-written models.json as models.json.bak-${stamp}`);
+  }
+
+  /**
+   * The CLIProxyAPI page's default (POST /api/provider/model, kept as an alias): a model of the CLIProxyAPI list, or null
+   * (back to the automatic choice).
+   */
+  async setModel(id: unknown): Promise<{ warning?: string }> {
+    this.guard();
+    if (this.opts.pinned) throw new ProviderError("model_pinned", 409, `the model is pinned to ${this.opts.pinned} by --model / PIAYN_MODEL`, { model: this.opts.pinned });
+    if (id !== null && (typeof id !== "string" || !this.inList(id))) throw new ProviderError("unknown_model", 400, "not a model of the list; fetch the list again");
+    const { defaultModel: _old, ...rest } = this.readSettings();
+    this.settings = { ...rest, ...(id !== null ? { defaultModel: { provider: PROVIDER_ID, modelId: id as string } } : {}) };
+    this.saveSettingsOrThrow();
+    const ref = this.modelRef();
+    this.opts.log(`provider: default model ${ref ? `${ref.provider}/${ref.modelId}` : "(none)"}`);
+    const level = this.opts.thinking?.() ?? "off";
+    const w = ref && ref.provider === PROVIDER_ID && this.raw ? thinkingWarning(ref.modelId, level, this.raw) : undefined;
+    if (w) this.opts.log(w);
+    return w ? { warning: `this model does not use the reasoning setting (--thinking ${level})`, warningCode: "thinking_unused", warningParams: { level } } : {};
+  }
+
+  private saveSettingsOrThrow() {
+    try { this.writeSettings(); } catch (e: any) {
+      this.opts.log(`provider model save failed: ${maskAll(String(e?.message ?? e))}`);
+      throw new ProviderError("fs", 500, "could not save the settings (see the server log)");
+    }
+  }
+
+  /**
+   * The default model of every session that follows it (POST /api/models/default): a model of the registry whose
+   * provider is configured (isConfigured), or null (back to the automatic choice). thinkingLevel (optional) is clamped
+   * to the model. Errors: model_pinned 409, unknown_model 400, bad_thinking 400, provider_unconfigured 409, fs 500.
+   */
+  async setDefault(input: { provider: unknown; modelId: unknown; thinkingLevel?: unknown } | null, isConfigured: (providerId: string) => Promise<boolean>): Promise<{ default: { provider: string; modelId: string; thinkingLevel: string } | null }> {
+    if (this.opts.pinned) throw new ProviderError("model_pinned", 409, `the model is pinned to ${this.opts.pinned} by --model / PIAYN_MODEL`, { model: this.opts.pinned });
+    if (input === null) {
+      const { defaultModel: _old, ...rest } = this.readSettings();
+      this.settings = { ...rest };
+      this.saveSettingsOrThrow();
+      this.opts.log(`provider: default model cleared (automatic: ${this.modelRef() ? `${this.modelRef()!.provider}/${this.modelRef()!.modelId}` : "(none)"})`);
+      return { default: this.defaultInfo() };
+    }
+    const { provider, modelId, thinkingLevel } = input;
+    if (typeof provider !== "string" || !PROVIDER_REF.test(provider) || typeof modelId !== "string" || !MODEL_REF_ID.test(modelId) || !this.exists({ provider, modelId })) {
+      throw new ProviderError("unknown_model", 400, "that model is not available; reload the list");
+    }
+    if (thinkingLevel !== undefined && thinkingLevel !== null && (typeof thinkingLevel !== "string" || !(ALL_THINKING_LEVELS as readonly string[]).includes(thinkingLevel))) {
+      throw new ProviderError("bad_thinking", 400, "unsupported thinking level");
+    }
+    if (!(await isConfigured(provider))) throw new ProviderError("provider_unconfigured", 409, "this model's provider is not set up");
+    const ref = { provider, modelId };
+    const level = typeof thinkingLevel === "string" ? this.clampThinking(ref, thinkingLevel) : undefined;
+    this.settings = { ...this.readSettings(), defaultModel: { ...ref, ...(level ? { thinkingLevel: level } : {}) } };
+    this.saveSettingsOrThrow();
+    this.opts.log(`provider: default model ${provider}/${modelId}${level ? ` (thinking ${level})` : ""}`);
+    return { default: this.defaultInfo() };
+  }
+
+  /** The code mode in effect: the --code-mode pin, else the saved one, else "off". */
+  codeMode(): CodeMode { return this.opts.codeModePinned ?? this.settings.codeMode ?? "off"; }
+  get codeModePinned(): boolean { return !!this.opts.codeModePinned; }
+  /** Settings -> Models' code mode (POST /api/settings/codemode). Errors: bad_code_mode 400, code_mode_pinned 409, fs 500. */
+  setCodeMode(mode: unknown): CodeMode {
+    if (!isCodeMode(mode)) throw new ProviderError("bad_code_mode", 400, "unknown code mode");
+    if (this.opts.codeModePinned) throw new ProviderError("code_mode_pinned", 409, `the code mode is set by --code-mode / PIAYN_CODE_MODE (${this.opts.codeModePinned})`);
+    const { codeMode: _old, ...rest } = this.readSettings();
+    this.settings = { ...rest, ...(mode !== "off" ? { codeMode: mode } : {}) };
+    this.saveSettingsOrThrow();
+    this.opts.log(`code mode: ${mode}`);
+    return this.codeMode();
+  }
+
+  /** What the page shows. Never contains the key (only whether one is stored). */
+  publicStatus() {
+    const ref = this.modelRef();
+    const raw = this.raw;
+    return {
+      configured: this.status === "ready",
+      status: this.status,
+      error: this.error,
+      lastError: this.lastError,
+      source: this.source,
+      envVar: envRefName(raw?.apiKey),
+      keyStored: this.source === "env" ? !!process.env[envRefName(raw?.apiKey)!] : existsSync(this.keyPath),
+      managed: !raw || !!raw.piaynGenerated,
+      baseUrl: this.currentBase() ?? "",
+      fetchedAt: (this.settingsCurrent() ? this.settings.fetchedAt : undefined) ?? raw?.piaynGenerated?.at ?? null,
+      modelCount: raw?.models.length ?? 0,
+      metadata: (this.settingsCurrent() ? this.settings.metadata : undefined) ?? null,
+      model: {
+        // the CLIProxyAPI page's view: only a CLIProxyAPI default is "current" there (another provider's default: null)
+        current: ref?.provider === PROVIDER_ID ? ref.modelId : null,
+        saved: this.settings.model,
+        pinned: !!this.opts.pinned,
+        source: this.modelSource(),
+        available: this.modelAvailable(),
+        savedMissing: !!this.settings.model && !this.inList(this.settings.model),
+        default: this.defaultInfo(),
+      },
+      models: (raw?.models ?? []).map((m) => ({
+        id: String(m.id), name: typeof m.name === "string" ? m.name : String(m.id), ownedBy: typeof m.ownedBy === "string" ? m.ownedBy : "",
+        api: m.api ?? raw!.api, reasoning: m.reasoning === true, vision: Array.isArray(m.input) && m.input.includes("image"),
+        contextWindow: Number(m.contextWindow) || 0, hidden: m.hidden === true, ...(isToolMode(m.toolMode) ? { toolMode: m.toolMode } : {}),
+      })),
+      managedExternally: this.opts.managedExternally,
+      busy: this.busy,
+    };
+  }
+}

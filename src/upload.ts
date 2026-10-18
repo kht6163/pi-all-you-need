@@ -1,0 +1,305 @@
+// File and image attachments from the Web UI. Two phases:
+// 1. POST /api/sessions/:id/uploads {name, data(base64)} writes the file INTO THE SESSION'S PROJECT at once
+//    (default project: uploads/<session id>/<slug name>; other projects: .piayn/uploads/<session id>/<slug name>, so no
+//    top-level uploads/ lands in the user's repository) and answers with a reference (path relative to the project).
+//    JSON keeps the global 415 rule (an HTML form cannot send it), XHR gives per-file progress, and a send that fails
+//    later needs no re-upload.
+// 2. POST /messages {text, attachments:[{name, display}]} references those files: forMessage re-checks them, tells the
+//    agent their paths in a note, and (for a model that declares image input) adds the images as ImageContent parts.
+// One Uploads per project (server.ts). Every operation goes through that project's sandbox file helper (SandboxFs:
+// createDir, listDir, fileInfo, readBinaryFile, createNewFile); the host only does the same realpath/lstat confinement the tools use.
+import { join } from "node:path";
+import { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { checkSecrets, containsKnownSecret, maskAll } from "./mask.ts";
+import { workspaceConfiner } from "./sandbox.ts";
+
+/** == fs-helper MAX_FILE_BYTES (the read/edit cap): the agent's read tool can read every upload. */
+export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+/** JSON body of one upload: base64 of 10 MiB is 13,981,016 characters, plus the name and JSON slack. */
+export const MAX_UPLOAD_BODY = 14 * 1024 * 1024;
+export const MAX_ATTACHMENTS = 10; // per message
+export const MAX_MODEL_IMAGES = 4; // image parts per message (lower if the model's inputLimits say so)
+// Base64 cap of one image sent to the model: images are stored in SQLite with the message entry (and in the pi.inbox
+// doc while a steer waits) and re-sent every turn, so this bounds growth well below pi-durable's 4.5 MiB default.
+export const MODEL_IMAGE_MAX_B64 = 2 * 1024 * 1024;
+export const UPLOADS_PER_SESSION = 200;
+export const UPLOAD_CONCURRENCY = 2; // uploads in flight server-wide (each holds up to ~24 MB of body + bytes)
+/** Entry kind of a user message with attachments (pi-durable refuses kinds starting with "pi."; submissions.js). */
+export const ATTACH_ENTRY_KIND = "piayn.user";
+/** Stored names: an ASCII slug, safe in URLs and shell commands (no percent-decoding, no quoting surprises). Linear. */
+export const STORED_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+export const IMAGE_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" } as const;
+export type ImageMime = keyof typeof IMAGE_EXT;
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+
+const at = (b: Uint8Array, i: number, s: string) => { for (let k = 0; k < s.length; k++) if (b[i + k] !== s.charCodeAt(k)) return false; return true; };
+/**
+ * The image type from the magic number, O(1): only the first 16 bytes are looked at (no chunk walk; APNG counts as
+ * PNG). pi-durable's own detector (tools/image.js) is not exported, so piayn has this one. Never SVG (script).
+ */
+export function sniffImage(b: Uint8Array): ImageMime | undefined {
+  if (!(b instanceof Uint8Array)) return undefined;
+  // JPEG: FF D8 FF, but not FF D8 FF F7 (JPEG-LS, which providers do not take; as pi-durable)
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff && b[3] !== 0xf7) return "image/jpeg";
+  // PNG: signature, then the first chunk must be a 13-byte IHDR
+  if (b.length >= 16 && at(b, 0, "\x89PNG\r\n\x1a\n") && b[8] === 0 && b[9] === 0 && b[10] === 0 && b[11] === 13 && at(b, 12, "IHDR")) return "image/png";
+  if (b.length >= 6 && (at(b, 0, "GIF87a") || at(b, 0, "GIF89a"))) return "image/gif";
+  if (b.length >= 12 && at(b, 0, "RIFF") && at(b, 8, "WEBP")) return "image/webp";
+  return undefined;
+}
+
+const SLUG_RUN = /[^A-Za-z0-9._-]+/g;
+const isTrim = (c: string) => c === "." || c === "_" || c === "-";
+// index loops, not /[._-]+$/ (a regex anchored at the end retries from every start: quadratic on "._-" runs)
+function trimEdges(s: string): string {
+  let a = 0, b = s.length;
+  while (a < b && isTrim(s[a]!)) a++;
+  while (b > a && isTrim(s[b - 1]!)) b--;
+  return s.slice(a, b);
+}
+const baseOf = (s: string) => s.slice(Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\")) + 1);
+/** "name.ext" -> ["name", "ext"] when ext is 1-10 ASCII letters/digits after a dot that is not the first character. */
+function splitExt(base: string): [string, string] {
+  const i = base.lastIndexOf(".");
+  if (i > 0 && base.length - i - 1 >= 1 && base.length - i - 1 <= 10 && /^[A-Za-z0-9]+$/.test(base.slice(i + 1))) return [base.slice(0, i), base.slice(i + 1).toLowerCase()];
+  return [base, ""];
+}
+/**
+ * The stored name: basename only (no directories, no ".."), every run of other characters one "_", no leading or
+ * trailing dot/underscore/dash (no hidden files, no "-rf" option look-alikes), stem at most 80 characters, "file" when
+ * nothing is left. forcedExt replaces the extension (an image is stored with the extension its bytes say). Always
+ * matches STORED_NAME.
+ */
+export function slugName(original: string, forcedExt?: string): string {
+  const [stem0, ext0] = splitExt(baseOf(String(original ?? "")));
+  let stem = trimEdges(stem0.replace(SLUG_RUN, "_"));
+  stem = trimEdges(stem.slice(0, 80)) || "file";
+  const ext = forcedExt ?? ext0;
+  return ext ? `${stem}.${ext}` : stem;
+}
+/** The i-th candidate for a slug: 1 is the slug itself, then "stem-2.ext", "stem-3.ext", ... */
+export function candidateName(slug: string, i: number): string {
+  if (i === 1) return slug;
+  const [stem, ext] = splitExt(slug);
+  return `${stem}-${i}${ext ? `.${ext}` : ""}`;
+}
+/** The original name for display (bubbles, the model note): basename, no control/format characters (bidi overrides). */
+export function displayName(original: string, fallback: string): string {
+  // whitespace (tabs, newlines) becomes one space first; then other control and format characters go
+  const s = baseOf(String(original ?? "")).replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+  return Array.from(s).slice(0, 200).join("") || fallback;
+}
+/** No NUL byte and valid UTF-8. */
+export function isText(bytes: Uint8Array): boolean {
+  if (bytes.includes(0)) return false;
+  try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return true; } catch { return false; }
+}
+/** A name that holds a known secret, or that display masking would change (it looks like a key). */
+export const unsafeName = (s: string) => containsKnownSecret(s) || maskAll(s) !== s;
+/**
+ * The stored name for an upload. The slug keeps every [A-Za-z0-9._-] character, so the slug of a secret-shaped name
+ * is usually the secret itself: such a slug is replaced by a neutral "file.<ext>" ("file" when even the extension is
+ * unsafe). piayn never writes a known secret into the workspace, and that covers file NAMES too (the agent could read
+ * a name back through `ls | rev` past exact-match execution masking). Stored names and thumbnail URLs then never need
+ * masking (summarize's maskDeep would otherwise turn the name into "[REDACTED].txt" and break the thumbnail URL).
+ */
+export function safeSlug(original: string, forcedExt?: string): string {
+  const slug = slugName(original, forcedExt);
+  if (!unsafeName(slug)) return slug;
+  const [, ext] = splitExt(slug);
+  return ext && !unsafeName(`file.${ext}`) ? `file.${ext}` : "file";
+}
+// A display name is shown and sent to the model: an unsafe one is replaced by the (safe) stored name.
+const safeDisplay = (raw: string, slug: string) => {
+  const d = displayName(raw, slug);
+  return unsafeName(d) ? slug : d;
+};
+
+export class UploadError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+}
+export type AttachmentRef = { name: string; display: string; path: string; size: number; mime: string; image: boolean; sent: boolean };
+export type ImageContent = { type: "image"; data: string; mimeType: string };
+export type ModelImageInput = { vision: boolean; limits: ImageLimits; maxImages: number };
+type FsCall = { call(m: string, a: unknown[]): Promise<any> };
+const b64Bytes = (v: any) => (v && typeof v.__b64 === "string" ? new Uint8Array(Buffer.from(v.__b64, "base64")) : v instanceof Uint8Array ? v : undefined);
+
+export type UploadsOptions = {
+  /** The project's file helper pool and its root. */
+  fs: FsCall; workspace: string; log?: (l: string) => void;
+  /** Where uploads go inside the root: "uploads" (default project, the default) or ".piayn/uploads". */
+  prefix?: string;
+  /** The shared image processor (lazily started Photon worker, openAgent). */
+  images: () => Promise<ImageProcessor>;
+  /** Files per session directory (tests lower it). */
+  perSession?: number;
+};
+
+export class Uploads {
+  private conf: ReturnType<typeof workspaceConfiner>;
+  private chains = new Map<string, Promise<unknown>>();
+  readonly prefix: string;
+  constructor(private o: UploadsOptions) {
+    this.conf = workspaceConfiner(o.workspace);
+    this.prefix = o.prefix ?? "uploads";
+    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(this.prefix) || this.prefix.split("/").some((c) => c === "." || c === "..")) throw new Error(`bad uploads prefix ${this.prefix}`);
+  }
+
+  // Saves of one session run one after another: the per-session count and the name choice cannot race each other.
+  private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.chains.get(id) ?? Promise.resolve()).catch(() => {}).then(fn);
+    const tail = run.catch(() => {});
+    this.chains.set(id, tail);
+    tail.then(() => { if (this.chains.get(id) === tail) this.chains.delete(id); });
+    return run;
+  }
+
+  /**
+   * The session's directory, refused unless it is exactly <root>/<prefix>/<id> after realpath: a symlink the agent
+   * planted at any component (.piayn, uploads, uploads/<id>) is never followed. (The helper then creates inside it; a
+   * swap after this check can only point inside the sandbox's view, i.e. the project, as for the file tools.)
+   */
+  private async dir(id: string): Promise<string> {
+    const want = join(this.conf.rootReal, this.prefix, id);
+    let abs: string;
+    try { abs = await this.conf.safe(`${this.prefix}/${id}`); } catch { throw new UploadError(409, "not_plain", "uploads directory is not a plain directory"); }
+    if (abs !== want) throw new UploadError(409, "not_plain", "uploads directory is not a plain directory");
+    return abs;
+  }
+  /** The stored file's absolute path, or undefined unless it is exactly <prefix>/<id>/<name> (no symlink anywhere). */
+  private async file(id: string, name: string): Promise<string | undefined> {
+    if (!/^\d+$/.test(id) || !STORED_NAME.test(name)) return undefined;
+    const want = join(this.conf.rootReal, this.prefix, id, name);
+    try { return (await this.conf.safe(`${this.prefix}/${id}/${name}`)) === want ? want : undefined; } catch { return undefined; }
+  }
+  private async readBytes(abs: string): Promise<Uint8Array | undefined> {
+    const r = await this.o.fs.call("readBinaryFile", [abs]); // the helper refuses FIFOs, devices and files over 10 MiB
+    return r?.ok ? b64Bytes(r.value) : undefined;
+  }
+
+  /** Writes a new file (never overwrites); the reference without `sent`. Throws UploadError. */
+  save(id: string, originalName: string, bytes: Uint8Array): Promise<Omit<AttachmentRef, "sent">> {
+    return this.serial(id, async () => {
+      if (bytes.length > UPLOAD_MAX_BYTES) throw new UploadError(413, "too_large", "file too large (max 10 MiB)");
+      // Every file (images and binaries too) is checked as lossy UTF-8: ASCII bytes survive the decoding, so an ASCII
+      // secret inside a binary is found. A known secret is REFUSED, not masked: masking would silently corrupt the file,
+      // and piayn never writes a known secret into the workspace (write/edit calls holding one are refused, agent.ts).
+      // One scan pass (checkSecrets): the bounded sha256 token scan runs synchronously on the event loop, so it must
+      // not run twice over the same 10 MiB.
+      const verdict = checkSecrets(Buffer.from(bytes).toString("utf8"));
+      if (verdict === "unscannable") throw new UploadError(400, "unscannable", "file cannot be fully scanned for secrets");
+      if (verdict === "secret") {
+        this.o.log?.(`upload refused in session ${id}: contains a known secret (${bytes.length} bytes)`);
+        throw new UploadError(400, "secret", "file contains a secret value of this server");
+      }
+      const mime = sniffImage(bytes);
+      const slug = safeSlug(originalName, mime && IMAGE_EXT[mime]);
+      const display = safeDisplay(originalName, slug);
+      const absDir = await this.dir(id);
+      const made = await this.o.fs.call("createDir", [absDir, { recursive: true }]);
+      if (!made?.ok) throw new UploadError(500, "fs", maskAll(`cannot create the uploads directory: ${made?.error?.message ?? "unknown"}`));
+      const list = await this.o.fs.call("listDir", [absDir]);
+      if (list?.ok && Array.isArray(list.value) && list.value.length >= (this.o.perSession ?? UPLOADS_PER_SESSION)) {
+        throw new UploadError(409, "too_many", `too many files in ${this.prefix}/${id} (max ${this.o.perSession ?? UPLOADS_PER_SESSION})`);
+      }
+      for (let i = 1; i <= 50; i++) {
+        const name = candidateName(slug, i);
+        if (unsafeName(name)) continue; // "stem-N" could complete a registered value ending in "-N"
+        const r = await this.o.fs.call("createNewFile", [join(absDir, name), bytes]);
+        if (r?.ok) {
+          return { name, display, path: `${this.prefix}/${id}/${name}`, size: bytes.length, mime: mime ?? (isText(bytes) ? "text/plain" : "application/octet-stream"), image: !!mime };
+        }
+        if (r?.error?.code !== "already_exists") throw new UploadError(500, "fs", maskAll(`cannot write the file: ${r?.error?.message ?? "unknown"}`));
+      }
+      throw new UploadError(409, "exists", "too many files with this name");
+    });
+  }
+
+  /** A stored image for a thumbnail, sniffed again on every request (the agent may have replaced the file). */
+  async readImage(id: string, name: string): Promise<{ bytes: Uint8Array; mime: ImageMime } | undefined> {
+    const abs = await this.file(id, name);
+    if (!abs) return undefined;
+    const bytes = await this.readBytes(abs);
+    const mime = bytes && sniffImage(bytes);
+    if (!bytes || !mime) return undefined;
+    // the same known-secret check forMessage does on these bytes: anything that writes into uploads/<id>/ (the agent's
+    // tools, a host-side script) could plant an image with a secret in it, and raw bytes are never masked on the way out
+    if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) {
+      this.o.log?.(`thumbnail refused in session ${id}: contains a known secret (${bytes.length} bytes)`);
+      return undefined;
+    }
+    return { bytes, mime };
+  }
+
+  /**
+   * Re-checks the attachments of a message and builds what the model gets: a note listing every path (English, it is
+   * for the model) and up to maxImages image parts for a model with image input. Images are read again and sniffed
+   * again (the agent may have rewritten the file), and checked for known secrets again (their base64 is not masked).
+   */
+  async forMessage(id: string, atts: { name: string; display?: string }[], model: ModelImageInput): Promise<{ refs: AttachmentRef[]; images: ImageContent[]; note: string; skipped: number }> {
+    if (!Array.isArray(atts)) throw new UploadError(400, "bad_attachment", "attachments must be an array");
+    if (atts.length > MAX_ATTACHMENTS) throw new UploadError(400, "too_many_attachments", `at most ${MAX_ATTACHMENTS} attachments per message`);
+    const seen = new Set<string>();
+    for (const a of atts) {
+      if (typeof a?.name !== "string" || !STORED_NAME.test(a.name) || seen.has(a.name)) throw new UploadError(400, "bad_attachment", "invalid attachment");
+      // save() never stores such a name; a file created another way (the agent's tools) is not sent to the model by name
+      if (unsafeName(a.name)) throw new UploadError(400, "secret", "attachment name contains a secret value of this server");
+      seen.add(a.name);
+    }
+    const refs: AttachmentRef[] = [], images: ImageContent[] = [], lines: string[] = [];
+    let skipped = 0;
+    for (const a of atts) {
+      const abs = await this.file(id, a.name);
+      const info = abs && await this.o.fs.call("fileInfo", [abs]);
+      if (!abs || !info?.ok || info.value?.kind !== "file") throw new UploadError(400, "not_found", `attachment not found: ${a.name}`);
+      const display = safeDisplay(typeof a.display === "string" ? a.display : a.name, a.name);
+      const path = `${this.prefix}/${id}/${a.name}`;
+      const ref: AttachmentRef = { name: a.name, display, path, size: Number(info.value.size) || 0, mime: "", image: false, sent: false };
+      const ext = a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase();
+      let why = "";
+      if (a.name.includes(".") && IMAGE_EXTS.has(ext)) {
+        const bytes = await this.readBytes(abs);
+        const mime = bytes && sniffImage(bytes);
+        if (!bytes || !mime) why = "no longer a valid image";
+        else {
+          if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) throw new UploadError(400, "secret", `attachment contains a secret value of this server: ${a.name}`);
+          Object.assign(ref, { image: true, mime, size: bytes.length });
+          if (!model.vision) why = "not shown: the current model does not take images";
+          else if (images.length >= model.maxImages) why = `not shown: at most ${model.maxImages} images per message`;
+          else {
+            // a processor that cannot start (no wasm, no worker) or cannot decode degrades to "not shown", never a 500
+            const p = await this.o.images().then((ip) => ip.prepare(bytes, mime, model.limits)).catch(() => undefined);
+            if (!p) why = "not shown: the image could not be prepared for the model";
+            else {
+              images.push({ type: "image", data: p.data, mimeType: p.mimeType });
+              ref.sent = true;
+              why = `shown to you as an image in this message${p.resized ? `, resized from ${p.resized.from.width}x${p.resized.from.height} to ${p.resized.to.width}x${p.resized.to.height}` : ""}`;
+            }
+          }
+          if (!ref.sent) skipped++;
+        }
+      }
+      const kind = ref.mime ? `${ref.mime}, ` : "";
+      const orig = display !== a.name ? `; original name ${JSON.stringify(display)}` : "";
+      lines.push(`- ${path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
+      refs.push(ref);
+    }
+    return { refs, images, skipped, note: `[Attached files: the user saved these in the project folder]\n${lines.join("\n")}` };
+  }
+}
+
+/** Image limits for a model, as pi-durable's read tool picks them (tools/read.js), capped at MODEL_IMAGE_MAX_B64. */
+export function imageLimitsOf(m: any): ModelImageInput {
+  const r = m?.inputLimits?.images?.resize;
+  const per = Number(m?.inputLimits?.images?.maxPerMessage);
+  return {
+    // read.js defaults vision to true for an unknown model; here false, so no base64 is stored for nothing
+    vision: Array.isArray(m?.input) && m.input.includes("image"),
+    limits: {
+      maxWidth: r?.maxWidth ?? DEFAULT_IMAGE_LIMITS.maxWidth,
+      maxHeight: r?.maxHeight ?? DEFAULT_IMAGE_LIMITS.maxHeight,
+      maxBytes: Math.min(r?.maxBytes ?? DEFAULT_IMAGE_LIMITS.maxBytes, MODEL_IMAGE_MAX_B64),
+    },
+    maxImages: Number.isFinite(per) && per >= 0 ? Math.min(MAX_MODEL_IMAGES, per) : MAX_MODEL_IMAGES,
+  };
+}

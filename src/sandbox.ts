@@ -1,5 +1,6 @@
 // Tool isolation (all via bubblewrap; nothing to install on Debian 13):
-// - bash runs in bwrap: only /usr (ro), a few /etc files (ro) and the workspace exist; private pid/ipc/uts/user/cgroup
+// - bash runs in bwrap: only /usr (ro), a few /etc files (ro) and ONE project folder (rw, nothing inside it hidden) exist (plus, for a
+//   non-default project, its scratch HOME from $PIAYN_HOME/homes/<id>); private pid/ipc/uts/user/cgroup
 //   AND network namespaces; the environment is cleared to an allowlist. --die-with-parent + the private pid namespace
 //   mean killing the sandbox's outer process (or the server) kills every child and grandchild, even setsid/nohup ones.
 // - Network: the sandbox has its own netns (only lo). In "proxy" mode the server's egress proxy (netproxy.ts) is
@@ -29,10 +30,14 @@ const ETC_FILES = [
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
-export function toolEnv(workspace: string): Record<string, string> {
+/** The sandbox's HOME for a non-default project (bound from $PIAYN_HOME/homes/<id>). */
+export const SCRATCH_HOME = "/run/piayn/home";
+
+/** The tool environment; `home` is HOME inside the sandbox (the workspace for the default project, else SCRATCH_HOME). */
+export function toolEnv(home: string): Record<string, string> {
   return {
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    HOME: workspace,
+    HOME: home,
     LANG: "C.UTF-8",
     TERM: "dumb",
     TZ: process.env.TZ ?? "Asia/Seoul",
@@ -117,24 +122,40 @@ const ENTRY_SH = `#!/bin/bash
 if [ -S /run/piayn/proxy.sock ]; then
   /usr/bin/python3 -S /run/piayn/fwd.py ${PROXY_PORT} /run/piayn/proxy.sock </dev/null >/dev/null 2>&1 || echo "piayn: proxy forwarder failed to start" >&2
 fi
+# The server runs with umask 077 (its own state); files the agent writes in a project are normal 644/755 files.
+umask 022
 exec /bin/bash "$@"
 `;
 
-export type SandboxLayout = { workspace: string; masks: string[]; net: SandboxNet; proxySocket?: string; runDir: string };
+/**
+ * `workspace` is the project root (the field kept its old name): the one host folder bound read-write. `home`: the
+ * scratch HOME of a non-default project ({src: $PIAYN_HOME/homes/<id>, dst: SCRATCH_HOME}); absent for the default
+ * project, whose HOME is its root (as before projects).
+ */
+export type SandboxLayout = { workspace: string; net: SandboxNet; proxySocket?: string; runDir: string; home?: { src: string; dst: string } };
+/** HOME inside the sandbox for this layout. */
+export const sandboxHome = (l: Pick<SandboxLayout, "workspace" | "home">) => l.home?.dst ?? l.workspace;
 
-/** bwrap arguments shared by the bash sandbox and the file helper. Masks that contain the workspace go before its bind; all others after it. */
+/**
+ * bwrap arguments shared by the bash sandbox and the file helper. The project root is bound read-write as it is: no
+ * path inside it is hidden (piayn's own files and credential folders included, user's decision). A root of "/" is
+ * bound first (with the host's /etc and /bin as they are), so /usr (read-only), /proc, /dev, /tmp and /run still go
+ * over it (the host's /tmp and /run are therefore not visible in a "/" project); any other root is
+ * bound after them (a project at /tmp or /usr shows the real folder). Known limit: a project at /run itself cannot
+ * start (bwrap would have to create /run/piayn, where the entry script and scratch HOME go, in the host's /run).
+ */
 export function bwrapArgs(l: SandboxLayout, env: Record<string, string>, extraBinds: string[] = []): string[] {
-  const present = l.masks.filter((m) => existsSync(m));
-  const before = present.filter((m) => inside(l.workspace, m));
-  const after = present.filter((m) => !inside(l.workspace, m));
+  const top = l.workspace === "/";
   return [
-    "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin",
-    "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-    ...ETC_FILES.flatMap((f) => ["--ro-bind-try", f, f]),
+    ...(top ? ["--bind", "/", "/"] : []),
+    "--ro-bind", "/usr", "/usr",
+    // (with "/" bound, the host's own /bin, /lib and /etc are already there: re-creating them can fail, e.g. on a
+    // symlinked /etc/localtime)
+    ...(top ? [] : ["--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+      ...ETC_FILES.flatMap((f) => ["--ro-bind-try", f, f])]),
     "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
-    ...before.flatMap((m) => ["--tmpfs", m]),
-    "--bind", l.workspace, l.workspace,
-    ...after.flatMap((m) => ["--tmpfs", m]), // masks applied after the workspace bind can never be re-exposed by it
+    ...(top ? [] : ["--bind", l.workspace, l.workspace]),
+    ...(l.home ? ["--bind", l.home.src, l.home.dst] : []),
     ...extraBinds,
     "--chdir", l.workspace,
     "--unshare-all", "--die-with-parent", "--new-session", "--hostname", "piayn-sandbox",
@@ -142,22 +163,17 @@ export function bwrapArgs(l: SandboxLayout, env: Record<string, string>, extraBi
   ];
 }
 
-/** Writes runDir/sandbox-sh, used as the bash tool's shell: records its pidfile, then execs bwrap. */
-export function writeSandboxShell(runDir: string, pgidDir: string, l: SandboxLayout): string {
-  mkdirSync(runDir, { recursive: true, mode: 0o700 });
-  mkdirSync(pgidDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(runDir, "fwd.py"), FORWARDER_PY, { mode: 0o600 });
-  writeFileSync(join(runDir, "entry.sh"), ENTRY_SH, { mode: 0o700 });
-  writeFileSync(join(runDir, "node-proxy.cjs"), NODE_PROXY_PRELOAD, { mode: 0o600 });
+/** The bash tool's shell script for one layout: records its pidfile, then execs bwrap. */
+export function sandboxShellScript(runDir: string, pgidDir: string, l: SandboxLayout): string {
   const useProxy = l.net !== "off" && l.proxySocket !== undefined; // proxy and allowlist modes both use the proxy
-  const env = { ...toolEnv(l.workspace), ...(useProxy ? { ...proxyEnv(), NODE_OPTIONS: "--require /run/piayn/node-proxy.cjs" } : {}) };
+  const env = { ...toolEnv(sandboxHome(l)), ...(useProxy ? { ...proxyEnv(), NODE_OPTIONS: "--require /run/piayn/node-proxy.cjs" } : {}) };
   const binds = [
     "--ro-bind", join(runDir, "entry.sh"), "/run/piayn/entry.sh",
     ...(useProxy ? ["--ro-bind", join(runDir, "fwd.py"), "/run/piayn/fwd.py", "--ro-bind", join(runDir, "node-proxy.cjs"), "/run/piayn/node-proxy.cjs",
       "--bind", l.proxySocket!, "/run/piayn/proxy.sock"] : []),
   ];
-  const script = `#!/bin/bash
-# Generated by piayn at server start. Shell for the bash tool: "$0 -c <command>".
+  return `#!/bin/bash
+# Generated by piayn. Shell for the bash tool of one project: "$0 -c <command>".
 stat=$(cat /proc/$$/stat); rest=\${stat##*) }; read -r -a f <<< "$rest"
 # Must lead its own process group (and session) so the group can be killed as a unit. When not a group leader,
 # setsid(1) calls setsid() in place (same PID) before exec'ing us again.
@@ -166,8 +182,20 @@ printf '%s %s %s\\n' "$$" "\${f[2]}" "\${f[19]}" > ${q(pgidDir)}/$$
 # env -i: not even bwrap itself (pid 1 in the sandbox, readable via /proc/1/environ) keeps any inherited variable.
 exec /usr/bin/env -i ${q(bwrapPath())} ${bwrapArgs(l, env, binds).map(q).join(" ")} /bin/bash /run/piayn/entry.sh "$@"
 `;
-  const path = join(runDir, "sandbox-sh");
-  writeFileSync(path, script, { mode: 0o700 });
+}
+/** Writes the shared in-sandbox files (fwd.py, entry.sh, node-proxy.cjs) to runDir. */
+export function writeSandboxFiles(runDir: string, pgidDir: string): void {
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  mkdirSync(pgidDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(runDir, "fwd.py"), FORWARDER_PY, { mode: 0o600 });
+  writeFileSync(join(runDir, "entry.sh"), ENTRY_SH, { mode: 0o700 });
+  writeFileSync(join(runDir, "node-proxy.cjs"), NODE_PROXY_PRELOAD, { mode: 0o600 });
+}
+/** Writes the shared files and the shell script (default runDir/sandbox-sh; projects use run/sh/<id>). Returns its path. */
+export function writeSandboxShell(runDir: string, pgidDir: string, l: SandboxLayout, path = join(runDir, "sandbox-sh")): string {
+  writeSandboxFiles(runDir, pgidDir);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, sandboxShellScript(runDir, pgidDir, l), { mode: 0o700 });
   chmodSync(path, 0o700);
   return path;
 }
@@ -209,25 +237,31 @@ export function reapProcessGroups(pgidDir: string, onlyDead = false): { killed: 
   return { killed, pruned };
 }
 
-/** realpath-based confinement: resolves p against cwd and fails unless it stays inside root (symlinks followed). */
-export async function confinePath(rootReal: string, cwd: string, p: string): Promise<string> {
+/**
+ * realpath-based confinement: resolves p against cwd and fails unless it stays inside root (symlinks followed).
+ * "~" / "~/x" mean `tilde` (the default project: its root, which is also its HOME); with tilde null (other projects,
+ * whose HOME is a scratch folder the file tools cannot see) they are refused.
+ */
+export async function confinePath(rootReal: string, cwd: string, p: string, tilde: string | null = rootReal): Promise<string> {
   if (typeof p !== "string" || p.includes("\0")) throw new Error("invalid path");
-  const abs = resolve(cwd, p.startsWith("~") ? p.replace(/^~(?=$|\/)/, rootReal) : p);
+  const isTilde = /^~(?=$|\/)/.test(p);
+  if (isTilde && tilde === null) throw new Error(`path outside the project: ${p} (use a path relative to the project)`);
+  const abs = resolve(cwd, isTilde ? p.replace(/^~(?=$|\/)/, tilde!) : p);
   const tail: string[] = [];
   let cur = abs;
   for (;;) {
     try {
       const real = await realpath(cur); // throws for a dangling symlink
       const full = tail.length ? join(real, ...tail.slice().reverse()) : real;
-      if (!inside(full, rootReal)) throw new Error(`path outside the workspace: ${p}`);
+      if (!inside(full, rootReal)) throw new Error(`path outside the project: ${p}`);
       return full;
     } catch (e: any) {
       if (e?.message?.startsWith("path outside")) throw e;
       if (e?.code === "ENOENT") {
-        try { if ((await lstat(cur)).isSymbolicLink()) throw new Error(`path outside the workspace: ${p} (dangling symlink)`); }
+        try { if ((await lstat(cur)).isSymbolicLink()) throw new Error(`path outside the project: ${p} (dangling symlink)`); }
         catch (e2: any) { if (e2?.message?.startsWith("path outside")) throw e2; }
         const parent = dirname(cur);
-        if (parent === cur) throw new Error(`path outside the workspace: ${p}`);
+        if (parent === cur) throw new Error(`path outside the project: ${p}`);
         tail.push(basename(cur));
         cur = parent;
         continue;
@@ -255,8 +289,30 @@ const FS_HELPER_READY_MS = 10_000;
 /** A binary reader that is never closed gives its helper back after this long (the helper is killed). */
 const FS_READER_IDLE_MS = 60_000; // an open binary reader unused this long is reclaimed
 
-type Helper = { proc: ReturnType<typeof Bun.spawn>; ready: Promise<void>; cb?: (r: any) => void; dead: boolean; leased: boolean };
-export type PoolOptions = { max?: number; maxIdle?: number; readyMs?: number; readerMs?: number };
+type Helper = { proc: ReturnType<typeof Bun.spawn>; ready: Promise<void>; cb?: (r: any) => void; dead: boolean; leased: boolean; budgeted?: boolean };
+export type PoolOptions = { max?: number; maxIdle?: number; readyMs?: number; readerMs?: number; budget?: HelperBudget };
+
+/**
+ * One cap on file helpers across every project's pool (ProjectSandboxes): a pool starts a helper only when both its own
+ * `max` and the shared budget allow it. A pool that finds the budget full first stops an idle helper of another pool;
+ * if there is none it waits until any pool gives a helper back (every waiter re-checks; no wake-up is lost).
+ */
+export class HelperBudget {
+  used = 0;
+  private waiters: Array<() => void> = [];
+  readonly pools = new Set<SandboxFs>();
+  constructor(readonly max: number) {}
+  take(): boolean { if (this.used >= this.max) return false; this.used++; return true; }
+  give(): void { this.used = Math.max(0, this.used - 1); this.notify(); }
+  /** Wakes every waiter (each re-checks its own pool and the budget). */
+  notify(): void { for (const w of this.waiters.splice(0)) w(); }
+  wait(): Promise<void> { return new Promise((r) => this.waiters.push(r)); }
+  /** Stops one idle helper of another pool; true if one was stopped (its slot is free now). */
+  reclaim(except: SandboxFs): boolean {
+    for (const p of this.pools) if (p !== except && p._dropIdle()) return true;
+    return false;
+  }
+}
 
 /** One helper exclusively owned by an open binary reader: every reader call goes to that helper only. */
 export class ReaderLease {
@@ -340,12 +396,27 @@ export class SandboxFs {
   private maxIdle: number;
   private readyMs: number;
   readonly readerMs: number;
+  private budget: HelperBudget | undefined;
   restarts = 0;
+  /** Last acquire (ms); ProjectSandboxes stops pools unused for a while. */
+  lastUsed = Date.now();
   constructor(private helperJs: string, private layout: SandboxLayout, readonly log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS, pool: PoolOptions = {}) {
     this.max = pool.max ?? FS_HELPER_MAX;
     this.maxIdle = pool.maxIdle ?? FS_HELPER_MAX_IDLE;
     this.readyMs = pool.readyMs ?? FS_HELPER_READY_MS;
     this.readerMs = pool.readerMs ?? FS_READER_IDLE_MS;
+    this.budget = pool.budget;
+    this.budget?.pools.add(this);
+  }
+  /** Helpers serving a call or leased to a reader (not idle). */
+  get active() { return this.all.size - this.idle.length; }
+  get isStopped() { return this.stopped; }
+  /** Internal (HelperBudget). Stops one idle helper; true if there was one. */
+  _dropIdle(): boolean {
+    const h = this.idle.pop();
+    if (!h) return false;
+    this._kill(h, "budget reclaim", false);
+    return true;
   }
 
   /** Current restart delay in ms. */
@@ -371,6 +442,7 @@ export class SandboxFs {
     cb?.({ ok: false, error: { code: "unknown", message: `file helper restarted (${why})` } });
     try { h.proc.kill(9); } catch {}
     this.waiters.shift()?.();
+    if (h.budgeted) { h.budgeted = false; this.budget?.give(); }
   }
 
   private spawn(): Helper {
@@ -412,11 +484,14 @@ export class SandboxFs {
   }
 
   private async acquire(): Promise<Helper> {
+    this.lastUsed = Date.now();
     for (;;) {
       if (this.stopped) throw new Error("file helper stopped");
       const h = this.idle.pop();
       if (h && !h.dead) return h;
       if (this.slots < this.max) {
+        const b = this.budget;
+        if (b && !b.take() && !(b.reclaim(this) && b.take())) { await b.wait(); continue; }
         this.reserved++; // hold the slot through the backoff wait and the start
         let n: Helper | undefined;
         try {
@@ -430,7 +505,11 @@ export class SandboxFs {
           }
           if (this.stopped) throw new Error("file helper stopped");
           n = this.spawn();
-        } finally { this.reserved--; }
+          if (b) n.budgeted = true;
+        } finally {
+          this.reserved--;
+          if (b && !n) b.give(); // stopped during the backoff wait: the budget slot was never used
+        }
         try { await n.ready; } catch (e) { this._kill(n, String((e as any)?.message ?? e)); throw e; } // counted once, in _kill
         return n;
       }
@@ -443,7 +522,7 @@ export class SandboxFs {
     if (h.dead || h.leased) return;
     const w = this.waiters.shift();
     if (w) { this.idle.push(h); w(); return; }
-    if (this.idle.length < this.maxIdle && !this.stopped) this.idle.push(h);
+    if (this.idle.length < this.maxIdle && !this.stopped) { this.idle.push(h); this.budget?.notify(); } // a budget waiter may reclaim it
     else this._kill(h, "surplus", false);
   }
 
@@ -496,6 +575,8 @@ export class SandboxFs {
     for (const h of [...this.all]) this._kill(h, "stop", false);
     for (const w of this.waiters.splice(0)) w();
     for (const w of this.wakers.splice(0)) w();
+    this.budget?.pools.delete(this);
+    this.budget?.notify();
   }
 }
 
@@ -509,13 +590,10 @@ const decodeValue = (v: any): any => {
 };
 const toResult = (r: any) => (r?.ok ? ok(decodeValue(r.value)) : err(new FileError(r?.error?.code ?? "unknown", r?.error?.message ?? "file helper error", r?.error?.path)));
 
-/** Defense in depth: a confined path may not fall inside a masked directory unless it is inside the workspace. */
-function checkMasks(full: string, rootReal: string, masks: string[], original: string): string {
-  if (inside(full, rootReal)) {
-    for (const m of masks) if (inside(m, rootReal) && inside(full, m)) throw new Error(`path is masked: ${original}`);
-    return full;
-  }
-  throw new Error(`path outside the workspace: ${original}`);
+/** Defense in depth: the confined path must be inside the project root (nothing inside it is hidden). */
+function checkInside(full: string, rootReal: string, original: string): string {
+  if (inside(full, rootReal)) return full;
+  throw new Error(`path outside the project: ${original}`);
 }
 
 const PATH_METHODS = ["absolutePath", "readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile",
@@ -534,17 +612,33 @@ class SpillEnv extends NodeExecutionEnv {
   }
 }
 
-/** The ExecutionEnv handed to tools: file ops confined + executed in the sandbox helper; commands run via sandbox-sh. */
-export function createConfinedEnv(root: string, shellPath: string, opts: { masks?: string[]; fs?: SandboxFs; spillDir?: string } = {}) {
+/**
+ * Host-side path check shared by the tools' env and the upload routes (src/upload.ts): realpath confinement into the
+ * project root. safe(p) returns the resolved absolute path or throws.
+ */
+export function workspaceConfiner(root: string, opts: { tilde?: boolean } = {}) {
   const rootReal = realpathSync(root);
-  const maskReal = (opts.masks ?? []).map((m) => { try { return realpathSync(m); } catch { return m; } });
-  const nodeOpts = { cwd: rootReal, shellPath, shellEnv: toolEnv(rootReal) as any };
+  const tilde = opts.tilde === false ? null : rootReal;
+  return { rootReal, safe: async (p: string) => checkInside(await confinePath(rootReal, rootReal, p, tilde), rootReal, p) };
+}
+
+/**
+ * The ExecutionEnv handed to tools: file ops confined to the project root + executed in that project's sandbox helper;
+ * commands run via the project's shell script. `homePath`: HOME inside the sandbox (default: the root, i.e. the default
+ * project); with another HOME (a scratch home the file tools cannot see) "~" paths are refused. The env answers
+ * `piaynHome` with it (the bash tool's environment).
+ */
+export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: SandboxFs; spillDir?: string; homePath?: string } = {}) {
+  const rootReal0 = realpathSync(root);
+  const homePath = opts.homePath ?? rootReal0;
+  const { rootReal, safe } = workspaceConfiner(root, { tilde: homePath === rootReal0 });
+  const nodeOpts = { cwd: rootReal, shellPath, shellEnv: toolEnv(homePath) as any };
   const inner: any = opts.spillDir ? new SpillEnv(nodeOpts, opts.spillDir) : new NodeExecutionEnv(nodeOpts);
   const denied = (path: string, e: any) => err(new FileError("permission_denied", String(e?.message ?? e), path));
-  const safe = async (p: string) => checkMasks(await confinePath(rootReal, rootReal, p), rootReal, maskReal, p);
   const fs = opts.fs;
   return new Proxy(inner, {
     get(target, prop, receiver) {
+      if (prop === "piaynHome") return homePath;
       const value = Reflect.get(target, prop, receiver);
       if (typeof value !== "function") return value;
       const name = String(prop);

@@ -4,8 +4,13 @@
 //                                       keeping apiKey as a $ENV reference (a literal key is never copied)
 //   piayn token                         create a new login token (printed once, stored hashed); logs out all sessions
 //                                       (only needed for --auth token)
-//   piayn serve [--host 127.0.0.1|100.101.102.103] [--port 8788] [--model ID] [--sandbox-net proxy|allowlist|off] [--thinking off|low|medium|high]
-//               [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]
+//   piayn import-pi-auth [--providers id,...] [--include-oauth] [--force]
+//                                       copy Pi's ~/.pi/agent/auth.json entries of built-in providers into
+//                                       data/credentials.json (600; values never printed; the server must be stopped).
+//                                       OAuth entries only with --include-oauth: the refresh token is then SHARED with
+//                                       Pi, and whichever side refreshes first makes the other sign in again.
+//   piayn serve [--host 127.0.0.1|100.101.102.103] [--port 8788] [--model PROVIDER/ID or a CLIProxyAPI ID (pins the model for every session; default: the saved default)] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max]
+//               [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]
 //     --auth off (default; env PIAYN_AUTH=off, alias "none"): no login screen, no token, no cookie. The bind address
 //         must be loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and every
 //         request's peer address must be loopback/Tailscale too. Anyone on the tailnet (incl. shared-in users) and any
@@ -14,6 +19,11 @@
 //         1.7 (127.0.0.1, ::1, localhost, 100.101.102.103, or PIAYN_ALLOW_HOST=<ip>; never a wildcard).
 //     --allowed-host (env PIAYN_ALLOWED_HOSTS, comma-separated, both merged): extra Host header names to accept, e.g.
 //         the MagicDNS name; a name without a port means the bound port. Foreign Host -> 421.
+//     --model: "anthropic/claude-sonnet-4-5" splits at the first "/" when that part is a provider id; anything else
+//         (e.g. "gpt-5" or "openai/gpt-5" served by CLIProxyAPI) is a CLIProxyAPI model id.
+//     --thinking: the default level; each request uses the nearest level its model supports (clampThinkingLevel).
+//     --code-mode (env PIAYN_CODE_MODE): overrides the saved code mode (Settings > Models) for this process: off, on
+//         (scripts alongside the tools), only (scripts only), auto (per model, from CLIProxyAPI's tool_mode).
 // Global: --home DIR  (precedence: --home > $PIAYN_HOME > ~/.piayn)
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -32,11 +42,12 @@ const flag = (name: string, def?: string) => {
 const fail = (msg: string, code = 1): never => { console.error(`piayn: ${msg}`); process.exit(code); };
 
 // Validate the command before anything touches the filesystem: a typo must not create a home directory.
-if (!["init", "token", "serve"].includes(cmd)) fail(`unknown command "${cmd}" (use init, token or serve; see the header of bin/piayn.ts)`, 2);
+if (!["init", "token", "serve", "import-pi-auth"].includes(cmd)) fail(`unknown command "${cmd}" (use init, token, serve or import-pi-auth; see the header of bin/piayn.ts)`, 2);
 
 // serve settings are validated here too, before initHome: an invalid value must not create a home directory.
 let sandboxNet: "proxy" | "allowlist" | "off" | undefined; // undefined: DEFAULT_SANDBOX_NET in src/sandbox.ts
 let thinking = "off";
+let codeMode: string | undefined;
 let authMode: "off" | "token" = "off";
 if (cmd === "serve") {
   const { parseAuthMode } = await import("../src/server.ts");
@@ -47,6 +58,9 @@ if (cmd === "serve") {
   const { THINKING_LEVELS } = await import("../src/agent.ts");
   thinking = flag("thinking", process.env.PIAYN_THINKING || undefined) ?? "off"; // flag > env > default "off"
   if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) fail(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})`, 2);
+  const { CODE_MODES } = await import("../src/codemode.ts");
+  codeMode = flag("code-mode", process.env.PIAYN_CODE_MODE || undefined); // flag > env > the saved setting
+  if (codeMode !== undefined && !(CODE_MODES as readonly string[]).includes(codeMode)) fail(`--code-mode must be one of ${CODE_MODES.join("|")} (got ${codeMode})`, 2);
 }
 
 let home = "";
@@ -88,12 +102,14 @@ if (cmd === "init") {
     if (hdrRefs.length) console.log(`replaced secret-looking header literal(s) with env references (export them before serve): ${hdrRefs.join(", ")}`);
     console.log(`imported models.json -> ${target} (600, ${Object.keys(cfg.providers ?? {}).length} provider(s)); key not shown`);
   } else if (!existsSync(target)) {
-    console.log(`next: create ${target} (Pi models.json schema, provider "cliproxyapi") or run: piayn init --import-pi`);
+    console.log(`next: run \`piayn serve\` and open the web UI's settings > providers (CLIProxyAPI address and key), or run: piayn init --import-pi`);
   }
 } else if (cmd === "token") {
   const { createToken } = await import("../src/auth.ts");
   ensureDirs(paths);
   process.stdout.write(`${createToken(paths.data)}\n`);
+} else if (cmd === "import-pi-auth") {
+  await importPiAuth();
 } else if (cmd === "serve") {
   const { serve } = await import("../src/server.ts");
   const { LockHeld } = await import("../src/lock.ts");
@@ -102,18 +118,85 @@ if (cmd === "init") {
       host: flag("host", process.env.PIAYN_HOST ?? "127.0.0.1")!,
       port: Number(flag("port", process.env.PIAYN_PORT ?? "8788")),
       home,
-      modelId: flag("model", process.env.PIAYN_MODEL ?? "claude-haiku-4-5-20251001")!,
+      // --model / PIAYN_MODEL pin the model; without them the provider page's choice (or its default) applies
+      modelId: flag("model") ?? (process.env.PIAYN_MODEL || undefined),
+      modelSource: flag("model") !== undefined ? "flag" : process.env.PIAYN_MODEL ? "env" : undefined,
       allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").map((x) => x.trim()).filter(Boolean),
       allowedHosts: [flag("allowed-host") ?? "", process.env.PIAYN_ALLOWED_HOSTS ?? ""].join(",").split(",").map((x) => x.trim()).filter(Boolean),
       auth: authMode,
       sandboxNet,
       thinkingLevel: thinking as any,
+      codeMode: codeMode as any,
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls
+      stubProviders: process.env.PIAYN_STUB_PROVIDERS === "1", // tests / smoke checks: stub-key, stub-oauth, ... (no network)
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
     });
   } catch (e: any) {
     fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : 1);
   }
 } else {
-  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn serve [--host H] [--port P] [--model ID] [--sandbox-net proxy|allowlist|off] [--thinking off|low|medium|high] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]   (global: --home DIR)", 2);
+  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn import-pi-auth [--providers id,...] [--include-oauth] [--force] | piayn serve [--host H] [--port P] [--model PROVIDER/ID|ID] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max] [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]   (global: --home DIR)", 2);
+}
+
+/**
+ * piayn import-pi-auth: Pi's auth.json (read only, by explicit request) -> data/credentials.json through
+ * FileCredentialStore.modify. Only entries of built-in providers (not cliproxyapi, not unknown ids), shape-checked and
+ * validated like a sign-in; existing entries are kept unless --force. Prints provider ids and types, never a value.
+ * Takes the PIAYN_HOME lock first: exit 3 while the server runs (it is the only writer of credentials.json).
+ */
+async function importPiAuth() {
+  const { acquireLock, LockHeld } = await import("../src/lock.ts");
+  const { FileCredentialStore, checkCredentialShape, LoginError } = await import("../src/credentials.ts");
+  const { buildRegistry, HIDDEN_PROVIDERS, validateCredential } = await import("../src/registry.ts");
+  const { InMemoryCredentialStore } = await import("@earendil-works/pi-ai");
+  ensureDirs(paths);
+  let lock: { release: () => void } | undefined;
+  try { lock = acquireLock(join(paths.data, "piayn.lock")); } catch (e: any) {
+    if (e instanceof LockHeld) fail(`${e.message} (stop the server first)`, 3);
+    throw e;
+  }
+  try {
+    const src = join(homedir(), ".pi", "agent", "auth.json");
+    if (!existsSync(src)) fail(`import-pi-auth: ${src} not found`);
+    let cfg: any;
+    try { cfg = JSON.parse(readFileSync(src, "utf8")); } catch { fail(`import-pi-auth: ${src} is not valid JSON`); }
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) fail(`import-pi-auth: ${src} is not an object of provider entries`);
+    const only = flag("providers")?.split(",").map((x) => x.trim()).filter(Boolean);
+    const includeOauth = argv.includes("--include-oauth"), force = argv.includes("--force");
+    // provider ids only (no env, no files): an empty auth context
+    const ids = new Set(buildRegistry({ store: new InMemoryCredentialStore(), authContext: { env: async () => undefined, fileExists: async () => false } }).getProviders().map((p) => p.id).filter((id) => !HIDDEN_PROVIDERS.includes(id)));
+    const store = new FileCredentialStore(join(paths.data, "credentials.json"), { log: (m: unknown) => console.error(`piayn: ${String(m)}`) });
+    if (!store.load()) fail(`import-pi-auth: ${store.path} cannot be used; fix or remove it first`);
+    const imported: string[] = [], skipped: string[] = [];
+    let oauth = 0, refs = 0;
+    for (const [id, entry] of Object.entries<any>(cfg)) {
+      const name = id.slice(0, 64);
+      if (only && !only.includes(id)) continue;
+      if (id === "cliproxyapi" || !ids.has(id)) { skipped.push(`${name} (not a built-in provider)`); continue; }
+      const r = checkCredentialShape(entry);
+      if (!("ok" in r)) { skipped.push(`${name} (${r.reason})`); continue; }
+      if (r.ok.type === "oauth" && !includeOauth) { skipped.push(`${name} (oauth: needs --include-oauth)`); continue; }
+      // Pi resolves an api_key value that starts with "!" by running it as a command, and expands "$NAME" / "${NAME}"
+      // (and the "$$" / "$!" escapes) from its environment. pi-ai never does either, so such a value copied as is would
+      // be sent as the literal text (and shadow a real environment key). Never run or expand here: skip with the reason.
+      if (r.ok.type === "api_key" && typeof (r.ok as any).key === "string") {
+        const key: string = (r.ok as any).key;
+        if (key.trimStart().startsWith("!")) { skipped.push(`${name} (command_reference)`); refs++; continue; }
+        if (key.includes("$")) { skipped.push(`${name} (env_reference)`); refs++; continue; }
+      }
+      try { validateCredential(id, r.ok); } catch (e: any) {
+        skipped.push(`${name} (${e instanceof LoginError ? e.code : "invalid"})`);
+        continue;
+      }
+      if ((await store.read(id)) && !force) { skipped.push(`${name} (already stored; --force replaces it)`); continue; }
+      await store.modify(id, async () => r.ok);
+      imported.push(`${name} (${r.ok.type})`);
+      if (r.ok.type === "oauth") oauth++;
+    }
+    console.log(`imported: ${imported.join(", ") || "(none)"}`);
+    if (skipped.length) console.log(`skipped: ${skipped.join(", ")}`);
+    if (refs) console.log("note: Pi resolves those keys from a command or an environment variable; sign in from the Providers page, or export the variable for the piayn server");
+    if (oauth) console.log("warning: imported OAuth sign-ins share their refresh token with Pi; whichever side refreshes first rotates it and the other then needs to sign in again");
+    console.log(`credentials: ${store.path} (600); values not shown`);
+  } finally { lock?.release(); }
 }

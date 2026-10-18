@@ -11,13 +11,53 @@ Pinned: `@earendil-works/pi-durable@1.3.0`, `@earendil-works/pi-ai@1.3.0`, `@ear
 
 ```bash
 bun install --frozen-lockfile
-export CLIPROXYAPI_API_KEY=...            # must be in the server's environment; never written anywhere by piayn
-bun bin/piayn.ts init --import-pi         # creates ~/.piayn (700) and copies Pi's models.json once (600)
 bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host 100.101.102.103 (Tailscale)
 ```
 
-Open `http://127.0.0.1:8788/` and chat: by default there is **no login** (`--auth off`); access is limited to
-loopback and Tailscale addresses (see **Auth modes** below). To require a login token instead:
+Open `http://127.0.0.1:8788/`. With no provider set up the UI opens **settings > providers** (설정 > 프로바이더): pick a
+provider and press **API 키** (paste a key) or **…(으)로 로그인** (sign in with a subscription such as Claude Pro/Max,
+ChatGPT, GitHub Copilot or SuperGrok; see **Providers and models** below). The first provider you add becomes the
+default model. **CLIProxyAPI** is one card on the same page (the custom provider): enter its address (e.g.
+`http://127.0.0.1:8317`, with or without `/v1`) and its API key, press **모델 불러오기**, and piayn fetches **every**
+model it offers (`GET /v1/models`, plus names, context sizes and reasoning levels from `/v1/models?client_version=pi`
+when available). The model chip in the composer picks a model per session or makes one the default; the default applies
+to the next message of every session that follows it, without a restart. By default there is **no login**
+(`--auth off`); access is limited to loopback and Tailscale addresses (see **Auth modes** below).
+
+**Projects** (pi-pocket style). Every session belongs to a project: a host folder its tools work in and are confined
+to. **기본 프로젝트** (the default project) is `$PIAYN_HOME/workspace`, so sessions from before projects keep working
+there unchanged. Add any other folder (e.g. `~/code/app`) as a project and start sessions in it; each session's
+`read` / `write` / `edit` / `bash` see only that folder (see **Projects and the sandbox** under **Security model**).
+**Any** folder can be a project: there are no path rules (`/`, `$HOME`, `~/.ssh`, `$PIAYN_HOME` and its `data/` with
+`credentials.json` included), and nothing inside a project is hidden from its tools.
+> **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
+> can browse every folder the server user can read and open **any host folder as a project, including your whole home
+> folder and piayn's own `$PIAYN_HOME/data/`** (provider keys and sign-ins in `credentials.json`, `provider-key`, the
+> login token hash, the session database) or `~/.ssh`, where the agent can read, change and (through the egress proxy)
+> send out those files. Use `--auth token` whenever anyone but you can reach the port.
+>
+> **WARNING:** the sandbox confines the agent, not what *you* later run in its project. Anything it writes there runs
+> **outside the sandbox, as you**, once you act on it: git hooks (`.git/hooks/*`), `.git/config` entries git executes
+> (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with direnv, editor
+> task/launch files, `Makefile` and `package.json` scripts. Before running git or tools in a project an agent worked in,
+> check `git config --local -l` and `.git/hooks`, or run git as
+> `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...`.
+
+The previous setup still works unchanged: a `models.json` with an env-reference key keeps being used as is (the page
+shows it as hand-written and only replaces it when you save there; the old file is kept as `models.json.bak-<time>`):
+
+```bash
+export CLIPROXYAPI_API_KEY=...            # must be in the server's environment; never written anywhere by piayn
+bun bin/piayn.ts init --import-pi         # creates ~/.piayn (700) and copies Pi's models.json once (600)
+```
+
+**Model choice**: `--model PROVIDER/ID` / `PIAYN_MODEL` pin the model for every session (the picker shows it locked).
+`anthropic/claude-sonnet-4-5` splits at the first `/` when that part is a provider id; anything else (`foo/bar`, a bare
+`claude-haiku-4-5-20251001`) is a CLIProxyAPI model id, since those ids may contain `/`. Without a pin: a session's own
+model (picked in the composer) for that session; otherwise the saved default (picked in the composer or on the
+CLIProxyAPI card; the first sign-in sets one when none was saved and CLIProxyAPI is not set up); otherwise, while
+CLIProxyAPI is set up, `claude-haiku-4-5-20251001` if listed, else its first Anthropic model, else its first model.
+Never "the first model of any provider". `GET /api/me` reports the effective default. To require a login token instead of address-based access:
 
 ```bash
 bun bin/piayn.ts token                    # prints a new login token ONCE (stored only as a SHA-256 hash)
@@ -27,12 +67,28 @@ bun bin/piayn.ts serve --auth token --host 100.101.102.103 --port 8788   # or PI
 To open it by its MagicDNS name, allow that Host: `--allowed-host my-box.example-tailnet.ts.net` (or
 `PIAYN_ALLOWED_HOSTS=name[:port],…`). `bun link` makes the `piayn` command available (`package.json` → `bin.piayn`).
 
-**Thinking level**: `serve --thinking off|low|medium|high` or `PIAYN_THINKING` (precedence: flag > env > default
-`off`; any other value exits 2). It is sent as pi-ai's `reasoning` option (`off` sends none), applies to every session
-(an existing session is switched on its next message) and is shown by `GET /api/me` and the startup log line. The
+**Thinking level**: `serve --thinking off|minimal|low|medium|high|xhigh|max` or `PIAYN_THINKING` (precedence: flag >
+env > default `off`; any other value exits 2). It is the default level: each model gets the nearest level it supports
+(pi-ai `clampThinkingLevel`; e.g. `xhigh` becomes `high` on a model that tops out there). It is sent as pi-ai's
+`reasoning` option (`off` sends none), applies to every session that follows the default (an existing session is
+switched on its next message) and is shown by `GET /api/me` and the startup log line. A session with its own model
+keeps its own level (the thinking row in the model menu). The
 thinking guard below can still turn it off for the rest of one tool loop. pi-ai sends a thinking level only for models
 declared with `"reasoning": true` in `models.json`; with `--thinking` other than `off` and a model without it, startup
 logs a warning (the level would be silently ignored).
+
+**Code mode** (pi-coding-agent / OpenCode 2's "code mode"): the model may write one short JavaScript script that calls
+several tools (`tools.read/write/edit/bash`) in one step instead of calling them one by one. Set it in **settings > 모델 >
+코드 모드** (saved as `codeMode` in `data/provider.json`): `off` (the default: the model calls the tools directly), `on`
+(it also gets the `codemode` tool), `only` (it gets only `codemode`; scripts still call the four tools) or `auto` (per
+model: `only` for a model CLIProxyAPI marks `tool_mode: code_mode_only`, `on` for `code_mode`, else `off`; CLIProxyAPI
+marks every one of its models `code_mode_only`, so with CLIProxyAPI `auto` means `only`). `serve --code-mode
+off|on|only|auto` or `PIAYN_CODE_MODE` overrides the saved value for this process (precedence: flag > env > saved; any
+other value exits 2) and makes the setting read-only. A change applies to each session from its **next message** while
+the session is idle (an answer that is running, or a script resumed after a restart, keeps its tools; a message steered
+into it does not switch the mode), and restarts the provider's prompt cache for that session (the tool list and the
+system prompt change). An older binary drops `codeMode` on its next write of `provider.json` (a downgrade resets it to
+off). See **Security model > Code mode**.
 
 For supervision (systemd, scripts that send signals), run the **real** Bun binary, not `/usr/local/bin/bun`
 (on this box that is a pnpm `/bin/sh` shim that does not `exec`, so signals would hit the shim):
@@ -41,26 +97,118 @@ For supervision (systemd, scripts that send signals), run the **real** Bun binar
 exec "$(bun -e 'console.log(process.execPath)')" bin/piayn.ts serve --host 100.101.102.103 --port 8788
 ```
 
+## Providers and models
+
+piayn uses pi-ai's built-in providers (about 40: Anthropic, OpenAI, Google, xAI, OpenRouter, Groq, Mistral, DeepSeek,
+GitHub Copilot, Amazon Bedrock, Google Vertex, Azure OpenAI, Cloudflare, …) next to CLIProxyAPI. The **providers tab** of
+settings (the gear button in the sidebar footer) lists them all with a search box: CLIProxyAPI first as a foldable card (its
+address + key form, model list and default model, as before), then the providers needing a new sign-in, the configured
+ones and the rest by name; `openai-codex` sits in a folded "legacy" group. Each row says where its credential comes
+from, never the value:
+
+- **저장된 키 / 구독 로그인** (stored): added on this page or with `piayn import-pi-auth`; kept in
+  `data/credentials.json`. Only these have **로그아웃**.
+- **환경변수 NAME** (env): a key in the server's environment (e.g. `ANTHROPIC_API_KEY`). piayn cannot remove it: unset the
+  variable and restart. After logging out a stored key, an environment key for the same provider is used instead (the
+  page says so).
+- **서버 로컬 자격증명** (ambient): credentials the SDK finds on the server itself (an AWS profile, Google ADC, …).
+
+**Adding a provider.** **API 키** asks for the key (a password field; it goes to the server once and is never shown
+again). Some providers ask for more: Azure (resource name or base URL, optional deployment map), Cloudflare (account id,
+gateway id), Amazon Bedrock (bearer token, AWS profile or the server's credential chain) and Google Vertex (API key,
+ADC or a service-account key file, plus project and location; the key file must be an absolute path to an existing
+file, anywhere: there is no location rule, so a key file inside a project folder is readable by that project's tools). Changing any of these means entering the key again. Keys are stored without a
+test call; a wrong key shows up on the first message. **…(으)로 로그인** starts a subscription sign-in in a card under
+the row: an **로그인 페이지 열기** link, a device code to type on the provider's page, choices (the one marked
+"원격 접속에 권장" works from another device), or a box for a code. Closing the card, leaving the page or closing the tab
+cancels it. One sign-in runs at a time per server (another tab gets "다른 로그인이 진행 중이에요"); it ends after 10
+minutes, or 2 minutes after the page stopped asking for it.
+
+**Signing in when piayn runs on another machine** (e.g. over Tailscale): subscription sign-ins redirect the browser to
+`http://localhost:<port>/…` on the **server**, which your phone or laptop cannot reach. Pick the option marked
+"원격 접속에 권장" (Anthropic's "copy code", ChatGPT's "device code"), or, after signing in, copy the final address-bar
+URL (the page that failed to load) or the shown code into the card's box. GitHub Copilot and xAI use device codes only.
+
+**Expired sign-ins.** A refresh token the provider refused (revoked, `invalid_grant`, 400/401) marks the row
+**다시 로그인 필요** and puts a dot on the plug button; network and TLS errors never do. Checks run at startup, on
+**로그인 상태 확인** and when the page is opened more than 10 minutes after the last check. Sending with such a model
+answers 409 `needs_sign_in`.
+
+**Models.** The **model chip** in the composer opens a menu of every model of the configured providers, grouped by
+provider (a search box from 9 models on; arrow keys and Enter work). Picking a model gives **this session** its own
+model: the default no longer changes it until you pick **기본값 따르기** (follow default). Sessions created before this
+version, and sessions you never picked a model for, follow the default. Under the current model a **추론** row sets the
+session's thinking level (only the levels that model supports). **기본 모델로 지정** makes the session's model the
+default for every session that follows it. With `--model` the menu is read-only; a session's own pick is kept and comes
+back once the server runs without `--model` again.
+
+**Code mode hint (`toolMode`).** CLIProxyAPI's rich model list (`?client_version=pi`) carries `tool_mode`, a hint for the
+Codex client. piayn keeps it as `toolMode` in the generated `models.json` (only `code_mode` and `code_mode_only`; other
+values are dropped) and shows a **코드** tag on such models in the model menus. It matters only with code mode `auto`;
+built-in providers' models have none.
+
+**Importing Pi's sign-ins** (CLI only, never from the web):
+
+```bash
+bun bin/piayn.ts import-pi-auth                         # API keys from ~/.pi/agent/auth.json into data/credentials.json
+bun bin/piayn.ts import-pi-auth --providers anthropic,openai --include-oauth --force
+```
+
+It reads `~/.pi/agent/auth.json` read-only, copies only entries of built-in providers that pass the same checks as the
+page (`cliproxyapi` and unknown ids are listed as skipped), keeps entries piayn already has unless `--force`, and prints
+provider ids and types only, never values. It refuses to run while the server holds the home (exit 3; stop it first).
+Keys that Pi resolves itself are skipped with the reason: a value starting with `!` (`command_reference`, Pi runs it as
+a command) or holding `$` (`env_reference`, `$NAME` / `${NAME}`); piayn never runs or expands them. Sign in on the page
+instead, or export the variable for the server.
+**OAuth entries need `--include-oauth`**: the refresh token is then shared with Pi, and whichever side refreshes first
+rotates it, so the other one has to sign in again. Signing in on the page instead avoids that.
+
 ## PIAYN_HOME: all runtime state
 
 Precedence: `--home DIR` > `$PIAYN_HOME` > `~/.piayn` (an empty `PIAYN_HOME` counts as unset; an empty `--home` is an
 error). The path is normalized at startup (`~` expanded, relative paths resolved, created with mode 700, then
 `realpath`). An existing directory you point `--home` at keeps its mode; piayn's own state dirs (`data/`, `data/run/…`,
-`logs/`) and the workspace (after `realpath`) are always set to 700.
+`logs/`, `homes/`) and the default workspace (after `realpath`) are always set to 700. Other project folders are never
+chmodded.
 
 | Path | What |
 |---|---|
-| `$PIAYN_HOME/models.json` | model config, same schema as Pi's `models.json`, provider `cliproxyapi`. `apiKey` **must** be an env reference such as `"$CLIPROXYAPI_API_KEY"`; plaintext keys are refused. `headers` values that look secret (Authorization, `*key*`, `*token*`, … or a value matching a secret pattern) must be `"$ENV"` references too. Override the file with `PIAYN_MODELS_JSON`. |
-| `$PIAYN_HOME/data/piayn.sqlite` (+`-wal`/`-shm`) | all sessions (600) |
-| `$PIAYN_HOME/data/auth.json`, `sessions.json` | SHA-256 of the login token and of browser session cookies (600) |
+| `$PIAYN_HOME/models.json` | model config, same schema as Pi's `models.json`, provider `cliproxyapi`. `apiKey` **must** be an env reference such as `"$CLIPROXYAPI_API_KEY"` or `"@piayn/stored-key"` (the key saved by the provider page; it is only sent to the address it was saved with, even if the file is edited); plaintext keys are refused. `headers` values that look secret (Authorization, `*key*`, `*token*`, … or a value matching a secret pattern) must be `"$ENV"` references too. Written by the provider page (600, atomic) with every fetched model and a `piaynGenerated` marker; extra fields `ownedBy` / `hidden` are for the page only. Override the file with `PIAYN_MODELS_JSON` (the page is then read-only). |
+| `$PIAYN_HOME/models.json.bak-<YYYYMMDDHHMMSS>` | a hand-written `models.json`, moved aside the first time the provider page saves over it |
+| `$PIAYN_HOME/data/provider-key` | the CLIProxyAPI key entered on the provider page, with the address it belongs to: `{"v":1,"baseUrl","apiKey"}` (600, atomic write). The only file that holds it. Not visible to tools of a project outside `$PIAYN_HOME`, but readable by a project that contains it (there are no path rules) |
+| `$PIAYN_HOME/data/provider.json` | provider settings without the key: CLIProxyAPI address, last fetch time and count, the default model `defaultModel: {provider, modelId, thinkingLevel?}` (600). For a CLIProxyAPI default the old `model` string is written too, so an older piayn still reads it |
+| `$PIAYN_HOME/data/credentials.json` | built-in provider sign-ins and API keys, in Pi's `auth.json` format (`{providerId: {type: "api_key", key, env?} \| {type: "oauth", access, refresh, expires, …}}`; 600, atomic writes, ≤ 1 MiB). Every value is registered for masking when loaded or written (OAuth refreshes included). A file that does not parse is never overwritten (sign-ins fail with `credentials_corrupt` until you fix or remove it); an entry with a bad shape is skipped and logged by provider id only |
+| `$PIAYN_HOME/data/device-id` | a random id (600) some subscription sign-ins (ChatGPT) send as the device id |
+| `$PIAYN_HOME/data/piayn.sqlite` (+`-wal`/`-shm`) | all sessions (600), including deleted ones (see "Deleting sessions" below) |
+| `$PIAYN_HOME/data/auth.json`, `sessions.json` | SHA-256 of the login token and of browser session cookies (600). Still piayn's login token, not a provider file (provider sign-ins are in `credentials.json`) |
 | `$PIAYN_HOME/data/piayn.lock` | single-instance lock (`flock`; the file holds `pid starttime` for messages only) |
-| `$PIAYN_HOME/data/run/` | generated sandbox shell + entry script + forwarder, file helper bundle, pidfiles, `proxy/proxy.sock` (700), `spill/` (700) |
+| `$PIAYN_HOME/data/projects.json` | the project list `{v: 1, projects: [{id, path (realpath), name, color, createdAt, lastUsed}]}` (600, atomic writes). The default project is never stored as a path (it is always the workspace); an entry `{id: "default"}` holds only its name and color. A file that does not parse is logged once and never overwritten: the server runs with the default project only and every project change answers 503 `projects_unreadable` until you fix or remove it |
+| `$PIAYN_HOME/data/run/` | generated sandbox shells (`sh/<project id>`, one per project, 700) + entry script + forwarder, file helper bundle, pidfiles, `proxy/proxy.sock` (700), `spill/` (700) |
+| `$PIAYN_HOME/homes/<project id>/` | the sandbox `HOME` of a non-default project (700, created on first use; mounted at `/run/piayn/home`), so npm / pip / git caches never land in your repository |
 | `$PIAYN_HOME/logs/server.log`, `proxy.log` | server log and sandbox-proxy log (masked, 600; rotated at 10 MiB / 1 MiB, 2 old files kept: `.1`, `.2`) |
 | `$PIAYN_HOME/sandbox-allowlist.txt` | host list for `--sandbox-net allowlist` (created deny-all with commented examples on first use) |
-| `$PIAYN_HOME/workspace/` | the only directory tools can see (override: `PIAYN_WORKSPACE`; `$HOME`, an ancestor of it, or a directory containing a masked dir is refused) |
+| `$PIAYN_HOME/workspace/` | the default project (기본 프로젝트) (override: `PIAYN_WORKSPACE`, any folder; set to 700 when piayn creates it or it lies inside `$PIAYN_HOME`, an existing folder elsewhere keeps its mode) |
+| `$PIAYN_HOME/workspace/uploads/<session id>/` | files attached in the Web UI to a default-project session (see "Attachments"); in other projects `<project>/.piayn/uploads/<session id>/` (add `.piayn/` to the project's `.gitignore`). Ordinary project files the agent sees and may change; they are kept when removed from a draft, when the session is deleted and when the project is removed from the list (delete them yourself) |
 
-piayn never reads Pi's config directory at runtime and has no fallback to it. A missing `models.json` is a startup
-error telling you to run `piayn init --import-pi`. That command is the only place Pi's file is read; it refuses to
+**Deleting sessions.** pi-durable 1.3.0 cannot remove a conversation or its entries (its storage records for them are
+immutable; only documents can be retired). Deleting a session is therefore a tombstone: `deletedAt` in the session's
+`piayn.meta` document. The session disappears from the UI and the API (every route answers 404, it is never listed),
+but its transcript stays in `data/piayn.sqlite`. Rows are not removed with SQL behind pi-durable's back (that would
+break the id order, fork ancestry and task ownership it relies on). The only purge is deleting `data/piayn.sqlite*`
+(all sessions) while the server is stopped. The meta document stays at version 1 and the new fields (`archivedAt`,
+`deletedAt`, `titleSet`) are optional: a version bump would make an older piayn throw on every session touched since.
+The other side of that choice: an older piayn reading the same home ignores the flags, so archived and deleted
+sessions reappear there (and renamed titles may be replaced by the first message).
+
+**Projects in the meta; downgrade.** `piayn.meta` gains an optional `projectId` (absent = the default project; sessions
+from before projects need no migration, their conversation's cwd already is the workspace). Version stays 1. An
+**older piayn** reading a home with projects lists sessions of every project together and runs them all in its
+workspace (it ignores the session's cwd); `data/projects.json` and `homes/` are simply unused there.
+
+piayn never reads Pi's config directory at runtime and has no fallback to it. A missing `models.json` is not an error:
+the server starts, `GET /api/me` reports `provider.configured: false`, sending answers 409 and the UI opens the provider
+page. A broken one (invalid JSON, a plaintext key, an unset `$ENV` variable) still stops the start with its error.
+`piayn init --import-pi` is the only place Pi's file is read; it refuses to
 overwrite an existing `models.json` unless `--force` is given, and replaces any literal `apiKey` with
 `$CLIPROXYAPI_API_KEY` instead of copying it. Header values that look secret are not copied either: each becomes a
 `$PIAYN_HDR_<NAME>` reference and the command prints only the variable names you must export. Claude models use `/v1/messages`; all others `/v1/chat/completions`.
@@ -85,13 +233,48 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     every visitor would pass the peer-address check).
     **Who can reach it with auth off**: Tailscale is the only gate. Any other device on your tailnet, and nodes or
     users a machine was **shared** with (shared-in nodes/users), can open the UI and run the agent (which can run
-    commands in the sandbox and edit the workspace) if your tailnet ACLs let them reach this port; with a loopback bind
+    commands in the sandbox and edit any project, browse your host folders and **add any allowed host folder as a
+    project**) if your tailnet ACLs let them reach this port; with a loopback bind
     (127.0.0.1) every other process and user on this box can. Restrict it with Tailscale ACLs, or use `--auth token`.
   - **`token`**: exactly the 1.7 behavior described under **Auth** below (login token, cookie, Bearer, lockout), and the
     1.7 bind rule: only `127.0.0.1`, `::1`, `localhost` or the Tailscale IP `100.101.102.103`, plus one specific extra IP
     named by `PIAYN_ALLOW_HOST=<ip>` (the only way to serve a LAN address). Wildcard addresses (`0.0.0.0`, `::`, `0`,
     `0.0.0`, `0x0`, `*`, …) are refused in both modes, also when `PIAYN_ALLOW_HOST` names one.
   An unknown CLI command exits 2 before anything (including the home directory) is created.
+- **Provider page (CLIProxyAPI address and key)**. With `--auth off` **any allowed peer** (a loopback process, any
+  device that can reach the port over Tailscale) can change the provider address, key and default model, exactly as it
+  can run the agent. It can never read the key back: no route, SSE state or log line contains it (`GET /api/provider`
+  only says whether one is stored). Pointing the stored key at another address requires typing the key again (else
+  **400** `key_required`), so a peer cannot redirect it to a host it controls. **What is sent where**: the key travels
+  once from the browser to piayn in the POST body (plain HTTP on loopback / Tailscale's WireGuard), is written only to
+  `data/provider-key` (600), and leaves piayn only as `Authorization: Bearer` to `<address>/v1/models` (the list) and to
+  inference at that same address. With a hand-written `models.json` (`"$VAR"` key) the address is taken only from that
+  file (never from an older `provider.json`), so refresh sends the env key only where the file already sends it. The list fetch has one 15 s deadline for both requests, byte caps (1 MiB for `/v1/models`, 8 MiB for the
+  `?client_version=pi` list, measured at 8 KB and 979 KB), never follows redirects (the key is not re-sent), and never
+  shows upstream text: errors are fixed messages chosen by code (unreachable, timeout, 401/403, HTTP status, bad JSON,
+  too large, redirect). Since the server fetches whatever http(s) address a peer gives it, it can be used to probe which
+  ports answer (only the code comes back, never a body). Large fields (`base_instructions`, …) are dropped before
+  `models.json` is written. The stored key is registered as a known secret (masked everywhere) at startup and on every
+  successful save (a typed key the fetch did not accept is not registered); a replaced key stays masked until the server restarts. Keys shorter than 16 characters are accepted but cannot
+  be masked by exact match (the save answer says so).
+- **Built-in providers and sign-ins.** With `--auth off` any allowed peer can add keys, start a sign-in, or log a
+  provider out, exactly as it can run the agent (`--auth token` is recommended whenever other devices can reach the
+  port). It can never read a credential back: `/api/providers`, `/api/models`, sign-in events, SSE and logs carry
+  provider ids, names, types and environment variable **names** only; request bodies of the key and answer routes are
+  never logged; errors are a `code` plus a masked, shortened detail. Answers typed into a sign-in card are cleared from
+  the page once sent. **Masking** covers three choke points: every credential loaded from or written to
+  `credentials.json` (keys, OAuth access and refresh tokens, also after each refresh), every environment key pi-ai reads
+  through piayn (names matching `KEY|TOKEN|SECRET|PASSWORD`, not `…_FILE`/`…_PATH`/`…_URL`), and the API key, secret
+  headers and secret env values of every outgoing model request (tokens minted per request, e.g. Copilot's). **Not
+  covered**: tokens an SDK fetches internally (Vertex ADC / service-account access tokens, Bedrock credential-chain or
+  STS tokens), which piayn never sees; and keys shorter than 16 characters (the sign-in card warns). A typed key is
+  registered for masking even if it turns out wrong, so a peer can add strings to the mask set (display only).
+  **Callback ports**: subscription sign-ins listen on the server's `127.0.0.1` (ports 53692, 1455, 1456 or random;
+  `PI_OAUTH_CALLBACK_HOST` changes the host) while the card is open; sandboxed tools cannot reach them (own network
+  namespace), another local process on the server could race a callback. One sign-in at a time, 10 minutes at most,
+  cancelled 2 minutes after the page stops polling, and cancelling frees the port. Provider settings in the server's
+  environment (e.g. `AZURE_OPENAI_BASE_URL`) are read by pi-ai from `process.env` whatever piayn does; such rows show as
+  env / ambient without a logout button.
 - **Request checks (both modes, every request, in this order)**: (0) a missing or empty `Host` header gets **400**
   (never a 500). (1) **Host allowlist** (DNS-rebinding guard; static
   files, GET, SSE and API alike): the bound `host:port`; with a loopback bind also `localhost`, `127.0.0.1` and
@@ -101,7 +284,7 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   (2) Auth off only: the peer address rule above (**403**). (3) **Origin**: the allowed origins are `http://` and
   `https://` on every allowed host, plus `PIAYN_ALLOWED_ORIGINS`. A request that carries an `Origin` not on that list
   gets **403** `origin not allowed` (GET and SSE included); a state-changing request (any method but GET/HEAD/OPTIONS,
-  and any request with an `Upgrade` header such as a WebSocket handshake) **without** `Origin` gets **403** `origin
+  so `DELETE` too, and any request with an `Upgrade` header such as a WebSocket handshake) **without** `Origin` gets **403** `origin
   required`. There is no Referer fallback and no exception for non-browser clients: **CLI tools and scripts must send
   an Origin header for state-changing requests**, e.g. `-H "Origin: http://<host>:<port>"` (with `--auth token` this
   applies to Bearer requests too; 1.7 let them omit it).
@@ -119,7 +302,37 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   `PIAYN_RATE_WINDOW_MS` shortens the window for tests. `piayn token` rotates the token and
   takes effect immediately in a running server (it watches `auth.json`): the old token and every browser session stop
   working and open SSE streams are closed. SSE streams are also re-validated every 5 s and closed at once on logout.
-  Request bodies are capped at 1 MiB (messages at 200 KB).
+  Every route has its own body cap, checked against the declared `Content-Length` before reading and counted while
+  reading (so a chunked body without a length cannot get past it): 1 MiB (messages 200 KB, rename/archive/delete 4 KB,
+  the `DELETE …/queue` routes 1 KB) and 14 MiB of JSON for `POST /api/sessions/:id/uploads` (a 10 MiB file as base64).
+  Bun's server-wide limit equals the upload cap, so no other route accepts more than before.
+- **Uploads** (attachments, `src/upload.ts`): stored in the session's project as `uploads/<session id>/<name>` (default
+  project, i.e. `workspace/uploads/…`) or `.piayn/uploads/<session id>/<name>` (other projects), with an ASCII slug
+  name (`[A-Za-z0-9][A-Za-z0-9._-]{0,99}`: basename only, no leading dot or dash), written by the sandbox file helper
+  with an exclusive create (`O_CREAT|O_EXCL|O_NOFOLLOW`): an upload never overwrites a file (an existing name gets
+  `-2`, `-3`, …) and never writes through a symlink; a symlinked `.piayn`, `uploads` or `uploads/<id>` is refused (409
+  `not_plain`). Limits: 10 MiB per file (the read tool's cap, so the agent can read every upload), 200 files per
+  session directory (409), 2 uploads in flight server-wide (429), 10 attachments per message. Every file, images and
+  binaries included, is checked for known secrets (as lossy UTF-8, so ASCII inside binaries counts): a file holding
+  one is **refused** (400 `secret`), not masked, because masking would silently corrupt it and piayn never writes known
+  secrets into the workspace; a file the token scan cannot cover is refused too (400 `unscannable`, fail closed). The
+  scan runs once per upload (one pass of the bounded login-token hash scan, not two). The same holds for **names**: a
+  slug that holds a known secret or that display masking would change (it looks like a key, e.g. `sk-ant-…`) is
+  stored as `file.<ext>` (`file` when the extension itself is unsafe), and the display name then falls back to that
+  stored name, so no secret is ever a workspace file name, a response field or a thumbnail URL. A message that
+  references a stored name holding a secret (a file the agent created) is refused (400 `secret`).
+  Images are recognized by their magic number only (PNG, JPEG, GIF, WebP; never SVG) and stored with the extension
+  their bytes say (`x.txt` holding a PNG becomes `x.png`). They are sniffed again on every thumbnail request and on
+  send (the agent may have replaced the file), and checked for known secrets again on both (a thumbnail holding one
+  is a 404, logged with lengths only), and served with the sniffed type, `nosniff`,
+  `Cross-Origin-Resource-Policy: same-origin`, `no-store`, and refused (403) when `Sec-Fetch-Site` says another site.
+  Images go to the **model** only when it declares image input (models.json `"input": ["text", "image"]`; the stub
+  does), prepared by pi-durable's Photon processor in a worker thread (at most 2000 px per side, 2 MiB of base64, 4
+  per message, or the model's `inputLimits.images` when lower). They are then stored in SQLite with the message (and
+  in the `pi.inbox` document while a steered or queued message waits) and resent on every turn. **EXIF / location
+  metadata is NOT removed** when an image passes through unchanged (only resized, rotated or converted images are
+  re-encoded); the workspace copy is always the original file. The UI state and SSE carry only references (name,
+  size, type), never file contents or base64. Logs record paths and sizes only.
 - **CSRF**: see **Request checks** above (Origin required on every state-changing request, JSON only); the cookie is
   also `SameSite=Strict`.
 - **Secrets / masking: two levels.** The CLIProxyAPI key stays in the server process. Known values: the API key,
@@ -222,11 +435,61 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     anywhere since 1.9). Correct code and working edits were chosen over
     pattern-guessing on the execution path. Keep real third-party credentials out of the work folder, or register
     them as known secrets, or use `--sandbox-net allowlist` (below).
-- **bash sandbox** (bubblewrap): only `/usr`, a few `/etc` files and the workspace are visible; private
-  pid/ipc/uts/user/cgroup **and network** namespaces; environment cleared to `PATH HOME LANG TERM TZ` (`HOME` =
-  workspace) plus the proxy variables below. An empty tmpfs is mounted over each directory in the runtime mask list (the
-  resolved `$PIAYN_HOME`, `~/.pi`, `~/.piayn`; missing ones skipped). Masks that contain the workspace are mounted
-  before the workspace bind, all others after it, so a bind can never re-expose a mask. Timeout capped at 120 s, output
+- **Projects and the sandbox** (`src/projects.ts`, `src/project-sandbox.ts`). A project is **any host folder** the
+  server user can read and enter: **there are no path rules** (user's decision). `/`, `$HOME`, `$PIAYN_HOME` and its
+  `data/`, `logs/`, `homes/`, credential folders (`~/.ssh`, `~/.gnupg`, `~/.aws`, ...), system and runtime folders
+  (`/usr`, `/tmp`, `/proc`, ...), a folder inside or containing another project: all are accepted. Only validity is
+  checked, on the `realpath` (symlinks resolved first): an absolute path that exists, is a directory, and is readable
+  and searchable (`path_no_access` otherwise); one project per realpath (`project_exists`). **Write access is not
+  required**: a read-only folder becomes a project whose writes fail; the folder picker marks it read-only (the
+  `writable` flag of `GET /api/fs`) but still opens it. The folder picker (`GET /api/fs`, `POST /api/fs/mkdir`) lists
+  and creates folders anywhere the server user can (still at most 1000 entries / 2 s per listing, small bodies, the
+  Origin and Content-Type checks). Each session is bound to one project at creation and its tools see **only that
+  folder**, but **everything inside it**: there are no path masks, so a project at `$HOME` shows `~/.ssh`, `~/.pi` and
+  `~/.piayn/data/credentials.json` to the agent. One bwrap layout, shell script (`data/run/sh/<id>`) and file-helper
+  pool per project (helpers are never shared between projects: the TOCTOU defence relies on a mount namespace that
+  holds only that root; at most 4 helpers per project, 16 in total, an idle project's pool is stopped after 10 minutes).
+  Exact known secret values in tool output are still masked (`maskExec` / `maskAll`, below): that is value masking,
+  not path hiding.
+  > **WARNING:** any peer allowed to reach piayn (with `--auth off`, every allowed loopback / Tailscale peer without a
+  > login) can browse your host folders (`GET /api/fs`) and open **any host folder as a project, including `$HOME`,
+  > `~/.ssh` and piayn's own `$PIAYN_HOME/data/`** (credentials.json, provider-key, the login token hash, the session
+  > database), where the agent can read and change those files and, through the egress proxy, send them out. A project
+  > at `/tmp` or `/run/user/<uid>` also exposes the unix sockets there (tmux, the D-Bus session bus, X11). A project
+  > that contains `$PIAYN_HOME/data/run` (`/`, `$HOME` when piayn lives in `~/.piayn`, `$PIAYN_HOME`, `data/`) lets
+  > the agent rewrite piayn's own host-side sandbox launchers (`data/run/sh/<id>`, the entry script, the file helper),
+  > which run as you: in such a project the sandbox is no longer a boundary. Use `--auth token` whenever anyone but
+  > you can reach the port.
+
+  > **WARNING: files the agent writes run unsandboxed when you use them.** Projects are real folders such as your
+  > repositories, so the agent can plant `.git/hooks/*` or `.git/config` entries (`core.fsmonitor`, `core.pager`,
+  > `core.hooksPath`, `core.sshCommand`, filters, aliases) that a plain `git status` / `git checkout` you run later
+  > executes as you, with no bwrap; likewise `.envrc` (direnv), editor task files, `Makefile` and `package.json` scripts.
+  > piayn itself runs no git or other project command on the host, so there is no automatic escape; the risk is your
+  > next command there. Check `git config --local -l` and `.git/hooks` first, or run
+  > `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...`. (`.git/hooks` and `.git/config` are not mounted
+  > read-only in the sandbox: the agent's own git use needs `.git/config` writable, and it could rename `.git` and
+  > recreate it anyway.) Before projects the agent could write only inside `$PIAYN_HOME/workspace`.
+
+  Special roots: `/` as a project is bound first, so the sandbox's read-only `/usr`, `/proc`, `/dev` and private
+  `/tmp` and `/run` still go over it (the host's `/tmp` and `/run` are not visible there). A project at `/run` itself
+  cannot start its sandbox (bwrap would have to create `/run/piayn` in the host's `/run`); its tool calls fail cleanly.
+
+  **Every tool call re-checks its project**: the stored realpath must still resolve to itself (a component swapped for a
+  symlink: `project_replaced`) and exist as a directory (`project_missing`); otherwise the call ends with a clean
+  tool error and the server keeps running. A session's project is fixed (moving a session is not supported yet).
+  Projects may nest, so an agent in an outer project can swap an inner project's folder (or a component of its path)
+  for a symlink; the re-check catches that before the next tool call, but a swap between that check and bwrap's mount
+  is possible (bwrap follows symlinks when it mounts).
+  Inside the sandbox `umask` is 022 (files the agent writes in a project are 644, directories 755), although the server
+  itself runs with 077. `HOME` is the project root for the default project (as before) and `/run/piayn/home`
+  (`$PIAYN_HOME/homes/<id>`) for the others. Uploads of a non-default project go to `<project>/.piayn/uploads/<session
+  id>/` (add `.piayn/` to its `.gitignore`); removing a project from the list deletes nothing on disk.
+- **bash sandbox** (bubblewrap): only `/usr`, a few `/etc` files and the session's project folder are visible; private
+  pid/ipc/uts/user/cgroup **and network** namespaces; environment cleared to `PATH HOME LANG TERM TZ` (`HOME` = the
+  project root for the default project, `/run/piayn/home` otherwise) plus the proxy variables below. Nothing inside
+  the project folder is hidden (no tmpfs masks; a project that contains `$PIAYN_HOME`, `~/.pi` or `~/.ssh` shows
+  them). Timeout capped at 120 s, output
   tail capped at 16 KB / 400 lines.
 - **Sandbox network** (`--sandbox-net proxy|allowlist|off`, env `PIAYN_SANDBOX_NET`, default `proxy`): the sandbox has its own
   network namespace with only `lo`, so host services (Docker on 2375, Chrome DevTools, X11 abstract sockets,
@@ -275,8 +538,9 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   forward path (Host forced to the URL's host, one request per connection, `Connection: close`), so node `fetch`
   reaches public `http://` and `https://` hosts in both `proxy` and `allowlist` mode. Elsewhere, use undici's `ProxyAgent` or Node ≥ 24
   with `NODE_USE_ENV_PROXY=1`.
-- **read / write / edit**: every path is first resolved with `realpath` on the host and must stay inside the workspace
-  (`../`, absolute paths, `~`, symlinks and dangling symlinks pointing out are refused, with clear errors). The actual
+- **read / write / edit**: every path is first resolved with `realpath` on the host and must stay inside the session's
+  project (`../`, absolute paths, symlinks and dangling symlinks pointing out are refused, with clear errors; `~` means
+  the project root in the default project and is refused in the others: "use a path relative to the project"). The actual
   I/O then runs in a long-lived helper (`src/fs-helper.ts`, bundled at start) inside the same bwrap sandbox (no
   network), so a symlink swapped in after the check (TOCTOU) resolves inside the sandbox's mount namespace where host
   files do not exist. The helper refuses to open non-regular files (FIFO, socket, device) for read/write/append, so a
@@ -322,26 +586,172 @@ error is shown; an error does not end the loop, so further messages in that sess
 session). Leave `off` unset (or a value) for Anthropic models. The UI shows streamed text up to
 ~128 characters behind the model.
 
+### Code mode
+
+The `codemode` tool is pi-durable's code mode extension (`@earendil-works/pi-durable/codemode`, backed by
+`@earendil-works/pi-codemode`; no interpreter of piayn's own):
+
+- **The script itself can do nothing.** It runs in a QuickJS wasm VM in a worker thread: no `fetch`, `process`,
+  `require`, timers, modules, file system or network. Its only effects are `tools.read/write/edit/bash(...)` calls (and
+  `text()` / `image()` / `console` output, `store()` / `load()` values kept per session). `models.*` (model catalog,
+  classifiers, image generation) is off: scripts get no credentials and make no model calls.
+- **Every inner call is a normal tool call.** It goes through the same hooks as a direct one: arguments holding a known
+  secret are refused (also when the script assembled the value: the call's final arguments are checked), results are
+  masked before the script sees them, and a script whose own code holds a known secret is refused before a VM starts.
+  A call refused for a secret the script assembled is refused before pi-durable stores it (no task row with the raw
+  arguments; its row on the script card shows the masked arguments, masked before they are cut), and the script's own
+  outcome (`text()` output, its error, `store()` values) is masked before it is stored, so a value built inside the VM
+  never reaches SQLite either.
+  Inner calls run in the session's project with that project's sandbox (the same `envFor`), exactly as direct calls do.
+- **Inner calls are serialized per session**: `bash`, `write` and `edit` hold a per-session exclusive lock, `read` a
+  shared one (reads may overlap), so a script's parallel calls never race each other, as direct calls never do
+  (`toolExecution: "sequential"`).
+- **Limits:** 128 MiB per VM; 10 minutes per script, counted from its first start (a resume after a restart gets only
+  what is left; a script's `// @options: {"timeout_ms": N}` line can only shorten it); output cut at its `max_output_tokens` (default 10000) and pi-durable's 4 MiB / 100000 lines; at most 200 inner
+  calls per script (counted in memory; a restart starts the count again); at most 4 scripts running at once in the
+  process (`PIAYN_CODEMODE_WORKERS`, 1–16; a script over the cap fails at once with "code mode is busy"). Bun caveat: a
+  timed-out VM stuck in a built-in that never checks the interrupt flag can keep using CPU until its worker really exits;
+  it counts against the cap until then.
+- **Nothing is spilled to files:** when a script's output is cut, its full text is not saved (the result says "Full
+  output not kept; print less"), and `image()` output stays inline in the result without a file copy.
+- **Esc / stop** aborts the script: the VM is interrupted, inner calls still running are aborted (a running `bash` gets
+  its normal process-group kill) and calls that already finished are not undone. The aborted card shows the script
+  without its inner rows.
+- **Durability:** the script survives a restart (`kill -9` included). The next process reruns it from its stored start
+  data and journal: inner calls that had finished are not run again (their results are replayed), then it continues. An
+  inner `bash` (or any piayn tool) that was running at the crash is not re-run: the script gets an "interrupted"
+  rejection for it and goes on. An upgrade of pi-durable / pi-codemode between the crash and the restart ends the script
+  with "cannot resume".
+
 ## Web UI
 
 Plain HTML/CSS/JS in `public/` (no build step, no framework, no external CDN or fonts; CSP stays `'self'` with no inline
-script or style). Korean UI text. `index.html` loads `theme.js` (applies the saved theme before first paint), `lib.js`
-(pure helpers, unit-tested under bun with a tiny fake DOM) and `app.js`; all three are content-hashed `immutable` assets.
+script or style). Multilingual UI: Korean (the source text), English, Japanese and Simplified Chinese, all four complete (see
+**Language** below). `index.html` loads `theme.js`
+(applies the saved theme before first paint), the dictionaries `i18n/<locale>.js`, the runtime `i18n.js`, `lib.js`
+(pure helpers, unit-tested under bun with a tiny fake DOM) and `app.js`; all are content-hashed `immutable` assets.
 
-- **Theme**: dark by default; the sidebar toggle switches to light and is remembered in `localStorage` (`piayn-theme`).
+- **Settings** (the gear button in the sidebar footer; `#settings/<tab>`): one dialog over the app. On desktop a large
+  centered panel with the tabs in a column on the left; below 900px (the drawer breakpoint) it fills the screen and the
+  tabs are a segmented row on top. The sidebar and the chat are `inert` behind it (Tab stays inside). It has its own
+  history entry (Back closes it, also on phones); switching tabs replaces the URL, so Back never steps through tabs.
+  Esc closes it (a running sign-in card first, and Esc in a filled search box only clears it), as do the ✕ button and a
+  click on the dimmed backdrop; focus moves to the selected tab on open and back to what opened it on close (on phones,
+  where the gear sits in the closed drawer, to the menu button). The tabs are a `tablist`: arrow keys (either
+  orientation), Home and End move and select. Deep links: `#settings/providers`, `#settings/models`,
+  `#settings/projects`, `#settings/general`; `#settings` alone is the providers tab and the old `#provider` is rewritten to
+  `#settings/providers` in place. The gear opens the providers tab while it carries a dot, else the tab used last; the
+  model name under the status opens the models tab.
+  - **프로바이더** (providers): the built-in providers with search, status, **API 키** / sign-in / **로그아웃** buttons
+    and the inline sign-in card (see **Providers and models**), and **로그인 상태 확인**. A dot on the gear and on this
+    tab means nothing is set up or a sign-in expired. The **CLIProxyAPI** card (folded; its open state is remembered in
+    `localStorage` `piayn-pv-card`) holds the CLIProxyAPI address, API key (a password field; never filled back, the
+    server only says whether a key is stored; cleared after each save), **모델 불러오기** (save + fetch) and **다시
+    불러오기** (fetch again), the model count and last fetch time, errors in the UI language. Below, its default model:
+    every fetched model grouped by owner (non-chat image/voice/video models in a collapsed group), searchable, one radio
+    list; the choice applies to the next message of every session. Pinned by `--model` / `PIAYN_MODEL`, the list is
+    locked with a note. Leaving settings cancels a running sign-in; switching tabs does not.
+  - **모델** (models): the default model of new sessions and of every session that follows the default
+    (`POST /api/models/default`), as a radio list of every available model grouped by provider (searchable above 8
+    models), and the **default thinking level** as a row of the levels that model supports (hidden, with a note, for a
+    model without levels). Arrow keys move between rows and levels without saving; Space, Enter or a click chooses.
+    Choosing another model keeps the current level when the new model has it. Pinned by `--model`, both are locked with
+    a note. The per-session model stays on the composer's model chip. Below, **코드 모드** (끄기 / 켜기 / 코드 모드만 /
+    모델 설정 따르기, see **Code mode** under Quick start) with a hint per value and a note when the default model's
+    provider recommends code mode; saved on the server (`POST /api/settings/codemode`), locked by `--code-mode`.
+  - **프로젝트** (projects): every project (`GET /api/projects?counts=1`) as a card: its color square, its name (click
+    it or the pencil to rename in place: Enter or leaving the field saves, Esc cancels; the session-title rules, 1–80
+    characters), the full path, the session counts (active · archived) and its status (사용 가능, or why the folder
+    cannot be used now: missing, or replaced by a link). **색상** opens a row of swatches (자동 = the color
+    computed from the folder name, then the eight colors, each with its name for screen readers; arrow keys move, Space
+    / Enter / a click chooses). The trash button asks inline ("…목록에서 제거할까요? 폴더와 파일은 그대로 남아요.") and
+    removes only the list entry; a project that still has sessions (archived ones count) is refused with the counts,
+    and the default project cannot be removed (the button is disabled with a tooltip). **프로젝트 추가** opens the
+    folder picker in "add" mode (it adds the project and starts no session).
+  - **일반** (general): the language menu, the theme (라이트 / 다크 / 시스템) and the busy-input mode (끼어들기 / 대기열,
+    the same setting as the toggle above the composer). These three are kept in this browser's `localStorage` only.
+  **Nothing configured**: the UI opens settings > providers on load (the URL is replaced, so Back never lands on a view
+  that cannot send), the gear carries a dot, the footer says "모델 미설정",
+  the empty view offers "프로바이더 설정하기", and the composer shows "프로바이더가 설정되지 않아 메시지를 보낼 수
+  없어요" with send and attach disabled (typing still works; sessions can still be opened, renamed, archived, deleted).
+  Sending is gated on the next model's state, not on "a provider exists": with providers but no default chosen the bar
+  says "기본 모델이 없어요" and its link opens the model menu; with an expired sign-in it links to settings > providers.
+- **Model chip** (composer, left of the hint; on phones on its own line under the text): this session's model and its
+  thinking level when not off; outlined while the session has its own model, amber when it cannot be used. It opens the
+  model menu described under **Providers and models** (Esc closes it and returns to the chip). Picking a model with no
+  session open creates the session first, like a first attachment.
+- **Language**: picked automatically from the browser's languages (`navigator.languages`: `ko*` → 한국어, `en*` →
+  English, `ja*` → 日本語, any `zh*` → 简体中文; nothing matching → Korean). The language menu in settings > general and the one
+  on the login card override it; the choice is remembered in `localStorage` (`piayn-lang`) and sets
+  `<html lang>`. Switching re-renders in place without a reload: the open session, its stream, the composer text,
+  attachment drafts, open tool cards and the scroll position are kept. Dates and times use `Intl` for the language
+  (relative times, "yesterday 11:20 PM", dates), numbers `Intl.NumberFormat`. Server errors carry a stable `code`
+  (plus `params` where the text needs values) and an English `error`; the UI shows the code in its own language and
+  falls back to the English message only for codes it does not know; chat notes the server adds (model error, cut-off
+  answer, summary, fresh context) carry a `code` (+ `params`) the same way, with the English `text` as fallback. Server
+  log lines stay English.
+- **Theme**: dark by default; settings > general picks light, dark or system (follows the OS's
+  `prefers-color-scheme`, live), remembered in `localStorage` (`piayn-theme`: `light` / `dark` / `system`); `theme.js`
+  applies it before the first paint. The browser's `theme-color` follows the effective theme.
 - **Layout**: 272px sidebar on desktop (the panel button collapses it); below 900px it is a drawer (menu button,
   scrim, Esc). `viewport-fit=cover` plus `env(safe-area-inset-*)` paddings keep the composer clear of notches/home bars.
+- **Projects** (see the project notes near the top: each session lives in one project folder, the tools see only that
+  folder): the sidebar has a segmented switch **최근 | 프로젝트 | 보관됨** (a radio group: arrow keys switch). 최근 is
+  the day-grouped list below; 프로젝트 shows one group per project, newest activity first (projects without sessions
+  follow, by last use), each header with the project's color square, its name, its `~/path` (full path in the
+  tooltip), a **+** (a new session in that project) and a chevron that folds the group (folded groups are remembered in
+  `localStorage` `piayn.closedProjects`). The active list holds only the 200 most recent sessions, so while it is full
+  each expanded group also loads its project's own list (`GET /api/sessions?project=<id>`, again on every list refresh)
+  and shows "Loading sessions…" rather than "No sessions" until it arrives; 보관됨 is one flat list of archived sessions. 최근 / 프로젝트 is remembered
+  (`piayn.sideView`), 보관됨 never is. A project whose folder cannot be used now shows a warning icon and its **+** is
+  disabled, with the reason in the tooltip. Every session row starts with its project's color square (tooltip: the
+  project). Colors are one of eight names, `data-color` on the element and a `--proj-<name>` token per theme (no inline
+  styles: the CSP stays `style-src 'self'`); automatic colors hash the folder name exactly like the server.
+  **새 세션** (and its button in the phone top bar) creates the session in the open session's project, else in the most
+  recently used project, else in 기본 프로젝트; its tooltip names the target ("새 세션 (app)"). A first message or
+  attachment with no session open uses the same target. The chevron next to it opens the **project chooser**: every
+  project (a click starts a session there; the target is checked) and **프로젝트 추가…**, which opens the folder picker.
+  The top bar shows a **project chip** before the title (the open session's project, or with none open where the next
+  session goes; only the square below 600px); clicking it shows that project's group in the 프로젝트 view. Search
+  (Cmd/Ctrl+K) also matches the project name and path; in the 프로젝트 view its results are one flat list.
+- **Folder picker** (a modal over everything, settings included; Esc, ✕, 취소 or the backdrop close it, focus returns
+  to what opened it, Tab stays inside): places on the left (홈, 컴퓨터 `/`, the projects, the last 8 folders browsed in
+  this browser, `piayn.pickerRecent`), on phones a full-screen sheet with the places as one scrolling row. A breadcrumb
+  path bar (`~` inside home, else `/`) with a parent button; the pencil (or `/`, `~`, Ctrl+L, outside a text field)
+  types a path, and a path that does not exist offers "<path> 만들기". The list shows the folder's subfolders
+  (`GET /api/fs`; links marked, projects with their square and name): a click selects, a double click opens, a tap
+  opens on touch screens; keyboard: arrows / Home / End move, Enter opens, Space selects, Backspace goes up. Every
+  listed folder can become a project (no path rules); one piayn cannot write to says so in its tooltip and footer.
+  **숨김 폴더 표시** (remembered, `piayn.pickerHidden`) lists dot-folders; **새 폴더** creates one inside the shown
+  folder (`POST /api/fs/mkdir`) and opens it. The footer shows the folder **열기** would use (the selected one, else
+  the shown one) and whether it is read-only for piayn; 열기 adds it (`POST /api/projects`; a folder that already is a
+  project is used as is) and starts a session there. Answers to an older browse request are dropped.
 - **Sessions**: title (from the first message; "새 세션" until there is one) and relative time in local time ("방금",
   "N분 전", "N시간 전", "어제 오후 11:20", "10월 3일", older years "2025. 12. 31."), grouped 오늘 / 어제 / 지난 7일 / 이전.
   **Cmd+K** (macOS) / **Ctrl+K** focuses the session search (opening the drawer on mobile); Enter opens the first match,
   Esc clears it. The relative times refresh every minute by changing only their text (focus, selection and the
   search box are untouched). The URL `#<id>` reopens a session on reload, also one older than the list (the list
-  holds the 200 most recent; an id outside it is checked with `GET /api/sessions/<id>/state`). Only a **404** drops
+  holds the 200 most recent active sessions, up to 1000 conversations scanned; an id outside it is checked with
+  `GET /api/sessions/<id>/state`). Only a **404** drops
   the `#id` (the newest session opens instead, and no event stream is opened for it); a **401** keeps it and shows
   the login form (the session opens after signing in); any other failure (network, 5xx) keeps it and shows an error
   instead of silently switching. When the hash changes again while the list or that check is still loading (fast
   back/forward), only the latest hash is opened. The header title follows the session's title as soon as it is known
   (from the first message, then from the list).
+- **Session actions**: each row has a ⋯ menu (always visible on touch devices; on hover, keyboard focus and the open
+  row otherwise; arrow keys / Home / End move through it, Esc or Tab closes it) with 이름 바꾸기 / 보관 (보관 해제
+  for an archived one) / 삭제. 이름 바꾸기 edits the title in place (Enter or leaving the field saves, Esc cancels);
+  clicking the header title does the same for the open session. A title is 1–80 characters after collapsing
+  whitespace; once renamed, the first message no longer sets it, and renaming does not move the session in the list.
+  The 보관됨 view of the sidebar switch shows the archived sessions instead.
+  An archived session stays openable (its `#id`, the archived list) and shows a 보관됨 pill in the header; sending it
+  a message brings it back to the list. Archiving does not stop a running session. 삭제 asks for confirmation
+  (`confirm()`, noting that a running task is stopped and that the record stays in the server's data file); another
+  tab showing the deleted session drops it with a notice (its event stream ends with `event: gone`). Rename and archive
+  are not part of the live state (the session's meta document is not in the SSE view): other tabs show them on their
+  next list refresh. Opening an `#id` that is in neither list loads the archived list once (so a reloaded archived
+  session shows its renamed title and the pill). Known limit: a session outside both lists (beyond the scan window)
+  shows its first-message title in the header, not a later rename.
 - **Chat log**: updated in place by item key (tool call id + offset), so open/closed cards, text selection and the
   scroll position survive the full state the server sends on every change; auto-scroll only while at the bottom.
 - **Answers** are rendered as a small markdown subset (headings, lists, quotes, bold/italic/strike, inline code, fenced
@@ -356,39 +766,182 @@ script or style). Korean UI text. `index.html` loads `theme.js` (applies the sav
   `https://user:[REDACTED]@host/`, `?token=[REDACTED]`) is linked with the masked text in its href, never the
   secret. A bare URL is linked up to 2048 characters after `https://` (the rest stays text); a `"` ends it. Code blocks have a
   copy button: `navigator.clipboard` in a secure context, else (plain http on the Tailscale IP) a hidden textarea +
-  `document.execCommand("copy")`.
+  `document.execCommand("copy")`. Fenced code is **syntax-highlighted** offline (no library) by the fence language:
+  js/ts (jsx, tsx, mjs…), json, py, sh/bash/zsh, go, rust, css/scss, html/xml/svg, diff/patch, yaml, sql; anything
+  else is plain text. It is built only from `<span class="hl-…">` and text nodes with a fixed set of class names
+  (nothing taken from the input), in one linear pass, and skipped above 20,000 characters or 1,000 lines (the cap
+  also bounds the cost of re-highlighting a block that is still streaming). Known limits: JS regex literals are not
+  recognized (a `/"/` colors the rest of that line as a string), `${}` inside template strings is not parsed. Code
+  blocks longer than **40 lines** are folded to their first 20 lines behind "전체 N줄 보기" / "접기". A block that is
+  still streaming stays open (with "접기"), so its progress stays visible, and folds once when its fence closes; a
+  fold you set by hand (open or closed) is kept across re-renders and when the fence closes. While an answer streams
+  only the open fence is highlighted again on each update: finished code blocks whose source did not change are not
+  rebuilt. Copy always copies the whole block.
 - **Tool cards** (Lucide icons, verb, target, `L10–20` chip for ranged reads, `+N −M` for edit/write, status badge):
   collapsed once done, expanded while running and on error/interrupted; a card you toggled keeps your choice.
-  `edit`/`write` show a line diff (up to 400 lines per hunk).
-- **Working state**: a "생각 중…" shimmer while the agent is busy without streaming text or a running tool; a
-  suggestion screen for an empty session; Stop replaces Send while the agent works (Enter sends, Shift+Enter is a
-  new line, IME composition never sends).
+  `edit`/`write` show a line diff (up to 400 lines per hunk). `write` content is highlighted by the file's extension
+  (one pass over the shown lines, so multi-line strings and comments are right); `edit` diffs are not (they join
+  removed and added fragments, so a string opened in a removed line would color the added ones).
+- **Script cards** (code mode): the summary shows **스크립트**, the script's first line and the number of tool calls;
+  inside, the script highlighted as JavaScript (copy button; folded over 40 lines), then one row per tool call the
+  script made, in call order (status icon, the tool's icon and verb, its target such as `$ command` or the path, the
+  duration, a **실패** / **취소됨** badge; an error's text under the row, folded when long; a running `bash` shows its
+  output tail), then the script's output. Rows update in place while the script runs (at most 256 rows; the rest are
+  counted).
+- **Usage meter** (top bar): session totals from pi-durable's `pi.usage` ledger (every response and compaction
+  summary): "입력" (uncached input) · "출력" · "캐시" (cache reads) · cost (only when models.json has prices and the
+  total is above 0). Then the context fullness as a small bar and %: the newest response's total tokens plus estimates
+  of the messages after it (pi-durable's own measure for starting compaction: only responses appended after the
+  compaction head count as the measure, so a compaction resets it at once, even while idle), against the
+  model's `contextWindow` from models.json (128000 when omitted; the stub has 200000). The bar turns amber at the
+  background-compaction threshold (window − 16384 − 32768) and red at the blocking one (window − 16384), from
+  pi-durable's default compaction policy. Below 900px only the bar and % show; the tooltip has the full numbers.
+- **Working state**: a "생각 중…" shimmer while the agent is busy without streaming text or a running tool (placed
+  above any queued messages); a suggestion screen for an empty session; Stop shows while the agent works (in place of
+  Send while the composer is empty) (Enter sends, Shift+Enter is a new line, IME composition never sends).
+- **Attachments**: the paperclip button (file picker, several at once), pasting files (screenshots get a
+  `paste-YYYYMMDD-HHMMSS.png` name; text pasted along with them is pasted as usual) and dropping files anywhere on the
+  page (a drop outside the composer never opens the file). Each file is uploaded at once, one at a time per tab, into
+  `workspace/uploads/<session id>/` (a session is created first when none is open); chips above the text show 준비 중… /
+  업로드 중 N% / the size and a server thumbnail for images, or the error (by its code, in the UI language) with 다시 시도
+  (network, busy) and 첨부 빼기. Send is disabled while an upload runs or one failed. The draft (attachments and the typed text) is per
+  session (in memory: a reload drops it, the files stay; text typed with no session open moves into the session that
+  opens next) and survives a failed send; a message sent while the first attachment is still creating the session
+  waits for that session instead of creating a second one; removing a chip leaves the file in the workspace. A message may be
+  attachments only. The agent gets the paths in a note (with the original names); images also as images when the
+  model takes them, otherwise a gray notice says only the paths were sent (the paperclip tooltip says so too). Sent
+  messages show image thumbnails (a link opens the full image) and file chips above the bubble.
+- **Busy input**: while the agent works (or something is queued) a 끼어들기 / 대기열 toggle shows above the composer
+  (remembered in `localStorage` `piayn-busy-mode`; default 끼어들기, the old behavior; also set in settings > general).
+  Enter sends in the selected
+  mode: 끼어들기 (`steer`) is placed right after the current tool round, inside the running answer; 대기열
+  (`followUp`) runs after the answer ends, one per turn, in send order. Queued bubbles are dimmed with their mode
+  (끼어들기 대기 / 대기열) and an x that withdraws one; 모두 취소 withdraws all (a message already placed cannot be
+  withdrawn: a soft notice says so). Withdrawn text is not put back into the composer (the bubble shows display-masked
+  text). Queued text is shown up to 4000 characters; at most 10 messages can wait (the 11th send is refused, the text
+  stays in the composer). **Esc twice within 1 s** stops the run: not during IME composition, not on key auto-repeat,
+  not while idle; the Esc that closes the drawer or clears the search box does not count; the first press shows a hint.
+  **Stop and Esc Esc also discard every queued message** (pi-durable's abort withdraws them); the hint and the Stop
+  tooltip say so while some are queued.
+
+### Adding or translating a language
+
+The dictionaries are `public/i18n/<locale>.js`; `public/i18n/ko.js` is the source and documents the format at its top:
+one flat object of `"namespace.name": "text"`, `{name}` placeholders (keep each one, same name), ICU-lite plurals
+`{count, plural, one {# file} other {# files}}` (`#` is the formatted count; `other` is required; the categories are
+`Intl.PluralRules`' for the locale), plain text only (never HTML), keys marked `SHORT` must stay short for phones, and
+`lang.name` is the language's own name. A missing key falls back to Korean, then to the key itself.
+
+To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
+
+1. Copy `public/i18n/en.js` to `public/i18n/fr.js`, change `.en =` / `["en"]` to `["fr"]`, set `lang.name` and
+   translate the values.
+2. Add `"fr"` to `LOCALES` and to `normalize()` in `public/i18n.js`, to `I18N_LOCALES` in `src/static.ts`, and add
+   `<script src="{{I18N_FR_JS}}" defer></script>` before `{{I18N_JS}}` in `public/index.html` (the placeholder is the
+   path upper-cased with every other character as `_`: `i18n/zh-CN.js` → `{{I18N_ZH_CN_JS}}`).
+3. Run `bun test tests/unit.test.ts`: the tests load every locale of `I18N_LOCALES`, check that the two lists agree,
+   that the new dictionary has exactly ko's keys (same order) with the same placeholders and an `other` form in every
+   plural, and that `index.html` loads it in order.
 
 ## HTTP
 
-Static: `index.html` (`no-cache`, ETag/304, not compressed), `/assets/app.<hash>.js|css` (`immutable`, brotli or gzip,
-Vary), `/favicon.svg` and `/favicon.ico` (the same SVG). Browsers advertise `br` only over https, so on plain-http
+Static: `index.html` (`no-cache`, ETag/304, not compressed), `/assets/app.<hash>.js|css`, `/assets/i18n.<hash>.js`,
+`/assets/i18n/<locale>.<hash>.js` (`immutable`, brotli or gzip, Vary), `/favicon.svg` and `/favicon.ico` (the same SVG). Browsers advertise `br` only over https, so on plain-http
 Tailscale/loopback they get gzip; curl with `Accept-Encoding: br` gets brotli.
 API and SSE responses are `Cache-Control: private, no-store`; SSE is never compressed.
 
 | Route | |
 |---|---|
 | `POST /api/login` `{token}` / `POST /api/logout` | cookie session (`--auth token`; 404 with auth off) |
-| `GET /api/me` | `{ok, auth, model, thinking, sandboxNet}`; the UI skips the login screen when it answers (always with auth off) |
-| `GET /api/sessions` / `POST /api/sessions` | list / create sessions |
-| `GET /api/sessions/:id/events` | SSE: full UI state on every change (from pi-durable `viewState` + `pi.live`) |
-| `GET /api/sessions/:id/state` | the same state once |
-| `POST /api/sessions/:id/messages` `{text, requestId?}` | send (steers a busy session); same `requestId` = same message |
-| `POST /api/sessions/:id/abort` | stop |
+| `GET /api/me` | `{ok, auth, model, thinking, sandboxNet, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts); the UI skips the login screen when it answers (always with auth off) |
+| `GET /api/provider` | provider page state, never the key: `{configured, status, error?, lastError?, source: "stored"\|"env"\|"none", envVar?, keyStored, managed, baseUrl, fetchedAt, modelCount, metadata, model: {current, saved, pinned, source, available, savedMissing}, models: [{id, name, ownedBy, api, reasoning, vision, contextWindow, hidden}], managedExternally, busy}` |
+| `POST /api/provider` `{baseUrl, apiKey?}` | save the address (+ key) and fetch the models; nothing is written unless the fetch succeeds. Without `apiKey` the stored one is reused for the **same** address only. Body ≤ 4 KB. **200** `{ok, …state, warning?, warningCode?, warningParams?}` (`short_key` `{min}`); **400** `invalid_url` / `bad_key` / `key_required` / invalid JSON; **409** `busy` / `managed_externally`; **502** `unreachable` / `unauthorized` / `redirect` / `http_error` / `too_large` / `bad_json` / `bad_shape` / `empty`; **504** `timeout` (each with an English `error`, never upstream text, and `params` where the UI text needs values: `http_error` `{status}`, `timeout` `{seconds}`, `key_required` `{baseChanged}`, `model_pinned` `{model}`). A failed fetch keeps the last good list (`lastError`) |
+| `POST /api/provider/refresh` `{}` | fetch again with the saved address and key (body ≤ 1 KB); 400 `unconfigured`, otherwise as above |
+| `POST /api/provider/model` `{model}` | default model for the next message of every session (`null`: automatic). Body ≤ 1 KB. **200** `{ok, model, warning?, warningCode?, warningParams?}` (`thinking_unused` `{level}`); 400 `unknown_model`; 409 `model_pinned` (`--model` / `PIAYN_MODEL`) / `managed_externally` |
+| `GET /api/providers` | `{providers: [{id, name, kind: "custom"\|"builtin", configured, source: "stored"\|"env"\|"ambient"\|null, sourceLabel (an env var NAME at most), authType, apiKeyLogin, oauth: {label, subscription}\|null, needsSignIn, modelCount, legacy, extra: "azure"\|"cloudflare"\|"bedrock"\|"vertex"\|null}], sweep: {at, running}, anyConfigured}`; CLIProxyAPI first. Starts a background sign-in check when the last one is over 10 minutes old |
+| `POST /api/providers/check` `{}` | checks the stored subscription sign-ins now (20 s budget; `sweep.timedOut` when some are still running), then the same body |
+| `POST /api/providers/:id/login` `{type: "api_key"\|"oauth"}` | starts a sign-in: **202** `{flowId}`; 404 `unknown_provider`; 400 `login_unsupported`; 409 `login_busy` (one at a time per server) |
+| `GET /api/providers/login/:flowId?after=N` | long poll (≤ 25 s) for events after `seq` N: `{flowId, state: "running"\|"done"\|"failed", provider, type, seq, events, pending?, error?: {code, detail}, defaultSet?, default?, warnings?}`. Events: prompts `{kind: "prompt", promptId, type: "secret"\|"text"\|"select"\|"manual_code", message, placeholder?, options?, recommended?}` and notices `{kind: "event", type: "auth_url"\|"device_code"\|"info"\|"progress", …}` (URLs are https, or the loopback note, checked to hold no known secret; other text is display-masked; no answer is ever echoed). Failure codes: `login_cancelled`, `login_timeout`, `oauth_port_in_use`, `login_failed`, `bad_answer`, `bad_field`, `credentials_corrupt`, `credentials_fs`. 404 `flow_gone` |
+| `POST /api/providers/login/:flowId/answer` `{promptId, value}` | answers the pending prompt (body ≤ 8 KB): `{ok}`; 404 `flow_gone` / `prompt_gone`; 400 `empty_answer` / `bad_answer` |
+| `POST /api/providers/login/:flowId/cancel` `{}` | cancels it (frees its callback port): `{ok}`; 404 `flow_gone` |
+| `POST /api/providers/:id/logout` `{}` | removes the stored credential: `{ok, warnings?: ["env_fallback"]}` (an environment key is used instead); 409 `env_managed` (environment / server credentials); 404 `not_stored` (also for `cliproxyapi`, which is set on its card) |
+| `GET /api/models` | models of the configured providers: `{models: [{provider, providerName, id, name, reasoning, vision, contextWindow, thinkingLevels, needsSignIn, toolMode?}], default, pinned, thinkingDefault, codeMode, codeModePinned}` (`toolMode`: CLIProxyAPI's `code_mode` / `code_mode_only` hint; `codeMode`: the code mode setting in effect, `codeModePinned`: set by `--code-mode`) |
+| `POST /api/settings/codemode` `{mode}` | sets the code mode (`off`, `on`, `only`, `auto`; body ≤ 256 bytes): `{ok, codeMode}`; 400 `bad_code_mode`; 409 `code_mode_pinned` (`--code-mode`); 413 over the cap. Applies from each session's next message |
+| `POST /api/models/default` `{provider, modelId, thinkingLevel?}` or `{model: null}` | sets (or clears) the default model: `{ok, default}`; 400 `unknown_model` / `bad_thinking`; 409 `provider_unconfigured` / `model_pinned` |
+| `GET /api/sessions/:id/model` | the session's next model: `{model: {provider, modelId}\|null, thinkingLevel, codeMode (the mode its next message runs with: off / on / only), modelSet (its own model), pinned, available, state, vision (it takes images)}` |
+| `POST /api/sessions/:id/model` `{provider, modelId, thinkingLevel?}` or `{follow: true}` | gives the session its own model (the level is clamped to the model) or makes it follow the default again; the same shape plus `ok`; 400 `unknown_model` / `bad_thinking`; 409 `model_pinned` / `provider_unconfigured` / `needs_sign_in`. A running answer switches at its next request |
+| `GET /api/projects` | `{projects: [{id, name, defaultName, path, display, color, colorAuto, createdAt, lastUsed, isDefault, available, reason?}], colors, unreadable}`: the default project first (`id: "default"`), then the added ones. `name` `""` = show `defaultName` (the folder name; the UI shows 기본 프로젝트 for the default); `color` is the stored color or, with `colorAuto`, the automatic one (hash of the folder name, `h = h*31 + code unit` mod 8); `display` is `~/a/b` inside `$HOME`; `available: false` with `reason` (`project_missing`, `project_replaced`, ) when its folder cannot be used now. `?counts=1` adds `sessions: {active, archived}` per project and `countsComplete` (counts scan every conversation, so it is true unless the scan failed) |
+| `POST /api/projects` `{path, name?, color?}` | adds a folder (body ≤ 8 KB; `~` expanded, realpath'd): **201** the row; 400 `bad_path` / `path_not_absolute` / `not_directory` / `path_loop` / `bad_name` / `bad_color`; 403 `path_no_access` (not readable / searchable); 404 `path_missing`; no path rules (any folder, write access not required); 409 `project_exists` `{id}` / `too_many_projects` `{max}` (200); 503 `projects_unreadable` |
+| `POST /api/projects/:id/rename` `{name}` | 0–80 characters after collapsing whitespace (`""` = the default name); body ≤ 4 KB; 200 the row; 400 `bad_name`; 404 `no_such_project` |
+| `POST /api/projects/:id/recolor` `{color}` | one of `colors`, or `null` (automatic); body ≤ 1 KB; 200 the row; 400 `bad_color`; 404 |
+| `POST /api/projects/:id/remove` `{}` | removes it from the list (nothing on disk is deleted): `{ok: true}`; 400 `project_default`; 404; 409 `project_in_use` `{active, archived}` while any non-deleted session (archived too) belongs to it, `project_in_use_unknown` when the sessions could not be counted (the count scans every conversation, deleted ones included, with no cap) |
+| `GET /api/fs?path=&hidden=1` | the folder picker's listing (host-side; `path` defaults to `$HOME`): `{path (realpath), display, parent (null at /), home, writable, projectId?, dirs: [{name, path, link?, writable, projectId?}], truncated?}`; directories and links to directories only, dot folders only with `hidden=1`, natural order, ≤ 1000 entries and 2 s. Any readable folder can be listed and opened as a project; `writable` (the server user can write there) is a hint only. 403 `path_no_access`; 404 `path_missing` |
+| `POST /api/fs/mkdir` `{path}` | creates one folder (non-recursive) in any existing folder the server user can write to; body ≤ 8 KB: **201** the listing of the new folder; 409 `path_exists`; 403 `path_no_access`; 404 `path_missing` (parent); 400 `bad_path` |
+| `GET /api/sessions` / `POST /api/sessions` `{projectId?}` | list (the 200 most recent active sessions, up to 1000 conversations scanned; with `?project=<id>` the scan has no cap, so a project's older sessions are found; rows `{id, title, createdAt, updatedAt, archived, projectId}`, title display-masked; `projectId` is `"default"` for sessions from before projects) / create a session in a project (no body, `{}` or `""`: the default project; body ≤ 1 KB): **201** `{id, projectId}`; 404 `no_such_project`; 409 `project_unavailable` `{reason}` |
+| `GET /api/sessions?archived=1&project=<id>` | archived sessions only (any other value or none: active only; deleted sessions are never listed); `project` limits the list to one project (404 `no_such_project` for an unknown id) |
+| `GET /api/sessions/:id/events` | SSE: full UI state on every change (from pi-durable `viewState` + `pi.live`): `{busy, model, thinking, items, usage}` (`model`: the last one used, `provider/id`; a `codemode` tool item also has `calls: [{id, name, target, status: pending\|running\|ok\|error\|cancelled, durationMs?, error?, output? (a running call's tail)}]` and `callsDropped?`: targets only, never full arguments), usage = `{input, output, cacheRead, cacheWrite, cost, context, contextWindow, compactAt, compactBackgroundAt}` (numbers only; `contextWindow`/`compactAt` are 0 for a model without a known window) |
+| `GET /api/sessions/:id/state` | the same state once, plus `projectId` (also for a session outside the listed 200) |
+| `POST /api/sessions/:id/messages` `{text, requestId?, whenBusy?, attachments?}` | send (**404** if the session was deleted meanwhile; **409** for the session's own model, else the default: `provider_unconfigured` (no model, or its provider is not set up; `params: {model, provider}` when there is a model), `model_unavailable` (`params: {model, provider}`) when the registry does not offer it, `needs_sign_in` (`params: {provider}`); a session following the default is switched to it first). `attachments`: up to 10 `{name, display?}` of files uploaded to this session (`name` = the stored name; `text` may then be empty); each must still be a plain file there (else **400** `not_found`); the answer adds `images: {sent, skipped}` (images sent to the model / not sent). While the session works, `whenBusy` `"steer"` (the default) places it after the current tool round; `"followUp"` runs it after the answer, one per turn (anything else: 400). At most 10 queued messages per session (**409** `queue_full` `{max}`). Other error codes: **413** `message_too_large`, **400** `text_required` / `bad_json_body` / `input_unscannable`. The same `requestId` means the same message, including one that was withdrawn (use a new id per send) |
+| `DELETE /api/sessions/:id/queue/:sid` | withdraw one queued message by its submission id (the state's queued item `id`): `{withdrawn: 0\|1}`, 0 = already placed or withdrawn |
+| `DELETE /api/sessions/:id/queue` | withdraw every queued message: `{withdrawn: n}`. Queued compaction/reset writes are never withdrawn. Both queue routes read no body (413 over 1 KB); the global Origin and JSON content-type checks apply |
+| `POST /api/sessions/:id/uploads` `{name, data}` | upload one file (`data` = standard base64, ≤ 10 MiB decoded; JSON body ≤ 14 MiB): **201** `{name, display, path, size, mime, image}` (`path` is relative to the session's project: `uploads/<id>/<name>` in the default project, `.piayn/uploads/<id>/<name>` in others). Errors carry a `code`: 413 `too_large`, 400 `bad_data` / `secret` / `unscannable`, 409 `too_many` / `not_plain` / `exists` / `project_unavailable` `{reason}`, 429 `busy` |
+| `GET /api/sessions/:id/uploads/:name` | a stored **image** (PNG/JPEG/GIF/WebP by magic number, checked on every request) with its sniffed content type; 404 for anything else (also text files and symlinks); 403 for a cross-site `Sec-Fetch-Site` |
+| `POST /api/sessions/:id/abort` | stop; also withdraws every queued message (pi-durable `Conversation.abort`) |
+| `POST /api/sessions/:id/rename` `{title}` | 1–80 characters after collapsing whitespace (else 400 `title_required` / `title_too_long` `{max}` / `title_unscannable`); stored display-masked; a renamed session keeps its title (the first message no longer sets it); does not change its position. `{ok, session}` (the list row) |
+| `POST /api/sessions/:id/archive` `{archived}` | `true` hides it from the default list, `false` returns it (anything else: 400); does not stop a running session; a new message also un-archives it. `{ok, session}` |
+| `POST /api/sessions/:id/delete` | stops a running session (queued messages withdrawn), then hides it for good: every route for it answers 404 and its open event streams end with `event: gone`. The transcript stays in `data/piayn.sqlite` (see PIAYN_HOME). `{ok: true}` |
+
+rename / archive / delete are JSON POSTs under the same global rules as every state-changing request (Origin
+required, `application/json`, else 403 / 415) and each caps its body at 4 KB (**413**); the delete body is ignored
+(none or `{}`). All three answer 404 for an unknown or already deleted session.
+
+Project routes (`/api/projects*`, `/api/fs*`) are behind the same Host, peer, Origin, JSON content-type and auth checks;
+their bodies are never logged; responses are display-masked. Every id in a path must be `default` or `p` + 10 of
+`[a-z0-9]` (else 404); a wrong method on a known path answers 405.
+
+**Not yet:** moving a session to another project (planned as `POST /api/sessions/:id/project {projectId}`; a session's
+project is fixed at creation); per-project `.pi/settings.json` model defaults; favorite folders (the project list
+serves that purpose).
 
 ## Tests
 
 ```bash
+bun test                        # every file below; no provider network calls anywhere
 bun test tests/unit.test.ts     # no model calls, passes offline: home rules, sandbox, network isolation, TOCTOU race,
                                 # reaper, flock, masking levels + look-alike fixtures, thinking guard, fs-helper pool,
+                                # uploads (slug names, magic sniffing, exclusive create, secret refusal, routes),
                                 # proxy framing/allowlist/DNS timeout. Internet tests (public HTTPS, allowlist 200s,
                                 # node fetch preload) run only with PIAYN_TEST_NET=1 (qa.sh sets it). Server tests listen on
-                                # PIAYN_TEST_PORT, else on a free loopback port picked at start (no fixed port)
+                                # PIAYN_TEST_PORT, else on a free loopback port picked at start (no fixed port).
+                                # Provider page tests use a local fake CLIProxyAPI and a dummy key; with
+                                # CLIPROXY_SAMPLES_DIR=<dir with models-plain.json + models-pi.json> the mapping also
+                                # runs on lists saved from a real CLIProxyAPI
+bun test tests/credentials.test.ts tests/registry.test.ts tests/login-flow.test.ts tests/server-providers.test.ts
+                                # built-in providers: credential store, registry + masking hooks, sign-in flows with stub
+                                # providers (PIAYN_STUB_PROVIDERS=1: stub-key, stub-oauth, stub-device, stub-port,
+                                # stub-refresh-fail), the HTTP routes and import-pi-auth
+bun test tests/codemode.test.ts # code mode with the stub model (STUB_CODE:<js> makes a codemode call): mode resolution, the
+                                # tools offered per mode (configure only on a change; never while a script runs), inner
+                                # calls in each session's project, secret refusal / masking of inner calls (and no
+                                # secret in the SQLite file / WAL after a refused call, store() or text()), the inner-call
+                                # cap, abort (bash killed, workers released), the worker cap, crash resume (finished calls
+                                # not rerun; an unsafe one interrupted), timeout cap (no @options; timeout_ms cannot
+                                # raise it) / cut output, the read/write lock, rows
+bun test tests/ui-providers.test.ts  # settings (providers / models tabs) and model menu helpers of lib.js and their wiring
+bun test tests/ui-projects.test.ts   # project UI helpers of lib.js (the color hash against the server's, groups and their
+                                # order, the new-session target, breadcrumbs, recent folders, search by project) and the
+                                # wiring of the view switch, chooser, chip, folder picker and settings > projects
+                                # (a 401 or Back closes the picker, a project name can be reset, per-project lists
+                                # while the active list is full)
+bun test tests/projects.test.ts tests/server-projects.test.ts
+                                # projects: path normalization, no path rules (/, home, $PIAYN_HOME, .ssh, nesting),
+                                # projects.json (600, atomic, corrupt file kept), resolveFor, browse / mkdir; then over
+                                # HTTP with PIAYN_STUB=1: the routes and codes, pwd / HOME / umask per project, "~"
+                                # refused, a tool in project A cannot read B (but a $HOME project lists .ssh), uploads per project,
+                                # remove rules, a deleted project folder, migration of pre-project sessions (one whose
+                                # cwd is later added as a project stays in the default project, tools and the model's
+                                # cwd section alike), counts / remove / ?project= past 1000 conversations, and the
+                                # shared helper budget
 scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
                                 # (default host 100.101.102.103; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
                                 # by the unit tests in step 1), once per auth mode (QA_MODES, default "off token": the

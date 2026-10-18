@@ -2,8 +2,32 @@
 // with the default --auth off the server answers /api/me directly and the login screen never shows.
 "use strict";
 const $ = (id) => document.getElementById(id);
+// UI texts: public/i18n.js (t(key, params), the active locale) with the dictionaries in public/i18n/*.js.
+const I18N = window.PiaynI18n;
+const t = I18N.t;
 const root = document.documentElement;
 let current = null, events = null, busy = false, sending = false;
+// Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
+// runs after the answer ends), the queued count from the last state, and the Esc-Esc stop timing.
+let busyMode = "steer", queuedCount = 0, escAt = 0, escTimer = 0;
+try { const m = localStorage.getItem("piayn-busy-mode"); if (m === "steer" || m === "followUp") busyMode = m; } catch {}
+// Attachments (see the attachments section below): per-session drafts in memory, the server's limits from /api/me.
+const { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
+let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, attKey = 0, uploadChain = Promise.resolve(), creating = null;
+const drafts = new Map(); // session id -> [{ key, sid, file, uploadName, display, size, status: reading|uploading|done|error, progress, name, image, code, detail, xhr }]
+const draft = () => (current && drafts.get(current)) || [];
+// The composer text is per session too (like the attachment chips): switching sessions parks the typed text with the
+// session it was typed in, so it is never sent to another session without its files. Text typed with no session open
+// moves into the session that opens next (the one the first attachment or message creates).
+const texts = new Map(); // session id -> unsent composer text
+const MAX_ATTACH = 10;
+// Settings (#settings/<tab>; see the settings section near the end). page: "chat" or "settings" (the dialog over the
+// app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
+// answers: an old server without the field counts as configured). provider: the last GET /api/provider body (never
+// holds the key, only whether one is stored).
+let page = "chat", providerReady = true, provider = null, pvBusy = false, pvModelBusy = false, pvSig = "", pvLocalError = "", pvLastQ = null, pvGroupOpen = false;
+const rowById = new Map(); // model id -> its row in the list (never looked up with a selector built from a server id)
+const { normalizeBaseUrl, providerErrorText, providerWarningText, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom } = window.PiaynLib;
 
 // crypto.randomUUID needs a secure context (https or localhost); over plain http on the Tailscale IP it is undefined.
 // crypto.getRandomValues works everywhere, so build a v4 UUID from it.
@@ -20,27 +44,85 @@ async function api(path, opts = {}) {
   const res = await fetch(path, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...opts });
   if (res.status === 401) { showLogin(); throw new Error("unauthorized"); }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || res.statusText);
+  // code (+ params): stable error codes the UI shows in its own language; message: the server's (English) text
+  if (!res.ok) { const e = new Error(body.error || res.statusText); e.code = body.code; e.params = body.params; throw e; }
   return body;
 }
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 
-// ---- theme: dark by default (index.html), light via the toggle; theme.js re-applies the saved choice before paint
-function setTheme(t) {
-  root.dataset.theme = t;
-  try { localStorage.setItem("piayn-theme", t); } catch {}
-  document.querySelector('meta[name="theme-color"]').setAttribute("content", t === "light" ? "#ffffff" : "#0a0a0a");
+// ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
+// app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
+const darkOS = matchMedia("(prefers-color-scheme: dark)");
+let themePref = "dark";
+try { themePref = window.PiaynLib.themeChoice(localStorage.getItem("piayn-theme")); } catch {}
+function syncThemeColor() {
+  const dark = themePref === "system" ? darkOS.matches : themePref === "dark";
+  document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#0a0a0a" : "#ffffff");
 }
-$("theme-toggle").onclick = () => setTheme(root.dataset.theme === "light" ? "dark" : "light");
-if (root.dataset.theme === "light") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#ffffff");
+function setTheme(v) {
+  themePref = v;
+  if (v === "system") delete root.dataset.theme; else root.dataset.theme = v;
+  try { localStorage.setItem("piayn-theme", v); } catch {}
+  syncThemeColor();
+  syncSettingsGeneral();
+}
+darkOS.addEventListener("change", syncThemeColor);
+syncThemeColor();
+
+// ---- language: a picker in settings > general and one on the login card. PiaynI18n picked the locale at load (saved
+// choice, else navigator.languages) and filled the data-i18n texts; a switch re-renders everything app.js built itself,
+// in place: the open session, its stream, the composer text, the drafts and the scroll position are kept.
+function syncLangPickers() {
+  for (const sel of document.querySelectorAll(".lang-select")) {
+    if (!sel.options.length) for (const code of I18N.LOCALES) { const o = el("option", "", I18N.nameOf(code)); o.value = code; o.lang = code; sel.append(o); }
+    if (sel.value !== I18N.locale()) sel.value = I18N.locale();
+  }
+}
+for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change", () => I18N.setLocale(sel.value));
+syncLangPickers();
+function relocalize() {
+  syncLangPickers();
+  syncSideView();
+  closeProjectMenu(false); // rebuilt with the new texts when opened again
+  setStatus(statusKey, busy);
+  hideEscHint();
+  if (lastMe) applyMe(lastMe);
+  renderSessions(); // also syncs the header title of an open session
+  if (!current) $("title").textContent = t("session.new");
+  for (const list of drafts.values()) for (const a of list) a.li = null; // chips are rebuilt (their texts)
+  renderAttachments();
+  if (current && lastState) render(lastState); // every item refilled in place (see render)
+  syncComposer();
+  if (provider) { // also while hidden: its attributes (placeholder, titles) are read by screen readers and tooltips
+    const shown = pvErrorMsg; // what the page shows now (renderProvider would replace a request error with lastError's)
+    pvSig = ""; renderProvider(); // group labels and tags live in the rows
+    if (!pvBusy) showPvError(shown);
+  }
+  relocalizeProviders(); // providers list, sign-in card, model chip and menu (see the providers section near the end)
+  if (pk) { renderPlaces(); renderPicker(); } // the folder picker, when open
+  if (page === "settings" && settingsTab === "projects") renderSettingsProjects();
+  if (spMsg) setSpMsg(spMsg.fn, spMsg.kind);
+  // messages shown once: re-rendered from their key / text function
+  if (loginErrorKey) setLoginError(loginErrorKey);
+  if (noticeMsg) notice(noticeMsg, noticeKind);
+}
+I18N.onChange(relocalize);
 
 // ---- sidebar: a drawer below 900px (menu button + scrim; Esc closes), collapsible on desktop
 const mobile = matchMedia("(max-width: 899px)");
 function setDrawer(open) {
+  closeMenu(false);
   document.body.classList.toggle("drawer-open", open);
   $("menu").setAttribute("aria-expanded", String(open));
-  $("sidebar").inert = mobile.matches && !open; // a closed drawer is off-screen: keep it out of Tab order and screen readers
+  syncInert();
+}
+/** Keeps what cannot be reached out of Tab order and screen readers: a closed drawer (off-screen), and everything behind
+ * the settings dialog. One writer for both, so a resize while settings is open does not wake the sidebar. */
+function syncInert() {
+  const st = page === "settings";
+  $("sidebar").inert = st || (mobile.matches && !document.body.classList.contains("drawer-open"));
+  document.querySelector(".main").inert = st;
 }
 function openSidebar() { if (mobile.matches) setDrawer(true); else $("app").classList.remove("side-collapsed"); }
 function closeSidebar() { if (mobile.matches) setDrawer(false); else $("app").classList.add("side-collapsed"); }
@@ -50,10 +132,15 @@ $("scrim").onclick = () => setDrawer(false);
 mobile.addEventListener("change", () => setDrawer(false));
 setDrawer(false);
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && document.body.classList.contains("drawer-open")) { setDrawer(false); $("menu").focus(); }
+  // preventDefault: the Esc that closes the drawer is consumed and never counts as a first Esc-Esc press (see below)
+  if (e.key === "Escape" && document.body.classList.contains("drawer-open")) { e.preventDefault(); setDrawer(false); $("menu").focus(); }
 });
 
-function showLogin() { if (events) events.close(); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
+let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
+function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
+// Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
+// or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in).
+function showLogin() { if (events) events.close(); closePicker(); closeProjectMenu(false); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -62,63 +149,232 @@ async function showApp() {
 
 $("login-form").onsubmit = async (e) => {
   e.preventDefault();
-  $("login-error").textContent = "";
+  setLoginError("");
   const res = await fetch("/api/login", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: $("token").value }) });
   $("token").value = "";
-  if (res.ok) showApp(); else $("login-error").textContent = (await res.json().catch(() => ({}))).error || "login failed";
+  if (res.ok) {
+    await showApp();
+    if (!$("app").hidden) await refreshMe().catch(() => {}); // the footer model, the gear's target (anyConfigured), the setup bar
+    if (page === "settings" && !$("app").hidden) $(`st-tab-${settingsTab}`).focus(); // settings left open by a 401
+  } else setLoginError(res.status === 401 ? "login.invalidToken" : res.status === 429 ? "login.tooMany" : "login.failed");
 };
 $("logout").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); showLogin(); };
 
-// ---- session list: title + relative time, grouped by day (오늘 / 어제 / 지난 7일 / 이전), filtered by the search box
-const { sessionTitle, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash } = window.PiaynLib;
-let sessionList = [];
-function renderSessions() {
-  const nav = $("sessions"), now = Date.now();
-  const shown = filterSessions(sessionList, $("search").value);
-  const out = [];
-  let group = "";
-  for (const s of shown) {
-    const g = dayGroup(s.updatedAt, now);
-    if (g !== group) { out.push(el("div", "group", g)); group = g; }
-    const a = el("a", s.id === current ? "session active" : "session");
-    a.href = `#${s.id}`;
-    a.dataset.id = s.id;
-    a.dataset.title = sessionTitle(s.title);
-    a.title = `${a.dataset.title} · #${s.id}${s.updatedAt ? ` · ${new Date(s.updatedAt).toLocaleString()}` : ""}`;
-    if (s.id === current) a.setAttribute("aria-current", "page");
-    a.append(el("span", "s-title", a.dataset.title), el("span", "s-time", relTime(s.updatedAt, now)));
-    a.onclick = (e) => { e.preventDefault(); openSession(s.id, a.dataset.title); setDrawer(false); };
-    out.push(a);
+// ---- session list: title + relative time, grouped by day (today / yesterday / previous 7 days / older), filtered by the search box
+const { sessionTitle, rawTitle, rawTitleFromState, fullTime, relTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeTitle, isArchived } = window.PiaynLib;
+// sessionList: the server's active sessions (GET /api/sessions); archivedList: its archived ones (?archived=1), loaded
+// only while the Archived view is shown (and kept afterwards as a cache for titles and the archived pill).
+let sessionList = [], archivedList = [], archivedLookup = null;
+// (projLists: the Projects view's per-project lists, loaded while the active list is full; see ensureProjectList)
+const knownSessions = () => [...sessionList, ...archivedList, ...Object.values(projLists).flatMap((e) => (Array.isArray(e.rows) ? e.rows : []))];
+// Projects (GET /api/projects, refreshed with the session list). Every session belongs to one (rows and /state carry
+// projectId; "default" is $PIAYN_HOME/workspace). The sidebar has three views: "recent" (day groups), "projects" (one
+// group per project, foldable: piayn.closedProjects) and "archived"; recent / projects is remembered (piayn.sideView).
+const { projectColor, projectLabel, sessionProject, groupByProject, newSessionTarget, projectReasonText, pathCrumbs, pushRecent, sideViewChoice, displayPath, sessionListFull, mergeSessionLists, projectEmptyState } = window.PiaynLib;
+let projects = [], projectsLoaded = false, projectsUnreadable = false, projectsLoading = null;
+let sideView = "recent", closedProjects = new Set();
+try { sideView = sideViewChoice(localStorage.getItem("piayn.sideView")); } catch {}
+try { const v = JSON.parse(localStorage.getItem("piayn.closedProjects") || "[]"); if (Array.isArray(v)) closedProjects = new Set(v.filter((x) => typeof x === "string").slice(0, 500)); } catch {}
+const saveClosed = () => { try { localStorage.setItem("piayn.closedProjects", JSON.stringify([...closedProjects])); } catch {} };
+const sessionProjects = {}; // session id -> project id, for sessions not (yet) in a list: just created, or an #id older than the list
+const projectById = (id) => projects.find((p) => p.id === id);
+// The active list holds only the 200 most recent sessions. While it is full, each expanded group of the Projects view
+// also loads its project's own list (GET /api/sessions?project=<id>, no scan cap), so a project whose sessions are all
+// older never claims "No sessions". projLists: project id -> { gen, rows (null until loaded), loading, failed, error };
+// projListGen grows with every list refresh, so each loaded list is fetched again once per refresh.
+let projLists = {}, projListGen = 0;
+function ensureProjectList(pid) {
+  const e = projLists[pid];
+  if (e && (e.loading || e.gen === projListGen)) return;
+  const gen = projListGen;
+  projLists[pid] = { gen: e ? e.gen : -1, rows: e ? e.rows : null, loading: true, failed: false, error: "" };
+  api(`/api/sessions?project=${encodeURIComponent(pid)}`).then((r) => {
+    projLists[pid] = { gen, rows: Array.isArray(r.sessions) ? r.sessions : [], loading: false, failed: false, error: "" };
+  }, (err) => {
+    // a removed project (404) has no sessions to show; any other failure is shown in its group (retried next refresh)
+    const gone = err.code === "no_such_project";
+    projLists[pid] = { gen, rows: gone ? [] : (e && e.rows) || null, loading: false, failed: !gone, error: requestErrorText(err.code || "", err.message, err.params) };
+  }).finally(() => { if (sideView === "projects") renderSessions(); });
+}
+/** Keep the per-project lists in step with a rename / archive / delete done in this tab (until their next load). */
+function patchProjLists(id, row) {
+  for (const e of Object.values(projLists)) {
+    if (!Array.isArray(e.rows)) continue;
+    const i = e.rows.findIndex((x) => x.id === id);
+    if (i < 0) continue;
+    if (row) e.rows[i] = row; else e.rows.splice(i, 1);
   }
-  if (!out.length && sessionList.length) out.push(el("p", "s-empty", "일치하는 세션이 없어요"));
+}
+const projectOfSession = (s) => projectById(sessionProject(s));
+/** The open session's project id (its list row, else what its creation or /state said), or null. */
+function currentProjectId() {
+  if (!current) return null;
+  const e = knownSessions().find((s) => s.id === current);
+  return e ? sessionProject(e) : sessionProjects[current] || null;
+}
+/** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session. */
+const newTarget = () => newSessionTarget(currentProjectId(), projects, sessionList);
+function loadProjects() {
+  projectsLoading ??= api("/api/projects")
+    .then((r) => { projects = Array.isArray(r.projects) ? r.projects : []; projectsUnreadable = !!r.unreadable; projectsLoaded = true; })
+    .finally(() => { projectsLoading = null; });
+  return projectsLoading;
+}
+/** A project's color square (app.css maps data-color to its --proj-<name> token; no inline style: CSP). */
+function projSq(p, cls) {
+  const n = el("span", cls ? `proj-sq ${cls}` : "proj-sq");
+  n.dataset.color = projectColor(p);
+  n.setAttribute("aria-hidden", "true");
+  return n;
+}
+// While a row is renamed in place its <input> lives in the list, so a list refresh must not rebuild the list: it only
+// marks it dirty and the rename's finally re-renders (refreshTimes already skips while focus is inside the list).
+let renaming = null;
+function renderSessions() {
+  if (renaming) return;
+  closeMenu(false); // its row is about to be replaced
+  const nav = $("sessions"), now = Date.now(), archived = sideView === "archived", q = $("search").value.trim();
+  const base = archived ? archivedList : sessionList;
+  const out = [];
+  if (sideView === "projects" && !q) {
+    // one group per project (projects without sessions too); a folded group shows only its header. While the global
+    // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
+    const full = sessionListFull(sessionList);
+    const rows = full ? mergeSessionLists(sessionList, Object.values(projLists).map((e) => e.rows)) : sessionList;
+    for (const g of groupByProject(rows, projects)) {
+      out.push(projectHead(g));
+      if (closedProjects.has(g.project.id)) continue;
+      if (full && projectById(g.project.id)) ensureProjectList(g.project.id);
+      const e = projLists[g.project.id];
+      const empty = g.sessions.length ? null : projectEmptyState(full, e);
+      if (empty === "none") out.push(el("p", "s-empty proj-empty", t("project.noSessions")));
+      else if (empty === "loading") out.push(el("p", "s-empty proj-empty", t("project.loadingSessions")));
+      else if (empty === "failed") out.push(el("p", "s-empty proj-empty", t("project.sessionsFailed", { error: e.error })));
+      for (const s of g.sessions) out.push(sessionRow(s, now));
+    }
+  } else {
+    // Recent: day groups (also while searching); Archived and a search in the Projects view: one flat list
+    const shown = filterSessions(base, q, projectOfSession);
+    let group = "";
+    if (archived && shown.length) out.push(el("div", "group", t("group.archived"))); // one group, no day groups
+    for (const s of shown) {
+      const g = dayGroup(s.updatedAt, now);
+      if (sideView === "recent" && g !== group) { out.push(el("div", "group", g)); group = g; }
+      out.push(sessionRow(s, now));
+    }
+    if (!out.length && base.length) out.push(el("p", "s-empty", t("sessions.noMatch")));
+    else if (!out.length && archived) out.push(el("p", "s-empty", t("sessions.noArchived")));
+  }
   nav.replaceChildren(...out);
   syncHeader();
+}
+/**
+ * One session row. A wrapper per row: the ⋯ button cannot sit inside the <a> (a button inside a link is invalid
+ * interactive content). It carries data-id, so refreshTimes finds its row and time text. The project's color square
+ * leads the title (its tooltip names the project).
+ */
+function sessionRow(s, now) {
+  const row = el("div", s.id === current ? "s-row active" : "s-row");
+  row.dataset.id = s.id;
+  const a = el("a", s.id === current ? "session active" : "session");
+  a.href = `#${s.id}`;
+  a.dataset.id = s.id;
+  a.dataset.title = sessionTitle(s.title);
+  const p = projectOfSession(s), pname = p ? projectLabel(p) : "";
+  a.title = `${a.dataset.title}${pname ? ` · ${pname}` : ""} · #${s.id}${s.updatedAt ? ` · ${fullTime(s.updatedAt)}` : ""}`;
+  if (s.id === current) a.setAttribute("aria-current", "page");
+  const line = el("span", "s-line");
+  if (p) { const sq = projSq(p); sq.title = pname; line.append(sq); }
+  line.append(el("span", "s-title", a.dataset.title));
+  a.append(line, el("span", "s-time", relTime(s.updatedAt, now)));
+  a.onclick = (e) => { e.preventDefault(); leaveSettings(); openSession(s.id, a.dataset.title); setDrawer(false); };
+  const more = el("button", "s-more");
+  more.type = "button";
+  more.title = t("menu.label");
+  more.setAttribute("aria-label", t("menu.rowLabel", { title: a.dataset.title }));
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  more.append(icon("more"));
+  more.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openMenu(s, more); };
+  row.append(a, more);
+  return row;
+}
+/** A project group's header: color, name, ~/path (a click folds), "+" (a new session there), the fold chevron. */
+function projectHead(g) {
+  const p = g.project, closed = closedProjects.has(p.id), name = projectLabel(p), down = p.available === false;
+  const h = el("div", down ? "proj-head unavailable" : "proj-head");
+  h.dataset.project = p.id;
+  const lab = el("div", "proj-label");
+  lab.append(projSq(p), el("span", "proj-name", name));
+  if (p.display || p.path) lab.append(el("span", "proj-path", p.display || p.path));
+  if (down) lab.append(icon("triangle-alert", "proj-warn"));
+  lab.title = `${p.path || name}${down ? ` · ${projectReasonText(p)}` : ""}`;
+  lab.onclick = () => toggleProject(p.id);
+  const plus = el("button", "proj-btn proj-plus");
+  plus.type = "button";
+  plus.append(icon("plus"));
+  plus.setAttribute("aria-label", t("project.newSession", { name }));
+  // aria-disabled, not disabled: the tooltip saying why must still show
+  if (down) { plus.setAttribute("aria-disabled", "true"); plus.title = t("project.unavailable", { reason: projectReasonText(p) }); }
+  else plus.title = t("project.newSession", { name });
+  plus.onclick = () => { if (!down) newSession(p.id); };
+  const fold = el("button", "proj-btn proj-fold");
+  fold.type = "button";
+  fold.setAttribute("aria-expanded", String(!closed));
+  fold.setAttribute("aria-label", t(closed ? "project.expand" : "project.collapse", { name }));
+  fold.title = fold.getAttribute("aria-label");
+  fold.append(icon("chevron-down"));
+  fold.onclick = () => toggleProject(p.id, true);
+  h.append(lab, plus, fold);
+  return h;
+}
+function toggleProject(id, refocus) {
+  if (closedProjects.has(id)) closedProjects.delete(id); else closedProjects.add(id);
+  saveClosed();
+  renderSessions();
+  if (refocus) { const b = $("sessions").querySelector(`.proj-head[data-project="${CSS.escape(id)}"] .proj-fold`); if (b) b.focus(); }
 }
 /** Keep the header in step with the open session's title (list refresh, state updates), not only on openSession. */
 let lastState = null;
 function syncHeader(state) {
+  // before the early return: with no open session there is nothing to rename and nothing archived
+  $("title-btn").disabled = !current;
+  syncProjectChip();
+  syncNewTarget();
+  const entry = current ? knownSessions().find((s) => s.id === current) : undefined;
+  $("archived-pill").hidden = !isArchived(entry);
   if (!current) return;
   if (state) lastState = state;
-  const t = headerTitle(sessionList.find((s) => s.id === current), state || lastState, extraTitle[current]);
+  const t = headerTitle(entry, state || lastState, extraTitle[current]);
   if ($("title").textContent !== t) $("title").textContent = t;
 }
 const fetchState = (path) => fetch(path, { credentials: "same-origin" });
-let extraTitle = {}; // titles of opened sessions that are older than the list's 200 (from their state)
+let extraTitle = {}; // own titles ("" = none) of opened sessions that are older than the list's 200 (from their state)
 /**
  * Can the session named by #id be opened? The list holds only the most recent 200, so an id outside it is checked
  * with its state endpoint (PiaynLib.checkSession): only a 404 drops it ("missing"); a 401 shows the login form and
  * keeps the #id ("login"); any other failure keeps it and shows an error ("ok").
  */
 async function sessionUsable(id) {
-  const r = await checkSession(id, sessionList, fetchState);
+  const r = await checkSession(id, knownSessions(), fetchState); // a known archived session needs no request
   if (r.status === "login") { showLogin(); return "login"; }
   if (r.status === "missing") return "missing";
-  if (r.status === "error") notice(`세션 #${id} 상태를 확인하지 못했어요 (${r.error}). 다시 연결을 시도합니다.`);
-  if (r.state) extraTitle[id] = titleFromState(r.state);
+  if (r.status === "error") notice(() => t("session.checkFailed", { id, error: r.error }));
+  if (r.state) extraTitle[id] = rawTitleFromState(r.state);
+  if (r.state && typeof r.state.projectId === "string") sessionProjects[id] = r.state.projectId; // the topbar chip
   return "ok";
 }
 async function refreshSessions() {
+  const pl = loadProjects().catch(() => {}); // in parallel; the list renders with whatever projects are known
   ({ sessions: sessionList } = await api("/api/sessions"));
+  if (sessionListFull(sessionList)) projListGen++; else projLists = {}; // see ensureProjectList
+  await pl;
+  // The archived list is loaded while it is shown, and also when the open session is in neither list (e.g. a reload on
+  // the #id of an archived session): then its user-set title and the archived pill are known, and no /state check is needed.
+  // Once per opened session: one outside both lists (older than the 200 most recent) does not reload it on every refresh.
+  const lookup = current && current !== archivedLookup && !knownSessions().some((s) => s.id === current);
+  if (lookup) archivedLookup = current;
+  if (sideView === "archived" || lookup) ({ sessions: archivedList } = await api("/api/sessions?archived=1"));
   // a #hash naming a session that does not exist (deleted, another home, typo: 404): drop it instead of opening a
   // dead stream. A session merely older than the list (200 most recent) is kept.
   const checked = current, usable = current ? await sessionUsable(current) : "ok";
@@ -129,15 +385,16 @@ async function refreshSessions() {
     history.replaceState(null, "", location.pathname + location.search);
   }
   renderSessions();
-  if (!current && sessionList[0]) openSession(sessionList[0].id, sessionTitle(sessionList[0].title));
-  if (!current) { $("title").textContent = "새 세션"; $("col").replaceChildren(); setView(true); }
+  // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
+  const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
+  if (!current) { $("title").textContent = t("session.new"); $("col").replaceChildren(); $("meter").hidden = true; setView(true); }
 }
-// Keep "N분 전" current: only the time texts change, so focus, selection and the search box are untouched. The list is
+// Keep "N minutes ago" current: only the time texts change, so focus, selection and the search box are untouched. The list is
 // rebuilt only when a session moves to another day group (after midnight) and nothing inside it has focus.
 function refreshTimes() {
   if ($("app").hidden) return;
   const now = Date.now(), nav = $("sessions");
-  const byId = new Map(sessionList.map((s) => [s.id, s]));
+  const byId = new Map(knownSessions().map((s) => [s.id, s]));
   let regroup = false, group = "";
   for (const n of nav.children) {
     if (n.classList.contains("group")) { group = n.textContent; continue; }
@@ -145,9 +402,10 @@ function refreshTimes() {
     if (!s) continue;
     const t = n.querySelector(".s-time"), txt = relTime(s.updatedAt, now);
     if (t && t.textContent !== txt) t.textContent = txt;
-    if (dayGroup(s.updatedAt, now) !== group) regroup = true;
+    if (sideView === "recent" && dayGroup(s.updatedAt, now) !== group) regroup = true; // only the Recent view has day groups
   }
-  if (regroup && !nav.contains(document.activeElement)) renderSessions();
+  if (regroup && !nav.contains(document.activeElement) && $("session-menu").hidden) renderSessions(); // never under an open menu
+  if (page === "settings" && settingsTab === "providers" && provider && !pvBusy) renderPvMeta(); // "fetched N minutes ago"
 }
 setInterval(refreshTimes, 60000);
 
@@ -161,15 +419,19 @@ $("search").addEventListener("keydown", (e) => {
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("search").value = ""; renderSessions(); if (mobile.matches) setDrawer(false); if (!mobile.matches) text.focus(); else $("menu").focus(); }
 });
 addEventListener("keydown", (e) => {
-  if ((e.key || "").toLowerCase() !== "k" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey) || $("app").hidden) return;
+  if ((e.key || "").toLowerCase() !== "k" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey) || $("app").hidden || page === "settings" || pk) return;
   e.preventDefault();
   openSidebar();
   $("search").focus();
   $("search").select();
 });
-// back/forward or an edited URL: open the session the #hash names (an unknown one is dropped by refreshSessions)
+// back/forward or an edited URL: open the session the #hash names (an unknown one is dropped by refreshSessions), or
+// settings (#settings, #settings/<tab>; the old #provider is rewritten to #settings/providers in place)
 addEventListener("hashchange", () => {
-  const h = location.hash.slice(1);
+  if (pk) closePicker({ fromPop: true }); // an edited URL (or a Back past the picker's entry): nothing stays over it
+  const h = location.hash.slice(1), tab = settingsRoute(h);
+  if (tab) { showSettings(tab); return; }
+  if (page === "settings") hideSettings(); // Back from settings (or an edited URL) returns to the chat
   if (!/^\d+$/.test(h) || h === current) return;
   // resolveHash returns "stale" if the hash changed again while the list or the id check was loading: then the newer
   // hashchange handles it, and this (earlier) one must not open its session.
@@ -179,30 +441,352 @@ addEventListener("hashchange", () => {
     else if (r === "missing" && current) history.replaceState(null, "", `#${current}`); // no such session (404): stay
   }).catch(() => {});
 });
-async function newSession() { setDrawer(false); const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, "새 세션"); refreshSessions(); if (!mobile.matches) text.focus(); }
-$("new").onclick = newSession;
-$("new-top").onclick = newSession;
+/** A new session in a project (default: the new-session target), opened at once. */
+async function newSession(projectId) {
+  setDrawer(false); leaveSettings(); closeProjectMenu(false);
+  const pid = typeof projectId === "string" ? projectId : newTarget();
+  let r;
+  try { r = await api("/api/sessions", { method: "POST", body: JSON.stringify({ projectId: pid }) }); } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    notice(() => t("project.openFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+    loadProjects().then(renderSessions).catch(() => {}); // a project gone or unusable meanwhile: show its state
+    return;
+  }
+  sessionProjects[r.id] = r.projectId || pid;
+  openSession(r.id, t("session.new"));
+  refreshSessions();
+  if (!mobile.matches) text.focus();
+}
+$("new").onclick = () => newSession();
+$("new-top").onclick = () => newSession();
+/** The new-session buttons name their target project in the tooltip. */
+function syncNewTarget() {
+  const p = projectById(newTarget()), label = p ? t("project.newSessionIn", { name: projectLabel(p) }) : t("session.new");
+  if ($("new").title !== label) { $("new").title = label; $("new-top").title = label; $("new-top").setAttribute("aria-label", label); }
+}
+
+// ---- sidebar views (Recent | Projects | Archived): a radio group; arrows switch at once (cheap, nothing is saved)
+function syncSideView() { for (const b of $("side-view").querySelectorAll("[data-side]")) setRadio(b, b.dataset.side === sideView); }
+async function setSideView(v) {
+  if (v === sideView) return;
+  sideView = v;
+  if (v !== "archived") try { localStorage.setItem("piayn.sideView", v); } catch {}
+  syncSideView();
+  // only the list view changes; the open session stays open
+  if (v === "archived") await refreshSessions().catch((err) => notice(() => t("archived.loadFailed", { error: err.message })));
+  else renderSessions();
+}
+syncSideView();
+radioGroup($("side-view"), (b) => setSideView(b.dataset.side));
+
+// ---- the topbar's project chip: the open session's project (with none open: where the next one goes). A click shows
+// that project's group in the Projects view.
+function syncProjectChip() {
+  const chip = $("proj-chip"), pid = current ? currentProjectId() : newTarget(), p = pid ? projectById(pid) : null;
+  chip.hidden = !p;
+  if (!p) return;
+  const name = projectLabel(p), down = p.available === false;
+  chip.querySelector(".proj-sq").dataset.color = projectColor(p);
+  if ($("proj-chip-name").textContent !== name) $("proj-chip-name").textContent = name;
+  const label = t("project.chip", { name }) + (down ? ` · ${projectReasonText(p)}` : "");
+  chip.title = `${label} · ${p.display || p.path}`;
+  chip.setAttribute("aria-label", label);
+  chip.classList.toggle("warn", down);
+}
+$("proj-chip").onclick = () => {
+  const pid = current ? currentProjectId() : newTarget();
+  if (!pid) return;
+  if (closedProjects.delete(pid)) saveClosed();
+  $("search").value = "";
+  if (sideView !== "projects") { sideView = "projects"; try { localStorage.setItem("piayn.sideView", "projects"); } catch {} syncSideView(); }
+  renderSessions();
+  openSidebar();
+  const h = $("sessions").querySelector(`.proj-head[data-project="${CSS.escape(pid)}"]`);
+  if (h) { h.scrollIntoView({ block: "start" }); h.querySelector(".proj-fold").focus({ preventScroll: true }); }
+};
+
+// ---- the project chooser (the chevron next to "New session"): every project (a click starts a session there) and
+// "Add project…" (the folder picker). Arrow keys / Home / End move, Esc or Tab close it, as in the session menu.
+const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"]')];
+function closeProjectMenu(refocus) {
+  const m = $("project-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  $("new-pick").setAttribute("aria-expanded", "false");
+  removeEventListener("pointerdown", projectMenuOutside, true);
+  if (refocus) $("new-pick").focus();
+}
+function projectMenuOutside(e) { if (!$("project-menu").contains(e.target) && !$("new-pick").contains(e.target)) closeProjectMenu(false); }
+function openProjectMenu() {
+  const m = $("project-menu"), btn = $("new-pick");
+  if (!m.hidden) { closeProjectMenu(true); return; }
+  closeMenu(false);
+  const target = newTarget(), kids = [];
+  for (const p of projects) {
+    const b = el("button", "proj-opt");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.dataset.project = p.id;
+    const txt = el("span", "proj-opt-text"), name = projectLabel(p);
+    txt.append(el("span", "proj-opt-name", name), el("span", "proj-opt-path", p.display || p.path));
+    b.append(projSq(p), txt);
+    if (p.available === false) { b.setAttribute("aria-disabled", "true"); b.title = t("project.unavailable", { reason: projectReasonText(p) }); b.append(icon("triangle-alert", "proj-warn")); }
+    else { b.title = t("project.newSession", { name }); if (p.id === target) b.append(icon("check", "proj-opt-check")); }
+    kids.push(b);
+  }
+  if (kids.length) kids.push(el("div", "menu-sep"));
+  const add = el("button");
+  add.type = "button";
+  add.setAttribute("role", "menuitem");
+  add.dataset.act = "add";
+  add.append(icon("folder-plus"), el("span", "", t("project.add")));
+  kids.push(add);
+  m.replaceChildren(...kids);
+  m.hidden = false;
+  const r = btn.closest(".new-row").getBoundingClientRect(), w = Math.min(Math.max(r.width, 260), innerWidth - 16), h = m.offsetHeight;
+  m.style.width = `${w}px`;
+  m.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+  let top = r.bottom + 4;
+  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  m.style.top = `${top}px`;
+  btn.setAttribute("aria-expanded", "true");
+  addEventListener("pointerdown", projectMenuOutside, true);
+  const items = projectMenuItems();
+  (items.find((b) => b.dataset.project === target) || items[0]).focus();
+  loadProjects().catch(() => {}); // fresher state for the next opening
+}
+$("new-pick").onclick = openProjectMenu;
+$("project-menu").addEventListener("keydown", (e) => {
+  const items = projectMenuItems(), i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeProjectMenu(true); }
+  else if (e.key === "Tab") { e.preventDefault(); closeProjectMenu(true); }
+});
+$("project-menu").addEventListener("click", (e) => {
+  const b = e.target.closest('[role="menuitem"]');
+  if (!b || b.getAttribute("aria-disabled") === "true") return;
+  if (b.dataset.act === "add") { closeProjectMenu(false); setDrawer(false); openPicker("new"); return; }
+  newSession(b.dataset.project);
+});
+$("sessions").addEventListener("scroll", () => closeProjectMenu(false), { passive: true });
+addEventListener("resize", () => closeProjectMenu(false));
+
+// One shared menu for every row. Arrow keys / Home / End move between its items; Esc or Tab closes it and returns focus
+// to the row's ⋯ button. It also closes on a pointer down outside it, a list scroll, the drawer closing and a resize.
+// Its state lives on the element (menu.__btn / __s), so closeMenu is safe before any other script state exists.
+function menuItems() { return [...$("session-menu").querySelectorAll("button")]; }
+function closeMenu(refocus) {
+  const m = $("session-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  const btn = m.__btn;
+  m.__btn = m.__s = null;
+  removeEventListener("pointerdown", menuOutside, true);
+  if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
+}
+function menuOutside(e) { const m = $("session-menu"); if (!m.contains(e.target) && e.target !== m.__btn && !(m.__btn && m.__btn.contains(e.target))) closeMenu(false); }
+function openMenu(s, btn) {
+  const m = $("session-menu");
+  if (!m.hidden && m.__btn === btn) { closeMenu(true); return; } // the same ⋯ again: toggle
+  closeMenu(false);
+  const arch = m.querySelector('[data-act="archive"]');
+  arch.querySelector("use").setAttribute("href", s.archived ? "#i-archive-restore" : "#i-archive");
+  arch.querySelector("span").textContent = t(s.archived ? "menu.unarchive" : "menu.archive");
+  m.__btn = btn; m.__s = s;
+  m.hidden = false;
+  // position:fixed next to the button, kept inside the viewport (opens upwards when there is no room below)
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
+  let top = r.bottom + 4;
+  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  m.style.left = `${left}px`;
+  m.style.top = `${top}px`;
+  btn.setAttribute("aria-expanded", "true");
+  addEventListener("pointerdown", menuOutside, true);
+  menuItems()[0].focus();
+}
+$("session-menu").addEventListener("keydown", (e) => {
+  const items = menuItems(), i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  // Esc is consumed here: it must not also close the drawer or count as an Esc-Esc stop press
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+  else if (e.key === "Tab") { e.preventDefault(); closeMenu(true); }
+});
+$("session-menu").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"), m = $("session-menu");
+  if (!b || !m.__s) return;
+  const s = m.__s, row = m.__btn && m.__btn.closest(".s-row");
+  closeMenu(b.dataset.act !== "rename"); // rename focuses its own input
+  if (b.dataset.act === "rename") renameInRow(s, row);
+  else if (b.dataset.act === "archive") archive(s, !s.archived);
+  else if (b.dataset.act === "delete") removeSession(s);
+});
+$("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
+addEventListener("resize", () => closeMenu(false));
+
+/**
+ * Edit a title in an <input>: Enter or leaving the field saves, Esc cancels (never during IME composition). `done`
+ * guards the second call (Enter, then the blur caused by re-rendering). save(t) gets the normalized title, or nothing
+ * happens when it is empty, too long or unchanged. opts.allowEmpty: an emptied field saves "" (a project's name: back to
+ * the automatic one).
+ */
+function editTitle(input, old, save, finish, opts = {}) {
+  let done = false;
+  const end = async (commit) => {
+    if (done) return;
+    done = true;
+    const t = normalizeTitle(input.value);
+    try { if (commit && (t || opts.allowEmpty) && t !== old) await save(t); } finally { finish(); }
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter") { e.preventDefault(); end(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(false); }
+  });
+  input.addEventListener("blur", () => end(true));
+  input.focus();
+  input.select();
+}
+function renameInRow(s, row) {
+  const a = row && row.querySelector(".session");
+  if (!a) return;
+  const old = rawTitle(s.title);
+  const input = el("input", "s-rename");
+  input.value = old;
+  input.maxLength = 80;
+  input.setAttribute("aria-label", t("session.nameLabel"));
+  input.autocomplete = "off";
+  renaming = s.id;
+  a.replaceWith(input);
+  editTitle(input, old, (t) => renameSession(s.id, t), () => {
+    renaming = null;
+    const focusRow = document.activeElement === input || document.activeElement === document.body;
+    renderSessions();
+    // keyboard users land back on the renamed row's link
+    if (focusRow) { const n = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(s.id)}"] .session`); if (n) n.focus(); }
+  });
+}
+$("title-btn").onclick = () => {
+  if (!current) return;
+  const id = current, btn = $("title-btn"), input = $("title-input");
+  const shown = $("title").textContent, old = shown === t("session.new") ? "" : shown;
+  input.value = old;
+  btn.hidden = true;
+  input.hidden = false;
+  const fresh = input.cloneNode(false); // drop the listeners of an earlier edit
+  input.replaceWith(fresh);
+  fresh.value = old;
+  editTitle(fresh, old, (t) => renameSession(id, t), () => { fresh.hidden = true; btn.hidden = false; if (document.activeElement === fresh || document.activeElement === document.body) btn.focus(); });
+};
+async function renameSession(id, t) {
+  try {
+    const { session } = await api(`/api/sessions/${id}/rename`, { method: "POST", body: JSON.stringify({ title: t }) });
+    let found = false;
+    for (const list of [sessionList, archivedList]) {
+      const i = list.findIndex((x) => x.id === id);
+      if (i >= 0) { list[i] = session; found = true; }
+    }
+    patchProjLists(id, session);
+    if (!found) extraTitle[id] = rawTitle(session.title); // opened via #id, outside the known lists
+    else delete extraTitle[id];
+    renderSessions();
+    syncHeader();
+  } catch (err) { notice(() => t("rename.failed", { error: requestErrorText(err.code, err.message, err.params) })); }
+}
+async function archive(s, archived) {
+  try {
+    await api(`/api/sessions/${s.id}/archive`, { method: "POST", body: JSON.stringify({ archived }) });
+  } catch (err) { notice(() => t(archived ? "archive.failed" : "unarchive.failed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
+  // the archived list is refreshed below only while it is shown: keep the cache in step for the archived pill
+  archivedList = archived ? [{ ...s, archived: true }, ...archivedList.filter((x) => x.id !== s.id)] : archivedList.filter((x) => x.id !== s.id);
+  if (archived) patchProjLists(s.id); // the per-project lists hold active sessions only
+  await refreshSessions().catch(() => {}); // an archived current session stays open (the header shows the archived pill)
+}
+let deleting = null; // the session this tab is deleting: its own `gone` event shows no notice
+async function removeSession(s) {
+  if (!confirm(t(s.id === current && busy ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) }))) return;
+  deleting = s.id;
+  try { await api(`/api/sessions/${s.id}/delete`, { method: "POST" }); } catch (err) { notice(() => t("delete.failed", { error: err.message })); return; } finally { deleting = null; }
+  forgetSession(s.id);
+  await refreshSessions().catch(() => {});
+}
+/** Drop a deleted session everywhere in this tab; if it is the open one, close it (the next refresh opens another). */
+function forgetSession(id) {
+  sessionList = sessionList.filter((x) => x.id !== id);
+  archivedList = archivedList.filter((x) => x.id !== id);
+  patchProjLists(id);
+  delete extraTitle[id];
+  for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } // its uploads (files stay in the workspace)
+  drafts.delete(id);
+  texts.delete(id);
+  if (current !== id) { renderSessions(); return; }
+  if (events) events.close();
+  events = null; current = null; lastState = null;
+  history.replaceState(null, "", location.pathname + location.search);
+  busy = false; queuedCount = 0;
+  hideEscHint();
+  setStatus("status.idle", false);
+  renderAttachments();
+  $("title").textContent = t("session.new");
+  $("col").replaceChildren();
+  $("meter").hidden = true;
+  setView(true);
+  renderSessions();
+}
 
 function openSession(id, title) {
   id = String(id);
-  if (!title) { const s = sessionList.find((x) => x.id === id); title = s ? sessionTitle(s.title) : extraTitle[id] || ""; }
+  if (!title) { const s = knownSessions().find((x) => x.id === id); title = s ? sessionTitle(s.title) : extraTitle[id] || ""; }
   $("title").textContent = title || `#${id}`;
   $("title").title = `#${id}`;
   if (current === id && events && events.readyState !== EventSource.CLOSED) return; // already open: no second stream
+  if (current !== id && current) {
+    if (text.value) texts.set(current, text.value); else texts.delete(current);
+    text.value = texts.get(id) ?? "";
+    autosize();
+  }
+  if (current !== id) texts.delete(id); // restored into the composer (or replaced by text typed with no session open)
   current = id;
-  history.replaceState(null, "", `#${id}`); // replace, not push: reloads and switches don't pile up history entries
-  for (const a of $("sessions").querySelectorAll(".session")) { a.classList.toggle("active", a.dataset.id === id); if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+  syncHash(); // replace, not push: reloads and switches don't pile up history entries (#settings/<tab> stays while settings is open)
+  for (const a of $("sessions").querySelectorAll(".session")) {
+    a.classList.toggle("active", a.dataset.id === id);
+    if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    const row = a.closest(".s-row");
+    if (row) row.classList.toggle("active", a.dataset.id === id);
+  }
   if (events) events.close();
   lastState = null;
+  queuedCount = 0; // the new session's state brings its own queue
+  hideEscHint();
+  renderAttachments(); // drafts are per session
   $("col").replaceChildren(); // a different session: start from an empty log
   setView(true);
   stick = true;
+  $("meter").hidden = true; // until the new session's state arrives
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
+  refreshSessionModel(); // the chip: this session's own model or the default
   events = new EventSource(`/api/sessions/${id}/events`);
   events.onmessage = (ev) => render(JSON.parse(ev.data));
   events.addEventListener("logout", () => { events.close(); showLogin(); }); // server closed the stream: logged out or token rotated
+  // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
+  // Without this, EventSource would keep retrying against a 404.
+  events.addEventListener("gone", () => {
+    const id = current;
+    if (events) events.close();
+    events = null;
+    if (id) { forgetSession(id); if (id !== deleting) notice(() => t("session.deleted")); } // (not for this tab's own delete)
+    refreshSessions().catch(() => {});
+  });
   events.onerror = async () => {
-    setStatus("재연결 중…", false);
+    setStatus("status.reconnecting", false);
     const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
     if (r && r.status === 401) showLogin();
   };
@@ -210,30 +794,68 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown } = window.PiaynLib;
+const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, CALL_STATUS, TOOL } = window.PiaynLib;
 function makeItem(item) {
-  if (item.type === "working") { const n = el("div", "thinking live"); n.setAttribute("role", "status"); n.append(icon("sparkle"), el("span", "shimmer", "생각 중…")); return n; }
+  if (item.type === "working") { const n = el("div", "thinking live"); n.setAttribute("role", "status"); fillItem(n, item); return n; }
   const n = item.type === "tool" ? el("details") : el("div");
-  if (item.type === "tool") n.addEventListener("click", (e) => { if (e.target.closest("summary")) n.dataset.user = "1"; }); // user toggled: keep their choice
+  // user toggled the card (its own summary, not a script call's error row): keep their choice
+  if (item.type === "tool") n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });
   fillItem(n, item);
   return n;
 }
 function fillItem(n, item) {
-  if (item.type === "user") { n.className = item.queued ? "msg-user queued" : "msg-user"; n.replaceChildren(el("div", "bubble", item.text)); return; }
+  if (item.type === "working") { n.replaceChildren(icon("sparkle"), el("span", "shimmer", t("chat.thinking"))); return; }
+  if (item.type === "user") {
+    n.className = item.queued ? "msg-user queued" : "msg-user";
+    // attachments (references only; thumbnails are fetched from the server) above the bubble; an attachment-only
+    // message has no bubble. An unchanged item keeps its node (reconcile), so its <img> is not fetched again.
+    const atts = Array.isArray(item.attachments) ? item.attachments : [];
+    const kids = [];
+    if (atts.length) kids.push(attachmentList(document, current, atts));
+    if (item.text || !atts.length) kids.push(el("div", "bubble", item.text));
+    if (item.queued) {
+      // queued, not yet placed: its mode, and an x that withdraws it (not for a queued compaction/reset write)
+      const meta = el("div", "q-meta");
+      meta.append(icon("clock"), el("span", "", t(item.mode === "steer" ? "queue.metaSteer" : item.mode === "followUp" ? "queue.metaFollowUp" : "queue.metaOther")));
+      if (item.id && (item.mode === "steer" || item.mode === "followUp")) {
+        const x = el("button", "q-withdraw");
+        x.type = "button";
+        x.dataset.qid = item.id;
+        x.title = t("queue.withdraw");
+        x.setAttribute("aria-label", t("queue.withdraw"));
+        x.append(icon("x"));
+        meta.append(x);
+      }
+      kids.push(meta);
+    }
+    n.replaceChildren(...kids);
+    return;
+  }
   if (item.type === "tool") return fillTool(n, item);
-  if (item.type === "assistant") { n.className = `msg-assistant md${item.live ? " live" : ""}`; return fillMarkdown(n, item.text); }
+  if (item.type === "assistant") {
+    n.className = `msg-assistant md${item.live ? " live" : ""}`;
+    // after a language switch: rebuild every block (code blocks carry translated copy / fold labels)
+    if (n.__locale !== I18N.locale()) { n.__locale = I18N.locale(); n.replaceChildren(); }
+    return fillMarkdown(n, item.text);
+  }
   n.className = item.type === "thinking" ? "reasoning" : "note";
-  n.textContent = item.text;
+  // server notes carry a code (+ params): shown in the UI language; text is the server's English fallback
+  const noteKey = item.type === "note" && typeof item.code === "string" ? `note.${item.code}` : "";
+  n.textContent = noteKey && I18N.has(noteKey) ? t(noteKey, item.params || {}) : item.text;
 }
 
 // Answers are rendered as markdown built from DOM nodes (PiaynLib.renderMarkdown, no HTML string parsing). While an answer
-// streams, only blocks whose source changed are replaced, so finished paragraphs and code blocks stay untouched.
+// streams, only blocks whose source changed are replaced, so finished paragraphs and code blocks stay untouched; code
+// blocks whose source is unchanged are not even rebuilt (renderMarkdown gets the shown sources and returns __same
+// stand-ins for them), so only the streaming fence is highlighted again on each tick.
 function fillMarkdown(n, text) {
-  const blocks = renderMarkdown(document, text);
   const old = Array.from(n.childNodes);
+  const blocks = renderMarkdown(document, text, old.map((o) => o.__src));
   blocks.forEach((b, i) => {
+    if (b.__same) return; // same source as old[i] (which exists: its __src was in prev): keep it
     if (!old[i]) n.append(b);
-    else if (old[i].__src !== b.__src) old[i].replaceWith(b);
+    // a replaced code block keeps the user's expanded fold: through streaming ticks and when its fence closes
+    else if (old[i].__src !== b.__src) { carryFold(old[i], b); old[i].replaceWith(b); }
   });
   for (const extra of old.slice(blocks.length)) extra.remove();
 }
@@ -257,16 +879,40 @@ async function copyText(s) {
   if (focus && focus.focus) focus.focus();
   return ok;
 }
+// Withdraw one queued message. The bubble goes away with the next SSE state (its key q:<id> vanishes). The text is not
+// put back into the composer: the bubble shows display-masked text, which can differ from what was typed.
+async function withdraw(path, btn, quiet) {
+  const sid = current;
+  if (btn) btn.disabled = true;
+  try {
+    const { withdrawn } = await api(`/api/sessions/${sid}/${path}`, { method: "DELETE" });
+    if (!withdrawn && !quiet && sid === current) notice(() => t("queue.alreadySent"));
+  } catch (err) {
+    if (sid === current) notice(() => t("queue.withdrawFailed", { error: err.message }));
+    if (btn) btn.disabled = false;
+  }
+}
+$("withdraw-all").onclick = () => current && withdraw("queue", null, true);
 $("col").addEventListener("click", async (e) => {
+  const w = e.target.closest(".q-withdraw");
+  if (w) { if (!w.disabled && current) withdraw(`queue/${w.dataset.qid}`, w, false); return; }
+  const f = e.target.closest(".cb-fold");
+  if (f) {
+    const w = f.closest(".codeblock"), open = w.dataset.fold !== "open";
+    setFold(w, open, true); // by hand: carryFold keeps it through streaming ticks and the fence's close
+    // collapsing a long block whose top is above the view: bring its top back instead of leaving the reader far below it
+    if (!open && w.getBoundingClientRect().top < $("log").getBoundingClientRect().top) w.scrollIntoView({ block: "start" });
+    return;
+  }
   const b = e.target.closest(".cb-copy");
   if (!b) return;
   const code = b.closest(".codeblock").querySelector("pre code");
   const ok = await copyText(code.textContent);
   const label = b.querySelector("span");
   b.replaceChildren(icon(ok ? "check" : "alert"), label);
-  label.textContent = ok ? "복사됨" : "복사 실패";
+  label.textContent = t(ok ? "code.copied" : "code.copyFailed");
   clearTimeout(b.__t);
-  b.__t = setTimeout(() => { b.replaceChildren(icon("copy"), label); label.textContent = "복사"; }, 1500);
+  b.__t = setTimeout(() => { b.replaceChildren(icon("copy"), label); label.textContent = t("code.copy"); }, 1500);
 });
 
 // Tool card: <details> collapsed once completed, expanded while running and on failure (error / interrupted) unless
@@ -285,7 +931,8 @@ function fillTool(n, item) {
   s.replaceChildren(...parts);
   s.title = sm.target;
   const body = n.querySelector(".tool-body") || n.appendChild(el("div", "tool-body"));
-  const argsSig = JSON.stringify(item.args ?? {});
+  if (item.name === "codemode") { fillScript(body, item); return; }
+  const argsSig = I18N.locale() + JSON.stringify(item.args ?? {}); // hunk headers are translated: a language switch rebuilds
   if (body.__args !== argsSig) { // arguments are final once the call streamed in; rebuild the diff only if they changed
     body.__args = argsSig;
     const hunks = toolHunks(item.name, item.args);
@@ -293,24 +940,92 @@ function fillTool(n, item) {
     const head = hunks.length ? [diffView(hunks)] : item.name === "bash" || item.name === "read" ? [] : [el("pre", "args", JSON.stringify(item.args ?? {}, null, 2))];
     body.replaceChildren(...head, ...(pre ? [pre] : []));
   }
-  const out = item.output || (item.status === "running" ? "(실행 중…)" : item.status === "pending" ? "" : "(출력 없음)");
+  const out = item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" ? "" : t("tool.noOutput"));
   let pre = body.querySelector(".term");
   if (!pre) pre = body.appendChild(el("pre", "term"));
   if (pre.textContent !== out) pre.textContent = out;
   pre.hidden = out === "";
 }
+// Code mode card (a script): the highlighted script (the markdown code block: copy button, fold over 40 lines), the
+// script's tool calls (one row each, keyed by call id and updated in place: status, verb, target, duration, an error
+// badge with the text, a running bash call's output tail), then the script's output.
+/** Rows the server keeps before the gap when a script made over 256 calls (codemode.ts MAX_CALL_ROWS, first 50). */
+const CALL_ROWS_HEAD = 50;
+function fillScript(body, item) {
+  const code = typeof (item.args && item.args.code) === "string" ? item.args.code : "";
+  const sig = I18N.locale() + code + (item.status === "pending" ? "\u0000open" : "");
+  let block = body.querySelector(":scope > .codeblock");
+  if (body.__args !== sig) {
+    body.__args = sig;
+    const nb = codeBlock(document, "js", code, item.status === "pending");
+    nb.classList.add("script");
+    nb.querySelector(".cb-lang").textContent = t("tool.script");
+    if (block) { carryFold(block, nb); block.replaceWith(nb); } else body.prepend(nb);
+    block = nb;
+  }
+  const calls = Array.isArray(item.calls) ? item.calls : [];
+  let list = body.querySelector(":scope > .calls");
+  if (!list) { list = el("ol", "calls"); block.after(list); }
+  list.hidden = !calls.length;
+  list.setAttribute("aria-label", t("tool.callsLabel", { n: calls.length }));
+  const loc = I18N.locale();
+  // Over 256 calls the server keeps the first CALL_ROWS_HEAD rows and the last ones (codemode.ts codemodeCalls): the
+  // "N more calls not shown" line sits in the gap, where the missing calls were.
+  const dropped = Number(item.callsDropped) || 0;
+  const rows = dropped ? [...calls.slice(0, CALL_ROWS_HEAD), { gap: dropped }, ...calls.slice(CALL_ROWS_HEAD)] : calls;
+  const fillRow = (li, c) => { if (c.gap) li.textContent = t("tool.callsDropped", { count: c.gap }); else fillCall(li, c); };
+  reconcile(list, rows.map((c) => (c.gap ? "gap" : `c:${c.id}`)), rows, rows.map((c) => loc + JSON.stringify(c)), (c) => { const li = el("li", c.gap ? "calls-more" : "call"); fillRow(li, c); return li; }, fillRow);
+  const out = item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" ? "" : t("tool.noOutput"));
+  let pre = body.querySelector(":scope > .term");
+  if (!pre) { pre = el("pre", "term"); body.append(pre); }
+  pre.setAttribute("aria-label", t("tool.output"));
+  if (pre.textContent !== out) pre.textContent = out;
+  pre.hidden = out === "";
+}
+function fillCall(li, c) {
+  const tool = TOOL[c.name];
+  const verb = tool ? t(tool.verb) : c.name || t("tool.verb.generic");
+  const status = CALL_STATUS[c.status] ? c.status : "pending";
+  li.dataset.status = status;
+  const word = status === "error" ? t("tool.badge.error") : t(`tool.call.${status}`);
+  const row = el("div", "call-row");
+  row.append(icon(CALL_STATUS[status], "cst"), icon(tool ? tool.icon : "wrench", "cti"), el("span", "verb", verb), el("code", "target", c.target || ""));
+  const d = fmtDuration(c.durationMs);
+  if (d) row.append(el("span", "dur", d));
+  if (status === "error" || status === "cancelled") row.append(el("span", `badge badge-${status === "error" ? "danger" : "muted"}`, word));
+  li.title = `${verb} ${c.target || ""} · ${word}${c.error ? `\n${c.error}` : ""}`;
+  const kids = [row];
+  if (c.error) {
+    // a short one-line error is shown as is; a longer one folds behind its first line
+    const first = c.error.split("\n")[0];
+    if (first === c.error && c.error.length <= 80) kids.push(el("div", "call-err", c.error));
+    else {
+      const det = el("details", "call-err");
+      det.append(el("summary", "", first), el("pre", "", c.error));
+      kids.push(det);
+    }
+  }
+  if (status === "running" && c.output) kids.push(el("pre", "term mini", c.output));
+  // an open error stays open across updates of the row
+  const wasOpen = li.querySelector(".call-err") && li.querySelector(".call-err").open;
+  li.replaceChildren(...kids);
+  if (wasOpen && li.querySelector(".call-err")) li.querySelector(".call-err").open = true;
+}
 function diffView(hunks) {
   const d = el("div", "diff");
   d.setAttribute("role", "table");
-  d.setAttribute("aria-label", "diff");
+  d.setAttribute("aria-label", t("diff.label"));
   for (const h of hunks) {
     if (h.header) d.append(el("div", "hunk", h.header));
-    for (const l of h.lines) {
+    const segLines = hunkSegments(h); // write cards: highlighted by file extension (one pass per card); edits: plain
+    h.lines.forEach((l, k) => {
       const ln = el("div", `ln ${l.t}`);
-      ln.append(el("span", "g", l.t === "add" ? "+" : l.t === "del" ? "−" : " "), el("span", "", l.s));
+      const body = el("span");
+      if (segLines) appendSegs(document, body, segLines[k] || []); else body.textContent = l.s;
+      ln.append(el("span", "g", l.t === "add" ? "+" : l.t === "del" ? "−" : " "), body);
       d.append(ln);
-    }
-    if (h.more) d.append(el("div", "hunk", `… ${h.more}줄 더`));
+    });
+    if (h.more) d.append(el("div", "hunk", t("diff.more", { count: h.more })));
   }
   return d;
 }
@@ -318,12 +1033,15 @@ function diffView(hunks) {
 // Auto-scroll only while the reader is at the bottom; scrolling up stops it, scrolling back down resumes it.
 let stick = true;
 $("log").addEventListener("scroll", () => { const log = $("log"); stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80; }, { passive: true });
-function setStatus(text, working) {
-  $("status").textContent = text;
-  $("foot-status").textContent = text;
-  for (const d of [$("status-dot"), $("foot-dot")]) d.classList.toggle("dot-busy", !!working);
+let statusKey = "status.idle";
+/** Status word in the top bar, by dictionary key (kept, so a language switch re-renders it). */
+function setStatus(key, working) {
+  statusKey = key;
+  $("status").textContent = t(key);
+  $("status-dot").classList.toggle("dot-busy", !!working);
 }
-/** "생각 중…" shimmer while the agent works and nothing else shows progress (no streaming text, no running tool). */
+setStatus("status.idle", false);
+/** "Thinking…" shimmer while the agent works and nothing else shows progress (no streaming text, no running tool). */
 function working(state) {
   if (!state.busy) return false;
   const last = state.items[state.items.length - 1];
@@ -333,24 +1051,49 @@ function working(state) {
   return true;
 }
 let lastModel = "";
+/** The empty state's model: the one the open session's next message uses (the chip's), else the default. */
+function readyModelText() {
+  let r = null;
+  try { r = chipRef().ref; } catch { r = null; } // before the chip's state exists (start-up)
+  return r ? `${r.provider}/${r.modelId}` : lastModel;
+}
 function setView(empty) {
   root.dataset.view = empty ? "empty" : "chat";
-  $("empty-sub").textContent = lastModel;
+  $("empty-sub").textContent = providerReady ? readyModelText() : anyConfigured ? blockText() : t("empty.noModel");
+}
+// Top-bar usage meter (PiaynLib.meterView): token totals (hidden below 900px), context fullness bar and %, full numbers
+// in the tooltip. The bar width is set through CSSOM (style.width), which CSP style-src 'self' allows.
+function renderMeter(usage) {
+  const v = meterView(usage), m = $("meter");
+  m.hidden = !v;
+  if (!v) return;
+  if ($("meter-tokens").textContent !== v.text) $("meter-tokens").textContent = v.text;
+  $("meter-ctx").hidden = v.pct === null;
+  if (v.pct !== null) { $("meter-fill").style.width = `${v.pct}%`; $("meter-pct").textContent = v.pctText; }
+  m.dataset.level = v.level;
+  m.title = v.title;
 }
 function render(state) {
   const log = $("log");
-  const items = working(state) ? [...state.items, { type: "working" }] : state.items;
-  const keys = itemKeys(state.items);
-  if (items.length > keys.length) keys.push("working");
-  reconcile($("col"), keys, items, items.map((it) => JSON.stringify(it)), makeItem, fillItem);
-  lastModel = state.model || lastModel;
+  queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
+  // The "thinking" row goes before the queued bubbles (they wait for the work it stands for). summarize always puts
+  // queued items last, so splitting at the first one is exact.
+  const qi = state.items.findIndex((i) => i.queued);
+  const done = qi < 0 ? state.items : state.items.slice(0, qi);
+  const items = [...state.items], keys = itemKeys(state.items);
+  if (working({ ...state, items: done })) { items.splice(done.length, 0, { type: "working" }); keys.splice(done.length, 0, "working"); }
+  // the locale is part of every signature: after a language switch each node is refilled in place (open cards stay open)
+  const loc = I18N.locale();
+  reconcile($("col"), keys, items, items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
   syncHeader(state);
   setView(items.length === 0);
   if (stick) log.scrollTop = log.scrollHeight;
   busy = !!state.busy;
-  setStatus(busy ? "작업 중" : "대기", busy);
-  $("foot-model").textContent = state.model;
-  $("foot-model").title = state.model;
+  if (!busy) hideEscHint();
+  setStatus(busy ? "status.working" : "status.idle", busy);
+  renderMeter(state.usage);
+  // the footer shows the server's default (the next message's model, /api/me), not this session's last one
+  $("title").title = current ? `#${current}${state.model && state.model !== lastModel ? ` · ${t("session.lastModel", { model: state.model })}` : ""}` : "";
   syncComposer();
 }
 
@@ -358,29 +1101,91 @@ function render(state) {
 const text = $("text");
 function autosize() { text.style.height = "auto"; text.style.height = `${Math.min(text.scrollHeight, 200)}px`; }
 function syncComposer() {
-  const has = text.value.trim() !== "";
-  $("send").disabled = sending || !has;
-  $("send").hidden = busy && !has; // while the agent works an empty composer shows Stop instead of Send
+  const atts = draft();
+  const pending = atts.some((a) => a.status === "reading" || a.status === "uploading"), failed = atts.some((a) => a.status === "error");
+  const has = text.value.trim() !== "" || atts.some((a) => a.status === "done");
+  $("send").disabled = sending || !has || pending || failed || !providerReady;
+  const blocked = providerReady ? "" : blockText();
+  $("send").hidden = busy && !has && !pending && !failed; // while the agent works an empty composer shows Stop instead of Send
+  $("attach").disabled = !providerReady;
+  const sendLabel = !providerReady ? blocked : pending ? t("send.waitUpload") : failed ? t("send.fixFailed") : t("send");
+  if ($("send").title !== sendLabel) $("send").title = sendLabel;
+  if ($("send").getAttribute("aria-label") !== t("send")) $("send").setAttribute("aria-label", t("send"));
   $("stop").hidden = !busy;
+  // Stop also withdraws every queued message (pi-durable's abort): say so while there are some.
+  const stopLabel = t(queuedCount ? "stop.withQueue" : "stop");
+  if ($("stop").title !== stopLabel) { $("stop").title = stopLabel; $("stop").setAttribute("aria-label", stopLabel); }
+  $("queue-bar").hidden = !busy && queuedCount === 0;
+  $("queue-count").textContent = queuedCount ? t("queue.count", { count: queuedCount }) : "";
+  $("withdraw-all").hidden = queuedCount === 0;
+  text.placeholder = !providerReady ? blocked : busy ? t(busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
 }
-function notice(msg) { $("notice").textContent = msg || ""; $("notice").hidden = !msg; }
+// steer / follow-up: Enter sends in the selected mode (no extra key chord: Tab is focus navigation, Alt/Ctrl+Enter
+// collide with IMEs and OS shortcuts). Remembered across reloads; the default "steer" is the old behavior.
+function setBusyMode(m) {
+  busyMode = m;
+  try { localStorage.setItem("piayn-busy-mode", m); } catch {}
+  for (const b of $("queue-bar").querySelectorAll(".seg-btn")) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
+  syncComposer();
+  syncSettingsGeneral();
+}
+for (const b of $("queue-bar").querySelectorAll(".seg-btn")) b.onclick = () => { setBusyMode(b.dataset.mode); if (!mobile.matches) text.focus(); };
+setBusyMode(busyMode);
+/** The notice line above the composer: an error (red) by default, kind "info" for a neutral note. */
+// msg may be a function returning the text (what callers pass): relocalize() calls it again after a language switch.
+let noticeMsg = "", noticeKind;
+function notice(msg, kind) {
+  noticeMsg = msg || ""; noticeKind = kind;
+  const shown = typeof msg === "function" ? msg() : msg || "";
+  $("notice").textContent = shown; $("notice").hidden = !shown; $("notice").classList.toggle("info", kind === "info");
+}
 text.addEventListener("input", () => { autosize(); syncComposer(); });
 text.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); } };
 
 $("form").onsubmit = async (e) => {
   e.preventDefault();
-  const value = text.value;
-  if (!value.trim() || sending) return;
+  if (sending) return;
+  if (!providerReady) {
+    await refreshMe().catch(() => {}); // another tab or device may have configured it since
+    if (!providerReady) { notice(() => blockText(), "info"); return; }
+  }
+  // The first attachment may be creating the session right now (ensureSession's shared promise): wait for it, so the
+  // text and the files go to that one session instead of a second one made here. Read the draft only after that.
+  if (!current && creating) { try { await creating; } catch { /* ensureSession below tries again */ } }
+  if (sending) return; // another submit went first while this one waited
+  const value = text.value, atts = draft();
+  if (atts.some((a) => a.status === "reading" || a.status === "uploading")) { notice(() => t("send.waitUpload")); return; }
+  if (atts.some((a) => a.status === "error")) { notice(() => t("send.fixFailed")); return; }
+  const done = atts.filter((a) => a.status === "done");
+  if (!value.trim() && !done.length) return;
   sending = true;
   syncComposer();
   notice("");
   try {
-    if (!current) { const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, sessionTitle(value.slice(0, 80))); }
-    await api(`/api/sessions/${current}/messages`, { method: "POST", body: JSON.stringify({ text: value, requestId: uuid() }) });
+    // (attachments imply an open session: addFiles created it). ensureSession, not an inline POST: a file dropped while
+    // this create is in flight joins the same session.
+    const sid = current || await ensureSession(rawTitle(value.slice(0, 80)));
+    const body = { text: value, requestId: uuid(), whenBusy: busyMode };
+    if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
+    const res = await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
     if (text.value === value) { text.value = ""; autosize(); } // clear only after the server accepted it
+    else if (texts.get(sid) === value) texts.delete(sid); // switched away meanwhile: the parked copy was sent, drop it
+    // exactly the sent attachments leave the draft (files added meanwhile stay)
+    const sent = new Set(done.map((a) => a.key));
+    if (done.length) { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !sent.has(a.key))); renderAttachments(); }
+    if (res.images && res.images.skipped > 0 && !vision) notice(() => t("send.imagesSkipped"), "info");
     stick = true;
+    if (sid === current) refreshSessionModel();
   } catch (err) {
-    notice(`전송 실패: ${err.message} (입력한 내용은 그대로 있어요)`);
+    // nothing is cleared: the text and the uploaded attachments stay in the draft for another try
+    if (err.code === "provider_unconfigured" || err.code === "model_unavailable" || err.code === "needs_sign_in") {
+      // changed meanwhile (another tab, a refresh that dropped the model, an expired sign-in): re-read the server's view
+      const p = err.params || {};
+      const why = () => err.code === "needs_sign_in" ? t("err.needs_sign_in") : err.code === "provider_unconfigured" ? (p.model ? t("err.provider_unconfigured") : t("send.noProvider"))
+        : p.provider && p.provider !== "cliproxyapi" ? t("err.model_unavailable") : t("send.modelUnavailable", { model: p.model || t("model.none") });
+      notice(() => t("send.kept", { message: why() }), "info");
+      refreshMe().catch(() => {});
+    } else notice(() => t("send.failed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally {
     sending = false;
     syncComposer();
@@ -389,15 +1194,1983 @@ $("form").onsubmit = async (e) => {
 };
 // empty state: a suggestion fills the composer (it is not sent until you press Enter)
 for (const b of document.querySelectorAll(".chip-btn")) b.onclick = () => { text.value = b.textContent; autosize(); syncComposer(); text.focus(); };
-$("stop").onclick = () => current && api(`/api/sessions/${current}/abort`, { method: "POST" });
+// ---- attachments: attach button, paste and drag-and-drop. Each file is uploaded at once (one at a time per tab) into
+// workspace/uploads/<session>/ (POST /uploads, JSON + base64: the global application/json rule stays), and the next
+// message references the uploaded ones. Drafts are per session and in memory; a failed send keeps them. Removing a chip
+// only removes it from the draft: the file stays in the workspace (there is no delete route).
+// (state declared at the top: drafts, draft and the attachment helpers are used before this section)
+const canRetry = (a) => !!a.file && (RETRYABLE.has(a.code) || a.code === "login");
+function attMeta(a) {
+  if (a.status === "error") return a.code === "login" ? t("att.loginRequired") : uploadErrorText(a.code, a.detail);
+  return a.status === "reading" ? t("att.reading") : a.status === "uploading" ? t("att.uploading", { percent: Math.round((a.progress || 0) * 100) }) : a.status === "done" ? formatBytes(a.size) : "";
+}
+// One chip per entry, rebuilt only when its status changes; progress ticks only rewrite the meta text, and a done
+// chip's thumbnail <img> is never recreated (no refetch on every render).
+function chipFor(a) {
+  if (a.li && a.li.__st === a.status) { a.meta.textContent = attMeta(a); return a.li; }
+  const li = el("li", "att-chip");
+  li.dataset.status = a.status;
+  li.__st = a.status;
+  li.title = a.status === "error" ? `${a.display} · ${attMeta(a)}` : a.display;
+  const url = a.status === "done" && a.image ? uploadUrl(current, a.name) : undefined;
+  let thumb;
+  if (url) { thumb = el("img", "att-thumb"); thumb.src = url; thumb.alt = ""; }
+  else { thumb = el("span", "att-thumb"); thumb.append(icon(a.status === "error" ? "alert" : a.status === "done" ? "file" : "loader")); }
+  const t = el("div", "att-text");
+  a.meta = el("span", "att-meta", attMeta(a));
+  t.append(el("span", "att-name", a.display), a.meta);
+  li.append(thumb, t);
+  if (a.status === "error" && canRetry(a)) {
+    const r = el("button", "icon-btn");
+    r.type = "button";
+    r.title = t("att.retry");
+    r.setAttribute("aria-label", t("att.retryLabel", { name: a.display }));
+    r.append(icon("rotate-ccw"));
+    r.onclick = () => { Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 }); enqueueUpload(a.sid, a); renderAttachments(); };
+    li.append(r);
+  }
+  const x = el("button", "icon-btn");
+  x.type = "button";
+  x.title = t("att.remove");
+  x.setAttribute("aria-label", t("att.removeLabel", { name: a.display }));
+  x.append(icon("x"));
+  x.onclick = () => {
+    a.removed = true;
+    if (a.xhr) a.xhr.abort();
+    const list = drafts.get(a.sid) || [];
+    const i = list.indexOf(a);
+    if (i >= 0) list.splice(i, 1);
+    renderAttachments();
+    if (!mobile.matches) text.focus();
+  };
+  li.append(x);
+  a.li = li;
+  return li;
+}
+function renderAttachments() {
+  const list = draft(), ul = $("attachments");
+  ul.hidden = list.length === 0;
+  ul.replaceChildren(...list.map(chipFor));
+  syncComposer();
+}
+const touched = (sid) => { if (sid === current) renderAttachments(); };
+// One shared promise: files added before the first session exists all go into the one it creates.
+function ensureSession(title) {
+  if (current) return Promise.resolve(current);
+  creating ??= (async () => {
+    const pid = newTarget();
+    const { id, projectId } = await api("/api/sessions", { method: "POST", body: JSON.stringify({ projectId: pid }) });
+    sessionProjects[id] = projectId || pid;
+    openSession(id, title || t("session.new"));
+    refreshSessions().catch(() => {});
+    return String(id);
+  })().finally(() => { creating = null; });
+  return creating;
+}
+async function addFiles(files, pasted) {
+  if (!files.length) return;
+  if (!providerReady) { notice(() => t("att.noProvider"), "info"); return; }
+  let sid;
+  try { sid = await ensureSession(); } catch (err) { notice(() => t("att.sessionFailed", { error: err.message })); return; }
+  const list = drafts.get(sid) || [];
+  drafts.set(sid, list);
+  for (const file of files) {
+    if (list.length >= MAX_ATTACH) { notice(() => uploadErrorText("too_many_attachments")); break; }
+    const name = pasted ? pasteName(file.name, file.type, new Date()) : file.name || "file";
+    const a = { key: ++attKey, sid, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0 };
+    list.push(a);
+    if (file.size > uploadMax) { Object.assign(a, { status: "error", code: "too_large", file: null }); continue; }
+    enqueueUpload(sid, a);
+  }
+  touched(sid);
+}
+function enqueueUpload(sid, a) { uploadChain = uploadChain.then(() => upload(sid, a)).catch(() => {}); }
+/** detail: the server's message, shown only for a code without a text of its own (texts are made when rendered). */
+function failUpload(a, code, detail) { Object.assign(a, { status: "error", code, detail }); }
+function upload(sid, a) {
+  return new Promise((resolve) => {
+    if (a.removed || !a.file) { resolve(); return; }
+    const fr = new FileReader();
+    fr.onerror = () => { failUpload(a, "bad_data"); touched(sid); resolve(); };
+    fr.onload = () => {
+      if (a.removed) { resolve(); return; }
+      const r = String(fr.result || "");
+      const data = r.slice(r.indexOf(",") + 1); // "data:<type>;base64,<data>"
+      const xhr = new XMLHttpRequest(); // XHR, not fetch: upload progress. Same-origin POST: the browser sends Origin.
+      a.xhr = xhr;
+      a.status = "uploading";
+      touched(sid);
+      xhr.open("POST", `/api/sessions/${sid}/uploads`);
+      xhr.setRequestHeader("content-type", "application/json");
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) { a.progress = e.loaded / e.total; if (sid === current && a.meta) a.meta.textContent = attMeta(a); } };
+      xhr.onload = () => {
+        a.xhr = null;
+        let body = {};
+        try { body = JSON.parse(xhr.responseText || "{}"); } catch {}
+        if (xhr.status === 201 && body.name) Object.assign(a, { status: "done", name: body.name, display: body.display || a.display, size: body.size, image: !!body.image, file: null });
+        else if (xhr.status === 401) { failUpload(a, "login"); showLogin(); }
+        else failUpload(a, body.code || `http_${xhr.status}`, body.error || `HTTP ${xhr.status}`);
+        touched(sid);
+        resolve();
+      };
+      xhr.onerror = () => { a.xhr = null; failUpload(a, "network"); touched(sid); resolve(); };
+      xhr.onabort = () => { a.xhr = null; resolve(); }; // removed by the user: nothing to show
+      xhr.send(JSON.stringify({ name: a.uploadName, data }));
+    };
+    fr.readAsDataURL(a.file);
+  });
+}
+$("attach").onclick = () => $("file-input").click();
+$("file-input").onchange = () => { const files = [...$("file-input").files]; $("file-input").value = ""; addFiles(files, false); };
+// Pasted files (screenshots): uploaded as attachments. When the clipboard also has text (e.g. copied from an office
+// app, which adds a picture of it), the text is pasted as usual too.
+text.addEventListener("paste", (e) => {
+  const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+  if (!files.length) return;
+  if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+  addFiles(files, true);
+});
+// Drag and drop anywhere in the window (a drop that misses the composer must never navigate to the file).
+const hasFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = $("app").hidden ? "none" : "copy";
+  if (!$("app").hidden) $("form").classList.add("dragover");
+});
+addEventListener("dragleave", (e) => { if (!e.relatedTarget || !document.documentElement.contains(e.relatedTarget)) $("form").classList.remove("dragover"); });
+addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  $("form").classList.remove("dragover");
+  if (!$("app").hidden) addFiles([...e.dataTransfer.files], false);
+});
+
+function stop() {
+  const id = current;
+  if (!id) return;
+  api(`/api/sessions/${id}/abort`, { method: "POST" }).catch((err) => { if (id === current) notice(() => t("stop.failed", { error: err.message })); });
+}
+$("stop").onclick = stop;
+
+// Esc twice within 1 s while the agent works stops it (and, like Stop, withdraws the queued messages). Never during
+// IME composition (Esc cancels the composition there) or key auto-repeat; the Esc that closes the drawer or clears
+// the search box is consumed by those handlers (defaultPrevented / stopPropagation) and does not count. Idle: nothing.
+function hideEscHint() { escAt = 0; clearTimeout(escTimer); $("esc-hint").hidden = true; }
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
+  if ($("app").hidden || !busy || !current || page === "settings" || pk || document.body.classList.contains("drawer-open")) return;
+  const now = performance.now();
+  if (escAt && now - escAt <= 1000) { e.preventDefault(); hideEscHint(); stop(); return; }
+  escAt = now;
+  const h = $("esc-hint");
+  h.textContent = queuedCount ? t("esc.hintQueue", { count: queuedCount }) : t("esc.hint");
+  h.hidden = false;
+  clearTimeout(escTimer);
+  escTimer = setTimeout(hideEscHint, 1000);
+});
+
+
+// ---- settings (#settings/<tab>): one dialog over the app with three tabs ----------------------------------------------
+// providers: the built-in providers and the CLIProxyAPI card (address + key, the fetched model list, its default model);
+// models: the default model and its thinking level; general: language, theme, the busy-input mode. Opening pushes a
+// history entry (the phone's Back button closes it); switching tabs replaces it (Back never steps through tabs).
+// The CLIProxyAPI key field is write-only: it is sent once in the POST body and then cleared; it never goes into texts,
+// drafts, localStorage, the URL, notice() or the console. GET /api/provider never returns it.
+const { SETTINGS_TABS, settingsRoute } = window.PiaynLib;
+let settingsTab = "providers", settingsOpener = null;
+const stTabs = () => [...$("st-tabs").querySelectorAll('[role="tab"]')];
+/** Show settings on a tab (or switch tabs while it is open); independent of data-view, so SSE renders cannot close it. */
+function showSettings(tab) {
+  tab = SETTINGS_TABS.includes(tab) ? tab : "providers";
+  const opening = page !== "settings";
+  if (opening) {
+    const a = document.activeElement;
+    settingsOpener = a && a !== document.body ? a : null; // focus returns here on close
+    page = "settings";
+    closeMenu(false);
+    closeModelMenu(false);
+    hideEscHint();
+    $("settings").hidden = false;
+    $("settings-btn").setAttribute("aria-expanded", "true");
+    setDrawer(false); // also makes the sidebar and the chat inert
+  }
+  selectTab(tab, opening);
+}
+/** Selects a tab: its panel shows, its data loads, the URL names it (replaced: no history entry per tab). */
+function selectTab(tab, focus) {
+  settingsTab = tab;
+  for (const b of stTabs()) {
+    const on = b.dataset.tab === tab;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+    $(b.getAttribute("aria-controls")).hidden = !on;
+  }
+  $("st-tabs").setAttribute("aria-orientation", mobile.matches ? "horizontal" : "vertical");
+  if (focus) $(`st-tab-${tab}`).focus();
+  if (tab === "providers") loadProvider();
+  else if (tab === "models") loadSettingsModels();
+  else if (tab === "projects") loadSettingsProjects();
+  else syncSettingsGeneral();
+  const want = `#settings/${tab}`;
+  if (location.hash !== want) history.replaceState(history.state, "", want);
+}
+/** Closes the dialog without touching the history (Back, an edited URL, or a session opened while it is open). */
+function hideSettings() {
+  if (page !== "settings") return;
+  page = "chat";
+  $("settings").hidden = true;
+  $("settings-btn").setAttribute("aria-expanded", "false");
+  syncInert();
+  $("pv-start").hidden = true; // only right after the first setup, never on a later visit
+  closeFlow(); // leaving the page cancels a running sign-in (frees its callback port on the server)
+  // focus back where settings was opened from (the gear, the footer model, a link); on phones the gear sits in the
+  // closed drawer (inert), so the menu button that opens the drawer gets it
+  const o = settingsOpener;
+  settingsOpener = null;
+  if (o && o.isConnected && !o.closest("[inert]") && o.getClientRects().length) o.focus();
+  else if (mobile.matches) $("menu").focus();
+  else text.focus();
+}
+/** The URL hash for what is shown: #settings/<tab> while settings is open, else #<open session>. */
+function syncHash() {
+  const want = page === "settings" ? `#settings/${settingsTab}` : current ? `#${current}` : "";
+  if (location.hash !== want) history.replaceState(history.state, "", want || location.pathname + location.search);
+}
+function openSettings(tab) {
+  if (page === "settings") { selectTab(tab, true); return; }
+  history.pushState({ piaynSettings: 1 }, "", `#settings/${tab}`); // pushed: the phone's Back button closes it
+  showSettings(tab);
+}
+function closeSettings() {
+  if (page !== "settings") return;
+  if (history.state && history.state.piaynSettings) { history.back(); return; } // hashchange closes it
+  hideSettings();
+  syncHash();
+}
+/** Opening a session (list click, new session, search Enter) leaves settings without growing the history. */
+function leaveSettings() { if (page === "settings") { hideSettings(); syncHash(); } }
+// the gear: the providers tab while something needs attention there (its dot), else the tab used last
+$("settings-btn").onclick = () => openSettings(!anyConfigured || meNeedsSignIn > 0 ? "providers" : settingsTab);
+$("foot-model-btn").onclick = () => openSettings("models");
+$("setup-cta").onclick = () => openSettings("providers");
+// the setup bar's link: a missing default model is chosen in the model menu, everything else in settings > providers
+$("setup-link").onclick = () => { if (needsChoice()) openModelMenu(); else openSettings("providers"); };
+$("st-close").onclick = closeSettings;
+$("st-backdrop").onclick = closeSettings;
+$("pv-start").onclick = closeSettings;
+$("st-tabs").addEventListener("click", (e) => { const b = e.target.closest('[role="tab"]'); if (b) selectTab(b.dataset.tab, false); });
+// a tablist: arrows (either orientation) / Home / End move and select (automatic activation; panels are cheap)
+$("st-tabs").addEventListener("keydown", (e) => {
+  const tabs = stTabs(), i = tabs.indexOf(document.activeElement);
+  const k = { ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" }[e.key];
+  if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  selectTab(tabs[stepIndex(tabs.length, i, k)].dataset.tab, true);
+});
+mobile.addEventListener("change", () => { if (page === "settings") $("st-tabs").setAttribute("aria-orientation", mobile.matches ? "horizontal" : "vertical"); });
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || page !== "settings" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+  const a = document.activeElement;
+  // only a filled search box keeps its Esc (it clears itself first; its own handler normally stops it before here).
+  // Every other field (the CLIProxyAPI address, the key, a sign-in answer) cancels the sign-in / closes settings.
+  if (a && a.tagName === "INPUT" && a.type === "search" && a.value) return;
+  e.preventDefault();
+  if (settingsTab === "providers" && flowActive()) { const pid = flow.provider; closeFlow(); const b = $("prov-list").querySelector(`.prov-row[data-id="${CSS.escape(pid)}"] .prov-actions button`); if (b) b.focus(); return; } // innermost first: the sign-in card
+  closeSettings();
+});
+$("pv-q").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("pv-q").value) { e.preventDefault(); e.stopPropagation(); $("pv-q").value = ""; applyFilter(); }
+});
+$("pv-q").addEventListener("input", applyFilter);
+$("pv-url").placeholder = "http://127.0.0.1:8317";
+$("pv-url").addEventListener("input", () => { $("pv-url").dataset.dirty = "1"; clearPvLocalError(); syncPvButtons(); });
+$("pv-key").addEventListener("input", () => { clearPvLocalError(); syncPvButtons(); });
+/** A check made in the page (empty key, bad address): kept over reloads until the fields change. */
+function setPvLocalError(msg) { pvLocalError = msg; showPvError(msg); }
+function clearPvLocalError() { if (pvLocalError) { pvLocalError = ""; showPvError(""); } }
+
+/** /api/me: the next message's model, whether a provider is configured, image support, the upload cap. */
+let lastMe = null;
+function applyMe(me) {
+  me = me || {};
+  lastMe = me;
+  // configured: any provider (CLIProxyAPI or built-in); modelState: whether the default model can be sent with
+  // (old servers without the field: configured means ready). The open session may use its own model (sessionInfo).
+  anyConfigured = me.provider ? me.provider.configured !== false : true;
+  meConfigured = me.providers ? Number(me.providers.configured) || 0 : anyConfigured ? 1 : 0;
+  meNeedsSignIn = me.providers ? Number(me.providers.needsSignIn) || 0 : 0;
+  meState = me.provider && typeof me.provider.modelState === "string" ? me.provider.modelState : anyConfigured ? "ok" : "provider_unconfigured";
+  meDefault = me.provider && me.provider.default ? me.provider.default : null;
+  mePinned = !!(me.provider && me.provider.pinned);
+  providerReady = blockState() === "ok";
+  lastModel = me.model || "";
+  const foot = $("foot-model");
+  foot.textContent = lastModel || t("model.unset");
+  foot.classList.toggle("unset", !lastModel || !providerReady);
+  $("foot-model-btn").title = lastModel ? t("foot.modelTitle", { model: lastModel }) : t("foot.modelSetup");
+  meVision = me.vision !== false;
+  if (Number(me.uploadMax) > 0) uploadMax = Number(me.uploadMax);
+  syncReady();
+  if (page === "settings" && settingsTab === "models") renderSettingsModels();
+  // the default may have changed (another tab, a sign-in): the open session's chip follows it
+  const sig = JSON.stringify([meDefault, mePinned, meState]);
+  if (sig !== meSig) {
+    meSig = sig;
+    if (current) refreshSessionModel();
+    if (anyConfigured) loadModels().then(renderChip).catch(() => {}); // model names for the chip (cached 30 s)
+  }
+}
+async function refreshMe() {
+  const r = await fetch("/api/me", { credentials: "same-origin" });
+  if (r.status === 401) { showLogin(); return; }
+  if (r.ok) applyMe(await r.json());
+}
+
+async function loadProvider() {
+  loadProviders(); // the built-in providers list (in parallel)
+  try { provider = await api("/api/provider"); } catch (err) { if (err.message !== "unauthorized") showPvError(() => providerErrorText("network")); return; }
+  renderProvider();
+  await refreshMe().catch(() => {}); // composer, setup bar, footer model: the page may show a change made elsewhere
+}
+/** Back to this tab: catch up with changes made in another tab or device (provider set up, default model changed). */
+function catchUp() {
+  if (pvBusy || pvModelBusy || flowActive()) return; // never under a running sign-in (its card holds typed input)
+  if (page !== "settings") refreshMe().catch(() => {});
+  else if (settingsTab === "providers") loadProvider();
+  else if (settingsTab === "models") loadSettingsModels();
+  else if (settingsTab === "projects") loadSettingsProjects();
+  else refreshMe().catch(() => {});
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUp(); });
+addEventListener("focus", catchUp);
+
+// msg may be a function returning the text: kept in pvErrorMsg so relocalize() shows it again in the new language
+let pvErrorMsg = "";
+function showPvError(msg) {
+  pvErrorMsg = msg || "";
+  const shown = typeof msg === "function" ? msg() : msg || "";
+  $("pv-error").textContent = shown; $("pv-error").hidden = !shown;
+}
+function renderPvMeta() {
+  const st = providerStatus(provider, Date.now()), m = $("pv-meta");
+  m.textContent = st.meta;
+  m.className = `pv-meta ${st.level === "ok" ? "" : st.level}`.trim();
+}
+function selectedModel() { return provider && provider.model ? provider.model.current : null; }
+function syncPvButtons() {
+  const p = provider || {};
+  const locked = !!p.managedExternally;
+  const dirty = $("pv-url").dataset.dirty === "1" || $("pv-key").value !== "";
+  for (const id of ["pv-url", "pv-key", "pv-save"]) $(id).disabled = pvBusy || locked;
+  const r = $("pv-refresh");
+  r.disabled = pvBusy || locked || !p.modelCount && !p.keyStored || dirty;
+  r.title = t(dirty ? "pv.refreshDirty" : "pv.refreshTitle");
+}
+function renderProvider() {
+  const p = provider || {};
+  const st = providerStatus(p, Date.now());
+  const url = $("pv-url");
+  if (url.dataset.dirty !== "1" && document.activeElement !== url) url.value = p.baseUrl || (p.modelCount ? "" : "http://127.0.0.1:8317");
+  const key = $("pv-key");
+  key.placeholder = st.keyPlaceholder; // the value itself is never written here
+  $("pv-key-hint").textContent = st.keyHint;
+  renderPvMeta();
+  const err = p.lastError ? () => providerErrorText(p.lastError.code, p.lastError.message, p.lastError.params) : p.status === "error" && p.error ? () => t("pv.configUnusable", { error: p.error }) : "";
+  if (!pvBusy) showPvError(pvLocalError || err);
+  const legacy = $("pv-legacy");
+  if (p.managedExternally) { legacy.hidden = false; legacy.textContent = t("pv.legacyExternal"); }
+  else if (p.managed === false) { legacy.hidden = false; legacy.textContent = p.envVar ? t("pv.legacyHandEnv", { name: p.envVar }) : t("pv.legacyHand"); }
+  else legacy.hidden = true;
+  // current model + lock
+  const m = p.model || {};
+  const models = Array.isArray(p.models) ? p.models : [];
+  $("pv-current-name").textContent = m.current ? modelLabel(m.current, models) : t("model.unset");
+  $("pv-current-id").textContent = m.current || "";
+  const lock = $("pv-lock"), lt = m.pinned ? lockText(m.source, m.current) : "";
+  lock.textContent = lt;
+  lock.hidden = !lt;
+  const msg = $("pv-model-msg");
+  if (m.savedMissing && m.saved) { msg.hidden = false; msg.className = "pv-meta warn"; msg.textContent = t("pv.savedMissing", { saved: m.saved, current: modelLabel(m.current, models) }); }
+  // list: rebuilt only when it changed; otherwise filtered and re-marked in place (focus and scroll survive)
+  const sig = modelsSig(models);
+  if (sig !== pvSig) {
+    pvSig = sig;
+    pvLastQ = null;
+    $("pv-models").replaceChildren(modelListDom(document, groupModels(models), selectedModel()));
+    rowById.clear();
+    for (const row of $("pv-models").querySelectorAll("label[data-id]")) rowById.set(row.dataset.id, row);
+  }
+  setRowsLocked(rowsLocked());
+  markSelected(selectedModel());
+  applyFilter();
+  syncPvButtons();
+}
+/**
+ * Rows locked while a request runs or the model is pinned: aria-disabled, not the disabled property, so the focused
+ * row keeps keyboard focus (a disabled radio drops it to <body>). The change handler refuses locked rows.
+ */
+function setRowsLocked(on) {
+  for (const row of rowById.values()) {
+    const input = row.querySelector("input");
+    if (on) input.setAttribute("aria-disabled", "true"); else input.removeAttribute("aria-disabled");
+    row.classList.toggle("locked", on);
+  }
+}
+const rowsLocked = () => pvBusy || pvModelBusy || !!(provider && (provider.managedExternally || (provider.model && provider.model.pinned)));
+function markSelected(id) {
+  for (const [rid, row] of rowById) {
+    const on = rid === id;
+    row.classList.toggle("selected", on);
+    const input = row.querySelector("input");
+    if (input.checked !== on) input.checked = on;
+  }
+}
+function applyFilter() {
+  const models = (provider && provider.models) || [];
+  const q = $("pv-q").value;
+  const keep = filterModels(models, q);
+  for (const [id, row] of rowById) row.hidden = !keep.has(id);
+  const qChanged = q.trim() !== pvLastQ;
+  for (const g of $("pv-models").children) {
+    const rows = [...g.querySelectorAll("label[data-id]")];
+    g.hidden = rows.length > 0 && rows.every((r) => r.hidden);
+    // The non-chat group: opens while a search matches in it; with no search it keeps the user's own state (or opens
+    // when it holds the selected model). Only a changed query or a rebuilt list sets it; an ordinary re-render never does.
+    if (g.tagName === "DETAILS" && qChanged) {
+      const sel = selectedModel();
+      const want = q.trim() !== "" ? !g.hidden : pvGroupOpen || rows.some((r) => r.dataset.id === sel);
+      if (g.open !== want) { g.__auto = true; g.open = want; } // its toggle event is not the user's
+    }
+  }
+  pvLastQ = q.trim();
+  const empty = $("pv-empty");
+  if (!models.length) { empty.hidden = false; empty.textContent = t("pv.emptyList"); }
+  else if (!keep.size) { empty.hidden = false; empty.textContent = t("pv.noMatch", { query: q.trim() }); }
+  else empty.hidden = true;
+}
+/** Busy look of the clicked button while the request runs (up to the server's 15 s timeout). */
+function pvBusyUi(on, btn) {
+  pvBusy = on;
+  $("pv-form").setAttribute("aria-busy", String(on));
+  if (btn) {
+    if (on) { btn.__kids = [...btn.childNodes]; btn.replaceChildren(icon("loader", "spin"), el("span", "", t("pv.loading"))); }
+    else if (btn.__kids) { btn.replaceChildren(...btn.__kids); btn.__kids = null; }
+  }
+  if (on) { showPvError(""); $("pv-meta").className = "pv-meta"; $("pv-meta").textContent = t("pv.loadingMeta"); }
+  syncPvButtons();
+  setRowsLocked(on || rowsLocked());
+}
+/** After a save or refresh (inputs were disabled, so focus fell to <body>): where the keyboard should continue. */
+function pvRefocus(target) {
+  const a = document.activeElement;
+  if (target && !target.disabled && page === "settings" && settingsTab === "providers" && (!a || a === document.body)) target.focus();
+}
+const PV_FIELD = { invalid_url: "pv-url", key_required: "pv-key", bad_key: "pv-key", unauthorized: "pv-key" };
+async function pvRequest(path, body, btn) {
+  if (pvBusy) return;
+  const wasReady = providerReady;
+  pvLocalError = "";
+  pvBusyUi(true, btn);
+  try {
+    const res = await api(path, { method: "POST", body: JSON.stringify(body) });
+    $("pv-key").value = ""; // the key is gone from the page once the server has it
+    delete $("pv-url").dataset.dirty;
+    provider = res;
+    pvBusyUi(false, btn);
+    renderProvider();
+    await refreshMe().catch(() => {});
+    modelsAt = 0; loadProviders(); // the CLIProxyAPI card's status line and the model menu
+    const m = $("pv-meta");
+    m.className = "pv-meta ok";
+    const warning = providerWarningText(res);
+    m.textContent = t("pv.loaded", { count: Number(res.modelCount) || 0, model: modelLabel(res.model && res.model.current, res.models) }) + (warning ? ` · ${warning}` : "");
+    if (!wasReady && providerReady) $("pv-start").hidden = false;
+    const sel = rowById.get(selectedModel());
+    pvRefocus(sel && !sel.hidden ? sel.querySelector("input") : btn);
+  } catch (err) {
+    // the typed key stays, so a wrong address can be fixed without typing it again
+    pvBusyUi(false, btn);
+    if (err.message === "unauthorized" && !err.code) return; // login form shown
+    const why = () => providerErrorText(err.code || "network", err.code ? err.message : "", err.params);
+    showPvError(why);
+    await loadProvider(); // lastError / last good list from the server
+    showPvError(why);
+    pvRefocus($(PV_FIELD[err.code] || "") || btn);
+  }
+}
+$("pv-form").onsubmit = (e) => {
+  e.preventDefault();
+  const n = normalizeBaseUrl($("pv-url").value);
+  if (!n.ok) { setPvLocalError(() => providerErrorText(n.code)); $("pv-url").focus(); return; }
+  const key = $("pv-key").value.trim();
+  const sameBase = provider && provider.baseUrl === n.url;
+  if (!key && !(provider && provider.keyStored && sameBase)) {
+    const baseChanged = !!(provider && provider.keyStored);
+    setPvLocalError(() => providerErrorText("key_required", "", { baseChanged }));
+    $("pv-key").focus();
+    return;
+  }
+  $("pv-url").value = n.url;
+  pvRequest("/api/provider", key ? { baseUrl: n.url, apiKey: key } : { baseUrl: n.url }, $("pv-save"));
+};
+$("pv-refresh").onclick = () => pvRequest("/api/provider/refresh", {}, $("pv-refresh"));
+$("pv-models").addEventListener("toggle", (e) => {
+  const g = e.target;
+  if (!g || g.tagName !== "DETAILS") return;
+  if (g.__auto) { g.__auto = false; return; } // set by applyFilter, not by the user
+  if (!$("pv-q").value.trim()) pvGroupOpen = g.open;
+}, true);
+// Arrow keys move focus between visible rows without choosing (a native radio group would save a new default for every
+// session on each step); Space or Enter chooses the focused row, as does a click.
+$("pv-models").addEventListener("keydown", (e) => {
+  const input = e.target;
+  if (!input || input.name !== "pv-model" || e.altKey || e.ctrlKey || e.metaKey) return;
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (step || e.key === "Home" || e.key === "End") {
+    e.preventDefault();
+    const rows = [...$("pv-models").querySelectorAll("label[data-id]")].filter((r) => r.offsetParent !== null);
+    const i = rows.findIndex((r) => r.contains(input));
+    const j = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, i + step));
+    if (rows[j]) { const next = rows[j].querySelector("input"); next.focus(); next.scrollIntoView({ block: "nearest" }); }
+  } else if (e.key === "Enter") { e.preventDefault(); if (!input.checked) input.click(); }
+});
+$("pv-models").addEventListener("change", async (e) => {
+  const input = e.target;
+  if (!input || input.name !== "pv-model") return;
+  const id = input.value, prev = selectedModel();
+  if (rowsLocked()) { markSelected(prev); return; }
+  const msg = $("pv-model-msg");
+  const info = ((provider && provider.models) || []).find((m) => m.id === id);
+  if (info && info.hidden && !confirm(t("pv.hiddenConfirm", { model: modelLabel(id, provider.models) }))) {
+    markSelected(prev);
+    (rowById.get(prev) || rowById.get(id)).querySelector("input").focus();
+    return;
+  }
+  markSelected(id);
+  pvModelBusy = true;
+  setRowsLocked(true);
+  try {
+    const res = await api("/api/provider/model", { method: "POST", body: JSON.stringify({ model: id }) });
+    if (provider && provider.model) { provider.model.current = res.model; provider.model.saved = res.model; provider.model.savedMissing = false; provider.model.source = "saved"; }
+    pvModelBusy = false;
+    renderProvider();
+    msg.hidden = false;
+    msg.className = "pv-meta ok";
+    const warning = providerWarningText(res);
+    msg.textContent = t("pv.modelChanged", { model: modelLabel(res.model, provider && provider.models) }) + (warning ? ` (${warning})` : "") + (info && info.hidden ? ` · ${t("pv.hiddenWarn")}` : "");
+    if (info && info.hidden) msg.className = "pv-meta warn";
+    await refreshMe().catch(() => {});
+  } catch (err) {
+    pvModelBusy = false;
+    markSelected(prev);
+    renderProvider();
+    msg.hidden = false;
+    msg.className = "pv-meta error";
+    msg.textContent = providerErrorText(err.code || "network", err.code ? err.message : "", err.params);
+  }
+});
+
+// ---- built-in providers (GET /api/providers), sign-in cards, the composer's model chip and menu ----------------------
+// The providers page lists every built-in provider below the CLIProxyAPI card (the custom provider, the form above).
+// A sign-in runs in one inline card at a time (POST /login -> long-poll GET /login/<flow>?after=<seq> -> answers);
+// closing the card, leaving the page or the tab cancels it, which frees its callback port on the server. Typed answers
+// stay in their input only until sent: never kept in variables, texts, storage, notices or the console.
+const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
+// /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
+// model_unavailable | needs_sign_in), the default itself and whether --model pins it.
+let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
+let provRows = null, provLoading = null, provMsg = null, provLegacyOpen = false;
+let flow = null; // the sign-in card: { provider, name, type, id, seq, events, pending, state, error, warnings, defaultSet, def, answered, answerErr, busy, el }
+// The open session's next model (GET /api/sessions/:id/model): its own (modelSet) or the default. sessionGen drops
+// answers that arrive after a newer request or a session switch.
+let sessionInfo = null, sessionGen = 0;
+let modelRows = null, modelsAt = 0, modelsLoading = null, modelMsg = null;
+let codeModeState = null; // {mode, pinned} from GET /api/models (Settings > Models' code mode)
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The state of what the next message would use: the open session's model once known, else the default's. */
+function blockState() { return current && sessionInfo && sessionInfo.sid === current ? sessionInfo.state || "ok" : meState; }
+function blockText() { return blockReason(blockState(), meConfigured, !!chipRef().ref) || t("send.blockReason"); }
+/** No model at all while some provider is set up: the way out is choosing one in the model menu. */
+const needsChoice = () => blockState() === "provider_unconfigured" && meConfigured > 0 && !chipRef().ref;
+/** Composer, setup bar, empty state, badge and chip from the current state. */
+function syncReady() {
+  const st = blockState();
+  providerReady = st === "ok";
+  const attention = !anyConfigured || meNeedsSignIn > 0;
+  $("settings-btn").classList.toggle("badge-dot", attention);
+  $("st-tab-providers").classList.toggle("badge-dot", attention);
+  $("setup-bar").hidden = providerReady;
+  $("setup-text").textContent = providerReady ? "" : blockText();
+  $("setup-link").textContent = t(st === "needs_sign_in" ? "model.sign_in_link" : needsChoice() ? "model.choose_link" : "setup.link");
+  $("setup-cta").hidden = anyConfigured;
+  $("empty-sub").textContent = providerReady ? readyModelText() : anyConfigured ? blockText() : t("empty.noModel");
+  // images: the open session's model once known (it may differ from the default), else the default's (/api/me)
+  vision = current && sessionInfo && sessionInfo.sid === current && typeof sessionInfo.vision === "boolean" ? sessionInfo.vision : meVision;
+  const at = t(vision ? "att.title" : "att.titleNoVision");
+  $("attach").title = at;
+  $("attach").setAttribute("aria-label", at);
+  syncComposer();
+  renderChip();
+}
+async function refreshSessionModel() {
+  const sid = current, gen = ++sessionGen;
+  if (!sid) { sessionInfo = null; syncReady(); return; }
+  let info = null;
+  try { info = { sid, ...(await api(`/api/sessions/${sid}/model`)) }; } catch { info = null; }
+  if (gen !== sessionGen || sid !== current) return;
+  sessionInfo = info;
+  syncReady();
+  if (!$("model-menu").hidden) renderModelMenu();
+}
+
+// -- providers list
+function setProvMsg(fn, kind) {
+  provMsg = fn ? { fn, kind } : null;
+  const m = $("prov-msg");
+  m.hidden = !fn;
+  m.textContent = fn ? fn() : "";
+  m.className = `pv-meta ${kind || ""}`.trim();
+}
+function loadProviders() {
+  provLoading ??= api("/api/providers")
+    .then((r) => { provRows = Array.isArray(r.providers) ? r.providers : []; renderProvRows(); })
+    .catch((err) => { if (err.message !== "unauthorized" || err.code) setProvMsg(() => t("prov.load_failed", { error: errText(err.code, err.message) }), "error"); })
+    .finally(() => { provLoading = null; });
+  return provLoading;
+}
+function provButton(label, iconName, onclick, cls) {
+  const b = el("button", `btn btn-sm ${cls || "btn-outline"}`);
+  b.type = "button";
+  b.append(icon(iconName), el("span", "", label));
+  b.onclick = onclick;
+  return b;
+}
+function provRow(r) {
+  const row = el("div", "prov-row");
+  row.setAttribute("role", "listitem");
+  row.dataset.id = r.id;
+  const st = providerRowStatus(r);
+  const head = el("div", "prov-head"), txt = el("div", "prov-text"), name = el("span", "prov-name");
+  const dot = el("span", "prov-dot");
+  dot.dataset.tone = st.tone;
+  name.append(dot, el("span", "", r.name));
+  if (r.legacy) name.append(el("span", "tag", t("prov.legacy")));
+  const status = el("span", "prov-status", st.text + (r.configured && r.modelCount ? ` · ${t("prov.models_n", { count: r.modelCount })}` : ""));
+  status.dataset.tone = st.tone;
+  txt.append(name, status);
+  const hint = st.envManaged ? t("prov.env_hint") : r.extra && !r.configured ? t(`prov.extra.${r.extra}`) : "";
+  if (hint) txt.append(el("span", "prov-hint", hint));
+  const acts = el("div", "prov-actions");
+  if (r.oauth) acts.append(provButton(signInText(r), "log-in", () => startFlow(r, "oauth"), !r.configured || r.needsSignIn ? "btn-primary" : "btn-outline"));
+  if (r.apiKeyLogin) acts.append(provButton(t("prov.api_key"), "key", () => startFlow(r, "api_key"), !r.configured && !r.oauth ? "btn-primary" : "btn-outline"));
+  if (st.canLogout) acts.append(provButton(t("prov.logout"), "log-out", () => logoutProvider(r), "btn-ghost"));
+  head.append(txt, acts);
+  row.append(head);
+  if (flow && flow.provider === r.id && flow.el) row.append(flow.el);
+  return row;
+}
+/** Rows for the search box; the sign-in card moves into its new row (its typed input and focus survive). */
+function renderProvRows() {
+  const custom = (provRows || []).find((r) => r.kind === "custom");
+  if (custom) {
+    const st = providerRowStatus(custom), s = $("pv-card-status");
+    s.textContent = st.text + (custom.configured && custom.modelCount ? ` · ${t("prov.models_n", { count: custom.modelCount })}` : "");
+    s.dataset.tone = st.tone;
+  }
+  if (!provRows) return;
+  const q = $("prov-q").value, shown = filterProviders(sortProviders(provRows), q);
+  $("pv-card").hidden = !!custom && !shown.includes(custom);
+  const focused = flow && flow.el && flow.el.contains(document.activeElement) ? document.activeElement : null;
+  const builtins = shown.filter((r) => r.kind !== "custom"), legacy = builtins.filter((r) => r.legacy);
+  const kids = builtins.filter((r) => !r.legacy).map(provRow);
+  if (legacy.length) {
+    const d = el("details", "prov-legacy");
+    d.open = provLegacyOpen || !!q.trim() || legacy.some((r) => flow && flow.provider === r.id);
+    d.append(el("summary", "", t("prov.legacy_group", { count: legacy.length })), ...legacy.map(provRow));
+    d.addEventListener("toggle", () => { if (!$("prov-q").value.trim()) provLegacyOpen = d.open; });
+    kids.push(d);
+  }
+  $("prov-list").replaceChildren(...kids);
+  if (focused && focused.isConnected) focused.focus();
+  const empty = $("prov-empty");
+  empty.hidden = shown.length > 0;
+  if (!shown.length) empty.textContent = t("prov.no_match", { query: q.trim() });
+}
+$("prov-q").addEventListener("input", renderProvRows);
+$("prov-q").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("prov-q").value) { e.preventDefault(); e.stopPropagation(); $("prov-q").value = ""; renderProvRows(); }
+});
+// the CLIProxyAPI card: open while it is the only way in (nothing configured) or as the user left it
+try { $("pv-card").open = localStorage.getItem("piayn-pv-card") === "1"; } catch {}
+$("pv-card").addEventListener("toggle", () => { try { localStorage.setItem("piayn-pv-card", $("pv-card").open ? "1" : "0"); } catch {} });
+$("prov-check").onclick = async () => {
+  const b = $("prov-check"), label = b.querySelector("span");
+  if (b.disabled) return;
+  b.disabled = true;
+  label.textContent = t("prov.checking");
+  try {
+    const r = await api("/api/providers/check", { method: "POST", body: "{}" });
+    provRows = Array.isArray(r.providers) ? r.providers : provRows;
+    renderProvRows();
+    const late = !!(r.sweep && r.sweep.timedOut);
+    setProvMsg(() => t(late ? "prov.check_timeout" : "prov.checked"), late ? "warn" : "ok");
+    refreshMe().catch(() => {});
+  } catch (err) {
+    if (err.message !== "unauthorized" || err.code) setProvMsg(() => t("prov.action_failed", { error: errText(err.code, err.message, err.params) }), "error");
+  } finally { b.disabled = false; label.textContent = t("prov.check"); }
+};
+async function logoutProvider(r) {
+  if (!confirm(t("prov.logout_confirm", { name: r.name }))) return;
+  try {
+    const res = await api(`/api/providers/${encodeURIComponent(r.id)}/logout`, { method: "POST", body: "{}" });
+    const fallback = Array.isArray(res.warnings) && res.warnings.includes("env_fallback");
+    setProvMsg(() => t("prov.logged_out", { name: r.name }) + (fallback ? ` · ${t("warn.env_fallback")}` : ""), fallback ? "warn" : "ok");
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    setProvMsg(() => t("prov.action_failed", { error: errText(err.code, err.message, err.params) }), "error");
+  }
+  afterProviderChange();
+}
+/** After a sign-in, logout or CLIProxyAPI change: the list, /api/me, the models and the open session's chip. */
+function afterProviderChange() {
+  modelsAt = 0;
+  loadProviders();
+  refreshMe().catch(() => {});
+  if (current) refreshSessionModel();
+  if (modelRows) loadModels(true).then(() => { renderChip(); if (!$("model-menu").hidden) renderModelMenu(); if (page === "settings" && settingsTab === "models") renderSettingsModels(); }).catch(() => {});
+}
+
+// -- sign-in card
+const flowActive = () => !!(flow && (flow.state === "running" || flow.state === "starting"));
+function cancelFlowId(id, keepalive) {
+  fetch(`/api/providers/login/${id}/cancel`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}", keepalive: !!keepalive }).catch(() => {});
+}
+/** Close the card; a running sign-in is cancelled. */
+function closeFlow() {
+  const f = flow;
+  if (!f) return;
+  flow = null;
+  if ((f.state === "running" || f.state === "starting") && f.id) cancelFlowId(f.id);
+  if (f.state === "running" || f.state === "starting") f.state = "closed"; // ends its poll loop
+  if (f.el) f.el.remove();
+}
+addEventListener("pagehide", () => { if (flow && flow.id && flow.state === "running") cancelFlowId(flow.id, true); });
+async function startFlow(r, type) {
+  closeFlow(); // one card at a time
+  const f = { provider: r.id, name: r.name, type, id: "", seq: 0, events: [], pending: "", state: "starting", answered: new Map(), el: el("div", "flow-card") };
+  f.el.setAttribute("role", "group");
+  flow = f;
+  renderFlow(f);
+  renderProvRows();
+  try {
+    const res = await api(`/api/providers/${encodeURIComponent(r.id)}/login`, { method: "POST", body: JSON.stringify({ type }) });
+    if (flow !== f) { if (res.flowId) cancelFlowId(res.flowId); return; }
+    f.id = res.flowId;
+    f.state = "running";
+  } catch (err) {
+    if (flow !== f) return;
+    if (err.message === "unauthorized" && !err.code) { closeFlow(); return; }
+    f.state = "failed";
+    f.error = { code: err.code || "login_failed", detail: err.code ? "" : String(err.message || "") };
+    renderFlow(f);
+    return;
+  }
+  renderFlow(f);
+  pollFlow(f);
+}
+function mergeFlow(f, snap) {
+  for (const ev of Array.isArray(snap.events) ? snap.events : []) if (ev && ev.seq > f.seq) { f.events.push(ev); f.seq = ev.seq; }
+  if (Number(snap.seq) > f.seq) f.seq = Number(snap.seq);
+  f.pending = snap.pending || "";
+  f.state = snap.state === "done" || snap.state === "failed" ? snap.state : "running";
+  f.error = snap.error;
+  f.warnings = Array.isArray(snap.warnings) ? snap.warnings : [];
+  f.defaultSet = !!snap.defaultSet;
+  f.def = snap.default || null;
+}
+async function pollFlow(f) {
+  while (flow === f && f.state === "running") {
+    const t0 = Date.now(), before = `${f.seq}|${f.pending}|${f.state}`;
+    let snap;
+    try { snap = await api(`/api/providers/login/${f.id}?after=${f.seq}`); } catch (err) {
+      if (flow !== f) return;
+      if (err.code === "flow_gone") { f.state = "failed"; f.error = { code: "flow_gone", detail: "" }; renderFlow(f); return; }
+      if (err.message === "unauthorized" && !err.code) return;
+      await pause(2000);
+      continue;
+    }
+    if (flow !== f || f.state !== "running") return;
+    mergeFlow(f, snap);
+    const same = `${f.seq}|${f.pending}|${f.state}` === before;
+    if (!same) renderFlow(f); // an empty long-poll (about every 25 s) leaves the card, its focus and a "Copied" label alone
+    if (same && Date.now() - t0 < 1000) await pause(1000); // never a tight loop
+  }
+  if (flow === f && f.state === "done") afterProviderChange();
+}
+// Focusable parts of the card that survive a rebuild: found again by selector and position (an option by its id).
+const FLOW_FOCUS = [".flow-x", ".flow-opt", ".flow-copy", ".flow-link", ".flow-submit", ".flow-retry", ".flow-detail summary"];
+function flowFocusKey(box) {
+  const a = document.activeElement;
+  if (!a || !box.contains(a)) return null;
+  for (const sel of FLOW_FOCUS) {
+    const n = a.closest(sel);
+    if (n && box.contains(n)) return { sel, opt: n.dataset.opt, i: [...box.querySelectorAll(sel)].indexOf(n) };
+  }
+  return null;
+}
+function restoreFlowFocus(box, k) {
+  if (!k) return false;
+  const all = [...box.querySelectorAll(k.sel)];
+  const n = k.opt !== undefined ? all.find((x) => x.dataset.opt === k.opt) : all[k.i];
+  if (!n) return false;
+  n.focus();
+  return true;
+}
+/** The card from the flow's events; what is typed in the open answer field and the focused control are carried over. */
+function renderFlow(f) {
+  if (!f.el) return;
+  const old = f.el.querySelector("[data-answer]");
+  const keep = old ? { pid: old.dataset.answer, value: old.value, focus: document.activeElement === old } : null;
+  const fk = flowFocusKey(f.el);
+  f.el.setAttribute("aria-label", t("flow.title", { name: f.name }));
+  const head = el("div", "flow-head");
+  head.append(el("span", "flow-title", t("flow.title", { name: f.name })));
+  const x = el("button", "icon-btn flow-x");
+  x.type = "button";
+  const xl = t(flowActive() && flow === f ? "flow.cancel" : "flow.close");
+  x.title = xl;
+  x.setAttribute("aria-label", xl);
+  x.append(icon("x"));
+  x.onclick = () => {
+    const pid = f.provider;
+    closeFlow();
+    const b = $("prov-list").querySelector(`.prov-row[data-id="${CSS.escape(pid)}"] .prov-actions button`);
+    if (b) b.focus();
+  };
+  head.append(x);
+  const body = el("div", "flow-body");
+  for (const ev of f.events) {
+    const n = ev.kind === "prompt" ? promptDom(f, ev) : flowNoticeDom(document, ev);
+    if (n) body.append(n);
+  }
+  const foot = el("div", "flow-foot");
+  if (f.state === "starting" || (f.state === "running" && !f.pending)) foot.append(icon("loader", "spin"), el("span", "", t("flow.waiting")));
+  else if (f.state === "done") {
+    foot.classList.add("ok");
+    foot.append(icon("check"), el("span", "", t("flow.done")));
+    const notes = [];
+    if (f.defaultSet) notes.push(t("warn.default_set", { model: f.def ? `${f.def.provider}/${f.def.modelId}` : "" }));
+    if ((f.warnings || []).includes("short_key")) notes.push(t("warn.short_key"));
+    for (const n of notes) foot.append(el("p", "flow-note", n));
+  } else if (f.state === "failed") {
+    const code = (f.error && f.error.code) || "login_failed";
+    foot.classList.add("error");
+    foot.append(icon("alert"), el("span", "", flowErrorText(code)));
+    const detail = f.error && f.error.detail && f.error.detail !== code ? String(f.error.detail) : "";
+    if (detail) {
+      const d = el("details", "flow-detail");
+      d.append(el("summary", "", t("flow.details")), el("pre", "", detail));
+      foot.append(d);
+    }
+    const retry = provButton(t("flow.retry"), "rotate-ccw", () => { const r = (provRows || []).find((x) => x.id === f.provider) || { id: f.provider, name: f.name }; startFlow(r, f.type); }, "btn-outline");
+    retry.classList.add("flow-retry");
+    foot.append(retry);
+  }
+  f.el.replaceChildren(head, body, foot);
+  const n0 = keep && f.el.querySelector("[data-answer]");
+  if (n0 && n0.dataset.answer === keep.pid) n0.value = keep.value;
+  const step = `${f.pending}|${f.state}`;
+  if (n0 && n0.dataset.answer === keep.pid && keep.focus) n0.focus();
+  else if (restoreFlowFocus(f.el, fk) && f.autoStep === step) { /* same step: the focus stays where it was */ }
+  else if (flow === f && page === "settings" && settingsTab === "providers" && f.autoStep !== step) {
+    f.autoStep = step;
+    // a new step: put the keyboard on it (the recommended option of a choice, or the answer field)
+    const n = f.el.querySelector("[data-answer]") || f.el.querySelector(".flow-opt.btn-primary") || f.el.querySelector(".flow-opt");
+    if (n && (document.activeElement === document.body || f.el.contains(document.activeElement) || !document.activeElement)) n.focus();
+  }
+}
+function promptDom(f, ev) {
+  const box = el("div", `flow-ev flow-prompt flow-${ev.type}`);
+  const active = f.state === "running" && f.pending === ev.promptId && !f.answered.has(ev.promptId);
+  box.append(el("div", "flow-msg", String(ev.message || "")));
+  if (!active) {
+    box.classList.add("past");
+    if (f.answered.has(ev.promptId)) { const a = f.answered.get(ev.promptId); box.append(el("span", "tag", a ? `${t("flow.answered")} · ${a}` : t("flow.answered"))); }
+    return box;
+  }
+  if (ev.type === "select") {
+    const opts = el("div", "flow-options");
+    for (const o of Array.isArray(ev.options) ? ev.options : []) {
+      const rec = o.id === ev.recommended;
+      const b = el("button", `btn flow-opt ${rec ? "btn-primary" : "btn-outline"}`);
+      b.type = "button";
+      b.dataset.opt = String(o.id);
+      const lbl = el("span", "flow-opt-text");
+      lbl.append(el("span", "flow-opt-label", String(o.label || o.id)));
+      if (o.description) lbl.append(el("span", "flow-opt-desc", String(o.description)));
+      b.append(lbl);
+      if (rec) b.append(el("span", "tag flow-rec", t("flow.recommended")));
+      b.onclick = () => answerFlow(f, ev, o.id, String(o.label || o.id));
+      opts.append(b);
+    }
+    box.append(opts);
+  } else {
+    const form = el("form", "flow-form");
+    form.noValidate = true;
+    let input;
+    if (ev.type === "manual_code") {
+      box.append(el("p", "field-hint", t("flow.paste_hint")));
+      input = el("textarea", "input flow-input");
+      input.rows = 2;
+      input.maxLength = 4096;
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+    } else {
+      input = el("input", "input flow-input");
+      input.type = ev.type === "secret" ? "password" : "text";
+      input.autocomplete = ev.type === "secret" ? "new-password" : "off";
+      input.maxLength = ev.type === "secret" ? 8192 : 2048;
+    }
+    input.setAttribute("autocapitalize", "off");
+    input.spellcheck = false;
+    input.dataset.answer = ev.promptId;
+    if (ev.placeholder) input.placeholder = String(ev.placeholder);
+    input.setAttribute("aria-label", String(ev.message || ""));
+    const submit = el("button", "btn btn-primary flow-submit", t("flow.submit"));
+    submit.type = "submit";
+    form.append(input, submit);
+    form.onsubmit = (e) => { e.preventDefault(); answerFlow(f, ev, input.value, "", input); };
+    box.append(form);
+    if (ev.type === "secret") box.append(el("p", "field-hint", t("flow.secret_hint")));
+  }
+  if (f.answerErr && f.answerErr.pid === ev.promptId) box.append(el("p", "flow-err", f.answerErr.fn()));
+  return box;
+}
+async function answerFlow(f, ev, value, shown, input) {
+  if (f.busy || flow !== f) return;
+  if (ev.type !== "text" && !String(value).trim()) {
+    f.answerErr = { pid: ev.promptId, fn: () => t("err.empty_answer") };
+    renderFlow(f);
+    const n = f.el.querySelector("[data-answer]");
+    if (n) n.focus();
+    return;
+  }
+  f.busy = true;
+  f.answerErr = null;
+  try {
+    await api(`/api/providers/login/${f.id}/answer`, { method: "POST", body: JSON.stringify({ promptId: ev.promptId, value: String(value) }) });
+    if (input) input.value = ""; // gone from the page once the server has it
+    f.answered.set(ev.promptId, shown);
+  } catch (err) {
+    if (err.code === "prompt_gone") f.answered.set(ev.promptId, "");
+    else if (err.code === "flow_gone") { f.state = "failed"; f.error = { code: "flow_gone", detail: "" }; }
+    else if (!(err.message === "unauthorized" && !err.code)) f.answerErr = { pid: ev.promptId, fn: () => errText(err.code, err.message, err.params) };
+  } finally { f.busy = false; }
+  if (flow === f) renderFlow(f);
+}
+// device codes: copy with the same fallback as code blocks
+$("prov-list").addEventListener("click", async (e) => {
+  const b = e.target.closest(".flow-copy");
+  if (!b) return;
+  const ok = await copyText(b.dataset.copy || "");
+  const label = b.querySelector("span");
+  label.textContent = t(ok ? "code.copied" : "code.copyFailed");
+  clearTimeout(b.__t);
+  b.__t = setTimeout(() => { label.textContent = t("flow.copy_code"); }, 1500);
+});
+
+// -- composer model chip and menu
+function chipRef() {
+  if (current && sessionInfo && sessionInfo.sid === current) return { ref: sessionInfo.model, level: sessionInfo.thinkingLevel, own: !!sessionInfo.modelSet, pinned: !!sessionInfo.pinned || mePinned };
+  return { ref: meDefault ? { provider: meDefault.provider, modelId: meDefault.modelId } : null, level: meDefault ? meDefault.thinkingLevel : "", own: false, pinned: mePinned };
+}
+const findModel = (ref) => (ref && modelRows ? modelRows.find((m) => m.provider === ref.provider && m.id === ref.modelId) : undefined);
+function renderChip() {
+  const c = chipRef(), chip = $("model-chip");
+  const label = c.ref ? modelRefLabel(c.ref, modelRows) : t("model.unset");
+  $("model-chip-text").textContent = label;
+  const m = findModel(c.ref), think = $("model-chip-think");
+  think.hidden = !c.level || c.level === "off" || (m ? !m.reasoning : false);
+  think.textContent = think.hidden ? "" : thinkingLabel(c.level);
+  chip.classList.toggle("warn", blockState() !== "ok");
+  chip.classList.toggle("own", c.own);
+  const title = t("model.chip_label", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : label }) + (c.own ? "" : ` · ${t("model.following")}`);
+  chip.title = title;
+  chip.setAttribute("aria-label", title);
+}
+function loadModels(force) {
+  if (modelRows && !force && Date.now() - modelsAt < 30000) return Promise.resolve(modelRows);
+  modelsLoading ??= api("/api/models")
+    .then((r) => {
+      modelRows = Array.isArray(r.models) ? r.models : []; modelsAt = Date.now();
+      if (typeof r.codeMode === "string") codeModeState = { mode: r.codeMode, pinned: !!r.codeModePinned };
+      return modelRows;
+    })
+    .finally(() => { modelsLoading = null; });
+  return modelsLoading;
+}
+function setModelMsg(fn, kind) {
+  modelMsg = fn ? { fn, kind } : null;
+  const m = $("model-msg");
+  m.hidden = !fn;
+  m.textContent = fn ? fn() : "";
+  m.className = `mm-note ${kind || ""}`.trim();
+}
+function modelOption(label, sub, selected, locked) {
+  const o = el("button", selected ? "mm-opt selected" : "mm-opt");
+  o.type = "button";
+  o.setAttribute("role", "option");
+  o.setAttribute("aria-selected", String(selected));
+  if (locked) o.setAttribute("aria-disabled", "true");
+  const txt = el("span", "mm-text");
+  txt.append(el("span", "mm-name", label));
+  if (sub) txt.append(el("span", "mm-id", sub));
+  o.append(txt);
+  const mark = icon("check", "mm-check");
+  o.append(mark);
+  return o;
+}
+function renderModelMenu() {
+  const c = chipRef(), rows = modelRows || [], locked = c.pinned;
+  $("model-search").hidden = rows.length <= 8;
+  const lock = $("model-lock");
+  lock.hidden = !locked;
+  lock.textContent = locked ? t("model.pinned", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : "" }) : "";
+  const q = $("model-q").value, keep = filterModelRows(rows, q), curKey = c.ref ? modelKey(c.ref.provider, c.ref.modelId) : "";
+  const a = document.activeElement, menu = $("model-menu");
+  const hadFocus = !!a && menu.contains(a) && a !== document.body;
+  const focusedKey = a && a.closest && a.closest(".mm-opt") ? a.closest(".mm-opt").dataset.key : null;
+  const focusedLevel = a && a.closest && a.closest(".mm-level") ? a.closest(".mm-level").dataset.level : null;
+  const kids = [];
+  if (!q.trim() && (meDefault || rows.length)) {
+    const def = meDefault ? modelRefLabel({ provider: meDefault.provider, modelId: meDefault.modelId }, rows) : t("model.unset");
+    const o = modelOption(t("model.follow_default", { model: def }), "", !c.own, locked);
+    o.dataset.follow = "1";
+    o.dataset.key = "@follow";
+    kids.push(o);
+  }
+  for (const g of groupModelRows(rows)) {
+    const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
+    if (!ms.length) continue;
+    const box = el("div", "mm-group");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", g.label);
+    box.append(el("div", "mm-group-h", g.label));
+    for (const m of ms) {
+      const k = modelKey(m.provider, m.id);
+      const o = modelOption(m.name || m.id, m.name && m.name !== m.id ? m.id : "", c.own && k === curKey, locked);
+      o.dataset.key = k;
+      const tags = el("span", "mm-tags");
+      if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
+      if (m.contextWindow) tags.append(el("span", "tag", fmtContextShort(m.contextWindow)));
+      if (m.vision) tags.append(el("span", "tag", t("pv.tag.vision")));
+      if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
+      if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
+      o.insertBefore(tags, o.lastChild);
+      box.append(o);
+      const levels = Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
+      if (k === curKey && m.reasoning && levels.length > 1) {
+        const row = el("div", "mm-think");
+        row.setAttribute("role", "group");
+        row.setAttribute("aria-label", t("model.thinking"));
+        row.append(el("span", "mm-think-h", t("model.thinking")));
+        for (const lv of levels) {
+          const b = el("button", "seg-btn mm-level", thinkingLabel(lv));
+          b.type = "button";
+          b.dataset.level = lv;
+          b.setAttribute("aria-pressed", String(lv === (c.level || "off")));
+          if (locked) b.disabled = true;
+          row.append(b);
+        }
+        box.append(row);
+      }
+    }
+    kids.push(box);
+  }
+  if (!rows.length && !modelsLoading) kids.push(el("p", "mm-empty", t("model.empty")));
+  else if (q.trim() && !keep.size) kids.push(el("p", "mm-empty", t("model.no_match", { query: q.trim() })));
+  $("model-list").replaceChildren(...kids);
+  const isDefault = meDefault && c.ref && meDefault.provider === c.ref.provider && meDefault.modelId === c.ref.modelId && (meDefault.thinkingLevel || "off") === (c.level || "off");
+  $("model-default").hidden = locked || !c.ref || !c.own || !!isDefault;
+  // the keyboard stays in the menu across a rebuild: the same level or option, else the selected option
+  if (hadFocus && !menu.hidden) {
+    const n = (focusedLevel && [...$("model-list").querySelectorAll(".mm-level")].find((b) => b.dataset.level === focusedLevel && !b.disabled))
+      || (focusedKey && [...$("model-list").querySelectorAll(".mm-opt")].find((o) => o.dataset.key === focusedKey));
+    if (n) n.focus();
+    else if (!menu.contains(document.activeElement) || document.activeElement.hidden || document.activeElement.offsetParent === null) focusModelMenu();
+  }
+}
+const fmtContextShort = (n) => window.PiaynLib.fmtContext(n);
+function openModelMenu() {
+  const m = $("model-menu");
+  if (!m.hidden) { closeModelMenu(true); return; }
+  if (page === "settings") return; // behind the dialog (inert): never opened from there
+  m.hidden = false;
+  $("model-chip").setAttribute("aria-expanded", "true");
+  $("model-q").value = "";
+  setModelMsg(null);
+  renderModelMenu();
+  addEventListener("pointerdown", modelMenuOutside, true);
+  focusModelMenu();
+  if (current) refreshSessionModel();
+  loadModels(true).then(() => { renderChip(); if (!m.hidden) { renderModelMenu(); if (!m.contains(document.activeElement)) focusModelMenu(); } })
+    .catch((err) => { if (!m.hidden && (err.message !== "unauthorized" || err.code)) setModelMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
+}
+function focusModelMenu() {
+  if (!$("model-search").hidden && !mobile.matches) { $("model-q").focus(); return; }
+  const list = $("model-list");
+  const n = list.querySelector('.mm-opt[aria-selected="true"]') || list.querySelector(".mm-opt");
+  if (n) n.focus();
+}
+function closeModelMenu(refocus) {
+  const m = $("model-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  $("model-chip").setAttribute("aria-expanded", "false");
+  removeEventListener("pointerdown", modelMenuOutside, true);
+  if (refocus) $("model-chip").focus();
+}
+function modelMenuOutside(e) { if (!$("model-menu").contains(e.target) && !$("model-chip").contains(e.target)) closeModelMenu(false); }
+$("model-chip").onclick = openModelMenu;
+$("model-manage").onclick = () => { closeModelMenu(false); openSettings("providers"); };
+$("model-q").addEventListener("input", renderModelMenu);
+// Tab (or a click elsewhere that takes focus) out of the menu closes it, as the session menu does. A null relatedTarget
+// (a rebuild removing the focused node, the window losing focus) keeps it open.
+$("model-menu").addEventListener("focusout", (e) => {
+  const to = e.relatedTarget;
+  if (!to || $("model-menu").contains(to) || $("model-chip").contains(to)) return;
+  closeModelMenu(false);
+});
+$("model-menu").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault(); e.stopPropagation();
+    if (e.target === $("model-q") && $("model-q").value) { $("model-q").value = ""; renderModelMenu(); return; }
+    closeModelMenu(true);
+    return;
+  }
+  if (e.isComposing || e.keyCode === 229) return;
+  const opts = [...$("model-list").querySelectorAll(".mm-opt")];
+  const inSearch = e.target === $("model-q");
+  if (e.key === "ArrowDown" || e.key === "ArrowUp" || (!inSearch && (e.key === "Home" || e.key === "End"))) {
+    e.preventDefault();
+    const j = stepIndex(opts.length, opts.indexOf(document.activeElement), e.key);
+    if (j >= 0) { opts[j].focus(); opts[j].scrollIntoView({ block: "nearest" }); }
+  } else if (e.key === "Enter" && inSearch) {
+    e.preventDefault();
+    const first = opts.find((o) => !o.dataset.follow);
+    if (first) first.click();
+  }
+});
+/** POST the session's model (creating the session first when none is open, like a first attachment). */
+async function chooseModel(body, close) {
+  if (chipRef().pinned) return;
+  let sid;
+  try { sid = current || await ensureSession(); } catch (err) { setModelMsg(() => t("model.change_failed", { error: err.message }), "error"); return; }
+  try {
+    const r = await api(`/api/sessions/${sid}/model`, { method: "POST", body: JSON.stringify(body) });
+    if (sid === current) { sessionGen++; sessionInfo = { sid, ...r }; }
+    setModelMsg(null);
+    syncReady();
+    if (close) { closeModelMenu(false); if (!mobile.matches) text.focus(); } else renderModelMenu();
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    setModelMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
+    if (sid === current) refreshSessionModel();
+  }
+}
+$("model-list").addEventListener("click", (e) => {
+  const lv = e.target.closest(".mm-level");
+  if (lv) {
+    const c = chipRef();
+    if (c.ref && !lv.disabled) chooseModel({ provider: c.ref.provider, modelId: c.ref.modelId, thinkingLevel: lv.dataset.level }, false);
+    return;
+  }
+  const o = e.target.closest(".mm-opt");
+  if (!o || o.getAttribute("aria-disabled") === "true") return;
+  if (o.dataset.follow) { chooseModel({ follow: true }, true); return; }
+  const m = (modelRows || []).find((x) => modelKey(x.provider, x.id) === o.dataset.key);
+  if (m) chooseModel({ provider: m.provider, modelId: m.id }, true);
+});
+$("model-default").onclick = async () => {
+  const c = chipRef();
+  if (!c.ref || c.pinned) return;
+  try {
+    const r = await api("/api/models/default", { method: "POST", body: JSON.stringify({ provider: c.ref.provider, modelId: c.ref.modelId, thinkingLevel: c.level || undefined }) });
+    const d = r.default || { provider: c.ref.provider, modelId: c.ref.modelId };
+    setModelMsg(() => t("model.default_saved", { model: `${d.provider}/${d.modelId}` }), "ok");
+    await refreshMe().catch(() => {});
+    renderModelMenu();
+    // the button is hidden now (the session's model is the default): keep the keyboard in the menu
+    if (!$("model-menu").hidden && (document.activeElement === $("model-default") || !$("model-menu").contains(document.activeElement))) focusModelMenu();
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    setModelMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
+  }
+};
+// -- settings > models: the default model (new sessions and every session that follows the default) and its thinking
+// level. Rows come from GET /api/models (shared with the chip's menu); the current default from /api/me.
+let smMsg = null, smBusy = false;
+function setSmMsg(fn, kind) {
+  smMsg = fn ? { fn, kind } : null;
+  const m = $("sm-msg");
+  m.hidden = !fn;
+  m.textContent = fn ? fn() : "";
+  m.className = `pv-meta ${kind || ""}`.trim();
+}
+function loadSettingsModels() {
+  renderSettingsModels();
+  refreshMe().catch(() => {});
+  loadModels(true).then(() => { renderChip(); if (page === "settings" && settingsTab === "models") renderSettingsModels(); })
+    .catch((err) => { if (err.message !== "unauthorized" || err.code) setSmMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
+}
+const defaultRef = () => (meDefault ? { provider: meDefault.provider, modelId: meDefault.modelId } : null);
+function renderSettingsModels() {
+  // locked only while pinned: a save in flight is guarded in saveDefault (disabling would drop the keyboard focus)
+  const rows = modelRows || [], ref = defaultRef(), locked = mePinned;
+  const cur = ref ? modelKey(ref.provider, ref.modelId) : "", level = (meDefault && meDefault.thinkingLevel) || "off";
+  $("sm-current-name").textContent = ref ? modelRefLabel(ref, rows) : t("settings.models.none");
+  $("sm-current-id").textContent = ref ? cur : "";
+  $("sm-lock").hidden = !mePinned;
+  $("sm-lock").textContent = mePinned ? t("model.pinned", { model: cur }) : "";
+  $("sm-search").hidden = rows.length <= 8;
+  // the keyboard stays on the same row / level across a rebuild
+  const a = document.activeElement;
+  const focusKey = a && a.name === "sm-model" ? a.value : null, focusLevel = a && a.dataset && a.dataset.level && $("sm-think").contains(a) ? a.dataset.level : null;
+  const q = $("sm-q").value, keep = filterModelRows(rows, q), kids = [];
+  for (const g of groupModelRows(rows)) {
+    const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
+    if (!ms.length) continue;
+    const box = el("div", "pv-group");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", g.label);
+    box.append(el("div", "pv-group-h", g.label));
+    for (const m of ms) {
+      const k = modelKey(m.provider, m.id), on = k === cur;
+      const row = el("label", on ? "pv-model selected" : locked ? "pv-model locked" : "pv-model");
+      if (on && locked) row.classList.add("locked");
+      const input = el("input");
+      input.type = "radio";
+      input.name = "sm-model";
+      input.value = k;
+      input.checked = on;
+      input.disabled = locked;
+      const txt = el("span", "pv-text");
+      txt.append(el("span", "pv-name", m.name || m.id), el("span", "pv-id", k));
+      const tags = el("span", "pv-tags");
+      if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
+      if (m.contextWindow) tags.append(el("span", "tag", fmtContextShort(m.contextWindow)));
+      if (m.vision) tags.append(el("span", "tag", t("pv.tag.vision")));
+      if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
+      if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
+      row.append(input, txt, tags);
+      box.append(row);
+    }
+    kids.push(box);
+  }
+  if (!rows.length) kids.push(el("p", "pv-empty", modelsLoading ? "" : t("model.empty")));
+  else if (q.trim() && !keep.size) kids.push(el("p", "pv-empty", t("model.no_match", { query: q.trim() })));
+  $("sm-list").replaceChildren(...kids);
+  // thinking: the levels the default model supports (the server clamps a saved level to them)
+  const m = findModel(ref), levels = m && m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
+  $("sm-think-hint").textContent = !ref ? t("settings.models.none") : levels.length > 1 ? t("settings.models.thinkingHint") : t("settings.models.noThinking");
+  const btns = levels.length > 1 ? levels.map((lv) => {
+    const b = el("button", "seg-btn", thinkingLabel(lv));
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.dataset.level = lv;
+    b.setAttribute("aria-checked", String(lv === level));
+    b.tabIndex = lv === level ? 0 : -1;
+    b.disabled = locked;
+    return b;
+  }) : [];
+  if (btns.length && !btns.some((b) => b.tabIndex === 0)) btns[0].tabIndex = 0;
+  $("sm-think").replaceChildren(...btns);
+  $("sm-think").hidden = !btns.length;
+  const back = (focusKey && [...$("sm-list").querySelectorAll("input")].find((i) => i.value === focusKey && !i.disabled)) || (focusLevel && btns.find((b) => b.dataset.level === focusLevel && !b.disabled));
+  if (back) back.focus();
+  renderCodeMode();
+}
+// -- settings > models: code mode (off / on / only / auto), from GET /api/models (codeMode, codeModePinned). Saved on
+// the server; it applies from each session's next message. The select is disabled while a save is in flight and when
+// --code-mode pins it.
+let codeModeBusy = false, codeModeMsg = null;
+function setCodeModeMsg(fn, kind) {
+  codeModeMsg = fn ? { fn, kind } : null;
+  const m = $("sm-code-msg");
+  m.hidden = !fn;
+  m.textContent = fn ? fn() : "";
+  m.className = `pv-meta ${kind || ""}`.trim();
+}
+function renderCodeMode() {
+  const sel = $("st-codemode"), st = codeModeState || { mode: "off", pinned: false };
+  const want = codeModeBusy ? sel.value : st.mode;
+  const opts = CODE_MODES.map((m) => { const o = el("option", "", t(`settings.codeMode.${m}`)); o.value = m; return o; });
+  sel.replaceChildren(...opts);
+  sel.value = CODE_MODES.includes(want) ? want : "off";
+  sel.disabled = codeModeBusy || st.pinned || !codeModeState;
+  $("sm-code-hint").textContent = t(`settings.codeMode.hint.${sel.value}`);
+  $("sm-code-lock").hidden = !st.pinned;
+  $("sm-code-lock").textContent = st.pinned ? t("settings.codeMode.pinned") : "";
+  // the default model's provider hint (CLIProxyAPI tool_mode)
+  const m = findModel(defaultRef()), tm = m && m.toolMode;
+  $("sm-code-model").hidden = !tm;
+  $("sm-code-model").textContent = tm === "code_mode_only" ? t("settings.codeMode.modelHint") : tm === "code_mode" ? t("settings.codeMode.modelHintOn") : "";
+  if (codeModeMsg) setCodeModeMsg(codeModeMsg.fn, codeModeMsg.kind);
+}
+$("st-codemode").addEventListener("change", async () => {
+  const sel = $("st-codemode"), mode = sel.value, prev = codeModeState ? codeModeState.mode : "off";
+  if (codeModeBusy || mode === prev) return;
+  codeModeBusy = true;
+  renderCodeMode();
+  try {
+    const r = await api("/api/settings/codemode", { method: "POST", body: JSON.stringify({ mode }) });
+    codeModeState = { ...(codeModeState || { pinned: false }), mode: typeof r.codeMode === "string" ? r.codeMode : mode };
+    const saved = codeModeState.mode;
+    setCodeModeMsg(() => t("settings.codeMode.saved", { mode: t(`settings.codeMode.${saved}`) }), "ok");
+  } catch (err) {
+    codeModeState = { ...(codeModeState || { pinned: false }), mode: prev };
+    if (!(err.message === "unauthorized" && !err.code)) setCodeModeMsg(() => (err.code && I18N.has(`err.${err.code}`) ? errText(err.code, err.message, err.params) : t("settings.codeMode.error")), "error");
+  }
+  codeModeBusy = false;
+  renderCodeMode();
+  sel.focus();
+});
+async function saveDefault(body, okText) {
+  if (mePinned || smBusy) return;
+  smBusy = true;
+  try {
+    const r = await api("/api/models/default", { method: "POST", body: JSON.stringify(body) });
+    const d = r.default || body;
+    smBusy = false;
+    setSmMsg(() => okText(d), "ok");
+    await refreshMe().catch(() => {}); // footer, chip, composer (applyMe re-renders this tab)
+  } catch (err) {
+    smBusy = false;
+    if (err.message === "unauthorized" && !err.code) return;
+    setSmMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
+  }
+  renderSettingsModels();
+}
+$("sm-q").addEventListener("input", renderSettingsModels);
+$("sm-q").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("sm-q").value) { e.preventDefault(); e.stopPropagation(); $("sm-q").value = ""; renderSettingsModels(); }
+});
+// As in the CLIProxyAPI list: arrow keys move between rows without choosing (a native radio group would save a new
+// default on each step); Space or Enter chooses the focused row, as does a click.
+$("sm-list").addEventListener("keydown", (e) => {
+  const input = e.target;
+  if (!input || input.name !== "sm-model" || e.altKey || e.ctrlKey || e.metaKey) return;
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (step || e.key === "Home" || e.key === "End") {
+    e.preventDefault();
+    const ins = [...$("sm-list").querySelectorAll('input[name="sm-model"]')];
+    const i = ins.indexOf(input);
+    const j = e.key === "Home" ? 0 : e.key === "End" ? ins.length - 1 : Math.max(0, Math.min(ins.length - 1, i + step));
+    if (ins[j]) { ins[j].focus(); ins[j].scrollIntoView({ block: "nearest" }); }
+  } else if (e.key === "Enter") { e.preventDefault(); if (!input.checked) input.click(); }
+});
+$("sm-list").addEventListener("change", (e) => {
+  const input = e.target;
+  if (!input || input.name !== "sm-model") return;
+  const m = (modelRows || []).find((x) => modelKey(x.provider, x.id) === input.value);
+  if (!m) return;
+  // keep the current thinking level when the new model has it (else the server's default for that model applies)
+  const lv = meDefault && meDefault.thinkingLevel;
+  const keepLevel = lv && m.reasoning && Array.isArray(m.thinkingLevels) && m.thinkingLevels.includes(lv);
+  saveDefault({ provider: m.provider, modelId: m.id, ...(keepLevel ? { thinkingLevel: lv } : {}) }, (d) => t("model.default_saved", { model: `${d.provider}/${d.modelId}` }));
+});
+radioGroup($("sm-think"), (b) => {
+  const ref = defaultRef();
+  if (!ref || b.getAttribute("aria-checked") === "true") return;
+  saveDefault({ ...ref, thinkingLevel: b.dataset.level }, (d) => t("settings.models.thinkingSaved", { level: thinkingLabel(d.thinkingLevel || b.dataset.level) }));
+}, true);
+
+// -- settings > general: language (the select is filled by syncLangPickers), theme, the busy-input mode
+/**
+ * A row of role="radio" buttons: arrows / Home / End move the focus and choose (moveOnly: only move; for choices that
+ * save to the server), Space / Enter / a click choose.
+ */
+function radioGroup(group, pick, moveOnly) {
+  group.addEventListener("keydown", (e) => {
+    const bs = [...group.querySelectorAll('[role="radio"]')].filter((b) => !b.disabled), i = bs.indexOf(document.activeElement);
+    const k = { ArrowDown: "ArrowDown", ArrowRight: "ArrowDown", ArrowUp: "ArrowUp", ArrowLeft: "ArrowUp", Home: "Home", End: "End" }[e.key];
+    if (i < 0 || !k || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const b = bs[stepIndex(bs.length, i, k)];
+    b.focus();
+    if (!moveOnly) pick(b);
+  });
+  group.addEventListener("click", (e) => { const b = e.target.closest('[role="radio"]'); if (b && !b.disabled && group.contains(b)) pick(b); });
+}
+function setRadio(b, on) { b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; }
+function syncSettingsGeneral() {
+  for (const b of $("sg-theme").querySelectorAll("[data-theme-opt]")) setRadio(b, b.dataset.themeOpt === themePref);
+  for (const b of $("sg-busy").querySelectorAll("[data-busy-opt]")) setRadio(b, b.dataset.busyOpt === busyMode);
+}
+radioGroup($("sg-theme"), (b) => setTheme(b.dataset.themeOpt));
+radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
+syncSettingsGeneral();
+
+// ---- the folder picker (#picker): a modal over everything (settings included; #app is inert behind it). Places (home,
+// the whole computer, the projects, recent folders), a breadcrumb path bar or a typed path, the shown folder's
+// subfolders (GET /api/fs; a click selects, a double click, a tap or Enter opens, Space selects), a new folder (POST
+// /api/fs/mkdir). Open adds the selected (else the shown) folder as a project (POST /api/projects; an existing one is
+// used as is) and starts a session in it; opened from settings ("add" mode) it only adds the project.
+const PK_RECENT = "piayn.pickerRecent", PK_HIDDEN = "piayn.pickerHidden";
+let pk = null; // { mode, opener, listing, sel, asked, busy, msg: {fn, kind, create?} }
+const pkRecent = () => { try { return pushRecent(JSON.parse(localStorage.getItem(PK_RECENT) || "[]"), ""); } catch { return []; } };
+try { $("pk-hidden").checked = localStorage.getItem(PK_HIDDEN) === "1"; } catch {}
+function openPicker(mode) {
+  closeProjectMenu(false);
+  closeMenu(false);
+  closeModelMenu(false);
+  const a = document.activeElement;
+  pk = { mode, opener: a && a !== document.body ? a : null, listing: null, sel: null, asked: 0, busy: false, msg: null };
+  // a history entry of its own (same URL): Back / the phone's back gesture closes only the picker (popstate below)
+  try { history.pushState({ piaynPicker: 1 }, "", location.href); } catch {}
+  $("picker").hidden = false;
+  $("app").inert = true;
+  $("pk-path-form").hidden = true;
+  $("pk-new-form").hidden = true;
+  $("pk-type").setAttribute("aria-expanded", "false");
+  $("pk-mkdir").setAttribute("aria-expanded", "false");
+  renderPlaces();
+  renderPicker();
+  $("pk-close").focus();
+  pickerGo(null, { focus: true });
+}
+/**
+ * Closes the picker. Unless Back already did (fromPop), its history entry is popped too; the returned promise settles
+ * once that Back has been handled, so a caller that navigates next (Open: a new session's #id) does not race it.
+ */
+let pickerPopWait = null;
+function closePicker(opts = {}) {
+  if (!pk) return Promise.resolve();
+  const o = pk.opener;
+  pk = null;
+  let popped = Promise.resolve();
+  if (!opts.fromPop && history.state && history.state.piaynPicker) {
+    popped = new Promise((res) => {
+      const done = () => { if (pickerPopWait === done) pickerPopWait = null; res(); };
+      pickerPopWait = done;
+      setTimeout(done, 1000); // no popstate (should not happen): do not hang the caller
+    });
+    history.back();
+  }
+  $("picker").hidden = true;
+  $("app").inert = false;
+  syncInert(); // the drawer / settings state of the sidebar and the chat
+  if (o && o.isConnected && !o.closest("[inert]") && o.getClientRects().length) o.focus();
+  else if (page === "settings") $(`st-tab-${settingsTab}`).focus();
+  else if (!mobile.matches) text.focus();
+  return popped;
+}
+// Back while the picker is open lands on the entry under its own: close it, nothing else changes. The Back that
+// closePicker itself started only settles its promise.
+addEventListener("popstate", () => {
+  if (pickerPopWait) { pickerPopWait(); return; }
+  if (pk) closePicker({ fromPop: true });
+});
+function setPkMsg(fn, kind, create) {
+  if (!pk) return;
+  pk.msg = fn ? { fn, kind, create } : null;
+  const m = $("pk-msg");
+  m.hidden = !fn;
+  m.className = `pk-msg ${kind || ""}`.trim();
+  if (!fn) { m.replaceChildren(); return; }
+  const kids = [el("span", "", fn())];
+  if (create) { // a typed path that does not exist: offer to create it
+    const b = el("button", "btn btn-sm btn-outline pk-create");
+    b.type = "button";
+    b.append(icon("folder-plus"), el("span", "", t("picker.createIt", { path: create })));
+    b.onclick = () => pickerMkdir(create);
+    kids.push(b);
+  }
+  m.replaceChildren(...kids);
+}
+const pkErr = (err) => requestErrorText(err.code || "", err.message, err.params);
+/** Show a folder (null: the server's default, home). A newer request drops an older answer (asked counter). */
+async function pickerGo(path, opts = {}) {
+  const p = pk;
+  if (!p) return;
+  const my = ++p.asked;
+  const q = new URLSearchParams();
+  if (path) q.set("path", path);
+  if ($("pk-hidden").checked) q.set("hidden", "1");
+  $("pk-list").setAttribute("aria-busy", "true");
+  if (!p.listing) $("pk-list").replaceChildren(el("p", "pk-empty", t("picker.loading")));
+  try {
+    const r = await api(`/api/fs?${q}`);
+    if (pk !== p || my !== p.asked) return;
+    showListing(r, opts);
+  } catch (err) {
+    if (pk !== p || my !== p.asked) return;
+    $("pk-list").removeAttribute("aria-busy");
+    if (err.message === "unauthorized" && !err.code) return; // showLogin closed the picker
+    setPkMsg(() => pkErr(err), "error", opts.typed && err.code === "path_missing" ? String(path) : undefined);
+    if (!p.listing) $("pk-list").replaceChildren();
+    if (opts.typed) $("pk-path").focus();
+  }
+}
+function showListing(r, opts = {}) {
+  const p = pk;
+  p.listing = r;
+  p.sel = null;
+  setPkMsg(null);
+  try { localStorage.setItem(PK_RECENT, JSON.stringify(pushRecent(pkRecent(), r.path))); } catch {}
+  if (opts.typed) { $("pk-path-form").hidden = true; $("pk-type").setAttribute("aria-expanded", "false"); }
+  renderPlaces();
+  renderPicker();
+  if (opts.focus || opts.typed) focusPickerList();
+}
+function focusPickerList() {
+  const items = [...$("pk-list").querySelectorAll(".pk-item")];
+  (items.find((b) => b.tabIndex === 0) || items[0] || $("pk-up")).focus();
+}
+function placeBtn(label, path, iconName, p) {
+  const b = el("button", "pk-place");
+  b.type = "button";
+  b.dataset.path = path;
+  if (p) b.append(projSq(p)); else b.append(icon(iconName));
+  b.append(el("span", "pk-place-name", label));
+  b.title = path;
+  if (pk && pk.listing && pk.listing.path === path) b.setAttribute("aria-current", "location");
+  b.onclick = () => pickerGo(path);
+  return b;
+}
+function renderPlaces() {
+  if (!pk) return;
+  const home = (pk.listing && pk.listing.home) || "~", kids = [];
+  const sect = (titleKey, btns) => { if (!btns.length) return; const g = el("div", "pk-places-g"); g.append(el("div", "pk-places-h", t(titleKey)), ...btns); kids.push(g); };
+  sect("picker.places", [placeBtn(t("picker.home"), home, "home"), placeBtn(t("picker.computer"), "/", "hard-drive")]);
+  sect("picker.projects", projects.filter((p) => p.available !== false && p.path).map((p) => placeBtn(projectLabel(p), p.path, "", p)));
+  // recent folders by name (the full path in the tooltip); home and / are places of their own
+  const base = (x) => x.slice(x.lastIndexOf("/") + 1) || x;
+  sect("picker.recent", pkRecent().filter((x) => x !== "/" && x !== home).map((x) => placeBtn(base(x), x, "clock")));
+  $("pk-places").replaceChildren(...kids);
+}
+/** The path bar, the folder list and the footer from pk.listing (focus kept on the same entry across a rebuild). */
+function renderPicker() {
+  if (!pk) return;
+  const p = pk, L = p.listing;
+  $("pk-open").textContent = t(p.mode === "add" ? "picker.add" : "picker.open");
+  if (p.msg) setPkMsg(p.msg.fn, p.msg.kind, p.msg.create);
+  if (!L) { $("pk-crumbs").replaceChildren(); $("pk-up").disabled = true; syncPickerFoot(); return; }
+  const a = document.activeElement, focusPath = a && a.classList && a.classList.contains("pk-item") ? a.dataset.path : null;
+  const crumbs = pathCrumbs(L.path, L.home).map((c, i, all) => {
+    const b = el("button", "pk-crumb", c.label);
+    b.type = "button";
+    b.title = c.path;
+    if (i === all.length - 1) b.setAttribute("aria-current", "location");
+    b.onclick = () => pickerGo(c.path);
+    return b;
+  });
+  const parts = [];
+  crumbs.forEach((b, i) => { if (i > 0) parts.push(el("span", "pk-crumb-sep", "/")); parts.push(b); });
+  $("pk-crumbs").replaceChildren(...parts);
+  const last = $("pk-crumbs").lastElementChild;
+  if (last) last.scrollIntoView({ block: "nearest", inline: "end" });
+  $("pk-up").disabled = !L.parent;
+  const dirs = Array.isArray(L.dirs) ? L.dirs : [];
+  const items = dirs.map((d) => {
+    const b = el("button", "pk-item");
+    b.type = "button";
+    b.setAttribute("role", "option");
+    b.dataset.path = d.path;
+    b.setAttribute("aria-selected", String(!!(p.sel && p.sel.path === d.path)));
+    b.tabIndex = -1;
+    const proj = d.projectId ? projectById(d.projectId) : null;
+    b.append(proj ? projSq(proj, "pk-item-sq") : icon(d.link ? "link" : "folder"), el("span", "pk-item-name", d.name));
+    if (proj) b.append(el("span", "pk-item-tag", projectLabel(proj)));
+    // every listed folder can be opened (no deny list); a read-only one only says so in its tooltip
+    b.title = d.writable === false && !proj ? `${d.path} · ${t("picker.readOnly")}` : d.path;
+    return b;
+  });
+  if (items.length) (items.find((b) => b.dataset.path === focusPath) || items.find((b) => b.getAttribute("aria-selected") === "true") || items[0]).tabIndex = 0;
+  const kids = items.length ? items : [el("p", "pk-empty", t("picker.empty"))];
+  if (L.truncated) kids.push(el("p", "pk-empty", t("picker.truncated", { n: dirs.length })));
+  $("pk-list").replaceChildren(...kids);
+  $("pk-list").removeAttribute("aria-busy");
+  if (focusPath) { const n = items.find((b) => b.dataset.path === focusPath); if (n) n.focus(); }
+  syncPickerFoot();
+}
+/** The footer: the folder Open would use (the selected one, else the shown one), why it cannot, the Open button. */
+function pickerTarget() { return pk && (pk.sel || pk.listing); }
+function syncPickerFoot() {
+  const p = pk, tg = pickerTarget(), home = p && p.listing ? p.listing.home : "";
+  const proj = tg && tg.projectId ? projectById(tg.projectId) : null;
+  // shown right-to-left so a long path is cut at its start, never at the folder's own name; LRMs keep the slashes in place
+  $("pk-sel-path").textContent = tg ? `\u200e${displayPath(tg.path, home)}\u200e` : "";
+  $("pk-sel-path").title = tg ? tg.path : "";
+  const sq = $("pk-sel-sq");
+  sq.hidden = !proj;
+  if (proj) sq.dataset.color = projectColor(proj);
+  const ok = !!tg;
+  $("pk-sel-why").textContent = !tg ? "" : proj ? t("picker.isProject", { name: projectLabel(proj) }) : tg.writable === false ? t("picker.readOnly") : "";
+  $("pk-open").disabled = !ok || !!(p && p.busy);
+}
+function pickerSelect(b) {
+  const d = pk && pk.listing && (pk.listing.dirs || []).find((x) => x.path === b.dataset.path);
+  if (!d) return;
+  pk.sel = pk.sel && pk.sel.path === d.path ? null : d; // a second click on the selected one clears it (Open uses the shown folder)
+  for (const n of $("pk-list").querySelectorAll(".pk-item")) { n.setAttribute("aria-selected", String(!!pk.sel && n.dataset.path === pk.sel.path)); n.tabIndex = n === b ? 0 : -1; }
+  syncPickerFoot();
+}
+// the pointer type of the press (a click is not a PointerEvent in older WebKit): a tap opens, there is no double tap on phones
+let pkPointer = "";
+$("pk-list").addEventListener("pointerdown", (e) => { pkPointer = e.pointerType || ""; });
+$("pk-list").addEventListener("click", (e) => {
+  const b = e.target.closest(".pk-item");
+  if (!b) return;
+  const touch = (e.pointerType || pkPointer) === "touch" && e.detail > 0; // keyboard clicks (detail 0) never count
+  pkPointer = "";
+  if (touch) { pickerGo(b.dataset.path, { focus: true }); return; }
+  pickerSelect(b);
+});
+$("pk-list").addEventListener("dblclick", (e) => { const b = e.target.closest(".pk-item"); if (b) pickerGo(b.dataset.path, { focus: true }); });
+$("pk-list").addEventListener("keydown", (e) => {
+  const b = e.target.closest(".pk-item");
+  if (!b || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+  const items = [...$("pk-list").querySelectorAll(".pk-item")], i = items.indexOf(b);
+  if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+    e.preventDefault();
+    const n = items[stepIndex(items.length, i, e.key)];
+    if (n) { for (const x of items) x.tabIndex = x === n ? 0 : -1; n.focus(); n.scrollIntoView({ block: "nearest" }); }
+  } else if (e.key === "Enter") { e.preventDefault(); pickerGo(b.dataset.path, { focus: true }); }
+  else if (e.key === " ") { e.preventDefault(); pickerSelect(b); }
+});
+$("pk-up").onclick = () => { const L = pk && pk.listing; if (L && L.parent) pickerGo(L.parent, { focus: true }); };
+function togglePathForm(open, prefill) {
+  $("pk-path-form").hidden = !open;
+  $("pk-type").setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  const input = $("pk-path");
+  input.value = prefill !== undefined ? prefill : (pk && pk.listing ? pk.listing.path : "");
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+$("pk-type").onclick = () => togglePathForm($("pk-path-form").hidden);
+$("pk-path-form").onsubmit = (e) => { e.preventDefault(); const v = $("pk-path").value.trim(); if (v) pickerGo(v, { typed: true }); };
+$("pk-mkdir").onclick = () => {
+  const open = $("pk-new-form").hidden;
+  $("pk-new-form").hidden = !open;
+  $("pk-mkdir").setAttribute("aria-expanded", String(open));
+  if (open) { $("pk-new").value = ""; $("pk-new").focus(); }
+};
+async function pickerMkdir(path) {
+  const p = pk;
+  if (!p || p.busy) return;
+  p.busy = true;
+  syncPickerFoot();
+  try {
+    const r = await api("/api/fs/mkdir", { method: "POST", body: JSON.stringify({ path }) });
+    if (pk !== p) return;
+    p.asked++; // an earlier browse must not replace the new folder
+    $("pk-new-form").hidden = true;
+    $("pk-mkdir").setAttribute("aria-expanded", "false");
+    showListing(r, { typed: true });
+  } catch (err) {
+    if (pk !== p || (err.message === "unauthorized" && !err.code)) return;
+    setPkMsg(() => pkErr(err), "error");
+  } finally { if (pk === p) { p.busy = false; syncPickerFoot(); } }
+}
+$("pk-new-form").onsubmit = (e) => {
+  e.preventDefault();
+  const name = $("pk-new").value.trim(), L = pk && pk.listing;
+  if (!name || !L) return;
+  pickerMkdir(`${L.path === "/" ? "" : L.path}/${name}`);
+};
+$("pk-hidden").onchange = () => {
+  try { localStorage.setItem(PK_HIDDEN, $("pk-hidden").checked ? "1" : "0"); } catch {}
+  if (pk && pk.listing) pickerGo(pk.listing.path);
+};
+$("pk-open").onclick = async () => {
+  const p = pk, tg = pickerTarget();
+  if (!p || !tg || p.busy) return;
+  p.busy = true;
+  syncPickerFoot();
+  let id = tg.projectId, row = null;
+  try {
+    if (!id) { row = await api("/api/projects", { method: "POST", body: JSON.stringify({ path: tg.path }) }); id = row.id; }
+  } catch (err) {
+    if (err.code === "project_exists" && err.params && typeof err.params.id === "string") id = err.params.id; // already one: use it
+    else {
+      if (pk === p) { p.busy = false; syncPickerFoot(); }
+      if (err.message === "unauthorized" && !err.code) return;
+      if (pk === p) setPkMsg(() => pkErr(err), "error");
+      return;
+    }
+  }
+  if (pk !== p) return;
+  await loadProjects().catch(() => {});
+  const added = projectById(id) || row, mode = p.mode;
+  if (closedProjects.delete(id)) saveClosed();
+  await closePicker();
+  if (mode === "add") {
+    setSpMsg(() => t("settings.projects.added", { name: added ? projectLabel(added) : id }), "ok");
+    loadSettingsProjects();
+    renderSessions();
+  } else await newSession(id);
+};
+$("pk-cancel").onclick = () => closePicker();
+$("pk-close").onclick = () => closePicker();
+$("pk-backdrop").onclick = () => closePicker();
+// Esc: an open path / new-folder field first, then the dialog. Consumed here: it never reaches the drawer, settings or
+// the Esc-Esc stop. Tab cycles inside the dialog. Outside a text field: "/" "~" or Ctrl+L type a path, Backspace goes up.
+$("picker").addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  const a = document.activeElement, inField = a && (a.tagName === "INPUT" && a.type !== "checkbox");
+  if (e.key === "Escape") {
+    e.preventDefault(); e.stopPropagation();
+    if (a === $("pk-path")) { togglePathForm(false); $("pk-type").focus(); return; }
+    if (a === $("pk-new")) { $("pk-new-form").hidden = true; $("pk-mkdir").setAttribute("aria-expanded", "false"); $("pk-mkdir").focus(); return; }
+    closePicker();
+    return;
+  }
+  if (e.key === "Tab") {
+    const f = [...$("picker").querySelectorAll("button, input, [tabindex='0']")].filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length);
+    if (!f.length) return;
+    const i = f.indexOf(a);
+    if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+    return;
+  }
+  if (inField) return;
+  if ((e.key === "l" || e.key === "L") && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); togglePathForm(true); }
+  else if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $("pk-up").click(); } // the parent folder
+  else if ((e.key === "/" || e.key === "~") && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); togglePathForm(true, e.key === "~" ? "~/" : "/"); }
+});
+
+// ---- settings > projects: every project (GET /api/projects?counts=1) with its color, name (renamed in place: Enter
+// saves, Esc cancels), path, session counts and status; a color choice (automatic or one of the eight); remove (an
+// inline confirm; never the default project, never one with sessions: the server answers project_in_use).
+let spRows = null, spComplete = true, spMsg = null, spEdit = null, spConfirm = null, spColor = null;
+function setSpMsg(fn, kind) {
+  spMsg = fn ? { fn, kind } : null;
+  const m = $("sp-msg");
+  m.hidden = !fn;
+  m.textContent = fn ? fn() : "";
+  m.className = `pv-meta ${kind || ""}`.trim();
+}
+async function loadSettingsProjects() {
+  if (spEdit) return; // never under an open rename
+  if (spRows) renderSettingsProjects();
+  try {
+    const r = await api("/api/projects?counts=1");
+    spRows = Array.isArray(r.projects) ? r.projects : [];
+    spComplete = r.countsComplete !== false;
+    projects = spRows; projectsUnreadable = !!r.unreadable; projectsLoaded = true;
+    renderSessions();
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    setSpMsg(() => t("project.loadFailed", { error: pkErr(err) }), "error");
+  }
+  if (page === "settings" && settingsTab === "projects") renderSettingsProjects();
+}
+function spButton(cls, iconName, label, act) {
+  const b = el("button", cls);
+  b.type = "button";
+  b.dataset.act = act;
+  b.append(icon(iconName));
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  return b;
+}
+function spRow(p) {
+  const name = projectLabel(p), down = p.available === false;
+  const row = el("div", down ? "sp-row unavailable" : "sp-row");
+  row.setAttribute("role", "listitem");
+  row.dataset.project = p.id;
+  const main = el("div", "sp-main"), txt = el("div", "sp-text");
+  const nameBtn = el("button", "sp-name", name);
+  nameBtn.type = "button";
+  nameBtn.dataset.act = "rename";
+  nameBtn.title = t("settings.projects.rename");
+  const path = el("span", "sp-path", p.path);
+  path.title = p.path;
+  const c = p.sessions;
+  const counts = c ? t("settings.projects.sessions", { active: Number(c.active) || 0, archived: Number(c.archived) || 0 }) : spComplete ? "" : t("settings.projects.countsUnknown");
+  const status = el("span", down ? "sp-status bad" : "sp-status ok", down ? projectReasonText(p) : t("settings.projects.available"));
+  const meta = el("span", "sp-meta");
+  if (counts) meta.append(el("span", "", counts), el("span", "sp-dot", "·"));
+  meta.append(status);
+  txt.append(nameBtn, path, meta);
+  const acts = el("div", "sp-actions");
+  const colorBtn = el("button", "btn btn-sm btn-ghost sp-color");
+  colorBtn.type = "button";
+  colorBtn.dataset.act = "color";
+  colorBtn.setAttribute("aria-expanded", String(spColor === p.id));
+  const colorName = p.colorAuto ? `${t("color.auto")} (${t(`color.${projectColor(p)}`)})` : t(`color.${projectColor(p)}`);
+  colorBtn.append(projSq(p), el("span", "sp-color-name", t("settings.projects.color")));
+  colorBtn.title = t("settings.projects.colorOf", { color: colorName });
+  colorBtn.setAttribute("aria-label", colorBtn.title);
+  const rename = spButton("icon-btn", "pencil", t("settings.projects.rename"), "rename");
+  const remove = spButton("icon-btn sp-remove", "trash", t("settings.projects.remove"), "remove");
+  if (p.isDefault) { remove.setAttribute("aria-disabled", "true"); remove.title = t("settings.projects.defaultNote"); }
+  acts.append(colorBtn, rename, remove);
+  main.append(projSq(p, "sp-sq"), txt, acts);
+  row.append(main);
+  if (spColor === p.id) {
+    const pal = el("div", "sp-palette");
+    pal.setAttribute("role", "radiogroup");
+    pal.setAttribute("aria-label", t("settings.projects.color"));
+    const opts = [null, ...window.PiaynLib.PROJECT_COLORS];
+    for (const col of opts) {
+      const on = col === null ? !!p.colorAuto : !p.colorAuto && p.color === col;
+      const b = el("button", "sp-swatch");
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.dataset.colorOpt = col || "";
+      const label = col ? t(`color.${col}`) : t("color.auto");
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      setRadio(b, on);
+      if (col) b.append(projSq({ color: col })); else b.append(el("span", "sp-auto", t("color.auto")));
+      pal.append(b);
+    }
+    radioGroup(pal, (b) => recolorProject(p, b.dataset.colorOpt || null), true);
+    row.append(pal);
+  }
+  if (spConfirm === p.id) {
+    const box = el("div", "sp-confirm");
+    box.setAttribute("role", "group");
+    box.append(el("p", "", t("settings.projects.removeConfirm", { name })));
+    const yes = el("button", "btn btn-sm sp-danger", t("settings.projects.removeYes"));
+    yes.type = "button";
+    yes.dataset.act = "remove-yes";
+    const no = el("button", "btn btn-sm btn-outline", t("settings.projects.keep"));
+    no.type = "button";
+    no.dataset.act = "remove-no";
+    const bs = el("div", "sp-confirm-btns");
+    bs.append(no, yes);
+    box.append(bs);
+    row.append(box);
+  }
+  return row;
+}
+function renderSettingsProjects(focus) {
+  if (spEdit) return; // a rename input lives in the list
+  const list = $("sp-list"), a = document.activeElement;
+  const was = focus || (a && list.contains(a) ? { id: a.closest("[data-project]") && a.closest("[data-project]").dataset.project, act: a.dataset.act || (a.dataset.colorOpt !== undefined ? `c:${a.dataset.colorOpt}` : "") } : null);
+  if (projectsUnreadable && !spMsg) setSpMsg(() => t("err.projects_unreadable"), "warn");
+  const rows = spRows || projects;
+  list.replaceChildren(...rows.map(spRow));
+  if (was && was.id) {
+    const r = list.querySelector(`.sp-row[data-project="${CSS.escape(was.id)}"]`);
+    const n = r && (was.act && was.act.startsWith("c:") ? [...r.querySelectorAll(".sp-swatch")].find((b) => `c:${b.dataset.colorOpt}` === was.act) : r.querySelector(`[data-act="${CSS.escape(was.act || "rename")}"]`));
+    if (n) n.focus();
+  }
+}
+function patchProject(row) {
+  for (const list of [spRows, projects]) { if (!list) continue; const i = list.findIndex((x) => x.id === row.id); if (i >= 0) list[i] = { ...list[i], ...row }; }
+  renderSessions();
+}
+async function recolorProject(p, color) {
+  try {
+    const row = await api(`/api/projects/${encodeURIComponent(p.id)}/recolor`, { method: "POST", body: JSON.stringify({ color }) });
+    patchProject(row);
+    setSpMsg(() => t("settings.projects.saved"), "ok");
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    setSpMsg(() => pkErr(err), "error");
+  }
+  renderSettingsProjects({ id: p.id, act: `c:${color || ""}` });
+}
+function renameProjectInRow(p) {
+  const r = $("sp-list").querySelector(`.sp-row[data-project="${CSS.escape(p.id)}"]`), btn = r && r.querySelector(".sp-name");
+  if (!btn) return;
+  // the stored name ("" = automatic: the folder name, or the default project's label), shown as the placeholder; clearing the field
+  // and saving returns to the automatic name
+  const old = String(p.name || "");
+  const input = el("input", "input sp-rename");
+  input.value = old;
+  input.placeholder = projectLabel({ ...p, name: "" });
+  setSpMsg(null); // an earlier "Saved" must not stay next to this edit
+  input.maxLength = 80;
+  input.autocomplete = "off";
+  input.setAttribute("aria-label", t("settings.projects.nameLabel"));
+  spEdit = p.id;
+  btn.replaceWith(input);
+  editTitle(input, old, async (name) => {
+    try {
+      const row = await api(`/api/projects/${encodeURIComponent(p.id)}/rename`, { method: "POST", body: JSON.stringify({ name }) });
+      patchProject(row);
+      setSpMsg(() => t("settings.projects.saved"), "ok");
+    } catch (err) { if (!(err.message === "unauthorized" && !err.code)) setSpMsg(() => pkErr(err), "error"); }
+  }, () => {
+    spEdit = null;
+    const back = document.activeElement === input || document.activeElement === document.body;
+    renderSettingsProjects(back ? { id: p.id, act: "rename" } : undefined);
+  }, { allowEmpty: true });
+}
+async function removeProject(p) {
+  const name = projectLabel(p);
+  spConfirm = null;
+  try {
+    await api(`/api/projects/${encodeURIComponent(p.id)}/remove`, { method: "POST", body: "{}" });
+    spRows = (spRows || []).filter((x) => x.id !== p.id);
+    projects = projects.filter((x) => x.id !== p.id);
+    delete projLists[p.id];
+    setSpMsg(() => t("settings.projects.removed", { name }), "ok");
+    refreshSessions().catch(() => {}); // sessions deleted elsewhere (another tab) must not leave a stand-in group
+    renderSettingsProjects();
+    $("sp-add").focus();
+    loadSettingsProjects();
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    setSpMsg(() => pkErr(err), "error");
+    renderSettingsProjects({ id: p.id, act: "remove" });
+  }
+}
+$("sp-add").onclick = () => openPicker("add");
+$("sp-list").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]"), r = e.target.closest(".sp-row");
+  if (!b || !r) return;
+  const p = (spRows || projects).find((x) => x.id === r.dataset.project);
+  if (!p) return;
+  const act = b.dataset.act;
+  if (act === "rename") { spColor = null; spConfirm = null; renameProjectInRow(p); }
+  else if (act === "color") { spColor = spColor === p.id ? null : p.id; spConfirm = null; renderSettingsProjects({ id: p.id, act: spColor ? `c:${p.colorAuto ? "" : p.color}` : "color" }); }
+  else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spConfirm = p.id; spColor = null; renderSettingsProjects({ id: p.id, act: "remove-no" }); }
+  else if (act === "remove-no") { spConfirm = null; renderSettingsProjects({ id: p.id, act: "remove" }); }
+  else if (act === "remove-yes") removeProject(p);
+});
+$("sp-list").addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+  const r = e.target.closest(".sp-row");
+  if (!r || (!spColor && !spConfirm)) return;
+  e.preventDefault(); e.stopPropagation(); // closes the palette / confirm, not settings
+  const id = r.dataset.project, act = spColor ? "color" : "remove";
+  spColor = null; spConfirm = null;
+  renderSettingsProjects({ id, act });
+});
+
+/** A language switch: every text built here is rebuilt in place (a running sign-in and its typed input survive). */
+function relocalizeProviders() {
+  syncReady();
+  if (provMsg) setProvMsg(provMsg.fn, provMsg.kind);
+  if (page === "settings") renderProvRows();
+  if (smMsg) setSmMsg(smMsg.fn, smMsg.kind); // also while another tab shows: the models tab is not redrawn on return
+  if (page === "settings" && settingsTab === "models") renderSettingsModels();
+  if (flow) renderFlow(flow);
+  if (!$("model-menu").hidden) { renderModelMenu(); if (modelMsg) setModelMsg(modelMsg.fn, modelMsg.kind); }
+}
 
 (async () => {
   const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
   if (r && r.ok) {
     const me = await r.json().catch(() => ({}));
     $("logout").hidden = me.auth === "off"; // no login, nothing to sign out of
-    if (me.model) { lastModel = me.model; $("foot-model").textContent = me.model; $("empty-sub").textContent = me.model; }
-    const h = location.hash.slice(1); if (/^\d+$/.test(h)) current = h; await showApp();
+    applyMe(me);
+    const h = location.hash.slice(1);
+    if (/^\d+$/.test(h)) current = h;
+    // not configured: settings > providers first (replace, not push: Back never lands on a view that cannot send);
+    // #settings/<tab> (or the old #provider) opens that tab
+    const tab = settingsRoute(h) || (!anyConfigured ? "providers" : null);
+    if (tab) { history.replaceState(null, "", `#settings/${tab}`); showSettings(tab); }
+    await showApp();
+    if (page === "settings" && !$("app").hidden) $(`st-tab-${settingsTab}`).focus();
   }
   else showLogin();
 })();

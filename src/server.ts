@@ -3,26 +3,52 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isIP } from "node:net";
-import { ensureDirs, resolvePaths, sandboxMaskList } from "./home.ts";
-import { context, createSession, getSession, listSessions, openAgent, sendMessage, summarize, InputRejected, type Agent, type ThinkingLevel } from "./agent.ts";
+import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
+import type { CodeMode } from "./codemode.ts";
+import { archiveSession, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, renameSession, sendMessage, sessionModelInfo, sessionProject, setSessionModel, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { browseDirs, DEFAULT_PROJECT_ID, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
+import { ProjectSandboxes } from "./project-sandbox.ts";
+import { ModelsError } from "@earendil-works/pi-ai/models";
+import { FileCredentialStore, LoginError } from "./credentials.ts";
+import { FLOW_ID, LoginFlows, type FlowSnapshot } from "./login-flow.ts";
+import { HIDDEN_PROVIDERS, preferredDefault, ProviderDirectory } from "./registry.ts";
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
-import { maskAll, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
-import { validateModelsConfig, thinkingWarning } from "./models.ts";
+import { maskAll, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
+import { PROVIDER_ID, thinkingWarning } from "./models.ts";
+import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
-import { buildFsHelper, bwrapAvailable, DEFAULT_SANDBOX_NET, reapProcessGroups, SandboxFs, type SandboxNet, writeSandboxShell } from "./sandbox.ts";
+import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, reapProcessGroups, type SandboxFs, type SandboxNet } from "./sandbox.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
+import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 
 export type ServeOptions = {
-  host: string; port: number; home: string; modelId: string; allowedOrigins: string[]; sandboxNet?: SandboxNet; stub?: boolean; thinkingLevel?: ThinkingLevel;
+  host: string; port: number; home: string;
+  /** --model / PIAYN_MODEL: pins the model (the provider page cannot change it). Undefined: the page's choice. */
+  modelId?: string; modelSource?: "flag" | "env";
+  allowedOrigins: string[]; sandboxNet?: SandboxNet; stub?: boolean; thinkingLevel?: ThinkingLevel;
+  /** --code-mode / PIAYN_CODE_MODE: overrides the saved code mode (Settings > Models) for this process. */
+  codeMode?: CodeMode;
   /** Always mark the session cookie Secure (use behind an https front end). Otherwise Secure only on https requests. */
   secureCookie?: boolean;
   /** "off" (default): no login; bind and peer addresses must be loopback or Tailscale. "token": login token + cookie. */
   auth?: AuthMode;
   /** Extra names accepted in the Host header (e.g. the MagicDNS name), "name" or "name:port" (no port: the bound port). */
   allowedHosts?: string[];
+  /** PIAYN_STUB_PROVIDERS=1 (tests, smoke checks): the registry also holds stub-key, stub-oauth, ... (no network). */
+  stubProviders?: boolean;
 };
+
+/** HTTP status per sign-in / provider error code (LoginError from credentials.ts, registry.ts, login-flow.ts). */
+const LOGIN_STATUS: Record<string, number> = {
+  unknown_provider: 404, flow_gone: 404, prompt_gone: 404, not_stored: 404,
+  login_unsupported: 400, empty_answer: 400, bad_answer: 400, bad_field: 400,
+  login_busy: 409, env_managed: 409,
+  credentials_corrupt: 500, credentials_fs: 500,
+};
+/** Route ids of the providers routes. */
+const PROVIDER_ROUTE_ID = /^[a-z0-9-]{1,64}$/;
 export type AuthMode = "off" | "token";
 /** Parses --auth / PIAYN_AUTH: "off" (alias "none") or "token"; undefined/empty means "off". Throws on anything else. */
 export function parseAuthMode(v: string | undefined): AuthMode {
@@ -31,9 +57,32 @@ export function parseAuthMode(v: string | undefined): AuthMode {
   if (m === "token") return "token";
   throw new Error(`--auth must be "off" or "token" (got ${v})`);
 }
-export const MAX_REQUEST_BODY = 1024 * 1024; // 1 MiB; messages are capped at 200 KB below
+export const MAX_REQUEST_BODY = 1024 * 1024; // 1 MiB; messages are capped at 200 KB below; uploads have their own cap
+
+/**
+ * Reads a request body as text, stopping at max bytes (undefined: over the cap; "" when there is no body). Bun's
+ * maxRequestBodySize is server-wide and is now the upload cap (MAX_UPLOAD_BODY), so every route reads through this with
+ * its own cap; a chunked body that declares no length is counted while it is read, never buffered past the cap.
+ */
+export async function readBody(req: Request, max: number): Promise<string | undefined> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) { await reader.cancel().catch(() => {}); return undefined; }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks, n));
+}
 
 const COOKIE = "piayn_session";
+// The one route whose body may exceed MAX_REQUEST_BODY (see readBody and the Content-Length precheck).
+const UPLOAD_POST = /^\/api\/sessions\/\d+\/uploads$/;
+const MESSAGES_POST = /^\/api\/sessions\/\d+\/messages$/;
 let writeLog: ((line: string) => void) | undefined;
 let writeProxyLog: ((line: string) => void) | undefined;
 const stamp = () => `[${new Date().toISOString()}] [pid ${process.pid}]`;
@@ -203,18 +252,32 @@ export async function serve(opts: ServeOptions) {
   ensureDirs(paths);
   writeLog = rotatingLog(join(paths.logs, "server.log"), { maxBytes: 10 * 1024 * 1024, keep: 2 });
   writeProxyLog = rotatingLog(join(paths.logs, "proxy.log"), { maxBytes: 1024 * 1024, keep: 2 });
-  const masks = sandboxMaskList(paths.root);
-  const insideAny = (p: string, d: string) => p === d || p.startsWith(`${d}/`);
-  if (insideAny(paths.workspace, paths.data) || insideAny(paths.data, paths.workspace) || masks.some((m) => m !== paths.root && insideAny(paths.workspace, m) && !insideAny(m, paths.root))) {
-    throw new Error(`workspace ${paths.workspace} overlaps piayn data or a masked directory`);
-  }
   const net: SandboxNet = opts.sandboxNet ?? DEFAULT_SANDBOX_NET;
   const lock = acquireLock(join(paths.data, "piayn.lock"));
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
 
   // Secrets the server knows (API key, $ENV header values) are registered and masked exactly wherever they appear.
-  if (!opts.stub) {
-    try { validateModelsConfig(); } catch (e: any) { lock.release(); throw new Error(`model config: ${e.message}`); }
+  // No models.json yet is not an error: the server starts and the web UI's provider page sets it up. A broken one (bad
+  // JSON, plaintext key, unset env var) still stops the start as before.
+  let thinkingNow = () => String(opts.thinkingLevel ?? "off");
+  // Built-in providers' credentials (data/credentials.json, 600). load() logs a corrupt / unreadable file once; nothing
+  // is ever written over it until it is fixed (credentials.ts).
+  const credentials = new FileCredentialStore(join(paths.data, "credentials.json"), { log });
+  credentials.load();
+  // Projects (projects.ts): loaded before the agent opens and resumes (resumed tool calls build their env from it).
+  // Any readable host folder may be a project (no path rules, user's decision; see projects.ts).
+  const projects = new ProjectStore({ file: paths.projectsFile, defaultPath: paths.workspace, log: (l) => log(l) });
+  projects.load();
+  for (const p of projects.list()) {
+    const c = projects.check(p);
+    if (!c.available) log(`project ${p.id} (${p.path}) is not available: ${c.reason} (kept in the list; its sessions' tools fail until it is fixed)`);
+  }
+  const provider = new ProviderStore({ dataDir: paths.data, modelsJson: modelsJsonPath(), log, pinned: opts.modelId, pinnedSource: opts.modelSource, managedExternally: !!process.env.PIAYN_MODELS_JSON, thinking: () => thinkingNow(), codeModePinned: opts.codeMode });
+  {
+    const r = provider.load();
+    if (r.fatal && !opts.stub) { lock.release(); throw new Error(`model config: ${r.fatal}`); }
+    if (!opts.stub && provider.status === "unconfigured") log("provider not configured: open the web UI's settings > providers (CLIProxyAPI address and key)");
+    if (!opts.stub && provider.status === "error") log(`provider not usable: ${provider.error}; open the web UI's settings > providers`);
   }
   const auth = new Auth(paths.data);
   if (authMode === "token") {
@@ -251,14 +314,18 @@ export async function serve(opts: ServeOptions) {
     }
     try { proxy = await startProxy(proxySocket, proxyLog, { allowHost, onDeny: (target, reason) => log(`sandbox proxy denied ${target}: ${reason}`) }); } catch (e: any) { lock.release(); throw new Error(`sandbox proxy: ${e.message}`); }
   } else rmSync(proxySocket, { force: true });
-  const layout = { workspace: paths.workspace, masks, net, proxySocket: net !== "off" ? proxySocket : undefined, runDir: paths.run };
-  const shellPath = writeSandboxShell(paths.run, paths.pgids, layout);
-
-  // File tools run their I/O in a helper inside the same sandbox (no network), bundled once per start.
+  // File tools run their I/O in a helper inside the same sandbox (no network), bundled once per start. One sandbox (shell
+  // script + helper pool) per project, created on first use (project-sandbox.ts).
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
-  const fs = new SandboxFs(helperJs, layout, (l) => log(l));
-  log(`PIAYN_HOME ${paths.root}; workspace ${paths.workspace}; sandbox masks ${JSON.stringify(masks)}; sandbox network ${net}`);
+  const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
+  log(`PIAYN_HOME ${paths.root}; default project ${paths.workspace}; ${projects.list().length - 1} other project(s); sandbox network ${net}`);
+  /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
+  const envFor = (t: { conversationId: unknown; cwd?: string; projectId?: string }) => {
+    const p = projects.resolveFor(t); // throws ProjectError project_unavailable: the tool call ends with a clean error
+    const sb = sandboxes.get(p);
+    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath });
+  };
 
   const netNote = net === "proxy"
     ? "Network: only public HTTP(S) through a filtering proxy (already configured via HTTPS_PROXY); local/private addresses are blocked."
@@ -266,8 +333,45 @@ export async function serve(opts: ServeOptions) {
       ? "Network: only HTTPS/HTTP to allowlisted public hosts through a filtering proxy (already configured via HTTPS_PROXY)."
       : "Network: none (sandbox networking is off).";
   const dbPath = join(paths.data, "piayn.sqlite");
-  const agent: Agent = await openAgent({ dbPath, workspace: paths.workspace, shellPath, masks, modelId: opts.modelId, log, fs, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel });
-  if (!opts.stub) { const w = thinkingWarning(opts.modelId, agent.thinkingLevel); if (w) log(w); }
+  const agent: Agent = await openAgent({ dbPath, workspace: paths.workspace, envFor, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
+  const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
+  const flows = new LoginFlows({
+    models: agent.registry, directory, log, getDeviceId: () => deviceId(paths.root),
+    // The first sign-in picks the default model when none was ever saved and CLIProxyAPI is not set up (spec 4).
+    onSuccess: async (providerId) => {
+      if (provider.pinned || provider.hasSavedDefault() || provider.status === "ready") return;
+      const pref = await preferredDefault(agent.registry, providerId);
+      if (!pref) return;
+      await provider.setDefault(pref, async () => true);
+      return { defaultSet: true };
+    },
+  });
+  // Uploads per project: the default project keeps workspace/uploads/<id>; others use <root>/.piayn/uploads/<id>. Cached
+  // per project while its helper pool lives (a pool stopped for idleness gets a new Uploads with the new pool).
+  const uploadsCache = new Map<string, { fs: SandboxFs; up: Uploads }>();
+  const uploadsOf = (p: Project): Uploads => {
+    const sb = sandboxes.get(p);
+    const hit = uploadsCache.get(p.id);
+    if (hit && hit.fs === sb.fs) return hit.up;
+    const up = new Uploads({ fs: sb.fs, workspace: p.path, prefix: p.isDefault ? "uploads" : ".piayn/uploads", log: (l) => log(l), images: agent.images });
+    uploadsCache.set(p.id, { fs: sb.fs, up });
+    return up;
+  };
+  /** The session's project, checked (ProjectError 409 project_unavailable), and its Uploads. */
+  const uploadsFor = async (conv: any): Promise<Uploads> => {
+    const pid = await sessionProject(agent, conv);
+    return uploadsOf(projects.resolveFor({ conversationId: conv.id, projectId: pid === DEFAULT_PROJECT_ID ? undefined : pid }));
+  };
+  let uploadsInFlight = 0;
+  thinkingNow = () => agent.thinkingLevel;
+  if (!opts.stub && provider.raw) { const ref = provider.modelRef(); const w = ref && ref.provider === PROVIDER_ID && thinkingWarning(ref.modelId, agent.thinkingLevel, provider.raw); if (w) log(w); }
+  {
+    // names only (never a value); the background sweep then checks stored OAuth sign-ins and warms env-key masking
+    const sum = await directory.summary();
+    log(`providers: ${sum.configured} configured (${sum.names.join(", ") || "none"}), ${sum.needsSignIn} need sign-in`);
+    void directory.sweep().catch((e: any) => log(`provider sweep failed: ${maskAll(String(e?.message ?? e))}`));
+  }
   for (const label of takeShortSecretWarnings()) log(`warning: ${label} is shorter than ${MIN_SECRET_LENGTH} characters; it is not masked or refused by exact match (use a longer secret)`);
   for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
   agent.harness.resume();
@@ -294,11 +398,11 @@ export async function serve(opts: ServeOptions) {
     if (!p) {
       p = (async () => {
         const view = await conv.viewState(context);
-        const h: Hub = { view, clients: new Set(), latest: JSON.stringify(summarize(view.value)) };
+        const h: Hub = { view, clients: new Set(), latest: JSON.stringify(summarize(view.value, agent)) };
         const unsub = view.subscribe(() => {
           h.timer ??= setTimeout(() => {
             h.timer = undefined;
-            const next = JSON.stringify(summarize(h.view.value));
+            const next = JSON.stringify(summarize(h.view.value, agent));
             if (next === h.latest) return;
             h.latest = next;
             for (const c of h.clients) c(next);
@@ -329,9 +433,16 @@ export async function serve(opts: ServeOptions) {
   const hubStats = () => ({ hubs: hubs.size });
 
   // Open SSE streams with the credential that opened them; re-validated every 5 s and at once on logout / token change.
-  type Stream = { valid: () => boolean; close: () => void };
+  // close(ev) ends a stream with `event: <ev>`: "logout" (the default: the UI shows the login form) or "gone" (the
+  // session was deleted: the UI drops it). Other features that end streams for their own reason pass their own event.
+  type Stream = { valid: () => boolean; close: (ev?: string) => void; sessionId?: string };
   const streams = new Set<Stream>();
   const revalidate = () => { for (const st of [...streams]) if (!st.valid()) st.close(); };
+  // Every open stream of a deleted session ends with `event: gone`; closing its last client disposes the hub (detach).
+  // goneIds: sessions deleted while this process runs. A stream whose getSession passed just before the delete but that
+  // registers after closeStreamsOf ran checks it and ends at once (small ids, at most one per deleted session).
+  const goneIds = new Set<string>();
+  const closeStreamsOf = (id: string) => { goneIds.add(id); for (const st of [...streams]) if (st.sessionId === id) st.close("gone"); };
   const offAuth = auth.onChange(revalidate);
   // `piayn token` replaces data/auth.json: react at once (the 5 s timer below is the fallback).
   let authWatch: ReturnType<typeof watch> | undefined;
@@ -354,11 +465,196 @@ export async function serve(opts: ServeOptions) {
   const bearerOf = (req: Request) => /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
   const failures = new Map<string, { n: number; until: number }>();
 
+  /** The default model (the stub model counts under PIAYN_STUB) with its effective thinking level, or null. */
+  const defaultInfo = () => { const ref = agent.modelRef(); return ref ? { ...ref, thinkingLevel: agent.defaultThinking(ref) } : null; };
+  /** Whether a default reference can be sent: ok, or the send-gate code (as sessionModelInfo). */
+  const refState = async (ref: { provider: string; modelId: string } | undefined): Promise<string> => {
+    if (!ref) return "provider_unconfigured";
+    let m: any;
+    try { m = agent.registry.getModel(ref.provider, ref.modelId); } catch { m = undefined; }
+    if (!m) return "model_unavailable";
+    if (!opts.stub || ref.provider !== "piayn-stub") { if (!(await directory.isConfigured(ref.provider))) return "provider_unconfigured"; }
+    return directory.needsSignIn(ref.provider) ? "needs_sign_in" : "ok";
+  };
+  /** A coded error as JSON {error (English, masked), code, params?}; anything else is rethrown (500, logged). */
+  const codedError = (e: unknown): Response => {
+    if (e instanceof ProjectError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+    if (e instanceof ProviderError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+    const le = e instanceof LoginError ? e : e instanceof ModelsError && (e as any).cause instanceof LoginError ? (e as any).cause as LoginError : undefined;
+    if (le) return json(LOGIN_STATUS[le.code] ?? 400, { error: maskAll(le.message || le.code), code: le.code });
+    throw e;
+  };
+  /** A flow snapshot for the browser: display-masked, except the event URLs (validated when the event was taken). */
+  const flowJson = (snap: FlowSnapshot) => {
+    const out: any = maskDeep(snap);
+    snap.events.forEach((ev: any, i: number) => {
+      const o = out.events[i];
+      if (ev.kind !== "event") return;
+      if (ev.type === "auth_url") o.url = ev.url;
+      if (ev.type === "device_code") o.verificationUri = ev.verificationUri;
+      if (ev.type === "info" && Array.isArray(ev.links)) ev.links.forEach((l: any, j: number) => { o.links[j].url = l.url; });
+    });
+    if (snap.defaultSet) out.default = maskDeep(defaultInfo());
+    return out;
+  };
+  const providersBody = async (sweep: { at: number | null; running: boolean; timedOut?: boolean }) => {
+    const rows = await directory.list();
+    return maskDeep({ providers: rows, sweep, anyConfigured: rows.some((r) => r.configured) });
+  };
+  type SmallJson = (max: number) => Promise<{ body?: any; error?: Response }>;
+  /** /api/providers*, /api/models* (see the route table in README "HTTP"). */
+  async function providerRoutes(url: URL, req: Request, smallJson: SmallJson): Promise<Response> {
+    const p = url.pathname, method = req.method;
+    const post = async (max: number) => {
+      const r = await smallJson(max);
+      if (r.error) return { error: r.error };
+      return { body: r.body && typeof r.body === "object" && !Array.isArray(r.body) ? r.body : {} };
+    };
+    if (p === "/api/providers") {
+      if (method !== "GET") return json(405, { error: "method not allowed" });
+      directory.maybeSweep();
+      return json(200, await providersBody(directory.sweepStatus()));
+    }
+    if (p === "/api/providers/check") {
+      if (method !== "POST") return json(405, { error: "method not allowed" });
+      const { error } = await post(1024);
+      if (error) return error;
+      const sweep = await directory.sweep({ budgetMs: 20_000 });
+      return json(200, await providersBody(sweep));
+    }
+    const flow = /^\/api\/providers\/login\/([^/]+)(?:\/(answer|cancel))?$/.exec(p);
+    if (flow) {
+      if (!FLOW_ID.test(flow[1])) return json(404, { error: "This sign-in has ended", code: "flow_gone" });
+      if (flow[2] === undefined) {
+        if (method !== "GET") return json(405, { error: "method not allowed" });
+        const a = Number(url.searchParams.get("after") ?? 0);
+        const after = Number.isSafeInteger(a) && a >= 0 ? a : 0;
+        return json(200, flowJson(await flows.wait(flow[1], after, 25_000)));
+      }
+      if (method !== "POST") return json(405, { error: "method not allowed" });
+      if (flow[2] === "answer") {
+        const { body, error } = await post(8192);
+        if (error) return error;
+        flows.answer(flow[1], typeof body.promptId === "string" ? body.promptId : "", body.value);
+        return json(200, { ok: true });
+      }
+      const { error } = await post(1024);
+      if (error) return error;
+      flows.cancel(flow[1]);
+      return json(200, { ok: true });
+    }
+    const act = /^\/api\/providers\/([^/]+)\/(login|logout)$/.exec(p);
+    if (act) {
+      if (method !== "POST") return json(405, { error: "method not allowed" });
+      const pid = act[1];
+      const { body, error } = await post(1024);
+      if (error) return error;
+      if (!PROVIDER_ROUTE_ID.test(pid) || HIDDEN_PROVIDERS.includes(pid) || !agent.registry.getProvider(pid)) return json(404, { error: "Unknown provider", code: "unknown_provider" });
+      if (act[2] === "login") {
+        if (body.type !== "api_key" && body.type !== "oauth") return json(400, { error: "This provider does not support that sign-in method", code: "login_unsupported" });
+        return json(202, flows.start(pid, body.type));
+      }
+      // logout: only a credential stored here; a key from the server's environment or local credentials stays
+      if (pid === PROVIDER_ID) return json(404, { error: "Nothing is stored for this provider (CLIProxyAPI is set on its own page)", code: "not_stored" });
+      if (await credentials.read(pid)) {
+        await credentials.delete(pid);
+        directory.markSignedIn(pid);
+        const still = await directory.isConfigured(pid);
+        log(`logout ${pid}${still ? " (an environment key is used instead)" : ""}`);
+        return json(200, { ok: true, ...(still ? { warnings: ["env_fallback"] } : {}) });
+      }
+      if (await directory.isConfigured(pid)) return json(409, { error: "Set by a server environment variable or local credentials; cannot log out here", code: "env_managed" });
+      return json(404, { error: "Nothing is stored for this provider", code: "not_stored" });
+    }
+    if (p === "/api/models") {
+      if (method !== "GET") return json(405, { error: "method not allowed" });
+      // codeMode: the setting (Settings > Models); codeModePinned: set by --code-mode (the setting is read-only then)
+      return json(200, maskDeep({ models: await directory.availableModels(), default: defaultInfo(), pinned: provider.pinned, thinkingDefault: agent.thinkingLevel, codeMode: agent.codeModeSetting(), codeModePinned: provider.codeModePinned }));
+    }
+    if (p === "/api/models/default") {
+      if (method !== "POST") return json(405, { error: "method not allowed" });
+      const { body, error } = await post(1024);
+      if (error) return error;
+      const r = "model" in body && body.model === null ? await provider.setDefault(null, async () => true)
+        : await provider.setDefault({ provider: body.provider, modelId: body.modelId, thinkingLevel: body.thinkingLevel }, (id) => id === "piayn-stub" && !!opts.stub ? Promise.resolve(true) : directory.isConfigured(id));
+      return json(200, maskDeep({ ok: true, ...r, default: defaultInfo() }));
+    }
+    return json(404, { error: "not found" });
+  }
+
+  /** Session counts per project (one scan); undefined when the scan hit its cap (remove then refuses). */
+  const sessionCounts = async () => { const r = await countByProject(agent); return r; };
+  /**
+   * /api/projects*, /api/fs* (README "HTTP"): the project list, add / rename / recolor / remove, and the folder picker's
+   * browse and mkdir (host-side). Behind every global check; small bodies; responses display-masked.
+   */
+  async function projectRoutes(url: URL, req: Request, smallJson: SmallJson): Promise<Response> {
+    const p = url.pathname, method = req.method;
+    const body = async (max: number) => {
+      const r = await smallJson(max);
+      if (r.error) return { error: r.error };
+      return { body: r.body && typeof r.body === "object" && !Array.isArray(r.body) ? r.body : {} };
+    };
+    if (p === "/api/projects") {
+      if (method === "GET") {
+        const withCounts = url.searchParams.get("counts") === "1";
+        const counts = withCounts ? await sessionCounts() : undefined;
+        const rows = projects.list().map((x) => projects.row(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined));
+        return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable, ...(counts ? { countsComplete: counts.complete } : {}) }));
+      }
+      if (method !== "POST") return json(405, { error: "method not allowed" });
+      const { body: b, error } = await body(8192);
+      if (error) return error;
+      const added = await projects.add({ path: b.path, name: b.name, color: b.color });
+      log(`project ${added.id} added: ${added.path}`);
+      return json(201, maskDeep(projects.row(added)));
+    }
+    const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|remove)$/.exec(p);
+    if (act) {
+      if (!PROJECT_ID.test(act[1])) return json(404, { error: "no such project", code: "no_such_project" });
+      if (method !== "POST") return json(405, { error: "method not allowed" });
+      const id = act[1];
+      if (act[2] === "rename") {
+        const { body: b, error } = await body(4096);
+        if (error) return error;
+        return json(200, maskDeep(projects.row(projects.rename(id, b.name))));
+      }
+      if (act[2] === "recolor") {
+        const { body: b, error } = await body(1024);
+        if (error) return error;
+        if (!("color" in b)) throw new ProjectError(400, "bad_color", "color is required");
+        return json(200, maskDeep(projects.row(projects.recolor(id, b.color))));
+      }
+      const { error } = await body(1024);
+      if (error) return error;
+      await projects.remove(id, async () => { const r = await sessionCounts(); return r.complete ? (r.counts.get(id) ?? { active: 0, archived: 0 }) : undefined; });
+      uploadsCache.delete(id);
+      log(`project ${id} removed from the list (its folder is kept)`);
+      return json(200, { ok: true });
+    }
+    if (/^\/api\/projects\/[^/]+$/.test(p)) return json(404, { error: "not found" });
+    if (p === "/api/fs") {
+      if (method !== "GET") return json(405, { error: "method not allowed" });
+      const path = url.searchParams.get("path");
+      return json(200, maskDeep(browseDirs(path ?? undefined, url.searchParams.get("hidden") === "1", projects.byPath())));
+    }
+    if (p === "/api/fs/mkdir") {
+      if (method !== "POST") return json(405, { error: "method not allowed" });
+      const { body: b, error } = await body(8192);
+      if (error) return error;
+      const r = makeDir(b.path, projects.byPath());
+      log(`folder created: ${r.path}`);
+      return json(201, maskDeep(r));
+    }
+    return json(404, { error: "not found" });
+  }
+
   const server = Bun.serve({
     hostname: opts.host,
     port: opts.port,
     idleTimeout: 60,
-    maxRequestBodySize: MAX_REQUEST_BODY,
+    // The largest body any route takes (one upload); every route still enforces its own cap (precheck + readBody).
+    maxRequestBodySize: MAX_UPLOAD_BODY,
     async fetch(req, srv) {
       // These checks run in both auth modes, in this order, before anything else (static files included):
       // 1. Host must be present (missing/empty -> 400) and on the allowlist (DNS-rebinding guard) -> 421. Checked
@@ -382,8 +678,11 @@ export async function serve(opts: ServeOptions) {
       const stat = serveStatic(req, url.pathname);
       if (stat) return stat;
       if (!url.pathname.startsWith("/api/")) return json(404, { error: "not found" });
+      // Declared length against the route's cap before anything is read: 14 MiB for an upload, 1 MiB for everything else.
       const len = Number(req.headers.get("content-length") ?? 0);
-      if (len > MAX_REQUEST_BODY) return json(413, { error: "request too large" });
+      const cap = req.method === "POST" && UPLOAD_POST.test(url.pathname) ? MAX_UPLOAD_BODY : MAX_REQUEST_BODY;
+      // (a message POST says "message_too_large": the web UI then tells "message too long", not "file too large")
+      if (len > cap) return json(413, { error: "request too large", code: req.method === "POST" && MESSAGES_POST.test(url.pathname) ? "message_too_large" : "too_large" });
       // 4. State-changing API requests must be JSON (an HTML form cannot send application/json) -> 415.
       if (stateChanging && (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return json(415, { error: "content-type must be application/json" });
 
@@ -406,7 +705,9 @@ export async function serve(opts: ServeOptions) {
       const isValid = authMode === "off" ? () => true : () => (bearer !== undefined ? auth.checkToken(bearer) : auth.checkSession(cookie)); // re-checked by SSE
       if (authMode === "off" && (url.pathname === "/api/login" || url.pathname === "/api/logout")) return json(404, { error: "login is disabled (auth off)" });
       if (authMode === "token" && url.pathname === "/api/login" && req.method === "POST") {
-        const body = await req.json().catch(() => ({}));
+        const raw = await readBody(req, MAX_REQUEST_BODY);
+        if (raw === undefined) return json(413, { error: "request too large" });
+        const body = (() => { try { return JSON.parse(raw); } catch { return {}; } })();
         if (limited()) return json(429, { error: "too many attempts; wait a minute" });
         if (!tokenOk(body?.token)) {
           failed();
@@ -423,29 +724,171 @@ export async function serve(opts: ServeOptions) {
         }
       }
       if (!isValid()) return json(401, { error: "unauthorized" });
+      // Small JSON bodies (provider page, rename / archive / delete): a per-route cap below the global 1 MiB, then a
+      // parse; "" is {}.
+      const smallJson = async (max: number): Promise<{ body?: any; error?: Response }> => {
+        if (len > max) return { error: json(413, { error: "request too large", code: "too_large" }) };
+        const raw = await readBody(req, max);
+        if (raw === undefined) return { error: json(413, { error: "request too large", code: "too_large" }) };
+        try { return { body: JSON.parse(raw || "{}") }; } catch { return { error: json(400, { error: "invalid JSON", code: "bad_json_body" }) }; }
+      };
 
       if (url.pathname === "/api/logout" && req.method === "POST") {
         auth.endSession(cookieOf(req));
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
       }
-      if (url.pathname === "/api/me" && req.method === "GET") return json(200, { ok: true, auth: authMode, model: `${agent.model.provider}/${agent.model.modelId}`, thinking: agent.thinkingLevel, sandboxNet: net });
-      if (url.pathname === "/api/debug/streams" && req.method === "GET" && opts.stub) return json(200, { streams: streams.size, ...hubStats() });
-      if (url.pathname === "/api/sessions" && req.method === "GET") return json(200, { sessions: await listSessions(agent) });
-      if (url.pathname === "/api/sessions" && req.method === "POST") {
-        const conv = await createSession(agent, paths.workspace);
-        return json(201, { id: String(conv.id) });
+      if (url.pathname === "/api/me" && req.method === "GET") {
+        // model: the next message's model ("" when no provider is configured). vision: it takes images (attached images
+        // are then also sent as images, not only as paths). provider: whether sending works at all.
+        // provider.configured: any provider is configured (CLIProxyAPI or a built-in); providers: counts for the badge.
+        const ref = agent.modelRef();
+        let vision = false;
+        try { vision = !!ref && !!(agent.models as any).getModel(ref.provider, ref.modelId)?.input?.includes("image"); } catch {}
+        const sum = await directory.summary();
+        const configured = !!opts.stub || sum.configured > 0;
+        const st = await refState(ref);
+        return json(200, maskDeep({
+          ok: true, auth: authMode, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, sandboxNet: net, vision, uploadMax: UPLOAD_MAX_BYTES,
+          provider: {
+            configured, status: opts.stub ? "ready" : provider.status, modelAvailable: st === "ok", modelState: st, pinned: !!opts.modelId,
+            modelSource: opts.stub && !provider.modelSource() ? "default" : provider.modelSource(), default: defaultInfo(),
+          },
+          providers: { configured: sum.configured, needsSignIn: sum.needsSignIn },
+        }));
       }
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state)$/.exec(url.pathname);
-      if (!m) return json(404, { error: "not found" });
+      // Built-in providers, sign-in flows and models (registry.ts, login-flow.ts): behind the Host, peer, Origin, 415 and
+      // auth checks like every /api route; small bodies (smallJson caps); request bodies are never logged; every response
+      // is display-masked except the sign-in event URLs (validated instead, see login-flow.ts safeEventUrl).
+      if (url.pathname === "/api/providers" || url.pathname.startsWith("/api/providers/") || url.pathname === "/api/models" || url.pathname.startsWith("/api/models/")) {
+        try { return await providerRoutes(url, req, smallJson); } catch (e) { return codedError(e); }
+      }
+      // Provider page (src/provider.ts): behind the Host, peer, Origin, 415 and auth checks like every /api route. The
+      // key is never returned (only whether one is stored); request bodies are never logged.
+      if (url.pathname === "/api/provider" || url.pathname.startsWith("/api/provider/")) {
+        const sub = url.pathname.slice("/api/provider".length);
+        const status = () => maskDeep(provider.publicStatus());
+        const fail = (e: unknown) => {
+          if (e instanceof ProviderError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+          throw e;
+        };
+        if (sub === "" && req.method === "GET") return json(200, status());
+        if (req.method !== "POST" || !["", "/refresh", "/model"].includes(sub)) return json(sub === "" || sub === "/refresh" || sub === "/model" ? 405 : 404, { error: sub === "" || sub === "/refresh" || sub === "/model" ? "method not allowed" : "not found" });
+        const { body, error } = await smallJson(sub === "" ? 4096 : 1024);
+        if (error) return error;
+        try {
+          if (sub === "") { const r = await provider.save({ baseUrl: body?.baseUrl, apiKey: body?.apiKey }); directory.invalidate(); return json(200, { ok: true, ...status(), ...r }); }
+          if (sub === "/refresh") { const r = await provider.refresh(); directory.invalidate(); return json(200, { ok: true, ...status(), ...r }); }
+          if (!body || !("model" in body)) return json(400, { error: "model is required", code: "unknown_model" });
+          const r = await provider.setModel(body.model);
+          return json(200, { ok: true, model: provider.modelRef()?.modelId ?? null, ...r });
+        } catch (e) { return fail(e); }
+      }
+      // Settings > Models' code mode {mode: off|on|only|auto}: data/provider.json; applies from each session's next message.
+      if (url.pathname === "/api/settings/codemode") {
+        if (req.method !== "POST") return json(405, { error: "method not allowed" });
+        const { body, error } = await smallJson(256);
+        if (error) return error;
+        try { return json(200, { ok: true, codeMode: provider.setCodeMode(body?.mode) }); } catch (e) { return codedError(e); }
+      }
+      if (url.pathname === "/api/debug/streams" && req.method === "GET" && opts.stub) return json(200, { streams: streams.size, ...hubStats() });
+      if (url.pathname === "/api/debug/sandboxes" && req.method === "GET" && opts.stub) return json(200, { pools: sandboxes.pools, helpers: sandboxes.helpers, budget: sandboxes.budget.used, pids: sandboxes.helperPids(), codemode: agent.codemode.stats() });
+      if (url.pathname === "/api/projects" || url.pathname.startsWith("/api/projects/") || url.pathname === "/api/fs" || url.pathname.startsWith("/api/fs/")) {
+        try { return await projectRoutes(url, req, smallJson); } catch (e) { return codedError(e); }
+      }
+      // ?archived=1: archived sessions only; anything else: active only. ?project=<id>: that project's only. Deleted
+      // sessions are never listed. Every row carries projectId ("default" for sessions from before projects).
+      if (url.pathname === "/api/sessions" && req.method === "GET") {
+        const pid = url.searchParams.get("project");
+        if (pid !== null && (!PROJECT_ID.test(pid) || !projects.get(pid))) return json(404, { error: "no such project", code: "no_such_project" });
+        return json(200, { sessions: await listSessions(agent, { archived: url.searchParams.get("archived") === "1", ...(pid !== null ? { projectId: pid } : {}) }) });
+      }
+      // {projectId?} ("" / {} / absent: the default project). The project's folder is checked first (409
+      // project_unavailable {reason}), inside the store's exclusive section so a concurrent remove cannot slip between.
+      if (url.pathname === "/api/sessions" && req.method === "POST") {
+        const { body, error } = await smallJson(1024);
+        if (error) return error;
+        const raw = body && typeof body === "object" && !Array.isArray(body) ? body.projectId : undefined;
+        const pid = raw === undefined || raw === null || raw === "" ? DEFAULT_PROJECT_ID : raw;
+        if (typeof pid !== "string") return json(404, { error: "no such project", code: "no_such_project" });
+        try {
+          const conv = await projects.exclusive(async () => {
+            const p = projects.resolveChecked(pid);
+            const c = await createSession(agent, p);
+            projects.touch(p.id);
+            return c;
+          });
+          return json(201, { id: String(conv.id), projectId: pid });
+        } catch (e) { return codedError(e); }
+      }
+      // Uploads (src/upload.ts): POST /api/sessions/:id/uploads {name, data(base64)} stores a new file in
+      // workspace/uploads/<id>/; GET /api/sessions/:id/uploads/<name> serves a stored IMAGE (thumbnails). Matched before
+      // the generic route below; behind the Host, peer, Origin, 415 and auth checks like every /api route.
+      const up = /^\/api\/sessions\/(\d+)\/uploads(?:\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}))?$/.exec(url.pathname);
+      if (up) {
+        const conv = await getSession(agent, up[1]);
+        if (!conv) return json(404, { error: "no such session" });
+        let uploads: Uploads;
+        try { uploads = await uploadsFor(conv); } catch (e) { return codedError(e); }
+        if (up[2] === undefined && req.method === "POST") {
+          if (uploadsInFlight >= UPLOAD_CONCURRENCY) return json(429, { error: "too many uploads in progress", code: "busy" });
+          uploadsInFlight++;
+          try {
+            const raw = await readBody(req, MAX_UPLOAD_BODY);
+            if (raw === undefined) return json(413, { error: "upload too large", code: "too_large" });
+            let body: any;
+            try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON", code: "bad_data" }); }
+            if (typeof body?.name !== "string" || body.name.length > 1024 || typeof body?.data !== "string") return json(400, { error: "name and data (base64) are required", code: "bad_data" });
+            if (body.data.length > Math.ceil(UPLOAD_MAX_BYTES / 3) * 4) return json(413, { error: "file too large (max 10 MiB)", code: "too_large" });
+            // strict base64 (Buffer.from would silently skip anything else); one linear regex
+            if (body.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return json(400, { error: "data is not base64", code: "bad_data" });
+            const saved = await uploads.save(up[1], body.name, new Uint8Array(Buffer.from(body.data, "base64")));
+            log(`upload in session ${up[1]}: ${saved.path} (${saved.size} bytes, ${saved.mime})`);
+            return json(201, saved);
+          } catch (e) {
+            if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+            throw e;
+          } finally { uploadsInFlight--; }
+        }
+        if (up[2] !== undefined && req.method === "GET") {
+          // An <img> GET carries no Origin: Sec-Fetch-Site, when the browser sends it, must say same-origin (or none: typed
+          // into the address bar), so a foreign page cannot embed it (with auth off there is no cookie to stop it).
+          const sfs = req.headers.get("sec-fetch-site");
+          if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
+          const img = await uploads.readImage(up[1], up[2]); // sniffed again: only png/jpeg/gif/webp, never SVG
+          if (!img) return json(404, { error: "no such image" });
+          return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": `inline; filename="${up[2]}"` } });
+        }
+        return json(405, { error: "method not allowed" });
+      }
+      // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
+      // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model)(?:\/(\d{1,15}))?$/.exec(url.pathname);
+      if (!m || (m[3] !== undefined && m[2] !== "queue")) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
       const id = m[1];
+      const gone = () => json(404, { error: "no such session" }); // deleted between getSession and the action (SessionGone)
 
+      // The session's model: GET -> {model, thinkingLevel, modelSet, pinned, available}; POST {provider, modelId,
+      // thinkingLevel?} picks its own (the default no longer overwrites it), {follow: true} follows the default again.
+      if (m[2] === "model" && (req.method === "GET" || req.method === "POST")) {
+        try {
+          if (req.method === "GET") return json(200, maskDeep(await sessionModelInfo(agent, conv, directory)));
+          const { body, error } = await smallJson(1024);
+          if (error) return error;
+          const r = await setSessionModel(agent, conv, body, directory);
+          log(`session ${id} model ${r.modelSet ? `${r.model?.provider}/${r.model?.modelId} (thinking ${r.thinkingLevel})` : "follows the default"}`);
+          return json(200, maskDeep({ ok: true, ...r }));
+        } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          return codedError(e);
+        }
+      }
       if (m[2] === "state" && req.method === "GET") {
         const view = await conv.viewState(context);
-        const s = summarize(view.value);
+        const s = summarize(view.value, agent);
         view.dispose?.();
-        return json(200, s);
+        return json(200, { ...s, projectId: await sessionProject(agent, conv) });
       }
       if (m[2] === "events" && req.method === "GET") {
         srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
@@ -456,20 +899,21 @@ export async function serve(opts: ServeOptions) {
             let closed = false;
             let detach: (() => void) | undefined;
             let ping: ReturnType<typeof setInterval> | undefined;
-            const entry: Stream = { valid: isValid, close: () => close() };
-            const close = () => {
+            const entry: Stream = { valid: isValid, sessionId: id, close: (ev) => close(ev) };
+            const close = (ev = "logout") => {
               if (closed) return;
               closed = true;
               clearInterval(ping);
               streams.delete(entry);
               detach?.();
-              try { controller.enqueue(enc.encode("event: logout\ndata: {}\n\n")); } catch {}
+              try { controller.enqueue(enc.encode(`event: ${ev}\ndata: {}\n\n`)); } catch {}
               try { controller.close(); } catch {}
             };
             cleanup = close;
             const send = (s: string) => { try { controller.enqueue(enc.encode(`data: ${s}\n\n`)); } catch { close(); } };
-            req.signal.addEventListener("abort", close, { once: true });
+            req.signal.addEventListener("abort", () => close(), { once: true }); // (not `close`: the Event would become ev)
             streams.add(entry);
+            if (goneIds.has(id)) { close("gone"); return; }
             const d = await attach(id, conv, send);
             if (closed) { d(); return; } // the client went away while the view was opening
             detach = d;
@@ -481,21 +925,94 @@ export async function serve(opts: ServeOptions) {
         return new Response(stream, { headers: { ...SECURITY_HEADERS, "content-type": "text/event-stream; charset=utf-8", "cache-control": "private, no-store, no-transform", "x-accel-buffering": "no" } });
       }
       if (m[2] === "messages" && req.method === "POST") {
-        const raw = await req.text();
-        if (raw.length > 200_000) return json(413, { error: "message too large" });
+        const raw = await readBody(req, MAX_REQUEST_BODY);
+        if (raw === undefined) return json(413, { error: "request too large", code: "message_too_large" });
+        if (raw.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
         // (so InputRejected below cannot happen over HTTP: 200 KB is far below the token-scan budget; see agent.ts)
         let body: any;
-        try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON" }); }
-        if (typeof body?.text !== "string" || !body.text.trim()) return json(400, { error: "text is required" });
+        try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON", code: "bad_json_body" }); }
+        // attachments: references to files uploaded before (POST /uploads); text may be empty when there are some
+        const atts = body?.attachments === undefined ? [] : body.attachments;
+        if (!Array.isArray(atts) || atts.length > 10 || !atts.every((a: any) => typeof a?.name === "string" && a.name.length <= 200 && (a.display === undefined || (typeof a.display === "string" && a.display.length <= 1024)))) {
+          return json(400, { error: atts?.length > 10 ? "at most 10 attachments per message" : "invalid attachments", code: Array.isArray(atts) && atts.length > 10 ? "too_many_attachments" : "bad_attachment" });
+        }
+        if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(400, { error: "text is required", code: "text_required" });
         const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
-        try { return json(202, await sendMessage(conv, body.text, requestId, agent.thinkingLevel)); } catch (e) {
-          if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${body.text.length} chars not fully scannable`); return json(400, { error: e.message }); }
+        // What happens when the session is busy (see WhenBusy in agent.ts). The default keeps the old behavior for every
+        // existing client (QA, curl); an idle session ignores it.
+        const whenBusy = body.whenBusy ?? "steer";
+        if (whenBusy !== "steer" && whenBusy !== "followUp") return json(400, { error: 'whenBusy must be "steer" or "followUp"' });
+        // No usable model: refused up front (pi-durable would otherwise end the run with "model not available"). The
+        // model is the session's own (POST /model) or the default; English messages, the web UI shows the codes in its
+        // own language (params.model for model_unavailable, params.provider for needs_sign_in).
+        let next: { provider: string; modelId: string } | undefined;
+        try {
+          const info = await sessionModelInfo(agent, conv, directory);
+          next = info.model ?? undefined;
+          if (info.state === "provider_unconfigured") return json(409, { error: next ? "this model's provider is not set up" : "no provider is configured", code: "provider_unconfigured", ...(next ? { params: maskDeep({ model: next.modelId, provider: next.provider }) } : {}) });
+          if (info.state === "model_unavailable") return json(409, { error: next?.provider === PROVIDER_ID ? `CLIProxyAPI does not offer the selected model (${next.modelId})` : `the selected model is not available (${next?.provider}/${next?.modelId})`, code: "model_unavailable", params: maskDeep(next ? { model: next.modelId, provider: next.provider } : {}) });
+          if (info.state === "needs_sign_in") return json(409, { error: "sign-in expired; sign in again under Providers", code: "needs_sign_in", params: { provider: next!.provider } });
+        } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
+        try {
+          // re-checked and prepared now (exists, plain file, image sniffed again, image parts for a vision model), in
+          // the session's project (409 project_unavailable when its folder cannot be used)
+          const prepared = atts.length ? await (await uploadsFor(conv)).forMessage(id, atts, await imageInput(agent, conv, next)) : undefined;
+          const sent = await sendMessage(conv, body.text, requestId, agent.thinkingLevel, whenBusy, prepared, next, agent.chooseNext);
+          return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
+        } catch (e) {
+          if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+          if (e instanceof ProjectError) return codedError(e);
+          if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${body.text.length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
+          if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
+          if (e instanceof SessionGone) return gone();
           throw e;
         }
       }
+      // Stop. pi-durable's Conversation.abort also withdraws every queued message (steer and followUp; queued writes
+      // stay), so Stop discards the queue too; the UI says so.
       if (m[2] === "abort" && req.method === "POST") {
         await conv.abort(context);
         return json(200, { ok: true });
+      }
+      // Withdraw queued messages: one (/queue/<submission id>) or all (/queue) -> {withdrawn: n}; 0 for one id means it
+      // was already placed or withdrawn (not an error). DELETE is state-changing, so the global checks above apply
+      // (Origin required, application/json content-type, else 403/415). No body is read; anything over 1 KB is refused.
+      if (m[2] === "queue" && req.method === "DELETE") {
+        if (len > 1024) return json(413, { error: "request too large" });
+        let sid: number | undefined;
+        if (m[3] !== undefined) {
+          sid = Number(m[3]);
+          if (!Number.isSafeInteger(sid) || sid <= 0) return json(404, { error: "no such queued message" });
+        }
+        return json(200, { withdrawn: await withdrawQueued(conv, sid) });
+      }
+      // Rename / archive / delete: POST, so the global checks above apply (Origin required -> 403, application/json ->
+      // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
+      if ((m[2] === "rename" || m[2] === "archive" || m[2] === "delete") && req.method === "POST") {
+        const { body, error } = await smallJson(4096);
+        if (error) return error;
+        try {
+          if (m[2] === "rename") {
+            if (typeof body?.title !== "string") return json(400, { error: "title is required", code: "title_required" });
+            return json(200, { ok: true, session: await renameSession(conv, body.title) });
+          }
+          if (m[2] === "archive") {
+            if (typeof body?.archived !== "boolean") return json(400, { error: "archived must be true or false" });
+            return json(200, { ok: true, session: await archiveSession(conv, body.archived) });
+          }
+          // delete: hidden for good (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`
+          await deleteSession(conv);
+          closeStreamsOf(id);
+          log(`session ${id} deleted`);
+          return json(200, { ok: true });
+        } catch (e) {
+          if (e instanceof TitleInvalid) return json(400, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
       }
       return json(405, { error: "method not allowed" });
     },
@@ -504,7 +1021,7 @@ export async function serve(opts: ServeOptions) {
       return new Response(JSON.stringify({ error: "internal error" }), { status: 500, headers: { "content-type": "application/json", "cache-control": "private, no-store" } });
     },
   });
-  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (auth ${authMode}, model ${agent.model.provider}/${agent.model.modelId}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
+  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
 
   let closing = false;
   const shutdown = async (sig: string) => {
@@ -515,10 +1032,13 @@ export async function serve(opts: ServeOptions) {
     clearInterval(revalidateTimer);
     offAuth();
     authWatch?.close();
+    flows.close();
     server.stop(true);
-    fs.stop();
+    sandboxes.stop();
     proxy?.close();
     await agent.harness.close(context).catch(() => {});
+    // after the harness: a script still running is not decided by this (it resumes in the next process)
+    await agent.codemode.close().catch(() => {});
     lock.release();
     process.exit(0);
   };
