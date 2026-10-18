@@ -374,18 +374,11 @@ export async function serve(opts: ServeOptions) {
       if (authMode === "off" && !addrClass(ip)) return json(403, { error: "remote address not allowed (auth off: loopback or Tailscale peers only)" });
       // 3. An Origin header, when present (GET and SSE too), must be ours; state-changing requests (anything but
       //    GET/HEAD/OPTIONS, and any Upgrade such as WebSocket) must carry one -> 403. No Referer fallback: a client
-      //    that sends no Origin (curl without -H Origin) cannot change state. Exception (1.9a, token mode only): a
-      //    VALID Bearer token on a request without any Cookie header is a script, not a browser riding on ambient
-      //    credentials, so it needs no Origin. An invalid Bearer gets no exemption (and no comparison during lockout).
+      //    that sends no Origin (curl without -H Origin) cannot change state.
       const origin = req.headers.get("origin");
       const stateChanging = !["GET", "HEAD", "OPTIONS"].includes(req.method) || req.headers.has("upgrade");
-      const bearer = bearerOf(req);
-      const lockedOut = () => { const f = failures.get(ip); return f !== undefined && f.until > Date.now() && f.n >= 5; };
-      const bearerOnly = authMode === "token" && bearer !== undefined && !req.headers.has("cookie") && !lockedOut() && auth.checkToken(bearer);
-      if (!bearerOnly) {
-        if (origin !== null && !allowedOrigins.has(origin)) return json(403, { error: "origin not allowed" });
-        if (stateChanging && origin === null) return json(403, { error: "origin required" });
-      }
+      if (origin !== null && !allowedOrigins.has(origin)) return json(403, { error: "origin not allowed" });
+      if (stateChanging && origin === null) return json(403, { error: "origin required" });
       const stat = serveStatic(req, url.pathname);
       if (stat) return stat;
       if (!url.pathname.startsWith("/api/")) return json(404, { error: "not found" });
@@ -394,10 +387,11 @@ export async function serve(opts: ServeOptions) {
       // 4. State-changing API requests must be JSON (an HTML form cannot send application/json) -> 415.
       if (stateChanging && (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return json(415, { error: "content-type must be application/json" });
 
+      const bearer = bearerOf(req);
       // Failed token checks (login form AND Bearer header) share one per-IP limit: after 5 failures within the window
       // (60 s; PIAYN_RATE_WINDOW_MS for tests) every token check from that IP gets 429 WITHOUT comparing, so even the
       // correct token waits until the window ends (no oracle during lockout). Existing cookie sessions are not affected.
-      const limited = lockedOut;
+      const limited = () => { const f = failures.get(ip); return f !== undefined && f.until > Date.now() && f.n >= 5; };
       const failed = () => {
         const f = failures.get(ip);
         const cur = f && f.until > Date.now() ? f : { n: 0, until: Date.now() + RATE_WINDOW_MS };

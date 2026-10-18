@@ -102,9 +102,9 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   `https://` on every allowed host, plus `PIAYN_ALLOWED_ORIGINS`. A request that carries an `Origin` not on that list
   gets **403** `origin not allowed` (GET and SSE included); a state-changing request (any method but GET/HEAD/OPTIONS,
   and any request with an `Upgrade` header such as a WebSocket handshake) **without** `Origin` gets **403** `origin
-  required`. There is no Referer fallback: browsers, cookie clients and curl with auth off must send
-  `-H "Origin: http://<host>:<port>"`. One exception (1.9a, `--auth token` only): a **valid** Bearer token on a request
-  with **no `Cookie` header** needs no Origin; Bearer plus a Cookie header still does, an invalid Bearer gets no bypass.
+  required`. There is no Referer fallback and no exception for non-browser clients: **CLI tools and scripts must send
+  an Origin header for state-changing requests**, e.g. `-H "Origin: http://<host>:<port>"` (with `--auth token` this
+  applies to Bearer requests too; 1.7 let them omit it).
   `--host` values with whitespace or an IPv6 zone (`%eth0`) are refused at startup. (4) **Content-Type**: state-changing `/api/*` requests must be `application/json` (parameters such as
   `; charset=utf-8` allowed), otherwise **415** `content-type must be application/json`: an HTML form or a CORS
   "simple" request (form-urlencoded, multipart, text/plain) cannot reach the API even with a forged Origin.

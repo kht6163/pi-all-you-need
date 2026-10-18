@@ -133,8 +133,8 @@ check "API + 401 responses Cache-Control: no-store" bash -c "curl -s -D - -o /de
 check "cookie POST foreign Origin -> 403" test "$(code -X POST -H "Cookie: $CK" -H 'Origin: http://evil.example' $B/api/sessions)" = 403
 check "cookie POST without Origin -> 403" test "$(code -X POST -H "Cookie: $CK" $B/api/sessions)" = 403
 check "cookie POST same Origin -> 201" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H "$CT" $B/api/sessions)" = 201
-check "1.9a: valid Bearer, no Cookie header, no Origin -> 201 (scripts need no Origin)" test "$(code -X POST -H "Authorization: Bearer $T" -H "$CT" $B/api/sessions)" = 201
-check "1.9a: valid Bearer + Cookie, no Origin -> 403; invalid Bearer, no Origin -> 403 (no bypass)" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} -X POST -H "Authorization: Bearer $1" -H "Cookie: $2" -H "$3" $4/api/sessions) $(curl -s -o /dev/null -w %{http_code} -X POST -H "Authorization: Bearer not-the-token" -H "$3" $4/api/sessions)" = "403 403" ]' _ "$T" "$CK" "$CT" "$B"
+check "Bearer POST without Origin -> 403 (1.8/1.9b: Origin always required, also with a valid Bearer)" test "$(code -X POST -H "Authorization: Bearer $T" -H "$CT" $B/api/sessions)" = 403
+check "1.9b: valid Bearer with a foreign Origin -> 403 (GET and POST)" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} -H "Authorization: Bearer $1" -H "Origin: http://evil.example" $2/api/sessions) $(curl -s -o /dev/null -w %{http_code} -X POST -H "Authorization: Bearer $1" -H "Origin: http://evil.example" -H "$3" $2/api/sessions)" = "403 403" ]' _ "$T" "$B" "$CT"
 check "cookie form POST (x-www-form-urlencoded) -> 415" test "$(code -X POST -H "Cookie: $CK" -H "$O" -d text=hi $B/api/sessions/1/messages)" = 415
 head -c 2000000 /dev/zero | tr '\0' 'a' > "$QH/big.txt"
 check "request body > 1 MiB -> 413" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H 'content-type: application/json' --data-binary @"$QH/big.txt" $B/api/sessions/1/messages)" = 413

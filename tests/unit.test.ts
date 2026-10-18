@@ -2297,13 +2297,9 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect([me.status, (await me.json()).auth]).toEqual([200, "token"]);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { cookie: ck, ...O } })).status).toBe(201);
       const bearer = { authorization: `Bearer ${T}` };
-      // 1.9a R1(a): a VALID Bearer on a request WITHOUT a Cookie header needs no Origin (a script, not a browser)
-      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...J } })).status).toBe(201);
-      expect((await fetch(`${B}/api/sessions`, { headers: { ...bearer, origin: "http://evil.example" } })).status).toBe(200);
-      // ... but Bearer + Cookie without Origin is still refused, and an invalid Bearer gets no bypass
-      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, cookie: ck, ...J } })).status).toBe(403);
-      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, cookie: "x=y", ...J } })).status).toBe(403);
-      expect([401, 403]).toContain((await fetch(`${B}/api/sessions`, { method: "POST", headers: { authorization: "Bearer not-the-token", ...J } })).status);
+      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...J } })).status).toBe(403); // 1.8 (and 1.9b): Origin always required
+      // 1.9b: R1(a) reverted: a valid Bearer never replaces the Origin check (foreign Origin -> 403 even on GET)
+      expect((await fetch(`${B}/api/sessions`, { headers: { ...bearer, origin: "http://evil.example" } })).status).toBe(403);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...O } })).status).toBe(201);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { cookie: ck, origin: B, "content-type": "application/x-www-form-urlencoded" }, body: "a=b" })).status).toBe(415);
       // lockout: 5 wrong Bearer -> 401 x5, then 429; even the right token 429; cookie unaffected
