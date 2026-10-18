@@ -81,6 +81,8 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     serve such an address. **Hostnames**: only IP literals and `localhost` are accepted; every other name is refused
     without a DNS lookup, even one that resolves to a Tailscale address (a name can resolve differently later; bind the
     Tailscale IP and add the name with `--allowed-host`). `PIAYN_ALLOW_HOST` cannot open other addresses in this mode.
+    **Behind `tailscale serve`, Funnel or a reverse proxy, use `--auth token`** (such a hop connects from loopback, so
+    every visitor would pass the peer-address check).
     **Who can reach it with auth off**: Tailscale is the only gate. Any other device on your tailnet, and nodes or
     users a machine was **shared** with (shared-in nodes/users), can open the UI and run the agent (which can run
     commands in the sandbox and edit the workspace) if your tailnet ACLs let them reach this port; with a loopback bind
@@ -90,7 +92,8 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     named by `PIAYN_ALLOW_HOST=<ip>` (the only way to serve a LAN address). Wildcard addresses (`0.0.0.0`, `::`, `0`,
     `0.0.0`, `0x0`, `*`, …) are refused in both modes, also when `PIAYN_ALLOW_HOST` names one.
   An unknown CLI command exits 2 before anything (including the home directory) is created.
-- **Request checks (both modes, every request, in this order)**: (1) **Host allowlist** (DNS-rebinding guard; static
+- **Request checks (both modes, every request, in this order)**: (0) a missing or empty `Host` header gets **400**
+  (never a 500). (1) **Host allowlist** (DNS-rebinding guard; static
   files, GET, SSE and API alike): the bound `host:port`; with a loopback bind also `localhost`, `127.0.0.1` and
   `[::1]` on that port; names from `--allowed-host` / `PIAYN_ALLOWED_HOSTS` (comma-separated, flag and env merged; a
   name without a port means the bound port; e.g. the MagicDNS name, which piayn does not detect on its own); hosts of
@@ -99,9 +102,10 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   `https://` on every allowed host, plus `PIAYN_ALLOWED_ORIGINS`. A request that carries an `Origin` not on that list
   gets **403** `origin not allowed` (GET and SSE included); a state-changing request (any method but GET/HEAD/OPTIONS,
   and any request with an `Upgrade` header such as a WebSocket handshake) **without** `Origin` gets **403** `origin
-  required`. There is no Referer fallback and no exception for non-browser clients: curl and scripts must send
-  `-H "Origin: http://<host>:<port>"` (with `--auth token` this now applies to Bearer requests too; 1.7 let them omit
-  it). (4) **Content-Type**: state-changing `/api/*` requests must be `application/json` (parameters such as
+  required`. There is no Referer fallback: browsers, cookie clients and curl with auth off must send
+  `-H "Origin: http://<host>:<port>"`. One exception (1.9a, `--auth token` only): a **valid** Bearer token on a request
+  with **no `Cookie` header** needs no Origin; Bearer plus a Cookie header still does, an invalid Bearer gets no bypass.
+  `--host` values with whitespace or an IPv6 zone (`%eth0`) are refused at startup. (4) **Content-Type**: state-changing `/api/*` requests must be `application/json` (parameters such as
   `; charset=utf-8` allowed), otherwise **415** `content-type must be application/json`: an HTML form or a CORS
   "simple" request (form-urlencoded, multipart, text/plain) cannot reach the API even with a forged Origin.
 - **Auth** (`--auth token` only): every `/api/*` route including SSE needs a session cookie or `Authorization: Bearer <token>` (static files
@@ -331,9 +335,11 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 bun test tests/unit.test.ts     # no model calls, passes offline: home rules, sandbox, network isolation, TOCTOU race,
                                 # reaper, flock, masking levels + look-alike fixtures, thinking guard, fs-helper pool,
                                 # proxy framing/allowlist/DNS timeout. Internet tests (public HTTPS, allowlist 200s,
-                                # node fetch preload) run only with PIAYN_TEST_NET=1 (qa.sh sets it)
+                                # node fetch preload) run only with PIAYN_TEST_NET=1 (qa.sh sets it). Server tests listen on
+                                # PIAYN_TEST_PORT, else on a free loopback port picked at start (no fixed port)
 scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
-                                # (default 100.101.102.103:8792), once per auth mode (QA_MODES, default "off token": the
+                                # (default host 100.101.102.103; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
+                                # by the unit tests in step 1), once per auth mode (QA_MODES, default "off token": the
                                 # default no-login mode first, then --auth token): stub model for all HTTP tests
                                 # (PIAYN_STUB=1, no model calls), then ONE short real-model turn in the first mode
                                 # (QA_SKIP_REAL=1 skips it)

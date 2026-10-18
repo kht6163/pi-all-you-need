@@ -14,13 +14,23 @@ import { buildFsHelper, bwrapArgs, bwrapPath, createConfinedEnv, processStartTim
 
 // Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
 // PIAYN_SANDBOX_NET, ...) must not change what these tests see. Every test sets the variables it depends on explicitly;
-// only PIAYN_TEST_NET (selects the network tests) and PIAYN_BWRAP (where bwrap lives) are taken from the caller.
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_BWRAP") delete process.env[k];
+// only PIAYN_TEST_NET (selects the network tests), PIAYN_TEST_PORT (server port) and PIAYN_BWRAP (where bwrap lives)
+// are taken from the caller.
+for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
 
 const ROOT = join(import.meta.dir, "..");
 // Unique fractional suffix for marker sleeps ("sleep 71.0427") so concurrent test runs never count each other's.
 const TAG = String(Math.floor(Math.random() * 9000) + 1000);
 const BUN = process.execPath;
+// Port for every test that starts (or tries to start) a server: PIAYN_TEST_PORT if set, else a free loopback port
+// picked once (bind port 0, read it, close). No hardcoded port: a busy fixed port made runs fail at random.
+function pickFreePort(): number {
+  const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  const p = l.port;
+  l.stop(true);
+  return p;
+}
+const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || pickFreePort();
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-qa-")));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
@@ -57,7 +67,7 @@ describe("PIAYN_HOME", () => {
     const h = join(tmp, "nomodels");
     cli(["init", "--home", h]);
     cli(["token", "--home", h]);
-    const r = cli(["serve", "--home", h, "--port", "8799"]);
+    const r = cli(["serve", "--home", h, "--port", String(TEST_PORT)]);
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("models.json not found: run `piayn init --import-pi`");
   });
@@ -945,10 +955,10 @@ describe("misc", () => {
     for (const h of ["127.0.0.1", "::1", "100.101.102.103", "10.0.0.5", "localhost", "::ffff:127.0.0.1", "fe80::1%lo", "::ffff:1:0"]) expect([h, isWildcardHost(h)]).toEqual([h, false]);
     const { canonicalHost } = await import("../src/server.ts");
     expect(canonicalHost("0:0:0:0:0:0:0:1")).toBe(canonicalHost("::1")); // expanded spellings compare equal
-    const r6 = cli(["serve", "--home", join(tmp, "wild6"), "--host", "::ffff:0:0", "--port", "8799"]);
+    const r6 = cli(["serve", "--home", join(tmp, "wild6"), "--host", "::ffff:0:0", "--port", String(TEST_PORT)]);
     expect(r6.code).not.toBe(0);
     expect(r6.out).toContain("binds all interfaces");
-    const r = cli(["serve", "--home", join(tmp, "wild"), "--host", "10.1.2.3", "--port", "8799", "--auth", "token"], { PIAYN_ALLOW_HOST: "0.0.0.0" });
+    const r = cli(["serve", "--home", join(tmp, "wild"), "--host", "10.1.2.3", "--port", String(TEST_PORT), "--auth", "token"], { PIAYN_ALLOW_HOST: "0.0.0.0" });
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("wildcard");
   });
@@ -1833,18 +1843,18 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     const h = join(tmp, "t16f-serve");
     expect(cli(["token", "--home", h]).code).toBe(0);
     writeFileSync(join(h, "data", "auth.json"), "not json");
-    const r = cli(["serve", "--home", h, "--host", "127.0.0.1", "--port", "8799", "--auth", "token"], { PIAYN_STUB: "1" });
+    const r = cli(["serve", "--home", h, "--host", "127.0.0.1", "--port", String(TEST_PORT), "--auth", "token"], { PIAYN_STUB: "1" });
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("auth.json exists but cannot be used");
     expect(r.out).not.toContain("no login token yet");
     rmSync(join(h, "data", "auth.json"));
-    const r2 = cli(["serve", "--home", h, "--host", "127.0.0.1", "--port", "8799", "--auth", "token"], { PIAYN_STUB: "1" });
+    const r2 = cli(["serve", "--home", h, "--host", "127.0.0.1", "--port", String(TEST_PORT), "--auth", "token"], { PIAYN_STUB: "1" });
     expect(r2.out).toContain("no login token yet");
   }, 30000);
   test("S4: StreamingPrefix (incremental) equals maskedStreamingPrefix at every step, and is linear", async () => {
     const { StreamingPrefix, maskedStreamingPrefix } = await import("../src/mask.ts");
     registerSecret("incremental-secret-13579-abc");
-    const text = `${"w ".repeat(100)}one incremental-secret-13579-abc two\n-----BEGIN PRIVATE KEY-----\nMIIB secret body\n-----END PRIVATE KEY-----\n${"z y ".repeat(200)}incremental-secret-13579-abc end ${"q ".repeat(100)}`;
+    const text = `${"w ".repeat(100)}one incremental-secret-13579-abc two\n{"type": "service_account", "private_key_id": "0123abcd", "client_email": "x@example.iam"}\n${"z y ".repeat(200)}incremental-secret-13579-abc end ${"q ".repeat(100)}`;
     for (const step of [1, 3, 17, 200]) {
       const sp = new StreamingPrefix();
       for (let i = 1; i <= text.length; i += step) expect(sp.get(text.slice(0, i))).toBe(maskedStreamingPrefix(text.slice(0, i)));
@@ -2052,7 +2062,7 @@ describe("Stage 1.9 (PEM private-key display masking removed; streams hold only 
 const randomBytesHex = (n: number) => require("node:crypto").randomBytes(n).toString("hex").slice(0, n * 2);
 
 describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type checks; --auth token keeps login)", () => {
-  const PORT = 8792; // the only port these server tests listen on (one server at a time)
+  const PORT = TEST_PORT; // the only port these server tests listen on (one server at a time)
   const TS_IP = Object.values(require("node:os").networkInterfaces() as Record<string, any[]>).flat().find((a: any) => a?.family === "IPv4" && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address as string | undefined;
   const OTHER_IP = Object.values(require("node:os").networkInterfaces() as Record<string, any[]>).flat().find((a: any) => a?.family === "IPv4" && !a.internal && !/^100\./.test(a.address))?.address as string | undefined;
   type Srv = { base: string; stop: () => Promise<void>; log: () => string };
@@ -2287,7 +2297,13 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect([me.status, (await me.json()).auth]).toEqual([200, "token"]);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { cookie: ck, ...O } })).status).toBe(201);
       const bearer = { authorization: `Bearer ${T}` };
-      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...J } })).status).toBe(403); // 1.8: Origin always required
+      // 1.9a R1(a): a VALID Bearer on a request WITHOUT a Cookie header needs no Origin (a script, not a browser)
+      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...J } })).status).toBe(201);
+      expect((await fetch(`${B}/api/sessions`, { headers: { ...bearer, origin: "http://evil.example" } })).status).toBe(200);
+      // ... but Bearer + Cookie without Origin is still refused, and an invalid Bearer gets no bypass
+      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, cookie: ck, ...J } })).status).toBe(403);
+      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, cookie: "x=y", ...J } })).status).toBe(403);
+      expect([401, 403]).toContain((await fetch(`${B}/api/sessions`, { method: "POST", headers: { authorization: "Bearer not-the-token", ...J } })).status);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...O } })).status).toBe(201);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { cookie: ck, origin: B, "content-type": "application/x-www-form-urlencoded" }, body: "a=b" })).status).toBe(415);
       // lockout: 5 wrong Bearer -> 401 x5, then 429; even the right token 429; cookie unaffected
@@ -2310,4 +2326,51 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect(s.log()).toContain("auth token");
     } finally { await s.stop(); }
   }, 90000);
+  // ---- Stage 1.9a ---------------------------------------------------------------------------------------------------
+  const rawReq = async (port: number, payload: string) => {
+    const sock = await Bun.connect({ hostname: "127.0.0.1", port, socket: { data(_s, d) { (sock as any).buf += d.toString(); }, open() {}, close() {}, error() {} } }) as any;
+    sock.buf = "";
+    sock.write(payload);
+    for (let i = 0; i < 40 && !/^HTTP\/1\.[01] \d+/.test(sock.buf); i++) await Bun.sleep(50);
+    sock.end();
+    return Number(/^HTTP\/1\.[01] (\d+)/.exec(sock.buf)?.[1]);
+  };
+
+  test("1.9a R2: missing/empty Host -> 400 (or 421), never 500; checked before the URL is parsed", async () => {
+    const h = join(tmp, "s19a-tok-fwd");
+    const T = cli(["token", "--home", h]).out.trim();
+    const s = await startServer(h, "127.0.0.1", ["--auth", "token"]);
+    try {
+      const bearer = { authorization: `Bearer ${T}` };
+      expect((await fetch(`${s.base}/api/me`, { headers: bearer })).status).toBe(200);
+      for (const payload of [
+        "GET /api/me HTTP/1.0\r\n\r\n",
+        "GET / HTTP/1.0\r\n\r\n",
+        "GET /api/me HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n",
+        "GET /api/me HTTP/1.1\r\nHost:   \r\nConnection: close\r\n\r\n",
+        "GET /api/me HTTP/1.1\r\nConnection: close\r\n\r\n",
+        "GET http://evil.example/api/me HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n",
+      ]) {
+        const c = await rawReq(PORT, payload);
+        expect([JSON.stringify(payload), [400, 421].includes(c)]).toEqual([JSON.stringify(payload), true]);
+      }
+      expect(s.log()).not.toContain("request error");
+    } finally { await s.stop(); }
+  }, 60000);
+
+  test("1.9a R3: --host with whitespace or a zone id is refused cleanly at startup in both modes (no crash)", async () => {
+    const { bindRefusal } = await import("../src/server.ts");
+    const bad: Array<[string, string]> = [
+      [" 127.0.0.1", "whitespace"], ["127.0.0.1 ", "whitespace"], ["127.0.0.1\t", "whitespace"], ["127.0.0.\n1", "whitespace"], ["local host", "whitespace"],
+      ["fe80::1%lo", "zone"], ["::1%lo", "zone"], ["[::1%25lo]", "zone"], ["100.101.102.103%tailscale0", "zone"],
+    ];
+    for (const [h, why] of bad) for (const mode of ["off", "token"] as const) {
+      const r = bindRefusal(h, mode, "") ?? "";
+      expect([h, mode, r.startsWith("refusing to bind"), r.includes(why) || r.includes("all interfaces")]).toEqual([h, mode, true, true]);
+    }
+    for (const [host, mode] of [["::1%lo", "token"], ["127.0.0.1 ", "off"], ["fe80::1%lo", "off"]] as const) {
+      const r = cli(["serve", "--home", join(tmp, "s19a-r3"), "--host", host, "--port", String(PORT), "--auth", mode], { PIAYN_STUB: "1" });
+      expect([host, r.code === 1, r.out.includes("refusing to bind"), r.out.includes("    at ")]).toEqual([host, true, true, false]);
+    }
+  }, 30000);
 });

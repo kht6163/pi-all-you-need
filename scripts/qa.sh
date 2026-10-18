@@ -6,7 +6,7 @@
 #   Phase A: stub model (PIAYN_STUB=1): no model calls at all. Auth, SSE, static, tools, sandbox network, masking,
 #            spill files, crash/resume, token rotation, rate limits.
 #   Phase B: ONE short real-model turn (2 requests) through CLIProxyAPI (first mode only).
-# Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [8792], PIAYN_QA_HOST [100.101.102.103], QA_HOME, QA_MODES; phase B needs CLIPROXYAPI_API_KEY and
+# Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [a free port], PIAYN_QA_HOST [100.101.102.103], QA_HOME, QA_MODES; phase B needs CLIPROXYAPI_API_KEY and
 #                         ~/.pi/agent/models.json to import; QA_SKIP_REAL=1 skips it)
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +15,10 @@ BUN=$(bun -e 'console.log(process.execPath)')   # the real binary: /usr/local/bi
 QROOT=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
 QA_MODES=${QA_MODES:-off token}; FIRST_MODE=${QA_MODES%% *}
 QH=$QROOT/unit; mkdir -p "$QH"
-PORT=${PIAYN_QA_PORT:-${QA_PORT:-8792}}; HOST=${PIAYN_QA_HOST:-${QA_HOST:-100.101.102.103}}; TS=${PIAYN_QA_TAILSCALE:-100.101.102.103}
+HOST=${PIAYN_QA_HOST:-${QA_HOST:-100.101.102.103}}; TS=${PIAYN_QA_TAILSCALE:-100.101.102.103}
+# Port: PIAYN_QA_PORT / QA_PORT / PIAYN_TEST_PORT, else a free port picked on $HOST (no hardcoded default; the unit tests
+# in step 1 use the same port via PIAYN_TEST_PORT, one server at a time).
+PORT=${PIAYN_QA_PORT:-${QA_PORT:-${PIAYN_TEST_PORT:-$(python3 -c 'import socket,sys; s=socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET); s.bind((sys.argv[1], 0)); print(s.getsockname()[1])' "$HOST")}}}
 QTAG=$((RANDOM % 9000 + 1000))   # marker sleeps are "sleep 91.$QTAG" so another QA run on the box is never counted
 STUB_SECRET="stub-secret-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 PASS=0; FAIL=0
@@ -50,7 +53,7 @@ echo "== setup: QA root=$QROOT bun=$BUN port=$PORT host=$HOST modes=[$QA_MODES]"
 if ss -ltn | grep -qE "$(echo "$HOST" | sed 's/\./\\./g'):$PORT |\]:$PORT "; then echo "port $HOST:$PORT is busy; stop that server first"; exit 1; fi
 
 echo "== 1. unit tests (home rules, sandbox, network isolation, TOCTOU race, pgid reaper, flock, masking)"
-if PIAYN_TEST_NET=1 setsid "$BUN" test tests/unit.test.ts > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
+if PIAYN_TEST_NET=1 PIAYN_TEST_PORT=$PORT setsid "$BUN" test tests/unit.test.ts > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
 grep -E "^race |^peer check" "$QH/unit.log" | sed 's/^/   /'
 
 T=""; T_OLD=""
@@ -65,7 +68,7 @@ echo "== 2. startup rules"
 r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 0.0.0.0 --port $PORT --auth $MODE 2>&1); c=$?
 check "bind 0.0.0.0 refused with a clear message (exit $c)" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'refusing to bind 0.0.0.0'"
 if [ "$MODE" = off ]; then
-  for hb in "::|binds all interfaces" "172.30.0.2|private LAN" "192.168.1.10|private LAN" "8.8.8.8|public" "100.128.0.1|public" "fd7a:115c:a1e1::1|unique-local" "my-box.example-tailnet.ts.net|a hostname"; do
+  for hb in "::|binds all interfaces" "172.30.0.2|private LAN" "192.168.1.10|private LAN" "8.8.8.8|public" "100.128.0.1|public" "fd7a:115c:a1e1::1|unique-local" "my-box.example-tailnet.ts.net|a hostname" "fe80::1%lo|zone" " 127.0.0.1|whitespace"; do
     h=${hb%%|*}; why=${hb#*|}
     r=$(PIAYN_STUB=1 "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT 2>&1); c=$?
     check "auth off (default): bind $h refused, exit $c: $(echo "$r" | grep -o 'refusing to bind [^:]*: [^.]*' | head -1)" bash -c '[ "$1" -ne 0 ] && echo "$2" | grep -q "$3"' _ "$c" "$r" "$why"
@@ -108,6 +111,7 @@ if [ "$HOST" = "$TS" ]; then
   LAN=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | grep -v '^100\.' | grep -v '^172\.17\.' | head -1)
   [ -n "$LAN" ] && check "peer address check: request sourced from LAN $LAN -> 403; from 127.0.0.1 -> 200" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} --interface $LAN $B/api/me) = 403 ] && [ \$(curl -s -o /dev/null -w %{http_code} --interface 127.0.0.1 $B/api/me) = 200 ]"
 fi
+check "1.9a: no Host header / empty Host header -> 400 (never 500)" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} -H "Host:" $1/api/me) $(curl -s -o /dev/null -w %{http_code} -H "Host;" $1/api/me) $(curl -s -o /dev/null -w %{http_code} -0 -H "Host:" $1/)" = "400 400 400" ]' _ "$B"
 check "server.log names the mode and the allowed Host values" grep -q 'auth off; allowed Host values' "$QH/logs/server.log"
 else
 echo "== 3. auth (--auth token)"
@@ -129,7 +133,8 @@ check "API + 401 responses Cache-Control: no-store" bash -c "curl -s -D - -o /de
 check "cookie POST foreign Origin -> 403" test "$(code -X POST -H "Cookie: $CK" -H 'Origin: http://evil.example' $B/api/sessions)" = 403
 check "cookie POST without Origin -> 403" test "$(code -X POST -H "Cookie: $CK" $B/api/sessions)" = 403
 check "cookie POST same Origin -> 201" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H "$CT" $B/api/sessions)" = 201
-check "Bearer POST without Origin -> 403 (1.8: Origin always required)" test "$(code -X POST -H "Authorization: Bearer $T" -H "$CT" $B/api/sessions)" = 403
+check "1.9a: valid Bearer, no Cookie header, no Origin -> 201 (scripts need no Origin)" test "$(code -X POST -H "Authorization: Bearer $T" -H "$CT" $B/api/sessions)" = 201
+check "1.9a: valid Bearer + Cookie, no Origin -> 403; invalid Bearer, no Origin -> 403 (no bypass)" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} -X POST -H "Authorization: Bearer $1" -H "Cookie: $2" -H "$3" $4/api/sessions) $(curl -s -o /dev/null -w %{http_code} -X POST -H "Authorization: Bearer not-the-token" -H "$3" $4/api/sessions)" = "403 403" ]' _ "$T" "$CK" "$CT" "$B"
 check "cookie form POST (x-www-form-urlencoded) -> 415" test "$(code -X POST -H "Cookie: $CK" -H "$O" -d text=hi $B/api/sessions/1/messages)" = 415
 head -c 2000000 /dev/zero | tr '\0' 'a' > "$QH/big.txt"
 check "request body > 1 MiB -> 413" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H 'content-type: application/json' --data-binary @"$QH/big.txt" $B/api/sessions/1/messages)" = 413

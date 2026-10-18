@@ -158,6 +158,9 @@ function addrKind(host: string): string {
  */
 export function bindRefusal(host: string, mode: AuthMode, extra = (process.env.PIAYN_ALLOW_HOST ?? "").trim()): string | undefined {
   if (isWildcardHost(host)) return `refusing to bind ${host || "(empty)"}: that binds all interfaces (never 0.0.0.0)`;
+  // 1.9a R3: whitespace or an IPv6 zone ("%eth0") would otherwise reach URL building at startup and crash there.
+  if (/\s/.test(host)) return `refusing to bind ${JSON.stringify(host)}: the address contains whitespace`;
+  if (host.includes("%")) return `refusing to bind ${host}: IPv6 zone ids (%iface) are not accepted; bind a loopback or Tailscale address (or a specific IP with --auth token)`;
   if (extra && isWildcardHost(extra)) return `PIAYN_ALLOW_HOST=${extra} is a wildcard address; name one specific IP`;
   if (mode === "off") {
     const h = host.trim().replace(/^\[|\]$/g, "");
@@ -357,21 +360,32 @@ export async function serve(opts: ServeOptions) {
     idleTimeout: 60,
     maxRequestBodySize: MAX_REQUEST_BODY,
     async fetch(req, srv) {
-      const url = new URL(req.url);
       // These checks run in both auth modes, in this order, before anything else (static files included):
-      // 1. Host must be on the allowlist (DNS-rebinding guard) -> 421.
-      const host = normHostPort(req.headers.get("host") ?? "");
+      // 1. Host must be present (missing/empty -> 400) and on the allowlist (DNS-rebinding guard) -> 421. Checked
+      //    before the URL is parsed, and the parse itself cannot turn a malformed request into a 500.
+      const rawHost = req.headers.get("host");
+      if (rawHost === null || rawHost.trim() === "") return json(400, { error: "Host header required" });
+      const host = normHostPort(rawHost);
       if (!host || !allowedHosts.has(host)) return json(421, { error: "unexpected Host header" });
+      let url: URL;
+      try { url = new URL(req.url); } catch { return json(400, { error: "bad request URL" }); }
       // 2. Auth off: the socket peer address (never a header) must be loopback or Tailscale -> 403.
       const ip = srv.requestIP(req)?.address ?? "?";
       if (authMode === "off" && !addrClass(ip)) return json(403, { error: "remote address not allowed (auth off: loopback or Tailscale peers only)" });
       // 3. An Origin header, when present (GET and SSE too), must be ours; state-changing requests (anything but
       //    GET/HEAD/OPTIONS, and any Upgrade such as WebSocket) must carry one -> 403. No Referer fallback: a client
-      //    that sends no Origin (curl without -H Origin) cannot change state.
+      //    that sends no Origin (curl without -H Origin) cannot change state. Exception (1.9a, token mode only): a
+      //    VALID Bearer token on a request without any Cookie header is a script, not a browser riding on ambient
+      //    credentials, so it needs no Origin. An invalid Bearer gets no exemption (and no comparison during lockout).
       const origin = req.headers.get("origin");
       const stateChanging = !["GET", "HEAD", "OPTIONS"].includes(req.method) || req.headers.has("upgrade");
-      if (origin !== null && !allowedOrigins.has(origin)) return json(403, { error: "origin not allowed" });
-      if (stateChanging && origin === null) return json(403, { error: "origin required" });
+      const bearer = bearerOf(req);
+      const lockedOut = () => { const f = failures.get(ip); return f !== undefined && f.until > Date.now() && f.n >= 5; };
+      const bearerOnly = authMode === "token" && bearer !== undefined && !req.headers.has("cookie") && !lockedOut() && auth.checkToken(bearer);
+      if (!bearerOnly) {
+        if (origin !== null && !allowedOrigins.has(origin)) return json(403, { error: "origin not allowed" });
+        if (stateChanging && origin === null) return json(403, { error: "origin required" });
+      }
       const stat = serveStatic(req, url.pathname);
       if (stat) return stat;
       if (!url.pathname.startsWith("/api/")) return json(404, { error: "not found" });
@@ -380,11 +394,10 @@ export async function serve(opts: ServeOptions) {
       // 4. State-changing API requests must be JSON (an HTML form cannot send application/json) -> 415.
       if (stateChanging && (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return json(415, { error: "content-type must be application/json" });
 
-      const bearer = bearerOf(req);
       // Failed token checks (login form AND Bearer header) share one per-IP limit: after 5 failures within the window
       // (60 s; PIAYN_RATE_WINDOW_MS for tests) every token check from that IP gets 429 WITHOUT comparing, so even the
       // correct token waits until the window ends (no oracle during lockout). Existing cookie sessions are not affected.
-      const limited = () => { const f = failures.get(ip); return f !== undefined && f.until > Date.now() && f.n >= 5; };
+      const limited = lockedOut;
       const failed = () => {
         const f = failures.get(ip);
         const cur = f && f.until > Date.now() ? f : { n: 0, until: Date.now() + RATE_WINDOW_MS };
