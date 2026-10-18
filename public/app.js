@@ -103,6 +103,7 @@ function relocalize() {
   if (pk) { renderPlaces(); renderPicker(); } // the folder picker, when open
   if (page === "settings" && settingsTab === "projects") renderSettingsProjects();
   if (spMsg) setSpMsg(spMsg.fn, spMsg.kind);
+  renderConfirm(); // the open confirmation, if any
   // messages shown once: re-rendered from their key / text function
   if (loginErrorKey) setLoginError(loginErrorKey);
   if (noticeMsg) notice(noticeMsg, noticeKind);
@@ -140,7 +141,7 @@ let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
 function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in).
-function showLogin() { if (events) events.close(); closePicker(); closeProjectMenu(false); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
+function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeProjectMenu(false); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -299,7 +300,10 @@ function sessionRow(s, now) {
   row.append(a, more);
   return row;
 }
-/** A project group's header: color, name, ~/path (a click folds), "+" (a new session there), the fold chevron. */
+/**
+ * A project group's header: color, name, ~/path (a click folds), "+" (a new session there), "⋯" (the project menu:
+ * settings, delete; not on a stand-in group of a project no longer in the list), the fold chevron.
+ */
 function projectHead(g) {
   const p = g.project, closed = closedProjects.has(p.id), name = projectLabel(p), down = p.available === false;
   const h = el("div", down ? "proj-head unavailable" : "proj-head");
@@ -325,7 +329,20 @@ function projectHead(g) {
   fold.title = fold.getAttribute("aria-label");
   fold.append(icon("chevron-down"));
   fold.onclick = () => toggleProject(p.id, true);
-  h.append(lab, plus, fold);
+  h.append(lab, plus);
+  const known = projectById(p.id);
+  if (known) {
+    const more = el("button", "proj-btn proj-more");
+    more.type = "button";
+    more.title = t("project.menuFor", { name });
+    more.setAttribute("aria-label", more.title);
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-expanded", "false");
+    more.append(icon("more"));
+    more.onclick = (e) => { e.stopPropagation(); openHeadMenu(known, more); };
+    h.append(more);
+  }
+  h.append(fold);
   return h;
 }
 function toggleProject(id, refocus) {
@@ -580,6 +597,7 @@ addEventListener("resize", () => closeProjectMenu(false));
 // Its state lives on the element (menu.__btn / __s), so closeMenu is safe before any other script state exists.
 function menuItems() { return [...$("session-menu").querySelectorAll("button")]; }
 function closeMenu(refocus) {
+  closeHeadMenu(false); // the project header menu closes for every reason this one does
   const m = $("session-menu");
   if (m.hidden) return;
   m.hidden = true;
@@ -631,6 +649,59 @@ $("session-menu").addEventListener("click", (e) => {
 });
 $("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
 addEventListener("resize", () => closeMenu(false));
+
+// One shared menu for the project headers of the Projects view (their ⋯): project settings, delete project. The same
+// keys and closing rules as the session menu; closeMenu closes it too (a list re-render, scroll, resize, the drawer).
+// The default project cannot be deleted: its item stays, aria-disabled, with a tooltip saying why.
+function headMenuItems() { return [...$("project-head-menu").querySelectorAll("button")]; }
+function closeHeadMenu(refocus) {
+  const m = $("project-head-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  const btn = m.__btn;
+  m.__btn = m.__p = null;
+  removeEventListener("pointerdown", headMenuOutside, true);
+  if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
+}
+function headMenuOutside(e) { const m = $("project-head-menu"); if (!m.contains(e.target) && !(m.__btn && m.__btn.contains(e.target))) closeHeadMenu(false); }
+function openHeadMenu(p, btn) {
+  const m = $("project-head-menu");
+  if (!m.hidden && m.__btn === btn) { closeHeadMenu(true); return; } // the same ⋯ again: toggle
+  closeMenu(false);
+  closeProjectMenu(false);
+  const del = m.querySelector('[data-act="delete"]');
+  if (p.isDefault) { del.setAttribute("aria-disabled", "true"); del.title = t("settings.projects.defaultNote"); }
+  else { del.removeAttribute("aria-disabled"); del.removeAttribute("title"); }
+  m.__btn = btn; m.__p = p;
+  m.hidden = false;
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
+  let top = r.bottom + 4;
+  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  m.style.left = `${left}px`;
+  m.style.top = `${top}px`;
+  btn.setAttribute("aria-expanded", "true");
+  addEventListener("pointerdown", headMenuOutside, true);
+  headMenuItems()[0].focus();
+}
+$("project-head-menu").addEventListener("keydown", (e) => {
+  const items = headMenuItems(), i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeHeadMenu(true); }
+  else if (e.key === "Tab") { e.preventDefault(); closeHeadMenu(true); }
+});
+$("project-head-menu").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"), m = $("project-head-menu");
+  if (!b || !m.__p || b.getAttribute("aria-disabled") === "true") return;
+  const p = m.__p;
+  closeHeadMenu(true); // the ⋯ is the opener settings and the confirmation return the focus to
+  if (b.dataset.act === "settings") openSettings("projects");
+  else if (b.dataset.act === "delete") deleteProject(p, "sidebar");
+});
 
 /**
  * Edit a title in an <input>: Enter or leaving the field saves, Esc cancels (never during IME composition). `done`
@@ -718,8 +789,11 @@ async function removeSession(s) {
   forgetSession(s.id);
   await refreshSessions().catch(() => {});
 }
-/** Drop a deleted session everywhere in this tab; if it is the open one, close it (the next refresh opens another). */
-function forgetSession(id) {
+/**
+ * Drop a deleted session everywhere in this tab; if it is the open one, close it (the next refresh opens another).
+ * render false: the caller re-renders the list once (a project delete forgets many sessions).
+ */
+function forgetSession(id, render = true) {
   sessionList = sessionList.filter((x) => x.id !== id);
   archivedList = archivedList.filter((x) => x.id !== id);
   patchProjLists(id);
@@ -727,10 +801,10 @@ function forgetSession(id) {
   for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } // its uploads (files stay in the workspace)
   drafts.delete(id);
   texts.delete(id);
-  if (current !== id) { renderSessions(); return; }
+  if (current !== id) { if (render) renderSessions(); return; }
   if (events) events.close();
   events = null; current = null; lastState = null;
-  history.replaceState(null, "", location.pathname + location.search);
+  syncHash(); // no #id left (#settings/<tab> stays while settings is open: a delete from settings > projects)
   busy = false; queuedCount = 0;
   hideEscHint();
   setStatus("status.idle", false);
@@ -2938,9 +3012,9 @@ $("picker").addEventListener("keydown", (e) => {
 });
 
 // ---- settings > projects: every project (GET /api/projects?counts=1) with its color, name (renamed in place: Enter
-// saves, Esc cancels), path, session counts and status; a color choice (automatic or one of the eight); remove (an
-// inline confirm; never the default project, never one with sessions: the server answers project_in_use).
-let spRows = null, spComplete = true, spMsg = null, spEdit = null, spConfirm = null, spColor = null;
+// saves, Esc cancels), path, session counts and status; a color choice (automatic or one of the eight); delete (the
+// same flow as the sidebar's project menu, deleteProject: the project together with its sessions; never the default).
+let spRows = null, spComplete = true, spMsg = null, spEdit = null, spColor = null;
 function setSpMsg(fn, kind) {
   spMsg = fn ? { fn, kind } : null;
   const m = $("sp-msg");
@@ -3001,7 +3075,7 @@ function spRow(p) {
   colorBtn.title = t("settings.projects.colorOf", { color: colorName });
   colorBtn.setAttribute("aria-label", colorBtn.title);
   const rename = spButton("icon-btn", "pencil", t("settings.projects.rename"), "rename");
-  const remove = spButton("icon-btn sp-remove", "trash", t("settings.projects.remove"), "remove");
+  const remove = spButton("icon-btn sp-remove", "trash", t("project.delete"), "remove");
   if (p.isDefault) { remove.setAttribute("aria-disabled", "true"); remove.title = t("settings.projects.defaultNote"); }
   acts.append(colorBtn, rename, remove);
   main.append(projSq(p, "sp-sq"), txt, acts);
@@ -3026,21 +3100,6 @@ function spRow(p) {
     }
     radioGroup(pal, (b) => recolorProject(p, b.dataset.colorOpt || null), true);
     row.append(pal);
-  }
-  if (spConfirm === p.id) {
-    const box = el("div", "sp-confirm");
-    box.setAttribute("role", "group");
-    box.append(el("p", "", t("settings.projects.removeConfirm", { name })));
-    const yes = el("button", "btn btn-sm sp-danger", t("settings.projects.removeYes"));
-    yes.type = "button";
-    yes.dataset.act = "remove-yes";
-    const no = el("button", "btn btn-sm btn-outline", t("settings.projects.keep"));
-    no.type = "button";
-    no.dataset.act = "remove-no";
-    const bs = el("div", "sp-confirm-btns");
-    bs.append(no, yes);
-    box.append(bs);
-    row.append(box);
   }
   return row;
 }
@@ -3099,25 +3158,111 @@ function renameProjectInRow(p) {
     renderSettingsProjects(back ? { id: p.id, act: "rename" } : undefined);
   }, { allowEmpty: true });
 }
-async function removeProject(p) {
-  const name = projectLabel(p);
-  spConfirm = null;
+/**
+ * Delete a project together with its sessions (the sidebar's project menu, settings > projects): count its sessions
+ * (GET /api/projects?counts=1: every session, archived ones too, not the capped sidebar lists), confirm in #confirm,
+ * then POST remove {sessions: "delete"}. The deleted sessions leave this tab's lists; an open one among them closes as
+ * a deleted session does (its own `gone` shows no notice). The folder and its files stay (the confirmation says so).
+ */
+async function deleteProject(p, from) {
+  if (p.isDefault) return;
+  const inSettings = from === "settings", name = projectLabel(p);
+  const say = (fn, kind) => { if (inSettings) setSpMsg(fn, kind); else notice(fn, kind); };
+  const failed = (err) => { if (!(err.message === "unauthorized" && !err.code)) say(() => t("project.deleteFailed", { error: pkErr(err) }), "error"); };
+  let c;
   try {
-    await api(`/api/projects/${encodeURIComponent(p.id)}/remove`, { method: "POST", body: "{}" });
-    spRows = (spRows || []).filter((x) => x.id !== p.id);
-    projects = projects.filter((x) => x.id !== p.id);
-    delete projLists[p.id];
-    setSpMsg(() => t("settings.projects.removed", { name }), "ok");
-    refreshSessions().catch(() => {}); // sessions deleted elsewhere (another tab) must not leave a stand-in group
-    renderSettingsProjects();
-    $("sp-add").focus();
-    loadSettingsProjects();
-  } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
-    setSpMsg(() => pkErr(err), "error");
-    renderSettingsProjects({ id: p.id, act: "remove" });
+    const r = await api("/api/projects?counts=1");
+    const row = (Array.isArray(r.projects) ? r.projects : []).find((x) => x.id === p.id);
+    if (!row) { failed({ code: "no_such_project", message: "" }); refreshSessions().catch(() => {}); return; }
+    c = row.sessions || { active: 0, archived: 0 };
+  } catch (err) { failed(err); return; }
+  // the counts the user confirmed go with the request (expect): sessions created, unarchived or deleted elsewhere while
+  // the dialog was open make the server refuse (409 project_changed, nothing deleted) with the fresh counts, and the
+  // confirmation is asked again with them (changed: its first line says so)
+  let r, changed = false;
+  for (;;) {
+    const active = Number(c.active) || 0, archived = Number(c.archived) || 0, total = active + archived;
+    const was = changed;
+    const ok = await confirmDanger({
+      title: () => t("project.deleteTitle", { name }),
+      body: () => [
+        ...(was ? [["cf-warn", t("err.project_changed", { active, archived })]] : []),
+        total ? ["cf-warn", t("project.deleteSessions", { total, active, archived })] : ["", t("project.deleteNoSessions")],
+        ["cf-note", t("project.deleteKeeps")],
+      ],
+      ok: () => t("project.deleteYes"),
+      cancel: () => t("project.deleteCancel"),
+    });
+    if (!ok) { if (changed) { refreshSessions().catch(() => {}); if (inSettings) loadSettingsProjects(); } return; }
+    const open = current && currentProjectId() === p.id ? current : null;
+    if (open) deleting = open;
+    try { r = await api(`/api/projects/${encodeURIComponent(p.id)}/remove`, { method: "POST", body: JSON.stringify({ sessions: "delete", expect: { active, archived } }) }); break; }
+    catch (err) {
+      if (err.code === "project_changed" && err.params) { c = err.params; changed = true; continue; }
+      failed(err);
+      refreshSessions().catch(() => {}); // project_delete_failed: the sessions deleted before the failure are gone
+      if (inSettings) loadSettingsProjects();
+      return;
+    } finally { if (open && deleting === open) deleting = null; }
   }
+  const ids = Array.isArray(r.deleted) ? r.deleted.map(String) : [];
+  for (const id of ids) forgetSession(id, false);
+  projects = projects.filter((x) => x.id !== p.id);
+  if (spRows) spRows = spRows.filter((x) => x.id !== p.id);
+  delete projLists[p.id];
+  if (closedProjects.delete(p.id)) saveClosed();
+  renderSessions();
+  say(() => t("project.deleted", { name, count: ids.length }), inSettings ? "ok" : "info");
+  if (inSettings) { renderSettingsProjects(); $("sp-add").focus(); loadSettingsProjects(); }
+  else { const n = $("new"); if (n.getClientRects().length && !n.closest("[inert]")) n.focus(); } // its ⋯ is gone
+  await refreshSessions().catch(() => {});
 }
+
+// ---- the confirmation of a destructive action (#confirm): a modal over everything (#app inert behind it, like the
+// folder picker). Cancel has the focus; Esc, the backdrop and Cancel answer false, the red button true; Tab stays on
+// the two buttons. The texts are functions (a language switch re-renders them). confirmDanger(o) -> Promise<boolean>.
+let cf = null; // { o: {title, body: () => [[class, text]], ok, cancel}, resolve, opener }
+function renderConfirm() {
+  if (!cf) return;
+  $("cf-title").textContent = cf.o.title();
+  $("cf-body").replaceChildren(...cf.o.body().map(([cls, text]) => el("p", cls, text)));
+  $("cf-ok").textContent = cf.o.ok();
+  $("cf-cancel").textContent = cf.o.cancel();
+}
+function confirmDanger(o) {
+  closeConfirm(false);
+  closeMenu(false);
+  closeProjectMenu(false);
+  const a = document.activeElement;
+  return new Promise((resolve) => {
+    cf = { o, resolve, opener: a && a !== document.body ? a : null };
+    renderConfirm();
+    $("confirm").hidden = false;
+    $("app").inert = true;
+    $("cf-cancel").focus();
+  });
+}
+function closeConfirm(answer) {
+  if (!cf) return;
+  const { resolve, opener } = cf;
+  cf = null;
+  $("confirm").hidden = true;
+  $("app").inert = false;
+  syncInert(); // the drawer / settings state of the sidebar and the chat
+  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  resolve(answer);
+}
+$("cf-cancel").onclick = () => closeConfirm(false);
+$("cf-backdrop").onclick = () => closeConfirm(false);
+$("cf-ok").onclick = () => closeConfirm(true);
+$("confirm").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeConfirm(false); } // not settings, not the drawer
+  else if (e.key === "Tab") {
+    e.preventDefault(); // two buttons: Tab and Shift+Tab both move to the other one
+    ($("cf-cancel") === document.activeElement ? $("cf-ok") : $("cf-cancel")).focus();
+  }
+});
+
 $("sp-add").onclick = () => openPicker("add");
 $("sp-list").addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]"), r = e.target.closest(".sp-row");
@@ -3125,20 +3270,18 @@ $("sp-list").addEventListener("click", (e) => {
   const p = (spRows || projects).find((x) => x.id === r.dataset.project);
   if (!p) return;
   const act = b.dataset.act;
-  if (act === "rename") { spColor = null; spConfirm = null; renameProjectInRow(p); }
-  else if (act === "color") { spColor = spColor === p.id ? null : p.id; spConfirm = null; renderSettingsProjects({ id: p.id, act: spColor ? `c:${p.colorAuto ? "" : p.color}` : "color" }); }
-  else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spConfirm = p.id; spColor = null; renderSettingsProjects({ id: p.id, act: "remove-no" }); }
-  else if (act === "remove-no") { spConfirm = null; renderSettingsProjects({ id: p.id, act: "remove" }); }
-  else if (act === "remove-yes") removeProject(p);
+  if (act === "rename") { spColor = null; renameProjectInRow(p); }
+  else if (act === "color") { spColor = spColor === p.id ? null : p.id; renderSettingsProjects({ id: p.id, act: spColor ? `c:${p.colorAuto ? "" : p.color}` : "color" }); }
+  else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; deleteProject(p, "settings"); }
 });
 $("sp-list").addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
   const r = e.target.closest(".sp-row");
-  if (!r || (!spColor && !spConfirm)) return;
-  e.preventDefault(); e.stopPropagation(); // closes the palette / confirm, not settings
-  const id = r.dataset.project, act = spColor ? "color" : "remove";
-  spColor = null; spConfirm = null;
-  renderSettingsProjects({ id, act });
+  if (!r || !spColor) return;
+  e.preventDefault(); e.stopPropagation(); // closes the palette, not settings
+  const id = r.dataset.project;
+  spColor = null;
+  renderSettingsProjects({ id, act: "color" });
 });
 
 /** A language switch: every text built here is rebuilt in place (a running sign-in and its typed input survive). */

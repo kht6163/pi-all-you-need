@@ -109,6 +109,11 @@
       <button type="button" role="menuitem" data-act="delete" class="danger"><svg class="i"><use href="#i-trash"/></svg><span data-i18n="menu.delete"></span></button>
     </div>
     <div id="project-menu" class="menu proj-menu" role="menu" data-i18n-aria-label="project.choose" hidden></div>
+    <!-- one shared menu for the project group headers of the Projects view (the header's ⋯ opens it) -->
+    <div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden>
+      <button type="button" role="menuitem" data-act="settings"><svg class="i"><use href="#i-settings"/></svg><span data-i18n="project.openSettings"></span></button>
+      <button type="button" role="menuitem" data-act="delete" class="danger"><svg class="i"><use href="#i-trash"/></svg><span data-i18n="project.delete"></span></button>
+    </div>
     <div class="side-foot">
       <button id="settings-btn" class="icon-btn" type="button" aria-haspopup="dialog" data-i18n-aria-label="settings.open" data-i18n-title="settings.open"><svg class="i"><use href="#i-settings"/></svg></button>
       <button id="logout" class="icon-btn" data-i18n-aria-label="logout" data-i18n-title="logout"><svg class="i"><use href="#i-log-out"/></svg></button>
@@ -351,6 +356,19 @@
         <button id="pk-open" type="button" class="btn btn-primary"></button>
       </div>
     </footer>
+  </div>
+</div>
+<!-- an in-app confirmation for a destructive action (project delete): a modal over everything, #app inert behind it;
+     app.js fills the texts (confirmDanger) -->
+<div id="confirm" class="confirm" hidden>
+  <div class="cf-backdrop" id="cf-backdrop"></div>
+  <div class="cf-panel" role="alertdialog" aria-modal="true" aria-labelledby="cf-title" aria-describedby="cf-body">
+    <h2 id="cf-title" class="cf-title"></h2>
+    <div id="cf-body" class="cf-body"></div>
+    <div class="cf-actions">
+      <button id="cf-cancel" type="button" class="btn btn-outline"></button>
+      <button id="cf-ok" type="button" class="btn sp-danger"></button>
+    </div>
   </div>
 </div>
 <!-- dictionaries before the runtime (it applies the texts as it loads), the runtime before lib.js / app.js -->

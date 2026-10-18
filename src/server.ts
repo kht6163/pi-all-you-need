@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, renameSession, sendMessage, sessionModelInfo, sessionProject, setSessionModel, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, DEFAULT_PROJECT_ID, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
@@ -583,6 +583,43 @@ export async function serve(opts: ServeOptions) {
     return json(404, { error: "not found" });
   }
 
+  /**
+   * Deletes every session of a project (remove {sessions: "delete"}; inside the store's exclusive section, so none can be
+   * created meanwhile). `expect` ({active, archived}, the counts the user confirmed): when the project's sessions no
+   * longer match them (one created, unarchived or deleted elsewhere while the dialog was open), 409 project_changed with
+   * the fresh {active, archived} and nothing is deleted; without it every session goes (API compatibility). Then every
+   * session is checked: one working (a run or queued messages) refuses the whole delete
+   * (409 project_busy {busy}) before anything is deleted. Then each goes the way POST /api/sessions/:id/delete goes
+   * (tombstone + abort, open streams get `event: gone`). A failure stops there (500 project_delete_failed {deleted,
+   * total}): the sessions already deleted stay deleted, the project and the rest stay. A message sent between the check
+   * and a session's delete is withdrawn by that delete, as with a single session delete. Returns the deleted ids.
+   */
+  const purgeSessions = async (pid: string, expect?: { active: number; archived: number }): Promise<string[]> => {
+    const all = await projectSessions(agent, pid);
+    if (expect) {
+      const archived = all.filter((x) => x.archived).length, active = all.length - archived;
+      if (active !== expect.active || archived !== expect.archived) throw new ProjectError(409, "project_changed", "the project's sessions changed since they were counted; nothing was deleted", { active, archived });
+    }
+    const convs = [];
+    for (const { id: sid } of all) { const c = await getSession(agent, sid); if (c) convs.push(c); }
+    let busy = 0;
+    for (const c of convs) if (await sessionWorking(c)) busy++;
+    if (busy) throw new ProjectError(409, "project_busy", "a session of the project is working; stop it first", { busy });
+    const deleted: string[] = [];
+    for (const c of convs) {
+      const sid = String(c.id);
+      try { await deleteSession(c); } catch (e) {
+        if (!(e instanceof SessionGone)) {
+          log(`project ${pid}: deleting session ${sid} failed: ${String((e as any)?.message ?? e)}; ${deleted.length} of ${convs.length} deleted, the project stays`);
+          throw new ProjectError(500, "project_delete_failed", "could not delete every session; the project was kept", { deleted: deleted.length, total: convs.length });
+        }
+      }
+      closeStreamsOf(sid);
+      deleted.push(sid);
+      log(`session ${sid} deleted (project ${pid})`);
+    }
+    return deleted;
+  };
   /** Session counts per project (one scan); undefined when the scan hit its cap (remove then refuses). */
   const sessionCounts = async () => { const r = await countByProject(agent); return r; };
   /**
@@ -626,12 +663,20 @@ export async function serve(opts: ServeOptions) {
         if (!("color" in b)) throw new ProjectError(400, "bad_color", "color is required");
         return json(200, maskDeep(projects.row(projects.recolor(id, b.color))));
       }
-      const { error } = await body(1024);
+      // {} : only a project without sessions (409 project_in_use); {sessions: "delete"}: together with its sessions;
+      // + expect {active, archived} (optional): only when the project still has exactly those (409 project_changed)
+      const { body: b, error } = await body(1024);
       if (error) return error;
-      await projects.remove(id, async () => { const r = await sessionCounts(); return r.complete ? (r.counts.get(id) ?? { active: 0, archived: 0 }) : undefined; });
+      if (b.sessions !== undefined && b.sessions !== "delete") throw new ProjectError(400, "bad_remove_mode", 'sessions must be "delete" or absent');
+      const n = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+      const ex = b.expect;
+      if (ex !== undefined && (b.sessions !== "delete" || !ex || typeof ex !== "object" || !n(ex.active) || !n(ex.archived))) throw new ProjectError(400, "bad_remove_mode", 'expect must be {active, archived} (non-negative integers) with sessions "delete"');
+      const deleted = await projects.remove(id, async () => { const r = await sessionCounts(); return r.complete ? (r.counts.get(id) ?? { active: 0, archived: 0 }) : undefined; },
+        b.sessions === "delete" ? (pid) => purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived }) : undefined);
       uploadsCache.delete(id);
-      log(`project ${id} removed from the list (its folder is kept)`);
-      return json(200, { ok: true });
+      sandboxes.release(id);
+      log(`project ${id} removed from the list${deleted?.length ? ` with ${deleted.length} session(s)` : ""} (its folder is kept)`);
+      return json(200, { ok: true, deleted: deleted ?? [] });
     }
     if (/^\/api\/projects\/[^/]+$/.test(p)) return json(404, { error: "not found" });
     if (p === "/api/fs") {

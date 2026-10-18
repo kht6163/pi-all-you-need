@@ -262,6 +262,18 @@ async function sessionBusy(conv: any): Promise<boolean> {
 }
 
 /**
+ * Whether the session has work going on: an answer running (sessionBusy) or messages waiting in its queue (steer /
+ * followUp; a queued write is pi-durable's own and is not counted). Project delete refuses such a project
+ * (project_busy). Fail closed: a session that cannot be read counts as working.
+ */
+export async function sessionWorking(conv: any): Promise<boolean> {
+  try {
+    return await conv.commit(async (tx: any) => (await tx.doc(LiveDoc, conv.id)).run !== undefined
+      || (await tx.doc(InboxDoc, conv.id)).items.some((i: any) => i.mode !== "write"), context);
+  } catch { return true; }
+}
+
+/**
  * Does the session's model take images, and within which limits (pi-durable's read tool, tools/read.js, does the
  * same, but defaults to vision for an unknown model; here an unknown model gets no image parts).
  */
@@ -364,6 +376,27 @@ export async function countByProject(agent: Agent): Promise<{ counts: Map<string
       counts.set(k, n);
     }
     if (!page.next) return { counts, complete: true };
+    cursor = page.next;
+  }
+}
+
+/**
+ * Every non-deleted session of a project, active and archived (project delete: the ids, and whether each is archived
+ * for the expected-counts check). One scan with no cap, like countByProject: a capped scan would leave older sessions
+ * behind.
+ */
+export async function projectSessions(agent: Agent, projectId: string): Promise<{ id: string; archived: boolean }[]> {
+  const ids: { id: string; archived: boolean }[] = [];
+  let cursor: any;
+  for (;;) {
+    const c0 = cursor;
+    const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
+    for (const c of page.items as any[]) {
+      if (c.owner) continue;
+      const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
+      if (meta?.createdAt && !meta.deletedAt && projectOf(meta) === projectId) ids.push({ id: String(c.id), archived: !!meta.archivedAt });
+    }
+    if (!page.next) return ids;
     cursor = page.next;
   }
 }

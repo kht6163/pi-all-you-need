@@ -664,9 +664,9 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
     characters), the full path, the session counts (active · archived) and its status (사용 가능, or why the folder
     cannot be used now: missing, or replaced by a link). **색상** opens a row of swatches (자동 = the color
     computed from the folder name, then the eight colors, each with its name for screen readers; arrow keys move, Space
-    / Enter / a click chooses). The trash button asks inline ("…목록에서 제거할까요? 폴더와 파일은 그대로 남아요.") and
-    removes only the list entry; a project that still has sessions (archived ones count) is refused with the counts,
-    and the default project cannot be removed (the button is disabled with a tooltip). **프로젝트 추가** opens the
+    / Enter / a click chooses). The trash button deletes the project together with its sessions, the same as
+    "프로젝트 삭제" in the sidebar (see below); the default project cannot be deleted (the button is disabled with a
+    tooltip). **프로젝트 추가** opens the
     folder picker in "add" mode (it adds the project and starts no session).
   - **일반** (general): the language menu, the theme (라이트 / 다크 / 시스템) and the busy-input mode (끼어들기 / 대기열,
     the same setting as the toggle above the composer). These three are kept in this browser's `localStorage` only.
@@ -699,8 +699,12 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   folder): the sidebar has a segmented switch **최근 | 프로젝트 | 보관됨** (a radio group: arrow keys switch). 최근 is
   the day-grouped list below; 프로젝트 shows one group per project, newest activity first (projects without sessions
   follow, by last use), each header with the project's color square, its name, its `~/path` (full path in the
-  tooltip), a **+** (a new session in that project) and a chevron that folds the group (folded groups are remembered in
-  `localStorage` `piayn.closedProjects`). The active list holds only the 200 most recent sessions, so while it is full
+  tooltip), a **+** (a new session in that project), a **⋯** menu and a chevron that folds the group (folded groups
+  are remembered in `localStorage` `piayn.closedProjects`). The **⋯** menu (arrow keys move, Esc closes) offers
+  **프로젝트 설정** (settings > projects) and **프로젝트 삭제**: an in-app confirmation names the project and how many
+  sessions (active and archived) will be deleted with it, and says the folder and its files stay; confirming deletes
+  the project and all its sessions (`{sessions: "delete"}`; refused while one of them is working). 기본 프로젝트
+  cannot be deleted (the item is disabled with a tooltip). The active list holds only the 200 most recent sessions, so while it is full
   each expanded group also loads its project's own list (`GET /api/sessions?project=<id>`, again on every list refresh)
   and shows "Loading sessions…" rather than "No sessions" until it arrives; 보관됨 is one flat list of archived sessions. 최근 / 프로젝트 is remembered
   (`piayn.sideView`), 보관됨 never is. A project whose folder cannot be used now shows a warning icon and its **+** is
@@ -874,7 +878,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/projects` `{path, name?, color?}` | adds a folder (body ≤ 8 KB; `~` expanded, realpath'd): **201** the row; 400 `bad_path` / `path_not_absolute` / `not_directory` / `path_loop` / `bad_name` / `bad_color`; 403 `path_no_access` (not readable / searchable); 404 `path_missing`; no path rules (any folder, write access not required); 409 `project_exists` `{id}` / `too_many_projects` `{max}` (200); 503 `projects_unreadable` |
 | `POST /api/projects/:id/rename` `{name}` | 0–80 characters after collapsing whitespace (`""` = the default name); body ≤ 4 KB; 200 the row; 400 `bad_name`; 404 `no_such_project` |
 | `POST /api/projects/:id/recolor` `{color}` | one of `colors`, or `null` (automatic); body ≤ 1 KB; 200 the row; 400 `bad_color`; 404 |
-| `POST /api/projects/:id/remove` `{}` | removes it from the list (nothing on disk is deleted): `{ok: true}`; 400 `project_default`; 404; 409 `project_in_use` `{active, archived}` while any non-deleted session (archived too) belongs to it, `project_in_use_unknown` when the sessions could not be counted (the count scans every conversation, deleted ones included, with no cap) |
+| `POST /api/projects/:id/remove` `{sessions?: "delete"}` | removes it from the list (nothing on disk is deleted: the folder, uploads and `homes/<id>` stay): `{ok: true, deleted: [session ids]}`; 400 `project_default`, `bad_remove_mode` (any other `sessions` value); 404; 409 `project_in_use_unknown` when the sessions could not be counted (the count scans every conversation, deleted ones included, with no cap). Without `sessions`: 409 `project_in_use` `{active, archived}` while any non-deleted session (archived too) belongs to it. With `{sessions: "delete"}`: every session of the project (active and archived) is deleted first, like `POST /api/sessions/:id/delete` (open streams get `event: gone`); 409 `project_busy` `{busy}` (nothing deleted) while any of them runs an answer or has queued messages; 500 `project_delete_failed` `{deleted, total}` when one cannot be deleted (those already deleted stay deleted; the project and the rest stay) |
 | `GET /api/fs?path=&hidden=1` | the folder picker's listing (host-side; `path` defaults to `$HOME`): `{path (realpath), display, parent (null at /), home, writable, projectId?, dirs: [{name, path, link?, writable, projectId?}], truncated?}`; directories and links to directories only, dot folders only with `hidden=1`, natural order, ≤ 1000 entries and 2 s. Any readable folder can be listed and opened as a project; `writable` (the server user can write there) is a hint only. 403 `path_no_access`; 404 `path_missing` |
 | `POST /api/fs/mkdir` `{path}` | creates one folder (non-recursive) in any existing folder the server user can write to; body ≤ 8 KB: **201** the listing of the new folder; 409 `path_exists`; 403 `path_no_access`; 404 `path_missing` (parent); 400 `bad_path` |
 | `GET /api/sessions` / `POST /api/sessions` `{projectId?}` | list (the 200 most recent active sessions, up to 1000 conversations scanned; with `?project=<id>` the scan has no cap, so a project's older sessions are found; rows `{id, title, createdAt, updatedAt, archived, projectId}`, title display-masked; `projectId` is `"default"` for sessions from before projects) / create a session in a project (no body, `{}` or `""`: the default project; body ≤ 1 KB): **201** `{id, projectId}`; 404 `no_such_project`; 409 `project_unavailable` `{reason}` |

@@ -1,6 +1,6 @@
 // Projects over HTTP and in the sandbox: /api/projects*, /api/fs*, sessions per project, per-project confinement
 // (a tool in project A cannot see project B, or $PIAYN_HOME and ~/.ssh outside A; inside a project nothing is hidden), umask, "~" refusal, uploads per project, remove
-// rules, a deleted project folder, the migration of pre-project sessions, and the shared helper budget.
+// rules and delete together with the sessions, a deleted project folder, the migration of pre-project sessions, and the shared helper budget.
 // Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -22,11 +22,11 @@ writeFileSync(join(testHome, ".ssh", "id_test"), "SSH-PRIVATE-KEY-MATERIAL\n");
 const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string, env: Record<string, string> = {}): Promise<Srv> {
+async function startServer(home: string, env: Record<string, string> = {}, args: string[] = []): Promise<Srv> {
   const port = freePort();
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
   let out = "";
   const dec = new TextDecoder();
   const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
@@ -270,6 +270,124 @@ describe("projects over HTTP", () => {
 });
 
 const readdirIds = (d: string) => (existsSync(d) ? require("node:fs").readdirSync(d) as string[] : []);
+
+describe("delete a project together with its sessions (POST /api/projects/:id/remove {sessions: \"delete\"})", () => {
+  const home = join(tmp, "home-del");
+  const D = join(tmp, "projDel"), E = join(tmp, "projDelBusy"), F = join(tmp, "projDelOther");
+  for (const d of [D, E, F]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(D, "keep.txt"), "KEEP\n");
+  let s: Srv;
+  let c: ReturnType<typeof client>;
+  const ids = async (archived = false) => (await c.get(`/api/sessions${archived ? "?archived=1" : ""}`)).j.sessions.map((x: any) => x.id);
+
+  test("start; without the flag the old rule holds (409 project_in_use); a bad mode 400; the default 400", async () => {
+    s = await startServer(home);
+    c = client(s.base);
+    const d = (await c.post("/api/projects", { path: D })).j;
+    const sd = (await c.post("/api/sessions", { projectId: d.id })).j.id;
+    let r = await c.post(`/api/projects/${d.id}/remove`, {});
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_in_use", { active: 1, archived: 0 }]);
+    r = await c.post(`/api/projects/${d.id}/remove`, { sessions: "keep" });
+    expect([r.status, r.j.code]).toEqual([400, "bad_remove_mode"]);
+    r = await c.post("/api/projects/default/remove", { sessions: "delete" });
+    expect([r.status, r.j.code]).toEqual([400, "project_default"]);
+    r = await c.post("/api/projects/pzzzzzzzzzz/remove", { sessions: "delete" });
+    expect([r.status, r.j.code]).toEqual([404, "no_such_project"]);
+    expect(await ids()).toContain(sd);
+  }, 40000);
+
+  test("with it: the project and every session (active and archived) go, open streams get `gone`; the folder, uploads and other projects stay; the sandbox is released", async () => {
+    const d = (await c.get("/api/projects")).j.projects.find((p: any) => p.path === D);
+    const f = (await c.post("/api/projects", { path: F })).j;
+    const sd1 = (await c.get(`/api/sessions?project=${d.id}`)).j.sessions[0].id;
+    const sd2 = (await c.post("/api/sessions", { projectId: d.id })).j.id;
+    const sd3 = (await c.post("/api/sessions", { projectId: d.id })).j.id;
+    await c.post(`/api/sessions/${sd3}/archive`, { archived: true });
+    const sf = (await c.post("/api/sessions", { projectId: f.id })).j.id;
+    const sdef = (await c.post("/api/sessions", {})).j.id;
+    expect((await c.post(`/api/sessions/${sd1}/uploads`, { name: "pic.png", data: PNG_1x1 })).status).toBe(201);
+    expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(true); // the upload made its sandbox
+    expect((await c.get("/api/projects?counts=1")).j.projects.find((p: any) => p.id === d.id).sessions).toEqual({ active: 2, archived: 1 });
+    // a stream of a session about to be deleted
+    const ev = await fetch(`${s.base}/api/sessions/${sd2}/events`);
+    const reader = (ev.body as ReadableStream<Uint8Array>).getReader();
+    let got = "";
+    const gone = (async () => { const dec = new TextDecoder(); const until = Date.now() + 10000; while (!got.includes("event: gone") && Date.now() < until) { const { value, done } = await reader.read(); if (done) break; got += dec.decode(value); } })();
+    await Bun.sleep(200);
+    const r = await c.post(`/api/projects/${d.id}/remove`, { sessions: "delete" });
+    expect([r.status, r.j.ok, [...r.j.deleted].sort()]).toEqual([200, true, [sd1, sd2, sd3].sort()]);
+    await gone;
+    expect(got).toContain("event: gone");
+    for (const id of [sd1, sd2, sd3]) expect([id, (await c.get(`/api/sessions/${id}/state`)).status]).toEqual([id, 404]);
+    expect(await ids()).toEqual(expect.arrayContaining([sf, sdef]));
+    for (const id of [sd1, sd2, sd3]) { expect(await ids()).not.toContain(id); expect(await ids(true)).not.toContain(id); }
+    const left = (await c.get("/api/projects?counts=1")).j.projects;
+    expect(left.map((p: any) => p.id)).toEqual(["default", f.id]);
+    expect(left.find((p: any) => p.id === f.id).sessions).toEqual({ active: 1, archived: 0 });
+    expect(readFileSync(join(D, "keep.txt"), "utf8")).toBe("KEEP\n");
+    expect(existsSync(join(D, ".piayn", "uploads", sd1, "pic.png"))).toBe(true); // uploads are kept, like a session delete
+    expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(false);
+    expect((await c.get(`/api/sessions?project=${d.id}`)).j.code).toBe("no_such_project");
+    expect(s.log()).toContain(`project ${d.id} removed from the list with 3 session(s)`);
+    // deleting a project with no sessions works with the flag too
+    const g = (await c.post("/api/projects", { path: D })).j;
+    expect((await c.post(`/api/projects/${g.id}/remove`, { sessions: "delete" })).j).toEqual({ ok: true, deleted: [] });
+  }, 60000);
+
+  test("refused while one of its sessions works (409 project_busy): nothing is deleted; once idle it goes", async () => {
+    const e = (await c.post("/api/projects", { path: E })).j;
+    const s1 = (await c.post("/api/sessions", { projectId: e.id })).j.id;
+    const s2 = (await c.post("/api/sessions", { projectId: e.id })).j.id;
+    expect((await c.post(`/api/sessions/${s1}/messages`, { text: "STUB_BASH:sleep 3" })).status).toBe(202);
+    const r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete" });
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_busy", { busy: 1 }]);
+    expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).toContain(e.id);
+    expect(await ids()).toEqual(expect.arrayContaining([s1, s2]));
+    for (let i = 0; i < 100 && (await c.get(`/api/sessions/${s1}/state`)).j.busy; i++) await Bun.sleep(100);
+    const ok = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete" });
+    expect([ok.status, [...ok.j.deleted].sort()]).toEqual([200, [s1, s2].sort()]);
+  }, 60000);
+
+  test("expect {active, archived}: refused with the fresh counts when the sessions changed (409 project_changed, nothing deleted); bad expect 400; matching counts delete", async () => {
+    const e = (await c.post("/api/projects", { path: E })).j;
+    const s1 = (await c.post("/api/sessions", { projectId: e.id })).j.id;
+    const s2 = (await c.post("/api/sessions", { projectId: e.id })).j.id;
+    await c.post(`/api/sessions/${s2}/archive`, { archived: true });
+    // the dialog showed 1 active, 0 archived; meanwhile another tab made s2 (and archived it)
+    let r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete", expect: { active: 1, archived: 0 } });
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_changed", { active: 1, archived: 1 }]);
+    expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).toContain(e.id);
+    expect(await ids()).toContain(s1);
+    expect(await ids(true)).toContain(s2);
+    // only the split changed (unarchived elsewhere): still refused
+    await c.post(`/api/sessions/${s2}/archive`, { archived: false });
+    r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete", expect: { active: 1, archived: 1 } });
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_changed", { active: 2, archived: 0 }]);
+    for (const bad of [{ active: -1, archived: 0 }, { active: 1.5, archived: 0 }, { active: "2", archived: 0 }, { active: 2 }, null, [2, 0]]) {
+      r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete", expect: bad });
+      expect([JSON.stringify(bad), r.status, r.j.code]).toEqual([JSON.stringify(bad), 400, "bad_remove_mode"]);
+    }
+    r = await c.post(`/api/projects/${e.id}/remove`, { expect: { active: 2, archived: 0 } }); // expect needs sessions "delete"
+    expect([r.status, r.j.code]).toEqual([400, "bad_remove_mode"]);
+    expect(await ids()).toEqual(expect.arrayContaining([s1, s2]));
+    r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete", expect: { active: 2, archived: 0 } });
+    expect([r.status, [...r.j.deleted].sort()]).toEqual([200, [s1, s2].sort()]);
+    expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).not.toContain(e.id);
+  }, 60000);
+
+  afterAll(async () => { await s?.stop(); });
+
+  test("--auth token: remove answers 401 without the token", async () => {
+    const h = join(tmp, "home-del-tok");
+    const tok = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), "token", "--home", h], { env: { ...process.env, HOME: testHome } });
+    expect(tok.exitCode).toBe(0);
+    const st = await startServer(h, {}, ["--auth", "token"]);
+    try {
+      const r = await client(st.base).post("/api/projects/pabcdefghij/remove", { sessions: "delete" });
+      expect(r.status).toBe(401);
+    } finally { await st.stop(); }
+  }, 60000);
+});
 
 describe("migration: sessions created before projects", () => {
   test("a session without projectId lists as default and runs in the workspace", async () => {

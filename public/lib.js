@@ -1105,6 +1105,9 @@
     // (project_unavailable) is a deny.<code> key (requestErrorText localizes it)
     no_such_project: "err.no_such_project", project_exists: "err.project_exists", project_in_use: "err.project_in_use",
     project_in_use_unknown: "err.project_in_use_unknown", project_default: "err.project_default", project_unavailable: "err.project_unavailable",
+    // project delete ({sessions: "delete"}): params.busy / params.deleted + total / params.active + archived (the fresh counts)
+    project_busy: "err.project_busy", project_delete_failed: "err.project_delete_failed", bad_remove_mode: "err.bad_remove_mode",
+    project_changed: "err.project_changed",
     projects_unreadable: "err.projects_unreadable", too_many_projects: "err.too_many_projects", path_missing: "err.path_missing",
     path_exists: "err.path_exists", path_not_absolute: "err.path_not_absolute", not_directory: "err.not_directory", path_loop: "err.path_loop",
     path_no_access: "err.path_no_access", bad_name: "err.bad_name", bad_color: "err.bad_color", bad_path: "err.bad_path",

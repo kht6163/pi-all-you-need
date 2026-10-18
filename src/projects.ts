@@ -288,18 +288,25 @@ export class ProjectStore {
    * any non-deleted session references it (409 project_in_use {active, archived}), or when the sessions could not all
    * be counted (409 project_in_use_unknown, fail closed). `count` runs inside the exclusive section, so no session can
    * be created in the project between the count and the removal.
+   * `purge` (delete the project together with its sessions): runs first, in the same exclusive section, and deletes
+   * every session of the project (it refuses with project_busy while one is working, before deleting anything). The
+   * count afterwards must then be zero; anything left (or a purge that throws) keeps the project. Its result is returned.
    */
-  remove(id: string, count: (id: string) => Promise<{ active: number; archived: number } | undefined>): Promise<void> {
+  remove<T = void>(id: string, count: (id: string) => Promise<{ active: number; archived: number } | undefined>, purge?: (id: string) => Promise<T>): Promise<T | undefined> {
     return this.exclusive(async () => {
       this.writable();
       if (id === DEFAULT_PROJECT_ID) throw new ProjectError(400, "project_default", "the default project cannot be removed");
-      const i = PROJECT_ID.test(id) ? this.stored.findIndex((x) => x.id === id) : -1;
-      if (i < 0) throw new ProjectError(404, "no_such_project", "no such project");
+      if (!PROJECT_ID.test(id) || !this.stored.some((x) => x.id === id)) throw new ProjectError(404, "no_such_project", "no such project");
+      const out = purge ? await purge(id) : undefined;
       const n = await count(id);
       if (!n) throw new ProjectError(409, "project_in_use_unknown", "could not count the project's sessions; not removed");
       if (n.active || n.archived) throw new ProjectError(409, "project_in_use", "the project still has sessions", { active: n.active, archived: n.archived });
+      // looked up again after the awaits (the index is only used here)
+      const i = this.stored.findIndex((x) => x.id === id);
+      if (i < 0) throw new ProjectError(404, "no_such_project", "no such project");
       const [gone] = this.stored.splice(i, 1);
       try { this.save(); } catch (e) { this.stored.splice(i, 0, gone!); throw e; }
+      return out;
     });
   }
 

@@ -221,3 +221,88 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(readFileSync(join(ROOT, "public/i18n/ja.js"), "utf8")).not.toContain("既定");
   });
 });
+
+describe("project delete: the header menu, the in-app confirmation, settings > projects (deleteProject)", () => {
+  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+
+  test("index.html: a shared header menu (settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
+    const m = html.slice(html.indexOf('<div id="project-head-menu"'), html.indexOf("</div>", html.indexOf('<div id="project-head-menu"')));
+    expect(m).toContain('role="menu" data-i18n-aria-label="project.menuLabel" hidden');
+    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["settings", "delete"]);
+    expect(m).toMatch(/data-act="delete" class="danger"/);
+    expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="picker"')); // outside #app: it can make #app inert
+    const cf = html.slice(html.indexOf('<div id="confirm"'));
+    expect(cf).toContain('role="alertdialog" aria-modal="true" aria-labelledby="cf-title" aria-describedby="cf-body"');
+    for (const id of ["cf-title", "cf-body", "cf-cancel", "cf-ok", "cf-backdrop"]) expect(cf).toContain(`id="${id}"`);
+    expect(cf).toMatch(/id="cf-ok" type="button" class="btn sp-danger"/);
+    expect(css).toMatch(/\.confirm\{[^}]*z-index:80;/); // above the folder picker (70)
+  });
+
+  test("app.js: the header ⋯ (aria-haspopup, toggles, Esc / Tab return the focus), closed with every other menu; default disabled with a tooltip", () => {
+    const head = fn("projectHead");
+    expect(head).toContain('el("button", "proj-btn proj-more")');
+    expect(head).toContain('more.setAttribute("aria-haspopup", "menu")');
+    expect(head).toContain('t("project.menuFor", { name })');
+    expect(head).toContain("const known = projectById(p.id)"); // no menu on a stand-in group
+    expect(fn("closeMenu")).toContain("closeHeadMenu(false)");
+    const open = fn("openHeadMenu");
+    expect(open).toContain('del.setAttribute("aria-disabled", "true"); del.title = t("settings.projects.defaultNote")');
+    expect(open).toContain('btn.setAttribute("aria-expanded", "true")');
+    const keys = app.slice(app.indexOf('$("project-head-menu").addEventListener("keydown"'));
+    expect(keys.slice(0, 700)).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeHeadMenu\(true\); \}/);
+    const click = app.slice(app.indexOf('$("project-head-menu").addEventListener("click"'));
+    expect(click.slice(0, 600)).toContain('b.getAttribute("aria-disabled") === "true"');
+    expect(click.slice(0, 600)).toContain('deleteProject(p, "sidebar")');
+  });
+
+  test("deleteProject: counts from ?counts=1, the in-app confirmation (never window.confirm), {sessions: \"delete\"}, forgets the deleted sessions", () => {
+    const del = fn("deleteProject");
+    expect(del).toContain('api("/api/projects?counts=1")');
+    expect(del).toContain("await confirmDanger(");
+    expect(del).not.toMatch(/(^|[^\w])confirm\(/);
+    expect(del).toContain('JSON.stringify({ sessions: "delete", expect: { active, archived } })');
+    // the server found other counts than the confirmed ones: ask again with the fresh counts, saying they changed
+    expect(del).toContain('if (err.code === "project_changed" && err.params) { c = err.params; changed = true; continue; }');
+    expect(del).toContain('t("err.project_changed", { active, archived })');
+    expect(del).toContain("forgetSession(id, false)");
+    expect(del).toContain('t("project.deleteKeeps")');
+    expect(del).toContain("if (open) deleting = open;"); // the open session's own `gone` shows no notice
+    const cd = fn("confirmDanger");
+    expect(cd).toContain('$("app").inert = true');
+    expect(cd).toContain('$("cf-cancel").focus()');
+    expect(fn("closeConfirm")).toContain("syncInert()");
+    expect(app).toMatch(/\$\("confirm"\)\.addEventListener\("keydown", \(e\) => \{\n  if \(e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeConfirm\(false\); \}/);
+    // a 401 closes it before the login form; a language switch re-renders it
+    const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
+    expect(login.indexOf("closeConfirm(false)")).toBeLessThan(login.indexOf('$("login").hidden = false'));
+    expect(fn("relocalize")).toContain("renderConfirm()");
+    // settings > projects uses the same flow; the inline confirm is gone
+    expect(app).toContain('else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; deleteProject(p, "settings"); }');
+    expect(app).not.toContain("spConfirm");
+    expect(app).not.toContain("sp-confirm");
+    // forgetting the open session keeps #settings/<tab> while settings is open
+    expect(fn("forgetSession")).toContain("syncHash()");
+  });
+
+  test("error texts and the new keys in every locale", () => {
+    withLocale("en", () => {
+      expect(UI.requestErrorText("project_busy", "", { busy: 2 })).toBe("Can't delete: sessions are still working (2). Stop them first");
+      expect(UI.requestErrorText("project_delete_failed", "", { deleted: 1, total: 3 })).toBe("Not every session could be deleted (1 of 3 deleted); the project was kept");
+      expect(UI.requestErrorText("project_changed", "", { active: 2, archived: 1 })).toBe("Its sessions changed while you were confirming (2 active, 1 archived)");
+      expect(I18N.t("project.deleteKeeps")).toBe("The project folder and its files on disk are kept.");
+      expect(I18N.t("project.deleteSessions", { total: 1, active: 1, archived: 0 })).toBe("Its 1 session (1 active, 0 archived) will be deleted too. Deleted sessions can't be opened again.");
+    });
+    const keys = ["project.menuLabel", "project.menuFor", "project.openSettings", "project.delete", "project.deleteTitle", "project.deleteSessions", "project.deleteNoSessions", "project.deleteKeeps", "project.deleteYes", "project.deleteCancel", "project.deleted", "project.deleteFailed", "err.project_busy", "err.project_delete_failed", "err.bad_remove_mode", "err.project_changed"];
+    for (const k of keys) {
+      const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { name: "N", total: 3, active: 2, archived: 1, count: 3, error: "E", busy: 1, deleted: 1 })));
+      for (const x of texts) expect([k, x]).not.toEqual([k, k]);
+      expect([k, new Set(texts).size]).toEqual([k, I18N_LOCALES.length]);
+    }
+    // deleteKeeps covers the folder only (the same dialog deletes the sessions): no "only leaves the list"
+    for (const l of I18N_LOCALES) expect(withLocale(l, () => I18N.t("project.deleteKeeps"))).not.toMatch(/piayn/);
+    for (const gone of ["settings.projects.removeConfirm", "settings.projects.removeYes", "settings.projects.keep", "settings.projects.removed", "settings.projects.remove"]) expect((globalThis as any).PiaynLocales.ko[gone]).toBeUndefined();
+  });
+});

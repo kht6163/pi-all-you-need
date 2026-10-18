@@ -89,6 +89,15 @@ export class ProjectSandboxes {
       if (e.sb.fs.active === 0 && now - e.sb.fs.lastUsed > (this.o.idleMs ?? 600_000)) { e.sb.fs.stop(); this.entries.delete(id); }
     }
   }
+  /**
+   * A removed project: its pool stops and its shell script goes. Its HOME directory (homes/<id>) stays on disk, like
+   * every other file a project leaves behind.
+   */
+  release(id: string): void {
+    const e = this.entries.get(id);
+    if (e) { e.sb.fs.stop(); this.entries.delete(id); }
+    rmSync(join(this.o.runDir, "sh", id), { force: true });
+  }
   get pools(): number { return this.entries.size; }
   /** Live helpers across every pool. */
   get helpers(): number { let n = 0; for (const e of this.entries.values()) n += e.sb.fs.helpers; return n; }
