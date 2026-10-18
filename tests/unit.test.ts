@@ -2545,4 +2545,37 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.filterSessions(list, "새 세션").map((s: any) => s.id)).toEqual(["3"]);
     expect(UI.filterSessions(list, "nothing").length).toBe(0);
   });
+  test("2.0b M1: a #id outside the 200-session list is checked via its state: only 404 drops it, errors keep it", async () => {
+    const list = [{ id: "5", title: "a" }];
+    const calls: string[] = [];
+    const fake = (status: number, body: any = {}) => async (u: string) => { calls.push(u); return { status, ok: status >= 200 && status < 300, json: async () => body } as any; };
+    expect(await UI.checkSession("5", list, fake(500))).toEqual({ status: "ok" }); // in the list: no request
+    expect(calls).toEqual([]);
+    const st = { items: [{ type: "user", text: "  오래된   세션 질문 " }, { type: "assistant", text: "x" }] };
+    expect(await UI.checkSession("3", list, fake(200, st))).toEqual({ status: "ok", state: st });
+    expect(calls).toEqual(["/api/sessions/3/state"]);
+    expect(await UI.checkSession("999", list, fake(404))).toEqual({ status: "missing" });
+    expect(await UI.checkSession("3", list, fake(401))).toEqual({ status: "unauthorized" });
+    expect(await UI.checkSession("3", list, fake(503))).toEqual({ status: "error", error: "HTTP 503" });
+    expect(await UI.checkSession("3", list, async () => { throw new Error("Failed to fetch"); })).toEqual({ status: "error", error: "Failed to fetch" });
+    expect([UI.titleFromState(st), UI.titleFromState({ items: [] }), UI.titleFromState(null)]).toEqual(["오래된 세션 질문", "새 세션", "새 세션"]);
+  });
+  test("2.0b R1: markdown stays linear on ')' x 80K after a URL and '[' x 400K (each < 500 ms, output correct)", () => {
+    const time = (t: string) => { const t0 = performance.now(); const b = UI.renderMarkdown(fakeDoc, t); return [performance.now() - t0, b] as const; };
+    const [ms1, b1] = time("see https://example.com/a" + ")".repeat(80000));
+    expect(ms1).toBeLessThan(500);
+    const a = (b1[0] as FakeEl).childNodes[1] as FakeEl; // "see " then the link (no closing parens in it), then the rest as text
+    expect([a.nodeName, a.attrs.href, (b1[0] as FakeNode).textContent.length]).toEqual(["A", "https://example.com/a", 25 + 80000]);
+    const [ms2, b2] = time("[".repeat(400000));
+    expect(ms2).toBeLessThan(500);
+    expect([b2.length, (b2[0] as FakeNode).textContent === "[".repeat(400000)]).toEqual([1, true]);
+    const [ms3, b3] = time("[".repeat(200000) + "x](https://e.example/)"); // only the innermost "[x](…)" is a link
+    expect(ms3).toBeLessThan(500);
+    const p3 = b3[0] as FakeEl, last = p3.childNodes[p3.childNodes.length - 1] as FakeEl;
+    expect([p3.textContent === "[".repeat(199999) + "x", last.nodeName, last.attrs.href]).toEqual([true, "A", "https://e.example/"]);
+    // balanced / unbalanced parentheses in bare URLs and normal links behave as before
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(md("https://en.wikipedia.org/wiki/Foo_(bar)), [a](https://x.example/(y)")).toBe('<p><a href="https://en.wikipedia.org/wiki/Foo_(bar)" target="_blank" rel="noopener noreferrer">https://en.wikipedia.org/wiki/Foo_(bar)</a>), <a href="https://x.example/(y" target="_blank" rel="noopener noreferrer">a</a></p>');
+    expect(md("[one](https://a.example/) and [two](https://b.example/x) [no]")).toBe('<p><a href="https://a.example/" target="_blank" rel="noopener noreferrer">one</a> and <a href="https://b.example/x" target="_blank" rel="noopener noreferrer">two</a> [no]</p>');
+  });
 });

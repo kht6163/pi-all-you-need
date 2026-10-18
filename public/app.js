@@ -70,7 +70,7 @@ $("login-form").onsubmit = async (e) => {
 $("logout").onclick = async () => { await api("/api/logout", { method: "POST" }).catch(() => {}); showLogin(); };
 
 // ---- session list: title + relative time, grouped by day (오늘 / 어제 / 지난 7일 / 이전), filtered by the search box
-const { sessionTitle, relTime, dayGroup, filterSessions } = window.PiaynLib;
+const { sessionTitle, relTime, dayGroup, filterSessions, checkSession, titleFromState } = window.PiaynLib;
 let sessionList = [];
 function renderSessions() {
   const nav = $("sessions"), now = Date.now();
@@ -93,10 +93,25 @@ function renderSessions() {
   if (!out.length && sessionList.length) out.push(el("p", "s-empty", "일치하는 세션이 없어요"));
   nav.replaceChildren(...out);
 }
+const fetchState = (path) => fetch(path, { credentials: "same-origin" });
+let extraTitle = {}; // titles of opened sessions that are older than the list's 200 (from their state)
+/**
+ * Can the session named by #id be opened? The list holds only the most recent 200, so an id outside it is checked
+ * with its state endpoint (PiaynLib.checkSession): only a 404 drops it; any other failure keeps it and shows an error.
+ */
+async function sessionUsable(id) {
+  const r = await checkSession(id, sessionList, fetchState);
+  if (r.status === "unauthorized") { showLogin(); return false; }
+  if (r.status === "missing") return false;
+  if (r.status === "error") notice(`세션 #${id} 상태를 확인하지 못했어요 (${r.error}). 다시 연결을 시도합니다.`);
+  if (r.state) extraTitle[id] = titleFromState(r.state);
+  return true;
+}
 async function refreshSessions() {
   ({ sessions: sessionList } = await api("/api/sessions"));
-  // a #hash naming a session that does not exist (deleted, another home, typo): drop it instead of opening a dead stream
-  if (current && !sessionList.some((s) => s.id === current)) {
+  // a #hash naming a session that does not exist (deleted, another home, typo: 404): drop it instead of opening a
+  // dead stream. A session merely older than the list (200 most recent) is kept.
+  if (current && !(await sessionUsable(current))) {
     if (events) events.close();
     events = null; current = null;
     history.replaceState(null, "", location.pathname + location.search);
@@ -105,7 +120,24 @@ async function refreshSessions() {
   if (!current && sessionList[0]) openSession(sessionList[0].id, sessionTitle(sessionList[0].title));
   if (!current) { $("title").textContent = "새 세션"; $("col").replaceChildren(); setView(true); }
 }
-setInterval(() => { if (!$("app").hidden) renderSessions(); }, 60000); // keep "N분 전" current
+// Keep "N분 전" current: only the time texts change, so focus, selection and the search box are untouched. The list is
+// rebuilt only when a session moves to another day group (after midnight) and nothing inside it has focus.
+function refreshTimes() {
+  if ($("app").hidden) return;
+  const now = Date.now(), nav = $("sessions");
+  const byId = new Map(sessionList.map((s) => [s.id, s]));
+  let regroup = false, group = "";
+  for (const n of nav.children) {
+    if (n.classList.contains("group")) { group = n.textContent; continue; }
+    const s = byId.get(n.dataset.id);
+    if (!s) continue;
+    const t = n.querySelector(".s-time"), txt = relTime(s.updatedAt, now);
+    if (t && t.textContent !== txt) t.textContent = txt;
+    if (dayGroup(s.updatedAt, now) !== group) regroup = true;
+  }
+  if (regroup && !nav.contains(document.activeElement)) renderSessions();
+}
+setInterval(refreshTimes, 60000);
 
 // Cmd+K (macOS) / Ctrl+K elsewhere: focus the session search (opening the drawer / expanding the sidebar first).
 // In the search box: Enter opens the first match, Esc clears it and returns to the composer.
@@ -117,7 +149,7 @@ $("search").addEventListener("keydown", (e) => {
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("search").value = ""; renderSessions(); if (mobile.matches) setDrawer(false); if (!mobile.matches) text.focus(); else $("menu").focus(); }
 });
 addEventListener("keydown", (e) => {
-  if (e.key.toLowerCase() !== "k" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey) || $("app").hidden) return;
+  if ((e.key || "").toLowerCase() !== "k" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey) || $("app").hidden) return;
   e.preventDefault();
   openSidebar();
   $("search").focus();
@@ -127,9 +159,9 @@ addEventListener("keydown", (e) => {
 addEventListener("hashchange", () => {
   const h = location.hash.slice(1);
   if (!/^\d+$/.test(h) || h === current) return;
-  refreshSessions().then(() => {
-    if (sessionList.some((s) => s.id === h)) openSession(h, "");
-    else if (current) history.replaceState(null, "", `#${current}`); // unknown id: stay where we are
+  refreshSessions().then(async () => {
+    if (await sessionUsable(h)) openSession(h, "");
+    else if (current) history.replaceState(null, "", `#${current}`); // no such session (404): stay where we are
   }).catch(() => {});
 });
 async function newSession() { setDrawer(false); const { id } = await api("/api/sessions", { method: "POST" }); openSession(id, "새 세션"); refreshSessions(); if (!mobile.matches) text.focus(); }
@@ -138,7 +170,7 @@ $("new-top").onclick = newSession;
 
 function openSession(id, title) {
   id = String(id);
-  if (!title) { const s = sessionList.find((x) => x.id === id); title = s ? sessionTitle(s.title) : ""; }
+  if (!title) { const s = sessionList.find((x) => x.id === id); title = s ? sessionTitle(s.title) : extraTitle[id] || ""; }
   $("title").textContent = title || `#${id}`;
   $("title").title = `#${id}`;
   if (current === id && events && events.readyState !== EventSource.CLOSED) return; // already open: no second stream

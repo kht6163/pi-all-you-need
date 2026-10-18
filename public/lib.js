@@ -130,7 +130,7 @@
   // A deliberately small renderer for model answers: paragraphs, headings, **bold**/*italic*/~~strike~~, `code`, fenced
   // code blocks (with a copy button; an unclosed fence while streaming runs to the end), lists, links, blockquotes, hr.
   // It only ever creates elements and text nodes (no HTML string is ever parsed), and links are http(s) only. Display-masked text
-  // such as "[REDACTED]" stays literal: a bracket is a link only when "(http…)" follows it.
+  // such as "[REDACTED]" is plain text like any other: brackets form a link only as "[label](http(s)://…)".
   const SVG_NS = "http://www.w3.org/2000/svg";
   /** A Lucide icon from the inline sprite in index.html, built as DOM nodes (<svg class="i"><use href="#i-name">). */
   function icon(doc, name, cls) {
@@ -151,11 +151,20 @@
   const isWord = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
   const isSpace = (c) => c === undefined || /\s/.test(c);
   const AUTO = /https?:\/\/[^\s<>]+/iy, ANGLE = /<(https?:\/\/[^\s<>]+)>/iy;
-  /** A bare URL without trailing sentence punctuation or an unbalanced closing parenthesis. */
+  const URL_TRAIL = ".,;:!?'\"*_~";
+  /**
+   * A bare URL without trailing sentence punctuation or an unbalanced closing parenthesis. Linear: the parentheses are
+   * counted once and the end only moves left (re-counting per trimmed ")" was quadratic on "x))))…").
+   */
   function trimUrl(u) {
-    u = u.replace(/[.,;:!?'"*_~]+$/, "");
-    while (u.endsWith(")") && (u.match(/\(/g) || []).length < (u.match(/\)/g) || []).length) u = u.slice(0, -1).replace(/[.,;:!?'"*_~]+$/, "");
-    return u;
+    let open = 0, close = 0;
+    for (let k = 0; k < u.length; k++) { if (u[k] === "(") open++; else if (u[k] === ")") close++; }
+    let end = u.length;
+    for (;;) {
+      while (end > 0 && URL_TRAIL.includes(u[end - 1])) end--;
+      if (end > 0 && u[end - 1] === ")" && open < close) { end--; close--; continue; }
+      return u.slice(0, end);
+    }
   }
   /** <a href target=_blank rel="noopener noreferrer"> around kids; href must already have passed safeHref. */
   function link(doc, href, kids) {
@@ -187,6 +196,10 @@
     const flush = () => { if (buf) { out.push(doc.createTextNode(buf)); buf = ""; } };
     const el = (tag, kids) => { const n = doc.createElement(tag); for (const k of kids) n.appendChild(k); return n; };
     let i = 0;
+    // Link search results cached across "[" positions (-2 = not searched yet, -1 = none ahead): rescanning for "](",
+    // the newline and ")" from every "[" was quadratic on "[[[[…" (400K "[" took seconds).
+    let closeAt = -2, nlAt = -2, parenAt = -2, openAt = -2;
+    const ahead = (cached, needle, from) => (cached !== -1 && cached < from ? text.indexOf(needle, from) : cached);
     while (i < text.length) {
       const c = text[i];
       if (c === "\\" && i + 1 < text.length && PUNCT.includes(text[i + 1])) { buf += text[i + 1]; i += 2; continue; }
@@ -203,14 +216,15 @@
         i = j + n; continue;
       }
       if (c === "[" && depth < 4) {
-        const close = text.indexOf("](", i + 1);
-        const nl = text.indexOf("\n", i);
+        const close = closeAt = ahead(closeAt, "](", i + 1);
+        const nl = nlAt = ahead(nlAt, "\n", i);
         if (close > i && (nl < 0 || nl > close)) {
-          const end = text.indexOf(")", close + 2);
+          const end = parenAt = ahead(parenAt, ")", close + 2);
           const raw = end > 0 ? text.slice(close + 2, end).trim().replace(/\s+"[^"]*"$/, "") : "";
           const href = end > 0 ? safeHref(raw.replace(/^<|>$/g, "")) : undefined;
-          const label = text.slice(i + 1, close);
-          if (href && label && !label.includes("[")) {
+          const open = openAt = ahead(openAt, "[", i + 1); // a "[" inside the label: not a link (checked without slicing)
+          const label = href && close > i + 1 && (open < 0 || open >= close) ? text.slice(i + 1, close) : "";
+          if (href && label) {
             flush();
             out.push(link(doc, href, inline(doc, label, depth + 1)));
             i = end + 1; continue;
@@ -402,6 +416,28 @@
     return words.length ? sessions.filter((s) => { const t = sessionTitle(s.title).toLowerCase(); return words.every((w) => t.includes(w)); }) : sessions;
   }
 
-  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, icon, safeHref, renderMarkdown, sessionTitle, relTime, dayGroup, filterSessions };
+  /**
+   * Whether a session named by the URL #id can be opened. The list only holds the most recent 200 sessions, so an id
+   * missing from it is asked about directly (GET /api/sessions/<id>/state): "ok" (200; its state is returned, e.g. for
+   * a title), "missing" (404: deleted, another home, typo: the only case in which the #id is dropped),
+   * "unauthorized" (401), or "error" (anything else, network failure included: keep the id, show an error).
+   */
+  async function checkSession(id, list, fetchFn) {
+    if (list.some((s) => s.id === id)) return { status: "ok" };
+    let r;
+    try { r = await fetchFn(`/api/sessions/${id}/state`); } catch (e) { return { status: "error", error: (e && e.message) || "network error" }; }
+    if (r.status === 404) return { status: "missing" };
+    if (r.status === 401) return { status: "unauthorized" };
+    if (!r.ok) return { status: "error", error: `HTTP ${r.status}` };
+    const state = await r.json().catch(() => null);
+    return { status: "ok", state };
+  }
+  /** Title for a session known only from its state (outside the list): its first user message, like the server's. */
+  function titleFromState(state) {
+    const first = state && Array.isArray(state.items) ? state.items.find((it) => it.type === "user" && !it.queued) : undefined;
+    return sessionTitle(first ? String(first.text).slice(0, 80) : "");
+  }
+
+  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, icon, safeHref, renderMarkdown, sessionTitle, relTime, dayGroup, filterSessions, checkSession, titleFromState };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

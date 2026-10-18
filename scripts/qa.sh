@@ -411,6 +411,12 @@ for u in / $JS $CSS; do
 done
 check "reload over Tailscale <= 0.5s (${second}s)" awk -v s="$second" 'BEGIN{exit !(s <= 0.5)}'
 
+echo "== 11b. 2.0b: a session older than the 200-session list is still reachable by id (the UI asks /state; only 404 drops #id)"
+OLDS=$(newsess); for _ in $(seq 1 201); do newsess >/dev/null; done
+INLIST=$(api "$B/api/sessions" | jq --arg id "$OLDS" '([.sessions[].id]|index($id)) != null, (.sessions|length)' | tr '\n' ' ')
+check "2.0b: oldest session ($OLDS) not in the list (200 most recent) yet its state -> 200; an unknown id -> 404" test "$INLIST$(api -o /dev/null -w '%{http_code}' "$B/api/sessions/$OLDS/state") $(api -o /dev/null -w '%{http_code}' "$B/api/sessions/987654321/state")" = "false 200 200 404"
+check "2.0b: the UI checks ids outside the list with /state and drops #id only on 404 (served lib.js/app.js)" bash -c "curl -s $B/ | grep -o '/assets/lib\.[0-9a-f]*\.js' | head -1 | xargs -I{} curl -s $B{} | grep -q 'r.status === 404' && curl -s $B/ | grep -o '/assets/app\.[0-9a-f]*\.js' | head -1 | xargs -I{} curl -s $B{} | grep -q 'sessionUsable'"
+
 if [ "$MODE" = token ]; then
 echo "== 12. rate limit: 5 failures (login AND Bearer share it) lock the IP out; during lockout even the right token gets 429"
 stop; PIAYN_RATE_WINDOW_MS=4000 start "$HOST" || bad "restart (short rate window)"

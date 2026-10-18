@@ -326,13 +326,21 @@ script or style). Korean UI text. `index.html` loads `theme.js` (applies the sav
 - **Sessions**: title (from the first message; "새 세션" until there is one) and relative time in local time ("방금",
   "N분 전", "N시간 전", "어제 오후 11:20", "10월 3일", older years "2025. 12. 31."), grouped 오늘 / 어제 / 지난 7일 / 이전.
   **Cmd+K** (macOS) / **Ctrl+K** focuses the session search (opening the drawer on mobile); Enter opens the first match,
-  Esc clears it. The URL `#<id>` reopens a session on reload; a `#id` that names no session is dropped (the newest
-  session opens instead) and never opens an event stream.
+  Esc clears it. The relative times refresh every minute by changing only their text (focus, selection and the
+  search box are untouched). The URL `#<id>` reopens a session on reload, also one older than the list (the list
+  holds the 200 most recent; an id outside it is checked with `GET /api/sessions/<id>/state`). Only a **404** drops
+  the `#id` (the newest session opens instead, and no event stream is opened for it); any other failure (network,
+  5xx) keeps it and shows an error instead of silently switching.
 - **Chat log**: updated in place by item key (tool call id + offset), so open/closed cards, text selection and the
   scroll position survive the full state the server sends on every change; auto-scroll only while at the bottom.
 - **Answers** are rendered as a small markdown subset (headings, lists, quotes, bold/italic/strike, inline code, fenced
   code blocks, links, hr) built only with `createElement`/text nodes, never by parsing HTML; links are http(s) only and
-  open with `rel="noopener noreferrer"`; display-masked text such as `[REDACTED]` stays literal. Code blocks have a
+  open with `rel="noopener noreferrer"`. Masking happens on the server before rendering, so the renderer sees
+  `[REDACTED]` as ordinary characters: it is shown as that text, brackets included, and markdown around it applies
+  as usual (`**[REDACTED]**` is bold, inside backticks or a fenced block it is code). Like any `[label](url)`,
+  `[REDACTED](https://…)` becomes a link labelled "REDACTED"; a bare URL containing a masked part (e.g.
+  `https://user:[REDACTED]@host/`, `?token=[REDACTED]`) is linked with the masked text in its href, never the
+  secret. Code blocks have a
   copy button: `navigator.clipboard` in a secure context, else (plain http on the Tailscale IP) a hidden textarea +
   `document.execCommand("copy")`.
 - **Tool cards** (Lucide icons, verb, target, `L10–20` chip for ranged reads, `+N −M` for edit/write, status badge):
