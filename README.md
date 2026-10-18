@@ -11,7 +11,7 @@ Pinned: `@earendil-works/pi-durable@1.3.0`, `@earendil-works/pi-ai@1.3.0`, `@ear
 
 ```bash
 bun install --frozen-lockfile
-bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host 100.101.102.103 (Tailscale)
+bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
 
 Open `http://127.0.0.1:8788/`. With no provider set up the UI opens **settings > providers** (설정 > 프로바이더): pick a
@@ -61,7 +61,7 @@ Never "the first model of any provider". `GET /api/me` reports the effective def
 
 ```bash
 bun bin/piayn.ts token                    # prints a new login token ONCE (stored only as a SHA-256 hash)
-bun bin/piayn.ts serve --auth token --host 100.101.102.103 --port 8788   # or PIAYN_AUTH=token; paste the token in the UI
+bun bin/piayn.ts serve --auth token --host <your Tailscale IP> --port 8788   # or PIAYN_AUTH=token; paste the token in the UI
 ```
 
 To open it by its MagicDNS name, allow that Host: `--allowed-host my-box.example-tailnet.ts.net` (or
@@ -94,7 +94,7 @@ For supervision (systemd, scripts that send signals), run the **real** Bun binar
 (on this box that is a pnpm `/bin/sh` shim that does not `exec`, so signals would hit the shim):
 
 ```bash
-exec "$(bun -e 'console.log(process.execPath)')" bin/piayn.ts serve --host 100.101.102.103 --port 8788
+exec "$(bun -e 'console.log(process.execPath)')" bin/piayn.ts serve --host <your Tailscale IP> --port 8788
 ```
 
 ## Providers and models
@@ -237,7 +237,7 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     project**) if your tailnet ACLs let them reach this port; with a loopback bind
     (127.0.0.1) every other process and user on this box can. Restrict it with Tailscale ACLs, or use `--auth token`.
   - **`token`**: exactly the 1.7 behavior described under **Auth** below (login token, cookie, Bearer, lockout), and the
-    1.7 bind rule: only `127.0.0.1`, `::1`, `localhost` or the Tailscale IP `100.101.102.103`, plus one specific extra IP
+    bind rule: loopback (`127.0.0.0/8`, `::1`, `localhost`) or any Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), plus one specific extra IP
     named by `PIAYN_ALLOW_HOST=<ip>` (the only way to serve a LAN address). Wildcard addresses (`0.0.0.0`, `::`, `0`,
     `0.0.0`, `0x0`, `*`, …) are refused in both modes, also when `PIAYN_ALLOW_HOST` names one.
   An unknown CLI command exits 2 before anything (including the home directory) is created.
@@ -943,7 +943,7 @@ bun test tests/projects.test.ts tests/server-projects.test.ts
                                 # cwd section alike), counts / remove / ?project= past 1000 conversations, and the
                                 # shared helper budget
 scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
-                                # (default host 100.101.102.103; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
+                                # (default host: this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
                                 # by the unit tests in step 1), once per auth mode (QA_MODES, default "off token": the
                                 # default no-login mode first, then --auth token): stub model for all HTTP tests
                                 # (PIAYN_STUB=1, no model calls), then ONE short real-model turn in the first mode

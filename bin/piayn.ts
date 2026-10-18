@@ -9,14 +9,14 @@
 //                                       data/credentials.json (600; values never printed; the server must be stopped).
 //                                       OAuth entries only with --include-oauth: the refresh token is then SHARED with
 //                                       Pi, and whichever side refreshes first makes the other sign in again.
-//   piayn serve [--host 127.0.0.1|100.101.102.103] [--port 8788] [--model PROVIDER/ID or a CLIProxyAPI ID (pins the model for every session; default: the saved default)] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max]
+//   piayn serve [--host 127.0.0.1|<Tailscale IP>] [--port 8788] [--model PROVIDER/ID or a CLIProxyAPI ID (pins the model for every session; default: the saved default)] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max]
 //               [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]
 //     --auth off (default; env PIAYN_AUTH=off, alias "none"): no login screen, no token, no cookie. The bind address
 //         must be loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and every
 //         request's peer address must be loopback/Tailscale too. Anyone on the tailnet (incl. shared-in users) and any
 //         process on this box (with a loopback bind) can use it.
 //     --auth token (env PIAYN_AUTH=token): login token required (run `piayn token` first), as in 1.7; bind rules as in
-//         1.7 (127.0.0.1, ::1, localhost, 100.101.102.103, or PIAYN_ALLOW_HOST=<ip>; never a wildcard).
+//         loopback or any Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48), or PIAYN_ALLOW_HOST=<ip>; never a wildcard.
 //     --allowed-host (env PIAYN_ALLOWED_HOSTS, comma-separated, both merged): extra Host header names to accept, e.g.
 //         the MagicDNS name; a name without a port means the bound port. Foreign Host -> 421.
 //     --model: "anthropic/claude-sonnet-4-5" splits at the first "/" when that part is a provider id; anything else

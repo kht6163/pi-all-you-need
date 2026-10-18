@@ -2198,9 +2198,9 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     }
     // A hostname is refused even when it resolves to an allowed address (decision: no DNS at bind time).
     expect(bindRefusal("localhost.", "off", "")).toContain("a hostname");
-    // Token mode: unchanged 1.7 rules (fixed list or PIAYN_ALLOW_HOST; wildcards never).
-    expect(bindRefusal("127.0.0.1", "token", "")).toBeUndefined();
-    expect(bindRefusal("100.101.102.103", "token", "")).toBeUndefined();
+    // Token mode: loopback or any Tailscale literal (no fixed IP), or PIAYN_ALLOW_HOST; wildcards never.
+    for (const h of ["127.0.0.1", "::1", "[::1]", "localhost", "100.101.102.103", "100.100.100.100", "100.64.0.1", "fd7a:115c:a1e0::1"]) expect([h, bindRefusal(h, "token", "")]).toEqual([h, undefined]);
+    expect(bindRefusal("100.128.0.1", "token", "")).toContain("PIAYN_ALLOW_HOST");
     expect(bindRefusal("10.0.0.5", "token", "")).toContain("PIAYN_ALLOW_HOST");
     expect(bindRefusal("10.0.0.5", "token", "10.0.0.5")).toBeUndefined();
     expect(bindRefusal("10.0.0.5", "off", "10.0.0.5")).toContain("private LAN"); // PIAYN_ALLOW_HOST cannot open LAN without login

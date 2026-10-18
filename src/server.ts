@@ -202,8 +202,8 @@ function addrKind(host: string): string {
 /**
  * Bind policy. --auth off: only loopback (127.0.0.0/8, ::1, "localhost") or Tailscale (100.64.0.0/10,
  * fd7a:115c:a1e0::/48) literals; every hostname other than "localhost" is refused (no DNS lookup: a name could resolve
- * differently later). --auth token: unchanged from 1.7 (127.0.0.1, ::1, localhost, 100.101.102.103, or the one IP named
- * by PIAYN_ALLOW_HOST). Wildcards are refused in both modes. Returns the refusal message, or undefined if allowed.
+ * differently later). --auth token: the same loopback / Tailscale literals (any Tailscale address, not one fixed IP),
+ * or the one IP named by PIAYN_ALLOW_HOST. Wildcards are refused in both modes. Returns the refusal message, or undefined if allowed.
  */
 export function bindRefusal(host: string, mode: AuthMode, extra = (process.env.PIAYN_ALLOW_HOST ?? "").trim()): string | undefined {
   if (isWildcardHost(host)) return `refusing to bind ${host || "(empty)"}: that binds all interfaces (never 0.0.0.0)`;
@@ -217,8 +217,9 @@ export function bindRefusal(host: string, mode: AuthMode, extra = (process.env.P
     const why = isIP(h.replace(/%.*$/, "")) ? addrKind(h) : "a hostname (only IP literals and \"localhost\" are accepted with auth off; names are not resolved)";
     return `refusing to bind ${host} without login (auth off): ${why}. Auth off only binds loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48) addresses; to serve any other address use --auth token (PIAYN_AUTH=token) with a login token`;
   }
-  if (!["127.0.0.1", "100.101.102.103", "::1", "localhost"].map(canonicalHost).includes(canonicalHost(host)) && (!extra || canonicalHost(host) !== canonicalHost(extra))) {
-    return `refusing to bind ${host}: use 127.0.0.1 or the Tailscale IP 100.101.102.103 (never 0.0.0.0); another specific IP needs PIAYN_ALLOW_HOST=<that IP>`;
+  const h = host.trim().replace(/^\[|\]$/g, "");
+  if (h.toLowerCase() !== "localhost" && !addrClass(h, false) && (!extra || canonicalHost(host) !== canonicalHost(extra))) {
+    return `refusing to bind ${host}: use a loopback (127.0.0.1, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48) address (never 0.0.0.0); another specific IP needs PIAYN_ALLOW_HOST=<that IP>`;
   }
   return undefined;
 }
