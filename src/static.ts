@@ -20,7 +20,7 @@ export function loadStatic(publicDir: string) {
   const assets = new Map<string, Asset>();
   const hashed: Record<string, string> = {};
   const JS = "text/javascript; charset=utf-8";
-  for (const [name, type] of [["app.js", JS], ["lib.js", JS], ["app.css", "text/css; charset=utf-8"]] as const) {
+  for (const [name, type] of [["app.js", JS], ["lib.js", JS], ["theme.js", JS], ["app.css", "text/css; charset=utf-8"]] as const) {
     const body = readFileSync(join(publicDir, name));
     const hash = createHash("sha256").update(body).digest("hex").slice(0, 12);
     const [base, ext] = name.split(".");
