@@ -2477,4 +2477,47 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.toolSummary({ name: "grep", status: "interrupted", args: { q: 1 } })).toMatchObject({ icon: "wrench", verb: "grep", target: '{"q":1}', badge: "중단됨" });
     expect(["pending", "running", "done", "error", "interrupted", "aborted"].map((s) => UI.toolOpen(s))).toEqual([false, true, false, true, true, false]);
   });
+  test("markdown: DOM nodes only (no HTML parsing), blocks, inline formatting, safe links, masked text literal", () => {
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(md("Hello **bold** and *it* and _em_ and ~~old~~ and `a<b>`")).toBe('<p>Hello <strong>bold</strong> and <em>it</em> and <em>em</em> and <del>old</del> and <code>a&lt;b></code></p>');
+    // model text that looks like HTML stays text (escaped in this serializer = it is a text node, not an element)
+    expect(md('<img src=x onerror="alert(1)"> <script>alert(1)</script>')).toBe('<p>&lt;img src=x onerror="alert(1)"> &lt;script>alert(1)&lt;/script></p>');
+    expect(md("# Title\n## Sub *x*\n###### six")).toBe("<h1>Title</h1><h2>Sub <em>x</em></h2><h6>six</h6>");
+    expect(md("#hashtag is not a heading")).toBe("<p>#hashtag is not a heading</p>");
+    expect(md("line one\nline two\n\nnext para")).toBe("<p>line one<br></br>line two</p><p>next para</p>");
+    expect(md("- a\n- **b**\n  - nested\n- c")).toBe("<ul><li>a</li><li><strong>b</strong><ul><li>nested</li></ul></li><li>c</li></ul>");
+    expect(md("3. three\n4. four")).toBe('<ol start="3"><li>three</li><li>four</li></ol>');
+    expect(md("> quoted **x**\n> more\n\nafter")).toBe("<blockquote><p>quoted <strong>x</strong><br></br>more</p></blockquote><p>after</p>");
+    expect(md("---")).toBe("<hr></hr>");
+    // fenced code: language, copy button, content verbatim (markdown inside is not interpreted)
+    const code = md("```ts\nconst a = **1** < 2;\n<b>x</b>\n```\nafter");
+    expect(code).toContain('<span class="cb-lang">ts</span>');
+    expect(code).toContain('class="cb-copy"');
+    expect(code).toContain("<pre><code>const a = **1** &lt; 2;\n&lt;b>x&lt;/b></code></pre>");
+    expect(code.endsWith("<p>after</p>")).toBe(true);
+    // unclosed fence while streaming runs to the end; its source key changes once it is closed (block gets replaced)
+    const open = UI.renderMarkdown(fakeDoc, "```\nabc");
+    const closed = UI.renderMarkdown(fakeDoc, "```\nabc\n```");
+    expect([open.length, open[0].textContent.endsWith("abc"), open[0].__src === closed[0].__src]).toEqual([1, true, false]);
+    // links: http/https only, target=_blank, rel=noopener noreferrer; anything else stays literal text
+    expect(md("[docs](https://example.com/a?b=1)")).toBe('<p><a href="https://example.com/a?b=1" target="_blank" rel="noopener noreferrer">docs</a></p>');
+    expect(md("[x](javascript:alert(1)) [y](data:text/html,hi) [z](/relative)")).toBe("<p>[x](javascript:alert(1)) [y](data:text/html,hi) [z](/relative)</p>");
+    expect(md("see https://example.com/path_(x)). and <http://a.example/>")).toBe('<p>see <a href="https://example.com/path_(x)" target="_blank" rel="noopener noreferrer">https://example.com/path_(x)</a>). and <a href="http://a.example/" target="_blank" rel="noopener noreferrer">http://a.example/</a></p>');
+    expect(UI.safeHref("https://ok.example/x")).toBe("https://ok.example/x");
+    expect([UI.safeHref("javascript:alert(1)"), UI.safeHref("https://a b"), UI.safeHref("ftp://x")]).toEqual([undefined, undefined, undefined]);
+    // display-masked secrets and identifiers survive as-is
+    expect(md("key: [REDACTED] and [REDACTED](not-a-url) and snake_case_name and 2 * 3 * 4")).toBe("<p>key: [REDACTED] and [REDACTED](not-a-url) and snake_case_name and 2 * 3 * 4</p>");
+    expect(md("\\*not em\\* and `[REDACTED]`")).toBe("<p>*not em* and <code>[REDACTED]</code></p>");
+    // pathological input stays fast (bounded closer search)
+    const t0 = performance.now();
+    UI.renderMarkdown(fakeDoc, "*a _b ~~c `d [e ".repeat(20000));
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+  test("public/*.js never parse HTML strings; index.html loads only same-origin assets and has viewport-fit=cover", () => {
+    for (const f of ["app.js", "lib.js", "theme.js"]) expect(readFileSync(join(ROOT, "public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    expect(html).toContain("viewport-fit=cover");
+    expect(html).not.toMatch(/https?:\/\//);
+    expect([...html.matchAll(/(?:src|href)="([^"]*)"/g)].map((m) => m[1]).filter((u) => !/^(\/|#|\{\{)/.test(u))).toEqual([]);
+  });
 });

@@ -126,6 +126,242 @@
     return { icon: t.icon, verb: t.verb, statusIcon: st.icon, target, chip, count, badge: st.badge || "", tone: st.tone || "" };
   }
 
-  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen };
+  // ---- markdown ------------------------------------------------------------------------------------------------------
+  // A deliberately small renderer for model answers: paragraphs, headings, **bold**/*italic*/~~strike~~, `code`, fenced
+  // code blocks (with a copy button; an unclosed fence while streaming runs to the end), lists, links, blockquotes, hr.
+  // It only ever creates elements and text nodes (no HTML string is ever parsed), and links are http(s) only. Display-masked text
+  // such as "[REDACTED]" stays literal: a bracket is a link only when "(http…)" follows it.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  /** A Lucide icon from the inline sprite in index.html, built as DOM nodes (<svg class="i"><use href="#i-name">). */
+  function icon(doc, name, cls) {
+    const s = doc.createElementNS(SVG_NS, "svg");
+    s.setAttribute("class", cls ? `i ${cls}` : "i");
+    s.setAttribute("aria-hidden", "true");
+    const u = doc.createElementNS(SVG_NS, "use");
+    u.setAttribute("href", `#i-${name}`);
+    s.appendChild(u);
+    return s;
+  }
+  /** The URL as a string if it is an absolute http(s) URL without whitespace/control characters, else undefined. */
+  function safeHref(u) {
+    if (!/^https?:\/\/[^\s\x00-\x1f\x7f<>"]+$/i.test(u)) return undefined;
+    try { const p = new URL(u); return p.protocol === "http:" || p.protocol === "https:" ? p.href : undefined; } catch { return undefined; }
+  }
+  const PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+  const isWord = (c) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
+  const isSpace = (c) => c === undefined || /\s/.test(c);
+  const AUTO = /https?:\/\/[^\s<>]+/iy, ANGLE = /<(https?:\/\/[^\s<>]+)>/iy;
+  /** A bare URL without trailing sentence punctuation or an unbalanced closing parenthesis. */
+  function trimUrl(u) {
+    u = u.replace(/[.,;:!?'"*_~]+$/, "");
+    while (u.endsWith(")") && (u.match(/\(/g) || []).length < (u.match(/\)/g) || []).length) u = u.slice(0, -1).replace(/[.,;:!?'"*_~]+$/, "");
+    return u;
+  }
+  /** <a href target=_blank rel="noopener noreferrer"> around kids; href must already have passed safeHref. */
+  function link(doc, href, kids) {
+    const a = doc.createElement("a");
+    a.setAttribute("href", href);
+    a.setAttribute("target", "_blank");
+    a.setAttribute("rel", "noopener noreferrer");
+    for (const k of kids) a.appendChild(k);
+    return a;
+  }
+  const SEARCH_WINDOW = 4000, MAX_CANDIDATES = 64; // bounded closer search: no quadratic blowup on stray * or _
+
+  function findCloser(text, delim, from) {
+    let at = from, tries = 0;
+    while (tries++ < MAX_CANDIDATES) {
+      const j = text.indexOf(delim, at);
+      if (j < 0 || j - from > SEARCH_WINDOW) return -1;
+      const before = text[j - 1], after = text[j + delim.length];
+      const ok = j > from && !isSpace(before) && !(delim[0] === "_" && isWord(after)) && after !== delim[0];
+      if (ok) return j;
+      at = j + 1;
+    }
+    return -1;
+  }
+
+  function inline(doc, text, depth = 0) {
+    const out = [];
+    let buf = "";
+    const flush = () => { if (buf) { out.push(doc.createTextNode(buf)); buf = ""; } };
+    const el = (tag, kids) => { const n = doc.createElement(tag); for (const k of kids) n.appendChild(k); return n; };
+    let i = 0;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === "\\" && i + 1 < text.length && PUNCT.includes(text[i + 1])) { buf += text[i + 1]; i += 2; continue; }
+      if (c === "`") {
+        let n = 1; while (text[i + n] === "`") n++;
+        const ticks = "`".repeat(n);
+        let j = text.indexOf(ticks, i + n);
+        while (j >= 0 && text[j + n] === "`") { let k = j; while (text[k] === "`") k++; j = text.indexOf(ticks, k); }
+        if (j < 0) { buf += ticks; i += n; continue; }
+        let code = text.slice(i + n, j).replace(/\n/g, " ");
+        if (code.length > 2 && code[0] === " " && code[code.length - 1] === " " && code.trim()) code = code.slice(1, -1);
+        flush();
+        const k = doc.createElement("code"); k.textContent = code; out.push(k);
+        i = j + n; continue;
+      }
+      if (c === "[" && depth < 4) {
+        const close = text.indexOf("](", i + 1);
+        const nl = text.indexOf("\n", i);
+        if (close > i && (nl < 0 || nl > close)) {
+          const end = text.indexOf(")", close + 2);
+          const raw = end > 0 ? text.slice(close + 2, end).trim().replace(/\s+"[^"]*"$/, "") : "";
+          const href = end > 0 ? safeHref(raw.replace(/^<|>$/g, "")) : undefined;
+          const label = text.slice(i + 1, close);
+          if (href && label && !label.includes("[")) {
+            flush();
+            out.push(link(doc, href, inline(doc, label, depth + 1)));
+            i = end + 1; continue;
+          }
+        }
+      }
+      if (depth < 4 && (((c === "h" || c === "H") && !isWord(text[i - 1])) || c === "<")) {
+        const re = c === "<" ? ANGLE : AUTO;
+        re.lastIndex = i;
+        const m = re.exec(text);
+        if (m) {
+          const url = c === "<" ? m[1] : trimUrl(m[0]);
+          const href = safeHref(url);
+          if (href) {
+            flush();
+            out.push(link(doc, href, [doc.createTextNode(url)]));
+            i += c === "<" ? m[0].length : url.length;
+            continue;
+          }
+        }
+      }
+      if ((c === "*" || c === "_" || c === "~") && depth < 6) {
+        const two = text[i + 1] === c;
+        if (c === "~" && !two) { buf += c; i++; continue; }
+        const delim = two ? c + c : c;
+        const after = text[i + delim.length];
+        const leftOk = !isSpace(after) && !(c === "_" && isWord(text[i - 1]));
+        if (leftOk) {
+          const j = findCloser(text, delim, i + delim.length);
+          if (j > 0) {
+            flush();
+            const tag = c === "~" ? "del" : two ? "strong" : "em";
+            out.push(el(tag, inline(doc, text.slice(i + delim.length, j), depth + 1)));
+            i = j + delim.length; continue;
+          }
+        }
+        buf += delim; i += delim.length; continue;
+      }
+      if (c === "\n") { flush(); out.push(doc.createElement("br")); i++; continue; }
+      buf += c; i++;
+    }
+    flush();
+    return out;
+  }
+
+  const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
+  const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+  const HR = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+  const QUOTE = /^ {0,3}> ?/;
+  const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/;
+  const startsBlock = (l) => FENCE.test(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || ITEM.test(l);
+
+  /** Code block: header with the language and a copy button (app.js handles .cb-copy clicks), then <pre><code>. */
+  function codeBlock(doc, lang, code) {
+    const wrap = doc.createElement("div"); wrap.className = "codeblock";
+    const head = doc.createElement("div"); head.className = "cb-head";
+    const l = doc.createElement("span"); l.className = "cb-lang"; l.textContent = lang || "text";
+    const b = doc.createElement("button"); b.className = "cb-copy"; b.setAttribute("type", "button"); b.setAttribute("aria-label", "코드 복사");
+    b.appendChild(icon(doc, "copy")); const t = doc.createElement("span"); t.textContent = "복사"; b.appendChild(t);
+    head.appendChild(l); head.appendChild(b);
+    const pre = doc.createElement("pre"); const c = doc.createElement("code"); c.textContent = code; pre.appendChild(c);
+    wrap.appendChild(head); wrap.appendChild(pre);
+    return wrap;
+  }
+
+  /** Block-level parse of lines -> array of top-level nodes; each carries __src (its source) for in-place updates. */
+  function blocks(doc, lines, depth) {
+    const out = [];
+    const push = (node, src) => { node.__src = src; out.push(node); };
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      let m;
+      if ((m = FENCE.exec(line))) {
+        const fence = m[1], body = [];
+        const closing = new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}[ \\t]*$`);
+        let j = i + 1;
+        while (j < lines.length && !closing.test(lines[j])) body.push(lines[j++]);
+        const closed = j < lines.length;
+        push(codeBlock(doc, m[2], body.join("\n")), lines.slice(i, closed ? j + 1 : j).join("\n") + (closed ? "" : "\u0000open"));
+        i = closed ? j + 1 : j; continue;
+      }
+      if ((m = HEADING.exec(line)) && (m[2] !== undefined || /^ {0,3}#{1,6}\s*$/.test(line))) {
+        const h = doc.createElement(`h${m[1].length}`);
+        for (const k of inline(doc, (m[2] || "").trim())) h.appendChild(k);
+        push(h, line); i++; continue;
+      }
+      if (HR.test(line)) { push(doc.createElement("hr"), line); i++; continue; }
+      if (QUOTE.test(line) && depth < 8) {
+        const body = [];
+        let j = i;
+        while (j < lines.length && QUOTE.test(lines[j])) body.push(lines[j++].replace(QUOTE, ""));
+        const q = doc.createElement("blockquote");
+        for (const k of blocks(doc, body, depth + 1)) q.appendChild(k);
+        push(q, lines.slice(i, j).join("\n")); i = j; continue;
+      }
+      if ((m = ITEM.exec(line)) && depth < 8) {
+        const ordered = /\d/.test(m[2]);
+        const list = doc.createElement(ordered ? "ol" : "ul");
+        if (ordered && parseInt(m[2], 10) !== 1) list.setAttribute("start", String(parseInt(m[2], 10)));
+        const baseIndent = m[1].length;
+        let j = i, loose = false;
+        const items = [];
+        while (j < lines.length) {
+          const im = ITEM.exec(lines[j]);
+          if (!im || im[1].length !== baseIndent || /\d/.test(im[2]) !== ordered) break;
+          const contentIndent = im[1].length + im[2].length + Math.max(1, Math.min(4, im[3].length || 1));
+          const body = [im[4]];
+          j++;
+          while (j < lines.length) {
+            const l = lines[j];
+            if (!l.trim()) {
+              // a blank line continues the item only if indented content follows
+              let k = j; while (k < lines.length && !lines[k].trim()) k++;
+              if (k < lines.length && /^\s+/.test(lines[k]) && lines[k].search(/\S/) >= Math.min(contentIndent, baseIndent + 2)) { for (; j < k; j++) body.push(""); loose = true; continue; }
+              const next = k < lines.length ? ITEM.exec(lines[k]) : null;
+              if (next && next[1].length === baseIndent && /\d/.test(next[2]) === ordered) { loose = true; j = k; }
+              break;
+            }
+            const ind = l.search(/\S/);
+            if (ind >= Math.min(contentIndent, baseIndent + 2)) { body.push(l.slice(Math.min(ind, contentIndent))); j++; continue; }
+            if (startsBlock(l)) break;
+            body.push(l.trim()); j++; // lazy continuation of the item's paragraph
+          }
+          items.push(body);
+        }
+        for (const body of items) {
+          const li = doc.createElement("li");
+          const kids = blocks(doc, body, depth + 1);
+          if (!loose && kids.length && kids[0].nodeName === "P") { // tight list: the first paragraph's inline content directly in <li>
+            for (const k of Array.from(kids[0].childNodes)) li.appendChild(k);
+            kids.shift();
+          }
+          for (const k of kids) li.appendChild(k);
+          list.appendChild(li);
+        }
+        push(list, lines.slice(i, j).join("\n")); i = j; continue;
+      }
+      const para = [line];
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() && !startsBlock(lines[j])) para.push(lines[j++]);
+      const p = doc.createElement("p");
+      for (const k of inline(doc, para.map((l) => l.trim()).join("\n"))) p.appendChild(k);
+      push(p, para.join("\n")); i = j;
+    }
+    return out;
+  }
+  /** Markdown text -> array of block nodes (each with __src). */
+  function renderMarkdown(doc, text) { return blocks(doc, String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0); }
+
+  const api = { itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, icon, safeHref, renderMarkdown };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

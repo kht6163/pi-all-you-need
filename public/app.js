@@ -24,17 +24,7 @@ async function api(path, opts = {}) {
   return body;
 }
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
-/** A Lucide icon from the inline sprite in index.html (<svg><use href="#i-name">), built as DOM nodes. */
-function icon(name, cls) {
-  const NS = "http://www.w3.org/2000/svg";
-  const s = document.createElementNS(NS, "svg");
-  s.setAttribute("class", cls ? `i ${cls}` : "i");
-  s.setAttribute("aria-hidden", "true");
-  const u = document.createElementNS(NS, "use");
-  u.setAttribute("href", `#i-${name}`);
-  s.append(u);
-  return s;
-}
+const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 
 // ---- theme: dark by default (index.html), light via the toggle; theme.js re-applies the saved choice before paint
 function setTheme(t) {
@@ -104,6 +94,7 @@ function openSession(id, title) {
   for (const li of $("sessions").children) li.classList.toggle("active", li.dataset.id === id);
   if (events) events.close();
   $("col").replaceChildren(); // a different session: start from an empty log
+  setView(true);
   stick = true;
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
   events = new EventSource(`/api/sessions/${id}/events`);
@@ -118,8 +109,9 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen } = window.PiaynLib;
+const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown } = window.PiaynLib;
 function makeItem(item) {
+  if (item.type === "working") { const n = el("div", "thinking live"); n.setAttribute("role", "status"); n.append(icon("sparkle"), el("span", "shimmer", "생각 중…")); return n; }
   const n = item.type === "tool" ? el("details") : el("div");
   if (item.type === "tool") n.addEventListener("click", (e) => { if (e.target.closest("summary")) n.dataset.user = "1"; }); // user toggled: keep their choice
   fillItem(n, item);
@@ -128,9 +120,53 @@ function makeItem(item) {
 function fillItem(n, item) {
   if (item.type === "user") { n.className = item.queued ? "msg-user queued" : "msg-user"; n.replaceChildren(el("div", "bubble", item.text)); return; }
   if (item.type === "tool") return fillTool(n, item);
-  n.className = item.type === "assistant" ? `msg-assistant${item.live ? " live" : ""}` : item.type === "thinking" ? "reasoning" : "note";
+  if (item.type === "assistant") { n.className = `msg-assistant md${item.live ? " live" : ""}`; return fillMarkdown(n, item.text); }
+  n.className = item.type === "thinking" ? "reasoning" : "note";
   n.textContent = item.text;
 }
+
+// Answers are rendered as markdown built from DOM nodes (PiaynLib.renderMarkdown, no HTML string parsing). While an answer
+// streams, only blocks whose source changed are replaced, so finished paragraphs and code blocks stay untouched.
+function fillMarkdown(n, text) {
+  const blocks = renderMarkdown(document, text);
+  const old = Array.from(n.childNodes);
+  blocks.forEach((b, i) => {
+    if (!old[i]) n.append(b);
+    else if (old[i].__src !== b.__src) old[i].replaceWith(b);
+  });
+  for (const extra of old.slice(blocks.length)) extra.remove();
+}
+
+// Copy: navigator.clipboard needs a secure context (https/localhost); over plain http (Tailscale IP) fall back to a
+// hidden textarea + document.execCommand("copy").
+async function copyText(s) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(s); return true; } catch { /* fall through */ }
+  }
+  const focus = document.activeElement;
+  const ta = el("textarea", "copy-buffer");
+  ta.value = s;
+  ta.setAttribute("readonly", "");
+  ta.setAttribute("aria-hidden", "true");
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  if (focus && focus.focus) focus.focus();
+  return ok;
+}
+$("col").addEventListener("click", async (e) => {
+  const b = e.target.closest(".cb-copy");
+  if (!b) return;
+  const code = b.closest(".codeblock").querySelector("pre code");
+  const ok = await copyText(code.textContent);
+  const label = b.querySelector("span");
+  b.replaceChildren(icon(ok ? "check" : "alert"), label);
+  label.textContent = ok ? "복사됨" : "복사 실패";
+  clearTimeout(b.__t);
+  b.__t = setTimeout(() => { b.replaceChildren(icon("copy"), label); label.textContent = "복사"; }, 1500);
+});
 
 // Tool card: <details> collapsed once completed, expanded while running and on failure (error / interrupted) unless
 // the user toggled it. Summary, diff and output are separate nodes, so streaming output only rewrites the output text.
@@ -186,10 +222,28 @@ function setStatus(text, working) {
   $("foot-status").textContent = text;
   for (const d of [$("status-dot"), $("foot-dot")]) d.classList.toggle("dot-busy", !!working);
 }
+/** "생각 중…" shimmer while the agent works and nothing else shows progress (no streaming text, no running tool). */
+function working(state) {
+  if (!state.busy) return false;
+  const last = state.items[state.items.length - 1];
+  if (!last) return true;
+  if (last.type === "assistant" && last.live) return false;
+  if (last.type === "tool" && last.status === "running") return false;
+  return true;
+}
+let lastModel = "";
+function setView(empty) {
+  root.dataset.view = empty ? "empty" : "chat";
+  $("empty-sub").textContent = lastModel;
+}
 function render(state) {
   const log = $("log");
-  const items = state.items;
-  reconcile($("col"), itemKeys(items), items, items.map((it) => JSON.stringify(it)), makeItem, fillItem);
+  const items = working(state) ? [...state.items, { type: "working" }] : state.items;
+  const keys = itemKeys(state.items);
+  if (items.length > keys.length) keys.push("working");
+  reconcile($("col"), keys, items, items.map((it) => JSON.stringify(it)), makeItem, fillItem);
+  lastModel = state.model || lastModel;
+  setView(items.length === 0);
   if (stick) log.scrollTop = log.scrollHeight;
   busy = !!state.busy;
   setStatus(busy ? "작업 중" : "대기", busy);
@@ -231,6 +285,8 @@ $("form").onsubmit = async (e) => {
   }
   refreshSessions().catch(() => {});
 };
+// empty state: a suggestion fills the composer (it is not sent until you press Enter)
+for (const b of document.querySelectorAll(".chip-btn")) b.onclick = () => { text.value = b.textContent; autosize(); syncComposer(); text.focus(); };
 $("stop").onclick = () => current && api(`/api/sessions/${current}/abort`, { method: "POST" });
 
 (async () => {
@@ -238,7 +294,7 @@ $("stop").onclick = () => current && api(`/api/sessions/${current}/abort`, { met
   if (r && r.ok) {
     const me = await r.json().catch(() => ({}));
     $("logout").hidden = me.auth === "off"; // no login, nothing to sign out of
-    if (me.model) $("foot-model").textContent = me.model;
+    if (me.model) { lastModel = me.model; $("foot-model").textContent = me.model; $("empty-sub").textContent = me.model; }
     const h = location.hash.slice(1); if (/^\d+$/.test(h)) current = h; await showApp();
   }
   else showLogin();

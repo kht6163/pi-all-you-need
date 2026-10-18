@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-theme="dark">
+<html lang="ko" data-theme="dark" data-view="empty">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="{{APP_CSS}}">
 </head>
 <body>
-<!-- Icons: Lucide (https://lucide.dev), ISC License, Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022
+<!-- Icons: Lucide (lucide.dev), ISC License, Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022
      as part of Feather (MIT); all other copyright (c) for Lucide are held by Lucide Contributors 2022. Path data copied
      into this inline sprite (no network fetch); app.js references the symbols with <use href="#i-…">. -->
 <svg class="sprite" aria-hidden="true">
@@ -76,7 +76,20 @@
       <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile">대기</span></span>
       <button id="new-top" class="icon-btn only-mobile" aria-label="새 세션" title="새 세션"><svg class="i"><use href="#i-plus"/></svg></button>
     </header>
-    <section id="log" class="log"><div id="col" class="col"></div></section>
+    <section id="log" class="log view-chat"><div id="col" class="col"></div></section>
+    <section class="empty view-empty">
+      <div class="empty-inner">
+        <div class="logo logo-lg">π</div>
+        <h2 class="empty-title">무엇을 할까?</h2>
+        <p id="empty-sub" class="empty-sub"></p>
+        <div class="chips">
+          <button type="button" class="chip-btn">이 저장소 구조 요약해줘</button>
+          <button type="button" class="chip-btn">실패하는 테스트 찾아서 고쳐줘</button>
+          <button type="button" class="chip-btn">README에 설치 방법 추가</button>
+          <button type="button" class="chip-btn">최근 커밋 변경점 리뷰</button>
+        </div>
+      </div>
+    </section>
     <div class="composer-wrap">
       <p id="notice" class="notice" role="status" hidden></p>
       <form id="form" class="composer">
