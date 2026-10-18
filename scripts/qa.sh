@@ -193,7 +193,8 @@ send $SF "STUB_BASH:printf '%s\n' '.sk-folding-cube{}' '--sk-spinner-color' 'sk-
 check "bash: command unaltered (file written from the command line is byte-identical)" bash -c "[ \"\$(cat '$QH/workspace/fx/bash.txt')\" = \"\$(printf '%s\n' '.sk-folding-cube{}' '--sk-spinner-color' 'sk-video-processing' '$JWT' 'AKIAIOSFODNN7EXAMPLE' 'ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')\" ]"
 check "bash/read output stored verbatim (SQLite has the JWT and the AKIA example)" bash -c "grep -qaF '$JWT' '$QH'/data/piayn.sqlite* && grep -qaF 'AKIAIOSFODNN7EXAMPLE' '$QH'/data/piayn.sqlite*"
 state $SF > "$QH/stf.json"
-check "display still hides them (UI state has no JWT/AKIA/ghp_/PEM body; CSS class names kept)" bash -c "! grep -qF '$JWT' '$QH/stf.json' && ! grep -q 'AKIAIOSFODNN7EXAMPLE' '$QH/stf.json' && ! grep -q 'ghp_xxxxxxxx' '$QH/stf.json' && ! grep -q 'MIIBVAIBADAN' '$QH/stf.json' && grep -q 'sk-folding-cube' '$QH/stf.json' && grep -q REDACTED '$QH/stf.json'"
+check "display still hides the vendor-shaped ones (UI state has no JWT/AKIA/ghp_; CSS class names kept)" bash -c "! grep -qF '$JWT' '$QH/stf.json' && ! grep -q 'AKIAIOSFODNN7EXAMPLE' '$QH/stf.json' && ! grep -q 'ghp_xxxxxxxx' '$QH/stf.json' && grep -q 'sk-folding-cube' '$QH/stf.json' && grep -q REDACTED '$QH/stf.json'"
+check "1.9: the PEM fixture body is shown as it is (no PEM display masking)" grep -q 'MIIBVAIBADAN' "$QH/stf.json"
 
 echo "== 5c2. QA r3 lookalike-e2e inputs (same lines as /workspace/pi-qa/piayn/r3/lookalike-e2e.sh)"
 LW=$QH/workspace/look; mkdir -p "$LW"
@@ -297,31 +298,6 @@ done
 check "5h: control: glued.txt on disk still holds the token (2 lines)" bash -c '[ "$(grep -cF -- "$2" "$1")" = 2 ]' _ "$TKW/glued.txt" "$T"
 rm -rf "$TKW" "$JAR"
 fi
-
-echo "== 5i. live display of private keys over SSE (stub bash prints fake keys line by line; no partial may show a body)"
-# Throwaway fake keys (random bytes in real key shapes): an indented encrypted RSA key and a PGP key with its CRC line.
-# Each is printed whole and with its BEGIN line cut off (an orphan body that only an END arriving later identifies),
-# one line every 30 ms, while an SSE client records every frame. Only counts are printed, never key lines.
-PW="$QH/workspace/pem"; mkdir -p "$PW"; D=-----; PK="PRIVATE KEY"   # headers built from parts: no literal header in this file
-{ echo "${D}BEGIN RSA $PK$D"; echo "Proc-Type: 4,ENCRYPTED"; echo "DEK-Info: AES-128-CBC,00112233445566778899AABBCCDDEEFF"; echo; head -c 1200 /dev/urandom | base64 -w 64; echo "${D}END RSA $PK$D"; } | sed 's/^./    &/' > "$PW/rsa.pem"
-{ echo "${D}BEGIN PGP $PK BLOCK$D"; echo; head -c 700 /dev/urandom | base64 -w 64; echo "=$(head -c 3 /dev/urandom | base64)"; echo "${D}END PGP $PK BLOCK$D"; } > "$PW/pgp.asc"
-# every 16-character window of every body line (the exposure check)
-grep -hE '^ *[A-Za-z0-9+/=]{16,}$' "$PW/rsa.pem" "$PW/pgp.asc" | tr -d ' ' | awk '{for(i=1;i+15<=length($0);i++) print substr($0,i,16)}' | sort -u > "$QH/pem-win.txt"
-SP=$(newsess)
-( timeout 90 curl -s -N "${AUTH[@]}" $B/api/sessions/$SP/events > "$QH/sse-pem.txt" ) & SSEP=$!; sleep 0.5
-n=0
-for c in "cat pem/rsa.pem" "tail -n +2 pem/rsa.pem" "cat pem/pgp.asc" "tail -n +2 pem/pgp.asc"; do
-  n=$((n+1)); send $SP "STUB_BASH:$c | while IFS= read -r l; do printf '%s\n' \"\$l\"; sleep 0.03; done"
-  for _ in $(seq 1 300); do st=$(state $SP); [ "$(echo "$st" | jq '[.items[]|select(.type=="tool" and .status=="done")]|length')" -ge $n ] && [ "$(echo "$st" | jq -r .busy)" = false ] && break; sleep 0.2; done
-done
-sleep 1; kill $SSEP 2>/dev/null; wait $SSEP 2>/dev/null
-state $SP > "$QH/st-pem.json"
-check "5i: control: the key files hold the body windows ($(wc -l < "$QH/pem-win.txt") windows)" bash -c '[ "$(wc -l < "$1")" -gt 1000 ] && grep -qF -f "$1" "$2" && grep -qF -f "$1" "$3"' _ "$QH/pem-win.txt" "$PW/rsa.pem" "$PW/pgp.asc"
-check "5i: 4 bash tools done" test "$(jq '[.items[]|select(.type=="tool" and .status=="done")]|length' "$QH/st-pem.json")" = 4
-check "5i: SSE recorded live frames while the tool ran ($(grep -c '^data:' "$QH/sse-pem.txt") frames, $(grep -c '"status":"running"' "$QH/sse-pem.txt") with a running tool)" bash -c '[ "$(grep -c "\"status\":\"running\"" "$1")" -ge 8 ]' _ "$QH/sse-pem.txt"
-check "5i: 0 key body fragments >= 16 chars in the captured SSE (live partials: bash output + model text)" bash -c '[ "$(grep -cF -f "$1" "$2")" = 0 ]' _ "$QH/pem-win.txt" "$QH/sse-pem.txt"
-check "5i: 0 key body fragments in the final UI state; every tool output masked" bash -c '[ "$(grep -cF -f "$1" "$2")" = 0 ] && [ "$(jq "[.items[]|select(.type==\"tool\" and ((.output//\"\")|contains(\"[REDACTED]\")))]|length" "$2")" = 4 ]' _ "$QH/pem-win.txt" "$QH/st-pem.json"
-rm -rf "$PW" "$QH/pem-win.txt"
 
 echo "== 6. sandbox network from the bash tool (proxy mode)"
 SN=$(newsess)

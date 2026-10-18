@@ -5,7 +5,7 @@ import { createRegistry, defineDoc, defineExtension, Harness, hook, section, Too
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { containsKnownSecretDeep, cutTail as cutTailOf, liveVisible, maskAll, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { containsKnownSecretDeep, cutTail as cutTailOf, maskAll, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createCliproxyModels, createStubModels, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 
@@ -149,16 +149,16 @@ const textOf = (content: any) => typeof content === "string" ? content
 
 /**
  * UI summary of a conversation view. Every string is masked before it leaves the server (display level, maskAll). Live
- * texts (the answer still streaming, a running tool's output) are execution-masked partials whose private-key body may
- * still be followed by an END (or be cut there): only liveVisible's part of them is shown (see mask.ts).
+ * texts (the answer still streaming, a running tool's output) are execution-masked partials (known secrets never
+ * appear, also not split across chunks) and get the same display masking as finished ones.
  */
 export function summarize(value: any) {
   const items: any[] = [];
   const tools = new Map<string, any>();
   const assistant = (message: any, live: boolean, aborted = false) => {
     for (const part of message.content ?? []) {
-      if (part.type === "text" && part.text) items.push({ type: "assistant", text: live ? liveVisible(part.text) : part.text, live, aborted });
-      if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: live ? liveVisible(part.thinking) : part.thinking, live });
+      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live, aborted });
+      if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live });
       if (part.type === "toolCall") {
         const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "" };
         tools.set(part.id, tool);
@@ -191,7 +191,7 @@ export function summarize(value: any) {
   if (live.generation?.message) assistant(live.generation.message, true);
   for (const running of live.tools ?? []) {
     const tool = tools.get(running.callId);
-    if (tool && running.status !== "done") Object.assign(tool, { status: running.status, output: liveVisible(String(running.output ?? "")) });
+    if (tool && running.status !== "done") Object.assign(tool, { status: running.status, output: String(running.output ?? "") });
   }
   for (const queued of value.docs?.["pi.inbox"]?.items ?? []) {
     const c = queued.entry?.model?.[0]?.content ?? queued.content;

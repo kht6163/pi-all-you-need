@@ -124,8 +124,8 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   `piayn token` run while the server runs, picked up within 1 s): such a token is still masked and refused exactly as
   in token mode (it would log in once token mode is turned back on). Without a stored token there is nothing to
   compare against, so the sliding-window scan, its budget and its fail-closed `[UNSCANNED]` / HTTP 400 paths are
-  skipped. A corrupt `auth.json` is only a warning with auth off. All other masking (known secrets, display patterns,
-  PEM) is the same in both modes. The server stores only the token's
+  skipped. A corrupt `auth.json` is only a warning with auth off. All other masking (known secrets, display patterns)
+  is the same in both modes. The server stores only the token's
   SHA-256, so every base64url run of 43+ characters is scanned with a 43-character sliding window and each window is
   hashed and compared with it: the token is masked/refused even if this process never saw it (after a restart, with
   cookie-only sessions) and even when glued to other base64url characters (`abc<token>def`). Only an exact hash match
@@ -174,62 +174,26 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     Limitation: only the literal value is recognized; a bash command that assembles the secret from pieces (quote
     splitting, concatenation, `base64 -d`, reading it from a file) cannot be detected.
   - **Display level** (`maskAll`): exact values + vendor-prefix patterns (`sk-…`, `sk-ant-…`, `ghp_…`,
-    `github_pat_…`, `xox…`, `AKIA…`, `AIza…`, `glpat-…`, JWTs, PEM private keys) + assignment/Bearer/URL heuristics.
+    `github_pat_…`, `xox…`, `AKIA…`, `AIza…`, `glpat-…`, JWTs) + assignment/Bearer/URL heuristics.
     Used for the browser state/SSE, session titles and logs (patterns also match right after a `\n`-style escape, as
     in file content shown inside a JSON tool call). Function calls, property paths, `$VAR` references and
-    punctuation are not swallowed. Every display regex is linear (a regression test runs each one, the PEM scan and
-    `maskAll` on 194 worst-case 1 MiB inputs, e.g. `eyJ-` or `-----BEGIN PRIVATE KEY-----` repeated: each < 1 s,
-    measured ≤ 20 ms per regex and ≤ 100 ms for `maskAll`). So a JWT is recognized only where a token starts (text
+    punctuation are not swallowed. Every display regex is linear (a regression test runs each one and `maskAll` on
+    194 worst-case 1 MiB inputs, e.g. `eyJ-` repeated: each < 1 s, measured ≤ 20 ms per regex and ≤ 100 ms for
+    `maskAll`). So a JWT is recognized only where a token starts (text
     start, after whitespace, `=`, `:`, a quote, a `\n` escape…), and `key = value` names are matched from the start
     of the name (`--password=…` keeps its dashes). **Limit**: a JWT glued right after a base64url character, e.g.
-    `x-eyJ…` or `id_eyJ…` (one run), is not recognized on the display level. PEM private keys (`-----BEGIN … PRIVATE
-    KEY-----`, also PGP `… PRIVATE KEY BLOCK-----`, any case) are found by a linear scan that **fails closed**: a
-    whole BEGIN…END block; a BEGIN with no END masks the header, base64 right after it on its line (glued or flattened
-    with spaces) and then walks down; an END with no BEGIN masks itself, base64 right before it on its line, and walks
-    up. A walk takes every line that is a short arbitrary prefix (line numbers from `cat -n`/`nl`/`grep -n`/`grep -A`,
-    `> `, diff `+`/`-`/space, tabs, a file name; ≤ 80 characters) plus a base64 run of ≥ 16 characters plus
-    whitespace, armor lines (`Proc-Type:`, `DEK-Info:`, `Version:`, …), short random-looking base64 lines (the last
-    body line, a PGP CRC `=XXXX`), and crosses up to 2 blank, prefix-only or other lines when more body follows; it
-    stops at a prose line (≥ 3 words, no long base64 run) or a third gap line. Lines may end in real newlines or in
-    JSON/C-escaped `\n` (an unescaped quote ends the string). A walk down that reaches the end of the text masks to
-    the end (a cut key); a walk up takes a first line that starts the text (a retained tail cut mid-line). Prose that
-    merely mentions a header stays readable (only the header is masked: this README, every repo file is swept by a
-    test). Hex-only runs (sha256/sha1 lists, `git rev-list` output, a `DEK-Info` IV aside) are not body, and a short
-    non-random word before an unpaired END on its line (`see the -----END … KEY----- header`) stays. **Over-masking**
-    (fail closed, measured): any base64 next to an unpaired header is taken with it, so a base64 image (76-column
-    lines, ~4 KB masked of ~4 KB) or other base64 lines directly above an unpaired END or below an unpaired BEGIN are
-    masked wholesale, as are a word that starts the text right above an unpaired END (`Hello`) and one or two short
-    lines between a truncated key and the end of the text; JWTs are masked by their own pattern anyway. Hash lists,
-    rev-lists, a data-URI line or a minified JS line above an END lose only the END header (e52e170 took hash lists
-    above a mid-prose END too). Certificates, public keys and PuTTY `.ppk` files are not masked.
-    **Streaming** (live partials and live bash output) never cuts inside a private-key block present in the pending
-    text (BEGIN to the end of its END header; an orphan END with its walk; from a BEGIN whose END has not arrived),
-    nor inside a header still arriving (`…-----END RSA PRIVATE `): the cut moves to the block start, so a block is
-    released (and masked) whole; this also applies to the 64 KB no-whitespace release. A BEGIN followed by prose (a
-    `grep` hit, docs) is a mention, not an open block: only a BEGIN whose next line (or the rest of its line) is
-    body-like is held, so a grep result with the word in it does not stall live output. **Hold cap**: one constant,
-    `STREAM_HOLD_MAX` = 64 KiB, shared with the no-whitespace release (no setting). The production streams
-    (`StreamMasker` for bash output, `StreamingPrefix` for model text) run at the **execution level** (`maskExec`,
-    no PEM masking: their output is the model's tool result and the stored copy): when one held block passes the cap
-    they release it **as it is** and stop holding it, so a stream holds at most 64 KiB + one chunk (256 MB of key body
-    with no END: RSS stays ~50 MB and output flows from the first 64 KB on; e52e170 grew to ~520 MB and released
-    nothing until the stream ended) and masking is left to the display stage. That stage masks the whole text with
-    `maskAll` (the finished message or tool result) or, while it is live, `liveVisible` + `maskAll` (`agent.ts`
-    summarize): the live text is cut fail-closed before its trailing body-like run (body, armor and random short lines
-    crossing up to 2 gap lines; on the unfinished last line, a trailing part of base64 tokens, blanks and escaped
-    newlines with a 16+ run) and an open BEGIN or a header still arriving at its end, shown as `[REDACTED]` (the first
-    line's prefix kept), unless the run is the body of a certificate or public key. So an orphan key body (`tail -n +2
-    key.pem`, a cut tail, a JSON string ending in `\n-----END …`) is never visible in an SSE frame before its END
-    arrives (e52e170 showed RSA 832/1136 and PGP 192/336 body characters live); the finished text then goes through
-    the same `maskAll`, so live and final agree. Trade-off: a trailing base64 run that is not a key (an image being
-    `cat`ed, a data URI at the end so far) is hidden in the live view until a line that is not body-like follows or
-    the text is finished. Streams whose piece mask masks PEM (display level: anything but `maskExec`) also hold
-    body-like runs, so an END arriving later still masks them; past the cap they drop the held block as one
-    `[REDACTED]` (and what continues in it, until an END or a line that ends the block by the walk rules; at most
-    4 KB kept) instead of releasing it. Both stream APIs follow the same rules and partials are never revised.
-    Tracking is incremental and every search is bounded: 1 MiB of prose in 64-character steps takes ~0.7 s through
-    `StreamingPrefix` (e52e170: ~6.1 s; d2bcfdf ~0.8 s) and ~15-50 ms through `StreamMasker`; 66 KB in 16-byte chunks
-    ~30 ms (96191ec: ~320 ms).
+    `x-eyJ…` or `id_eyJ…` (one run), is not recognized on the display level.
+    **PEM private keys are not masked** (removed in 1.9, user's decision): a `-----BEGIN … PRIVATE KEY-----` block,
+    an orphan body or a header-less base64 run is shown, stored and streamed as it is, like any other file content
+    (unless it contains an exact known secret). The 1 MiB display cut only keeps base64url runs (a possible login
+    token) and known-secret occurrences whole. Live texts (an answer still streaming, a running tool's output) get the
+    same `maskAll` as finished ones, so live and final agree.
+    **Streaming**: the production streams (`StreamMasker` for bash output, `StreamingPrefix` for model text) run at
+    the execution level (`maskExec`) and hold back only what a known secret or the login token needs (below). Bash
+    output with no whitespace for `STREAM_HOLD_MAX` = 64 KiB is released except a short tail (see the token section
+    above), so a stream holds at most 64 KiB + one chunk and output keeps flowing (256 MiB of key-like lines with no
+    END: held ≤ ~200 characters, RSS flat, ~0.5 s; 64 MiB without whitespace: held ≤ 64 KiB, first output after
+    128 KiB). 1 MiB of prose in 64-character steps: ~0.7 s through `StreamingPrefix`, ~30-50 ms through `StreamMasker`.
   - Streamed text and thinking hold back up to the last 128 characters (cut at whitespace) until more arrives or the
     stream ends, so a known secret split across chunks is still caught. The hold-back is at least the longest known
     secret minus one, and the cut never falls inside a known secret, so secrets that contain whitespace (a `Bearer …`
@@ -240,7 +204,8 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
     (700) and is deleted when the tool call ends.
   - **Tradeoff**: the server's own secrets never reach SQLite/WAL, the UI or logs. Anything else that merely looks
     like a credential (a vendor-shaped key in a file the agent reads, `db_password = hunter2xyz`, a JWT) **is stored
-    in SQLite and sent to the model as is**; the UI and logs hide it. Correct code and working edits were chosen over
+    in SQLite and sent to the model as is**; the UI and logs hide the vendor-shaped ones (private keys are not hidden
+    anywhere since 1.9). Correct code and working edits were chosen over
     pattern-guessing on the execution path. Keep real third-party credentials out of the work folder, or register
     them as known secrets, or use `--sandbox-net allowlist` (below).
 - **bash sandbox** (bubblewrap): only `/usr`, a few `/etc` files and the workspace are visible; private
