@@ -2461,4 +2461,20 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(run([{ type: "note", text: "n" }])).toMatchObject({ created: 1, removed: 4 });
     expect(parent.children.length).toBe(1);
   });
+  test("tool cards: line diff, edit/write hunks with +/- counts, summary rows, collapsed when completed / expanded on failure", () => {
+    expect(UI.lineDiff("a\nb\nc", "a\nB\nc")).toEqual([{ t: "ctx", s: "a" }, { t: "del", s: "b" }, { t: "add", s: "B" }, { t: "ctx", s: "c" }]);
+    expect(UI.lineDiff("x", "x")).toEqual([{ t: "ctx", s: "x" }]);
+    expect(UI.lineDiff("", "new")).toEqual([{ t: "del", s: "" }, { t: "add", s: "new" }]);
+    const edit = { type: "tool", id: "e", name: "edit", status: "done", args: { path: "src/a.ts", edits: [{ oldText: "a\nb", newText: "a\nc\nd" }, { oldText: "z", newText: "y" }] } };
+    const hunks = UI.toolHunks("edit", edit.args);
+    expect(hunks.map((h: any) => [h.header, h.add, h.del])).toEqual([["변경 1/2", 2, 1], ["변경 2/2", 1, 1]]);
+    expect(UI.toolHunks("edit", { path: "p", oldText: "q", newText: "r" })).toHaveLength(1); // single-replacement form
+    expect(UI.toolSummary(edit)).toMatchObject({ icon: "pencil", verb: "수정", target: "src/a.ts", count: { add: 3, del: 2 }, badge: "", statusIcon: "check" });
+    const big = UI.toolHunks("write", { path: "f", content: Array.from({ length: 450 }, (_, i) => `l${i}`).join("\n") + "\n" });
+    expect([big[0].lines.length, big[0].more, big[0].add, big[0].lines.every((l: any) => l.t === "add")]).toEqual([400, 50, 450, true]);
+    expect(UI.toolSummary({ name: "bash", status: "error", args: { command: "bun test\n  && echo ok" } })).toMatchObject({ target: "$ bun test ⏎ && echo ok", badge: "실패", tone: "danger", statusIcon: "alert", count: null });
+    expect(UI.toolSummary({ name: "read", status: "running", args: { path: "x", offset: 60, limit: 16 } })).toMatchObject({ chip: "L60–75", statusIcon: "loader" });
+    expect(UI.toolSummary({ name: "grep", status: "interrupted", args: { q: 1 } })).toMatchObject({ icon: "wrench", verb: "grep", target: '{"q":1}', badge: "중단됨" });
+    expect(["pending", "running", "done", "error", "interrupted", "aborted"].map((s) => UI.toolOpen(s))).toEqual([false, true, false, true, true, false]);
+  });
 });

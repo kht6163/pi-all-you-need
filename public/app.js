@@ -3,7 +3,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
-const icons = { pending: "…", running: "⏳", done: "✓", error: "✗", interrupted: "⚠", aborted: "■" };
 let current = null, events = null, busy = false, sending = false;
 
 // crypto.randomUUID needs a secure context (https or localhost); over plain http on the Tailscale IP it is undefined.
@@ -119,8 +118,7 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile } = window.PiaynLib;
-const autoOpen = (item) => item.status === "running" || item.status === "interrupted";
+const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen } = window.PiaynLib;
 function makeItem(item) {
   const n = item.type === "tool" ? el("details") : el("div");
   if (item.type === "tool") n.addEventListener("click", (e) => { if (e.target.closest("summary")) n.dataset.user = "1"; }); // user toggled: keep their choice
@@ -129,18 +127,55 @@ function makeItem(item) {
 }
 function fillItem(n, item) {
   if (item.type === "user") { n.className = item.queued ? "msg-user queued" : "msg-user"; n.replaceChildren(el("div", "bubble", item.text)); return; }
-  if (item.type === "tool") {
-    n.className = `tool ${item.status}`;
-    if (!n.dataset.user) n.open = autoOpen(item);
-    const a = item.args || {};
-    const arg = a.command ?? a.path ?? JSON.stringify(a);
-    const s = el("summary");
-    s.append(el("span", "st", `${icons[item.status] || ""} ${item.name} `), document.createTextNode(String(arg)));
-    n.replaceChildren(s, el("pre", "", JSON.stringify(a, null, 2)), el("pre", "", item.output || (item.status === "running" ? "(running…)" : "(no output)")));
-    return;
-  }
+  if (item.type === "tool") return fillTool(n, item);
   n.className = item.type === "assistant" ? `msg-assistant${item.live ? " live" : ""}` : item.type === "thinking" ? "reasoning" : "note";
   n.textContent = item.text;
+}
+
+// Tool card: <details> collapsed once completed, expanded while running and on failure (error / interrupted) unless
+// the user toggled it. Summary, diff and output are separate nodes, so streaming output only rewrites the output text.
+function fillTool(n, item) {
+  n.className = "tool";
+  n.dataset.status = item.status;
+  if (!n.dataset.user) n.open = toolOpen(item.status);
+  const sm = toolSummary(item);
+  const s = n.querySelector("summary") || n.appendChild(el("summary"));
+  const parts = [icon(sm.statusIcon, "st"), icon(sm.icon, "ti"), el("span", "verb", sm.verb), el("code", "target", sm.target)];
+  if (sm.chip) parts.push(el("span", "chip", sm.chip));
+  if (sm.count) { const c = el("span", "count"); c.append(el("span", "add", `+${sm.count.add}`), " ", el("span", "del", `−${sm.count.del}`)); parts.push(c); }
+  if (sm.badge) parts.push(el("span", `badge badge-${sm.tone}`, sm.badge));
+  parts.push(icon("chevron", "chev"));
+  s.replaceChildren(...parts);
+  s.title = sm.target;
+  const body = n.querySelector(".tool-body") || n.appendChild(el("div", "tool-body"));
+  const argsSig = JSON.stringify(item.args ?? {});
+  if (body.__args !== argsSig) { // arguments are final once the call streamed in; rebuild the diff only if they changed
+    body.__args = argsSig;
+    const hunks = toolHunks(item.name, item.args);
+    const pre = body.querySelector(".term");
+    const head = hunks.length ? [diffView(hunks)] : item.name === "bash" || item.name === "read" ? [] : [el("pre", "args", JSON.stringify(item.args ?? {}, null, 2))];
+    body.replaceChildren(...head, ...(pre ? [pre] : []));
+  }
+  const out = item.output || (item.status === "running" ? "(실행 중…)" : item.status === "pending" ? "" : "(출력 없음)");
+  let pre = body.querySelector(".term");
+  if (!pre) pre = body.appendChild(el("pre", "term"));
+  if (pre.textContent !== out) pre.textContent = out;
+  pre.hidden = out === "";
+}
+function diffView(hunks) {
+  const d = el("div", "diff");
+  d.setAttribute("role", "table");
+  d.setAttribute("aria-label", "diff");
+  for (const h of hunks) {
+    if (h.header) d.append(el("div", "hunk", h.header));
+    for (const l of h.lines) {
+      const ln = el("div", `ln ${l.t}`);
+      ln.append(el("span", "g", l.t === "add" ? "+" : l.t === "del" ? "−" : " "), el("span", "", l.s));
+      d.append(ln);
+    }
+    if (h.more) d.append(el("div", "hunk", `… ${h.more}줄 더`));
+  }
+  return d;
 }
 
 // Auto-scroll only while the reader is at the bottom; scrolling up stops it, scrolling back down resumes it.
