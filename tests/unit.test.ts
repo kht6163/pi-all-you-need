@@ -642,9 +642,11 @@ describe("sandbox network", async () => {
   };
   const code = async (shell: string, args: string) => (await run(shell, `curl -sS -m 8 -o /dev/null -w '%{http_code}' ${args} 2>/dev/null; echo " rc=$?"`)).trim();
   const ownIps = Object.values((await import("node:os")).networkInterfaces()).flat().filter((a: any) => a && !a.internal).map((a: any) => a.address as string);
+  // This box's Tailscale IPv4 (where CLIProxyAPI usually listens), else any CGNAT address: denied either way, no IP hardcoded.
+  const tsIp = ownIps.find((a) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a)) ?? "100.100.100.100";
 
   test("direct connections (no proxy) cannot reach host services: Docker 2375, DevTools 9228, CLIProxyAPI, own IPs", async () => {
-    for (const t of ["127.0.0.1:2375", "127.0.0.1:9228", "100.100.100.100:8317", ...ownIps.filter((a) => !a.includes(":")).map((a) => `${a}:2375`)]) {
+    for (const t of ["127.0.0.1:2375", "127.0.0.1:9228", `${tsIp}:8317`, ...ownIps.filter((a) => !a.includes(":")).map((a) => `${a}:2375`)]) {
       const out = await code(nsh, `--noproxy '*' http://${t}/`);
       expect(out).toMatch(/^000 rc=(7|28)/);
     }
@@ -659,8 +661,8 @@ describe("sandbox network", async () => {
     expect(await run(nsh, py("X11"))).not.toContain("CONNECTED");
   }, 90000);
   test("through the proxy: loopback, CGNAT, private, own IPs and names resolving to them are denied", async () => {
-    const targets = ["http://127.0.0.1:2375/", "http://127.0.0.1:9228/json", "http://127.0.0.1/", "http://100.100.100.100:8317/", "http://100.100.100.100/",
-      "https://127.0.0.1/", "https://100.100.100.100/", "http://localhost/", "https://localhost/", "http://localtest.me/", "https://localtest.me/",
+    const targets = ["http://127.0.0.1:2375/", "http://127.0.0.1:9228/json", "http://127.0.0.1/", `http://${tsIp}:8317/`, `http://${tsIp}/`,
+      "https://127.0.0.1/", `https://${tsIp}/`, "http://localhost/", "https://localhost/", "http://localtest.me/", "https://localtest.me/",
       "http://[::1]/", "https://[::ffff:127.0.0.1]/", "http://169.254.169.254/latest/meta-data/", "http://10.0.0.1/", "http://192.168.1.1/", "http://224.0.0.1/",
       ...ownIps.map((a) => (a.includes(":") ? `http://[${a.split("%")[0]}]/` : `http://${a}/`))];
     for (const t of targets) {
@@ -671,7 +673,7 @@ describe("sandbox network", async () => {
   test("CONNECT :80 is allowed only under the same IP rules (internal targets still denied)", async () => {
     const r1 = await raw("CONNECT 127.0.0.1:80 HTTP/1.1\r\nHost: 127.0.0.1:80\r\n\r\n");
     const r2 = await raw("CONNECT localhost:80 HTTP/1.1\r\nHost: localhost:80\r\n\r\n");
-    const r3 = await raw("CONNECT 100.100.100.100:80 HTTP/1.1\r\nHost: 100.100.100.100:80\r\n\r\n");
+    const r3 = await raw(`CONNECT ${tsIp}:80 HTTP/1.1\r\nHost: ${tsIp}:80\r\n\r\n`);
     for (const r of [r1, r2, r3]) expect(r.split("\r\n")[0]).toBe("HTTP/1.1 403 Forbidden");
     expect(proxyLog.some((l) => l.includes("deny localhost:80") && l.includes("denied address"))).toBe(true);
     expect(denials.some(([t, why]) => t.includes("localhost:80") && why === "denied address")).toBe(true); // server.log summary: no IP
@@ -2199,7 +2201,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     // A hostname is refused even when it resolves to an allowed address (decision: no DNS at bind time).
     expect(bindRefusal("localhost.", "off", "")).toContain("a hostname");
     // Token mode: loopback or any Tailscale literal (no fixed IP), or PIAYN_ALLOW_HOST; wildcards never.
-    for (const h of ["127.0.0.1", "::1", "[::1]", "localhost", "100.101.102.103", "100.100.100.100", "100.64.0.1", "fd7a:115c:a1e0::1"]) expect([h, bindRefusal(h, "token", "")]).toEqual([h, undefined]);
+    for (const h of ["127.0.0.1", "::1", "[::1]", "localhost", "100.101.102.103", "100.100.1.2", "100.64.0.1", "fd7a:115c:a1e0::1"]) expect([h, bindRefusal(h, "token", "")]).toEqual([h, undefined]);
     expect(bindRefusal("100.128.0.1", "token", "")).toContain("PIAYN_ALLOW_HOST");
     expect(bindRefusal("10.0.0.5", "token", "")).toContain("PIAYN_ALLOW_HOST");
     expect(bindRefusal("10.0.0.5", "token", "10.0.0.5")).toBeUndefined();

@@ -359,12 +359,12 @@ fi
 
 echo "== 6. sandbox network from the bash tool (proxy mode)"
 SN=$(newsess)
-send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; echo "tunnel80 $(curl -s -m 8 -p -o /dev/null -w %{http_code} http://example.com/)"; for u in https://registry.npmjs.org/left-pad http://example.com/ http://127.0.0.1:2375/version http://100.100.100.100:8317/ https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'
+send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://'"$TS"':8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; echo "tunnel80 $(curl -s -m 8 -p -o /dev/null -w %{http_code} http://example.com/)"; for u in https://registry.npmjs.org/left-pad http://example.com/ http://127.0.0.1:2375/version http://'"$TS"':8317/ https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'
 wait_idle $SN; toolout $SN > "$QH/net.txt"; sed 's/^/   /' "$QH/net.txt"
 check "registry.npmjs.org via proxy -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/net.txt"
 check "example.com via proxy -> 200" grep -q '^https://example.com/ 200' "$QH/net.txt"
 check "proxy mode: CONNECT :80 tunnel to example.com -> 200" grep -q '^tunnel80 200' "$QH/net.txt"
-for u in http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://100.100.100.100:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do
+for u in http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://$TS:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do
   check "blocked: $u" bash -c "grep -F '$u ' '$QH/net.txt' | grep -Eq ' (403|400|000)\$'"
 done
 check "direct connection (no proxy) to 127.0.0.1:2375 fails" grep -q '^direct 000' "$QH/net.txt"
@@ -372,7 +372,7 @@ check "deny response is generic (no IP or resolution detail)" grep -qx 'denybody
 check "details only in logs/proxy.log (600)" bash -c "grep -q 'deny' '$QH/logs/proxy.log' && grep -q '127.0.0.1' '$QH/logs/proxy.log' && [ \$(stat -c %a '$QH/logs/proxy.log') = 600 ]"
 check "node v20 fetch via preload: registry 200" grep -q '^nodefetch https://registry.npmjs.org/left-pad 200$' "$QH/net.txt"
 check "node fetch: http://example.com -> 200 (plain forward path)" grep -q '^nodefetch http://example.com/ 200$' "$QH/net.txt"
-check "node fetch: 127.0.0.1:2375, 100.100.100.100:8317 (proxy 403 or fail), localtest.me blocked" bash -c "grep -Eq '^nodefetch http://127.0.0.1:2375/version (fail|403)$' '$QH/net.txt' && grep -Eq '^nodefetch http://100.100.100.100:8317/ (fail|403)$' '$QH/net.txt' && grep -q '^nodefetch https://localtest.me/ fail$' '$QH/net.txt'"
+check "node fetch: 127.0.0.1:2375, $TS:8317 (proxy 403 or fail), localtest.me blocked" bash -c "grep -Eq '^nodefetch http://127.0.0.1:2375/version (fail|403)$' '$QH/net.txt' && grep -Eq '^nodefetch http://$TS:8317/ (fail|403)$' '$QH/net.txt' && grep -q '^nodefetch https://localtest.me/ fail$' '$QH/net.txt'"
 check "server.log: proxy denials summarized (target + reason, no resolved IP)" bash -c "grep -q 'sandbox proxy denied .*localtest.me.*: denied address\$' '$QH/logs/server.log' && ! grep 'sandbox proxy denied' '$QH/logs/server.log' | grep -q 'denied address [0-9a-f:.]'"
 
 echo "== 7. masking before persist + spill files"

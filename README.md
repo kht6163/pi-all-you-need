@@ -64,7 +64,7 @@ bun bin/piayn.ts token                    # prints a new login token ONCE (store
 bun bin/piayn.ts serve --auth token --host <your Tailscale IP> --port 8788   # or PIAYN_AUTH=token; paste the token in the UI
 ```
 
-To open it by its MagicDNS name, allow that Host: `--allowed-host my-box.example-tailnet.ts.net` (or
+To open it by its MagicDNS name, allow that Host: `--allowed-host <your-machine>.<your-tailnet>.ts.net` (or
 `PIAYN_ALLOWED_HOSTS=name[:port],…`). `bun link` makes the `piayn` command available (`package.json` → `bin.piayn`).
 
 **Thinking level**: `serve --thinking off|minimal|low|medium|high|xhigh|max` or `PIAYN_THINKING` (precedence: flag >
