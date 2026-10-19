@@ -478,6 +478,62 @@ describe("server: providers, sign-in, models, per-session models", () => {
     } finally { await s3.stop(); }
   }, 120000);
 
+  test("a run that fails on an expired sign-in marks its provider: event: providers on every stream, /api/me, the gate; logout clears it", async () => {
+    const h = join(tmp, "runexp");
+    const s = await startServer(h);
+    const c = client(s.base);
+    const ac = new AbortController();
+    const got: { ev: string; data: any }[] = [];
+    try {
+      // the list's own feed (no session open): every `providers` event
+      void (async () => {
+        const r = await fetch(`${s.base}/api/sessions/events`, { signal: ac.signal });
+        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) return;
+            buf += dec.decode(value, { stream: true });
+            const parts = buf.split("\n\n");
+            buf = parts.pop() ?? "";
+            for (const p of parts) { const e = /^event: (\w+)$/m.exec(p)?.[1]; const d = /^data: (.*)$/m.exec(p)?.[1]; if (e === "providers" && d) got.push({ ev: e, data: JSON.parse(d) }); }
+          }
+        } catch {}
+      })();
+      // the startup sweep is done before the sign-in exists (else it, not the run, would mark it)
+      for (let i = 0; i < 100 && (await c.get("/api/providers")).j.sweep?.at == null; i++) await Bun.sleep(50);
+      // a stored sign-in whose refresh the provider refuses (expires 0: every request renews it), written by hand
+      const creds = join(h, "data", "credentials.json");
+      writeFileSync(creds, JSON.stringify({ "stub-refresh-fail": { type: "oauth", access: `acc-${crypto.randomUUID()}`, refresh: `ref-${crypto.randomUUID()}`, expires: 0 } }), { mode: 0o600 });
+      const id = (await c.post("/api/sessions", PJ)).j.id;
+      // the configured check is cached for a few seconds: until it sees the new sign-in
+      let set: any = {};
+      for (let i = 0; i < 100; i++) {
+        set = await c.post(`/api/sessions/${id}/model`, { provider: "stub-refresh-fail", modelId: "stub-refresh-fail-model" });
+        if (set.status === 200) break;
+        await Bun.sleep(100);
+      }
+      expect([set.status, (await c.get("/api/providers")).j.providers.find((r: any) => r.id === "stub-refresh-fail").needsSignIn]).toEqual([200, false]);
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: "hello" })).status).toBe(202);
+      expect((await waitReply(c, id, "OAuth refresh failed for stub-refresh-fail")).text).toContain("Model error");
+      for (let i = 0; i < 100 && !got.length; i++) await Bun.sleep(50);
+      expect(got.map((g) => g.data)).toEqual([{ provider: { id: "stub-refresh-fail", name: "Stub Refresh Fail" }, needsSignIn: true, count: 1 }]);
+      expect((await c.get("/api/me")).j.providers.needsSignIn).toBe(1);
+      expect((await c.get(`/api/sessions/${id}/model`)).j.state).toBe("needs_sign_in");
+      const refused = await c.post(`/api/sessions/${id}/messages`, { text: "again" });
+      expect([refused.status, refused.j.code]).toEqual([409, "needs_sign_in"]);
+      expect(s.log()).toContain("provider stub-refresh-fail: sign-in expired (needs sign-in)");
+      // logout: the mark goes, with its own event
+      expect((await c.post("/api/providers/stub-refresh-fail/logout", {})).status).toBe(200);
+      for (let i = 0; i < 100 && got.length < 2; i++) await Bun.sleep(50);
+      expect(got[1]?.data).toEqual({ provider: { id: "stub-refresh-fail", name: "Stub Refresh Fail" }, needsSignIn: false, count: 0 });
+      expect((await c.get("/api/me")).j.providers.needsSignIn).toBe(0);
+      for (const b of [...c.bodies, s.log()]) expect(b).not.toMatch(/acc-[0-9a-f-]{36}|ref-[0-9a-f-]{36}/);
+    } finally { ac.abort(); await s.stop(); }
+  }, 60000);
+
   test("--auth token: every new route answers 401 without the token", async () => {
     const h = join(tmp, "tok");
     expect(cli(["token", "--home", h]).code).toBe(0);

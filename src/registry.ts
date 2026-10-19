@@ -302,6 +302,18 @@ export function isSignInRefusal(e: unknown): boolean {
   if (texts.some((t) => TRANSPORT.test(t))) return false;
   return status || texts.some((t) => REFUSED.test(t));
 }
+/**
+ * A run's error text that says a provider's stored sign-in could not be renewed (pi-ai auth/resolve.ts ModelsError:
+ * "OAuth refresh failed for <id>", "OAuth auth derivation failed for <id>"). Adapted from pi-pocket (MIT)
+ * src/server/providers.ts RENEWAL_FAILED. Only a hint: the provider is asked again (checkOne), never marked on the text.
+ */
+export const RENEWAL_FAILED = /OAuth (?:refresh|auth derivation) failed for ([\w.-]+)/;
+/** The provider a run error names as failing to renew its sign-in, or undefined. */
+export function renewalFailedFor(errorMessage: unknown): string | undefined {
+  return typeof errorMessage === "string" ? RENEWAL_FAILED.exec(errorMessage)?.[1] : undefined;
+}
+/** A provider's needs-sign-in mark came or went (ProviderDirectory.onSignInChange). Names only. */
+export type SignInChange = { providerId: string; name: string; needsSignIn: boolean; count: number };
 export function extraKind(id: string): ProviderRow["extra"] {
   return id === "azure" ? "azure" : id.startsWith("cloudflare-") ? "cloudflare" : id === "amazon-bedrock" ? "bedrock" : id === "google-vertex" ? "vertex" : null;
 }
@@ -343,6 +355,9 @@ export class ProviderDirectory {
   private gens = new Map<string, number>();
   private sweeping?: Promise<void>;
   private lastSweep: number | null = null;
+  /** checkOne in flight per provider: several runs failing at once ask the provider once. */
+  private checking = new Map<string, Promise<void>>();
+  private listeners = new Set<(c: SignInChange) => void>();
 
   constructor(o: DirectoryOptions) {
     this.models = o.models; this.store = o.store; this.log = o.log ?? (() => {});
@@ -373,8 +388,50 @@ export class ProviderDirectory {
   /** A sign-in just succeeded (or the provider was logged out): an older check still running must not overwrite it. */
   markSignedIn(providerId: string): void {
     this.gens.set(providerId, (this.gens.get(providerId) ?? 0) + 1);
-    this.signIn.delete(providerId);
+    this.setMark(providerId, false);
     this.invalidate(providerId);
+  }
+
+  /** Called on every change of a needs-sign-in mark (not on a check that leaves it as it was). Returns the remover. */
+  onSignInChange(fn: (c: SignInChange) => void): () => void {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  }
+  private setMark(providerId: string, on: boolean): void {
+    if (this.needsSignIn(providerId) === on) return;
+    if (on) this.signIn.set(providerId, true); else this.signIn.delete(providerId);
+    let name = providerId;
+    try { name = this.models.getProvider(providerId)?.name ?? providerId; } catch {}
+    const count = [...this.signIn.values()].filter(Boolean).length;
+    for (const fn of this.listeners) { try { fn({ providerId, name, needsSignIn: on, count }); } catch {} }
+  }
+
+  /**
+   * A model request failed with `errorMessage` (Stage 2.5l): when it says a provider's sign-in could not be renewed,
+   * that provider is asked again (checkOne), which marks it only on a refusal. Adapted from pi-pocket (MIT)
+   * providers.ts runFailed. Resolves when the check is done (undefined: nothing to check).
+   */
+  runFailed(errorMessage: unknown): Promise<void> | undefined {
+    const id = renewalFailedFor(errorMessage);
+    let known = false;
+    try { known = id !== undefined && !!this.models.getProvider(id); } catch {}
+    return known ? this.checkShared(id!) : undefined;
+  }
+  /**
+   * A model request of `providerId` was answered: when the provider is marked (a sign-in renewed elsewhere, a mark made
+   * while the run was under way), it is asked again, which clears a stale mark. Adapted from pi-pocket (MIT)
+   * providers.ts runAnswered.
+   */
+  runAnswered(providerId: string): Promise<void> | undefined {
+    return this.needsSignIn(providerId) ? this.checkShared(providerId) : undefined;
+  }
+  private checkShared(providerId: string): Promise<void> {
+    let p = this.checking.get(providerId);
+    if (!p) {
+      p = this.checkOne(providerId).catch(() => {}).finally(() => { this.checking.delete(providerId); });
+      this.checking.set(providerId, p);
+    }
+    return p;
   }
 
   private async row(p: Provider): Promise<ProviderRow> {
@@ -429,7 +486,7 @@ export class ProviderDirectory {
       if (isSignInRefusal(e)) refused = true;
     }
     if ((this.gens.get(providerId) ?? 0) !== gen || refused === undefined) return; // a newer sign-in won
-    if (refused) this.signIn.set(providerId, true); else this.signIn.delete(providerId);
+    this.setMark(providerId, refused);
     this.invalidate(providerId);
   }
 

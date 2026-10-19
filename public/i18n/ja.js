@@ -549,6 +549,8 @@
     "prov.configured": "設定済み",
     "prov.not_configured": "未設定",
     "prov.needs_sign_in": "再サインインが必要",
+    "prov.expired_notice": "{name} のサインインの有効期限が切れ、更新できませんでした。再度サインインするまで、このプロバイダーのモデルは失敗します",
+    "prov.expired_link": "プロバイダーを開く", // SHORT
     "prov.models_n": "{count, plural, other {モデル #件}}",
     "prov.api_key": "API キー",
     "prov.sign_in": "{label} でサインイン",

@@ -550,6 +550,8 @@
     "prov.configured": "已设置",
     "prov.not_configured": "未设置",
     "prov.needs_sign_in": "需要重新登录",
+    "prov.expired_notice": "{name} 的登录已过期且无法续期。重新登录之前，该提供商的模型都会失败",
+    "prov.expired_link": "打开提供商", // SHORT
     "prov.models_n": "{count, plural, other {# 个模型}}",
     "prov.api_key": "API 密钥",
     "prov.sign_in": "使用 {label} 登录",

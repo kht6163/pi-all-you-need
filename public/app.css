@@ -422,6 +422,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 
 .notice{ max-width:var(--col); margin:0 auto var(--s-2); font-size:13px; color:var(--danger); }
 .notice.info{ color:var(--fg-muted); }
+.notice .notice-act{ color:inherit; font-size:inherit; }
 /* attachments: chips of the draft above the textarea; the drop target outline while files are dragged over the page */
 .attachments{ display:flex; flex-wrap:wrap; gap:var(--s-2); list-style:none; margin:0 0 var(--s-2); padding:0; }
 .att-chip{ display:flex; align-items:center; gap:var(--s-2); max-width:260px; padding:4px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface-2); font-size:13px; }

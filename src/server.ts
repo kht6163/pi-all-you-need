@@ -19,7 +19,7 @@ import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
 import { maskAll, maskAllClipped, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
-import { PROVIDER_ID, thinkingWarning } from "./models.ts";
+import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
@@ -392,13 +392,22 @@ export async function serve(opts: ServeOptions) {
   const goalTimeoutMs = Number(process.env.PIAYN_GOAL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_GOAL_TIMEOUT_MS) : undefined; // tests
   // a schedule task changed a session's schedules (Stage 2.5k): its open streams get them (set once the hubs exist)
   let schedulesChanged = (_id: string) => {};
+  // a model request ended (Stage 2.5l): the provider directory, made after the agent, checks a sign-in it names (below)
+  let modelResult = (_r: ModelResult) => {};
   // tests only: the harness clock this far ahead (a restart "later" sends what came due meanwhile), the schedules' look
   const clockOffset = Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0;
   const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
-  const agent: Agent = await openAgent({ ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  const agent: Agent = await openAgent({ ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), onModelResult: (r) => modelResult(r), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
+  // Expired sign-ins found by runs (Stage 2.5l; adapted from pi-pocket (MIT) app.ts runFailed / runAnswered): a request
+  // that failed because a provider's sign-in could not be renewed asks that provider again (marked only on a refusal);
+  // one that was answered asks a marked provider again (a stale mark clears). Cancelled requests are neither.
+  modelResult = (r) => {
+    if (r.stopReason === "error") void directory.runFailed(r.errorMessage);
+    else if (r.stopReason !== "aborted") void directory.runAnswered(r.provider);
+  };
   const flows = new LoginFlows({
     models: agent.registry, directory, log, getDeviceId: () => deviceId(paths.root),
     // The first sign-in picks the default model when none was ever saved and CLIProxyAPI is not set up (spec 4).
@@ -624,9 +633,16 @@ export async function serve(opts: ServeOptions) {
   // notify(data) sends `event: sessions` (Stage 2.5c): a session started or finished working (activity.ts); every open
   // stream carries it, so the sidebar of a tab with any session open follows every session, and a tab with none open
   // keeps GET /api/sessions/events (sessions events only; no sessionId) open instead.
-  type Stream = { valid: () => boolean; close: (ev?: string) => void; sessionId?: string; notify?: (data: string) => void };
+  // notify(data, "providers") sends `event: providers` (Stage 2.5l): a provider's needs-sign-in mark came or went
+  // (ProviderDirectory.onSignInChange; names and a count only), so every open tab shows the expiry and its badge at once.
+  type Stream = { valid: () => boolean; close: (ev?: string) => void; sessionId?: string; notify?: (data: string, ev?: string) => void };
   const streams = new Set<Stream>();
   agent.activity.onChange((e) => { const d = JSON.stringify(e); for (const st of streams) st.notify?.(d); });
+  directory.onSignInChange((c) => {
+    log(`provider ${c.providerId}: ${c.needsSignIn ? "sign-in expired (needs sign-in)" : "sign-in mark cleared"}`);
+    const d = JSON.stringify(maskDeep({ provider: { id: c.providerId, name: c.name }, needsSignIn: c.needsSignIn, count: c.count }));
+    for (const st of streams) st.notify?.(d, "providers");
+  });
   const revalidate = () => { for (const st of [...streams]) if (!st.valid()) st.close(); };
   // Every open stream of a deleted session ends with `event: gone`; closing its last client disposes the hub (detach).
   // goneIds: sessions deleted while this process runs. A stream whose getSession passed just before the delete but that
@@ -1106,7 +1122,7 @@ export async function serve(opts: ServeOptions) {
           start(controller) {
             let closed = false;
             let ping: ReturnType<typeof setInterval> | undefined;
-            const entry: Stream = { valid: isValid, close: (ev) => close(ev), notify: (d) => { try { controller.enqueue(enc.encode(`event: sessions\ndata: ${d}\n\n`)); } catch { close(); } } };
+            const entry: Stream = { valid: isValid, close: (ev) => close(ev), notify: (d, ev = "sessions") => { try { controller.enqueue(enc.encode(`event: ${ev}\ndata: ${d}\n\n`)); } catch { close(); } } };
             const close = (ev = "logout") => {
               if (closed) return;
               closed = true;
@@ -1417,7 +1433,7 @@ export async function serve(opts: ServeOptions) {
             let closed = false;
             let detach: (() => void) | undefined;
             let ping: ReturnType<typeof setInterval> | undefined;
-            const entry: Stream = { valid: isValid, sessionId: id, close: (ev) => close(ev), notify: (d) => { try { controller.enqueue(enc.encode(`event: sessions\ndata: ${d}\n\n`)); } catch { close(); } } };
+            const entry: Stream = { valid: isValid, sessionId: id, close: (ev) => close(ev), notify: (d, ev = "sessions") => { try { controller.enqueue(enc.encode(`event: ${ev}\ndata: ${d}\n\n`)); } catch { close(); } } };
             const close = (ev = "logout") => {
               if (closed) return;
               closed = true;

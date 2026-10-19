@@ -148,7 +148,7 @@ function relocalize() {
   if (cmdPop) renderCommands(); // the / popup's descriptions
   // messages shown once: re-rendered from their key / text function
   if (loginErrorKey) setLoginError(loginErrorKey);
-  if (noticeMsg) notice(noticeMsg, noticeKind);
+  if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction);
 }
 I18N.onChange(relocalize);
 
@@ -621,6 +621,7 @@ function syncListFeed() {
   if (listEvents) listEvents.close();
   listEvents = new EventSource("/api/sessions/events");
   listEvents.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} });
+  listEvents.addEventListener("providers", (ev) => onSignInChange(ev.data));
   listEvents.addEventListener("logout", () => { if (listEvents) listEvents.close(); listEvents = null; showLogin(); });
   listEvents.onerror = async () => {
     const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
@@ -1171,6 +1172,7 @@ function openSession(id, title) {
   events.onmessage = (ev) => render(JSON.parse(ev.data));
   events.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }); // every session's busy / ended
   syncListFeed(); // (closes the list's own feed: this stream carries its events)
+  events.addEventListener("providers", (ev) => onSignInChange(ev.data)); // a provider's sign-in expired or works again
   events.addEventListener("logout", () => { events.close(); showLogin(); }); // server closed the stream: logged out or token rotated
   // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
   // Without this, EventSource would keep retrying against a 404.
@@ -2358,11 +2360,20 @@ for (const b of $("queue-bar").querySelectorAll(".seg-btn")) b.onclick = () => {
 setBusyMode(busyMode);
 /** The notice line above the composer: an error (red) by default, kind "info" for a neutral note. */
 // msg may be a function returning the text (what callers pass): relocalize() calls it again after a language switch.
-let noticeMsg = "", noticeKind;
-function notice(msg, kind) {
-  noticeMsg = msg || ""; noticeKind = kind;
+// action {label: () => text, run}: a link button after the text (the expired sign-in's "Open Providers", Stage 2.5l).
+let noticeMsg = "", noticeKind, noticeAction = null;
+/** notice("") for a send or a command: an expired sign-in's notice stays while its provider is still marked. */
+function clearNotice() { if (noticeAction !== signInAction || !signInMarks.has(signInNoticeFor)) notice(""); }
+function notice(msg, kind, action) {
+  noticeMsg = msg || ""; noticeKind = kind; noticeAction = msg && action ? action : null;
   const shown = typeof msg === "function" ? msg() : msg || "";
   $("notice").textContent = shown; $("notice").hidden = !shown; $("notice").classList.toggle("info", kind === "info");
+  if (shown && noticeAction) {
+    const b = el("button", "link-btn notice-act", noticeAction.label());
+    b.type = "button";
+    b.onclick = () => { const run = noticeAction && noticeAction.run; notice(""); if (run) run(); };
+    $("notice").append(" ", b);
+  }
 }
 // (browsing ends before the popups are updated: a recalled "/name" being edited offers commands again)
 text.addEventListener("input", () => { autosize(); syncComposer(); browsing = null; updateMention(); scheduleDraft(); });
@@ -2703,7 +2714,7 @@ async function runCommand(cmd, typed) {
   }
   sending = true;
   syncComposer();
-  notice("");
+  clearNotice();
   let not = null;
   try { not = await COMMAND_RUN[cmd.name](cmd.arg, sid); }
   catch (err) {
@@ -2757,7 +2768,7 @@ $("form").onsubmit = async (e) => {
   if (!value.trim() && !done.length) return;
   sending = true;
   syncComposer();
-  notice("");
+  clearNotice();
   try {
     // (attachments imply an open session: addFiles created it). ensureSession, not an inline POST: a file dropped while
     // this create is in flight joins the same session.
@@ -3452,7 +3463,7 @@ $("pv-models").addEventListener("change", async (e) => {
 // A sign-in runs in one inline card at a time (POST /login -> long-poll GET /login/<flow>?after=<seq> -> answers);
 // closing the card, leaving the page or the tab cancels it, which frees its callback port on the server. Typed answers
 // stay in their input only until sent: never kept in variables, texts, storage, notices or the console.
-const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
+const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
 // /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
 // model_unavailable | needs_sign_in), the default itself and whether --model pins it.
 let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
@@ -3615,6 +3626,31 @@ async function logoutProvider(r) {
     setProvMsg(() => t("prov.action_failed", { error: errText(err.code, err.message, err.params) }), "error");
   }
   afterProviderChange();
+}
+/**
+ * `event: providers` (Stage 2.5l): a run found a provider's sign-in expired (the server asked it again and it refused),
+ * or a mark went away. The badge, setup bar, chip and the providers list follow at once; a new mark also says so in
+ * the notice line with a way to Settings > Providers. When its mark goes, the notice moves to another provider still
+ * marked, and goes only with the last one; a send's clear of the notice line (clearNotice) leaves it standing.
+ */
+const signInMarks = new Map(); // provider id -> name: the marks this page has seen come and not yet go
+let signInNoticeFor = null; // the provider whose expiry the notice line shows
+const signInAction = { label: () => t("prov.expired_link"), run: () => openSettings("providers") };
+const showSignIn = (p) => notice(() => t("prov.expired_notice", { name: p.name }), undefined, signInAction);
+function onSignInChange(data) {
+  const c = signInChange(data);
+  if (!c) return;
+  meNeedsSignIn = c.count;
+  syncReady();
+  const next = signInNext(signInMarks, c);
+  if (c.needsSignIn) {
+    signInNoticeFor = c.id;
+    showSignIn(next);
+  } else if (signInNoticeFor === c.id) {
+    signInNoticeFor = next ? next.id : null;
+    if (noticeAction === signInAction) { if (next) showSignIn(next); else notice(""); }
+  }
+  if (!flowActive()) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
 }
 /** After a sign-in, logout or CLIProxyAPI change: the list, /api/me, the models and the open session's chip. */
 function afterProviderChange() {
@@ -5485,7 +5521,7 @@ $("plan-approve").onclick = async () => {
   if (!sid || planApproving) return;
   planApproving = true;
   syncPlan();
-  notice("");
+  clearNotice();
   try {
     await api(`/api/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({ approve: true, requestId: uuid() }) });
     stick = true;

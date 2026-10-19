@@ -8,7 +8,8 @@ import type { Provider } from "@earendil-works/pi-ai";
 import { FileCredentialStore } from "../src/credentials.ts";
 import { LoginFlows, type FlowSnapshot } from "../src/login-flow.ts";
 import { registerSecret } from "../src/mask.ts";
-import { buildRegistry, createStubProviders, ProviderDirectory } from "../src/registry.ts";
+import { maskingModels, type ModelResult, observingModels } from "../src/models.ts";
+import { buildRegistry, createStubProviders, ProviderDirectory, renewalFailedFor } from "../src/registry.ts";
 
 for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
 
@@ -343,5 +344,74 @@ describe("sign-in sweep", () => {
     await store.modify("stub-refresh-fail", expired());
     await directory.sweep();
     expect(directory.needsSignIn("stub-refresh-fail")).toBe(true);
+  });
+});
+
+describe("expired sign-in found by a run (Stage 2.5l)", () => {
+  const expired = (extra: Record<string, unknown> = {}) => async () => ({ type: "oauth" as const, access: rnd("acc"), refresh: rnd("ref"), expires: 0, ...extra });
+  const changes = (d: ProviderDirectory) => { const seen: any[] = []; d.onSignInChange((c) => seen.push(c)); return seen; };
+
+  test("renewalFailedFor: both pi-ai phrasings; other errors name no provider", () => {
+    expect(renewalFailedFor("OAuth refresh failed for stub-refresh-fail")).toBe("stub-refresh-fail");
+    expect(renewalFailedFor("OAuth auth derivation failed for google-gemini-cli: bad token")).toBe("google-gemini-cli");
+    expect(renewalFailedFor("500 Internal Server Error")).toBeUndefined();
+    expect(renewalFailedFor("API key auth failed for provider openai")).toBeUndefined();
+    expect(renewalFailedFor(undefined)).toBeUndefined();
+  });
+
+  test("runFailed asks the provider: a refusal marks it once (one change), repeats and unknown ids change nothing", async () => {
+    const { store, directory } = setup();
+    const seen = changes(directory);
+    await store.modify("stub-refresh-fail", expired());
+    expect(directory.runFailed("500 Internal Server Error")).toBeUndefined();
+    expect(directory.runFailed("OAuth refresh failed for no-such-provider")).toBeUndefined();
+    // two runs failing at once: one check
+    const a = directory.runFailed("OAuth refresh failed for stub-refresh-fail"), b = directory.runFailed("OAuth refresh failed for stub-refresh-fail");
+    expect(a).toBe(b!);
+    await a;
+    expect(directory.needsSignIn("stub-refresh-fail")).toBe(true);
+    await directory.runFailed("OAuth refresh failed for stub-refresh-fail");
+    expect(seen).toEqual([{ providerId: "stub-refresh-fail", name: "Stub Refresh Fail", needsSignIn: true, count: 1 }]);
+  });
+
+  test("a network failure on the check marks nothing; runAnswered asks only a marked provider and clears a stale mark", async () => {
+    const { store, directory } = setup();
+    const seen = changes(directory);
+    await store.modify("stub-refresh-fail", expired({ failWith: "network" }));
+    await directory.runFailed("OAuth refresh failed for stub-refresh-fail");
+    expect([directory.needsSignIn("stub-refresh-fail"), seen.length]).toEqual([false, 0]);
+    expect(directory.runAnswered("stub-refresh-fail")).toBeUndefined(); // not marked: no check
+    await store.modify("stub-refresh-fail", expired());
+    await directory.runFailed("OAuth refresh failed for stub-refresh-fail");
+    expect(directory.needsSignIn("stub-refresh-fail")).toBe(true);
+    await store.modify("stub-refresh-fail", expired({ failWith: "none" })); // signed in again elsewhere
+    await directory.runAnswered("stub-refresh-fail");
+    expect(directory.needsSignIn("stub-refresh-fail")).toBe(false);
+    // a sign-in clears a mark with a change too
+    await store.modify("stub-refresh-fail", expired());
+    await directory.runFailed("OAuth refresh failed for stub-refresh-fail");
+    directory.markSignedIn("stub-refresh-fail");
+    directory.markSignedIn("stub-refresh-fail"); // nothing left to clear: no change
+    expect(seen.map((c) => [c.needsSignIn, c.count])).toEqual([[true, 1], [false, 0], [true, 1], [false, 0]]);
+  });
+
+  test("observingModels reports a request's end: an expired sign-in's error names the provider, the stream is untouched", async () => {
+    const { store, models, directory } = setup();
+    await store.modify("stub-refresh-fail", expired());
+    const results: ModelResult[] = [];
+    const watched = observingModels(maskingModels(models), (r) => { results.push(r); if (r.stopReason === "error") void directory.runFailed(r.errorMessage); });
+    const model = models.getModel("stub-refresh-fail", "stub-refresh-fail-model")!;
+    const msg = await watched.streamSimple(model, { messages: [{ role: "user", content: "hi", timestamp: 1 }] } as any).result();
+    expect(msg.stopReason).toBe("error");
+    for (let i = 0; i < 50 && !directory.needsSignIn("stub-refresh-fail"); i++) await Bun.sleep(10);
+    expect(results[0]).toMatchObject({ provider: "stub-refresh-fail", stopReason: "error" });
+    expect(results[0]!.errorMessage).toStartWith("OAuth refresh failed for stub-refresh-fail");
+    expect(directory.needsSignIn("stub-refresh-fail")).toBe(true);
+    // an answered request: its provider and stopReason
+    await store.modify("stub-oauth", async () => ({ type: "oauth" as const, access: rnd("acc"), refresh: rnd("ref"), expires: Date.now() + 3600_000 }));
+    const ok = await watched.streamSimple(models.getModel("stub-oauth", "stub-oauth-model")!, { messages: [{ role: "user", content: "hi", timestamp: 1 }] } as any).result();
+    expect(ok.stopReason).toBe("stop");
+    await Bun.sleep(10);
+    expect(results[1]).toEqual({ provider: "stub-oauth", stopReason: "stop" });
   });
 });

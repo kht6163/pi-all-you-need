@@ -549,6 +549,8 @@
     "prov.configured": "Set up",
     "prov.not_configured": "Not configured",
     "prov.needs_sign_in": "Needs sign-in",
+    "prov.expired_notice": "The sign-in to {name} expired and could not be renewed. Its models fail until you sign in again",
+    "prov.expired_link": "Open Providers", // SHORT
     "prov.models_n": "{count, plural, one {# model} other {# models}}",
     "prov.api_key": "API key",
     "prov.sign_in": "Sign in with {label}",

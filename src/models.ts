@@ -339,6 +339,34 @@ export function maskingModels<M extends object>(models: M): M {
   });
 }
 
+/** How a model request ended (observingModels): its provider (the request's model), stopReason and masked error text. */
+export type ModelResult = { provider: string; stopReason: string; errorMessage?: string };
+/**
+ * Calls `observe` with how each stream / streamSimple request ended (Stage 2.5l: a run failing on an expired sign-in
+ * marks its provider, one answered clears a stale mark). The stream itself is passed through untouched; `result()`
+ * resolves at its end whether or not anyone reads its events. The provider is the request's model's, not the
+ * message's (a setup error's message may say "unknown").
+ */
+export function observingModels<M extends object>(models: M, observe: (r: ModelResult) => void): M {
+  return new Proxy(models, {
+    get(target: any, prop, receiver) {
+      if (prop === "streamSimple" || prop === "stream") {
+        return (model: any, ...rest: any[]) => {
+          const s = target[prop](model, ...rest);
+          const provider = String(model?.provider ?? "");
+          Promise.resolve(s?.result?.()).then((m: any) => {
+            if (!m || !provider) return;
+            observe({ provider, stopReason: String(m.stopReason ?? ""), ...(typeof m.errorMessage === "string" ? { errorMessage: m.errorMessage } : {}) });
+          }).catch(() => {});
+          return s;
+        };
+      }
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Stub model for tests (PIAYN_STUB=1): no network, deterministic replies driven by the last message.
 //   "STUB_BASH:<cmd>"  -> calls bash with <cmd>, then summarizes the result

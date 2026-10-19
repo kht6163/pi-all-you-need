@@ -10,7 +10,7 @@ import { createSafeBashTool } from "./bash-tool.ts";
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
-import { createStubModels, DEFAULT_MODEL_ID, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
+import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
@@ -134,6 +134,12 @@ export type AgentOptions = {
   scheduleTickMs?: number;
   /** Called after a schedule task changed a session's schedules (sent, moved on, ended): the server pushes the new state. */
   onSchedule?: (conversationId: string) => void;
+  /**
+   * Called when a model request made through the agent's models ended (models.ts observingModels: run steps, compaction
+   * summaries): the server marks a provider whose sign-in could not be renewed (Stage 2.5l, ProviderDirectory.runFailed).
+   * The error text is masked.
+   */
+  onModelResult?: (r: ModelResult) => void;
 };
 /**
  * Thinking levels `piayn serve --thinking` accepts (pi-ai's list). "off" sends no reasoning option at all. The level a
@@ -150,7 +156,9 @@ export async function openAgent(opts: AgentOptions) {
   // provider.
   const store = opts.credentials ?? new InMemoryCredentialStore();
   const base = buildRegistry({ store, log: opts.log, extraProviders: opts.stubProviders ? createStubProviders() : undefined });
-  const models = opts.stub ? stubThinkingOn(maskingModels(createStubModels(base))) : maskingModels(base);
+  const masked = opts.stub ? stubThinkingOn(maskingModels(createStubModels(base))) : maskingModels(base);
+  // how each model request ended (Stage 2.5l): the server checks a provider whose sign-in a failed request could not renew
+  const models = opts.onModelResult ? observingModels(masked, opts.onModelResult) : masked;
   if (opts.provider) opts.provider.attach(base as any);
   const STUB_REF: ModelRef = { provider: STUB_PROVIDER, modelId: "stub" };
   /**

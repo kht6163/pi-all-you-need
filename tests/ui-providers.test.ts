@@ -310,3 +310,45 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
     }
   });
 });
+
+describe("expired sign-in notice (Stage 2.5l)", () => {
+  test("signInChange: an event: providers payload (string or object), else null", () => {
+    expect(UI.signInChange('{"provider":{"id":"anthropic","name":"Anthropic"},"needsSignIn":true,"count":2}')).toEqual({ id: "anthropic", name: "Anthropic", needsSignIn: true, count: 2 });
+    expect(UI.signInChange({ provider: { id: "x" }, needsSignIn: false, count: -1 })).toEqual({ id: "x", name: "x", needsSignIn: false, count: 0 });
+    for (const bad of ["", "{", "null", { provider: {}, needsSignIn: true }, { provider: { id: "x" } }, { provider: { id: "x" }, needsSignIn: "yes" }, null]) expect(UI.signInChange(bad)).toBeNull();
+  });
+  test("signInNext: a new mark names itself; a cleared one hands over to the latest mark left, else null", () => {
+    const marks = new Map<string, string>();
+    const ch = (id: string, needsSignIn: boolean) => ({ id, name: id.toUpperCase(), needsSignIn, count: 0 });
+    expect(UI.signInNext(marks, ch("a", true))).toEqual({ id: "a", name: "A" });
+    expect(UI.signInNext(marks, ch("b", true))).toEqual({ id: "b", name: "B" });
+    expect(UI.signInNext(marks, ch("b", false))).toEqual({ id: "a", name: "A" }); // A still needs sign-in
+    expect(UI.signInNext(marks, ch("c", true))).toEqual({ id: "c", name: "C" });
+    expect(UI.signInNext(marks, ch("a", true))).toEqual({ id: "a", name: "A" }); // marked again: the latest
+    expect(UI.signInNext(marks, ch("a", false))).toEqual({ id: "c", name: "C" });
+    expect(UI.signInNext(marks, ch("x", false))).toEqual({ id: "c", name: "C" }); // a mark never seen
+    expect(UI.signInNext(marks, ch("c", false))).toBeNull();
+    expect(marks.size).toBe(0);
+  });
+  test("texts in every language, with the provider's name", () => {
+    for (const l of ["ko", "en", "ja", "zh-CN"]) {
+      expect(withLocale(l, () => I18N.t("prov.expired_notice", { name: "Stub Z" }))).toContain("Stub Z");
+      expect(withLocale(l, () => I18N.t("prov.expired_link")).length).toBeGreaterThan(1);
+    }
+  });
+  test("wiring: both streams listen; the notice links to Settings > Providers and goes with its mark", () => {
+    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    expect(app).toContain('listEvents.addEventListener("providers", (ev) => onSignInChange(ev.data));');
+    expect(app).toContain('events.addEventListener("providers", (ev) => onSignInChange(ev.data));');
+    expect(app).toContain('const signInAction = { label: () => t("prov.expired_link"), run: () => openSettings("providers") };');
+    expect(app).toContain('const showSignIn = (p) => notice(() => t("prov.expired_notice", { name: p.name }), undefined, signInAction);');
+    expect(app).toContain("const next = signInNext(signInMarks, c);");
+    expect(app).toContain('if (noticeAction === signInAction) { if (next) showSignIn(next); else notice(""); }');
+    // a send, a command or a plan approval clears the notice line but not a standing sign-in notice
+    expect(app).toContain('function clearNotice() { if (noticeAction !== signInAction || !signInMarks.has(signInNoticeFor)) notice(""); }');
+    expect((app.match(/^  clearNotice\(\);$/gm) ?? []).length).toBe(3);
+    expect((app.match(/notice\(""\)/g) ?? []).length).toBe(4); // its comment, clearNotice, the link's click, the last mark's going
+    expect(app).toContain("if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction);"); // a language switch keeps the link
+    expect(app).toContain("if (!flowActive()) afterProviderChange();");
+  });
+});

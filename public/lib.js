@@ -1788,6 +1788,30 @@
     if (hasModel) return t("err.provider_unconfigured");
     return Number(configured) > 0 ? t("model.choose") : t("send.blockReason");
   }
+  /**
+   * An `event: providers` payload (Stage 2.5l: a provider's needs-sign-in mark came or went, server.ts) as
+   * {id, name, needsSignIn, count}, or null when it is not one. The name falls back to the id.
+   */
+  function signInChange(data) {
+    let v = data;
+    if (typeof v === "string") { try { v = JSON.parse(v); } catch { return null; } }
+    const p = v && typeof v === "object" ? v.provider : null;
+    if (!p || typeof p.id !== "string" || !p.id || typeof v.needsSignIn !== "boolean") return null;
+    const count = Number(v.count);
+    return { id: p.id, name: typeof p.name === "string" && p.name ? p.name : p.id, needsSignIn: v.needsSignIn, count: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0 };
+  }
+  /**
+   * Keeps `marks` (a Map of provider id -> name: the needs-sign-in marks this page has seen) in step with one
+   * signInChange() and returns the provider the expired sign-in notice should name next, {id, name}, or null when no
+   * mark is left: a new mark names itself; a cleared one hands the notice to the most recent mark still standing.
+   */
+  function signInNext(marks, c) {
+    if (c.needsSignIn) { marks.delete(c.id); marks.set(c.id, c.name); return { id: c.id, name: c.name }; }
+    marks.delete(c.id);
+    let last = null;
+    for (const [id, name] of marks) last = { id, name };
+    return last;
+  }
   /** The flow card's text for a finished-with-error sign-in: the code's text, else the generic failure. */
   function flowErrorText(code) { return typeof code === "string" && has(`err.${code}`) ? t(`err.${code}`) : t("err.login_failed"); }
   /**
@@ -2605,7 +2629,7 @@
   }
 
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
-    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
+    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,

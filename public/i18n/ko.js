@@ -563,6 +563,8 @@
     "prov.configured": "설정됨", // SHORT
     "prov.not_configured": "설정 안 됨", // SHORT
     "prov.needs_sign_in": "다시 로그인 필요", // SHORT
+    "prov.expired_notice": "{name} 로그인이 만료됐고 갱신되지 않았어요. 다시 로그인할 때까지 이 프로바이더의 모델은 실패해요",
+    "prov.expired_link": "프로바이더 열기", // SHORT
     "prov.models_n": "{count, plural, other {모델 #개}}",
     "prov.api_key": "API 키", // SHORT
     "prov.sign_in": "{label}(으)로 로그인",
