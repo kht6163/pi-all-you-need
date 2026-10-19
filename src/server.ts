@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, stoppedTasks, stopSession, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, stoppedTasks, stopSession, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -495,6 +495,19 @@ export async function serve(opts: ServeOptions) {
     if (le) return json(LOGIN_STATUS[le.code] ?? 400, { error: maskAll(le.message || le.code), code: le.code });
     throw e;
   };
+  /**
+   * The send gate: the model the session's next message uses (its own or the default) must be usable, else 409 with
+   * the code the UI shows in its own language (params.model for model_unavailable, params.provider for needs_sign_in).
+   * POST /messages and POST /compact (a summary is a model request too).
+   */
+  const modelGate = async (conv: any): Promise<{ next?: { provider: string; modelId: string }; refuse?: Response }> => {
+    const info = await sessionModelInfo(agent, conv, directory);
+    const next = info.model ?? undefined;
+    if (info.state === "provider_unconfigured") return { refuse: json(409, { error: next ? "this model's provider is not set up" : "no provider is configured", code: "provider_unconfigured", ...(next ? { params: maskDeep({ model: next.modelId, provider: next.provider }) } : {}) }) };
+    if (info.state === "model_unavailable") return { refuse: json(409, { error: next?.provider === PROVIDER_ID ? `CLIProxyAPI does not offer the selected model (${next.modelId})` : `the selected model is not available (${next?.provider}/${next?.modelId})`, code: "model_unavailable", params: maskDeep(next ? { model: next.modelId, provider: next.provider } : {}) }) };
+    if (info.state === "needs_sign_in") return { refuse: json(409, { error: "sign-in expired; sign in again under Providers", code: "needs_sign_in", params: { provider: next!.provider } }) };
+    return { next };
+  };
   /** A flow snapshot for the browser: display-masked, except the event URLs (validated when the event was taken). */
   const flowJson = (snap: FlowSnapshot) => {
     const out: any = maskDeep(snap);
@@ -920,7 +933,7 @@ export async function serve(opts: ServeOptions) {
       }
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model)(?:\/(\d{1,15}))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions)(?:\/(\d{1,15}))?$/.exec(url.pathname);
       if (!m || (m[3] !== undefined && m[2] !== "queue")) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
@@ -1006,11 +1019,9 @@ export async function serve(opts: ServeOptions) {
         // own language (params.model for model_unavailable, params.provider for needs_sign_in).
         let next: { provider: string; modelId: string } | undefined;
         try {
-          const info = await sessionModelInfo(agent, conv, directory);
-          next = info.model ?? undefined;
-          if (info.state === "provider_unconfigured") return json(409, { error: next ? "this model's provider is not set up" : "no provider is configured", code: "provider_unconfigured", ...(next ? { params: maskDeep({ model: next.modelId, provider: next.provider }) } : {}) });
-          if (info.state === "model_unavailable") return json(409, { error: next?.provider === PROVIDER_ID ? `CLIProxyAPI does not offer the selected model (${next.modelId})` : `the selected model is not available (${next?.provider}/${next?.modelId})`, code: "model_unavailable", params: maskDeep(next ? { model: next.modelId, provider: next.provider } : {}) });
-          if (info.state === "needs_sign_in") return json(409, { error: "sign-in expired; sign in again under Providers", code: "needs_sign_in", params: { provider: next!.provider } });
+          const g = await modelGate(conv);
+          if (g.refuse) return g.refuse;
+          next = g.next;
         } catch (e) {
           if (e instanceof SessionGone) return gone();
           throw e;
@@ -1050,6 +1061,44 @@ export async function serve(opts: ServeOptions) {
           if (!Number.isSafeInteger(sid) || sid <= 0) return json(404, { error: "no such queued message" });
         }
         return json(200, { withdrawn: await withdrawQueued(conv, sid) });
+      }
+      // The session's context by hand (agent.ts compactSession / resetSession / setSessionInstructions; pi-pocket's
+      // compact, reset, setInstructions). POST bodies: the size caps are in bytes, generous over the character limits
+      // (a CJK character is 3 bytes, a JSON escape up to 6). Refusals are {error, code, params?} (ContextRefused).
+      // - compact {instructions?}: the send gate first (a summary is a model request); waits up to 2.5 s for the
+      //   outcome -> 200 {outcome: done|nothing|failed|aborted, error?}, else 202 {outcome: "started"} (the state's
+      //   compacting / compactionFailure follow it; `task` is the compaction's task id, compactionFailure.taskId when it
+      //   fails). 409 compacting while one runs.
+      // - reset {handoff?}: a new context, with the handoff as its first message. While busy: at the next boundary.
+      // - instructions: GET -> {text, masked} (display-masked; masked: parts are hidden, see setSessionInstructions);
+      //   POST {text} -> {ok, text} ("" clears them). 400 instructions_masked: an edit kept hidden parts.
+      if ((m[2] === "compact" || m[2] === "reset") && req.method === "POST" || m[2] === "instructions" && (req.method === "GET" || req.method === "POST")) {
+        try {
+          if (m[2] === "instructions" && req.method === "GET") return json(200, await sessionInstructions(conv));
+          const { body, error } = await smallJson(m[2] === "reset" ? 128 * 1024 : 64 * 1024);
+          if (error) return error;
+          if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_text" });
+          if (m[2] === "instructions") {
+            const text = await setSessionInstructions(conv, body.text);
+            log(`session ${id} instructions ${text ? `set (${text.length} chars)` : "cleared"}`);
+            return json(200, { ok: true, text });
+          }
+          if (m[2] === "reset") {
+            await resetSession(conv, body.handoff);
+            log(`session ${id} new context${typeof body.handoff === "string" && body.handoff.trim() ? " with a handoff note" : ""}`);
+            return json(200, { ok: true });
+          }
+          const g = await modelGate(conv);
+          if (g.refuse) return g.refuse;
+          const task = await compactSession(agent, conv, body.instructions);
+          log(`session ${id} compaction started (task ${task})`);
+          const r = await compactOutcome(agent, task);
+          return json(r.outcome === "started" ? 202 : 200, { ok: true, ...r, ...(r.outcome === "started" ? { task } : {}) });
+        } catch (e) {
+          if (e instanceof ContextRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
       }
       // Rename / archive / delete: POST, so the global checks above apply (Origin required -> 403, application/json ->
       // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).

@@ -38,6 +38,9 @@
     "menu.archive": "归档", // SHORT
     "menu.unarchive": "取消归档", // SHORT
     "menu.delete": "删除", // SHORT
+    "menu.instructions": "指令",
+    "menu.compact": "压缩上下文",
+    "menu.reset": "新上下文",
     "session.checkFailed": "无法检查会话 #{id} 的状态（{error}），正在尝试重新连接。",
     "archived.loadFailed": "无法加载已归档会话：{error}",
     "rename.failed": "重命名失败：{error}",
@@ -55,6 +58,7 @@
     "status.idle": "空闲", // SHORT
     "status.working": "运行中", // SHORT
     "status.reconnecting": "重新连接中…", // SHORT
+    "status.compacting": "压缩中…",
     "model.unset": "未设置模型",
     "model.none": "无",
     "settings.open": "设置",
@@ -97,6 +101,7 @@
     "theme.system": "跟随系统", // SHORT
     "settings.busyHint": "代理工作时按 Enter 发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
     "pill.archived": "已归档", // SHORT
+    "pill.instructions": "指令",
     "session.lastModel": "此会话最后使用的模型：{model}",
 
     // empty state
@@ -176,6 +181,7 @@
     "note.cut_off": "回答中断，未重试",
     "note.compaction": "较早的消息已被总结",
     "note.reset": "已开始新的上下文",
+    "note.reset_handoff": "已开始新的上下文。交接说明：",
     "stop": "停止",
     "stop.withQueue": "停止（排队中的消息也会取消）",
     "stop.failed": "停止失败：{error}",
@@ -229,6 +235,7 @@
     "meter.compact": "自动摘要：从 {tokens} token 起",
     "meter.detail": "输入 {input} · 输出 {output} · 缓存读取 {cacheRead} · 缓存写入 {cacheWrite}",
     "meter.cost": "费用 {cost}（按 models.json 单价计算）",
+    "meter.clickCompact": "点击可立即压缩上下文",
 
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "填写 CLIProxyAPI 地址和 API 密钥后，即可加载所有可用模型。",
@@ -343,6 +350,42 @@
     "err.project_delete_failed": "未能删除全部会话，项目已保留（已删除 {deleted}/{total} 个）",
     "err.bad_remove_mode": "删除请求无效",
     "err.project_changed": "确认期间会话数量已变化（活动 {active}，归档 {archived}）",
+    "err.text_too_long": "太长了（最多 {max} 个字符）",
+    "err.bad_text": "无法读取该文本",
+    "err.compacting": "已经在压缩中，请完成后再试",
+    "err.instructions_masked": "文本中仍有被隐藏的部分（[REDACTED]）；请重新输入实际值或删除这些部分后再保存",
+    "ctx.cancel": "取消",
+    "ctx.save": "保存",
+    "ctx.count": "{count} / {max} 个字符",
+    "ctx.loadFailed": "无法加载：{error}",
+    "ctx.instructionsTitle": "指令 — {title}",
+    "ctx.instructionsLead": "在此会话的每次请求中一并发送给模型，位于 piayn 自身提示和项目 AGENTS.md 之后。",
+    "ctx.instructionsMasked": "部分值以 [REDACTED] 隐藏。不做修改直接保存会保留原值；若要编辑，请重新输入这些值或将其删除。",
+    "ctx.instructionsNote": "从下一次请求起生效（回答进行中也一样）。清空后保存即可删除。已知的密钥值会以 [REDACTED] 保存。",
+    "ctx.instructionsLabel": "指令",
+    "ctx.instructionsPlaceholder": "例如：用中文回答。修改代码前先运行测试。",
+    "ctx.instructionsEdit": "编辑此会话的指令",
+    "ctx.instructionsSaved": "已保存指令（{title}）",
+    "ctx.instructionsCleared": "已清除指令（{title}）",
+    "ctx.compactTitle": "压缩上下文 — {title}",
+    "ctx.compactLead": "把较早的消息替换为摘要，以缩小上下文。最近的消息保持不变。",
+    "ctx.compactNote": "摘要也是一次模型请求，同样产生费用。回答进行中时会在步骤之间进行。停止也会取消摘要。",
+    "ctx.compactLabel": "摘要中需要保留的内容（可选）",
+    "ctx.compactPlaceholder": "例如：解析器重构计划和剩余工作",
+    "ctx.compactOk": "压缩",
+    "ctx.compacting": "正在压缩…",
+    "ctx.compacted": "已压缩上下文",
+    "ctx.nothing": "没有可压缩的内容：上下文在最近范围之内",
+    "ctx.compactAborted": "压缩已取消",
+    "ctx.compactFailed": "无法压缩：{error}",
+    "ctx.resetTitle": "新上下文 — {title}",
+    "ctx.resetLead": "模型将不再看到之前的消息，重新开始。仍是同一会话、同一项目。",
+    "ctx.resetWarn": "之前的消息也会从此视图中消失（数据仍会保存）。",
+    "ctx.resetNote": "填写交接说明后，它会成为新上下文的第一条消息。回答进行中时会在步骤之间生效。",
+    "ctx.resetLabel": "交接说明（可选）",
+    "ctx.resetPlaceholder": "例如：目前完成的工作和接下来要做的事",
+    "ctx.resetOk": "开始新上下文",
+    "ctx.resetDone": "已开始新的上下文",
     "err.too_many_projects": "项目过多（最多 {max} 个）",
     "err.path_missing": "文件夹不存在",
     "err.path_exists": "已存在同名项",

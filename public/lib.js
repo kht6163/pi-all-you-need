@@ -1108,6 +1108,10 @@
     title_required: "rename.err.title_required", title_too_long: "rename.err.title_too_long", title_unscannable: "rename.err.title_unscannable",
     // the session's model: its provider needs a new sign-in (send gate), or a model choice was refused
     needs_sign_in: "err.needs_sign_in", unknown_model: "err.unknown_model", bad_thinking: "err.bad_thinking", model_pinned: "err.model_pinned",
+    // the session's context (POST /compact, /reset, /instructions): text caps (params.max), a compaction already running,
+    // and the send gate on compact (a summary is a model request)
+    text_too_long: "err.text_too_long", bad_text: "err.bad_text", compacting: "err.compacting", instructions_masked: "err.instructions_masked",
+    provider_unconfigured: "err.provider_unconfigured", model_unavailable: "err.model_unavailable",
     // projects and the folder picker (/api/projects*, /api/fs*, POST /api/sessions {projectId}); params.reason
     // (project_unavailable) is a deny.<code> key (requestErrorText localizes it)
     no_such_project: "err.no_such_project", project_exists: "err.project_exists", project_in_use: "err.project_in_use",

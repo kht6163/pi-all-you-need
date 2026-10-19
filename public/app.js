@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const I18N = window.PiaynI18n;
 const t = I18N.t;
 const root = document.documentElement;
-let current = null, events = null, busy = false, sending = false;
+let current = null, events = null, busy = false, compacting = false, sending = false;
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
 // runs after the answer ends), the queued count from the last state, and the Esc-Esc stop timing.
 let busyMode = "steer", queuedCount = 0, escAt = 0, escTimer = 0;
@@ -104,6 +104,7 @@ function relocalize() {
   if (page === "settings" && settingsTab === "projects") renderSettingsProjects();
   if (spMsg) setSpMsg(spMsg.fn, spMsg.kind);
   renderConfirm(); // the open confirmation, if any
+  renderCtxDialog(); // the open context dialog, if any (its typed text stays)
   // messages shown once: re-rendered from their key / text function
   if (loginErrorKey) setLoginError(loginErrorKey);
   if (noticeMsg) notice(noticeMsg, noticeKind);
@@ -141,7 +142,7 @@ let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
 function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in).
-function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeProjectMenu(false); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
+function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeProjectMenu(false); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -664,6 +665,9 @@ $("session-menu").addEventListener("click", (e) => {
   if (b.dataset.act === "rename") renameInRow(s, row);
   else if (b.dataset.act === "archive") archive(s, !s.archived);
   else if (b.dataset.act === "delete") removeSession(s);
+  else if (b.dataset.act === "instructions") editInstructions(s.id);
+  else if (b.dataset.act === "compact") compactDialog(s.id);
+  else if (b.dataset.act === "reset") resetDialog(s.id);
 });
 $("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
 addEventListener("resize", () => closeMenu(false));
@@ -819,13 +823,14 @@ function forgetSession(id, render = true) {
   if (events) events.close();
   events = null; current = null; lastState = null;
   syncHash(); // no #id left (#settings/<tab> stays while settings is open: a delete from settings > projects)
-  busy = false; queuedCount = 0;
+  busy = false; compacting = false; queuedCount = 0;
   hideEscHint();
   setStatus("status.idle", false);
   renderAttachments();
   $("title").textContent = t("session.new");
   $("col").replaceChildren();
   $("meter").hidden = true;
+  $("instr-chip").hidden = true;
   setView(true);
   renderSessions();
 }
@@ -859,6 +864,7 @@ function openSession(id, title) {
   setView(true);
   stick = true;
   $("meter").hidden = true; // until the new session's state arrives
+  $("instr-chip").hidden = true;
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
   refreshSessionModel(); // the chip: this session's own model or the default
   events = new EventSource(`/api/sessions/${id}/events`);
@@ -929,7 +935,13 @@ function fillItem(n, item) {
   n.className = item.type === "thinking" ? "reasoning" : "note";
   // server notes carry a code (+ params): shown in the UI language; text is the server's English fallback
   const noteKey = item.type === "note" && typeof item.code === "string" ? `note.${item.code}` : "";
-  n.textContent = noteKey && I18N.has(noteKey) ? t(noteKey, item.params || {}) : item.text;
+  const shown = noteKey && I18N.has(noteKey) ? t(noteKey, item.params || {}) : item.text;
+  // a new context with a handoff note (POST /reset {handoff}): the note, then the handoff as plain text
+  if (item.type === "note" && typeof item.handoff === "string" && item.handoff) {
+    n.replaceChildren(el("div", "", t("note.reset_handoff")), el("div", "handoff", item.handoff));
+    return;
+  }
+  n.textContent = shown;
 }
 
 // Answers are rendered as markdown built from DOM nodes (PiaynLib.renderMarkdown, no HTML string parsing). While an answer
@@ -1159,7 +1171,7 @@ function renderMeter(usage) {
   $("meter-ctx").hidden = v.pct === null;
   if (v.pct !== null) { $("meter-fill").style.width = `${v.pct}%`; $("meter-pct").textContent = v.pctText; }
   m.dataset.level = v.level;
-  m.title = v.title;
+  m.title = `${v.title}\n${t("meter.clickCompact")}`;
 }
 function render(state) {
   const log = $("log");
@@ -1177,9 +1189,12 @@ function render(state) {
   setView(items.length === 0);
   if (stick) log.scrollTop = log.scrollHeight;
   busy = !!state.busy;
+  compacting = !!state.compacting; // a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
   if (!busy) hideEscHint();
-  setStatus(busy ? "status.working" : "status.idle", busy);
+  setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting);
   renderMeter(state.usage);
+  $("instr-chip").hidden = !state.instructions;
+  watchCompaction(state);
   // the footer shows the server's default (the next message's model, /api/me), not this session's last one
   $("title").title = current ? `#${current}${state.model && state.model !== lastModel ? ` · ${t("session.lastModel", { model: state.model })}` : ""}` : "";
   syncComposer();
@@ -1199,7 +1214,7 @@ function syncComposer() {
   const sendLabel = !providerReady ? blocked : pending ? t("send.waitUpload") : failed ? t("send.fixFailed") : t("send");
   if ($("send").title !== sendLabel) $("send").title = sendLabel;
   if ($("send").getAttribute("aria-label") !== t("send")) $("send").setAttribute("aria-label", t("send"));
-  $("stop").hidden = !busy;
+  $("stop").hidden = !(busy || compacting); // Stop also cancels a compaction (stop)
   // Stop also withdraws every queued message (pi-durable's abort): say so while there are some.
   const stopLabel = t(queuedCount ? "stop.withQueue" : "stop");
   if ($("stop").title !== stopLabel) { $("stop").title = stopLabel; $("stop").setAttribute("aria-label", stopLabel); }
@@ -1440,7 +1455,13 @@ addEventListener("drop", (e) => {
 function stop() {
   const id = current;
   if (!id) return;
-  api(`/api/sessions/${id}/abort`, { method: "POST" }).catch((err) => { if (id === current) notice(() => t("stop.failed", { error: err.message })); });
+  // Stop also aborts a manual compaction still summarizing (it is not a background task); pi-durable records no failure
+  // for an abort, so its end must not read as "compacted" (watchCompaction)
+  // (cleared before the request: the state that ends the compaction may arrive before the abort answers)
+  const waited = compactPending.delete(id);
+  api(`/api/sessions/${id}/abort`, { method: "POST" }).then(() => {
+    if (waited && id === current) notice(() => t("ctx.compactAborted"), "info");
+  }, (err) => { if (id === current) notice(() => t("stop.failed", { error: err.message })); });
 }
 $("stop").onclick = stop;
 
@@ -3246,6 +3267,184 @@ async function deleteProject(p, from) {
   else { const n = $("new"); if (n.getClientRects().length && !n.closest("[inert]")) n.focus(); } // its ⋯ is gone
   await refreshSessions().catch(() => {});
 }
+
+// ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
+// instructions | compact | reset). Opened from the session ⋯ menu, the usage meter (compact) and the instructions chip.
+// #ctx-dialog is a modal like #confirm with a text field: Esc / the backdrop / Cancel close it, Tab stays inside, the
+// form's submit runs o.submit(text), which returns an error text function to show (the dialog stays open) or nothing.
+let cx = null; // { o: {title, lead: () => [[class, text]], label?, ok, max, text, optional}, opener, busy }
+const CX_MAX = { instructions: 8000, compact: 8000, reset: 20000 }; // agent.ts MAX_INSTRUCTIONS / MAX_HANDOFF
+function renderCtxDialog() {
+  if (!cx) return;
+  const o = cx.o;
+  $("cx-title").textContent = o.title();
+  $("cx-lead").replaceChildren(...o.lead().map(([cls, text]) => el("p", cls, text)));
+  $("cx-label").textContent = o.label();
+  $("cx-text").placeholder = o.placeholder ? o.placeholder() : "";
+  $("cx-ok").textContent = o.ok();
+  $("cx-cancel").textContent = t("ctx.cancel");
+  syncCtxCount();
+  if (cx.msg) $("cx-msg").textContent = cx.msg();
+}
+function syncCtxCount() {
+  if (!cx) return;
+  const n = $("cx-text").value.trim().length, max = cx.o.max;
+  $("cx-count").textContent = t("ctx.count", { count: n, max });
+  $("cx-count").classList.toggle("over", n > max);
+  $("cx-ok").disabled = cx.busy || n > max;
+}
+function openCtxDialog(o) {
+  closeCtxDialog();
+  closeConfirm(false);
+  closeMenu(false);
+  closeProjectMenu(false);
+  const a = document.activeElement;
+  cx = { o, opener: a && a !== document.body ? a : null, busy: false, msg: null };
+  $("cx-text").value = o.text || "";
+  $("cx-msg").textContent = "";
+  renderCtxDialog();
+  $("ctx-dialog").hidden = false;
+  $("app").inert = true;
+  $("cx-text").focus();
+}
+function closeCtxDialog() {
+  if (!cx) return;
+  const { opener } = cx;
+  cx = null;
+  $("ctx-dialog").hidden = true;
+  $("app").inert = false;
+  syncInert();
+  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+}
+$("cx-text").addEventListener("input", syncCtxCount);
+$("cx-cancel").onclick = () => closeCtxDialog();
+$("cx-backdrop").onclick = () => { if (cx && !cx.busy) closeCtxDialog(); };
+$("ctx-dialog").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeCtxDialog(); }
+  else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); $("cx-form").requestSubmit(); }
+  else if (e.key === "Tab") {
+    // the text field and the two buttons (a disabled OK is skipped)
+    const f = [$("cx-text"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled);
+    const i = f.indexOf(document.activeElement);
+    e.preventDefault();
+    f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+  }
+});
+$("cx-form").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!cx || cx.busy) return;
+  const mine = cx, value = $("cx-text").value;
+  if (value.trim().length > mine.o.max) return;
+  mine.busy = true; mine.msg = null; $("cx-msg").textContent = ""; syncCtxCount();
+  let err;
+  try { err = await mine.o.submit(value); } catch (x) { err = () => requestErrorText(x.code, x.message, x.params); }
+  if (cx !== mine) return; // closed meanwhile (login, Esc)
+  mine.busy = false;
+  if (err) { mine.msg = err; $("cx-msg").textContent = err(); syncCtxCount(); $("cx-text").focus(); return; }
+  closeCtxDialog();
+};
+/** The error of a request made from the dialog: a 401 already showed the login form (the dialog closed with it). */
+const cxFailed = (err) => () => requestErrorText(err.code, err.message, err.params);
+const sessionName = (id) => { const s = knownSessions().find((x) => x.id === String(id)); return s ? sessionTitle(s.title) : `#${id}`; };
+
+async function editInstructions(id) {
+  let cur = "", masked = false;
+  try { const r = await api(`/api/sessions/${id}/instructions`); cur = String(r.text || ""); masked = r.masked === true; }
+  catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
+  const name = sessionName(id);
+  openCtxDialog({
+    title: () => t("ctx.instructionsTitle", { title: name }),
+    // parts hidden by the display mask: saving them unchanged keeps them; an edit must retype or remove them (server)
+    lead: () => [["", t("ctx.instructionsLead")], ...(masked ? [["cf-warn", t("ctx.instructionsMasked")]] : []), ["cf-note", t("ctx.instructionsNote")]],
+    label: () => t("ctx.instructionsLabel"),
+    placeholder: () => t("ctx.instructionsPlaceholder"),
+    ok: () => t("ctx.save"),
+    max: CX_MAX.instructions, text: cur,
+    submit: async (text) => {
+      try {
+        const r = await api(`/api/sessions/${id}/instructions`, { method: "POST", body: JSON.stringify({ text }) });
+        notice(() => t(r.text ? "ctx.instructionsSaved" : "ctx.instructionsCleared", { title: name }), "info");
+      } catch (err) { return cxFailed(err); }
+    },
+  });
+}
+/**
+ * Manual compactions that were still summarizing when POST /compact answered (202 with their task id), by session id;
+ * their end is told from the session's state (render -> watchCompaction), also for a session opened only later: its
+ * compactionFailure with that task id -> failed, else compacting false -> compacted. Stop removes the entry (aborted).
+ */
+const compactPending = new Map(); // session id -> compaction task id
+const seenFailures = new Map(); // session id -> the compactionFailure taskId already known (shown or there before)
+function watchCompaction(state) {
+  if (!current) return;
+  if (compactPending.has(current)) compactEnded(current, compactPending.get(current), state);
+  const f = state.compactionFailure, known = seenFailures.get(current); // (after compactEnded: it may have told f)
+  const fid = f && typeof f.taskId === "number" ? f.taskId : null;
+  // the first state of a session only learns the failure that is already there (it was shown before, or never ours)
+  if (known === undefined) seenFailures.set(current, fid);
+  else if (fid !== null && fid !== known) {
+    seenFailures.set(current, fid);
+    notice(() => t("ctx.compactFailed", { error: f.error || "" }));
+  }
+}
+/** Whether pending compaction `task` of session `id` has ended in `state` (then told once and forgotten). */
+function compactEnded(id, task, state) {
+  const f = state.compactionFailure;
+  if (f && f.taskId === task) {
+    compactPending.delete(id);
+    if (seenFailures.get(id) !== task) { seenFailures.set(id, task); notice(() => t("ctx.compactFailed", { error: f.error || "" })); }
+    return true;
+  }
+  if (state.compacting) return false;
+  compactPending.delete(id);
+  notice(() => t("ctx.compacted"), "info");
+  return true;
+}
+function compactDialog(id) {
+  const name = sessionName(id);
+  openCtxDialog({
+    title: () => t("ctx.compactTitle", { title: name }),
+    lead: () => [["", t("ctx.compactLead")], ["cf-note", t("ctx.compactNote")]],
+    label: () => t("ctx.compactLabel"),
+    placeholder: () => t("ctx.compactPlaceholder"),
+    ok: () => t("ctx.compactOk"),
+    max: CX_MAX.compact, text: "",
+    submit: async (text) => {
+      let r;
+      try { r = await api(`/api/sessions/${id}/compact`, { method: "POST", body: JSON.stringify(text.trim() ? { instructions: text } : {}) }); }
+      catch (err) { return cxFailed(err); }
+      if (r.outcome === "started") {
+        const sid = String(id);
+        compactPending.set(sid, r.task);
+        // the open session's state may already have ended it (in the time this answer took): told from that state
+        if (sid === current && lastState && !lastState.compacting && compactEnded(sid, r.task, lastState)) return;
+        notice(() => t("ctx.compacting"), "info");
+      }
+      else if (r.outcome === "done") notice(() => t("ctx.compacted"), "info");
+      else if (r.outcome === "nothing") notice(() => t("ctx.nothing"), "info");
+      else if (r.outcome === "aborted") notice(() => t("ctx.compactAborted"), "info");
+      else { const error = String(r.error || ""); notice(() => t("ctx.compactFailed", { error })); }
+    },
+  });
+}
+function resetDialog(id) {
+  const name = sessionName(id);
+  openCtxDialog({
+    title: () => t("ctx.resetTitle", { title: name }),
+    lead: () => [["", t("ctx.resetLead")], ["cf-warn", t("ctx.resetWarn")], ["cf-note", t("ctx.resetNote")]],
+    label: () => t("ctx.resetLabel"),
+    placeholder: () => t("ctx.resetPlaceholder"),
+    ok: () => t("ctx.resetOk"),
+    max: CX_MAX.reset, text: "",
+    submit: async (text) => {
+      try { await api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) }); }
+      catch (err) { return cxFailed(err); }
+      notice(() => t("ctx.resetDone"), "info");
+    },
+  });
+}
+$("meter").onclick = () => { if (current) compactDialog(current); };
+$("instr-chip").onclick = () => { if (current) editInstructions(current); };
 
 // ---- the confirmation of a destructive action (#confirm): a modal over everything (#app inert behind it, like the
 // folder picker). Cancel has the focus; Esc, the backdrop and Cancel answer false, the red button true; Tab stays on

@@ -37,6 +37,9 @@
     "menu.archive": "Archive", // SHORT
     "menu.unarchive": "Unarchive", // SHORT
     "menu.delete": "Delete", // SHORT
+    "menu.instructions": "Instructions",
+    "menu.compact": "Compact context",
+    "menu.reset": "New context",
     "session.checkFailed": "Could not check session #{id} ({error}). Trying to reconnect.",
     "archived.loadFailed": "Could not load archived sessions: {error}",
     "rename.failed": "Could not rename: {error}",
@@ -54,6 +57,7 @@
     "status.idle": "Idle", // SHORT
     "status.working": "Working", // SHORT
     "status.reconnecting": "Reconnecting…", // SHORT
+    "status.compacting": "Compacting…",
     "model.unset": "No model set",
     "model.none": "none",
     "settings.open": "Settings",
@@ -96,6 +100,7 @@
     "theme.system": "System", // SHORT
     "settings.busyHint": "How a message sent with Enter while the agent works is delivered. Same setting as the toggle above the composer.",
     "pill.archived": "Archived", // SHORT
+    "pill.instructions": "Instructions",
     "session.lastModel": "Last model of this session: {model}",
 
     // empty state
@@ -175,6 +180,7 @@
     "note.cut_off": "Answer was cut off; it was not retried.",
     "note.compaction": "Older messages were summarized.",
     "note.reset": "Started a fresh context.",
+    "note.reset_handoff": "Started a fresh context. Handoff note:",
     "stop": "Stop",
     "stop.withQueue": "Stop (queued messages are canceled too)",
     "stop.failed": "Could not stop: {error}",
@@ -228,6 +234,7 @@
     "meter.compact": "Auto-summary from {tokens} tokens",
     "meter.detail": "Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}",
     "meter.cost": "Cost {cost} (models.json prices)",
+    "meter.clickCompact": "Click to compact the context now",
 
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "Enter the CLIProxyAPI address and API key to load every model you can use.",
@@ -342,6 +349,42 @@
     "err.project_delete_failed": "Not every session could be deleted ({deleted} of {total} deleted); the project was kept",
     "err.bad_remove_mode": "Invalid delete request",
     "err.project_changed": "Its sessions changed while you were confirming ({active} active, {archived} archived)",
+    "err.text_too_long": "Too long (at most {max} characters)",
+    "err.bad_text": "The text could not be read",
+    "err.compacting": "A compaction is already running; try again when it is done",
+    "err.instructions_masked": "Hidden parts ([REDACTED]) are still in the text; type the real values again or remove them, then save",
+    "ctx.cancel": "Cancel",
+    "ctx.save": "Save",
+    "ctx.count": "{count} / {max} characters",
+    "ctx.loadFailed": "Could not load: {error}",
+    "ctx.instructionsTitle": "Instructions — {title}",
+    "ctx.instructionsLead": "Sent to the model with every request of this session, after piayn's own prompt and the project's AGENTS.md.",
+    "ctx.instructionsMasked": "Some values are hidden as [REDACTED]. Saving without changes keeps them; to edit the text, type those values again or remove them.",
+    "ctx.instructionsNote": "They apply from the next request, also mid-answer. Save an empty field to clear them. Known secret values are stored as [REDACTED].",
+    "ctx.instructionsLabel": "Instructions",
+    "ctx.instructionsPlaceholder": "e.g. Answer in English. Run the tests before changing code.",
+    "ctx.instructionsEdit": "Edit this session's instructions",
+    "ctx.instructionsSaved": "Instructions saved ({title})",
+    "ctx.instructionsCleared": "Instructions cleared ({title})",
+    "ctx.compactTitle": "Compact context — {title}",
+    "ctx.compactLead": "Replaces older messages with a summary to make the context smaller. Recent messages stay as they are.",
+    "ctx.compactNote": "The summary is a model request and costs like one. While an answer runs it is placed between its steps. Stop cancels it too.",
+    "ctx.compactLabel": "What the summary should keep (optional)",
+    "ctx.compactPlaceholder": "e.g. the parser refactoring plan and what is left to do",
+    "ctx.compactOk": "Compact",
+    "ctx.compacting": "Compacting…",
+    "ctx.compacted": "Context compacted",
+    "ctx.nothing": "Nothing to compact: the context fits in the recent window",
+    "ctx.compactAborted": "Compaction cancelled",
+    "ctx.compactFailed": "Could not compact: {error}",
+    "ctx.resetTitle": "New context — {title}",
+    "ctx.resetLead": "The model no longer sees the earlier messages and starts fresh. Same session, same project.",
+    "ctx.resetWarn": "The earlier messages also leave this view (they stay stored).",
+    "ctx.resetNote": "A handoff note becomes the first message of the new context. While an answer runs it applies between its steps.",
+    "ctx.resetLabel": "Handoff note (optional)",
+    "ctx.resetPlaceholder": "e.g. what was done so far and what to do next",
+    "ctx.resetOk": "Start new context",
+    "ctx.resetDone": "Started a fresh context",
     "err.too_many_projects": "Too many projects (max {max})",
     "err.path_missing": "That folder doesn't exist",
     "err.path_exists": "Something with that name already exists",

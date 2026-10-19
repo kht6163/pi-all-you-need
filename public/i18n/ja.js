@@ -37,6 +37,9 @@
     "menu.archive": "アーカイブ", // SHORT
     "menu.unarchive": "復元", // SHORT
     "menu.delete": "削除", // SHORT
+    "menu.instructions": "指示",
+    "menu.compact": "コンテキストを要約",
+    "menu.reset": "新しいコンテキスト",
     "session.checkFailed": "セッション #{id} の状態を確認できませんでした ({error})。再接続を試みます。",
     "archived.loadFailed": "アーカイブ済みのセッションを読み込めませんでした: {error}",
     "rename.failed": "名前を変更できませんでした: {error}",
@@ -54,6 +57,7 @@
     "status.idle": "待機中", // SHORT
     "status.working": "作業中", // SHORT
     "status.reconnecting": "再接続中…", // SHORT
+    "status.compacting": "要約中…",
     "model.unset": "モデル未設定",
     "model.none": "なし",
     "settings.open": "設定",
@@ -96,6 +100,7 @@
     "theme.system": "システム", // SHORT
     "settings.busyHint": "エージェントの作業中に Enter で送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
     "pill.archived": "アーカイブ済", // SHORT
+    "pill.instructions": "指示",
     "session.lastModel": "このセッションの最後のモデル: {model}",
 
     // empty state
@@ -175,6 +180,7 @@
     "note.cut_off": "回答が途中で途切れました。再試行はしていません",
     "note.compaction": "以前のメッセージを要約しました",
     "note.reset": "新しいコンテキストで開始しました",
+    "note.reset_handoff": "新しいコンテキストで開始しました。引き継ぎメモ:",
     "stop": "停止",
     "stop.withQueue": "停止 (待機中のメッセージも取り消されます)",
     "stop.failed": "停止に失敗: {error}",
@@ -228,6 +234,7 @@
     "meter.compact": "自動要約: {tokens} トークンから",
     "meter.detail": "入力 {input} · 出力 {output} · キャッシュ読み取り {cacheRead} · キャッシュ書き込み {cacheWrite}",
     "meter.cost": "コスト {cost} (models.json の単価に基づく)",
+    "meter.clickCompact": "クリックすると今すぐコンテキストを要約できます",
 
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "CLIProxyAPI のアドレスと API キーを入力すると、使えるモデルをすべて読み込みます。",
@@ -342,6 +349,42 @@
     "err.project_delete_failed": "すべてのセッションを削除できなかったため、プロジェクトは残しました ({total} 件中 {deleted} 件削除済み)",
     "err.bad_remove_mode": "削除リクエストが正しくありません",
     "err.project_changed": "確認中にセッション数が変わりました (アクティブ {active}、アーカイブ {archived})",
+    "err.text_too_long": "長すぎます (最大 {max} 文字)",
+    "err.bad_text": "テキストを読み取れません",
+    "err.compacting": "すでに要約中です。終わってから再試行してください",
+    "err.instructions_masked": "隠された部分 ([REDACTED]) が残っています。実際の値を入力し直すか、その部分を削除してから保存してください",
+    "ctx.cancel": "キャンセル",
+    "ctx.save": "保存",
+    "ctx.count": "{count} / {max} 文字",
+    "ctx.loadFailed": "読み込めませんでした: {error}",
+    "ctx.instructionsTitle": "指示 — {title}",
+    "ctx.instructionsLead": "このセッションのすべてのリクエストでモデルに送る指示です。piayn のプロンプトとプロジェクトの AGENTS.md の後に付きます。",
+    "ctx.instructionsMasked": "一部の値は [REDACTED] として隠されています。変更せずに保存すれば元の値が保たれますが、編集するには隠された部分を実際の値で入力し直すか削除してください。",
+    "ctx.instructionsNote": "次のリクエストから適用されます (回答中でも)。空にして保存すると消えます。既知のシークレット値は [REDACTED] として保存されます。",
+    "ctx.instructionsLabel": "指示",
+    "ctx.instructionsPlaceholder": "例: 日本語で答える。コードを変える前にテストを実行する。",
+    "ctx.instructionsEdit": "このセッションの指示を編集",
+    "ctx.instructionsSaved": "指示を保存しました ({title})",
+    "ctx.instructionsCleared": "指示を消しました ({title})",
+    "ctx.compactTitle": "コンテキストを要約 — {title}",
+    "ctx.compactLead": "古いメッセージを要約に置き換えてコンテキストを小さくします。最近のメッセージはそのまま残ります。",
+    "ctx.compactNote": "要約もモデルへのリクエストなので費用がかかります。回答中ならステップの合間に入ります。停止すると要約も取り消されます。",
+    "ctx.compactLabel": "要約で残したい内容 (任意)",
+    "ctx.compactPlaceholder": "例: パーサーのリファクタリング計画と残りの作業",
+    "ctx.compactOk": "要約",
+    "ctx.compacting": "要約しています…",
+    "ctx.compacted": "コンテキストを要約しました",
+    "ctx.nothing": "要約するものがありません。コンテキストは直近の範囲に収まっています",
+    "ctx.compactAborted": "要約は取り消されました",
+    "ctx.compactFailed": "要約できませんでした: {error}",
+    "ctx.resetTitle": "新しいコンテキスト — {title}",
+    "ctx.resetLead": "モデルはこれまでのメッセージを見なくなり、新しく始めます。同じセッション、同じプロジェクトです。",
+    "ctx.resetWarn": "これまでのメッセージはこの画面からも消えます (データは保存されたままです)。",
+    "ctx.resetNote": "引き継ぎメモを書くと新しいコンテキストの最初のメッセージになります。回答中ならステップの合間に適用されます。",
+    "ctx.resetLabel": "引き継ぎメモ (任意)",
+    "ctx.resetPlaceholder": "例: ここまでの作業と次にやること",
+    "ctx.resetOk": "新しいコンテキストを開始",
+    "ctx.resetDone": "新しいコンテキストで開始しました",
     "err.too_many_projects": "プロジェクトが多すぎます (最大 {max} 件)",
     "err.path_missing": "フォルダーがありません",
     "err.path_exists": "同じ名前のものがすでにあります",

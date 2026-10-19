@@ -51,6 +51,9 @@
     "menu.archive": "보관", // SHORT
     "menu.unarchive": "보관 해제", // SHORT
     "menu.delete": "삭제", // SHORT
+    "menu.instructions": "지시사항",
+    "menu.compact": "컨텍스트 요약",
+    "menu.reset": "새 컨텍스트",
     "session.checkFailed": "세션 #{id} 상태를 확인하지 못했어요 ({error}). 다시 연결을 시도합니다.",
     "archived.loadFailed": "보관된 세션을 불러오지 못했어요: {error}",
     "rename.failed": "이름을 바꾸지 못했어요: {error}",
@@ -68,6 +71,7 @@
     "status.idle": "대기", // SHORT
     "status.working": "작업 중", // SHORT
     "status.reconnecting": "재연결 중…", // SHORT
+    "status.compacting": "요약 중…",
     "model.unset": "모델 미설정",
     "model.none": "없음",
     "settings.open": "설정",
@@ -110,6 +114,7 @@
     "theme.system": "시스템", // SHORT
     "settings.busyHint": "에이전트가 일하는 동안 Enter로 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
     "pill.archived": "보관됨", // SHORT
+    "pill.instructions": "지시사항",
     "session.lastModel": "이 세션의 마지막 모델: {model}",
 
     // empty state
@@ -189,6 +194,7 @@
     "note.cut_off": "답변이 중간에 끊겼어요. 다시 시도하지 않았어요",
     "note.compaction": "이전 메시지를 요약했어요",
     "note.reset": "새 컨텍스트로 시작했어요",
+    "note.reset_handoff": "새 컨텍스트로 시작했어요. 이어받은 메모:",
     "stop": "정지",
     "stop.withQueue": "정지 (대기 중인 메시지도 취소돼요)",
     "stop.failed": "정지 실패: {error}",
@@ -242,6 +248,7 @@
     "meter.compact": "자동 요약: {tokens} 토큰부터",
     "meter.detail": "입력 {input} · 출력 {output} · 캐시 읽기 {cacheRead} · 캐시 쓰기 {cacheWrite}",
     "meter.cost": "비용 {cost} (models.json 단가 기준)",
+    "meter.clickCompact": "클릭하면 컨텍스트를 지금 요약할 수 있어요",
 
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "CLIProxyAPI 주소와 API 키를 넣으면 쓸 수 있는 모델을 모두 불러와요.",
@@ -356,6 +363,42 @@
     "err.project_delete_failed": "세션을 모두 삭제하지 못해 프로젝트를 남겼어요 ({total}개 중 {deleted}개 삭제됨)",
     "err.bad_remove_mode": "잘못된 삭제 요청이에요",
     "err.project_changed": "확인하는 사이 세션 수가 바뀌었어요 (활성 {active}, 보관 {archived})",
+    "err.text_too_long": "너무 길어요 (최대 {max}자)",
+    "err.bad_text": "텍스트를 읽을 수 없어요",
+    "err.compacting": "이미 요약 중이에요. 끝난 뒤 다시 시도하세요",
+    "err.instructions_masked": "가려진 부분([REDACTED])이 남아 있어요. 실제 값을 다시 입력하거나 그 부분을 지운 뒤 저장하세요",
+    "ctx.cancel": "취소",
+    "ctx.save": "저장",
+    "ctx.count": "{count} / {max}자",
+    "ctx.loadFailed": "불러오지 못했어요: {error}",
+    "ctx.instructionsTitle": "지시사항 — {title}",
+    "ctx.instructionsLead": "이 세션의 모든 요청에서 모델에게 함께 보내는 지시사항이에요. piayn 기본 프롬프트와 프로젝트 AGENTS.md 뒤에 붙어요.",
+    "ctx.instructionsMasked": "일부 값이 [REDACTED]로 가려져 있어요. 그대로 저장하면 원래 값이 유지되지만, 내용을 고치려면 가려진 부분을 실제 값으로 다시 입력하거나 지워야 해요.",
+    "ctx.instructionsNote": "다음 요청부터 적용돼요(답변 중이어도). 비우고 저장하면 지워져요. 알려진 비밀 값은 [REDACTED]로 저장돼요.",
+    "ctx.instructionsLabel": "지시사항",
+    "ctx.instructionsPlaceholder": "예: 답변은 한국어로. 테스트를 먼저 돌려 보고 고칠 것.",
+    "ctx.instructionsEdit": "이 세션의 지시사항 편집",
+    "ctx.instructionsSaved": "지시사항을 저장했어요 ({title})",
+    "ctx.instructionsCleared": "지시사항을 지웠어요 ({title})",
+    "ctx.compactTitle": "컨텍스트 요약 — {title}",
+    "ctx.compactLead": "오래된 메시지를 요약으로 바꿔 컨텍스트를 줄여요. 최근 메시지는 그대로 남아요.",
+    "ctx.compactNote": "요약도 모델 요청이라 비용이 들어요. 답변 중이면 다음 단계 사이에 들어가요. 중지하면 요약도 취소돼요.",
+    "ctx.compactLabel": "요약에서 챙길 내용 (선택)",
+    "ctx.compactPlaceholder": "예: 파서 리팩터링 계획과 남은 할 일",
+    "ctx.compactOk": "요약",
+    "ctx.compacting": "요약하는 중이에요…",
+    "ctx.compacted": "컨텍스트를 요약했어요",
+    "ctx.nothing": "요약할 것이 없어요. 컨텍스트가 최근 범위 안에 들어가요",
+    "ctx.compactAborted": "요약이 취소됐어요",
+    "ctx.compactFailed": "요약하지 못했어요: {error}",
+    "ctx.resetTitle": "새 컨텍스트 — {title}",
+    "ctx.resetLead": "모델이 이전 메시지를 더 이상 보지 않고 새로 시작해요. 같은 세션, 같은 프로젝트예요.",
+    "ctx.resetWarn": "이전 메시지는 이 화면에서도 사라져요(데이터는 저장된 채로 남아요).",
+    "ctx.resetNote": "이어받을 메모를 적으면 새 컨텍스트의 첫 메시지가 돼요. 답변 중이면 다음 단계 사이에 적용돼요.",
+    "ctx.resetLabel": "이어받을 메모 (선택)",
+    "ctx.resetPlaceholder": "예: 지금까지 한 일과 다음 할 일",
+    "ctx.resetOk": "새 컨텍스트 시작",
+    "ctx.resetDone": "새 컨텍스트로 시작했어요",
     "err.too_many_projects": "프로젝트가 너무 많아요 (최대 {max}개)",
     "err.path_missing": "폴더가 없어요",
     "err.path_exists": "같은 이름이 이미 있어요",

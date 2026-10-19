@@ -353,6 +353,10 @@ export function maskingModels<M extends object>(models: M): M {
 //   "STUB_REASONING"   -> "reasoning=<reasoning option it was called with, or off>" (checks --thinking end to end)
 //   "STUB_CWD"         -> "cwd=<the system prompt's cwd section>" (the folder the model is told it works in)
 //   "STUB_CONTEXT"     -> "context=<the system prompt's project_context section, or (none)>" (AGENTS.md / CLAUDE.md)
+//   "STUB_INSTRUCTIONS" -> "instructions=<the system prompt's instructions section, or (none)>" (per-session instructions)
+//   "STUB_BIG:<text>"  -> "big <n>" (n = the message's length): a large message with a short answer (compaction tests)
+//   a compaction's summarization request (pi-durable's summarizer system prompt) -> "stub summary: focus=<the
+//   "Additional focus" of a manual compaction, or none>"
 //   "STUB_CODE:<js>"   -> calls codemode with <js> as the script (the rest of the message, newlines kept)
 //   "STUB_TOOLS"       -> "tools=<offered tool names, comma-separated> codemode=<yes|no>" (the <codemode> section)
 //   anything else      -> "stub reply: <the input>"
@@ -366,6 +370,13 @@ function stubReply(context: any, options?: any) {
   const msgs = all.filter((m: any) => m?.role !== "system");
   const last = msgs[msgs.length - 1];
   const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
+  // pi-durable's compaction summarizer (harness/compaction.js SUMMARIZATION_SYSTEM_PROMPT): a short summary that names
+  // the focus it was given, so a test can see a manual compaction's instructions arrive
+  // (its system prompt is the request's first message, role "system", not context.systemPrompt)
+  if ([String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map(textOfMsg)].some((t) => /^You are a context summarization assistant/.test(t))) {
+    const focus = /\n\nAdditional focus: ([\s\S]*)$/.exec(textOfMsg(lastUser));
+    return fauxAssistantMessage(`stub summary: focus=${focus ? focus[1].trim() : "none"}`);
+  }
   const readEdit = /^STUB_READ_EDIT:(\S+)$/.exec(textOfMsg(lastUser).trim());
   if (readEdit && last?.role === "toolResult" && last.toolName === "read") {
     // Like a model: take the first line exactly as the read result showed it and edit it.
@@ -403,6 +414,15 @@ function stubReply(context: any, options?: any) {
     const found = [...texts.join("\n").matchAll(/<project_context>\n([\s\S]*?)\n<\/project_context>/g)];
     return fauxAssistantMessage(`context=${found.length ? found[found.length - 1][1] : "(none)"}`);
   }
+  if (input.trim() === "STUB_INSTRUCTIONS") { // like STUB_CONTEXT, for the instructions section (pi.agent.instructions)
+    const texts = [String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map((m: any) => `${textOfMsg(m)}\n${m.sections?.instructions ?? ""}`)];
+    const found = [...texts.join("\n").matchAll(/<instructions>\n([\s\S]*?)\n<\/instructions>/g)];
+    // a patch that removed the section (null) after it was set: the last word is the removal
+    const removed = all.some((m: any) => m?.role === "system" && m.sections && "instructions" in m.sections && m.sections.instructions === null);
+    const lastPatch = [...all].reverse().find((m: any) => m?.role === "system" && m.sections && "instructions" in m.sections);
+    return fauxAssistantMessage(`instructions=${lastPatch && lastPatch.sections.instructions === null && removed ? "(none)" : found.length ? found[found.length - 1][1] : "(none)"}`);
+  }
+  if (input.startsWith("STUB_BIG:")) return fauxAssistantMessage(`big ${input.length}`);
   const code = /^STUB_CODE:([\s\S]+)$/.exec(input.trim());
   if (code) return fauxAssistantMessage(fauxToolCall("codemode", { code: code[1] }), { stopReason: "toolUse" });
   if (input.trim() === "STUB_TOOLS") {

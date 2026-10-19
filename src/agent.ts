@@ -774,6 +774,138 @@ export async function stoppedTasks(agent: Agent, conv: any): Promise<Set<number>
   return new Set((Array.isArray(meta?.stoppedTasks) ? meta.stoppedTasks : []).map(Number));
 }
 
+// ---- the session's context by hand (Stage 2.2d; adapted from pi-pocket (MIT) commands.ts compact / reset /
+// setInstructions): pi-durable's Conversation.compact / reset / configure({instructions}). None of them is refused while
+// the session works, as in pi-pocket: a manual compaction summarizes while the answer goes on and places its summary at
+// the next boundary, a reset is placed at the next boundary, new instructions apply from the next request (a section
+// patch). Refused: a second manual compaction while one runs (two summaries would race), and (server.ts) a compaction
+// without a usable model, like a send.
+
+/** Longest instructions for the model, and longest focus of a manual compaction (pi-pocket's MAX_INSTRUCTIONS). */
+export const MAX_INSTRUCTIONS = 8000;
+/** Longest handoff note carried into a new context (pi-pocket's MAX_HANDOFF). */
+export const MAX_HANDOFF = 20_000;
+/** A compact / reset / instructions request the server refuses: {error, code, params?} with this status. */
+export class ContextRefused extends Error {
+  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+}
+/**
+ * One of the three texts, checked before anything is written: absent / null is "", anything else must be a string;
+ * trimmed; at most `max` characters (413 text_too_long {max}); fully scannable for secrets (fail closed, as messages).
+ * The caller masks it (maskExec) before pi-durable stores it.
+ */
+export function contextText(raw: unknown, field: string, max: number): string {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw !== "string") throw new ContextRefused(`${field} must be text`, "bad_text", 400);
+  const t = raw.trim();
+  if (t.length > max) throw new ContextRefused(`${field} is longer than ${max} characters`, "text_too_long", 413, { max });
+  if (scanExhausted(t)) throw new ContextRefused(`${field} cannot be scanned for secrets`, "input_unscannable", 400);
+  return t;
+}
+/** The meta check of every action: SessionGone when the session was deleted meanwhile (read-only commit). */
+async function requireLive(conv: any): Promise<void> {
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+  }, context);
+}
+/** Whether a compaction (manual or automatic) is running in the session (pi.live compactions). */
+async function compactionRunning(conv: any): Promise<boolean> {
+  return conv.commit(async (tx: any) => ((await tx.doc(LiveDoc, conv.id)).compactions ?? []).length > 0, context);
+}
+
+/**
+ * Start a manual compaction; returns its task id. Under the session lock: the model and level a send would use now are
+ * applied first (chooseNext; the code mode only when idle, as sendMessage), so the summary is written by the session's
+ * current model, not a stale one (a session that follows the default stores the default of its last send). `raw` is an
+ * optional focus for the summary (pi-durable appends it as "Additional focus: ..."). 409 compacting while one runs.
+ * Stop (conv.abort) also aborts it: a manual compaction is not a background task.
+ */
+export async function compactSession(agent: Pick<Agent, "chooseNext">, conv: any, raw: unknown): Promise<number> {
+  const focus = contextText(raw, "instructions", MAX_INSTRUCTIONS);
+  return withSessionLock(String(conv.id), async () => {
+    const cur = await conv.agent(context);
+    const { modelSet, own } = await readModelChoice(conv, cur); // SessionGone when deleted
+    if (await compactionRunning(conv)) throw new ContextRefused("a compaction is already running", "compacting", 409);
+    const want = agent.chooseNext(cur, modelSet, own);
+    const change: Record<string, unknown> = {};
+    if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel;
+    if (want.model && (cur.model?.provider !== want.model.provider || cur.model?.modelId !== want.model.modelId)) change.model = { provider: want.model.provider, modelId: want.model.modelId };
+    const cm = want.codeModeChange && !(await sessionBusy(conv)) ? want.codeModeChange : undefined;
+    if (change.thinkingLevel || change.model || cm) await conv.configure({ ...change, ...(cm ?? {}) }, context);
+    return Number(await conv.compact(focus ? maskExec(focus) : undefined, context));
+  });
+}
+
+/** How a manual compaction went, as far as known after waiting: "started" while it still summarizes. */
+export type CompactOutcome = { outcome: "done" | "nothing" | "failed" | "aborted" | "started"; error?: string };
+/**
+ * Wait up to `ms` for compaction `taskId` (outside the session lock). "Nothing to compact" leaves no entry and no
+ * failure behind, so only this answer can say it; it is decided in the first phase, without a model call, so it comes
+ * well within the wait. A longer summary goes on: the state's `compacting` and `compactionFailure` follow it.
+ */
+export async function compactOutcome(agent: Pick<Agent, "harness">, taskId: number, ms = 2500): Promise<CompactOutcome> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settled: any = await Promise.race([
+    agent.harness.waitForTask(taskId as any, context).catch(() => undefined),
+    new Promise((r) => { timer = setTimeout(() => r(undefined), ms); }),
+  ]);
+  clearTimeout(timer);
+  const o = settled?.state?.outcome;
+  if (!o) return { outcome: "started" };
+  if (o.status === "completed") return { outcome: o.result?.entryId === undefined && o.result?.submissionId === undefined ? "nothing" : "done" };
+  if (o.status === "failed") return { outcome: "failed", error: maskAll(String(o.error?.message ?? "")).slice(0, 300) };
+  return { outcome: "aborted" };
+}
+
+/**
+ * Start a new context: the model no longer sees what came before (the transcript keeps it; the UI shows the active
+ * context only, so the earlier messages leave the view too). `raw`: an optional handoff note, the new context's first
+ * user message. While the session works pi-durable places it at the next boundary.
+ */
+export async function resetSession(conv: any, raw: unknown): Promise<void> {
+  const handoff = contextText(raw, "handoff", MAX_HANDOFF);
+  await withSessionLock(String(conv.id), async () => {
+    await requireLive(conv);
+    await conv.reset(handoff ? maskExec(handoff) : undefined, context);
+  });
+}
+
+/**
+ * The session's instructions for the model, display-masked ("" when none). `masked`: the display mask hid parts of the
+ * stored text (a key-like value, a URL password or ?token= parameter typed in on purpose), which the editor cannot show.
+ */
+export async function sessionInstructions(conv: any): Promise<{ text: string; masked: boolean }> {
+  const stored = String((await conv.agent(context))?.instructions ?? "");
+  const text = maskAll(stored);
+  return { text, masked: text !== stored };
+}
+const redactions = (s: string) => s.split("[REDACTED]").length - 1;
+/**
+ * Set what the model is told in every request of this session, after piayn's own sections (pi-durable renders
+ * pi.agent.instructions as the last section, `instructions`). "" clears them. Stored execution-masked (a known secret
+ * becomes [REDACTED]); unchanged text writes nothing (each change is a prompt patch, which restarts the provider's
+ * prompt cache). The editor gets the text display-masked (sessionInstructions): sending that back unchanged keeps the
+ * stored values; an edit that keeps a display-masked part (more [REDACTED] than stored) is refused
+ * (instructions_masked), since the literal would replace the real value. Returns the stored text, display-masked.
+ */
+export async function setSessionInstructions(conv: any, raw: unknown): Promise<string> {
+  if (typeof raw !== "string") throw new ContextRefused("text must be text", "bad_text", 400);
+  const text = contextText(raw, "instructions", MAX_INSTRUCTIONS);
+  return withSessionLock(String(conv.id), async () => {
+    await requireLive(conv);
+    const before = String((await conv.agent(context))?.instructions ?? "");
+    const shown = maskAll(before);
+    if (text === shown) return shown; // the editor's text back unchanged
+    if (shown !== before && redactions(text) > redactions(before)) {
+      throw new ContextRefused("the instructions keep hidden ([REDACTED]) parts", "instructions_masked", 400);
+    }
+    const stored = text ? maskExec(text) : "";
+    if (stored !== before) await conv.configure({ instructions: stored || null }, context);
+    return maskAll(stored);
+  });
+}
+
 /**
  * Withdraw queued (not yet placed) messages: the one with submission id `id`, or all. Returns how many were withdrawn;
  * 0 for an id that was already placed, already withdrawn or belongs to another session (the inbox doc is per
@@ -928,7 +1060,11 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
         : "error";
       if (tool) Object.assign(tool, { status, output }, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
     } else if (entry.kind === "pi.compaction") items.push({ type: "note", code: "compaction", text: "Older messages were summarized." });
-    else if (entry.kind === "pi.reset") items.push({ type: "note", code: "reset", text: "Started a fresh context." });
+    else if (entry.kind === "pi.reset") {
+      // a reset with a handoff note carries it as its user message (resetSession): shown under the note
+      const handoff = message ? textOf(message.content) : "";
+      items.push({ type: "note", code: "reset", text: "Started a fresh context.", ...(handoff ? { handoff } : {}) });
+    }
   });
   if (live.generation?.message) assistant(live.generation.message, true);
   for (const running of live.tools ?? []) {
@@ -957,10 +1093,21 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   const thinking = String(value.docs?.["pi.agent"]?.thinkingLevel ?? "off");
   // Mask first, then truncate: a cut must never split a secret so that the pattern no longer matches.
   // usage: numbers only (maskDeep leaves them alone), see usageSummary.
-  const masked = maskDeep({ busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", thinking, items, usage: usageSummary(value, opts) });
+  // compacting: a compaction runs (manual or automatic); compactionFailure: the newest failed one, kept by pi-durable
+  // until a compaction succeeds (the UI shows each task's once). instructions: whether the session has its own (never
+  // the text: state is resent on every change; GET /instructions has it).
+  const failure = live.compactionFailure;
+  const masked = maskDeep({
+    busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", thinking, items, usage: usageSummary(value, opts),
+    compacting: (live.compactions ?? []).length > 0,
+    ...(failure ? { compactionFailure: { taskId: Number(failure.taskId), reason: String(failure.reason ?? ""), error: String(failure.error ?? "") } } : {}),
+    instructions: typeof value.docs?.["pi.agent"]?.instructions === "string" && value.docs["pi.agent"].instructions !== "",
+  });
+  if (masked.compactionFailure) masked.compactionFailure.error = masked.compactionFailure.error.slice(0, 300);
   for (const item of masked.items) {
     if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string") c.output = c.output.slice(-2000);
     if (item.type === "tool" && typeof item.output === "string") item.output = item.output.slice(-8000);
+    else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change
     else if (item.queued && typeof item.text === "string" && item.text.length > 4000) item.text = `${item.text.slice(0, 4000)}…`;
   }
