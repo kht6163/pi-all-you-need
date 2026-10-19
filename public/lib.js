@@ -28,9 +28,10 @@
 
   /**
    * Keyed in-place update of parent's children: nodes are matched by node.dataset.key; a node whose signature changed
-   * is passed to update(node, item); new keys get make(item, key); vanished keys are removed; order is fixed with the
-   * fewest insertBefore calls for append-mostly lists. Unchanged nodes are not touched at all (open <details>, text
-   * selection and scroll inside them survive). Returns counts for tests.
+   * is passed to update(node, item); new keys get make(item, key, parent); vanished keys are removed; order is fixed
+   * with the fewest insertBefore calls for append-mostly lists. Unchanged nodes are not touched at all (open <details>,
+   * text selection and scroll inside them survive). A vanished node that make / update moved elsewhere (a tool-call
+   * group adopting its members, adoptNodes) is left where it went. Returns counts for tests.
    */
   function reconcile(parent, keys, items, sigs, make, update) {
     const old = new Map();
@@ -43,20 +44,32 @@
         old.delete(keys[i]);
         if (node.__sig !== sigs[i]) { update(node, items[i]); stats.updated++; } else stats.kept++;
       } else {
-        node = make(items[i], keys[i]);
+        node = make(items[i], keys[i], parent);
         node.dataset.key = keys[i];
         stats.created++;
       }
       node.__sig = sigs[i];
       want.push(node);
     }
-    for (const n of old.values()) { n.remove(); stats.removed++; }
+    for (const n of old.values()) if (n.parentNode === parent) { n.remove(); stats.removed++; }
     let cur = parent.firstChild;
     for (const n of want) {
       if (n === cur) cur = n.nextSibling;
       else { parent.insertBefore(n, cur); stats.placed++; }
     }
     return stats;
+  }
+  /**
+   * Moves `from`'s children keyed by one of `keys` (dataset.key) into `to`, the same node objects: a card that joins a
+   * tool-call group keeps what lives only on its node (opened by hand, a folded code block, scroll inside it). Order
+   * is left to the reconcile of `to` that follows. Returns how many moved.
+   */
+  function adoptNodes(from, keys, to) {
+    if (!from || !to || from === to) return 0;
+    const want = new Set(keys);
+    let moved = 0;
+    for (const c of Array.from(from.children)) if (c.dataset && want.has(c.dataset.key)) { to.appendChild(c); moved++; }
+    return moved;
   }
 
 
@@ -315,6 +328,84 @@
     const verb = tool ? t(tool.verb) : item.name || t("tool.verb.generic");
     return { icon: tool ? tool.icon : "wrench", verb, statusIcon: st.icon, target, chip, count, badge: st.badge ? t(st.badge) : "", tone: st.tone || "" };
   }
+
+  // ---- tool-call groups (Stage 2.5h; the idea and the summary line adapted from pi-pocket (MIT) web/turns.js
+  // summarize and transcript.js ActivityGroup) -------------------------------------------------------------------------
+  /** How a group's line counts a kind of call: its dictionary key, and the argument that makes two calls one thing. */
+  const GROUP_KINDS = {
+    read: { key: "toolGroup.read", by: "path" }, edit: { key: "toolGroup.edit", by: "path" }, write: { key: "toolGroup.write", by: "path" },
+    bash: { key: "toolGroup.bash" }, codemode: { key: "toolGroup.codemode" },
+  };
+  /**
+   * A group's calls in one line, in the order the model first did each kind: "Read 5 files, edited 2 files, ran 3
+   * commands". Files are counted once per path (reading a.ts twice is one file), commands and scripts per call, any
+   * other tool as "used <name> N times". Also how many calls failed (error), were interrupted (a stopped turn: a
+   * warning on the cards, not a failure) and still run (pending, running). Only tool items count; the line carries no
+   * arguments, only counts and tool names.
+   */
+  function groupSummary(members) {
+    const parts = new Map();
+    let tools = 0, failed = 0, interrupted = 0, running = 0;
+    for (const it of members || []) {
+      if (!it || it.type !== "tool") continue;
+      tools++;
+      if (it.status === "error") failed++;
+      if (it.status === "interrupted") interrupted++;
+      if (it.status === "pending" || it.status === "running") running++;
+      const name = typeof it.name === "string" && it.name ? it.name : t("tool.verb.generic");
+      const kind = Object.hasOwn(GROUP_KINDS, name) ? GROUP_KINDS[name] : null;
+      const id = kind ? kind.key : `other:${name}`;
+      let p = parts.get(id);
+      if (!p) parts.set(id, (p = { key: kind ? kind.key : "toolGroup.other", name, things: new Set(), calls: 0 }));
+      const by = kind && kind.by && it.args ? it.args[kind.by] : undefined;
+      if (typeof by === "string" && by) p.things.add(by); else p.calls++;
+    }
+    const list = [...parts.values()];
+    let text = list.map((p) => t(p.key, { count: p.things.size + p.calls, name: p.name })).join(t("toolGroup.sep"));
+    // a sentence's first letter ("Read 2 files"; a no-op in Korean, Japanese and Chinese), but never a tool's own name
+    if (list.length && !(list[0].key === "toolGroup.other" && text.startsWith(list[0].name))) text = text.charAt(0).toUpperCase() + text.slice(1);
+    return { text, tools, failed, interrupted, running };
+  }
+  /** Fewest tool calls in a row that fold under a group's line (one card is already one line). */
+  const GROUP_MIN = 2;
+  /**
+   * The log's items with each run of GROUP_MIN or more tool calls in a row (thinking between and just before them
+   * included) replaced by one group item {type: "group",
+   * members, memberKeys, live, recent}. `keys` are the flat items' keys (itemKeys): the members keep them (the group's
+   * body is reconciled with them), and the group is keyed "g:" + its first call's key, which stays the same while the
+   * group grows and when a live answer is stored. live: a call is still pending or running. recent: after the last
+   * (not queued) user message (`recent: false`: never, for earlier messages). Anything else (text, a note, a user
+   * message, the working row, queued inputs) ends a run. Thinking after the run's last call stays in the group while
+   * nothing but the working row, queued inputs or the end follows (the model is still between steps: a next call
+   * would take it in anyway), and goes on alone once text or a note follows (it leads into the answer); so it leaves
+   * the group's body once per run, not once per step. Returns {items, keys}.
+   */
+  function groupItems(items, keys, opts) {
+    const allowRecent = !(opts && opts.recent === false);
+    let lastUser = -1;
+    items.forEach((it, i) => { if (it && it.type === "user" && !it.queued) lastUser = i; });
+    const inRun = (it) => !!it && !it.queued && (it.type === "tool" || it.type === "thinking");
+    const out = [], outKeys = [];
+    let i = 0;
+    while (i < items.length) {
+      if (!inRun(items[i])) { out.push(items[i]); outKeys.push(keys[i]); i++; continue; }
+      let j = i, lastTool = -1, firstTool = -1, n = 0;
+      for (; j < items.length && inRun(items[j]); j++) if (items[j].type === "tool") { lastTool = j; if (firstTool < 0) firstTool = j; n++; }
+      if (n >= GROUP_MIN) {
+        const after = items[j], end = !after || after.type === "working" || after.queued ? j : lastTool + 1;
+        const members = items.slice(i, end), memberKeys = keys.slice(i, end);
+        const live = members.some((m) => m.type === "tool" && (m.status === "pending" || m.status === "running"));
+        out.push({ type: "group", members, memberKeys, live, recent: allowRecent && i > lastUser });
+        outKeys.push(`g:${keys[firstTool]}`);
+        i = end; // (a trailing thinking item before the answer goes on alone)
+      } else {
+        for (; i < j; i++) { out.push(items[i]); outKeys.push(keys[i]); }
+      }
+    }
+    return { items: out, keys: outKeys };
+  }
+  /** Whether a group shows its calls: while it runs and in the newest turn, unless toggled by hand (`chosen`). */
+  const groupOpen = (group, chosen) => (typeof chosen === "boolean" ? chosen : !!(group && (group.live || group.recent)));
 
   // ---- syntax highlighting ------------------------------------------------------------------------------------------
   // Offline, no library. One forward scan per block, no backtracking: every rule either consumes at least one character
@@ -2402,7 +2493,7 @@
     return c.unread > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
   }
 
-  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,

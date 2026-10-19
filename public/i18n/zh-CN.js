@@ -182,6 +182,15 @@
     "tool.showFullFailed": "无法加载完整输出：{error}",
     "tool.fullCut": "（仅显示前 1 MB）",
     "tool.callCut": "（仅显示最后 2,000 个字符）",
+    "toolGroup.read": "{count, plural, other {读取 # 个文件}}",
+    "toolGroup.edit": "{count, plural, other {编辑 # 个文件}}",
+    "toolGroup.write": "{count, plural, other {写入 # 个文件}}",
+    "toolGroup.bash": "{count, plural, other {运行 # 条命令}}",
+    "toolGroup.codemode": "{count, plural, other {运行 # 个脚本}}",
+    "toolGroup.other": "{count, plural, other {使用 {name} # 次}}",
+    "toolGroup.sep": "，",
+    "toolGroup.failed": "{count} 个失败", // SHORT
+    "toolGroup.interrupted": "{count} 个已中断", // SHORT
     "diff.label": "改动内容",
     "diff.more": "… {count, plural, other {还有 # 行}}",
 

@@ -243,7 +243,7 @@ describe("UI wiring (source checks)", () => {
 
   test("app.js: history is fetched by the oldest entry shown, kept in #hist, the reading position kept; full output on the card", () => {
     expect(app).toContain("/history?before=${before}");
-    expect(app).toContain('reconcile($("hist"), v.keys, items');
+    expect(app).toContain('reconcile($("hist"), shown.keys, shown.items');
     expect(app).toContain("log.scrollTop = log.scrollHeight - keep;");
     expect(app).toContain("resetEarlier(id);");
     expect(app).toContain("/api/sessions/${sid}/entry/${id}");

@@ -181,6 +181,15 @@
     "tool.showFullFailed": "Could not load the full output: {error}",
     "tool.fullCut": "(only the first 1 MB is shown)",
     "tool.callCut": "(only the last 2,000 characters are shown)",
+    "toolGroup.read": "{count, plural, one {read # file} other {read # files}}",
+    "toolGroup.edit": "{count, plural, one {edited # file} other {edited # files}}",
+    "toolGroup.write": "{count, plural, one {wrote # file} other {wrote # files}}",
+    "toolGroup.bash": "{count, plural, one {ran # command} other {ran # commands}}",
+    "toolGroup.codemode": "{count, plural, one {ran # script} other {ran # scripts}}",
+    "toolGroup.other": "{count, plural, one {used {name}} other {used {name} # times}}",
+    "toolGroup.sep": ", ",
+    "toolGroup.failed": "{count} failed", // SHORT
+    "toolGroup.interrupted": "{count} interrupted", // SHORT
     "diff.label": "Changes",
     "diff.more": "… {count, plural, one {# more line} other {# more lines}}",
 

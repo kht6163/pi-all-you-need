@@ -181,6 +181,15 @@
     "tool.showFullFailed": "出力全体を読み込めませんでした: {error}",
     "tool.fullCut": "(先頭の 1 MB のみ表示しています)",
     "tool.callCut": "(末尾の 2,000 文字のみ表示しています)",
+    "toolGroup.read": "{count, plural, other {ファイル # 件を読み取り}}",
+    "toolGroup.edit": "{count, plural, other {ファイル # 件を編集}}",
+    "toolGroup.write": "{count, plural, other {ファイル # 件を作成}}",
+    "toolGroup.bash": "{count, plural, other {コマンド # 件を実行}}",
+    "toolGroup.codemode": "{count, plural, other {スクリプト # 件を実行}}",
+    "toolGroup.other": "{count, plural, other {{name} を # 回使用}}",
+    "toolGroup.sep": "、",
+    "toolGroup.failed": "{count} 件失敗", // SHORT
+    "toolGroup.interrupted": "{count} 件中断", // SHORT
     "diff.label": "変更内容",
     "diff.more": "… {count, plural, other {あと#行}}",
 

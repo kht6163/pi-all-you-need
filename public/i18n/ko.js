@@ -195,6 +195,15 @@
     "tool.showFullFailed": "전체 출력을 불러오지 못했어요: {error}",
     "tool.fullCut": "(앞부분 1 MB만 보여요)",
     "tool.callCut": "(마지막 2,000자만 보여요)",
+    "toolGroup.read": "{count, plural, other {파일 #개 읽음}}",
+    "toolGroup.edit": "{count, plural, other {파일 #개 수정}}",
+    "toolGroup.write": "{count, plural, other {파일 #개 작성}}",
+    "toolGroup.bash": "{count, plural, other {명령 #개 실행}}",
+    "toolGroup.codemode": "{count, plural, other {스크립트 #개 실행}}",
+    "toolGroup.other": "{count, plural, other {{name} #회 사용}}",
+    "toolGroup.sep": ", ",
+    "toolGroup.failed": "{count}개 실패", // SHORT
+    "toolGroup.interrupted": "{count}개 중단됨", // SHORT
     "diff.label": "변경 내용",
     "diff.more": "… {count, plural, other {#줄 더}}",
 

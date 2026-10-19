@@ -1183,7 +1183,7 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1194,8 +1194,9 @@ function timeNode(at) {
   n.title = fullTime(at);
   return n;
 }
-function makeItem(item) {
+function makeItem(item, key, parent) {
   if (item.type === "working") { const n = el("div", "thinking live"); fillItem(n, item); return n; }
+  if (item.type === "group") return makeGroup(item, key, parent);
   const n = item.type === "tool" || item.type === "thinking" ? el("details") : el("div");
   // user toggled the card (its own summary, not a script call's error row): keep their choice
   if (n.tagName === "DETAILS") n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });
@@ -1262,6 +1263,7 @@ function fillItem(n, item) {
     return;
   }
   if (item.type === "tool") return fillTool(n, item);
+  if (item.type === "group") return fillGroup(n, item);
   if (item.type === "assistant") return fillAnswer(n, item);
   if (item.type === "thinking") return fillThinking(n, item);
   n.className = "note";
@@ -1454,6 +1456,52 @@ $("log").addEventListener("click", async (e) => {
   clearTimeout(b.__t);
   b.__t = setTimeout(() => { b.replaceChildren(icon("copy"), label); label.textContent = t("code.copy"); }, 1500);
 });
+
+// Tool-call group (Stage 2.5h; adapted from pi-pocket (MIT) transcript.js ActivityGroup): two or more tool calls in a
+// row (PiaynLib.groupItems) under one line, "Read 5 files, edited 2 files, ran 3 commands" (groupSummary), with a
+// failed-count badge (and an interrupted-count one: a stopped turn is a warning, as on the cards). Its calls (and the
+// thinking between them) are reconciled inside its body by their own keys, so open cards and streaming output behave as
+// in the log. Cards already in the log (the first call when a second arrives, thinking between steps) are moved into
+// the body first (adoptNodes), the same nodes: a card opened by hand stays open. Open while it runs and in the newest
+// turn (groupOpen), folded before; a click keeps the reader's choice for this session's group (groupChoice, by group
+// key) until a reload.
+const groupChoice = new Map();
+const groupChoiceKey = (n) => `${current}\u0000${n.dataset.key}`;
+function makeGroup(item, key, parent) {
+  const n = el("div", "tool-group");
+  n.dataset.key = key; // (before it is filled: the reader's choice is looked up by it)
+  const head = el("button", "tool-group-head");
+  head.type = "button";
+  head.addEventListener("click", () => {
+    const open = !n.classList.contains("open");
+    groupChoice.set(groupChoiceKey(n), open);
+    showGroup(n, open);
+  });
+  n.append(head, el("div", "tool-group-body"));
+  fillGroup(n, item, parent);
+  return n;
+}
+function showGroup(n, open) {
+  n.classList.toggle("open", open);
+  n.firstChild.setAttribute("aria-expanded", String(open));
+  n.lastChild.hidden = !open;
+}
+function fillGroup(n, item, parent = n.parentNode) {
+  const sm = groupSummary(item.members);
+  n.dataset.live = item.live ? "1" : "";
+  const head = n.firstChild, parts = [icon(item.live ? "loader" : "wrench", "st"), el("span", "tool-group-text", sm.text)];
+  if (sm.failed) parts.push(el("span", "badge badge-danger", t("toolGroup.failed", { count: sm.failed })));
+  if (sm.interrupted) parts.push(el("span", "badge badge-warning", t("toolGroup.interrupted", { count: sm.interrupted })));
+  parts.push(icon("chevron", "chev"));
+  head.replaceChildren(...parts);
+  head.title = sm.text;
+  showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n))));
+  const loc = I18N.locale() + new Date().toDateString();
+  // (a new group is not in the log yet: its reconcile passes the log as `parent`; the log's own reconcile then leaves
+  // the moved nodes where they went)
+  adoptNodes(parent, item.memberKeys, n.lastChild);
+  reconcile(n.lastChild, item.memberKeys, item.members, item.members.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+}
 
 // Tool card: <details> collapsed once completed, expanded while running and on failure (error / interrupted) unless
 // the user toggled it. Summary, diff and output are separate nodes, so streaming output only rewrites the output text.
@@ -1708,7 +1756,8 @@ function syncEarlier(state) {
   const v = earlierView(earlier.items, live);
   const items = v.items.map((it) => (it.type === "thinking" ? { ...it, open: false } : it));
   const loc = I18N.locale() + new Date().toDateString();
-  reconcile($("hist"), v.keys, items, items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  const shown = groupItems(items, v.keys, { recent: false }); // (earlier turns: folded unless opened)
+  reconcile($("hist"), shown.keys, shown.items, shown.items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
   // the button: before anything is loaded, while the state says there is more; after, while the server said so
   const more = liveMin !== undefined && (earlier.items.length ? earlier.hasMore : !!(state && state.earlier));
   const btn = $("earlier-btn");
@@ -2045,7 +2094,9 @@ function render(state) {
   // the locale is part of every signature: after a language switch each node is refilled in place (open cards stay open).
   // So is the local day: message times say "8:05" today and "yesterday at 8:05" after midnight (syncDayTimer).
   const loc = I18N.locale() + new Date().toDateString();
-  reconcile($("col"), keys, items, items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  // tool calls in a row fold under one line (Stage 2.5h): the group keeps its members' keys for its own body
+  const shown = groupItems(items, keys);
+  reconcile($("col"), shown.keys, shown.items, shown.items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
   syncEarlier(state);
   syncForked(state);
   syncDayTimer();
