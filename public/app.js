@@ -467,7 +467,7 @@ async function refreshSessions() {
   renderSessions();
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { $("title").textContent = t("session.new"); $("col").replaceChildren(); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
+  if (!current) { $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
 }
 // Keep "N minutes ago" current: only the time texts change, so focus, selection and the search box are untouched. The list is
 // rebuilt only when a session moves to another day group (after midnight) and nothing inside it has focus.
@@ -944,6 +944,7 @@ function forgetSession(id, render = true) {
   renderAttachments();
   $("title").textContent = t("session.new");
   $("col").replaceChildren();
+  resetEarlier(null);
   liveSeen = undefined; syncLiveTimer();
   $("meter").hidden = true;
   $("instr-chip").hidden = true;
@@ -977,6 +978,7 @@ function openSession(id, title) {
   hideEscHint();
   renderAttachments(); // drafts are per session
   $("col").replaceChildren(); // a different session: start from an empty log
+  resetEarlier(id);
   liveSeen = undefined; syncLiveTimer(); // (its working row starts its own clock)
   stick = true;
   setView(true);
@@ -1005,7 +1007,7 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1181,7 +1183,10 @@ async function withdraw(path, btn, quiet) {
   }
 }
 $("withdraw-all").onclick = () => current && withdraw("queue", null, true);
-$("col").addEventListener("click", async (e) => {
+// (on #log: the live items in #col and the earlier ones in #hist)
+$("log").addEventListener("click", async (e) => {
+  const full = e.target.closest(".tool-full");
+  if (full) { showFullOutput(full); return; }
   const w = e.target.closest(".q-withdraw");
   if (w) { if (!w.disabled && current) withdraw(`queue/${w.dataset.qid}`, w, false); return; }
   const a = e.target.closest(".ans-copy");
@@ -1216,6 +1221,7 @@ $("col").addEventListener("click", async (e) => {
 // Tool card: <details> collapsed once completed, expanded while running and on failure (error / interrupted) unless
 // the user toggled it. Summary, diff and output are separate nodes, so streaming output only rewrites the output text.
 function fillTool(n, item) {
+  n.__item = item; // (a "Show full output" refills the card with it)
   n.className = "tool";
   n.dataset.status = item.status;
   if (!n.dataset.user) n.open = toolOpen(item.status);
@@ -1238,11 +1244,44 @@ function fillTool(n, item) {
     const head = hunks.length ? [diffView(hunks)] : item.name === "bash" || item.name === "read" ? [] : [el("pre", "args", JSON.stringify(item.args ?? {}, null, 2))];
     body.replaceChildren(...head, ...(pre ? [pre] : []));
   }
-  const out = item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" ? "" : t("tool.noOutput"));
+  const out = toolOutput(body, item);
   let pre = body.querySelector(".term");
   if (!pre) pre = body.appendChild(el("pre", "term"));
   if (pre.textContent !== out) pre.textContent = out;
   pre.hidden = out === "";
+  syncFullButton(body, item);
+}
+// A clipped tool output (the server keeps its last 8000 characters: item.truncated) loads in full from the result's
+// entry (GET /api/sessions/:id/entry/<resultEntryId>, masked, at most 1 MiB) on "Show full output". The text is kept on
+// the card's body, so the state's ticks do not put the clipped one back.
+function toolOutput(body, item) {
+  const full = body.__full && body.__full.id === item.resultEntryId ? body.__full : null;
+  if (full) return full.cut ? `${full.text}\n${t("tool.fullCut")}` : full.text;
+  return item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" ? "" : t("tool.noOutput"));
+}
+function syncFullButton(body, item) {
+  const can = !!item.truncated && typeof item.resultEntryId === "number" && !(body.__full && body.__full.id === item.resultEntryId);
+  let b = body.querySelector(":scope > .tool-full");
+  if (!can) { if (b) b.remove(); return; }
+  // above the output: what is missing is its start
+  if (!b) { b = el("button", "tool-full"); b.type = "button"; }
+  const pre = body.querySelector(":scope > .term");
+  if (pre && b.nextSibling !== pre) pre.before(b); else if (!pre && !b.isConnected) body.append(b);
+  b.dataset.entry = String(item.resultEntryId);
+  b.textContent = t("tool.showFull");
+}
+async function showFullOutput(b) {
+  const card = b.closest("details.tool"), body = b.closest(".tool-body"), sid = current, id = Number(b.dataset.entry);
+  if (!card || !body || !sid || b.disabled) return;
+  b.disabled = true;
+  try {
+    const r = await api(`/api/sessions/${sid}/entry/${id}`);
+    if (current !== sid || !body.isConnected) return;
+    body.__full = { id, text: String(r.text ?? ""), cut: !!r.truncated };
+    fillTool(card, card.__item);
+  } catch (err) {
+    notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+  } finally { b.disabled = false; }
 }
 // Code mode card (a script): the highlighted script (the markdown code block: copy button, fold over 40 lines), the
 // script's tool calls (one row each, keyed by call id and updated in place: status, verb, target, duration, an error
@@ -1273,12 +1312,13 @@ function fillScript(body, item) {
   const rows = dropped ? [...calls.slice(0, CALL_ROWS_HEAD), { gap: dropped }, ...calls.slice(CALL_ROWS_HEAD)] : calls;
   const fillRow = (li, c) => { if (c.gap) li.textContent = t("tool.callsDropped", { count: c.gap }); else fillCall(li, c); };
   reconcile(list, rows.map((c) => (c.gap ? "gap" : `c:${c.id}`)), rows, rows.map((c) => loc + JSON.stringify(c)), (c) => { const li = el("li", c.gap ? "calls-more" : "call"); fillRow(li, c); return li; }, fillRow);
-  const out = item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" ? "" : t("tool.noOutput"));
+  const out = toolOutput(body, item);
   let pre = body.querySelector(":scope > .term");
   if (!pre) { pre = el("pre", "term"); body.append(pre); }
   pre.setAttribute("aria-label", t("tool.output"));
   if (pre.textContent !== out) pre.textContent = out;
   pre.hidden = out === "";
+  syncFullButton(body, item);
 }
 function fillCall(li, c) {
   const tool = TOOL[c.name];
@@ -1303,6 +1343,8 @@ function fillCall(li, c) {
       kids.push(det);
     }
   }
+  // (the server keeps a running call's last 2000 characters: truncated; no full one exists to load)
+  if (status === "running" && c.output && c.truncated) kids.push(el("div", "call-cut", t("tool.callCut")));
   if (status === "running" && c.output) kids.push(el("pre", "term mini", c.output));
   // an open error stays open across updates of the row
   const wasOpen = li.querySelector(".call-err") && li.querySelector(".call-err").open;
@@ -1420,6 +1462,75 @@ function syncDayTimer() {
   next.setHours(24, 0, 1, 0);
   dayTimer = setTimeout(() => { if (current && lastState) render(lastState); }, next - Date.now());
 }
+// ---- earlier messages (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History): the state holds the newest
+// 400 items of the view, which starts at the last compaction or reset (state.earlier: there is more). "Load earlier
+// messages" at the top pages back through GET /history?before=<oldest entryId shown> into #hist, above #col, keyed
+// "h:..." (PiaynLib.earlierView), keeping the reading position. anchor: the live list's oldest entry when the loaded
+// items end; when the live window moves past it (new items, a compaction) the dropped items are fetched back
+// (PiaynLib.mergeEarlier), or the loaded ones are dropped if a gap would remain.
+let earlier = { sid: null, items: [], hasMore: true, loading: false, anchor: undefined };
+function resetEarlier(sid) {
+  earlier = { sid, items: [], hasMore: true, loading: false, anchor: undefined };
+  $("hist").replaceChildren();
+  $("earlier").hidden = true;
+}
+function syncEarlier(state) {
+  const live = state ? state.items : [];
+  const liveMin = oldestEntryId(live);
+  if (earlier.items.length && earlier.anchor !== undefined && liveMin !== undefined && liveMin > earlier.anchor && !earlier.loading) fillEarlierGap(liveMin);
+  const v = earlierView(earlier.items, live);
+  const items = v.items.map((it) => (it.type === "thinking" ? { ...it, open: false } : it));
+  const loc = I18N.locale() + new Date().toDateString();
+  reconcile($("hist"), v.keys, items, items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  // the button: before anything is loaded, while the state says there is more; after, while the server said so
+  const more = liveMin !== undefined && (earlier.items.length ? earlier.hasMore : !!(state && state.earlier));
+  const btn = $("earlier-btn");
+  btn.hidden = !more;
+  btn.disabled = earlier.loading;
+  btn.querySelector("span").textContent = t(earlier.loading ? "log.loadingEarlier" : "log.loadEarlier");
+  $("earlier").hidden = !more && !items.length;
+}
+async function loadEarlier() {
+  const sid = current;
+  if (!sid || earlier.sid !== sid || earlier.loading) return;
+  const live = lastState ? lastState.items : [];
+  const before = oldestEntryId([...earlier.items, ...live]);
+  if (before === undefined) return;
+  earlier.loading = true;
+  syncEarlier(lastState);
+  try {
+    const r = await api(`/api/sessions/${sid}/history?before=${before}`);
+    if (current !== sid || earlier.sid !== sid) return; // another session opened meanwhile
+    const log = $("log"), keep = log.scrollHeight - log.scrollTop; // the reading position, from the bottom
+    if (earlier.anchor === undefined) earlier.anchor = oldestEntryId(lastState ? lastState.items : live);
+    earlier.items = [...(Array.isArray(r.items) ? r.items : []), ...earlier.items];
+    earlier.hasMore = !!r.hasMore;
+    earlier.loading = false;
+    syncEarlier(lastState);
+    log.scrollTop = log.scrollHeight - keep;
+  } catch (err) {
+    if (current === sid) notice(() => t("log.loadEarlierFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+  } finally {
+    if (earlier.sid === sid && earlier.loading) { earlier.loading = false; syncEarlier(lastState); }
+  }
+}
+async function fillEarlierGap(liveMin) {
+  const sid = earlier.sid, anchor = earlier.anchor;
+  earlier.loading = true;
+  let page = null;
+  try { page = await api(`/api/sessions/${sid}/history?before=${liveMin}&limit=400`); } catch { page = null; }
+  if (earlier.sid !== sid || earlier.anchor !== anchor) return;
+  // items appear (or go) above what is read: keep the reading position like loadEarlier, or the end when following
+  // (browsers without scroll anchoring, iOS Safari, would jump by their height)
+  const log = $("log"), keep = log.scrollHeight - log.scrollTop;
+  const m = page ? mergeEarlier(earlier.items, anchor, liveMin, page) : null;
+  if (m) { earlier.items = m.items; earlier.anchor = m.anchor; earlier.loading = false; }
+  else { resetEarlier(sid); }
+  syncEarlier(lastState);
+  log.scrollTop = stick ? log.scrollHeight : log.scrollHeight - keep;
+  syncJump();
+}
+$("earlier-btn").onclick = () => loadEarlier();
 function render(state) {
   const log = $("log");
   queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
@@ -1444,6 +1555,7 @@ function render(state) {
   // So is the local day: message times say "8:05" today and "yesterday at 8:05" after midnight (syncDayTimer).
   const loc = I18N.locale() + new Date().toDateString();
   reconcile($("col"), keys, items, items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  syncEarlier(state);
   syncDayTimer();
   syncHeader(state);
   setView(items.length === 0);

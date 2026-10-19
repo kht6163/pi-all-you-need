@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, withdrawQueued, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -1019,8 +1019,9 @@ export async function serve(opts: ServeOptions) {
       }
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree)(?:\/(\d{1,15}))?$/.exec(url.pathname);
-      if (!m || (m[3] !== undefined && m[2] !== "queue")) return json(404, { error: "not found" });
+      // /entry takes one: the entry id (/entry/<entryId>).
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry)(?:\/(\d{1,15}))?$/.exec(url.pathname);
+      if (!m || (m[3] !== undefined && m[2] !== "queue" && m[2] !== "entry") || (m[2] === "entry" && m[3] === undefined)) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
       const id = m[1];
@@ -1055,6 +1056,25 @@ export async function serve(opts: ServeOptions) {
         }
         const name = exportFileName(title, id, true), utf8 = encodeURIComponent(exportFileName(title, id));
         return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${utf8}` } });
+      }
+      // Earlier items than the state holds (agent.ts historyItems): ?before=<entryId> (items of older entries; omitted:
+      // from the newest), ?limit= (1..400, default 200). {items, hasMore}, masked and clipped like the state.
+      if (m[2] === "history" && req.method === "GET") {
+        const b = url.searchParams.get("before"), l = url.searchParams.get("limit");
+        if (b !== null && !/^[1-9]\d{0,14}$/.test(b)) return json(400, { error: "invalid before", code: "bad_before" });
+        if (l !== null && !(/^\d{1,3}$/.test(l) && Number(l) >= 1 && Number(l) <= MAX_HISTORY_LIMIT)) return json(400, { error: "invalid limit", code: "bad_limit" });
+        const stopped = await stoppedTasks(agent, conv);
+        const view = await conv.viewState(context);
+        const live = view.value?.docs?.["pi.live"];
+        view.dispose?.();
+        return json(200, await historyItems(conv, b === null ? undefined : Number(b), l === null ? undefined : Number(l), stopped, live));
+      }
+      // The whole output of a clipped tool card (agent.ts toolResultText): {entryId, toolCallId, text, truncated}, masked,
+      // at most 1 MiB. 404 for an id that is not one of this session's tool results.
+      if (m[2] === "entry" && req.method === "GET") {
+        const r = await toolResultText(conv, Number(m[3]));
+        if (!r) return json(404, { error: "no such tool result" });
+        return json(200, r);
       }
       if (m[2] === "state" && req.method === "GET") {
         const stopped = await stoppedTasks(agent, conv);

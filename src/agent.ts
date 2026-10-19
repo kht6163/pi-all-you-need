@@ -9,7 +9,7 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
-import { containsKnownSecretDeep, cutTail as cutTailOf, maskAll, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
@@ -1040,6 +1040,9 @@ export type SummarizeOptions = {
   now?: () => number;
   /** The whole transcript (GET /export, src/export.ts): no per-item cuts and no 400-item window. Still masked. */
   full?: boolean;
+  /** Tasks with an answer (pi.assistant) newer than every entry given (historyItems: a page's later entries): a cut-off
+   * answer by one of them was "resumed", as in the state, which sees both. */
+  laterTasks?: ReadonlySet<unknown>;
 };
 /**
  * When the run's task (pi.live run.taskId, the generation that settles its inputs) first ran: pi-durable stamps
@@ -1129,11 +1132,11 @@ const stamp = (entry: any, timed: any): Stamp => {
   return { ...(entry?.id !== undefined && Number.isFinite(id) ? { entryId: id } : {}), ...(typeof at === "number" && Number.isFinite(at) && at > 0 && at <= 8.64e15 ? { at } : {}) };
 };
 /**
- * UI summary of a conversation view. Every string is masked before it leaves the server (display level, maskAll). Live
- * texts (the answer still streaming, a running tool's output) are execution-masked partials (known secrets never
- * appear, also not split across chunks) and get the same display masking as finished ones.
+ * summarize's items, NOT masked and not clipped (raw tool outputs and texts): summarize masks them; historyItems also
+ * counts them per entry without masking (masking every full tool output of each scanned page was its cost). Never sent
+ * as they are.
  */
-export function summarize(value: any, opts: SummarizeOptions = {}) {
+function viewItems(value: any, opts: SummarizeOptions): any[] {
   const items: any[] = [];
   const tools = new Map<string, any>();
   const live = value.docs?.["pi.live"] ?? {};
@@ -1150,7 +1153,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   const cutOff = (entry: any, i: number) => {
     const by = entry.byTaskId;
     if (by === undefined) return "cut_off";
-    if (live.run?.taskId === by || (lastAnswer.get(by) ?? -1) > i) return "resumed";
+    if (live.run?.taskId === by || (lastAnswer.get(by) ?? -1) > i || opts.laterTasks?.has(by)) return "resumed";
     return opts.stopped?.has(Number(by)) ? "aborted" : "cut_off";
   };
   const assistant = (message: any, isLive: boolean, why?: string, src: Stamp = stamp(undefined, message)) => {
@@ -1185,7 +1188,9 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
         : codes.includes("aborted") ? "aborted"
         : entry.data?.diagnostics === undefined && /was interrupted/i.test(output) ? "interrupted"
         : "error";
-      if (tool) Object.assign(tool, { status, output }, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+      // resultEntryId: the entry holding the whole result (GET /entry/<id>: the full output of a clipped card)
+      const rid = Number(entry.id);
+      if (tool) Object.assign(tool, { status, output }, entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid } : {}, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
     } else if (entry.kind === "pi.compaction") {
       // the summary the model now sees in place of the older messages: shown folded under the note
       const summary = compactionSummary(entry);
@@ -1229,6 +1234,16 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
     const c = queued.entry?.model?.[0]?.content ?? queued.content;
     if (c) items.push({ ...userItem(c, queued.entry), queued: true, id: String(queued.id), mode: queued.mode });
   }
+  return items;
+}
+/**
+ * UI summary of a conversation view. Every string is masked before it leaves the server (display level, maskAll). Live
+ * texts (the answer still streaming, a running tool's output) are execution-masked partials (known secrets never
+ * appear, also not split across chunks) and get the same display masking as finished ones.
+ */
+export function summarize(value: any, opts: SummarizeOptions = {}) {
+  const items = viewItems(value, opts);
+  const live = value.docs?.["pi.live"] ?? {};
   const agent = value.docs?.["pi.agent"]?.model;
   const thinking = String(value.docs?.["pi.agent"]?.thinkingLevel ?? "off");
   // Mask first, then truncate: a cut must never split a secret so that the pattern no longer matches.
@@ -1260,14 +1275,131 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   if (masked.compactionFailure) masked.compactionFailure.error = masked.compactionFailure.error.slice(0, 300);
   if (masked.live?.retry) masked.live.retry.error = masked.live.retry.error.slice(0, MAX_RETRY_ERROR);
   if (opts.full) return masked;
-  for (const item of masked.items) {
-    if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string") c.output = c.output.slice(-2000);
-    if (item.type === "tool" && typeof item.output === "string") item.output = item.output.slice(-8000);
+  clipItems(masked.items);
+  // earlier: the conversation has entries this view does not show (cut by the window, or before a compaction's or a
+  // reset's head marker, which view.js puts first): the UI offers "Load earlier messages" (GET /history). Only when true,
+  // so a session without either sends what it sent before.
+  if (masked.items.length > MAX_ITEMS || value.entries?.[0]?.head !== undefined) masked.earlier = true;
+  masked.items = windowItems(masked.items);
+  return masked;
+}
+/** Items the state holds (the newest; GET /history pages through the rest). */
+export const MAX_ITEMS = 400;
+/**
+ * The newest MAX_ITEMS items, cut at an entry boundary: an entry's items (an answer's thinking, text and tool cards
+ * share its entryId) are all shown or none, since "Load earlier messages" asks for the entries older than the oldest
+ * one shown (before = its entryId) and the client drops history items of entries the live list shows. So when the cut
+ * falls inside an entry, its kept items go too (GET /history returns it whole). One entry wider than the window keeps
+ * the plain cut (never an empty list).
+ */
+export function windowItems(items: any[]): any[] {
+  let cut = items.length - MAX_ITEMS;
+  if (cut <= 0) return items;
+  const id = items[cut - 1].entryId;
+  if (typeof id === "number") while (cut < items.length && items[cut].entryId === id) cut++;
+  return items.slice(cut < items.length ? cut : items.length - MAX_ITEMS);
+}
+/** Longest tool output on a card (the end is kept); calls' running output in a script card. */
+export const MAX_TOOL_OUTPUT = 8000;
+export const MAX_CALL_OUTPUT = 2000;
+/**
+ * The per-item cuts of masked items (state and history: they are resent / paged, never the export): a long tool output
+ * keeps its end and is marked truncated (with its resultEntryId the UI loads the whole of it, GET /entry/<id>); long
+ * notes and queued texts keep their start.
+ */
+export function clipItems(items: any[]) {
+  for (const item of items) {
+    // (a call's output is only its running tail: codemode.ts keeps none once it is done, so there is no full one to load)
+    if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string" && c.output.length > MAX_CALL_OUTPUT) { c.output = c.output.slice(-MAX_CALL_OUTPUT); c.truncated = true; }
+    if (item.type === "tool" && typeof item.output === "string") {
+      if (item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.truncated = true; }
+    }
     else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
     else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change
     else if (item.queued && typeof item.text === "string" && item.text.length > 4000) item.text = `${item.text.slice(0, 4000)}…`;
   }
-  masked.items = masked.items.slice(-400);
-  return masked;
+  return items;
+}
+
+// ---- earlier history and full tool output (Stage 2.3d; adapted from pi-pocket (MIT) transcripts.ts history /
+// fullEntry). The state holds the view's newest MAX_ITEMS items, and the view starts at the last compaction or reset;
+// these read the conversation's whole stored history (Conversation.entries, fork-aware, this conversation only).
+
+/** Entries per scanned page; the most a history request scans before it answers with what it has (hasMore), once it
+ * has at least one item. */
+const HISTORY_PAGE = 256;
+const HISTORY_SCAN = 4096;
+/** Items per history page: default and most. */
+export const HISTORY_LIMIT = 200;
+export const MAX_HISTORY_LIMIT = 400;
+/** Most of a tool result GET /entry/<id> returns (characters): the display masking's own cap (mask.ts DISPLAY_MAX_CHARS). */
+export const MAX_FULL_OUTPUT = DISPLAY_MAX_CHARS;
+
+/**
+ * Items older than entry `before` (GET /api/sessions/:id/history): the entries with smaller ids, newest pages first,
+ * converted oldest first by summarize (so a call and its result pair up), masked and clipped like the state. Whole
+ * entries only: items are counted per entry and the oldest entries are dropped past `limit` (always at least one
+ * entry's items). A result whose call is older than the page shows nothing here: it has no item of its own, so the
+ * next page (before = the oldest item's entryId) reads it again, with its call. The
+ * live run (pi.live run) is passed so a resumed answer is told apart; no live answer, tools or queue are added.
+ * hasMore: older entries remain. `before` undefined: from the newest entry. The client drops items it already shows.
+ *
+ * Cost: the scan counts each page's items unmasked (viewItems; an entry's count depends on that entry alone: a result
+ * adds none), and only the kept entries are converted and masked, once. It stops at the limit, or after HISTORY_SCAN
+ * entries once it has an item: a run of entries without items (results whose calls are older) never gives an empty
+ * page with hasMore, which the client could not page past (its next `before` would be the same).
+ */
+export async function historyItems(conv: any, before: number | undefined, limit = HISTORY_LIMIT, stopped: ReadonlySet<number> = new Set(), live?: any): Promise<{ items: any[]; hasMore: boolean }> {
+  limit = Math.max(1, Math.min(MAX_HISTORY_LIMIT, Math.floor(limit) || HISTORY_LIMIT));
+  const desc: any[] = [];
+  const count = new Map<number, number>();
+  let cursor: unknown, more = false, total = 0;
+  const query = before === undefined ? {} : { maxEntryId: before - 1 };
+  const docs = live?.run !== undefined ? { "pi.live": { run: live.run } } : {};
+  for (;;) {
+    if (before !== undefined && before <= 1) break;
+    const page = await conv.entries(query, HISTORY_PAGE, cursor, context);
+    desc.push(...page.items);
+    cursor = page.next;
+    more = cursor !== undefined;
+    for (const it of viewItems({ entries: [...page.items].reverse(), docs }, {})) {
+      if (typeof it.entryId === "number") { count.set(it.entryId, (count.get(it.entryId) ?? 0) + 1); total++; }
+    }
+    if (!more || total > limit || (desc.length >= HISTORY_SCAN && total > 0)) break;
+  }
+  // whole entries, newest first, until the limit: an entry's items are those stamped with its id (a tool result has
+  // none of its own: its output is on its call's card)
+  let keep = desc.length, n = 0;
+  for (let i = 0; i < desc.length; i++) {
+    const c = count.get(Number(desc[i].id)) ?? 0;
+    if (n > 0 && n + c > limit) { keep = i; break; }
+    n += c;
+  }
+  const kept = desc.slice(0, keep);
+  // a cut-off answer whose retry (an answer by the same task) is newer than this page: one look at the entries from
+  // `before` on (a retry follows its cut-off answer closely), only when the page has such an answer
+  const laterTasks = new Set<unknown>();
+  const cut = kept.filter((e) => e?.kind === "pi.assistant" && e.byTaskId !== undefined && e.model?.[0]?.stopReason === "aborted");
+  if (before !== undefined && cut.length && !cut.every((e) => kept.some((x) => x.kind === "pi.assistant" && x.byTaskId === e.byTaskId && Number(x.id) > Number(e.id)))) {
+    const after = await conv.entries({ minEntryId: before, order: "ascending" }, HISTORY_PAGE, undefined, context);
+    for (const e of after.items ?? []) if (e?.kind === "pi.assistant" && e.byTaskId !== undefined) laterTasks.add(e.byTaskId);
+  }
+  const items = summarize({ entries: [...kept].reverse(), docs }, { stopped, full: true, laterTasks }).items;
+  return { items: clipItems(items), hasMore: more || keep < desc.length };
+}
+
+/**
+ * The whole output of one stored tool result (GET /api/sessions/:id/entry/:entryId): its text parts, masked (display
+ * level) and cut at MAX_FULL_OUTPUT (truncated; maskAllClipped never splits a possible token). undefined for an id that is not one of this conversation's tool
+ * results (another session's entry, another kind, none).
+ */
+export async function toolResultText(conv: any, entryId: number): Promise<{ entryId: number; toolCallId: string; text: string; truncated: boolean } | undefined> {
+  if (!Number.isSafeInteger(entryId) || entryId < 1) return undefined;
+  const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
+  const entry = page.items?.[0];
+  const message = entry?.model?.[0];
+  if (!entry || Number(entry.id) !== entryId || entry.kind !== "pi.tool-result" || !message) return undefined;
+  const { text, truncated } = maskAllClipped(textOf(message.content));
+  return { entryId, toolCallId: maskAll(String(message.toolCallId ?? "")), text, truncated };
 }

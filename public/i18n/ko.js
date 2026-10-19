@@ -150,6 +150,9 @@
     "thinking.live": "생각하는 중…", // SHORT
     "log.jumpLatest": "최신 메시지로 이동",
     "log.jumpLatestShort": "최신으로", // SHORT
+    "log.loadEarlier": "이전 메시지 불러오기",
+    "log.loadingEarlier": "불러오는 중…",
+    "log.loadEarlierFailed": "이전 메시지를 불러오지 못했어요: {error}",
     "settings.thinking": "생각 과정",
     "settings.thinkingHint": "모델의 생각 과정을 대화에 보일지 정해요. 답변이 시작되면 접혀요.",
     "settings.thinkingShow": "보이기", // SHORT
@@ -179,6 +182,10 @@
     "tool.call.ok": "완료", // SHORT
     "tool.script": "스크립트",
     "tool.output": "출력",
+    "tool.showFull": "전체 출력 보기",
+    "tool.showFullFailed": "전체 출력을 불러오지 못했어요: {error}",
+    "tool.fullCut": "(앞부분 1 MB만 보여요)",
+    "tool.callCut": "(마지막 2,000자만 보여요)",
     "diff.label": "변경 내용",
     "diff.more": "… {count, plural, other {#줄 더}}",
 

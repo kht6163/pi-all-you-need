@@ -136,6 +136,9 @@
     "thinking.live": "Thinking…", // SHORT
     "log.jumpLatest": "Jump to the latest message",
     "log.jumpLatestShort": "Latest", // SHORT
+    "log.loadEarlier": "Load earlier messages",
+    "log.loadingEarlier": "Loading…",
+    "log.loadEarlierFailed": "Could not load earlier messages: {error}",
     "settings.thinking": "Thinking",
     "settings.thinkingHint": "Whether the model's reasoning shows in the conversation. It is folded once the answer starts.",
     "settings.thinkingShow": "Show", // SHORT
@@ -165,6 +168,10 @@
     "tool.call.ok": "Done", // SHORT
     "tool.script": "Script",
     "tool.output": "Output",
+    "tool.showFull": "Show full output",
+    "tool.showFullFailed": "Could not load the full output: {error}",
+    "tool.fullCut": "(only the first 1 MB is shown)",
+    "tool.callCut": "(only the last 2,000 characters are shown)",
     "diff.label": "Changes",
     "diff.more": "… {count, plural, one {# more line} other {# more lines}}",
 

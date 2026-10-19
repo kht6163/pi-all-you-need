@@ -137,6 +137,9 @@
     "thinking.live": "思考中…", // SHORT
     "log.jumpLatest": "跳到最新消息",
     "log.jumpLatestShort": "最新", // SHORT
+    "log.loadEarlier": "加载更早的消息",
+    "log.loadingEarlier": "加载中…",
+    "log.loadEarlierFailed": "无法加载更早的消息：{error}",
     "settings.thinking": "思考过程",
     "settings.thinkingHint": "是否在对话中显示模型的思考过程。回答开始后会折叠。",
     "settings.thinkingShow": "显示", // SHORT
@@ -166,6 +169,10 @@
     "tool.call.ok": "完成", // SHORT
     "tool.script": "脚本",
     "tool.output": "输出",
+    "tool.showFull": "显示完整输出",
+    "tool.showFullFailed": "无法加载完整输出：{error}",
+    "tool.fullCut": "（仅显示前 1 MB）",
+    "tool.callCut": "（仅显示最后 2,000 个字符）",
     "diff.label": "改动内容",
     "diff.more": "… {count, plural, other {还有 # 行}}",
 

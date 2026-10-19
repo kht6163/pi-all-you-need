@@ -1570,6 +1570,37 @@
     for (let k = i + 1; k < items.length; k++) if (!items[k].queued) return false;
     return true;
   }
+  // ---- earlier history (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History) ---------------------------
+  // The state holds the newest 400 items of the view, which starts at the last compaction or reset. "Load earlier
+  // messages" pages through the rest (GET /api/sessions/:id/history?before=<entryId>) into a list of its own above the
+  // live one.
+  /** The oldest stored entry the items show (their smallest entryId; live and queued items have none), or undefined. */
+  function oldestEntryId(items) {
+    let min;
+    for (const it of items || []) if (!it.queued && typeof it.entryId === "number" && Number.isFinite(it.entryId) && (min === undefined || it.entryId < min)) min = it.entryId;
+    return min;
+  }
+  /**
+   * The loaded earlier items to show above the live ones: without those whose entry the live items already show (after
+   * a compaction the view keeps some older entries), keyed "h:<key>" so they never take a live item's node.
+   */
+  function earlierView(hist, live) {
+    const ids = new Set();
+    for (const it of live || []) if (typeof it.entryId === "number") ids.add(it.entryId);
+    const items = (hist || []).filter((it) => typeof it.entryId !== "number" || !ids.has(it.entryId));
+    return { items, keys: itemKeys(items).map((k) => `h:${k}`) };
+  }
+  /**
+   * When the live window moved on (its oldest entry liveMin is newer than `anchor`, the live start the loaded items
+   * end at), the items it dropped come back from GET /history?before=<liveMin> (`page`): those of entries from the
+   * anchor on are appended. null when the page did not reach back to the anchor (a gap would remain): start over.
+   */
+  function mergeEarlier(hist, anchor, liveMin, page) {
+    const got = (page && page.items) || [];
+    const reached = !page.hasMore || got.some((it) => typeof it.entryId === "number" && it.entryId <= anchor);
+    if (!reached) return null;
+    return { items: [...hist, ...got.filter((it) => typeof it.entryId === "number" && it.entryId >= anchor)], anchor: liveMin };
+  }
   /** Whether the log is scrolled to (near) its end: auto-scroll stays on, the jump-to-latest button hides. */
   const atBottom = (scrollHeight, scrollTop, clientHeight, slack = 80) => scrollHeight - scrollTop - clientHeight < slack;
   /**
@@ -1583,7 +1614,7 @@
   }
 
 
-  const api = { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };

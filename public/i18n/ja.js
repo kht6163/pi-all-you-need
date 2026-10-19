@@ -136,6 +136,9 @@
     "thinking.live": "思考中…", // SHORT
     "log.jumpLatest": "最新のメッセージへ移動",
     "log.jumpLatestShort": "最新へ", // SHORT
+    "log.loadEarlier": "以前のメッセージを読み込む",
+    "log.loadingEarlier": "読み込み中…",
+    "log.loadEarlierFailed": "以前のメッセージを読み込めませんでした: {error}",
     "settings.thinking": "思考過程",
     "settings.thinkingHint": "モデルの思考過程を会話に表示するかどうかです。回答が始まると折りたたまれます。",
     "settings.thinkingShow": "表示", // SHORT
@@ -165,6 +168,10 @@
     "tool.call.ok": "完了", // SHORT
     "tool.script": "スクリプト",
     "tool.output": "出力",
+    "tool.showFull": "出力をすべて表示",
+    "tool.showFullFailed": "出力全体を読み込めませんでした: {error}",
+    "tool.fullCut": "(先頭の 1 MB のみ表示しています)",
+    "tool.callCut": "(末尾の 2,000 文字のみ表示しています)",
     "diff.label": "変更内容",
     "diff.more": "… {count, plural, other {あと#行}}",
 

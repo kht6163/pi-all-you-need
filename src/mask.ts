@@ -265,6 +265,15 @@ export function maskAll(text: string): string {
 }
 
 /**
+ * maskAll for a text shown in full on request (GET /entry/<id>, a tool's whole output): over DISPLAY_MAX_CHARS it is
+ * cut the same safe way, without maskAll's English "more characters" line (the UI says it in its language: truncated).
+ */
+export function maskAllClipped(text: string): { text: string; truncated: boolean } {
+    if (text.length <= DISPLAY_MAX_CHARS) return { text: maskAll(text), truncated: false };
+    return { text: maskSecrets(maskKnown(text.slice(0, safeSplit(text, DISPLAY_MAX_CHARS)))).text, truncated: true };
+}
+
+/**
  * A cut point at or before `cut` that splits neither a base64url run (a possible token) nor an occurrence of a known
  * secret (which may contain `.`, `/`, `+`, … and so not be inside one run). Repeats until both hold.
  */
