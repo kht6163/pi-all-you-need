@@ -479,6 +479,7 @@
     "err.bad_color": "알 수 없는 색상이에요",
     "err.bad_path": "경로가 올바르지 않아요",
     "err.bad_code_mode": "알 수 없는 코드 모드예요",
+    "err.bad_favorites": "즐겨찾기 모델 목록이 올바르지 않아요",
     "err.code_mode_pinned": "코드 모드는 서버 옵션(--code-mode)으로 고정돼 있어요",
     "deny.project_missing": "폴더를 찾을 수 없어요",
     "deny.project_replaced": "폴더가 다른 곳을 가리키는 링크로 바뀌었어요",
@@ -652,6 +653,10 @@
     "model.choose_link": "모델 고르기", // SHORT
     "model.sign_in_link": "다시 로그인", // SHORT
     "model.list_label": "모델",
+    "model.favorites": "즐겨찾기",
+    "model.star": "{model}을(를) 즐겨찾기에 추가",
+    "model.unstar": "{model}을(를) 즐겨찾기에서 빼기",
+    "model.favorite_failed": "즐겨찾기를 저장하지 못했어요: {error}",
 
     // thinking levels
     "think.off": "끔", // SHORT

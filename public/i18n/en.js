@@ -465,6 +465,7 @@
     "err.bad_color": "Unknown color",
     "err.bad_path": "The path isn't valid",
     "err.bad_code_mode": "Unknown code mode",
+    "err.bad_favorites": "Invalid favorite models",
     "err.code_mode_pinned": "The code mode is set by the server (--code-mode)",
     "deny.project_missing": "Folder not found",
     "deny.project_replaced": "The folder was replaced by a link to somewhere else",
@@ -638,6 +639,10 @@
     "model.choose_link": "Choose model",
     "model.sign_in_link": "Sign in",
     "model.list_label": "Models",
+    "model.favorites": "Favorites",
+    "model.star": "Add {model} to favorites",
+    "model.unstar": "Remove {model} from favorites",
+    "model.favorite_failed": "Could not save the favorite: {error}",
 
     // thinking levels
     "think.off": "Off",

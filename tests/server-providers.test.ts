@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { parseModelPin, ProviderStore } from "../src/provider.ts";
+import { MAX_FAVORITES, parseModelPin, ProviderStore, readFavorites } from "../src/provider.ts";
 import { createStubProviders } from "../src/registry.ts";
 
 // Environment independence (as tests/unit.test.ts): piayn settings exported in the caller's shell never leak in.
@@ -619,4 +619,74 @@ describe("piayn import-pi-auth", () => {
     const file = join(h, "data", "credentials.json");
     expect(existsSync(file) ? Object.keys(JSON.parse(readFileSync(file, "utf8") || "{}")) : []).toEqual([]);
   });
+});
+
+describe("model favorites (Stage 2.5s: provider.json favorites, /api/settings/favorites)", () => {
+  test("readFavorites: shape only, deduplicated, capped; the store keeps favorites across other settings writes and a refresh", async () => {
+    expect(readFavorites(["openai/gpt-5", "openai/gpt-5", "cliproxyapi/vendor/m:free", "Bad/x", "nope", "/x", "openai/", "openai/a b", 3, null])).toEqual(["openai/gpt-5", "cliproxyapi/vendor/m:free"]);
+    for (const v of [undefined, null, "openai/gpt-5", {}, 1]) expect(readFavorites(v)).toEqual([]);
+    expect(readFavorites(Array.from({ length: MAX_FAVORITES + 5 }, (_, i) => `p/m${i}`)).length).toBe(MAX_FAVORITES);
+    // a fake CLIProxyAPI: a refresh rewrites provider.json through readSettings (the field must survive it)
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+      const u = new URL(req.url);
+      return u.pathname === "/v1/models" ? Response.json({ object: "list", data: [{ id: "a", owned_by: "openai" }] }) : new Response("nope", { status: 404 });
+    } });
+    const dir = join(tmp, "fav-store");
+    mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 });
+    const file = () => JSON.parse(readFileSync(join(dir, "data", "provider.json"), "utf8"));
+    try {
+      const st = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: () => {}, managedExternally: false });
+      st.load();
+      st.attach(createModels() as any);
+      await st.save({ baseUrl: `http://127.0.0.1:${srv.port}`, apiKey: "dummy-cliproxy-key-favorites-0123456789" });
+      expect(st.favorites()).toEqual([]);
+      const code = (f: () => unknown) => { try { f(); return "ok"; } catch (e: any) { return `${e.code}/${e.status}`; } };
+      for (const bad of [undefined, null, {}, { favorites: "openai/gpt-5" }, { favorites: ["openai/gpt-5", 1] }, { favorites: ["nope"] }, { model: "openai/gpt-5" }, { model: "x", on: true }, { model: "openai/gpt-5", on: "yes" },
+        { favorites: Array.from({ length: MAX_FAVORITES + 1 }, (_, i) => `p/m${i}`) }]) expect(code(() => st.setFavorites(bad))).toBe("bad_favorites/400");
+      // stars: a model need not be in the registry; on appends, off removes, on again moves it last
+      expect(st.setFavorites({ model: "cliproxyapi/a", on: true })).toEqual(["cliproxyapi/a"]);
+      expect(st.setFavorites({ model: "openai/gpt-5", on: true })).toEqual(["cliproxyapi/a", "openai/gpt-5"]);
+      expect(st.setFavorites({ model: "cliproxyapi/a", on: true })).toEqual(["openai/gpt-5", "cliproxyapi/a"]);
+      expect(st.setFavorites({ model: "nobody/x", on: false })).toEqual(["openai/gpt-5", "cliproxyapi/a"]);
+      expect([file().favorites, mode(join(dir, "data", "provider.json"))]).toEqual([["openai/gpt-5", "cliproxyapi/a"], "600"]);
+      // other settings writes and a model refresh keep the list (every write spreads readSettings)
+      st.setCodeMode("on");
+      st.setAutoTitles(true);
+      await st.refresh();
+      expect(file().favorites).toEqual(["openai/gpt-5", "cliproxyapi/a"]);
+      st.load();
+      expect(st.favorites()).toEqual(["openai/gpt-5", "cliproxyapi/a"]);
+      // the whole list at once (deduplicated); empty is stored as absent; junk in the file reads as none
+      expect(st.setFavorites({ favorites: ["x/1", "x/1", "y/2"] })).toEqual(["x/1", "y/2"]);
+      expect(st.setFavorites({ favorites: [] })).toEqual([]);
+      expect("favorites" in file()).toBe(false);
+      writeFileSync(join(dir, "data", "provider.json"), JSON.stringify({ ...file(), favorites: "x/1" }));
+      st.load();
+      expect(st.favorites()).toEqual([]);
+    } finally { srv.stop(true); }
+  });
+
+  test("HTTP: GET /api/models carries favorites; POST toggles / replaces, persists across a restart; 400 / 413 / 415 / 405 / 403", async () => {
+    const h = join(tmp, "fav-http");
+    let s = await startServer(h);
+    try {
+      let c = client(s.base);
+      expect((await c.get("/api/models")).j.favorites).toEqual([]);
+      expect(await c.post("/api/settings/favorites", { model: "piayn-stub/stub-model", on: true })).toEqual({ status: 200, j: { ok: true, favorites: ["piayn-stub/stub-model"] } });
+      expect(await c.post("/api/settings/favorites", { model: "openai/gpt-5", on: true })).toEqual({ status: 200, j: { ok: true, favorites: ["piayn-stub/stub-model", "openai/gpt-5"] } });
+      expect((await c.post("/api/settings/favorites", { model: "openai/gpt-5", on: false })).j.favorites).toEqual(["piayn-stub/stub-model"]);
+      expect((await c.post("/api/settings/favorites", { favorites: ["bad"] })).j).toMatchObject({ code: "bad_favorites" });
+      expect((await c.post("/api/settings/favorites", {})).status).toBe(400);
+      expect((await c.post("/api/settings/favorites", { favorites: [], pad: "x".repeat(70 * 1024) })).status).toBe(413);
+      expect((await c.post("/api/settings/favorites", JSON.stringify({ favorites: [] }), { origin: s.base, "content-type": "text/plain" })).status).toBe(415);
+      expect((await c.post("/api/settings/favorites", { favorites: [] }, { ...J })).status).toBe(403); // no Origin
+      expect((await c.get("/api/settings/favorites")).status).toBe(405);
+      expect((await c.get("/api/models")).j.favorites).toEqual(["piayn-stub/stub-model"]);
+      await s.stop();
+      expect(JSON.parse(readFileSync(join(h, "data", "provider.json"), "utf8")).favorites).toEqual(["piayn-stub/stub-model"]);
+      s = await startServer(h);
+      c = client(s.base);
+      expect((await c.get("/api/models")).j.favorites).toEqual(["piayn-stub/stub-model"]);
+    } finally { await s.stop(); }
+  }, 90000);
 });

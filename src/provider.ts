@@ -193,7 +193,8 @@ export type DefaultModel = { provider: string; modelId: string; thinkingLevel?: 
 // codeMode: Settings -> Models' code mode (codemode.ts CODE_MODES); absent or invalid = "off". An older binary drops it
 // on its next write (a downgrade resets it to off).
 // autoTitles: Settings -> Models' model-written session titles (Stage 2.5r, titles.ts); only `true` is stored (absent = off).
-type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode; autoTitles?: true };
+// favorites: the starred models of every model menu (Stage 2.5s), "provider/modelId" keys; only a non-empty list is stored.
+type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode; autoTitles?: true; favorites?: string[] };
 export type ModelRef = { provider: string; modelId: string };
 export type ModelSource = "flag" | "env" | "saved" | "default";
 type Registry = { setProvider(p: any): void; deleteProvider(id: string): void; getModel(provider: string, id: string): any; getProvider?(id: string): any };
@@ -203,6 +204,24 @@ export const ALL_THINKING_LEVELS = THINKING_LEVELS_ALL;
 const PROVIDER_REF = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** A model id as stored or sent: 1-256 characters, no whitespace or control characters (built-in ids hold "/", ":", "@"). */
 export const MODEL_REF_ID = /^[^\s\x00-\x1f\x7f]{1,256}$/;
+/** At most this many favorite models are kept (the rest of a longer list is dropped). */
+export const MAX_FAVORITES = 200;
+/** A favorite key "provider/modelId" (split at the first "/": provider ids never hold one, model ids may) has a valid shape. */
+export function isFavoriteKey(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  const i = v.indexOf("/");
+  return i > 0 && PROVIDER_REF.test(v.slice(0, i)) && MODEL_REF_ID.test(v.slice(i + 1));
+}
+/**
+ * The favorites of provider.json: the valid keys in order, deduplicated, at most MAX_FAVORITES. Shape only: a model that
+ * is not in the registry now (a signed-out provider, a refresh that dropped it) keeps its star until it is unstarred.
+ */
+export function readFavorites(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out = new Set<string>();
+  for (const k of v) { if (out.size >= MAX_FAVORITES) break; if (isFavoriteKey(k)) out.add(k); }
+  return [...out];
+}
 
 /**
  * --model / PIAYN_MODEL: "provider/modelId" when the part before the first "/" is a provider of the registry (other
@@ -259,6 +278,7 @@ export class ProviderStore {
       const model = typeof s?.model === "string" && MODEL_ID.test(s.model) ? s.model : null;
       // legacy files: "model" alone is a CLIProxyAPI model id
       const defaultModel = readDefaultModel(s?.defaultModel) ?? (model ? { provider: PROVIDER_ID, modelId: model } : undefined);
+      const favorites = readFavorites(s?.favorites);
       return {
         v: 1,
         baseUrl: typeof s?.baseUrl === "string" ? s.baseUrl : undefined,
@@ -270,6 +290,7 @@ export class ProviderStore {
         // every write spreads readSettings(): a field not parsed here would be dropped by the next model refresh
         ...(isCodeMode(s?.codeMode) && s.codeMode !== "off" ? { codeMode: s.codeMode } : {}),
         ...(s?.autoTitles === true ? { autoTitles: true as const } : {}),
+        ...(favorites.length ? { favorites } : {}),
       };
     } catch { return { v: 1, model: null }; }
   }
@@ -567,6 +588,31 @@ export class ProviderStore {
     this.saveSettingsOrThrow();
     this.opts.log(`session titles by the model: ${on ? "on" : "off"}`);
     return this.autoTitles();
+  }
+
+  /** The starred models (Stage 2.5s): "provider/modelId" keys in the order they were starred. */
+  favorites(): string[] { return [...(this.settings.favorites ?? [])]; }
+  /**
+   * Every model menu's favorites (POST /api/settings/favorites): either the whole list ({favorites: string[]}) or one
+   * model starred / unstarred ({model: "provider/modelId", on}) against the saved list (two tabs never undo each other's
+   * stars). A model need not be in the registry now. Errors: bad_favorites 400, fs 500.
+   */
+  setFavorites(body: unknown): string[] {
+    const b = body && typeof body === "object" ? body as { favorites?: unknown; model?: unknown; on?: unknown } : {};
+    const { favorites: old, ...rest } = this.readSettings();
+    let next: string[];
+    if (Array.isArray(b.favorites)) {
+      if (b.favorites.length > MAX_FAVORITES || !b.favorites.every(isFavoriteKey)) throw new ProviderError("bad_favorites", 400, `favorites must be at most ${MAX_FAVORITES} "provider/modelId" keys`);
+      next = readFavorites(b.favorites);
+    } else if (isFavoriteKey(b.model) && typeof b.on === "boolean") {
+      const cur = (old ?? []).filter((k) => k !== b.model);
+      if (b.on && cur.length >= MAX_FAVORITES) throw new ProviderError("bad_favorites", 400, `at most ${MAX_FAVORITES} favorites`);
+      next = b.on ? [...cur, b.model as string] : cur;
+    } else throw new ProviderError("bad_favorites", 400, 'send {favorites: ["provider/modelId", ...]} or {model: "provider/modelId", on: true|false}');
+    this.settings = { ...rest, ...(next.length ? { favorites: next } : {}) };
+    this.saveSettingsOrThrow();
+    this.opts.log(`favorite models: ${next.length}`);
+    return this.favorites();
   }
 
   /** What the page shows. Never contains the key (only whether one is stored). */

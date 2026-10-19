@@ -466,6 +466,7 @@
     "err.bad_color": "未知颜色",
     "err.bad_path": "路径无效",
     "err.bad_code_mode": "未知的代码模式",
+    "err.bad_favorites": "收藏的模型无效",
     "err.code_mode_pinned": "代码模式已由服务器选项 (--code-mode) 固定",
     "deny.project_missing": "找不到文件夹",
     "deny.project_replaced": "文件夹已被替换为指向别处的链接",
@@ -639,6 +640,10 @@
     "model.choose_link": "选择模型",
     "model.sign_in_link": "重新登录",
     "model.list_label": "模型",
+    "model.favorites": "收藏",
+    "model.star": "将 {model} 加入收藏",
+    "model.unstar": "将 {model} 移出收藏",
+    "model.favorite_failed": "无法保存收藏：{error}",
 
     // thinking levels
     "think.off": "关闭",

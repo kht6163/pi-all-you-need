@@ -156,6 +156,74 @@ describe("model picker helpers (lib.js)", () => {
   });
 });
 
+describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' client side", () => {
+  const models = [
+    { provider: "openai", providerName: "OpenAI", id: "gpt-5", name: "GPT-5" },
+    { provider: "anthropic", providerName: "Anthropic", id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" },
+    { provider: "cliproxyapi", providerName: "CLIProxyAPI", id: "vendor/model:free", name: "" },
+    { provider: "anthropic", providerName: "Anthropic", id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
+  ];
+  const shape = (gs: any[]) => gs.map((g) => [g.label, !!g.favorites, g.models.map((m: any) => m.id)]);
+  test("favorites move to a first group (provider-group order), shown once; empty provider groups drop; unknown keys skipped", () => {
+    withLocale("en", () => {
+      expect(shape(UI.groupModelRows(models, ["openai/gpt-5", "cliproxyapi/vendor/model:free", "gone/x", "anthropic/claude-haiku-4-5"]))).toEqual([
+        ["Favorites", true, ["claude-haiku-4-5", "vendor/model:free", "gpt-5"]],
+        ["Anthropic", false, ["claude-sonnet-4-5"]],
+      ]);
+      // no favorites (or none the list has, or junk): the plain provider groups
+      const plain = shape(UI.groupModelRows(models));
+      expect(plain).toEqual([["Anthropic", false, ["claude-sonnet-4-5", "claude-haiku-4-5"]], ["CLIProxyAPI", false, ["vendor/model:free"]], ["OpenAI", false, ["gpt-5"]]]);
+      for (const f of [[], ["gone/x"], null, "openai/gpt-5", undefined]) expect(shape(UI.groupModelRows(models, f))).toEqual(plain);
+      // a model id holding "/" is matched whole (provider/id, split at the first "/")
+      expect(shape(UI.groupModelRows(models, ["cliproxyapi/vendor"]))).toEqual(plain);
+      // every key once across all groups
+      const keys = UI.groupModelRows(models, ["anthropic/claude-sonnet-4-5"]).flatMap((g: any) => g.models.map((m: any) => UI.modelKey(m.provider, m.id)));
+      expect(new Set(keys).size).toBe(models.length);
+    });
+    for (const l of I18N_LOCALES) withLocale(l, () => expect(UI.groupModelRows(models, ["openai/gpt-5"])[0].label).not.toContain("model."));
+  });
+  test("modelRowText: a Favorites row names its provider (the same model under two providers stays apart); the star always does", () => {
+    const a = { provider: "anthropic", providerName: "Anthropic", id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" };
+    const b = { provider: "cliproxyapi", id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" };
+    expect(UI.modelRowText(a, false)).toEqual({ label: "Claude Sonnet 4.5", sub: "claude-sonnet-4-5", star: "Anthropic/Claude Sonnet 4.5" });
+    expect(UI.modelRowText({ ...a, name: "" }, false)).toEqual({ label: "claude-sonnet-4-5", sub: "", star: "Anthropic/claude-sonnet-4-5" });
+    expect(UI.modelRowText(a, true)).toEqual({ label: "Claude Sonnet 4.5", sub: "Anthropic · claude-sonnet-4-5", star: "Anthropic/Claude Sonnet 4.5" });
+    expect(UI.modelRowText(b, true)).toEqual({ label: "Claude Sonnet 4.5", sub: "cliproxyapi · claude-sonnet-4-5", star: "cliproxyapi/Claude Sonnet 4.5" });
+    const fav = UI.groupModelRows([a, b], ["anthropic/claude-sonnet-4-5", "cliproxyapi/claude-sonnet-4-5"])[0];
+    const texts = fav.models.map((m: any) => UI.modelRowText(m, fav.favorites));
+    expect(new Set(texts.map((x: any) => x.sub)).size).toBe(2);
+    expect(new Set(texts.map((x: any) => x.star)).size).toBe(2);
+  });
+  test("mergeFavorites: the newest-sent answer, with the burst's own saves on top (answers out of order)", () => {
+    const done = (o: Record<string, [boolean, number]>) => new Map(Object.entries(o).map(([k, [on, seq]]) => [k, { on, seq }]));
+    // A (seq 1) starred a, B (seq 2) starred b; B's answer was built before A landed: a is put back
+    expect(UI.mergeFavorites(["x/1", "p/b"], done({ "p/a": [true, 1], "p/b": [true, 2] }))).toEqual(["x/1", "p/b", "p/a"]);
+    // an unstar in the burst drops the key even when the kept answer still had it; other tabs' stars stay
+    expect(UI.mergeFavorites(["x/1", "p/a", "p/b"], done({ "p/a": [false, 2], "p/b": [true, 1] }))).toEqual(["x/1", "p/b"]);
+    expect(UI.mergeFavorites(["x/1"], new Map())).toEqual(["x/1"]);
+    expect(UI.mergeFavorites(null, done({ "p/a": [true, 1] }))).toEqual(["p/a"]);
+  });
+  test("wiring: every model menu groups with the favorites; the chip menu's star; i18n and the star icon", () => {
+    const app = readFileSync(join(ROOT, "public/app.js"), "utf8"), html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    expect(app.split("groupModelRows(rows, favoritesState)").length).toBe(3); // the chip menu and modelRadioGroups (settings, project)
+    expect(app).not.toContain("groupModelRows(rows)");
+    expect(app).toContain('if (Array.isArray(r.favorites) && !favPending) favoritesState = r.favorites;');
+    expect(app).toContain('api("/api/settings/favorites", { method: "POST", body: JSON.stringify({ model: key, on }) })');
+    expect(app).toContain('if (star) { toggleFavorite(star.dataset.key); return; }');
+    expect(app).toContain('star.setAttribute("aria-pressed", String(on));');
+    expect(app).toContain("const txt = modelRowText(m, g.favorites);"); // a Favorites row names its provider
+    expect(app).toContain('t(on ? "model.unstar" : "model.star", { model: txt.star })');
+    expect(app).toContain("if (favLast) favoritesState = mergeFavorites(favLast.list, favDone);");
+    expect(app).not.toContain("favPending === 1");
+    expect(html).toContain('<symbol id="i-star"');
+    expect(app).toContain("const rows = [...others.filter(starred), ...others.filter((x) => !starred(x))];"); // resend "other model" list
+    for (const f of I18N_LOCALES) {
+      const src = readFileSync(join(ROOT, `public/i18n/${f}.js`), "utf8");
+      for (const k of ["model.favorites", "model.star", "model.unstar", "model.favorite_failed", "err.bad_favorites"]) expect([f, k, src.includes(`"${k}":`)]).toEqual([f, k, true]);
+    }
+  });
+});
+
 describe("providers page and model chip wiring (app.js / index.html)", () => {
   const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
   const html = readFileSync(join(ROOT, "public/index.html"), "utf8");

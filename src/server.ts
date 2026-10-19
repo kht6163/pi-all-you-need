@@ -794,7 +794,7 @@ export async function serve(opts: ServeOptions) {
     if (p === "/api/models") {
       if (method !== "GET") return json(405, { error: "method not allowed" });
       // codeMode: the setting (Settings > Models); codeModePinned: set by --code-mode (the setting is read-only then)
-      return json(200, maskDeep({ models: await directory.availableModels(), default: defaultInfo(), pinned: provider.pinned, thinkingDefault: agent.thinkingLevel, codeMode: agent.codeModeSetting(), codeModePinned: provider.codeModePinned, autoTitles: provider.autoTitles() }));
+      return json(200, maskDeep({ models: await directory.availableModels(), default: defaultInfo(), pinned: provider.pinned, thinkingDefault: agent.thinkingLevel, codeMode: agent.codeModeSetting(), codeModePinned: provider.codeModePinned, autoTitles: provider.autoTitles(), favorites: provider.favorites() }));
     }
     if (p === "/api/models/default") {
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -1100,6 +1100,13 @@ export async function serve(opts: ServeOptions) {
         const { body, error } = await smallJson(256);
         if (error) return error;
         try { return json(200, { ok: true, autoTitles: provider.setAutoTitles(body?.on) }); } catch (e) { return codedError(e); }
+      }
+      // Every model menu's favorites (Stage 2.5s) {favorites: [...]} or {model: "provider/modelId", on}: data/provider.json.
+      if (url.pathname === "/api/settings/favorites") {
+        if (req.method !== "POST") return json(405, { error: "method not allowed" });
+        const { body, error } = await smallJson(64 * 1024);
+        if (error) return error;
+        try { return json(200, maskDeep({ ok: true, favorites: provider.setFavorites(body) })); } catch (e) { return codedError(e); }
       }
       // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).
       // Answers first, then the usual shutdown with exit 75 (RESTART_CODE); the supervisor starts a new process, which

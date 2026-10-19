@@ -1947,14 +1947,47 @@
   function thinkingLabel(level) { return has(`think.${level}`) ? t(`think.${level}`) : String(level ?? ""); }
   /** One key per model across providers ("provider/id"; ids may hold "/", provider ids never do). */
   const modelKey = (provider, id) => `${provider}/${id}`;
-  /** Groups /api/models rows by provider (by provider name; server order inside a group). */
-  function groupModelRows(models) {
+  /**
+   * Groups /api/models rows by provider (by provider name; server order inside a group). `favorites` (modelKey keys,
+   * GET /api/models favorites, Stage 2.5s): those models move to a first "Favorites" group ({favorites: true}), in the
+   * order the provider groups list them; a model shows once (a radio list cannot hold the same value twice). A key the
+   * list does not have is skipped.
+   */
+  function groupModelRows(models, favorites) {
+    const fav = new Set(Array.isArray(favorites) ? favorites : []);
     const by = new Map();
     for (const m of models || []) {
       if (!by.has(m.provider)) by.set(m.provider, { provider: m.provider, label: m.providerName || m.provider, models: [] });
       by.get(m.provider).models.push(m);
     }
-    return [...by.values()].sort((a, b) => (lower(a.label) < lower(b.label) ? -1 : lower(a.label) > lower(b.label) ? 1 : 0));
+    const groups = [...by.values()].sort((a, b) => (lower(a.label) < lower(b.label) ? -1 : lower(a.label) > lower(b.label) ? 1 : 0));
+    if (!fav.size) return groups;
+    const starred = { provider: "", label: t("model.favorites"), favorites: true, models: [] };
+    for (const g of groups) {
+      starred.models.push(...g.models.filter((m) => fav.has(modelKey(m.provider, m.id))));
+      g.models = g.models.filter((m) => !fav.has(modelKey(m.provider, m.id)));
+    }
+    return [...(starred.models.length ? [starred] : []), ...groups.filter((g) => g.models.length)];
+  }
+  /**
+   * The chip menu's text for one model row: `label` (name, else id), `sub` (the id when it differs) and `star` (the
+   * star's {model}). In the Favorites group (`favorites`) no group header names the provider, so `sub` leads with it
+   * and the same model starred under two providers stays apart; `star` always names the provider.
+   */
+  function modelRowText(m, favorites) {
+    const label = m.name || m.id, prov = m.providerName || m.provider;
+    const sub = favorites ? `${prov} · ${m.id}` : m.name && m.name !== m.id ? m.id : "";
+    return { label, sub, star: `${prov}/${label}` };
+  }
+  /**
+   * The starred list once a burst of star clicks has all answered (Stage 2.5s): `last` is the server list from the
+   * newest successful request (by send order), `done` maps each key saved in the burst to {on, seq} (its newest
+   * success). Those saves win over `last`, which the server may have built before an earlier-sent request landed.
+   */
+  function mergeFavorites(last, done) {
+    const list = (Array.isArray(last) ? last : []).filter((k) => !(done && done.has(k) && !done.get(k).on));
+    for (const [k, v] of done || []) if (v.on && !list.includes(k)) list.push(k);
+    return list;
   }
   /** Keys (modelKey) of the rows matching every word of the query (provider, provider name, id, name). Linear. */
   function filterModelRows(models, query) {
@@ -2936,7 +2969,7 @@
   }
 
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, applyTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
-    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
+    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,

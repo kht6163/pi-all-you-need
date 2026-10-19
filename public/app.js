@@ -2299,7 +2299,10 @@ function showResendModels(b) {
   const m = $("fork-menu"), c = chipRef();
   const fill = () => {
     if (!b.isConnected) return;
-    const rows = (modelRows || []).filter((x) => !(c.ref && x.provider === c.ref.provider && x.id === c.ref.modelId));
+    const others = (modelRows || []).filter((x) => !(c.ref && x.provider === c.ref.provider && x.id === c.ref.modelId));
+    // favorites (Stage 2.5s) first, server order otherwise
+    const fav = new Set(favoritesState), starred = (x) => fav.has(modelKey(x.provider, x.id));
+    const rows = [...others.filter(starred), ...others.filter((x) => !starred(x))];
     const items = rows.map((x) => {
       const o = el("button", "rs-model");
       o.type = "button";
@@ -3634,7 +3637,7 @@ $("pv-models").addEventListener("change", async (e) => {
 // A sign-in runs in one inline card at a time (POST /login -> long-poll GET /login/<flow>?after=<seq> -> answers);
 // closing the card, leaving the page or the tab cancels it, which frees its callback port on the server. Typed answers
 // stay in their input only until sent: never kept in variables, texts, storage, notices or the console.
-const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
+const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
 // /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
 // model_unavailable | needs_sign_in), the default itself and whether --model pins it.
 let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
@@ -3646,6 +3649,12 @@ let sessionInfo = null, sessionGen = 0;
 let modelRows = null, modelsAt = 0, modelsLoading = null, modelMsg = null;
 let codeModeState = null; // {mode, pinned} from GET /api/models (Settings > Models' code mode)
 let autoTitlesState = null; // true / false from GET /api/models (Settings > Models' session titles, Stage 2.5r); null: not loaded
+// The starred models (Stage 2.5s): modelKey keys from GET /api/models favorites, first in every model menu (lib.js
+// groupModelRows). favPending: stars still being saved (a list load meanwhile would undo them on screen). favSeq numbers
+// the saves in send order; favLast {seq, list} is the newest successful answer and favDone the burst's saved keys
+// (key -> {on, seq}), merged once the burst has all answered (lib.js mergeFavorites).
+let favoritesState = [], favPending = 0, favSeq = 0, favLast = null;
+const favDone = new Map();
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -4112,6 +4121,7 @@ function loadModels(force) {
       modelRows = Array.isArray(r.models) ? r.models : []; modelsAt = Date.now();
       if (typeof r.codeMode === "string") codeModeState = { mode: r.codeMode, pinned: !!r.codeModePinned };
       if (typeof r.autoTitles === "boolean" && !titlesBusy) autoTitlesState = r.autoTitles;
+      if (Array.isArray(r.favorites) && !favPending) favoritesState = r.favorites;
       return modelRows;
     })
     .finally(() => { modelsLoading = null; });
@@ -4149,7 +4159,8 @@ function renderModelMenu() {
   const hadFocus = !!a && menu.contains(a) && a !== document.body;
   const focusedKey = a && a.closest && a.closest(".mm-opt") ? a.closest(".mm-opt").dataset.key : null;
   const focusedLevel = a && a.closest && a.closest(".mm-level") ? a.closest(".mm-level").dataset.level : null;
-  const kids = [];
+  const focusedStar = a && a.closest && a.closest(".mm-star") ? a.closest(".mm-star").dataset.key : null;
+  const fav = new Set(favoritesState), kids = [];
   // "Follow default": the project's default model when the session's project has one (Stage 2.4d), else the global one.
   // An open session that follows a default: the server's answer (sessionInfo.follows) decides which, not the cached rows.
   const known = current && sessionInfo && sessionInfo.sid === current && sessionInfo.follows;
@@ -4161,16 +4172,17 @@ function renderModelMenu() {
     o.dataset.key = "@follow";
     kids.push(o);
   }
-  for (const g of groupModelRows(rows)) {
+  for (const g of groupModelRows(rows, favoritesState)) {
     const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
     if (!ms.length) continue;
-    const box = el("div", "mm-group");
+    const box = el("div", g.favorites ? "mm-group fav" : "mm-group");
     box.setAttribute("role", "group");
     box.setAttribute("aria-label", g.label);
     box.append(el("div", "mm-group-h", g.label));
     for (const m of ms) {
       const k = modelKey(m.provider, m.id);
-      const o = modelOption(m.name || m.id, m.name && m.name !== m.id ? m.id : "", c.own && k === curKey, locked);
+      const txt = modelRowText(m, g.favorites);
+      const o = modelOption(txt.label, txt.sub, c.own && k === curKey, locked);
       o.dataset.key = k;
       const tags = el("span", "mm-tags");
       if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
@@ -4179,7 +4191,17 @@ function renderModelMenu() {
       if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
       if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
       o.insertBefore(tags, o.lastChild);
-      box.append(o);
+      // the star sits beside the option (a button cannot hold another); starring is allowed while pinned (display only)
+      const on = fav.has(k), star = el("button", on ? "mm-star on" : "mm-star");
+      star.type = "button";
+      star.dataset.key = k;
+      star.setAttribute("aria-pressed", String(on));
+      star.setAttribute("aria-label", t(on ? "model.unstar" : "model.star", { model: txt.star }));
+      star.title = star.getAttribute("aria-label");
+      star.append(icon("star"));
+      const line = el("div", "mm-row");
+      line.append(o, star);
+      box.append(line);
       const levels = Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
       if (k === curKey && m.reasoning && levels.length > 1) {
         const row = el("div", "mm-think");
@@ -4207,6 +4229,7 @@ function renderModelMenu() {
   // the keyboard stays in the menu across a rebuild: the same level or option, else the selected option
   if (hadFocus && !menu.hidden) {
     const n = (focusedLevel && [...$("model-list").querySelectorAll(".mm-level")].find((b) => b.dataset.level === focusedLevel && !b.disabled))
+      || (focusedStar && [...$("model-list").querySelectorAll(".mm-star")].find((b) => b.dataset.key === focusedStar))
       || (focusedKey && [...$("model-list").querySelectorAll(".mm-opt")].find((o) => o.dataset.key === focusedKey));
     if (n) n.focus();
     else if (!menu.contains(document.activeElement) || document.activeElement.hidden || document.activeElement.offsetParent === null) focusModelMenu();
@@ -4290,7 +4313,40 @@ async function chooseModel(body, close) {
     if (sid === current) refreshSessionModel();
   }
 }
+/**
+ * Stars / unstars a model (Stage 2.5s): shown at once in every model menu, then POST /api/settings/favorites {model,
+ * on} (against the saved list: other tabs' stars stay). A failure puts that one star back and says so in the menu.
+ */
+async function toggleFavorite(key) {
+  const on = !favoritesState.includes(key);
+  const flip = (v) => { favoritesState = v ? [...favoritesState.filter((k) => k !== key), key] : favoritesState.filter((k) => k !== key); };
+  const redraw = () => {
+    if (!$("model-menu").hidden) renderModelMenu();
+    if (page === "settings" && settingsTab === "models") renderSettingsModels();
+  };
+  flip(on);
+  favPending++;
+  const seq = ++favSeq;
+  redraw();
+  try {
+    const r = await api("/api/settings/favorites", { method: "POST", body: JSON.stringify({ model: key, on }) });
+    // answers can come back out of order: keep the newest-sent one, applied when the burst is over
+    if (Array.isArray(r.favorites) && (!favLast || seq > favLast.seq)) favLast = { seq, list: r.favorites };
+    if (!favDone.has(key) || seq > favDone.get(key).seq) favDone.set(key, { on, seq });
+  } catch (err) {
+    flip(!on);
+    if (!(err.message === "unauthorized" && !err.code)) setModelMsg(() => t("model.favorite_failed", { error: errText(err.code, err.message, err.params) }), "error");
+  }
+  if (--favPending === 0) {
+    if (favLast) favoritesState = mergeFavorites(favLast.list, favDone);
+    favLast = null;
+    favDone.clear();
+  }
+  redraw();
+}
 $("model-list").addEventListener("click", (e) => {
+  const star = e.target.closest(".mm-star");
+  if (star) { toggleFavorite(star.dataset.key); return; }
   const lv = e.target.closest(".mm-level");
   if (lv) {
     const c = chipRef();
@@ -4356,10 +4412,10 @@ function modelRadioRow(name, value, label, sub, on, locked, tags) {
 /** The model rows (GET /api/models) grouped by provider as radio rows, those in `keep` (filterModelRows) only. */
 function modelRadioGroups(rows, keep, cur, name, locked) {
   const kids = [];
-  for (const g of groupModelRows(rows)) {
+  for (const g of groupModelRows(rows, favoritesState)) {
     const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
     if (!ms.length) continue;
-    const box = el("div", "pv-group");
+    const box = el("div", g.favorites ? "pv-group fav" : "pv-group");
     box.setAttribute("role", "group");
     box.setAttribute("aria-label", g.label);
     box.append(el("div", "pv-group-h", g.label));

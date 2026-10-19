@@ -465,6 +465,7 @@
     "err.bad_color": "不明な色です",
     "err.bad_path": "パスが正しくありません",
     "err.bad_code_mode": "不明なコードモードです",
+    "err.bad_favorites": "お気に入りモデルの指定が正しくありません",
     "err.code_mode_pinned": "コードモードはサーバーのオプション (--code-mode) で固定されています",
     "deny.project_missing": "フォルダーが見つかりません",
     "deny.project_replaced": "フォルダーが別の場所へのリンクに置き換えられました",
@@ -638,6 +639,10 @@
     "model.choose_link": "モデルを選ぶ",
     "model.sign_in_link": "再サインイン",
     "model.list_label": "モデル",
+    "model.favorites": "お気に入り",
+    "model.star": "{model} をお気に入りに追加",
+    "model.unstar": "{model} をお気に入りから外す",
+    "model.favorite_failed": "お気に入りを保存できませんでした: {error}",
 
     // thinking levels
     "think.off": "オフ",
