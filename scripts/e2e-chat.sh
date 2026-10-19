@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Drive one chat turn over HTTP: create session, attach SSE, send a message, wait until idle, print summary.
-# Usage: T=<token> scripts/e2e-chat.sh "<message>" [base-url] [session-id]
+# Usage: T=<token> [P=<project id>] scripts/e2e-chat.sh "<message>" [base-url] [session-id]
+# A new session needs a project (there is no default project): P, else the first usable project of GET /api/projects.
 set -euo pipefail
 B=${2:-http://127.0.0.1:8788}
 H=(-H "Authorization: Bearer $T" -H "content-type: application/json")
-SID=${3:-$(curl -s "${H[@]}" -X POST "$B/api/sessions" | jq -r .id)}
+if [ -z "${3:-}" ]; then
+  P=${P:-$(curl -s "${H[@]}" "$B/api/projects" | jq -r '[.projects[]|select(.available)][0].id // empty')}
+  [ -n "$P" ] || { echo "no project: add one in the web UI (or set P=<project id>)" >&2; exit 1; }
+fi
+SID=${3:-$(curl -s "${H[@]}" -X POST "$B/api/sessions" -d "$(jq -n --arg p "$P" '{projectId:$p}')" | jq -r .id)}
 echo "session=$SID"
 SSE=$(mktemp); curl -sN "${H[@]}" "$B/api/sessions/$SID/events" > "$SSE" & SP=$!
 sleep 0.3

@@ -62,13 +62,13 @@ describe("helpers", () => {
     expect(displayPath("/srv/x", h)).toBe("/srv/x");
     expect(PROJECT_COLORS).toContain(autoColor("/a/app"));
     expect(autoColor("/a/app")).toBe(autoColor("/b/app")); // the folder name only
-    expect(PROJECT_ID.test("default") && PROJECT_ID.test("p0123456789") && !PROJECT_ID.test("p012345678") && !PROJECT_ID.test("P0123456789")).toBe(true);
+    expect(!PROJECT_ID.test("default") && PROJECT_ID.test("p0123456789") && !PROJECT_ID.test("p012345678") && !PROJECT_ID.test("P0123456789")).toBe(true);
   });
 });
 
 describe("ProjectStore", () => {
   const mk = (file: string, logs: string[] = [], now?: () => number) => {
-    const s = new ProjectStore({ file, defaultPath: ws, log: (l) => logs.push(l), now });
+    const s = new ProjectStore({ file, log: (l) => logs.push(l), now });
     s.load();
     return s;
   };
@@ -77,7 +77,7 @@ describe("ProjectStore", () => {
     mkdirSync(dir);
     const file = join(dir, "projects.json");
     const s = mk(file);
-    expect(s.list().map((p) => p.id)).toEqual(["default"]);
+    expect(s.list()).toEqual([]); // no default project
     const a = await s.add({ path: join(h, "code", "app") });
     expect(a.id).toMatch(/^p[a-z0-9]{10}$/);
     expect(a.path).toBe(join(h, "code", "app"));
@@ -94,16 +94,16 @@ describe("ProjectStore", () => {
     expect(s.recolor(b.id, null).color).toBeNull();
     expect(codeOf(() => s.recolor(b.id, "#ff0000"))).toBe("400 bad_color");
     expect(codeOf(() => s.rename("pzzzzzzzzzz", "x"))).toBe("404 no_such_project");
-    // the default: name and color only (never a path in the file)
-    expect(s.rename("default", "Scratch").name).toBe("Scratch");
+    // there is no "default" project to rename / remove
+    expect(codeOf(() => s.rename("default", "Scratch"))).toBe("404 no_such_project");
+    await expect(s.remove("default", async () => ({ active: 0, archived: 0 }))).rejects.toMatchObject({ status: 404, code: "no_such_project" });
     const disk = JSON.parse(readFileSync(file, "utf8"));
-    expect(disk.projects[0]).toEqual({ id: "default", name: "Scratch", color: null });
+    expect(disk.projects.map((p: any) => p.id)).toEqual([a.id, b.id]);
     // reload keeps everything
     const s2 = mk(file);
-    expect(s2.list().map((p) => [p.id, p.name])).toEqual([["default", "Scratch"], [a.id, ""], [b.id, ""]]);
-    expect(s2.list().map((p) => p.path)).toEqual([ws, a.path, b.path]);
-    // remove: default never, in use refused, unknown count refused, then removed (folder kept)
-    await expect(s.remove("default", async () => ({ active: 0, archived: 0 }))).rejects.toMatchObject({ status: 400, code: "project_default" });
+    expect(s2.list().map((p) => [p.id, p.name])).toEqual([[a.id, ""], [b.id, ""]]);
+    expect(s2.list().map((p) => p.path)).toEqual([a.path, b.path]);
+    // remove: in use refused, unknown count refused, then removed (folder kept)
     await expect(s.remove(a.id, async () => ({ active: 1, archived: 2 }))).rejects.toMatchObject({ status: 409, code: "project_in_use", params: { active: 1, archived: 2 } });
     await expect(s.remove(a.id, async () => undefined)).rejects.toMatchObject({ status: 409, code: "project_in_use_unknown" });
     await s.remove(a.id, async () => ({ active: 0, archived: 0 }));
@@ -121,29 +121,30 @@ describe("ProjectStore", () => {
     // credential_dir, runtime, system, nested, contains_project)
     for (const p of ["/", h, ph, data, join(ph, "logs"), join(h, ".ssh"), join(h, ".pi"), join(h, ".config", "gcloud"), "/proc", "/usr", tmp,
       join(h, "code", "nest"), join(h, "code", "nest", "inner"), join(h, "code"), join(ws, "..", "workspace", ".")]) {
-      if (realpathSync(p) === ws) { await expect(s.add({ path: p })).rejects.toMatchObject({ code: "project_exists", params: { id: "default" } }); continue; }
       const r = await s.add({ path: p });
       added.push(r.path);
       expect(s.check(r)).toEqual({ available: true });
     }
     expect(added).toContain(join(h, ".ssh"));
     expect(added).toContain(data);
+    expect(added).toContain(ws); // the old default project's folder is just a folder
     expect(s.row(s.list().find((p) => p.path === "/")!)).toMatchObject({ available: true, defaultName: "/", display: "/" });
     expect(s.row(s.list().find((p) => p.path === h)!)).toMatchObject({ available: true, display: "~".replace("~", displayPath(h)), defaultName: "h" });
   });
-  test("a corrupt file is never overwritten; mutations answer 503 projects_unreadable; the default still works", async () => {
+  test("a corrupt file is never overwritten; mutations answer 503 projects_unreadable; no project is listed", async () => {
     const file = join(tmp, "corrupt.json");
     writeFileSync(file, "{not json");
     const logs: string[] = [];
     const s = mk(file, logs);
     expect(s.unreadable).toBe(true);
     expect(logs.join("\n")).toContain("cannot be read");
-    expect(s.list().map((p) => p.id)).toEqual(["default"]);
+    expect(s.list()).toEqual([]);
     await expect(s.add({ path: join(h, "code", "app") })).rejects.toMatchObject({ status: 503, code: "projects_unreadable" });
-    expect(codeOf(() => s.rename("default", "x"))).toBe("503 projects_unreadable");
-    s.touch("default");
+    await expect(s.adoptLegacy(ws)).rejects.toMatchObject({ status: 503, code: "projects_unreadable" });
+    expect(codeOf(() => s.rename("pabcdefghij", "x"))).toBe("503 projects_unreadable");
+    s.touch("pabcdefghij");
     expect(readFileSync(file, "utf8")).toBe("{not json");
-    expect(s.resolveFor({ conversationId: 1 }).id).toBe("default");
+    expect(codeOf(() => s.resolveFor({ conversationId: 1 }))).toBe("409 project_unavailable");
   });
   test("at most 200 projects; lastUsed is touched", async () => {
     const file = join(tmp, "many.json");
@@ -163,7 +164,7 @@ describe("ProjectStore", () => {
     expect(s.get("p0000000007")!.lastUsed).toBe(5000);
     expect(JSON.parse(readFileSync(file, "utf8")).projects.find((p: any) => p.id === "p0000000007").lastUsed).toBe(5000);
   });
-  test("resolveFor: by projectId, by cwd (subagents), default (logged once), removed, missing, replaced", async () => {
+  test("resolveFor: by projectId, by cwd (subagents), no project (refused, logged once), removed, missing, replaced", async () => {
     const dir = join(tmp, "store2");
     mkdirSync(dir);
     const logs: string[] = [];
@@ -174,10 +175,13 @@ describe("ProjectStore", () => {
     const a = await s.add({ path: pa });
     expect(s.resolveFor({ conversationId: 1, projectId: a.id }).path).toBe(pa);
     expect(s.resolveFor({ conversationId: 2, cwd: pa }).id).toBe(a.id); // a subagent: no meta, the parent's cwd
-    expect(s.resolveFor({ conversationId: 3, cwd: ws }).id).toBe("default");
-    expect(s.resolveFor({ conversationId: 4, cwd: "/somewhere/else" }).id).toBe("default");
-    s.resolveFor({ conversationId: 4, cwd: "/somewhere/else" });
-    expect(logs.filter((l) => l.includes("matches no project")).length).toBe(1);
+    // no default to fall back to: a cwd matching no project, a piayn session without a project (null), nothing at all
+    expect(codeOf(() => s.resolveFor({ conversationId: 3, cwd: ws }))).toBe("409 project_unavailable");
+    expect(codeOf(() => s.resolveFor({ conversationId: 4, cwd: "/somewhere/else" }))).toBe("409 project_unavailable");
+    expect(codeOf(() => s.resolveFor({ conversationId: 4, cwd: "/somewhere/else" }))).toBe("409 project_unavailable");
+    expect(logs.filter((l) => l.includes("conversation 4") || l.includes("session 4:")).length).toBe(1);
+    expect(codeOf(() => s.resolveFor({ conversationId: 8, projectId: null }))).toBe("409 project_unavailable");
+    expect(codeOf(() => s.resolveFor({ conversationId: 9 }))).toBe("409 project_unavailable");
     expect(codeOf(() => s.resolveFor({ conversationId: 5, projectId: "pnotthere00" }))).toBe("409 project_unavailable");
     try { s.resolveFor({ conversationId: 5, projectId: "pnotthere00" }); } catch (e: any) { expect(e.params).toEqual({ reason: "project_removed" }); }
     const reason = (t: any) => { try { s.resolveFor(t); return "ok"; } catch (e: any) { return e.params?.reason; } };
@@ -202,7 +206,56 @@ describe("ProjectStore", () => {
     renameSync(pa, `${pa}-moved`);
     expect(codeOf(() => s.resolveChecked(a.id))).toBe("409 project_unavailable");
     renameSync(`${pa}-moved`, pa);
-    expect(s.resolveChecked("default").path).toBe(ws);
+    expect(codeOf(() => s.resolveChecked("default"))).toBe("404 no_such_project");
+  });
+  test("adoptLegacy: the old default folder becomes a normal project (once); an existing project with that path is marked; a missing folder still gets an entry", async () => {
+    const dir = join(tmp, "store-legacy");
+    mkdirSync(dir);
+    const file = join(dir, "projects.json");
+    // the old default project had a name and a color: carried over, the {id:"default"} entry is dropped
+    writeFileSync(file, JSON.stringify({ v: 1, projects: [{ id: "default", name: "Scratch", color: "green" }] }));
+    let s = mk(file);
+    expect(s.list()).toEqual([]);
+    expect(s.legacyId).toBeUndefined();
+    const r = await s.adoptLegacy(ws);
+    expect(r.created).toBe(true);
+    expect(r.id).toMatch(PROJECT_ID);
+    expect(s.legacyId).toBe(r.id);
+    expect(s.get(r.id)).toMatchObject({ path: ws, name: "Scratch", color: "green", legacy: true });
+    let disk = JSON.parse(readFileSync(file, "utf8"));
+    expect(disk.projects).toEqual([{ id: r.id, path: ws, name: "Scratch", color: "green", createdAt: expect.any(Number), lastUsed: expect.any(Number), legacy: "default" }]);
+    expect((statSync(file).mode & 0o777).toString(8)).toBe("600");
+    expect(readdirSync(dir)).toEqual(["projects.json"]);
+    // idempotent: a second call (and a reload) keeps the one project
+    expect(await s.adoptLegacy(join(h, "code", "app"))).toEqual({ id: r.id, created: false });
+    s = mk(file);
+    expect(s.legacyId).toBe(r.id);
+    expect(s.list().length).toBe(1);
+    expect(s.row(s.get(r.id)!)).toMatchObject({ defaultName: "workspace", available: true });
+    // an ordinary project: rename, recolor, remove (the mark goes with it)
+    expect(s.rename(r.id, "").name).toBe("");
+    expect(s.recolor(r.id, null).color).toBeNull();
+    await s.remove(r.id, async () => ({ active: 0, archived: 0 }));
+    expect(s.legacyId).toBeUndefined();
+    expect(JSON.parse(readFileSync(file, "utf8")).projects).toEqual([]);
+    // a folder that already is a project: marked, not duplicated (one project per realpath)
+    const a = await s.add({ path: ws });
+    expect(await s.adoptLegacy(ws)).toEqual({ id: a.id, created: false });
+    expect(s.list().map((p) => [p.id, p.legacy])).toEqual([[a.id, true]]);
+    await s.remove(a.id, async () => ({ active: 0, archived: 0 }));
+    // a missing folder: the entry is still added, listed unavailable
+    const gone = join(tmp, "gone-workspace");
+    const m = await s.adoptLegacy(gone);
+    expect(m.created).toBe(true);
+    expect(s.row(s.get(m.id)!)).toMatchObject({ path: gone, available: false, reason: "project_missing", defaultName: "gone-workspace" });
+    disk = JSON.parse(readFileSync(file, "utf8"));
+    expect(disk.projects.map((p: any) => [p.path, p.legacy])).toEqual([[gone, "default"]]);
+    // a hand-edited file with two marked projects: only the first counts
+    disk.projects.push({ id: "pzzzzzzzzz1", path: h, name: "", color: null, createdAt: 1, lastUsed: 1, legacy: "default" });
+    writeFileSync(file, JSON.stringify(disk));
+    s = mk(file);
+    expect(s.legacyId).toBe(m.id);
+    expect(s.get("pzzzzzzzzz1")!.legacy).toBeUndefined();
   });
 });
 
@@ -216,7 +269,7 @@ describe("browseDirs / makeDir", () => {
   symlinkSync(join(root, "file.txt"), join(root, "link-to-file"));
   symlinkSync(h, join(root, "link-to-home"));
   test("directories only (and links to directories), hidden flag, natural order, writable flags, project ids", () => {
-    const c = new Map([[ws, "default"], [join(h, "code"), "pabcdefghij"]]);
+    const c = new Map([[ws, "pworkspace0"], [join(h, "code"), "pabcdefghij"]]);
     const r = browseDirs(root, false, c);
     expect(r.path).toBe(root);
     expect(r.parent).toBe(h);
@@ -249,7 +302,7 @@ describe("browseDirs / makeDir", () => {
     expect(r.dirs[2]!.name).toBe("d2"); // numeric order
   });
   test("makeDir: creates one folder (anywhere writable); exists, bad names, missing parent", () => {
-    const c = new Map([[ws, "default"]]);
+    const c = new Map([[ws, "pworkspace0"]]);
     const r = makeDir(join(root, "new-one"), c);
     expect(r.path).toBe(join(root, "new-one"));
     expect(statSync(join(root, "new-one")).isDirectory()).toBe(true);
@@ -257,7 +310,7 @@ describe("browseDirs / makeDir", () => {
     expect(codeOf(() => makeDir(`${root}/..`, c))).toBe("400 bad_path");
     expect(codeOf(() => makeDir(join(root, "a\nb"), c))).toBe("400 bad_path");
     expect(codeOf(() => makeDir("rel/x", c))).toBe("400 path_not_absolute");
-    // (refused by the old deny list: piayn_state, nested in the default project, inside data/)
+    // (refused by the old deny list: piayn_state, nested in the old default project folder, inside data/)
     expect(makeDir(join(ph, "newstate"), c).path).toBe(join(ph, "newstate"));
     expect(makeDir(join(ws, "inner"), c).path).toBe(join(ws, "inner"));
     expect(makeDir(join(data, "x"), c).path).toBe(join(data, "x"));

@@ -8,12 +8,12 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
-export type SandboxProject = { id: string; path: string; isDefault: boolean };
+export type SandboxProject = { id: string; path: string };
 export type ProjectSandbox = { layout: SandboxLayout; shellPath: string; fs: SandboxFs; homePath: string };
 
 export type ProjectSandboxesOptions = {
   runDir: string; pgids: string; helperJs: string; net: SandboxNet; proxySocket?: string;
-  /** $PIAYN_HOME/homes: the scratch HOME of each non-default project (homes/<id>, 700, created on first use). */
+  /** $PIAYN_HOME/homes: the scratch HOME of each project (homes/<id>, 700, created on first use). */
   homesDir: string;
   log?: (l: string) => void;
   /** Helpers across every pool (default FS_HELPER_MAX * 2 = 16). */
@@ -49,16 +49,13 @@ export class ProjectSandboxes {
     let e = this.entries.get(p.id);
     if (!e) {
       if (this.entries.size >= (this.o.maxPools ?? 32)) this.evictOne();
-      let home: SandboxLayout["home"];
-      if (!p.isDefault) {
-        const src = join(this.o.homesDir, p.id);
-        mkdirSync(src, { recursive: true, mode: 0o700 });
-        home = { src, dst: SCRATCH_HOME };
-      }
-      const layout: SandboxLayout = { workspace: p.path, net: this.o.net, proxySocket: this.o.net !== "off" ? this.o.proxySocket : undefined, runDir: this.o.runDir, ...(home ? { home } : {}) };
+      const src = join(this.o.homesDir, p.id);
+      mkdirSync(src, { recursive: true, mode: 0o700 });
+      const home = { src, dst: SCRATCH_HOME };
+      const layout: SandboxLayout = { workspace: p.path, net: this.o.net, proxySocket: this.o.net !== "off" ? this.o.proxySocket : undefined, runDir: this.o.runDir, home };
       const fs = new SandboxFs(this.o.helperJs, layout, (l) => this.o.log?.(`[${p.id}] ${l}`), this.o.timeoutMs ?? FS_CALL_TIMEOUT_MS,
         { max: this.o.poolMax ?? 4, maxIdle: this.o.poolIdle ?? 1, budget: this.budget });
-      e = { path: p.path, sb: { layout, shellPath: join(this.o.runDir, "sh", p.id), fs, homePath: home ? SCRATCH_HOME : p.path }, script: "" };
+      e = { path: p.path, sb: { layout, shellPath: join(this.o.runDir, "sh", p.id), fs, homePath: SCRATCH_HOME }, script: "" };
       this.entries.set(p.id, e);
     }
     // (re)written when its content changes (e.g. the bwrap binary moved); compared with the file on disk, so a

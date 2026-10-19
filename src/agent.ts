@@ -32,7 +32,8 @@ export const context = BACKGROUND_CONTEXT;
 //   --model / PIAYN_MODEL pin is written into the conversation on send; once the pin is gone the session gets its own
 //   choice back. Absent with modelSet (sessions picked before this field): the conversation's model is the pick.
 // - projectId: the project the session belongs to (projects.ts), fixed at creation (the conversation's cwd is that
-//   project's root). Absent (every session from before projects, and new ones in the default project): "default".
+//   project's root); every new session stores it. Absent or "default" (sessions of the old default project, before
+//   Stage 2.1i): the project marked legacy in projects.json (legacy.ts migrates at startup; AgentOptions.legacyProject).
 //   An older binary ignores it and runs such a session in its workspace (README "Downgrade").
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string }>({
@@ -45,15 +46,24 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
 });
 
 /** What the env factory knows about a conversation (meta.projectId is read here; projects.ts resolveFor picks the project). */
-export type EnvTarget = { conversationId: unknown; cwd?: string; projectId?: string };
+/** projectId: a piayn session's project (null: it belongs to none; refused); absent: no piayn meta (a subagent). */
+export type EnvTarget = { conversationId: unknown; cwd?: string; projectId?: string | null };
 export type AgentOptions = {
-  /** The default project's root (paths.workspace): the cwd of sessions created without a project. */
-  workspace: string;
+  /** Tests without envFor: the folder every conversation runs in when it has no cwd of its own. */
+  workspace?: string;
+  /**
+   * The project holding the sessions of the old default project (those without a stored projectId, or "default"):
+   * projects.ts ProjectStore.legacyId, set by legacy.ts at startup. Read on every use; absent: such sessions belong to
+   * no project.
+   */
+  legacyProject?: () => string | undefined;
+  /** The env factory waits for it before building any environment (the server: the startup migration, legacy.ts). */
+  ready?: Promise<unknown>;
   dbPath: string; shellPath?: string; log: (...a: unknown[]) => void;
   /**
    * Builds the tools' environment for one conversation (the server: its project's sandbox, checked on every call;
    * throws when the project is unavailable, which ends that tool call with a clean error). Without it (tests), every
-   * conversation runs in `workspace` with `shellPath` / `fs`.
+   * conversation runs in its cwd (else `workspace`) with `shellPath` / `fs`.
    */
   envFor?: (t: EnvTarget) => unknown | Promise<unknown>;
   /** The provider page's store: owns the "cliproxyapi" provider in the live registry and picks the model (hot reload). */
@@ -164,7 +174,7 @@ export async function openAgent(opts: AgentOptions) {
       }, { tag: false }),
       // the folder the tools actually run in (the env built for this request: the session's project), not the stored
       // conversation cwd, which may name a folder the session is no longer bound to
-      section("cwd", (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace)),
+      section("cwd", (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "")),
     ],
   });
   registry.install(piayn);
@@ -176,13 +186,13 @@ export async function openAgent(opts: AgentOptions) {
     registry,
     // Per project (opts.envFor): the session's project is read from its meta on every build, and its folder checked.
     env: (async (target: any, ctx: any) => {
-      if (!opts.envFor) return createConfinedEnv(opts.workspace, opts.shellPath ?? "/bin/sh", { fs: opts.fs, spillDir: opts.spillDir });
+      if (!opts.envFor) return createConfinedEnv(target.cwd ?? opts.workspace!, opts.shellPath ?? "/bin/sh", { fs: opts.fs, spillDir: opts.spillDir });
+      if (opts.ready) await opts.ready;
       const meta: any = await target.read.snapshot(SessionMeta, target.conversationId, ctx).catch(() => undefined);
-      // A piayn session (meta.createdAt) is bound to its stored project, "default" when it has none (sessions from before
-      // projects and default-project sessions): the same rule as listSessions / countByProject (projectOf), so a folder
-      // added as a project later never captures such a session. Only conversations without piayn meta (subagents) are
-      // matched by their cwd in resolveFor.
-      const projectId = meta?.createdAt ? projectOf(meta) : undefined;
+      // A piayn session (meta.createdAt) is bound to its stored project (the legacy project when it has none): the same
+      // rule as listSessions / countByProject (projectOf), so a folder added as a project later never captures such a
+      // session. Only conversations without piayn meta (subagents) are matched by their cwd in resolveFor.
+      const projectId = meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) || null : undefined;
       return opts.envFor({ conversationId: target.conversationId, cwd: target.cwd, projectId });
     }) as any,
     // One tool at a time: no tool can race another tool's path check (and the file helper serializes I/O anyway).
@@ -239,6 +249,8 @@ export async function openAgent(opts: AgentOptions) {
   };
   return {
     harness, modelRef, pinnedRef, chooseNext, clampThinking, defaultThinking, codemode, codeModeSetting, codeModeFor, codeModeChange,
+    /** The session's project id from its meta ("" when it belongs to none; see projectOf). */
+    projectOf: (m: any): string => projectOf(m, opts.legacyProject?.()),
     /** The next message's model, with a placeholder when none is configured (new sessions get the real one on send). */
     get model(): ModelRef { return modelRef() ?? { provider: PROVIDER_ID, modelId: DEFAULT_MODEL_ID }; },
     thinkingLevel, contextWindow, models, images,
@@ -321,9 +333,16 @@ export function normalizeTitle(raw: unknown): string {
 
 // One list row. The title is display-masked again on the way out (cheap at <= 80 characters): a login token registered
 // after the title was stored is masked too, so nothing leaves the server unmasked.
-const rowOf = (id: string, m: any) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: projectOf(m) });
-/** The session's project id ("default" when absent: sessions from before projects). */
-export const projectOf = (m: any): string => (typeof m?.projectId === "string" && m.projectId ? m.projectId : "default");
+// `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
+type ProjectOfFn = (m: any) => string;
+const rowOf = (of: ProjectOfFn, id: string, m: any) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m) });
+/** A session of the old default project: no stored projectId, or "default" (legacy.ts). */
+export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "string" && m.projectId && m.projectId !== "default");
+/**
+ * The session's project id: its stored projectId; for a session of the old default project, `legacy` (the project that
+ * took it over, legacy.ts), else "" (it belongs to no project: listed under a stand-in group, its tools refused).
+ */
+export const projectOf = (m: any, legacy?: string): string => (isLegacySession(m) ? legacy ?? "" : m.projectId);
 
 // The list holds the 200 most recent matching sessions. Conversations are scanned newest first in pages of 200 until
 // 200 rows match, the scan ends, or 1000 conversations were looked at: archived and deleted sessions (and subagent
@@ -345,8 +364,8 @@ export async function listSessions(agent: Agent, opts: { archived?: boolean; pro
       const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
       // not created through piayn (getSession 404s these), deleted, or in the other list
       if (!meta?.createdAt || meta.deletedAt || !!meta.archivedAt !== !!opts.archived) continue;
-      if (opts.projectId !== undefined && projectOf(meta) !== opts.projectId) continue;
-      out.push(rowOf(String(c.id), meta));
+      if (opts.projectId !== undefined && agent.projectOf(meta) !== opts.projectId) continue;
+      out.push(rowOf(agent.projectOf, String(c.id), meta));
     }
     if (!page.next) break;
     cursor = page.next;
@@ -370,7 +389,7 @@ export async function countByProject(agent: Agent): Promise<{ counts: Map<string
       if (c.owner) continue;
       const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
       if (!meta?.createdAt || meta.deletedAt) continue;
-      const k = projectOf(meta);
+      const k = agent.projectOf(meta);
       const n = counts.get(k) ?? { active: 0, archived: 0 };
       if (meta.archivedAt) n.archived++; else n.active++;
       counts.set(k, n);
@@ -394,7 +413,7 @@ export async function projectSessions(agent: Agent, projectId: string): Promise<
     for (const c of page.items as any[]) {
       if (c.owner) continue;
       const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
-      if (meta?.createdAt && !meta.deletedAt && projectOf(meta) === projectId) ids.push({ id: String(c.id), archived: !!meta.archivedAt });
+      if (meta?.createdAt && !meta.deletedAt && agent.projectOf(meta) === projectId) ids.push({ id: String(c.id), archived: !!meta.archivedAt });
     }
     if (!page.next) return ids;
     cursor = page.next;
@@ -402,21 +421,21 @@ export async function projectSessions(agent: Agent, projectId: string): Promise<
 }
 
 /**
- * A new session in a project: the conversation's cwd is the project's root (realpath) and meta.projectId its id. The
- * default project stores no projectId (like every session from before projects). A plain path (tests) is the default.
+ * A new session in a project: the conversation's cwd is the project's root (realpath) and meta.projectId its id. A
+ * plain path (tests of a bare agent) stores no projectId: the shape of a session of the old default project.
  */
-export async function createSession(agent: Agent, project: string | { id: string; path: string; isDefault?: boolean }) {
-  const p = typeof project === "string" ? { id: "default", path: project, isDefault: true } : project;
+export async function createSession(agent: Agent, project: string | { id: string; path: string }) {
+  const p = typeof project === "string" ? { id: "", path: project } : project;
   const model = agent.model;
   const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model, thinkingLevel: agent.defaultThinking(model) as any, cwd: p.path } }, context);
   const now = Date.now();
-  const own = p.isDefault || p.id === "default" ? {} : { projectId: p.id };
+  const own = p.id ? { projectId: p.id } : {};
   await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now, ...own }); }, context);
   return conv;
 }
-/** The session's project id (meta.projectId, "default" when absent). */
+/** The session's project id (agent.projectOf: "" when it belongs to none). */
 export async function sessionProject(agent: Agent, conv: any): Promise<string> {
-  return projectOf(await agent.harness.snapshot(SessionMeta, conv.id, context));
+  return agent.projectOf(await agent.harness.snapshot(SessionMeta, conv.id, context));
 }
 
 export async function getSession(agent: Agent, id: string) {
@@ -654,13 +673,13 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
 // Meta change of one live session under its lock; SessionGone if it was deleted meanwhile. Returns the row after it.
 // The meta document is not part of the conversation view (pi-durable mounts only its own documents, view.js), so
 // these changes fire no SSE update: the UI updates its own list, other tabs on their next list refresh.
-async function changeMeta(conv: any, change: (m: any) => void) {
+async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn = (m) => projectOf(m)) {
   return withSessionLock(String(conv.id), async () => {
     return conv.commit(async (tx: any) => {
       const m = await tx.doc(SessionMeta, conv.id);
       if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
       change(m);
-      return rowOf(String(conv.id), m); // plain values read from the draft after the change
+      return rowOf(of, String(conv.id), m); // plain values read from the draft after the change
     }, context);
   });
 }
@@ -670,17 +689,17 @@ async function changeMeta(conv: any, change: (m: any) => void) {
  * summarize: a cut must never split a secret so that it no longer matches) and marked user-set. updatedAt is not
  * touched: renaming must not reorder the list.
  */
-export async function renameSession(conv: any, raw: unknown) {
+export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent, "projectOf">) {
   const t = normalizeTitle(raw);
-  return changeMeta(conv, (m) => { m.title = maskAll(t).slice(0, TITLE_MAX); m.titleSet = true; });
+  return changeMeta(conv, (m) => { m.title = maskAll(t).slice(0, TITLE_MAX); m.titleSet = true; }, agent?.projectOf);
 }
 
 /**
  * Archive / unarchive: only organizes the list (updatedAt untouched). A running session is NOT stopped: it keeps going
  * and stays visible via #id.
  */
-export async function archiveSession(conv: any, archived: boolean) {
-  return changeMeta(conv, (m) => { if (archived) m.archivedAt = Date.now(); else delete m.archivedAt; });
+export async function archiveSession(conv: any, archived: boolean, agent?: Pick<Agent, "projectOf">) {
+  return changeMeta(conv, (m) => { if (archived) m.archivedAt = Date.now(); else delete m.archivedAt; }, agent?.projectOf);
 }
 
 /**
@@ -701,8 +720,8 @@ export async function deleteSession(conv: any): Promise<void> {
       m.deletedAt = Date.now();
       delete m.archivedAt;
     }, context);
-    // The session's uploads are kept on purpose (workspace/uploads/<id> in the default project, <project>/.piayn/uploads/<id>
-    // in others): those are the user's files in the project (the agent may have used them elsewhere); the README says so.
+    // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
+    // old default project): those are the user's files in the project (the agent may have used them elsewhere); the README says so.
     await conv.abort(context);
   });
 }

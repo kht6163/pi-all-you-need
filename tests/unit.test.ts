@@ -287,30 +287,20 @@ describe("single-instance lock (flock)", () => {
 });
 
 describe("workspace safety", () => {
-  test("the default project may be any folder (no path rules); only piayn's own workspace is chmod 700", async () => {
+  test("no default project: ensureDirs makes no workspace folder and leaves an existing one alone", async () => {
     const { ensureDirs, resolvePaths } = await import("../src/home.ts");
     const ph = join(tmp, "dphome");
-    // an existing folder elsewhere (PIAYN_WORKSPACE=~/repo, $HOME, ...): accepted, its mode kept
-    const repo = join(tmp, "dprepo");
-    mkdirSync(repo, { recursive: true });
-    chmodSync(repo, 0o755);
-    const p1 = { ...resolvePaths(ph), workspace: repo };
-    ensureDirs(p1);
-    expect(p1.workspace).toBe(realpathSync(repo));
-    expect((statSync(repo).mode & 0o777).toString(8)).toBe("755");
-    // inside $PIAYN_HOME: piayn's data/ and its workspace are accepted as the default too (no deny list)
-    const p2 = { ...resolvePaths(ph), workspace: join(ph, "data") };
-    expect(() => ensureDirs(p2)).not.toThrow();
-    // the usual workspace: created 700, or tightened to 700 when it already existed inside $PIAYN_HOME
-    const p3 = resolvePaths(ph);
-    mkdirSync(p3.workspace, { recursive: true });
-    chmodSync(p3.workspace, 0o755);
-    ensureDirs(p3);
-    expect((statSync(p3.workspace).mode & 0o777).toString(8)).toBe("700");
-    const fresh = join(tmp, "dpfresh", "ws");
-    const p4 = { ...resolvePaths(ph), workspace: fresh };
-    ensureDirs(p4);
-    expect((statSync(fresh).mode & 0o777).toString(8)).toBe("700");
+    const p = resolvePaths(ph);
+    expect("workspace" in p).toBe(false);
+    ensureDirs(p);
+    expect(existsSync(join(ph, "workspace"))).toBe(false);
+    for (const d of ["data", "logs", "homes"]) expect((statSync(join(ph, d)).mode & 0o777).toString(8)).toBe("700");
+    // the old default project's folder (kept on disk; legacy.ts may turn it into a project): its mode is not touched
+    mkdirSync(join(ph, "workspace"));
+    chmodSync(join(ph, "workspace"), 0o755);
+    ensureDirs(p);
+    expect((statSync(join(ph, "workspace")).mode & 0o777).toString(8)).toBe("755");
+    expect(p.legacyWorkspace).toBe(join(ph, "workspace"));
   });
   test("no path masks: a project's .ssh / $PIAYN_HOME-like files are visible in the sandbox (bash and file helper)", async () => {
     const proj = join(tmp, "homelike");
@@ -2133,7 +2123,19 @@ const randomBytesHex = (n: number) => require("node:crypto").randomBytes(n).toSt
 
 // A stub server on TEST_PORT (one at a time), shared by the Stage 1.8 and Stage 2.1 sessions server tests.
 type Srv = { base: string; stop: () => Promise<void>; log: () => string };
+// There is no default project: every server test home gets one project, TEST_PROJECT = <home>/workspace (seeded in
+// data/projects.json before the start unless the test wrote its own), and sessions are created in it (PJ).
+const TEST_PROJECT = "ptestproj01";
+const PJ = JSON.stringify({ projectId: TEST_PROJECT });
+function seedTestProject(home: string) {
+  const file = join(home, "data", "projects.json");
+  if (existsSync(file)) return;
+  mkdirSync(join(home, "data"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, "workspace"), { recursive: true });
+  writeFileSync(file, JSON.stringify({ v: 1, projects: [{ id: TEST_PROJECT, path: realpathSync(join(home, "workspace")), name: "", color: null, createdAt: 1, lastUsed: 1 }] }), { mode: 0o600 });
+}
 const startServer = async (home: string, host: string, args: string[] = [], env: Record<string, string> = {}, bin = BUN): Promise<Srv> => {
+  seedTestProject(home);
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v as string;
   const p = Bun.spawn([bin, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", host, "--port", String(TEST_PORT), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
@@ -2233,7 +2235,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect(idx.status).toBe(200);
       const me = await fetch(`${B}/api/me`);
       expect([me.status, (await me.json()).auth, me.headers.get("set-cookie")]).toEqual([200, "off", null]);
-      const created = await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, ...J } });
+      const created = await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, ...J }, body: PJ });
       expect([created.status, created.headers.get("set-cookie")]).toEqual([201, null]);
       const id = (await created.json()).id;
       const sent = await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, ...J }, body: JSON.stringify({ text: "hello" }) });
@@ -2258,7 +2260,8 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
         expect([ct, (await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, "content-type": ct }, body: "text=hi" })).status]).toEqual([ct, 415]);
       }
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: O })).status).toBe(415); // no content-type at all
-      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, "content-type": "application/json; charset=utf-8" } })).status).toBe(201);
+      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, "content-type": "application/json; charset=utf-8" }, body: PJ })).status).toBe(201);
+      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, ...J } })).status).toBe(400); // no project: project_required
       // foreign Host (DNS rebinding): GET, SSE, POST, static -> 421 (raw requests: fetch would not let us forge Host reliably)
       const raw = async (lines: string[]) => {
         const sock = await Bun.connect({ hostname: "127.0.0.1", port: PORT, socket: { data(_s, d) { (sock as any).buf += d.toString(); }, open() {}, close() {}, error() {} } }) as any;
@@ -2307,7 +2310,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect(await curl("-H", `Host: piayn-test.tailnet.ts.net:${PORT}`, `${s.base}/api/me`)).toBe("200");
       expect(await curl("-H", "Host: other.tailnet.ts.net:9999", `${s.base}/api/me`)).toBe("200");
       expect(await curl("-H", `Host: other.tailnet.ts.net:${PORT}`, `${s.base}/api/me`)).toBe("421");
-      expect(await curl("-X", "POST", "-H", `Host: piayn-test.tailnet.ts.net:${PORT}`, "-H", `Origin: http://piayn-test.tailnet.ts.net:${PORT}`, "-H", "content-type: application/json", `${s.base}/api/sessions`)).toBe("201");
+      expect(await curl("-X", "POST", "-H", `Host: piayn-test.tailnet.ts.net:${PORT}`, "-H", `Origin: http://piayn-test.tailnet.ts.net:${PORT}`, "-H", "content-type: application/json", "--data", PJ, `${s.base}/api/sessions`)).toBe("201");
       if (TS_IP && OTHER_IP) {
         // the server listens on the Tailscale IP; a local connection sourced from the LAN address arrives with that
         // peer address (as a LAN host routing to 100.x through this box would) and is refused
@@ -2345,7 +2348,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     const s = await startServer(h, "127.0.0.1");
     try {
       const O = { origin: s.base, ...J };
-      const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O })).json()).id;
+      const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O, body: PJ })).json()).id;
       await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: "STUB_BASH:cat tok.txt" }) });
       let st: any = {};
       for (let i = 0; i < 100; i++) { st = await (await fetch(`${s.base}/api/sessions/${id}/state`)).json(); if (!st.busy && st.items?.some((x: any) => x.type === "tool" && x.status === "done")) break; await Bun.sleep(100); }
@@ -2379,12 +2382,12 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       const ck = sc.split(";")[0];
       const me = await fetch(`${B}/api/me`, { headers: { cookie: ck } });
       expect([me.status, (await me.json()).auth]).toEqual([200, "token"]);
-      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { cookie: ck, ...O } })).status).toBe(201);
+      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { cookie: ck, ...O }, body: PJ })).status).toBe(201);
       const bearer = { authorization: `Bearer ${T}` };
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...J } })).status).toBe(403); // 1.8 (and 1.9b): Origin always required
       // 1.9b: R1(a) reverted: a valid Bearer never replaces the Origin check (foreign Origin -> 403 even on GET)
       expect((await fetch(`${B}/api/sessions`, { headers: { ...bearer, origin: "http://evil.example" } })).status).toBe(403);
-      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...O } })).status).toBe(201);
+      expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...O }, body: PJ })).status).toBe(201);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { cookie: ck, origin: B, "content-type": "application/x-www-form-urlencoded" }, body: "a=b" })).status).toBe(415);
       // lockout: 5 wrong Bearer -> 401 x5, then 429; even the right token 429; cookie unaffected
       const codes: number[] = [];
@@ -2989,7 +2992,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
       const B = s.base, O = { origin: B }, OJ = { ...O, ...J };
       const post = (path: string, body?: unknown, headers: Record<string, string> = OJ) => fetch(`${B}${path}`, { method: "POST", headers, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) });
       const list = async (q = "") => (await (await fetch(`${B}/api/sessions${q}`)).json()).sessions as any[];
-      const id = (await (await post("/api/sessions")).json()).id;
+      const id = (await (await post("/api/sessions", { projectId: TEST_PROJECT })).json()).id;
       const S = `/api/sessions/${id}`;
       // (7) rename: display-masked in the response and the list (a known secret and a vendor-shaped key)
       const r1 = await post(`${S}/rename`, { title: `제목 ${secret} 끝` });
@@ -3498,6 +3501,29 @@ describe("Feature 3: uploads", () => {
     } finally { h.stop(); }
   }, 30000);
 
+  test("Uploads with legacyPrefix (the migrated old default project): a new upload never takes a name an old one has, so old thumbnails keep their file", async () => {
+    const { Uploads } = await import("../src/upload.ts");
+    const w = join(tmp, "f3-legacy-ws");
+    mkdirSync(join(w, "uploads", "9"), { recursive: true });
+    const oldPng = Buffer.from(PNG_1x1, "base64");
+    writeFileSync(join(w, "uploads", "9", "a.png"), oldPng); // stored by the old release
+    const h = rawHelper(w);
+    const images = async () => ({ prepare: async (bytes: Uint8Array, mime: string) => ({ data: Buffer.from(bytes).toString("base64"), mimeType: mime }) });
+    const up = new Uploads({ fs: h, workspace: w, prefix: ".piayn/uploads", legacyPrefix: "uploads", images: images as any });
+    try {
+      const newPng = new Uint8Array(Buffer.concat([oldPng, Buffer.from("tail")]));
+      const a = await up.save("9", "a.png", newPng);
+      expect([a.name, a.path]).toEqual(["a-2.png", ".piayn/uploads/9/a-2.png"]);
+      expect(existsSync(join(w, ".piayn/uploads/9/a.png"))).toBe(false);
+      expect(Buffer.from((await up.readImage("9", "a.png"))!.bytes).equals(oldPng)).toBe(true); // the old one, not shadowed
+      expect(Buffer.from((await up.readImage("9", "a-2.png"))!.bytes).equals(Buffer.from(newPng))).toBe(true);
+      expect((await up.save("9", "b.png", newPng)).name).toBe("b.png"); // no old b.png: the plain name
+      // without legacyPrefix (every other project) the old place is not consulted
+      const plain = new Uploads({ fs: h, workspace: w, prefix: ".piayn/uploads", images: images as any });
+      expect((await plain.save("10", "a.png", newPng)).name).toBe("a.png");
+    } finally { h.stop(); }
+  }, 30000);
+
   test("pi-durable's Photon processor prepares an upload for the model; imageLimitsOf follows the model", async () => {
     const { createNodePhotonImages } = await import("@earendil-works/pi-durable/images/node");
     const { imageLimitsOf, MODEL_IMAGE_MAX_B64 } = await import("../src/upload.ts");
@@ -3566,7 +3592,7 @@ describe("Feature 3: uploads", () => {
     const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB_SECRET: "f3-server-secret-12345678" }, sandboxVisibleBun(h));
     try {
       const O = { origin: s.base, ...J };
-      const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O })).json()).id;
+      const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O, body: PJ })).json()).id;
       const U = `${s.base}/api/sessions/${id}/uploads`;
       const body = (name: string, data: string) => JSON.stringify({ name, data });
       // the global checks apply: Origin required, JSON only
@@ -3587,10 +3613,10 @@ describe("Feature 3: uploads", () => {
       // upload a PNG and a text file
       const up = await fetch(U, { method: "POST", headers: O, body: body("내 스크린샷.png", PNG_1x1) });
       const img = await up.json();
-      expect([up.status, img]).toEqual([201, { name: "file.png", display: "내 스크린샷.png", path: `uploads/${id}/file.png`, size: 70, mime: "image/png", image: true }]);
+      expect([up.status, img]).toEqual([201, { name: "file.png", display: "내 스크린샷.png", path: `.piayn/uploads/${id}/file.png`, size: 70, mime: "image/png", image: true }]);
       const txt = await (await fetch(U, { method: "POST", headers: O, body: body("notes.txt", Buffer.from("hello\n").toString("base64")) })).json();
       expect(txt).toMatchObject({ name: "notes.txt", mime: "text/plain", image: false });
-      expect(readFileSync(join(h, "workspace", "uploads", id, "file.png")).toString("base64")).toBe(PNG_1x1);
+      expect(readFileSync(join(h, "workspace", ".piayn", "uploads", id, "file.png")).toString("base64")).toBe(PNG_1x1);
       // a file holding the server's secret is refused
       const sec = await fetch(U, { method: "POST", headers: O, body: body("s.txt", Buffer.from("k=f3-server-secret-12345678").toString("base64")) });
       expect([sec.status, (await sec.json()).code]).toEqual([400, "secret"]);
@@ -3616,7 +3642,7 @@ describe("Feature 3: uploads", () => {
       const user = st.items.find((x: any) => x.type === "user");
       expect(user).toMatchObject({ text: "", attachments: [{ name: "file.png", display: "내 스크린샷.png", image: true, sent: true }, { name: "notes.txt", image: false }] });
       expect(JSON.stringify(st).includes("iVBOR")).toBe(false);
-      expect(st.items.find((x: any) => x.type === "assistant").text).toContain(`uploads/${id}/file.png`); // the stub echoes the note
+      expect(st.items.find((x: any) => x.type === "assistant").text).toContain(`.piayn/uploads/${id}/file.png`); // the stub echoes the note
       const list = await (await fetch(`${s.base}/api/sessions`)).json();
       expect(list.sessions.find((x: any) => x.id === id).title).toBe("내 스크린샷.png, notes.txt");
       // empty text without attachments, bad / missing attachments
@@ -3625,11 +3651,11 @@ describe("Feature 3: uploads", () => {
       expect([miss.status, (await miss.json()).code]).toEqual([400, "not_found"]);
       expect((await (await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: "x", attachments: "a" }) })).json()).code).toBe("bad_attachment");
       // the agent overwrites the image with text: the thumbnail is gone (sniffed on every request)
-      await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: `STUB_BASH:printf text > uploads/${id}/file.png` }) });
+      await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: O, body: JSON.stringify({ text: `STUB_BASH:printf text > .piayn/uploads/${id}/file.png` }) });
       let code = 200;
       for (let i = 0; i < 100 && code === 200; i++) { await Bun.sleep(100); code = (await fetch(`${U}/file.png`)).status; }
       expect(code).toBe(404);
-      expect(s.log()).toContain(`upload in session ${id}: uploads/${id}/file.png (70 bytes, image/png)`);
+      expect(s.log()).toContain(`upload in session ${id}: .piayn/uploads/${id}/file.png (70 bytes, image/png)`);
       expect(s.log()).not.toContain("f3-server-secret-12345678");
     } finally { await s.stop(); }
   }, 90000);
@@ -3937,7 +3963,7 @@ describe("Stage 2.2 provider", () => {
       expect(s.log()).toContain("(provider not configured)");
       const me0 = (await call("/api/me")).j;
       expect([me0.model, me0.provider.configured, me0.provider.status]).toEqual(["", false, "unconfigured"]);
-      const id = (await post("/api/sessions", {})).j.id;
+      const id = (await post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
       expect(id).toBeDefined();
       const refused = await post(`/api/sessions/${id}/messages`, { text: "hi" });
       expect([refused.status, refused.j.code]).toEqual([409, "provider_unconfigured"]);

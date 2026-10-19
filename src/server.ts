@@ -6,7 +6,8 @@ import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
 import { archiveSession, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
-import { browseDirs, DEFAULT_PROJECT_ID, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
+import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
+import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
@@ -267,7 +268,7 @@ export async function serve(opts: ServeOptions) {
   credentials.load();
   // Projects (projects.ts): loaded before the agent opens and resumes (resumed tool calls build their env from it).
   // Any readable host folder may be a project (no path rules, user's decision; see projects.ts).
-  const projects = new ProjectStore({ file: paths.projectsFile, defaultPath: paths.workspace, log: (l) => log(l) });
+  const projects = new ProjectStore({ file: paths.projectsFile, log: (l) => log(l) });
   projects.load();
   for (const p of projects.list()) {
     const c = projects.check(p);
@@ -320,7 +321,7 @@ export async function serve(opts: ServeOptions) {
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
-  log(`PIAYN_HOME ${paths.root}; default project ${paths.workspace}; ${projects.list().length - 1} other project(s); sandbox network ${net}`);
+  log(`PIAYN_HOME ${paths.root}; ${projects.list().length} project(s); sandbox network ${net}`);
   /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
   const envFor = (t: { conversationId: unknown; cwd?: string; projectId?: string }) => {
     const p = projects.resolveFor(t); // throws ProjectError project_unavailable: the tool call ends with a clean error
@@ -334,7 +335,12 @@ export async function serve(opts: ServeOptions) {
       ? "Network: only HTTPS/HTTP to allowlisted public hosts through a filtering proxy (already configured via HTTPS_PROXY)."
       : "Network: none (sandbox networking is off).";
   const dbPath = join(paths.data, "piayn.sqlite");
-  const agent: Agent = await openAgent({ dbPath, workspace: paths.workspace, envFor, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  // No tool environment is built before the startup migration of the old default project's sessions (legacy.ts) is done:
+  // a tool call resumed by Harness.open waits for it.
+  let migrated!: () => void;
+  const ready = new Promise<void>((r) => { migrated = r; });
+  const agent: Agent = await openAgent({ dbPath, envFor, legacyProject: () => projects.legacyId, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
   const flows = new LoginFlows({
@@ -348,21 +354,21 @@ export async function serve(opts: ServeOptions) {
       return { defaultSet: true };
     },
   });
-  // Uploads per project: the default project keeps workspace/uploads/<id>; others use <root>/.piayn/uploads/<id>. Cached
+  // Uploads per project: <root>/.piayn/uploads/<id> (the legacy project also reads its old uploads/<id>). Cached
   // per project while its helper pool lives (a pool stopped for idleness gets a new Uploads with the new pool).
   const uploadsCache = new Map<string, { fs: SandboxFs; up: Uploads }>();
   const uploadsOf = (p: Project): Uploads => {
     const sb = sandboxes.get(p);
     const hit = uploadsCache.get(p.id);
     if (hit && hit.fs === sb.fs) return hit.up;
-    const up = new Uploads({ fs: sb.fs, workspace: p.path, prefix: p.isDefault ? "uploads" : ".piayn/uploads", log: (l) => log(l), images: agent.images });
+    const up = new Uploads({ fs: sb.fs, workspace: p.path, prefix: ".piayn/uploads", ...(p.legacy ? { legacyPrefix: "uploads" } : {}), log: (l) => log(l), images: agent.images });
     uploadsCache.set(p.id, { fs: sb.fs, up });
     return up;
   };
   /** The session's project, checked (ProjectError 409 project_unavailable), and its Uploads. */
   const uploadsFor = async (conv: any): Promise<Uploads> => {
     const pid = await sessionProject(agent, conv);
-    return uploadsOf(projects.resolveFor({ conversationId: conv.id, projectId: pid === DEFAULT_PROJECT_ID ? undefined : pid }));
+    return uploadsOf(projects.resolveFor({ conversationId: conv.id, projectId: pid || null }));
   };
   let uploadsInFlight = 0;
   thinkingNow = () => agent.thinkingLevel;
@@ -842,20 +848,22 @@ export async function serve(opts: ServeOptions) {
         try { return await projectRoutes(url, req, smallJson); } catch (e) { return codedError(e); }
       }
       // ?archived=1: archived sessions only; anything else: active only. ?project=<id>: that project's only. Deleted
-      // sessions are never listed. Every row carries projectId ("default" for sessions from before projects).
+      // sessions are never listed. Every row carries projectId (the legacy project for sessions of the old default project; "" when
+      // a session belongs to no project).
       if (url.pathname === "/api/sessions" && req.method === "GET") {
         const pid = url.searchParams.get("project");
         if (pid !== null && (!PROJECT_ID.test(pid) || !projects.get(pid))) return json(404, { error: "no such project", code: "no_such_project" });
         return json(200, { sessions: await listSessions(agent, { archived: url.searchParams.get("archived") === "1", ...(pid !== null ? { projectId: pid } : {}) }) });
       }
-      // {projectId?} ("" / {} / absent: the default project). The project's folder is checked first (409
+      // {projectId} (required: there is no default project; anything but a non-empty string is 400 project_required,
+      // an unknown id 404 no_such_project). The project's folder is checked first (409
       // project_unavailable {reason}), inside the store's exclusive section so a concurrent remove cannot slip between.
       if (url.pathname === "/api/sessions" && req.method === "POST") {
         const { body, error } = await smallJson(1024);
         if (error) return error;
         const raw = body && typeof body === "object" && !Array.isArray(body) ? body.projectId : undefined;
-        const pid = raw === undefined || raw === null || raw === "" ? DEFAULT_PROJECT_ID : raw;
-        if (typeof pid !== "string") return json(404, { error: "no such project", code: "no_such_project" });
+        if (typeof raw !== "string" || raw === "") return json(400, { error: "choose a project for the new session (projectId)", code: "project_required" });
+        const pid = raw;
         try {
           const conv = await projects.exclusive(async () => {
             const p = projects.resolveChecked(pid);
@@ -867,7 +875,7 @@ export async function serve(opts: ServeOptions) {
         } catch (e) { return codedError(e); }
       }
       // Uploads (src/upload.ts): POST /api/sessions/:id/uploads {name, data(base64)} stores a new file in
-      // workspace/uploads/<id>/; GET /api/sessions/:id/uploads/<name> serves a stored IMAGE (thumbnails). Matched before
+      // <project>/.piayn/uploads/<id>/; GET /api/sessions/:id/uploads/<name> serves a stored IMAGE (thumbnails). Matched before
       // the generic route below; behind the Host, peer, Origin, 415 and auth checks like every /api route.
       const up = /^\/api\/sessions\/(\d+)\/uploads(?:\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}))?$/.exec(url.pathname);
       if (up) {
@@ -1043,11 +1051,11 @@ export async function serve(opts: ServeOptions) {
         try {
           if (m[2] === "rename") {
             if (typeof body?.title !== "string") return json(400, { error: "title is required", code: "title_required" });
-            return json(200, { ok: true, session: await renameSession(conv, body.title) });
+            return json(200, { ok: true, session: await renameSession(conv, body.title, agent) });
           }
           if (m[2] === "archive") {
             if (typeof body?.archived !== "boolean") return json(400, { error: "archived must be true or false" });
-            return json(200, { ok: true, session: await archiveSession(conv, body.archived) });
+            return json(200, { ok: true, session: await archiveSession(conv, body.archived, agent) });
           }
           // delete: hidden for good (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`
           await deleteSession(conv);

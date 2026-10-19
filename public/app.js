@@ -169,9 +169,10 @@ let sessionList = [], archivedList = [], archivedLookup = null;
 // (projLists: the Projects view's per-project lists, loaded while the active list is full; see ensureProjectList)
 const knownSessions = () => [...sessionList, ...archivedList, ...Object.values(projLists).flatMap((e) => (Array.isArray(e.rows) ? e.rows : []))];
 // Projects (GET /api/projects, refreshed with the session list). Every session belongs to one (rows and /state carry
-// projectId; "default" is $PIAYN_HOME/workspace). The sidebar has three views: "recent" (day groups), "projects" (one
-// group per project, foldable: piayn.closedProjects) and "archived"; recent / projects is remembered (piayn.sideView).
-const { projectColor, projectLabel, sessionProject, groupByProject, newSessionTarget, projectReasonText, pathCrumbs, pushRecent, sideViewChoice, displayPath, sessionListFull, mergeSessionLists, projectEmptyState } = window.PiaynLib;
+// projectId); there is no default project: with no usable project, "New session" asks for one (askForProject). The
+// sidebar has three views: "recent" (day groups), "projects" (one group per project, foldable: piayn.closedProjects) and
+// "archived"; recent / projects is remembered (piayn.sideView).
+const { projectColor, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice, displayPath, sessionListFull, mergeSessionLists, projectEmptyState } = window.PiaynLib;
 let projects = [], projectsLoaded = false, projectsUnreadable = false, projectsLoading = null;
 let sideView = "recent", closedProjects = new Set();
 try { sideView = sideViewChoice(localStorage.getItem("piayn.sideView")); } catch {}
@@ -213,8 +214,23 @@ function currentProjectId() {
   const e = knownSessions().find((s) => s.id === current);
   return e ? sessionProject(e) : sessionProjects[current] || null;
 }
-/** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session. */
+/** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session (null: none). */
 const newTarget = () => newSessionTarget(currentProjectId(), projects, sessionList);
+/**
+ * No project can take a new session: the folder picker opens with a line saying why (#pk-lead: none added yet ->
+ * project.addFirst, only unusable ones -> project.noneUsable); Open there adds the folder and starts the session in it.
+ * projects.json unreadable: adding a project fails too (503), so only a notice says so and no picker opens.
+ * opts.files / opts.pasted: files dropped or pasted meanwhile, attached to the new session after Open.
+ */
+function askForProject(opts = {}) {
+  const why = projectAskReason(projects, projectsUnreadable);
+  if (why === "unreadable") { notice(() => t("err.projects_unreadable")); return; }
+  setDrawer(false); leaveSettings();
+  openPicker("new", { first: why });
+  if (pk && opts.files && opts.files.length) pk.pending = { files: [...opts.files], pasted: !!opts.pasted };
+}
+/** ensureSession's error when it had to ask for a project instead: the caller shows nothing more. */
+const askedForProject = (err) => !!(err && err.askedForProject);
 function loadProjects() {
   projectsLoading ??= api("/api/projects")
     .then((r) => { projects = Array.isArray(r.projects) ? r.projects : []; projectsUnreadable = !!r.unreadable; projectsLoaded = true; })
@@ -458,10 +474,11 @@ addEventListener("hashchange", () => {
     else if (r === "missing" && current) history.replaceState(null, "", `#${current}`); // no such session (404): stay
   }).catch(() => {});
 });
-/** A new session in a project (default: the new-session target), opened at once. */
+/** A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none). */
 async function newSession(projectId) {
   setDrawer(false); leaveSettings(); closeProjectMenu(false);
   const pid = typeof projectId === "string" ? projectId : newTarget();
+  if (!pid) { askForProject(); return; }
   let r;
   try { r = await api("/api/sessions", { method: "POST", body: JSON.stringify({ projectId: pid }) }); } catch (err) {
     if (err.message === "unauthorized" && !err.code) return;
@@ -473,6 +490,7 @@ async function newSession(projectId) {
   openSession(r.id, t("session.new"));
   refreshSessions();
   if (!mobile.matches) text.focus();
+  return String(r.id);
 }
 $("new").onclick = () => newSession();
 $("new-top").onclick = () => newSession();
@@ -652,7 +670,6 @@ addEventListener("resize", () => closeMenu(false));
 
 // One shared menu for the project headers of the Projects view (their ⋯): project settings, delete project. The same
 // keys and closing rules as the session menu; closeMenu closes it too (a list re-render, scroll, resize, the drawer).
-// The default project cannot be deleted: its item stays, aria-disabled, with a tooltip saying why.
 function headMenuItems() { return [...$("project-head-menu").querySelectorAll("button")]; }
 function closeHeadMenu(refocus) {
   const m = $("project-head-menu");
@@ -669,9 +686,6 @@ function openHeadMenu(p, btn) {
   if (!m.hidden && m.__btn === btn) { closeHeadMenu(true); return; } // the same ⋯ again: toggle
   closeMenu(false);
   closeProjectMenu(false);
-  const del = m.querySelector('[data-act="delete"]');
-  if (p.isDefault) { del.setAttribute("aria-disabled", "true"); del.title = t("settings.projects.defaultNote"); }
-  else { del.removeAttribute("aria-disabled"); del.removeAttribute("title"); }
   m.__btn = btn; m.__p = p;
   m.hidden = false;
   const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
@@ -798,7 +812,7 @@ function forgetSession(id, render = true) {
   archivedList = archivedList.filter((x) => x.id !== id);
   patchProjLists(id);
   delete extraTitle[id];
-  for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } // its uploads (files stay in the workspace)
+  for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } // its uploads (files stay in the project folder)
   drafts.delete(id);
   texts.delete(id);
   if (current !== id) { if (render) renderSessions(); return; }
@@ -1252,7 +1266,8 @@ $("form").onsubmit = async (e) => {
     if (sid === current) refreshSessionModel();
   } catch (err) {
     // nothing is cleared: the text and the uploaded attachments stay in the draft for another try
-    if (err.code === "provider_unconfigured" || err.code === "model_unavailable" || err.code === "needs_sign_in") {
+    if (askedForProject(err)) { /* the folder picker asks for a project; the text stays for after it */ }
+    else if (err.code === "provider_unconfigured" || err.code === "model_unavailable" || err.code === "needs_sign_in") {
       // changed meanwhile (another tab, a refresh that dropped the model, an expired sign-in): re-read the server's view
       const p = err.params || {};
       const why = () => err.code === "needs_sign_in" ? t("err.needs_sign_in") : err.code === "provider_unconfigured" ? (p.model ? t("err.provider_unconfigured") : t("send.noProvider"))
@@ -1269,9 +1284,9 @@ $("form").onsubmit = async (e) => {
 // empty state: a suggestion fills the composer (it is not sent until you press Enter)
 for (const b of document.querySelectorAll(".chip-btn")) b.onclick = () => { text.value = b.textContent; autosize(); syncComposer(); text.focus(); };
 // ---- attachments: attach button, paste and drag-and-drop. Each file is uploaded at once (one at a time per tab) into
-// workspace/uploads/<session>/ (POST /uploads, JSON + base64: the global application/json rule stays), and the next
+// <project>/.piayn/uploads/<session>/ (POST /uploads, JSON + base64: the global application/json rule stays), and the next
 // message references the uploaded ones. Drafts are per session and in memory; a failed send keeps them. Removing a chip
-// only removes it from the draft: the file stays in the workspace (there is no delete route).
+// only removes it from the draft: the file stays in the project (there is no delete route).
 // (state declared at the top: drafts, draft and the attachment helpers are used before this section)
 const canRetry = (a) => !!a.file && (RETRYABLE.has(a.code) || a.code === "login");
 function attMeta(a) {
@@ -1290,10 +1305,10 @@ function chipFor(a) {
   let thumb;
   if (url) { thumb = el("img", "att-thumb"); thumb.src = url; thumb.alt = ""; }
   else { thumb = el("span", "att-thumb"); thumb.append(icon(a.status === "error" ? "alert" : a.status === "done" ? "file" : "loader")); }
-  const t = el("div", "att-text");
+  const txt = el("div", "att-text"); // not "t": that would shadow t() used for the button labels below
   a.meta = el("span", "att-meta", attMeta(a));
-  t.append(el("span", "att-name", a.display), a.meta);
-  li.append(thumb, t);
+  txt.append(el("span", "att-name", a.display), a.meta);
+  li.append(thumb, txt);
   if (a.status === "error" && canRetry(a)) {
     const r = el("button", "icon-btn");
     r.type = "button";
@@ -1329,10 +1344,11 @@ function renderAttachments() {
 }
 const touched = (sid) => { if (sid === current) renderAttachments(); };
 // One shared promise: files added before the first session exists all go into the one it creates.
-function ensureSession(title) {
+function ensureSession(title, ask) {
   if (current) return Promise.resolve(current);
   creating ??= (async () => {
     const pid = newTarget();
+    if (!pid) { askForProject(ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
     const { id, projectId } = await api("/api/sessions", { method: "POST", body: JSON.stringify({ projectId: pid }) });
     sessionProjects[id] = projectId || pid;
     openSession(id, title || t("session.new"));
@@ -1345,7 +1361,8 @@ async function addFiles(files, pasted) {
   if (!files.length) return;
   if (!providerReady) { notice(() => t("att.noProvider"), "info"); return; }
   let sid;
-  try { sid = await ensureSession(); } catch (err) { notice(() => t("att.sessionFailed", { error: err.message })); return; }
+  // no project yet: the files wait in the picker (askForProject) and are attached after Open starts the session
+  try { sid = await ensureSession(undefined, { files, pasted }); } catch (err) { if (!askedForProject(err)) notice(() => t("att.sessionFailed", { error: err.message })); return; }
   const list = drafts.get(sid) || [];
   drafts.set(sid, list);
   for (const file of files) {
@@ -2435,7 +2452,7 @@ $("model-menu").addEventListener("keydown", (e) => {
 async function chooseModel(body, close) {
   if (chipRef().pinned) return;
   let sid;
-  try { sid = current || await ensureSession(); } catch (err) { setModelMsg(() => t("model.change_failed", { error: err.message }), "error"); return; }
+  try { sid = current || await ensureSession(); } catch (err) { if (!askedForProject(err)) setModelMsg(() => t("model.change_failed", { error: err.message }), "error"); return; }
   try {
     const r = await api(`/api/sessions/${sid}/model`, { method: "POST", body: JSON.stringify(body) });
     if (sid === current) { sessionGen++; sessionInfo = { sid, ...r }; }
@@ -2687,10 +2704,14 @@ syncSettingsGeneral();
 // /api/fs/mkdir). Open adds the selected (else the shown) folder as a project (POST /api/projects; an existing one is
 // used as is) and starts a session in it; opened from settings ("add" mode) it only adds the project.
 const PK_RECENT = "piayn.pickerRecent", PK_HIDDEN = "piayn.pickerHidden";
-let pk = null; // { mode, opener, listing, sel, asked, busy, msg: {fn, kind, create?} }
+let pk = null; // { mode, opener, listing, sel, asked, busy, msg: {fn, kind, create?}, pending?: {files, pasted} }
 const pkRecent = () => { try { return pushRecent(JSON.parse(localStorage.getItem(PK_RECENT) || "[]"), ""); } catch { return []; } };
 try { $("pk-hidden").checked = localStorage.getItem(PK_HIDDEN) === "1"; } catch {}
-function openPicker(mode) {
+/**
+ * opts.first: opened because a new session needs a project and none can take it (askForProject): "addFirst" (none
+ * added) or "noneUsable"; #pk-lead says so and is the dialog's description (aria-describedby: read with the title).
+ */
+function openPicker(mode, opts = {}) {
   closeProjectMenu(false);
   closeMenu(false);
   closeModelMenu(false);
@@ -2699,6 +2720,13 @@ function openPicker(mode) {
   // a history entry of its own (same URL): Back / the phone's back gesture closes only the picker (popstate below)
   try { history.pushState({ piaynPicker: 1 }, "", location.href); } catch {}
   $("picker").hidden = false;
+  const lead = $("pk-lead"), panel = $("picker").querySelector(".pk-panel");
+  lead.hidden = !opts.first;
+  if (opts.first) {
+    lead.dataset.i18n = opts.first === "noneUsable" ? "project.noneUsable" : "project.addFirst"; // a language switch refills it
+    lead.textContent = t(lead.dataset.i18n);
+    panel.setAttribute("aria-describedby", "pk-lead");
+  } else panel.removeAttribute("aria-describedby");
   $("app").inert = true;
   $("pk-path-form").hidden = true;
   $("pk-new-form").hidden = true;
@@ -2973,14 +3001,17 @@ $("pk-open").onclick = async () => {
   }
   if (pk !== p) return;
   await loadProjects().catch(() => {});
-  const added = projectById(id) || row, mode = p.mode;
+  const added = projectById(id) || row, mode = p.mode, pending = p.pending;
   if (closedProjects.delete(id)) saveClosed();
   await closePicker();
   if (mode === "add") {
     setSpMsg(() => t("settings.projects.added", { name: added ? projectLabel(added) : id }), "ok");
     loadSettingsProjects();
     renderSessions();
-  } else await newSession(id);
+  } else {
+    const sid = await newSession(id);
+    if (sid && pending && current === sid) addFiles(pending.files, pending.pasted); // dropped / pasted before there was a project
+  }
 };
 $("pk-cancel").onclick = () => closePicker();
 $("pk-close").onclick = () => closePicker();
@@ -3076,7 +3107,6 @@ function spRow(p) {
   colorBtn.setAttribute("aria-label", colorBtn.title);
   const rename = spButton("icon-btn", "pencil", t("settings.projects.rename"), "rename");
   const remove = spButton("icon-btn sp-remove", "trash", t("project.delete"), "remove");
-  if (p.isDefault) { remove.setAttribute("aria-disabled", "true"); remove.title = t("settings.projects.defaultNote"); }
   acts.append(colorBtn, rename, remove);
   main.append(projSq(p, "sp-sq"), txt, acts);
   row.append(main);
@@ -3134,7 +3164,7 @@ async function recolorProject(p, color) {
 function renameProjectInRow(p) {
   const r = $("sp-list").querySelector(`.sp-row[data-project="${CSS.escape(p.id)}"]`), btn = r && r.querySelector(".sp-name");
   if (!btn) return;
-  // the stored name ("" = automatic: the folder name, or the default project's label), shown as the placeholder; clearing the field
+  // the stored name ("" = automatic: the folder name), shown as the placeholder; clearing the field
   // and saving returns to the automatic name
   const old = String(p.name || "");
   const input = el("input", "input sp-rename");
@@ -3165,7 +3195,6 @@ function renameProjectInRow(p) {
  * a deleted session does (its own `gone` shows no notice). The folder and its files stay (the confirmation says so).
  */
 async function deleteProject(p, from) {
-  if (p.isDefault) return;
   const inSettings = from === "settings", name = projectLabel(p);
   const say = (fn, kind) => { if (inSettings) setSpMsg(fn, kind); else notice(fn, kind); };
   const failed = (err) => { if (!(err.message === "unauthorized" && !err.code)) say(() => t("project.deleteFailed", { error: pkErr(err) }), "error"); };

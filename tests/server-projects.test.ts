@@ -1,6 +1,7 @@
 // Projects over HTTP and in the sandbox: /api/projects*, /api/fs*, sessions per project, per-project confinement
 // (a tool in project A cannot see project B, or $PIAYN_HOME and ~/.ssh outside A; inside a project nothing is hidden), umask, "~" refusal, uploads per project, remove
-// rules and delete together with the sessions, a deleted project folder, the migration of pre-project sessions, and the shared helper budget.
+// rules and delete together with the sessions, a deleted project folder, the migration of the old default project's sessions (legacy.ts),
+// and the shared helper budget. There is no default project: a session always needs a project (400 project_required).
 // Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -90,22 +91,30 @@ describe("projects over HTTP", () => {
   let c: ReturnType<typeof client>;
   let a: any, b: any;
 
-  test("start; GET /api/projects: the default project and the colors", async () => {
+  test("start; GET /api/projects: no project at all (no default), the colors; no workspace folder is made", async () => {
     s = await startServer(home);
     c = client(s.base);
     const r = await c.get("/api/projects");
     expect(r.status).toBe(200);
     expect(r.j.colors).toEqual(["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"]);
-    expect(r.j.projects).toHaveLength(1);
-    expect(r.j.projects[0]).toMatchObject({ id: "default", isDefault: true, path: realpathSync(join(home, "workspace")), available: true, name: "", colorAuto: true });
+    expect(r.j.projects).toEqual([]);
     expect(r.j.unreadable).toBe(false);
+    expect(existsSync(join(home, "workspace"))).toBe(false);
+    expect(existsSync(join(home, "data", "projects.json"))).toBe(false); // nothing to migrate: nothing written
+    // a session needs a project
+    for (const body of ["", {}, { projectId: "" }, { projectId: null }, { projectId: 7 }, []]) {
+      const x = await c.post("/api/sessions", body);
+      expect([JSON.stringify(body), x.status, x.j.code]).toEqual([JSON.stringify(body), 400, "project_required"]);
+    }
+    expect((await c.post("/api/sessions", { projectId: "default" })).j.code).toBe("no_such_project");
   }, 40000);
 
   test("POST /api/projects: add, duplicates, no path rules (home, $PIAYN_HOME, data/, nested, /tmp), missing, relative, bad color; 415 / 403 Origin / 413 / 404 id / 405", async () => {
     let r = await c.post("/api/projects", { path: A });
     expect(r.status).toBe(201);
     a = r.j;
-    expect(a).toMatchObject({ path: A, isDefault: false, available: true, defaultName: "projA" });
+    expect(a).toMatchObject({ path: A, available: true, defaultName: "projA" });
+    expect("isDefault" in a).toBe(false);
     expect(a.id).toMatch(/^p[a-z0-9]{10}$/);
     r = await c.post("/api/projects", { path: B, name: "Bee", color: "red" });
     expect([r.status, r.j.name, r.j.color, r.j.colorAuto]).toEqual([201, "Bee", "red", false]);
@@ -140,9 +149,9 @@ describe("projects over HTTP", () => {
     r = await c.post(`/api/projects/${a.id}/recolor`, { color: null });
     expect(r.j.colorAuto).toBe(true);
     expect((await c.post(`/api/projects/${a.id}/recolor`, { color: "pink" })).j.code).toBe("bad_color");
-    expect((await c.post("/api/projects/default/rename", { name: "Scratch" })).j.name).toBe("Scratch");
+    expect((await c.post("/api/projects/default/rename", { name: "Scratch" })).status).toBe(404); // no default project
     r = await c.get("/api/projects?counts=1");
-    expect(r.j.projects.map((p: any) => [p.id, p.sessions])).toEqual([["default", { active: 0, archived: 0 }], [a.id, { active: 0, archived: 0 }], [b.id, { active: 0, archived: 0 }]]);
+    expect(r.j.projects.map((p: any) => [p.id, p.sessions])).toEqual([[a.id, { active: 0, archived: 0 }], [b.id, { active: 0, archived: 0 }]]);
     expect(r.j.countsComplete).toBe(true);
     expect(mode(join(home, "data", "projects.json"))).toBe("600");
   });
@@ -169,31 +178,28 @@ describe("projects over HTTP", () => {
     expect((await c.post("/api/fs", {})).status).toBe(405);
   });
 
-  let sa = "", sb = "", sd = "";
+  let sa = "", sb = "";
   test("POST /api/sessions {projectId}; rows and /state carry projectId; ?project= filters", async () => {
     let r = await c.post("/api/sessions", { projectId: a.id });
     expect([r.status, r.j.projectId]).toEqual([201, a.id]);
     sa = r.j.id;
     sb = (await c.post("/api/sessions", { projectId: b.id })).j.id;
     r = await c.post("/api/sessions", "");
-    expect([r.status, r.j.projectId]).toEqual([201, "default"]);
-    sd = r.j.id;
+    expect([r.status, r.j.code]).toEqual([400, "project_required"]);
     expect((await c.post("/api/sessions", { projectId: "pzzzzzzzzzz" })).j.code).toBe("no_such_project");
-    expect((await c.post("/api/sessions", { projectId: 7 })).status).toBe(404);
+    expect((await c.post("/api/sessions", { projectId: 7 })).j.code).toBe("project_required");
     const rows = (await c.get("/api/sessions")).j.sessions;
-    expect(Object.fromEntries(rows.map((x: any) => [x.id, x.projectId]))).toEqual({ [sa]: a.id, [sb]: b.id, [sd]: "default" });
+    expect(Object.fromEntries(rows.map((x: any) => [x.id, x.projectId]))).toEqual({ [sa]: a.id, [sb]: b.id });
     expect((await c.get(`/api/sessions?project=${a.id}`)).j.sessions.map((x: any) => x.id)).toEqual([sa]);
-    expect((await c.get("/api/sessions?project=default")).j.sessions.map((x: any) => x.id)).toEqual([sd]);
+    expect((await c.get("/api/sessions?project=default")).status).toBe(404);
     expect((await c.get("/api/sessions?project=pzzzzzzzzzz")).status).toBe(404);
     expect((await c.get(`/api/sessions/${sa}/state`)).j.projectId).toBe(a.id);
-    expect((await c.get(`/api/sessions/${sd}/state`)).j.projectId).toBe("default");
     const p = (await c.get("/api/projects")).j.projects.find((x: any) => x.id === a.id);
     expect(p.lastUsed).toBeGreaterThanOrEqual(a.lastUsed);
   });
 
   test("tools run in the session's project: pwd, HOME, umask 022, '~' refused, nothing outside is visible", async () => {
     expect((await sh(c, sa, "pwd")).output.trim()).toBe(A);
-    expect((await sh(c, sd, "pwd")).output.trim()).toBe(realpathSync(join(home, "workspace")));
     expect((await sh(c, sa, "echo $HOME; touch ~/.cache-probe && echo homeok")).output).toContain("/run/piayn/home\nhomeok");
     expect(readdirIds(join(home, "homes"))).toContain(a.id);
     expect((await sh(c, sa, "echo hi > made-by-bash.txt; mkdir -p d1")).status).toBe("done");
@@ -204,13 +210,10 @@ describe("projects over HTTP", () => {
     const tilde = await tool(c, sa, "read", { path: "~/x.txt" });
     expect(tilde.status).toBe("error");
     expect(tilde.output).toContain("relative to the project");
-    // the default project keeps "~" = its root
-    writeFileSync(join(home, "workspace", "in-ws.txt"), "WS-FILE\n");
-    expect((await tool(c, sd, "read", { path: "~/in-ws.txt" })).output).toContain("WS-FILE");
     // escapes from A: project B, PIAYN_HOME, the real ~/.ssh, by bash and by the file tools
-    const out = (await sh(c, sa, `cat ${B}/b-secret.txt; ls ${B}; ls ${home}; cat ${home}/data/projects.json; cat ${testHome}/.ssh/id_test; ls ${join(home, "workspace")}; echo END`)).output;
+    const out = (await sh(c, sa, `cat ${B}/b-secret.txt; ls ${B}; ls ${home}; cat ${home}/data/projects.json; cat ${testHome}/.ssh/id_test; echo END`)).output;
     expect(out).toContain("END");
-    for (const leak of ["PROJECT-B-ONLY", "projects.json\n", "\"projects\"", "SSH-PRIVATE", "in-ws.txt"]) expect([leak, out.includes(leak)]).toEqual([leak, false]);
+    for (const leak of ["PROJECT-B-ONLY", "projects.json\n", "\"projects\"", "SSH-PRIVATE"]) expect([leak, out.includes(leak)]).toEqual([leak, false]);
     for (const p of [join(B, "b-secret.txt"), join(home, "data", "projects.json"), join(testHome, ".ssh", "id_test"), "../projB/b-secret.txt"]) {
       const r = await tool(c, sa, "read", { path: p });
       expect([p, r.status]).toEqual([p, "error"]);
@@ -221,18 +224,17 @@ describe("projects over HTTP", () => {
     expect((await tool(c, sa, "read", { path: "toB/b-secret.txt" })).status).toBe("error");
   }, 120000);
 
-  test("uploads land in the project: A/.piayn/uploads/<id>, workspace/uploads/<id>; thumbnails for both", async () => {
+  test("uploads land in the project: A/.piayn/uploads/<id>; thumbnails", async () => {
     let r = await c.post(`/api/sessions/${sa}/uploads`, { name: "pic.png", data: PNG_1x1 });
     expect([r.status, r.j.path]).toEqual([201, `.piayn/uploads/${sa}/pic.png`]);
     expect(existsSync(join(A, ".piayn", "uploads", sa, "pic.png"))).toBe(true);
     expect(mode(join(A, ".piayn", "uploads", sa, "pic.png"))).toBe("644");
-    r = await c.post(`/api/sessions/${sd}/uploads`, { name: "pic.png", data: PNG_1x1 });
-    expect([r.status, r.j.path]).toEqual([201, `uploads/${sd}/pic.png`]);
-    expect(existsSync(join(home, "workspace", "uploads", sd, "pic.png"))).toBe(true);
-    for (const id of [sa, sd]) {
-      const img = await fetch(`${s.base}/api/sessions/${id}/uploads/pic.png`);
-      expect([img.status, img.headers.get("content-type")]).toEqual([200, "image/png"]);
-    }
+    const img = await fetch(`${s.base}/api/sessions/${sa}/uploads/pic.png`);
+    expect([img.status, img.headers.get("content-type")]).toEqual([200, "image/png"]);
+    // only the project's own place: a file under A/uploads/<id> (the old default project's place) is not served
+    mkdirSync(join(A, "uploads", sa), { recursive: true });
+    writeFileSync(join(A, "uploads", sa, "other.png"), Buffer.from(PNG_1x1, "base64"));
+    expect((await fetch(`${s.base}/api/sessions/${sa}/uploads/other.png`)).status).toBe(404);
     // the message note names the project-relative path
     const sent = await c.post(`/api/sessions/${sa}/messages`, { text: "see", attachments: [{ name: "pic.png" }] });
     expect(sent.status).toBe(202);
@@ -243,12 +245,12 @@ describe("projects over HTTP", () => {
     expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_in_use", { active: 1, archived: 0 }]);
     await c.post(`/api/sessions/${sb}/archive`, { archived: true });
     expect((await c.post(`/api/projects/${b.id}/remove`, {})).j.params).toEqual({ active: 0, archived: 1 });
-    expect((await c.post("/api/projects/default/remove", {})).j.code).toBe("project_default");
+    expect((await c.post("/api/projects/default/remove", {})).j.code).toBe("no_such_project");
     await c.post(`/api/sessions/${sb}/delete`, {});
     r = await c.post(`/api/projects/${b.id}/remove`, {});
     expect([r.status, r.j.ok]).toEqual([200, true]);
     expect(existsSync(join(B, "b-secret.txt"))).toBe(true);
-    expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).toEqual(["default", a.id]);
+    expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).toEqual([a.id]);
   });
 
   test("a deleted project folder: a clean tool error, 409 for new sessions and uploads, the server stays up", async () => {
@@ -280,7 +282,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
   let c: ReturnType<typeof client>;
   const ids = async (archived = false) => (await c.get(`/api/sessions${archived ? "?archived=1" : ""}`)).j.sessions.map((x: any) => x.id);
 
-  test("start; without the flag the old rule holds (409 project_in_use); a bad mode 400; the default 400", async () => {
+  test("start; without the flag the old rule holds (409 project_in_use); a bad mode 400; \"default\" is no project (404)", async () => {
     s = await startServer(home);
     c = client(s.base);
     const d = (await c.post("/api/projects", { path: D })).j;
@@ -290,7 +292,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     r = await c.post(`/api/projects/${d.id}/remove`, { sessions: "keep" });
     expect([r.status, r.j.code]).toEqual([400, "bad_remove_mode"]);
     r = await c.post("/api/projects/default/remove", { sessions: "delete" });
-    expect([r.status, r.j.code]).toEqual([400, "project_default"]);
+    expect([r.status, r.j.code]).toEqual([404, "no_such_project"]);
     r = await c.post("/api/projects/pzzzzzzzzzz/remove", { sessions: "delete" });
     expect([r.status, r.j.code]).toEqual([404, "no_such_project"]);
     expect(await ids()).toContain(sd);
@@ -304,7 +306,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     const sd3 = (await c.post("/api/sessions", { projectId: d.id })).j.id;
     await c.post(`/api/sessions/${sd3}/archive`, { archived: true });
     const sf = (await c.post("/api/sessions", { projectId: f.id })).j.id;
-    const sdef = (await c.post("/api/sessions", {})).j.id;
+    const sf2 = (await c.post("/api/sessions", { projectId: f.id })).j.id;
     expect((await c.post(`/api/sessions/${sd1}/uploads`, { name: "pic.png", data: PNG_1x1 })).status).toBe(201);
     expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(true); // the upload made its sandbox
     expect((await c.get("/api/projects?counts=1")).j.projects.find((p: any) => p.id === d.id).sessions).toEqual({ active: 2, archived: 1 });
@@ -319,11 +321,11 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     await gone;
     expect(got).toContain("event: gone");
     for (const id of [sd1, sd2, sd3]) expect([id, (await c.get(`/api/sessions/${id}/state`)).status]).toEqual([id, 404]);
-    expect(await ids()).toEqual(expect.arrayContaining([sf, sdef]));
+    expect(await ids()).toEqual(expect.arrayContaining([sf, sf2]));
     for (const id of [sd1, sd2, sd3]) { expect(await ids()).not.toContain(id); expect(await ids(true)).not.toContain(id); }
     const left = (await c.get("/api/projects?counts=1")).j.projects;
-    expect(left.map((p: any) => p.id)).toEqual(["default", f.id]);
-    expect(left.find((p: any) => p.id === f.id).sessions).toEqual({ active: 1, archived: 0 });
+    expect(left.map((p: any) => p.id)).toEqual([f.id]);
+    expect(left.find((p: any) => p.id === f.id).sessions).toEqual({ active: 2, archived: 0 });
     expect(readFileSync(join(D, "keep.txt"), "utf8")).toBe("KEEP\n");
     expect(existsSync(join(D, ".piayn", "uploads", sd1, "pic.png"))).toBe(true); // uploads are kept, like a session delete
     expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(false);
@@ -389,123 +391,257 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
   }, 60000);
 });
 
-describe("migration: sessions created before projects", () => {
-  test("a session without projectId lists as default and runs in the workspace", async () => {
+/**
+ * What earlier releases left behind: sessions of the old default project, created in data/piayn.sqlite with the
+ * conversation cwd = `folder` and a meta without projectId (and one storing "default"), one archived, one deleted.
+ */
+async function seedLegacy(home: string, folder: string, opts: { only?: "deleted" } = {}) {
+  mkdirSync(join(home, "data"), { recursive: true, mode: 0o700 });
+  const { openAgent, createSession, archiveSession, deleteSession, SessionMeta, context } = await import("../src/agent.ts");
+  const agent = await openAgent({ stub: true, dbPath: join(home, "data", "piayn.sqlite"), workspace: folder, modelId: "x", log() {} });
+  try {
+    const mk = async () => { const conv: any = await createSession(agent, folder); return conv; };
+    const deleted = await mk();
+    await deleteSession(deleted);
+    if (opts.only === "deleted") return { deleted: String(deleted.id) } as Record<string, string>;
+    const plain = await mk();
+    expect((await agent.harness.snapshot(SessionMeta, plain.id, context) as any).projectId).toBeUndefined();
+    expect((await plain.agent(context)).cwd).toBe(folder);
+    const dflt = await mk();
+    await dflt.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, dflt.id), { projectId: "default" }); }, context);
+    const archived = await mk();
+    await archiveSession(archived, true);
+    return { plain: String(plain.id), dflt: String(dflt.id), archived: String(archived.id), deleted: String(deleted.id) };
+  } finally { await agent.harness.close(context); }
+}
+const projectsFile = (home: string) => join(home, "data", "projects.json");
+
+describe("the old default project's sessions become a normal project (legacy.ts)", () => {
+  test("no projectId / \"default\" (active and archived) -> one project \"workspace\" (regular id, legacy mark); tools, HOME, uploads; a second start changes nothing; rename, recolor, delete with its sessions", async () => {
     const home = join(tmp, "home-mig");
-    mkdirSync(join(home, "data"), { recursive: true, mode: 0o700 });
     mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
     const ws = realpathSync(join(home, "workspace"));
-    // what the previous release did: createConversation with cwd = workspace, meta without projectId
-    const { openAgent, createSession, SessionMeta, context } = await import("../src/agent.ts");
-    const agent = await openAgent({ stub: true, dbPath: join(home, "data", "piayn.sqlite"), workspace: ws, modelId: "x", log() {} });
-    const conv: any = await createSession(agent, ws);
-    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context);
-    expect(meta.projectId).toBeUndefined();
-    expect((await conv.agent(context)).cwd).toBe(ws);
-    await agent.harness.close(context);
+    const L = await seedLegacy(home, ws);
+    mkdirSync(join(ws, "uploads", L.plain), { recursive: true });
+    writeFileSync(join(ws, "uploads", L.plain, "old.png"), Buffer.from(PNG_1x1, "base64")); // stored by the old release
+    expect(existsSync(projectsFile(home))).toBe(false);
+    let s = await startServer(home);
+    let pid = "";
+    try {
+      const c = client(s.base);
+      const pj = (await c.get("/api/projects?counts=1")).j.projects;
+      expect(pj).toHaveLength(1);
+      pid = pj[0].id;
+      expect(pid).toMatch(/^p[a-z0-9]{10}$/);
+      expect(pj[0]).toMatchObject({ path: ws, name: "", defaultName: "workspace", available: true, sessions: { active: 2, archived: 1 } });
+      const active = (await c.get("/api/sessions")).j.sessions, archived = (await c.get("/api/sessions?archived=1")).j.sessions;
+      expect(Object.fromEntries(active.map((x: any) => [x.id, x.projectId]))).toEqual({ [L.plain]: pid, [L.dflt]: pid });
+      expect(archived.map((x: any) => [x.id, x.projectId])).toEqual([[L.archived, pid]]);
+      expect((await c.get(`/api/sessions?project=${pid}`)).j.sessions.map((x: any) => x.id).sort()).toEqual([L.plain, L.dflt].sort());
+      expect((await c.get(`/api/sessions/${L.dflt}/state`)).j.projectId).toBe(pid);
+      expect((await c.get(`/api/sessions/${L.deleted}/state`)).status).toBe(404);
+      // the tools run in the folder, with the project's own HOME (homes/<id>) like every project; "~" is refused
+      expect((await sh(c, L.plain, "pwd; echo $HOME")).output.trim()).toBe(`${ws}\n/run/piayn/home`);
+      expect(existsSync(join(home, "homes", pid))).toBe(true);
+      expect((await tool(c, L.dflt, "read", { path: "~/x.txt" })).output).toContain("relative to the project");
+      await c.post(`/api/sessions/${L.plain}/messages`, { text: "STUB_CWD" });
+      expect((await waitReply(c, L.plain, "cwd=")).text).toBe(`cwd=${ws}`);
+      // uploads: the old one is still shown (read from uploads/<id>), a new one goes to .piayn/uploads/<id>
+      expect((await fetch(`${s.base}/api/sessions/${L.plain}/uploads/old.png`)).status).toBe(200);
+      const up = await c.post(`/api/sessions/${L.plain}/uploads`, { name: "new.png", data: PNG_1x1 });
+      expect([up.status, up.j.path]).toEqual([201, `.piayn/uploads/${L.plain}/new.png`]);
+      const sent = await c.post(`/api/sessions/${L.plain}/messages`, { text: "see", attachments: [{ name: "old.png" }, { name: "new.png" }] });
+      expect(sent.status).toBe(202);
+      for (let i = 0; i < 100 && (await c.get(`/api/sessions/${L.plain}/state`)).j.busy; i++) await Bun.sleep(100);
+      // a new session there stores its projectId like any other
+      expect((await c.post("/api/sessions", { projectId: pid })).status).toBe(201);
+      const disk = JSON.parse(readFileSync(projectsFile(home), "utf8"));
+      expect(disk.projects).toEqual([expect.objectContaining({ id: pid, path: ws, name: "", color: null, legacy: "default" })]);
+      expect(mode(projectsFile(home))).toBe("600");
+      expect(s.log()).toContain(`legacy default project: 2 active and 1 archived session(s) now belong to project ${pid} (${ws}, added)`);
+    } finally { await s.stop(); }
+    // a second start: nothing to do, nothing written
+    const before = readFileSync(projectsFile(home), "utf8"), mtime = statSync(projectsFile(home)).mtimeMs;
+    s = await startServer(home);
+    try {
+      const c = client(s.base);
+      expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).toEqual([pid]);
+      expect(readFileSync(projectsFile(home), "utf8")).toBe(before);
+      expect(statSync(projectsFile(home)).mtimeMs).toBe(mtime);
+      expect(s.log()).not.toContain("now belong");
+      // an ordinary project now
+      expect((await c.post(`/api/projects/${pid}/rename`, { name: "Old stuff" })).j.name).toBe("Old stuff");
+      expect((await c.post(`/api/projects/${pid}/recolor`, { color: "green" })).j.color).toBe("green");
+      const n = (await c.get("/api/projects?counts=1")).j.projects[0].sessions;
+      expect(n).toEqual({ active: 3, archived: 1 });
+      const r = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete", expect: n });
+      expect([r.status, r.j.deleted?.length, r.j.code]).toEqual([200, 4, undefined]);
+      expect(r.j.deleted).toEqual(expect.arrayContaining([L.plain, L.dflt, L.archived]));
+      expect((await c.get("/api/projects")).j.projects).toEqual([]);
+      expect(JSON.parse(readFileSync(projectsFile(home), "utf8")).projects).toEqual([]);
+      expect(existsSync(join(ws, "uploads", L.plain, "old.png"))).toBe(true); // the folder and its files stay
+    } finally { await s.stop(); }
+    // and it stays gone: the deleted sessions are no reason to migrate again
+    s = await startServer(home);
+    try {
+      expect((await client(s.base).get("/api/projects")).j.projects).toEqual([]);
+      expect(s.log()).not.toContain("now belong");
+    } finally { await s.stop(); }
+  }, 120000);
+
+  test("no session of the old default project (a deleted one does not count): nothing is created or written", async () => {
+    const home = join(tmp, "home-mig-none");
+    mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
+    await seedLegacy(home, realpathSync(join(home, "workspace")), { only: "deleted" });
     const s = await startServer(home);
     try {
       const c = client(s.base);
-      const rows = (await c.get("/api/sessions")).j.sessions;
-      expect(rows).toEqual([expect.objectContaining({ id: String(conv.id), projectId: "default" })]);
-      expect((await sh(c, String(conv.id), "pwd")).output.trim()).toBe(ws);
-      expect((await c.get(`/api/projects?counts=1`)).j.projects[0].sessions).toEqual({ active: 1, archived: 0 });
+      expect((await c.get("/api/projects")).j.projects).toEqual([]);
+      expect((await c.get("/api/sessions")).j.sessions).toEqual([]);
+      expect(existsSync(projectsFile(home))).toBe(false);
     } finally { await s.stop(); }
   }, 60000);
 
-  test("a pre-project session whose cwd is a folder added later as a project stays in the default project; removing that project never moves it", async () => {
+  test("the folder is gone: the project is still added (unavailable, project_missing), its sessions show up, its tools fail cleanly, deleting it works", async () => {
+    const home = join(tmp, "home-mig-gone");
+    mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
+    const ws = realpathSync(join(home, "workspace"));
+    const L = await seedLegacy(home, ws);
+    rmSync(ws, { recursive: true });
+    const s = await startServer(home);
+    try {
+      const c = client(s.base);
+      const pj = (await c.get("/api/projects?counts=1")).j.projects;
+      expect(pj).toEqual([expect.objectContaining({ path: ws, available: false, reason: "project_missing", sessions: { active: 2, archived: 1 } })]);
+      const pid = pj[0].id;
+      expect((await c.get("/api/sessions")).j.sessions.map((x: any) => x.projectId)).toEqual([pid, pid]);
+      const t = await sh(c, L.plain, "pwd");
+      expect([t.status, t.output.includes("project_missing")]).toEqual(["error", true]);
+      expect((await c.post("/api/sessions", { projectId: pid })).j).toMatchObject({ code: "project_unavailable", params: { reason: "project_missing" } });
+      const r = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete" });
+      expect([r.status, r.j.deleted.length]).toEqual([200, 3]);
+      expect((await c.get("/api/projects")).j.projects).toEqual([]);
+    } finally { await s.stop(); }
+  }, 60000);
+
+  test("PIAYN_WORKSPACE is gone: the folder the sessions recorded (their cwd) is used; the env is ignored, --workspace exits 2", async () => {
     const home = join(tmp, "home-migr2");
     const OLD = join(tmp, "proj-oldws");
     mkdirSync(OLD, { recursive: true });
     writeFileSync(join(OLD, "marker.txt"), "old-ws\n");
-    // the previous release with PIAYN_WORKSPACE=OLD: the session's conversation cwd is OLD, its meta has no projectId
-    let s = await startServer(home, { PIAYN_WORKSPACE: OLD });
-    let c = client(s.base);
-    const id = (await c.post("/api/sessions", {})).j.id as string;
-    expect((await sh(c, id, "pwd")).output.trim()).toBe(realpathSync(OLD));
-    await s.stop();
-    s = await startServer(home);
+    const L = await seedLegacy(home, realpathSync(OLD)); // the old release ran with PIAYN_WORKSPACE=OLD
+    const s = await startServer(home, { PIAYN_WORKSPACE: join(tmp, "elsewhere") });
     try {
-      c = client(s.base);
-      const ws = realpathSync(join(home, "workspace"));
-      const add = await c.post("/api/projects", { path: OLD });
-      expect(add.status).toBe(201);
-      // list, counts and the tools agree: the session is a default-project session
-      expect((await c.get("/api/sessions")).j.sessions).toEqual([expect.objectContaining({ id, projectId: "default" })]);
-      const counts = Object.fromEntries((await c.get("/api/projects?counts=1")).j.projects.map((p: any) => [p.id, p.sessions]));
-      expect(counts).toEqual({ default: { active: 1, archived: 0 }, [add.j.id]: { active: 0, archived: 0 } });
-      expect((await sh(c, id, "pwd")).output.trim()).toBe(ws);
-      // the model is told the folder its tools run in (not the stored conversation cwd)
-      await c.post(`/api/sessions/${id}/messages`, { text: "STUB_CWD" });
-      expect((await waitReply(c, id, "cwd=")).text).toBe(`cwd=${ws}`);
-      expect((await c.post(`/api/projects/${add.j.id}/remove`, {})).status).toBe(200);
-      expect((await sh(c, id, "pwd")).output.trim()).toBe(ws);
-      expect(s.log()).not.toContain("matches no project");
+      const c = client(s.base);
+      const pj = (await c.get("/api/projects")).j.projects;
+      expect(pj).toEqual([expect.objectContaining({ path: realpathSync(OLD), defaultName: "proj-oldws", available: true })]);
+      expect((await sh(c, L.plain, "cat marker.txt")).output).toContain("old-ws");
+      expect(existsSync(join(home, "workspace"))).toBe(false);
+      expect(existsSync(join(tmp, "elsewhere"))).toBe(false);
     } finally { await s.stop(); }
-  }, 90000);
+    const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", join(tmp, "home-flag"), "--workspace", OLD], { env: { ...process.env, HOME: testHome }, stderr: "pipe" });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toContain("--workspace was removed");
+    expect(existsSync(join(tmp, "home-flag"))).toBe(false); // refused before the home is created
+  }, 60000);
+
+  test("the folder the sessions recorded (PIAYN_WORKSPACE) wins over an existing, empty $PIAYN_HOME/workspace; a moved home (recorded folder gone) falls back to $PIAYN_HOME/workspace", async () => {
+    // an older `piayn init` / `token` without PIAYN_WORKSPACE created <home>/workspace empty; `serve` used OLD
+    const home = join(tmp, "home-prio");
+    const OLD = join(tmp, "proj-prio-old");
+    mkdirSync(OLD, { recursive: true });
+    writeFileSync(join(OLD, "marker.txt"), "real-ws\n");
+    mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
+    const L = await seedLegacy(home, realpathSync(OLD));
+    let s = await startServer(home);
+    try {
+      const c = client(s.base);
+      expect((await c.get("/api/projects")).j.projects).toEqual([expect.objectContaining({ path: realpathSync(OLD), available: true })]);
+      expect((await sh(c, L.plain, "cat marker.txt")).output).toContain("real-ws");
+    } finally { await s.stop(); }
+    // moved home: the recorded folder no longer exists, <home>/workspace does
+    const home2 = join(tmp, "home-prio-moved");
+    const GONE = join(tmp, "proj-prio-gone");
+    mkdirSync(GONE, { recursive: true });
+    mkdirSync(join(home2, "workspace"), { recursive: true, mode: 0o700 });
+    await seedLegacy(home2, realpathSync(GONE));
+    rmSync(GONE, { recursive: true });
+    s = await startServer(home2);
+    try {
+      expect((await client(s.base).get("/api/projects")).j.projects).toEqual([expect.objectContaining({ path: realpathSync(join(home2, "workspace")), available: true })]);
+    } finally { await s.stop(); }
+  }, 60000);
 
   test("more than 1000 conversations (deleted ones too): counts stay complete, an empty project can be removed, ?project= finds old sessions", async () => {
     const home = join(tmp, "home-cap");
-    const P = join(tmp, "proj-cap"), Q = join(tmp, "proj-cap-q");
-    mkdirSync(P, { recursive: true });
-    mkdirSync(Q, { recursive: true });
+    const P = join(tmp, "proj-cap"), Q = join(tmp, "proj-cap-q"), R = join(tmp, "proj-cap-r");
+    for (const d of [P, Q, R]) mkdirSync(d, { recursive: true });
     const s = await startServer(home);
     try {
       const c = client(s.base);
       const p = (await c.post("/api/projects", { path: P })).j.id;
       const q = (await c.post("/api/projects", { path: Q })).j.id;
+      const rr = (await c.post("/api/projects", { path: R })).j.id;
       const old = (await c.post("/api/sessions", { projectId: q })).j.id;
       for (let i = 0; i < 1001; i++) {
-        const id = (await c.post("/api/sessions", {})).j.id;
+        const id = (await c.post("/api/sessions", { projectId: rr })).j.id;
         if (i < 800) expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
       }
       const r = (await c.get("/api/projects?counts=1")).j;
       expect(r.countsComplete).toBe(true);
       const counts = Object.fromEntries(r.projects.map((x: any) => [x.id, x.sessions]));
-      expect(counts).toEqual({ default: { active: 201, archived: 0 }, [p]: { active: 0, archived: 0 }, [q]: { active: 1, archived: 0 } });
+      expect(counts).toEqual({ [rr]: { active: 201, archived: 0 }, [p]: { active: 0, archived: 0 }, [q]: { active: 1, archived: 0 } });
       // the global list is full (200) and does not reach the old session; the per-project list does
       const all = (await c.get("/api/sessions")).j.sessions;
       expect([all.length, all.some((x: any) => x.id === old)]).toEqual([200, false]);
       expect((await c.get(`/api/sessions?project=${q}`)).j.sessions.map((x: any) => x.id)).toEqual([old]);
-      expect((await c.get("/api/sessions?project=default")).j.sessions.length).toBe(200); // the UI loads the default group too
+      expect((await c.get(`/api/sessions?project=${rr}`)).j.sessions.length).toBe(200);
       expect((await c.post(`/api/projects/${p}/remove`, {})).status).toBe(200);
       const rq = await c.post(`/api/projects/${q}/remove`, {});
       expect([rq.status, rq.j.code, rq.j.params]).toEqual([409, "project_in_use", { active: 1, archived: 0 }]);
     } finally { await s.stop(); }
   }, 180000);
 
-  test("a corrupt projects.json: the server starts with the default only and never overwrites it", async () => {
+  test("a corrupt projects.json: no project, never overwritten; the old default's sessions are not migrated (no project, tools refused)", async () => {
     const home = join(tmp, "home-corrupt");
-    mkdirSync(join(home, "data"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
+    const L = await seedLegacy(home, realpathSync(join(home, "workspace")));
     writeFileSync(join(home, "data", "projects.json"), "{oops", { mode: 0o600 });
     const s = await startServer(home);
     try {
       const c = client(s.base);
       const r = await c.get("/api/projects");
-      expect([r.j.unreadable, r.j.projects.map((p: any) => p.id)]).toEqual([true, ["default"]]);
+      expect([r.j.unreadable, r.j.projects]).toEqual([true, []]);
       mkdirSync(join(tmp, "projD"), { recursive: true });
       expect((await c.post("/api/projects", { path: join(tmp, "projD") })).j.code).toBe("projects_unreadable");
       expect((await c.post("/api/projects", { path: join(tmp, "projD") })).status).toBe(503);
-      expect((await c.post("/api/sessions", {})).status).toBe(201);
-      expect(s.log()).toContain("projects.json");
+      expect((await c.post("/api/sessions", {})).j.code).toBe("project_required");
+      expect((await c.get("/api/sessions")).j.sessions.map((x: any) => x.projectId)).toEqual(["", ""]);
+      const t = await sh(c, L.plain, "pwd");
+      expect([t.status, t.output.includes("project_removed")]).toEqual(["error", true]);
+      expect(s.log()).toContain("projects.json cannot be read; not migrated");
     } finally { await s.stop(); }
     expect(readFileSync(join(home, "data", "projects.json"), "utf8")).toBe("{oops");
   }, 60000);
 });
 
 describe("the production layout: PIAYN_HOME = ~/.piayn (inside $HOME)", () => {
-  test("starts; the default project works in ~/.piayn/workspace; $HOME itself and ~/.piayn can be projects and show .ssh / data", async () => {
+  test("its shape (no projects.json, sessions without projectId, ~/.piayn/workspace): migrated to ~/.piayn/workspace; $HOME itself and ~/.piayn can be projects and show .ssh / data", async () => {
     const ph = join(tmp, "prodhome");
     const piayn = join(ph, ".piayn");
     mkdirSync(join(ph, "code", "app"), { recursive: true });
     mkdirSync(join(ph, ".ssh"), { recursive: true });
     writeFileSync(join(ph, ".ssh", "id_prod"), "PROD-FAKE-SSH-KEY\n");
+    mkdirSync(join(piayn, "workspace"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(piayn, "homes"), { recursive: true, mode: 0o700 });
+    const ws = realpathSync(join(piayn, "workspace"));
+    const L = await seedLegacy(piayn, ws);
     const s = await startServer(piayn, { HOME: ph });
     try {
       const c = client(s.base);
-      const ws = realpathSync(join(piayn, "workspace"));
-      expect((await c.get("/api/projects")).j.projects[0]).toMatchObject({ id: "default", path: ws, available: true, display: "~/.piayn/workspace" });
-      const sd = (await c.post("/api/sessions", {})).j.id;
+      const pj = (await c.get("/api/projects")).j.projects;
+      expect(pj).toEqual([expect.objectContaining({ path: ws, available: true, display: "~/.piayn/workspace", defaultName: "workspace" })]);
+      const sd = L.plain;
       expect((await sh(c, sd, "pwd")).output.trim()).toBe(ws);
       const out = (await sh(c, sd, `cat ../data/projects.json ${piayn}/data/projects.json; ls -a ${piayn}; ls ${ph}; echo END`)).output;
       expect(out).toContain("END");
@@ -513,7 +649,6 @@ describe("the production layout: PIAYN_HOME = ~/.piayn (inside $HOME)", () => {
       const a = await c.post("/api/projects", { path: join(ph, "code", "app") });
       expect([a.status, a.j.display]).toEqual([201, "~/code/app"]);
       expect((await sh(c, (await c.post("/api/sessions", { projectId: a.j.id })).j.id, "pwd")).output.trim()).toBe(join(ph, "code", "app"));
-      mkdirSync(join(ws, "x"), { recursive: true });
       // (all refused by the old deny list: credential_dir, piayn_state, piayn_home, home)
       for (const p of [join(ws, "x"), join(piayn, "logs"), piayn]) {
         if (p === join(ws, "x")) mkdirSync(p, { recursive: true });
@@ -548,8 +683,8 @@ describe("ProjectSandboxes: per-project pools, shared helper budget", () => {
     mkdirSync(PB, { recursive: true });
     const sbs = new ProjectSandboxes({ runDir: run, pgids: join(run, "pgids"), helperJs, net: "off", homesDir: join(tmp, "psb", "homes"), budget: 3, poolMax: 2, poolIdle: 1 });
     try {
-      const a = sbs.get({ id: "paaaaaaaaaa", path: PA, isDefault: false });
-      const b = sbs.get({ id: "pbbbbbbbbbb", path: PB, isDefault: false });
+      const a = sbs.get({ id: "paaaaaaaaaa", path: PA });
+      const b = sbs.get({ id: "pbbbbbbbbbb", path: PB });
       expect(existsSync(join(run, "sh", "paaaaaaaaaa"))).toBe(true);
       expect(mode(join(run, "sh", "paaaaaaaaaa"))).toBe("700");
       let peak = 0;

@@ -43,6 +43,8 @@ const fail = (msg: string, code = 1): never => { console.error(`piayn: ${msg}`);
 
 // Validate the command before anything touches the filesystem: a typo must not create a home directory.
 if (!["init", "token", "serve", "import-pi-auth"].includes(cmd)) fail(`unknown command "${cmd}" (use init, token, serve or import-pi-auth; see the header of bin/piayn.ts)`, 2);
+// Removed in Stage 2.1i with the default project (PIAYN_WORKSPACE is simply ignored): projects are added in the web UI.
+if (argv.includes("--workspace")) fail("--workspace was removed: there is no default project any more; add project folders in the web UI", 2);
 
 // serve settings are validated here too, before initHome: an invalid value must not create a home directory.
 let sandboxNet: "proxy" | "allowlist" | "off" | undefined; // undefined: DEFAULT_SANDBOX_NET in src/sandbox.ts

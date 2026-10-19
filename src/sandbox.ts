@@ -1,6 +1,6 @@
 // Tool isolation (all via bubblewrap; nothing to install on Debian 13):
-// - bash runs in bwrap: only /usr (ro), a few /etc files (ro) and ONE project folder (rw, nothing inside it hidden) exist (plus, for a
-//   non-default project, its scratch HOME from $PIAYN_HOME/homes/<id>); private pid/ipc/uts/user/cgroup
+// - bash runs in bwrap: only /usr (ro), a few /etc files (ro) and ONE project folder (rw, nothing inside it hidden) exist (plus the
+//   project's scratch HOME from $PIAYN_HOME/homes/<id>); private pid/ipc/uts/user/cgroup
 //   AND network namespaces; the environment is cleared to an allowlist. --die-with-parent + the private pid namespace
 //   mean killing the sandbox's outer process (or the server) kills every child and grandchild, even setsid/nohup ones.
 // - Network: the sandbox has its own netns (only lo). In "proxy" mode the server's egress proxy (netproxy.ts) is
@@ -30,10 +30,10 @@ const ETC_FILES = [
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
-/** The sandbox's HOME for a non-default project (bound from $PIAYN_HOME/homes/<id>). */
+/** The sandbox's HOME of a project (bound from $PIAYN_HOME/homes/<id>). */
 export const SCRATCH_HOME = "/run/piayn/home";
 
-/** The tool environment; `home` is HOME inside the sandbox (the workspace for the default project, else SCRATCH_HOME). */
+/** The tool environment; `home` is HOME inside the sandbox (SCRATCH_HOME for a project; the root for a layout without a home: tests). */
 export function toolEnv(home: string): Record<string, string> {
   return {
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -129,8 +129,8 @@ exec /bin/bash "$@"
 
 /**
  * `workspace` is the project root (the field kept its old name): the one host folder bound read-write. `home`: the
- * scratch HOME of a non-default project ({src: $PIAYN_HOME/homes/<id>, dst: SCRATCH_HOME}); absent for the default
- * project, whose HOME is its root (as before projects).
+ * project's scratch HOME ({src: $PIAYN_HOME/homes/<id>, dst: SCRATCH_HOME}; ProjectSandboxes always sets it). Absent
+ * (tests with a bare layout only): HOME is the root.
  */
 export type SandboxLayout = { workspace: string; net: SandboxNet; proxySocket?: string; runDir: string; home?: { src: string; dst: string } };
 /** HOME inside the sandbox for this layout. */
@@ -239,8 +239,8 @@ export function reapProcessGroups(pgidDir: string, onlyDead = false): { killed: 
 
 /**
  * realpath-based confinement: resolves p against cwd and fails unless it stays inside root (symlinks followed).
- * "~" / "~/x" mean `tilde` (the default project: its root, which is also its HOME); with tilde null (other projects,
- * whose HOME is a scratch folder the file tools cannot see) they are refused.
+ * "~" / "~/x" mean `tilde` (a layout whose HOME is its root: tests only); with tilde null (every project, whose HOME
+ * is a scratch folder the file tools cannot see) they are refused.
  */
 export async function confinePath(rootReal: string, cwd: string, p: string, tilde: string | null = rootReal): Promise<string> {
   if (typeof p !== "string" || p.includes("\0")) throw new Error("invalid path");
@@ -624,8 +624,8 @@ export function workspaceConfiner(root: string, opts: { tilde?: boolean } = {}) 
 
 /**
  * The ExecutionEnv handed to tools: file ops confined to the project root + executed in that project's sandbox helper;
- * commands run via the project's shell script. `homePath`: HOME inside the sandbox (default: the root, i.e. the default
- * project); with another HOME (a scratch home the file tools cannot see) "~" paths are refused. The env answers
+ * commands run via the project's shell script. `homePath`: HOME inside the sandbox (default: the root; only a bare
+ * agent in tests); with another HOME (a scratch home the file tools cannot see) "~" paths are refused. The env answers
  * `piaynHome` with it (the bash tool's environment).
  */
 export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: SandboxFs; spillDir?: string; homePath?: string } = {}) {

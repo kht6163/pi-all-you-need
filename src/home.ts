@@ -1,7 +1,6 @@
 // PIAYN_HOME holds ALL runtime state (precedence: --home > $PIAYN_HOME > ~/.piayn; an empty value counts as unset;
 // normalized with realpath). Permissions: PIAYN_HOME is created 700 (an existing directory you point --home at keeps
-// its mode); piayn's own state dirs (data/, data/run/..., logs/) are always 700, the workspace when piayn created it
-// or it is inside $PIAYN_HOME (see ensureDirs).
+// its mode); piayn's own state dirs (data/, data/run/..., logs/, homes/) are always 700 (see ensureDirs).
 //   $PIAYN_HOME/models.json   model config (Pi's models.json schema; apiKey is a "$ENV_VAR" reference or, when written
 //                             by the web UI's provider page, "@piayn/stored-key") [PIAYN_MODELS_JSON overrides the path]
 //   $PIAYN_HOME/data/         piayn.sqlite (+wal/shm), auth.json, sessions.json, piayn.lock, run/ (sandbox shell, pidfiles),
@@ -10,13 +9,13 @@
 //                             login token, which stays in auth.json), device-id (600: random UUID for ChatGPT sign-in),
 //                             projects.json (600: the project list; see projects.ts)
 //   $PIAYN_HOME/logs/         server.log
-//   $PIAYN_HOME/homes/<id>/   the sandbox HOME of a non-default project (700, created on first use)
-//   $PIAYN_HOME/workspace/    the default project (기본 프로젝트) [PIAYN_WORKSPACE overrides: any folder]; other
-//                             projects are any readable host folder (projects.ts: no deny list)
+//   $PIAYN_HOME/homes/<id>/   the sandbox HOME of each project (700, created on first use)
+// There is no default project and no workspace folder: projects are any readable host folder the user adds
+// (projects.ts: no deny list). An existing $PIAYN_HOME/workspace (the default project of earlier versions) is left
+// alone; legacy.ts turns it into a normal project at startup when sessions still belong to it.
 // There is no fallback to any other config directory.
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { sep } from "node:path";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -49,7 +48,8 @@ export function resolvePaths(home = piaynHome()) {
   return {
     root, data, logs: join(root, "logs"), homes: join(root, "homes"), projectsFile: join(data, "projects.json"), run: join(data, "run"), pgids: join(data, "run", "pgids"),
     spill: join(data, "run", "spill"), proxyDir: join(data, "run", "proxy"),
-    workspace: resolve(expand(process.env.PIAYN_WORKSPACE ?? join(root, "workspace"))),
+    /** The old default project's folder (legacy.ts reads it; nothing creates it any more). */
+    legacyWorkspace: join(root, "workspace"),
     public: join(import.meta.dir, "..", "public"),
   };
 }
@@ -102,11 +102,4 @@ export function ensureDirs(p: Paths) {
   process.umask(0o077);
   mkdirSync(p.root, { recursive: true, mode: 0o700 }); // PIAYN_HOME itself: mode set at creation only (see initHome)
   for (const d of [p.data, p.logs, p.run, p.pgids, p.spill, p.proxyDir, p.homes]) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
-  const existed = existsSync(p.workspace);
-  mkdirSync(p.workspace, { recursive: true, mode: 0o700 });
-  p.workspace = realpathSync(p.workspace);
-  // 700 for piayn's own workspace (created here or inside $PIAYN_HOME), after realpath: the directory itself, not a
-  // symlink to it. A PIAYN_WORKSPACE pointing at an existing folder elsewhere ($HOME, a repository) keeps its mode.
-  const root = realpathSync(p.root);
-  if (!existed || (p.workspace !== root && p.workspace.startsWith(root.endsWith(sep) ? root : root + sep))) chmodSync(p.workspace, 0o700);
 }

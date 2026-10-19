@@ -44,7 +44,11 @@ hdr(){ curl -s -D - -o /dev/null "$@"; }
 # 1.8: every state-changing request needs our Origin and Content-Type: application/json (both modes), so api() sends both.
 CT='content-type: application/json'
 AUTH=(); api(){ curl -s "${AUTH[@]}" -H "$O" -H "$CT" "$@"; }
-newsess(){ api -X POST "$B/api/sessions" | jq -r .id; }
+# There is no default project: every suite adds $QH/workspace as a project first (POST /api/projects; extra curl args,
+# e.g. a cookie, before the Bearer exists) and creates every session in it ({projectId}).
+PJ=""; ensure_project(){ [ -n "$PJ" ] && return 0; mkdir -p "$QH/workspace"; PJ=$(curl -s "${AUTH[@]}" "$@" -H "$O" -H "$CT" -X POST "$B/api/projects" -d "$(jq -n --arg p "$QH/workspace" '{path:$p}')" | jq -r '.id // .params.id // empty'); [ -n "$PJ" ]; }
+pjbody(){ jq -n --arg p "$PJ" '{projectId:$p}'; }
+newsess(){ ensure_project; api -X POST "$B/api/sessions" -d "$(pjbody)" | jq -r .id; }
 send(){ api -X POST "$B/api/sessions/$1/messages" -d "$(jq -n --arg t "$2" --arg r "${3:-}" '{text:$t} + (if $r == "" then {} else {requestId:$r} end)')" >/dev/null; }
 state(){ api "$B/api/sessions/$1/state"; }
 wait_idle(){ for _ in $(seq 1 300); do [ "$(state "$1" | jq -r '.busy == false and ((.items|length) > 1)')" = true ] && return 0; sleep 0.2; done; return 1; }
@@ -60,7 +64,7 @@ grep -E "^race |^peer check" "$QH/unit.log" | sed 's/^/   /'
 
 T=""; T_OLD=""
 suite(){ # one full pass in auth mode $MODE with its own PIAYN_HOME
-QH=$QROOT/$MODE; LOG=$QH/qa-run.log; AUTH=(); T=""; T_OLD=""   # init creates QH (700)
+QH=$QROOT/$MODE; LOG=$QH/qa-run.log; AUTH=(); T=""; T_OLD=""; PJ=""   # init creates QH (700)
 echo "################ auth mode: $MODE (PIAYN_HOME=$QH) ################"
 piayn init | sed 's/^/   /'
 [ "$(stat -c %a "$QH")" = 700 ] && ok "[$MODE] home 700" || bad "[$MODE] home perms"
@@ -79,8 +83,8 @@ else
   r=$(PIAYN_STUB=1 "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 172.30.0.2 --port $PORT --auth token 2>&1); c=$?
   check "auth token: LAN IP without PIAYN_ALLOW_HOST refused (as in 1.7)" bash -c '[ "$1" -ne 0 ] && echo "$2" | grep -q PIAYN_ALLOW_HOST' _ "$c" "$r"
 fi
-r=$(PIAYN_WORKSPACE=$HOME "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --auth $MODE 2>&1); c=$?
-check "workspace = \$HOME refused" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'ancestor'"
+r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --auth $MODE --workspace "$HOME" 2>&1); c=$?
+check "--workspace removed (no default project): exit 2 with a clear message" bash -c "[ $c -eq 2 ] && echo '$r' | grep -q 'workspace was removed'"
 r=$(PIAYN_HOME= "$BUN" "$REPO/bin/piayn.ts" serve --home "" 2>&1); c=$?
 check "empty --home: clear error, no stack trace" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'non-empty' && ! echo '$r' | grep -q '    at '"
 start "$HOST" || { bad "server did not start"; tail "$LOG"; exit 1; }
@@ -90,7 +94,7 @@ check "listener only on $HOST:$PORT" bash -c "ss -ltn | grep ':$PORT ' | awk '{p
 r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $((PORT+7)) --auth $MODE 2>&1); c=$?
 check "concurrent second instance refused (exit $c: ${r:0:80})" test $c -eq 3
 check "sandbox socket dir 700, proxy socket present" bash -c "[ \$(stat -c %a '$QH/data/run/proxy') = 700 ] && [ -S '$QH/data/run/proxy/proxy.sock' ]"
-check "workspace 700, spill dir 700" bash -c "[ \$(stat -c %a '$QH/workspace') = 700 ] && [ \$(stat -c %a '$QH/data/run/spill') = 700 ]"
+check "no workspace folder made (no default project), spill dir 700" bash -c "[ ! -e '$QH/workspace' ] && [ \$(stat -c %a '$QH/data/run/spill') = 700 ]"
 
 EV="Host: evil.example:$PORT"
 check "foreign Host (DNS rebinding) -> 421 on GET, SSE, POST and static" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} -H "$1" $2/api/sessions) $(curl -s -o /dev/null -m 2 -w %{http_code} -H "$1" $2/api/sessions/1/events) $(curl -s -o /dev/null -w %{http_code} -X POST -H "$1" -H "$3" -H "$4" $2/api/sessions) $(curl -s -o /dev/null -w %{http_code} -H "$1" $2/)" = "421 421 421 421" ]' _ "$EV" "$B" "$O" "$CT"
@@ -100,8 +104,10 @@ echo "== 3. no login (auth off): UI and API open directly; cross-site and rebind
 H=$(hdr $B/api/me)
 check "GET /api/me without any credential -> 200, auth off, no cookie" bash -c "echo '$H' | head -1 | grep -q ' 200' && ! echo '$H' | grep -qi '^set-cookie' && [ \"\$(curl -s $B/api/me | jq -r .auth)\" = off ]"
 check "GET / (chat UI) -> 200, app.js decides from /api/me (no login screen)" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} $B/) = 200 ] && grep -q 'me.auth === \"off\"' public/app.js"
-H=$(hdr -X POST -H "$O" -H "$CT" $B/api/sessions)
-check "POST /api/sessions with our Origin + JSON -> 201, no cookie" bash -c 'echo "$1" | head -1 | grep -q " 201" && ! echo "$1" | grep -qi "^set-cookie"' _ "$H"
+check "POST /api/sessions without a project -> 400 project_required" test "$(api -X POST "$B/api/sessions" | jq -r .code)" = project_required
+ensure_project; check "project added: $QH/workspace (POST /api/projects)" test -n "$PJ"
+H=$(hdr -X POST -H "$O" -H "$CT" -d "$(pjbody)" $B/api/sessions)
+check "POST /api/sessions with our Origin + JSON + projectId -> 201, no cookie" bash -c 'echo "$1" | head -1 | grep -q " 201" && ! echo "$1" | grep -qi "^set-cookie"' _ "$H"
 check "cross-origin POST -> 403" test "$(code -X POST -H 'Origin: http://evil.example' -H "$CT" $B/api/sessions)" = 403
 check "POST without Origin (curl, no -H Origin) -> 403" test "$(code -X POST -H "$CT" $B/api/sessions)" = 403
 check "POST with Origin: null -> 403" test "$(code -X POST -H 'Origin: null' -H "$CT" $B/api/sessions)" = 403
@@ -134,7 +140,8 @@ check "cookie GET /api/sessions -> 200" test "$(code -H "Cookie: $CK" $B/api/ses
 check "API + 401 responses Cache-Control: no-store" bash -c "curl -s -D - -o /dev/null -H 'Cookie: $CK' $B/api/sessions | grep -qi '^cache-control: private, no-store' && curl -s -D - -o /dev/null $B/api/me | grep -qi '^cache-control: private, no-store'"
 check "cookie POST foreign Origin -> 403" test "$(code -X POST -H "Cookie: $CK" -H 'Origin: http://evil.example' $B/api/sessions)" = 403
 check "cookie POST without Origin -> 403" test "$(code -X POST -H "Cookie: $CK" $B/api/sessions)" = 403
-check "cookie POST same Origin -> 201" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H "$CT" $B/api/sessions)" = 201
+ensure_project -H "Cookie: $CK" || bad "add the project $QH/workspace (cookie)"
+check "cookie POST same Origin -> 201" test "$(code -X POST -H "Cookie: $CK" -H "$O" -H "$CT" -d "$(pjbody)" $B/api/sessions)" = 201
 check "Bearer POST without Origin -> 403 (1.8/1.9b: Origin always required, also with a valid Bearer)" test "$(code -X POST -H "Authorization: Bearer $T" -H "$CT" $B/api/sessions)" = 403
 check "1.9b: valid Bearer with a foreign Origin -> 403 (GET and POST)" bash -c '[ "$(curl -s -o /dev/null -w %{http_code} -H "Authorization: Bearer $1" -H "Origin: http://evil.example" $2/api/sessions) $(curl -s -o /dev/null -w %{http_code} -X POST -H "Authorization: Bearer $1" -H "Origin: http://evil.example" -H "$3" $2/api/sessions)" = "403 403" ]' _ "$T" "$B" "$CT"
 check "cookie form POST (x-www-form-urlencoded) -> 415" test "$(code -X POST -H "Cookie: $CK" -H "$O" -d text=hi $B/api/sessions/1/messages)" = 415
@@ -316,7 +323,7 @@ send $SPV 'hello-provider'; wait_idle $SPV
 r=$(state $SPV | jq -r '[.items[]|select(.type=="assistant")]|last|.text')
 check "a session on stub-key-model answers through it ($r)" test "$r" = "stub-key reply: hello-provider"
 SCR=$(newsess); send $SCR "STUB_BASH:cat '$QH/data/credentials.json' 2>&1; echo cat-done"; wait_idle $SCR
-check "bash in the default project cannot read data/credentials.json (outside the project folder)" bash -c "s=\$(curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SCR/state); echo \"\$s\" | grep -q cat-done && ! echo \"\$s\" | grep -q stub-key"
+check "bash in the project cannot read data/credentials.json (outside the project folder)" bash -c "s=\$(curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SCR/state); echo \"\$s\" | grep -q cat-done && ! echo \"\$s\" | grep -q stub-key"
 check "the typed stub key is in no log and no response" bash -c "! grep -qF '$SKEY' '$QH/logs/server.log' '$LOG' && ! curl -s -H 'Authorization: Bearer $T' $B/api/providers $B/api/models $B/api/me | grep -qF '$SKEY'"
 r=$(api -X POST "$B/api/providers/stub-key/logout" -d '{}' | jq -r .ok)
 check "stub-key logout ($r)" test "$r" = true

@@ -800,11 +800,10 @@
     });
   }
 
-  // ---- projects (GET /api/projects rows: {id, name, defaultName, path, display, color, colorAuto, isDefault, available,
-  // reason?, lastUsed, createdAt}) ------------------------------------------------------------------------------------
+  // ---- projects (GET /api/projects rows: {id, name, defaultName, path, display, color, colorAuto, available, reason?,
+  // lastUsed, createdAt}). There is no default project: every session is created in a project the user added. ---------
   /** The server's PROJECT_COLORS (src/projects.ts), in its order; app.css has a --proj-<name> token for each. */
   const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"];
-  const DEFAULT_PROJECT = "default";
   /** Last path segment, like node's basename (trailing slashes ignored; "/" gives ""). */
   function baseName(p) { const s = String(p ?? "").replace(/\/+$/, ""); return s.slice(s.lastIndexOf("/") + 1); }
   /**
@@ -826,16 +825,15 @@
     if (p === h) return "~";
     return p.startsWith(`${h}/`) ? `~/${p.slice(h.length + 1)}` : p;
   }
-  /** What a project is called: its own name, else the default project's text, else the folder name. */
+  /** What a project is called: its own name, else the folder name (a stand-in group of no project: project.none). */
   function projectLabel(project) {
     if (!project) return "";
     const n = String(project.name ?? "").trim();
     if (n) return n;
-    if (project.isDefault || project.id === DEFAULT_PROJECT) return t("project.default");
-    return String(project.defaultName || baseName(project.path) || project.id || "");
+    return String(project.defaultName || baseName(project.path) || project.id || t("project.none"));
   }
-  /** The session's project id ("default" for rows from before projects). */
-  const sessionProject = (s) => (s && typeof s.projectId === "string" && s.projectId ? s.projectId : DEFAULT_PROJECT);
+  /** The session's project id ("" for a session that belongs to no project). */
+  const sessionProject = (s) => (s && typeof s.projectId === "string" ? s.projectId : "");
   /**
    * The Projects view: one group per project, [{project, sessions, last}]. Groups with sessions come first, newest
    * session first (by updatedAt); projects without sessions follow by lastUsed, then createdAt (newest first). A session
@@ -847,7 +845,7 @@
     for (const s of Array.isArray(sessions) ? sessions : []) {
       const id = sessionProject(s);
       let g = groups.get(id);
-      if (!g) { g = { project: { id, name: "", defaultName: id, path: "", display: "", color: "gray", isDefault: id === DEFAULT_PROJECT, available: false, reason: "project_removed" }, sessions: [], last: 0 }; groups.set(id, g); }
+      if (!g) { g = { project: { id, name: "", defaultName: id, path: "", display: "", color: "gray", available: false, reason: "project_removed" }, sessions: [], last: 0 }; groups.set(id, g); }
       g.sessions.push(s);
       g.last = Math.max(g.last, Number(s.updatedAt) || 0);
     }
@@ -886,13 +884,14 @@
   }
   /**
    * Where "New session" creates one: the open session's project when it can be used, else the most recently used
-   * usable project (its newest session or its lastUsed), else the default project.
+   * usable project (its newest session or its lastUsed), else null: no project can take one (none added, or none
+   * usable), and the UI asks for a project first.
    */
   function newSessionTarget(currentProjectId, projects, sessions) {
     const list = Array.isArray(projects) ? projects : [];
     const ok = (id) => list.some((p) => p.id === id && p.available !== false);
     if (currentProjectId && ok(currentProjectId)) return currentProjectId;
-    let best = DEFAULT_PROJECT, bestAt = -1;
+    let best = null, bestAt = -1;
     const seen = new Map();
     for (const s of Array.isArray(sessions) ? sessions : []) { const id = sessionProject(s); seen.set(id, Math.max(seen.get(id) || 0, Number(s.updatedAt) || 0)); }
     for (const p of list) {
@@ -900,7 +899,15 @@
       const at = Math.max(Number(p.lastUsed) || 0, seen.get(p.id) || 0);
       if (at > bestAt) { best = p.id; bestAt = at; }
     }
-    return ok(best) || best === DEFAULT_PROJECT ? best : DEFAULT_PROJECT;
+    return best !== null && ok(best) ? best : null;
+  }
+  /**
+   * Why no project can take a new session (newSessionTarget gave null): "unreadable" (projects.json cannot be read:
+   * adding one fails too), "noneUsable" (projects exist, none available) or "addFirst" (none added yet).
+   */
+  function projectAskReason(projects, unreadable) {
+    if (unreadable) return "unreadable";
+    return Array.isArray(projects) && projects.length ? "noneUsable" : "addFirst";
   }
   /** Why a project cannot be used, as text ("" when it can). */
   function projectReasonText(project) {
@@ -1104,7 +1111,7 @@
     // projects and the folder picker (/api/projects*, /api/fs*, POST /api/sessions {projectId}); params.reason
     // (project_unavailable) is a deny.<code> key (requestErrorText localizes it)
     no_such_project: "err.no_such_project", project_exists: "err.project_exists", project_in_use: "err.project_in_use",
-    project_in_use_unknown: "err.project_in_use_unknown", project_default: "err.project_default", project_unavailable: "err.project_unavailable",
+    project_in_use_unknown: "err.project_in_use_unknown", project_required: "err.project_required", project_unavailable: "err.project_unavailable",
     // project delete ({sessions: "delete"}): params.busy / params.deleted + total / params.active + archived (the fresh counts)
     project_busy: "err.project_busy", project_delete_failed: "err.project_delete_failed", bad_remove_mode: "err.bad_remove_mode",
     project_changed: "err.project_changed",
@@ -1496,7 +1503,7 @@
 
   const api = { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice,
-    PROJECT_COLORS, DEFAULT_PROJECT, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
+    PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

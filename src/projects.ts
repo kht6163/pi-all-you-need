@@ -1,8 +1,10 @@
 // Projects (pi-pocket style): every session belongs to one project, a host folder its tools are confined to.
-// - data/projects.json (600, atomic writes): {v:1, projects:[{id, path (realpath), name, color, createdAt, lastUsed}]}.
-//   "default" (the 기본 프로젝트) is never stored as a path: it is always paths.workspace; an entry {id:"default"} only
-//   carries its name and color. A corrupt file is logged once, never overwritten, and every mutation answers 503
-//   projects_unreadable until it is fixed (the default project keeps working).
+// - data/projects.json (600, atomic writes): {v:1, projects:[{id, path (realpath), name, color, createdAt, lastUsed,
+//   legacy?}]}. There is no default project: a session is always created in a project the user added. `legacy:"default"`
+//   marks the one project that took over the sessions of the old default project (legacy.ts, at startup): sessions with
+//   no stored projectId (or "default") belong to it. An old {id:"default", name, color} entry (the default project's
+//   name / color) is read once for that takeover and dropped on the next save. A corrupt file is logged once, never
+//   overwritten, and every mutation answers 503 projects_unreadable until it is fixed.
 // - A project path is ANY existing host folder the server can read and enter (no deny list, user's decision): /, $HOME,
 //   $PIAYN_HOME and its data/, credential folders (~/.ssh, ...), system folders, a folder inside or containing another
 //   project. Only validity is checked: absolute, exists, a directory, readable + searchable (R_OK|X_OK); write access is
@@ -20,9 +22,10 @@ import { maskAll, scanExhausted } from "./mask.ts";
 export const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 export const MAX_PROJECTS = 200;
-export const DEFAULT_PROJECT_ID = "default";
-/** Route / stored id shape: "default" or "p" + 10 of [a-z0-9]. */
-export const PROJECT_ID = /^(default|p[a-z0-9]{10})$/;
+/** Route / stored id shape: "p" + 10 of [a-z0-9]. */
+export const PROJECT_ID = /^p[a-z0-9]{10}$/;
+/** The id sessions of the old default project may still store (and what an absent projectId meant): legacy.ts. */
+export const LEGACY_DEFAULT_ID = "default";
 export const PROJECT_NAME_MAX = 80;
 export const MAX_INPUT_PATH = 4096;
 export const BROWSE_MAX = 1000;
@@ -97,20 +100,19 @@ export function normalizeColor(raw: unknown): ProjectColor | null {
   throw new ProjectError(400, "bad_color", "unknown color");
 }
 
-export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; isDefault: boolean };
+/** legacy: this project holds the old default project's sessions (those without a stored projectId; legacy.ts). */
+export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true };
 /** A project whose folder was just checked (resolveFor / resolveChecked). */
 export type ResolvedProject = Project;
 export type ProjectRow = {
   id: string; name: string; defaultName: string; path: string; display: string; color: ProjectColor; colorAuto: boolean;
-  createdAt: number; lastUsed: number; isDefault: boolean; available: boolean; reason?: string;
+  createdAt: number; lastUsed: number; available: boolean; reason?: string;
   sessions?: { active: number; archived: number };
 };
-type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number };
+type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string };
 
 export type ProjectStoreOptions = {
   file: string;
-  /** paths.workspace (realpath, after ensureDirs). */
-  defaultPath: string;
   log?: (l: string) => void;
   now?: () => number;
 };
@@ -124,8 +126,9 @@ const newId = () => {
 
 export class ProjectStore {
   private stored: Project[] = [];
-  private defaultMeta: { name: string; color: ProjectColor | null } = { name: "", color: null };
-  /** projects.json exists but cannot be used: list the default only, refuse every mutation (503). */
+  /** The name / color an old {id:"default"} entry gave the default project (carried over by adoptLegacy, never saved). */
+  private oldDefault: { name: string; color: ProjectColor | null } = { name: "", color: null };
+  /** projects.json exists but cannot be used: no projects are listed, every mutation is refused (503). */
   unreadable = false;
   private chain: Promise<unknown> = Promise.resolve();
   private loggedCwd = new Set<string>();
@@ -135,36 +138,38 @@ export class ProjectStore {
   /** Reads projects.json (missing = no projects). A corrupt file is logged once and never overwritten. */
   load(): void {
     this.stored = [];
-    this.defaultMeta = { name: "", color: null };
+    this.oldDefault = { name: "", color: null };
     this.unreadable = false;
     if (!existsSync(this.o.file)) return;
     let doc: any;
     try { doc = JSON.parse(readFileSync(this.o.file, "utf8")); } catch {
       this.unreadable = true;
-      this.o.log?.(`${this.o.file} cannot be read (invalid JSON); only the default project is available and nothing is written over it until it is fixed`);
+      this.o.log?.(`${this.o.file} cannot be read (invalid JSON); no project is available and nothing is written over it until it is fixed`);
       return;
     }
     if (!doc || typeof doc !== "object" || doc.v !== 1 || !Array.isArray(doc.projects)) {
       this.unreadable = true;
-      this.o.log?.(`${this.o.file} has an unknown format; only the default project is available and nothing is written over it until it is fixed`);
+      this.o.log?.(`${this.o.file} has an unknown format; no project is available and nothing is written over it until it is fixed`);
       return;
     }
     const seen = new Set<string>();
     for (const s of doc.projects as Stored[]) {
-      if (!s || typeof s.id !== "string" || !PROJECT_ID.test(s.id) || seen.has(s.id)) continue;
-      seen.add(s.id);
+      if (!s || typeof s.id !== "string" || seen.has(s.id)) continue;
       const name = typeof s.name === "string" ? safeName(s.name) : "";
       const color = typeof s.color === "string" && (PROJECT_COLORS as readonly string[]).includes(s.color) ? s.color as ProjectColor : null;
-      if (s.id === DEFAULT_PROJECT_ID) { this.defaultMeta = { name, color }; continue; }
+      if (s.id === LEGACY_DEFAULT_ID) { seen.add(s.id); this.oldDefault = { name, color }; continue; }
+      if (!PROJECT_ID.test(s.id)) continue;
+      seen.add(s.id);
       if (typeof s.path !== "string" || !isAbsolute(s.path) || CONTROL.test(s.path)) continue;
-      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, isDefault: false });
+      // at most one project holds the old default's sessions (the first marked one)
+      const legacy = s.legacy === LEGACY_DEFAULT_ID && !this.stored.some((x) => x.legacy);
+      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}) });
     }
   }
 
   private save(): void {
     const projects: Stored[] = [];
-    if (this.defaultMeta.name || this.defaultMeta.color) projects.push({ id: DEFAULT_PROJECT_ID, name: this.defaultMeta.name, color: this.defaultMeta.color });
-    for (const p of this.stored) projects.push({ id: p.id, path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed });
+    for (const p of this.stored) projects.push({ id: p.id, path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}) });
     writeFileAtomic(this.o.file, `${JSON.stringify({ v: 1, projects }, null, 2)}\n`);
   }
   private writable(): void {
@@ -178,13 +183,9 @@ export class ProjectStore {
     return run;
   }
 
-  get defaultProject(): Project {
-    return { id: DEFAULT_PROJECT_ID, path: this.o.defaultPath, name: this.defaultMeta.name, color: this.defaultMeta.color, createdAt: 0, lastUsed: 0, isDefault: true };
-  }
-  /** The default project first, then the stored ones in stored order. */
-  list(): Project[] { return [this.defaultProject, ...this.stored.map((p) => ({ ...p }))]; }
+  /** The stored projects in stored order. */
+  list(): Project[] { return this.stored.map((p) => ({ ...p })); }
   get(id: string): Project | undefined {
-    if (id === DEFAULT_PROJECT_ID) return this.defaultProject;
     const p = this.stored.find((x) => x.id === id);
     return p && { ...p };
   }
@@ -212,29 +213,32 @@ export class ProjectStore {
     return p;
   }
 
+  /** The project holding the old default project's sessions (legacy.ts), if any. */
+  get legacyId(): string | undefined { return this.stored.find((x) => x.legacy)?.id; }
+
   /**
-   * The project a conversation's tools run in (the env factory, agent.ts): `projectId` when given (unknown id: removed,
-   * refused). agent.ts passes "default" for every piayn session without meta.projectId (sessions from before projects,
-   * default-project sessions), so such a session is never captured by a folder added later. Only a conversation with no
-   * piayn meta (a subagent, which inherits its parent's cwd) gets no projectId: then the project whose path equals the
-   * conversation's cwd, else the default (a cwd matching nothing is logged once).
+   * The project a conversation's tools run in (the env factory, agent.ts): `projectId` when given (a string: its stored
+   * project, an unknown id is removed and refused; null: a piayn session that belongs to no project, refused the same
+   * way). agent.ts passes the session's project for every piayn session, so a session is never captured by a folder
+   * added later. Only a conversation with no piayn meta (a subagent, which inherits its parent's cwd) gets no projectId:
+   * then the project whose path equals the conversation's cwd; a cwd matching nothing is refused (logged once).
    * Checked on every call; throws ProjectError project_unavailable with the reason.
    */
-  resolveFor(t: { conversationId: unknown; projectId?: string; cwd?: string }): ResolvedProject {
+  resolveFor(t: { conversationId: unknown; projectId?: string | null; cwd?: string }): ResolvedProject {
     let p: Project | undefined;
-    if (t.projectId) {
-      p = this.get(t.projectId);
-      if (!p) throw new ProjectError(409, "project_unavailable", "the session's project was removed", { reason: "project_removed" });
+    if (t.projectId !== undefined) {
+      p = t.projectId ? this.get(t.projectId) : undefined;
+      if (!p) throw new ProjectError(409, "project_unavailable", "the session's project was removed (project_removed)", { reason: "project_removed" });
     } else if (t.cwd !== undefined) {
       p = this.list().find((x) => x.path === t.cwd);
     }
     if (!p) {
       const key = String(t.conversationId);
-      if (t.cwd !== undefined && t.cwd !== this.o.defaultPath && !this.loggedCwd.has(key)) {
+      if (!this.loggedCwd.has(key)) {
         this.loggedCwd.add(key);
-        this.o.log?.(`session ${key}: cwd ${t.cwd} matches no project; using the default project`);
+        this.o.log?.(`session ${key}: cwd ${t.cwd ?? "(none)"} matches no project; its tools are refused`);
       }
-      p = this.defaultProject;
+      throw new ProjectError(409, "project_unavailable", "the conversation belongs to no project (project_removed)", { reason: "project_removed" });
     }
     const c = this.check(p);
     if (!c.available) throw new ProjectError(409, "project_unavailable", `the project folder ${p.path} cannot be used (${c.reason})`, { reason: c.reason });
@@ -245,8 +249,8 @@ export class ProjectStore {
   row(p: Project, sessions?: { active: number; archived: number }): ProjectRow {
     const c = this.check(p);
     return {
-      id: p.id, name: maskAll(p.name), defaultName: p.isDefault ? "Default project" : basename(p.path) || p.path, path: p.path, display: displayPath(p.path),
-      color: p.color ?? autoColor(p.path), colorAuto: p.color === null, createdAt: p.createdAt, lastUsed: p.lastUsed, isDefault: p.isDefault,
+      id: p.id, name: maskAll(p.name), defaultName: basename(p.path) || p.path, path: p.path, display: displayPath(p.path),
+      color: p.color ?? autoColor(p.path), colorAuto: p.color === null, createdAt: p.createdAt, lastUsed: p.lastUsed,
       available: c.available, ...(c.available ? {} : { reason: c.reason }), ...(sessions ? { sessions } : {}),
     };
   }
@@ -264,7 +268,7 @@ export class ProjectStore {
       let id = newId();
       while (this.get(id)) id = newId();
       const now = this.now();
-      const p: Project = { id, path: real, name, color, createdAt: now, lastUsed: now, isDefault: false };
+      const p: Project = { id, path: real, name, color, createdAt: now, lastUsed: now };
       this.stored.push(p);
       try { this.save(); } catch (e) { this.stored.pop(); throw e; }
       return { ...p };
@@ -273,7 +277,7 @@ export class ProjectStore {
 
   private mutate(id: string, fn: (p: { name: string; color: ProjectColor | null }) => void): Project {
     this.writable();
-    const p = PROJECT_ID.test(id) ? (id === DEFAULT_PROJECT_ID ? this.defaultMeta : this.stored.find((x) => x.id === id)) : undefined;
+    const p = PROJECT_ID.test(id) ? this.stored.find((x) => x.id === id) : undefined;
     if (!p) throw new ProjectError(404, "no_such_project", "no such project");
     const before = { name: p.name, color: p.color };
     fn(p);
@@ -284,7 +288,7 @@ export class ProjectStore {
   recolor(id: string, raw: unknown): Project { const color = normalizeColor(raw); return this.mutate(id, (p) => { p.color = color; }); }
 
   /**
-   * Removes a project from the list (nothing on disk is deleted). Refused for the default (400 project_default), while
+   * Removes a project from the list (nothing on disk is deleted; a legacy project's mark goes with it). Refused while
    * any non-deleted session references it (409 project_in_use {active, archived}), or when the sessions could not all
    * be counted (409 project_in_use_unknown, fail closed). `count` runs inside the exclusive section, so no session can
    * be created in the project between the count and the removal.
@@ -295,7 +299,6 @@ export class ProjectStore {
   remove<T = void>(id: string, count: (id: string) => Promise<{ active: number; archived: number } | undefined>, purge?: (id: string) => Promise<T>): Promise<T | undefined> {
     return this.exclusive(async () => {
       this.writable();
-      if (id === DEFAULT_PROJECT_ID) throw new ProjectError(400, "project_default", "the default project cannot be removed");
       if (!PROJECT_ID.test(id) || !this.stored.some((x) => x.id === id)) throw new ProjectError(404, "no_such_project", "no such project");
       const out = purge ? await purge(id) : undefined;
       const n = await count(id);
@@ -310,9 +313,38 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * The old default project's folder becomes a normal project holding its sessions (legacy.ts; startup only): the
+   * project already marked legacy wins; else a stored project with the same realpath is marked (one project per
+   * realpath); else a new project (regular id, the old default's name / color when it had them, else automatic) is
+   * added, also when the folder no longer exists (it is then listed unavailable, project_missing). No folder check, no
+   * cap: the sessions must stay reachable. One atomic write; returns the id and whether a project was created.
+   */
+  adoptLegacy(folder: string): Promise<{ id: string; created: boolean }> {
+    return this.exclusive(async () => {
+      this.writable();
+      const have = this.legacyId;
+      if (have) return { id: have, created: false };
+      if (!isAbsolute(folder) || CONTROL.test(folder)) throw new ProjectError(400, "bad_path", "the path is not valid");
+      const real = realOr(folder);
+      const same = this.stored.find((x) => x.path === real);
+      if (same) {
+        same.legacy = true;
+        try { this.save(); } catch (e) { delete same.legacy; throw e; }
+        return { id: same.id, created: false };
+      }
+      let id = newId();
+      while (this.get(id)) id = newId();
+      const now = this.now();
+      this.stored.push({ id, path: real, name: this.oldDefault.name, color: this.oldDefault.color, createdAt: now, lastUsed: now, legacy: true });
+      try { this.save(); } catch (e) { this.stored.pop(); throw e; }
+      return { id, created: true };
+    });
+  }
+
   /** lastUsed = now (a session was created in it). Best effort: a write error is logged, never fails the create. */
   touch(id: string): void {
-    if (this.unreadable || id === DEFAULT_PROJECT_ID) return;
+    if (this.unreadable) return;
     const p = this.stored.find((x) => x.id === id);
     if (!p) return;
     p.lastUsed = this.now();

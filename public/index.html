@@ -171,7 +171,7 @@
         <div class="mm-foot"><button type="button" id="model-default" class="btn btn-outline mm-default" hidden><svg class="i"><use href="#i-check"/></svg><span data-i18n="model.set_default"></span></button></div>
       </div>
       <form id="form" class="composer">
-        <!-- attachment chips of this session's draft (uploaded at once into workspace/uploads/<id>/, sent with the next message) -->
+        <!-- attachment chips of this session's draft (uploaded at once into <project>/.piayn/uploads/<id>/, sent with the next message) -->
         <ul id="attachments" class="attachments" data-i18n-aria-label="composer.attachments" hidden></ul>
         <textarea id="text" rows="1" data-i18n-aria-label="composer.label"></textarea><!-- placeholder set by app.js -->
         <div class="composer-row">
@@ -288,7 +288,7 @@
             <div class="sp-tools"><button id="sp-add" type="button" class="btn btn-primary"><svg class="i"><use href="#i-folder-plus"/></svg><span data-i18n="settings.projects.add"></span></button></div>
             <p id="sp-msg" class="pv-meta" role="status" hidden></p>
             <!-- one row per project (built by app.js from GET /api/projects?counts=1): color, name (rename in place), path,
-                 session counts, status, color choice, remove (with an inline confirm; never for the default project) -->
+                 session counts, status, color choice, delete (with its sessions, after the #confirm dialog) -->
             <div id="sp-list" class="sp-list" role="list" data-i18n-aria-label="settings.projects.list"></div>
           </div>
         </section>
@@ -331,6 +331,8 @@
       <h2 id="pk-title" class="st-title" data-i18n="picker.title"></h2>
       <button id="pk-close" class="icon-btn" type="button" data-i18n-aria-label="picker.cancel" data-i18n-title="picker.cancel"><svg class="i"><use href="#i-x"/></svg></button>
     </header>
+    <!-- shown when a new session needs a project and none can take one (app.js askForProject) -->
+    <p id="pk-lead" class="pk-lead" data-i18n="project.addFirst" hidden></p>
     <div class="pk-body">
       <nav id="pk-places" class="pk-places" data-i18n-aria-label="picker.places"></nav>
       <div class="pk-main">

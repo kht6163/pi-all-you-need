@@ -14,7 +14,7 @@ require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const I18N = (globalThis as any).PiaynI18n;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
-const proj = (o: any) => ({ id: "p0000000001", name: "", defaultName: "app", path: "/home/u/app", display: "~/app", color: "blue", colorAuto: false, createdAt: 1, lastUsed: 1, isDefault: false, available: true, ...o });
+const proj = (o: any) => ({ id: "p0000000001", name: "", defaultName: "app", path: "/home/u/app", display: "~/app", color: "blue", colorAuto: false, createdAt: 1, lastUsed: 1, available: true, ...o });
 
 describe("project helpers (lib.js)", () => {
   test("projectColor: the server's autoColor exactly (ASCII, Hangul, surrogates, trailing slash, root); an own color wins", () => {
@@ -27,38 +27,50 @@ describe("project helpers (lib.js)", () => {
     for (const p of paths) expect(UI.PROJECT_COLORS).toContain(UI.projectColor({ path: p }));
   });
 
-  test("displayPath matches the server's; projectLabel: own name, the default project's text, the folder name", () => {
+  test("displayPath matches the server's; projectLabel: own name, the folder name (no default project text)", () => {
     for (const [p, h] of [["/home/u", "/home/u"], ["/home/u/a/b", "/home/u"], ["/home/uu/a", "/home/u"], ["/tmp/x", "/home/u"], ["/", "/home/u"]]) expect(UI.displayPath(p, h)).toBe(serverDisplayPath(p, h));
     expect(UI.displayPath("/a", "")).toBe("/a");
     withLocale("ko", () => {
       expect(UI.projectLabel(proj({ name: "My app" }))).toBe("My app");
       expect(UI.projectLabel(proj({}))).toBe("app");
-      expect(UI.projectLabel(proj({ id: "default", isDefault: true, defaultName: "Default project" }))).toBe("기본 프로젝트");
       expect(UI.projectLabel(proj({ defaultName: "", path: "/x/y/" }))).toBe("y");
+      // a project that took over the old default project's sessions is named after its folder, like any other
+      expect(UI.projectLabel(proj({ id: "pworkspace0", defaultName: "workspace", path: "/home/u/.piayn/workspace", isDefault: true }))).toBe("workspace");
+      // a stand-in group of sessions that belong to no project (projectId "")
+      expect(UI.projectLabel({ id: "", name: "", defaultName: "", path: "" })).toBe("프로젝트 없음");
     });
-    withLocale("en", () => expect(UI.projectLabel(proj({ id: "default", isDefault: true }))).toBe("Default project"));
-    expect(UI.sessionProject({})).toBe("default");
+    withLocale("en", () => expect(UI.projectLabel({ id: "", name: "", defaultName: "", path: "" })).toBe("No project"));
+    expect(UI.sessionProject({})).toBe("");
+    expect(UI.sessionProject({ projectId: "" })).toBe("");
+    expect(UI.DEFAULT_PROJECT).toBeUndefined();
     expect(UI.sessionProject({ projectId: "pabc" })).toBe("pabc");
   });
 
   test("groupByProject: groups with sessions by newest session, empty ones by lastUsed then createdAt; unknown ids get a stand-in", () => {
-    const P = [proj({ id: "default", isDefault: true, lastUsed: 0, createdAt: 0 }), proj({ id: "pa", lastUsed: 50, createdAt: 5 }), proj({ id: "pb", lastUsed: 10, createdAt: 9 }), proj({ id: "pc", lastUsed: 10, createdAt: 20 }), proj({ id: "pd", lastUsed: 99 })];
-    const S = [{ id: "1", updatedAt: 100 }, { id: "2", projectId: "pb", updatedAt: 300 }, { id: "3", projectId: "pb", updatedAt: 200 }, { id: "4", projectId: "pgone", updatedAt: 150 }, { id: "5", projectId: "pb", updatedAt: 400 }];
+    const P = [proj({ id: "pw", lastUsed: 0, createdAt: 0 }), proj({ id: "pa", lastUsed: 50, createdAt: 5 }), proj({ id: "pb", lastUsed: 10, createdAt: 9 }), proj({ id: "pc", lastUsed: 10, createdAt: 20 }), proj({ id: "pd", lastUsed: 99 })];
+    const S = [{ id: "1", projectId: "pw", updatedAt: 100 }, { id: "2", projectId: "pb", updatedAt: 300 }, { id: "3", projectId: "pb", updatedAt: 200 }, { id: "4", projectId: "pgone", updatedAt: 150 }, { id: "5", projectId: "pb", updatedAt: 400 }, { id: "6", projectId: "", updatedAt: 50 }];
     const g = UI.groupByProject(S, P);
-    expect(g.map((x: any) => x.project.id)).toEqual(["pb", "pgone", "default", "pd", "pa", "pc"]);
+    expect(g.map((x: any) => x.project.id)).toEqual(["pb", "pgone", "pw", "", "pd", "pa", "pc"]);
     expect(g[0].sessions.map((s: any) => s.id)).toEqual(["5", "2", "3"]);
     expect(g[1].project.available).toBe(false);
+    expect(g[3].project).toMatchObject({ available: false, reason: "project_removed" }); // no project: a stand-in too
+    expect(g.some((x: any) => "isDefault" in x.project)).toBe(false);
     expect(g.find((x: any) => x.project.id === "pc").sessions).toEqual([]);
     expect(UI.groupByProject([], [])).toEqual([]);
   });
 
-  test("newSessionTarget: the open session's project if usable, else the most recently used usable one, else default", () => {
-    const P = [proj({ id: "default", isDefault: true, lastUsed: 0 }), proj({ id: "pa", lastUsed: 50 }), proj({ id: "pb", lastUsed: 10, available: false, reason: "project_missing" })];
+  test("newSessionTarget: the open session's project if usable, else the most recently used usable one, else null (ask for a project)", () => {
+    const P = [proj({ id: "pw", lastUsed: 0 }), proj({ id: "pa", lastUsed: 50 }), proj({ id: "pb", lastUsed: 10, available: false, reason: "project_missing" })];
     expect(UI.newSessionTarget("pa", P, [])).toBe("pa");
     expect(UI.newSessionTarget("pb", P, [])).toBe("pa"); // unusable: falls back
-    expect(UI.newSessionTarget(null, P, [{ projectId: "default", updatedAt: 999 }])).toBe("default");
+    expect(UI.newSessionTarget(null, P, [{ projectId: "pw", updatedAt: 999 }])).toBe("pw");
     expect(UI.newSessionTarget(null, P, [{ projectId: "pb", updatedAt: 999 }])).toBe("pa");
-    expect(UI.newSessionTarget(null, [], [])).toBe("default");
+    expect(UI.newSessionTarget(null, P, [{ projectId: "", updatedAt: 9999 }])).toBe("pa");
+    // no project, or none usable: null (there is no default to fall back to)
+    expect(UI.newSessionTarget(null, [], [])).toBeNull();
+    expect(UI.newSessionTarget("default", [], [{ projectId: "default", updatedAt: 1 }])).toBeNull();
+    expect(UI.newSessionTarget(null, [P[2]], [])).toBeNull();
+    expect(UI.newSessionTarget("pb", [P[2]], [])).toBeNull();
   });
 
   test("projectReasonText, pathCrumbs, pushRecent, sideViewChoice", () => {
@@ -155,7 +167,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
   const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
 
   test("mergeSessionLists / projectEmptyState: 'No sessions' only when known, never from a full (capped) global list", () => {
-    const row = (id: string, projectId = "default") => ({ id, projectId, title: id, updatedAt: Number(id) });
+    const row = (id: string, projectId = "pW") => ({ id, projectId, title: id, updatedAt: Number(id) });
     expect(UI.SESSION_LIST_MAX).toBe(200);
     expect(UI.sessionListFull(Array.from({ length: 199 }, (_, i) => row(String(i + 1))))).toBe(false);
     expect(UI.sessionListFull(Array.from({ length: 200 }, (_, i) => row(String(i + 1))))).toBe(true);
@@ -213,12 +225,20 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(fn("renameInRow")).not.toContain("allowEmpty");
   });
 
-  test("the sidebar view buttons are content-sized (プロジェクト fits); ja says デフォルト for the default project throughout", () => {
+  test("the sidebar view buttons are content-sized (プロジェクト fits); no default project in any locale", () => {
     expect(css).toMatch(/\.side-seg \.seg-btn\{[^}]*flex:1 1 auto;/);
-    const ja = withLocale("ja", () => ({ "err.project_default": I18N.t("err.project_default"), "project.default": I18N.t("project.default") }));
-    expect(ja["err.project_default"]).toContain("デフォルト");
-    expect(ja["project.default"]).toContain("デフォルト");
     expect(readFileSync(join(ROOT, "public/i18n/ja.js"), "utf8")).not.toContain("既定");
+    // the keys are gone and no text names a default project (ko 기본 프로젝트, en default project, ja デフォルトプロジェクト, zh 默认项目)
+    for (const l of I18N_LOCALES) {
+      const d = (globalThis as any).PiaynLocales[l];
+      for (const k of ["project.default", "err.project_default", "settings.projects.defaultNote"]) expect([l, k, d[k]]).toEqual([l, k, undefined]);
+      const all = Object.values(d).join("\n");
+      for (const re of [/기본 ?프로젝트/, /default project/i, /デフォルト ?プロジェクト/, /默认项目/]) expect([l, re.source, re.test(all)]).toEqual([l, re.source, false]);
+    }
+    for (const f of ["public/app.js", "public/lib.js", "public/index.html"]) {
+      const src = readFileSync(join(ROOT, f), "utf8");
+      expect([f, /기본 ?프로젝트|isDefault\b(?! =)|project\.default\b|defaultNote|DEFAULT_PROJECT/.test(src.replace(/const isDefault = meDefault[^\n]*\n[^\n]*\n/, ""))]).toEqual([f, false]);
+    }
   });
 });
 
@@ -241,7 +261,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(css).toMatch(/\.confirm\{[^}]*z-index:80;/); // above the folder picker (70)
   });
 
-  test("app.js: the header ⋯ (aria-haspopup, toggles, Esc / Tab return the focus), closed with every other menu; default disabled with a tooltip", () => {
+  test("app.js: the header ⋯ (aria-haspopup, toggles, Esc / Tab return the focus), closed with every other menu; delete is never disabled (no default project)", () => {
     const head = fn("projectHead");
     expect(head).toContain('el("button", "proj-btn proj-more")');
     expect(head).toContain('more.setAttribute("aria-haspopup", "menu")');
@@ -249,7 +269,8 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(head).toContain("const known = projectById(p.id)"); // no menu on a stand-in group
     expect(fn("closeMenu")).toContain("closeHeadMenu(false)");
     const open = fn("openHeadMenu");
-    expect(open).toContain('del.setAttribute("aria-disabled", "true"); del.title = t("settings.projects.defaultNote")');
+    expect(open).not.toContain("aria-disabled");
+    expect(open).not.toContain("defaultNote");
     expect(open).toContain('btn.setAttribute("aria-expanded", "true")');
     const keys = app.slice(app.indexOf('$("project-head-menu").addEventListener("keydown"'));
     expect(keys.slice(0, 700)).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeHeadMenu\(true\); \}/);
@@ -304,5 +325,82 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     // deleteKeeps covers the folder only (the same dialog deletes the sessions): no "only leaves the list"
     for (const l of I18N_LOCALES) expect(withLocale(l, () => I18N.t("project.deleteKeeps"))).not.toMatch(/piayn/);
     for (const gone of ["settings.projects.removeConfirm", "settings.projects.removeYes", "settings.projects.keep", "settings.projects.removed", "settings.projects.remove"]) expect((globalThis as any).PiaynLocales.ko[gone]).toBeUndefined();
+  });
+});
+
+describe("no default project: a new session needs a project (askForProject)", () => {
+  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+
+  test("newSession / ensureSession ask for a project when no project can take the session; callers stay quiet", () => {
+    const ask = fn("askForProject");
+    expect(ask).toContain("const why = projectAskReason(projects, projectsUnreadable);");
+    // projects.json unreadable: adding a project would fail (503) -> a notice, no picker
+    expect(ask).toContain('if (why === "unreadable") { notice(() => t("err.projects_unreadable")); return; }');
+    expect(ask.indexOf('why === "unreadable"')).toBeLessThan(ask.indexOf("openPicker("));
+    expect(ask).toContain('openPicker("new", { first: why });');
+    const ns = fn("newSession");
+    expect(ns).toContain("if (!pid) { askForProject(); return; }");
+    expect(ns.indexOf("if (!pid)")).toBeLessThan(ns.indexOf('api("/api/sessions"'));
+    const es = fn("ensureSession");
+    expect(es).toContain("if (!pid) { askForProject(ask); throw Object.assign(new Error(\"project_required\"), { askedForProject: true }); }");
+    expect(es.indexOf("if (!pid)")).toBeLessThan(es.indexOf('api("/api/sessions"'));
+    // the send, attachment and model paths show no extra error for it (the text and files stay in the draft)
+    expect(app).toContain("if (askedForProject(err)) { /* the folder picker asks for a project; the text stays for after it */ }");
+    expect(app).toContain('if (!askedForProject(err)) notice(() => t("att.sessionFailed"');
+    expect(app).toContain('if (!askedForProject(err)) setModelMsg(() => t("model.change_failed"');
+    // the new-session buttons go through newSession (no direct POST without a project)
+    expect(app).toContain('$("new").onclick = () => newSession();');
+    expect(app).toContain('$("new-top").onclick = () => newSession();');
+    // the picker's Open in "new" mode adds the folder and then starts the session in it
+    expect(app).toContain("const sid = await newSession(id);");
+    expect(fn("newSession")).toContain("return String(r.id);");
+  });
+
+  test("chipFor (attachment chips) does not shadow t() with a local named t: it once did, and every chip threw", () => {
+    const c = fn("chipFor");
+    expect(c).not.toMatch(/\b(const|let|var) t\s*=/);
+    expect(c).toContain('x.title = t("att.remove");');
+  });
+
+  test("projectAskReason: unreadable projects.json, only unusable projects, none at all", () => {
+    expect(UI.projectAskReason([], true)).toBe("unreadable");
+    expect(UI.projectAskReason([proj({})], true)).toBe("unreadable");
+    expect(UI.projectAskReason([proj({ available: false, reason: "project_missing" })], false)).toBe("noneUsable");
+    expect(UI.projectAskReason([], false)).toBe("addFirst");
+    expect(UI.projectAskReason(undefined, false)).toBe("addFirst");
+  });
+
+  test("files pasted or dropped with no project wait in the picker and are attached to the session Open starts", () => {
+    expect(fn("addFiles")).toContain("await ensureSession(undefined, { files, pasted })");
+    expect(fn("askForProject")).toContain("if (pk && opts.files && opts.files.length) pk.pending = { files: [...opts.files], pasted: !!opts.pasted };");
+    const open = app.slice(app.indexOf('$("pk-open").onclick'), app.indexOf('$("pk-cancel").onclick'));
+    // read before closePicker (it clears pk), attached only to the session just opened
+    expect(open.indexOf("pending = p.pending")).toBeLessThan(open.indexOf("await closePicker()"));
+    expect(open).toContain("if (sid && pending && current === sid) addFiles(pending.files, pending.pasted);");
+  });
+
+  test("the picker's lead line (#pk-lead): shown only when opened by askForProject; translated in every locale", () => {
+    const pk = html.slice(html.indexOf('<div id="picker"'));
+    expect(pk).toContain('<p id="pk-lead" class="pk-lead" data-i18n="project.addFirst" hidden></p>');
+    expect(pk.indexOf('id="pk-lead"')).toBeLessThan(pk.indexOf('class="pk-body"'));
+    const op = fn("openPicker");
+    expect(op).toContain("lead.hidden = !opts.first;");
+    // the reason picks the text (kept in data-i18n so a language switch refills it); the lead describes the dialog
+    expect(op).toContain('lead.dataset.i18n = opts.first === "noneUsable" ? "project.noneUsable" : "project.addFirst";');
+    expect(op).toContain('panel.setAttribute("aria-describedby", "pk-lead");');
+    expect(op).toContain('} else panel.removeAttribute("aria-describedby");');
+    expect(html).toContain('<div class="pk-panel" role="dialog" aria-modal="true" aria-labelledby="pk-title">');
+    expect(css).toMatch(/\.pk-lead\{[^}]*border-bottom:1px solid var\(--border\);/);
+    for (const k of ["project.addFirst", "project.noneUsable", "err.project_required", "err.projects_unreadable", "project.none"]) {
+      const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k)));
+      for (const x of texts) expect([k, x]).not.toEqual([k, k]);
+      expect([k, new Set(texts).size]).toEqual([k, I18N_LOCALES.length]);
+    }
+    withLocale("ko", () => expect(I18N.t("project.addFirst")).toContain("프로젝트를 먼저 추가하세요"));
+    for (const l of I18N_LOCALES) expect(withLocale(l, () => I18N.t("project.noneUsable"))).not.toBe(withLocale(l, () => I18N.t("project.addFirst")));
+    withLocale("en", () => expect(UI.requestErrorText("project_required", "x")).toBe("Choose a project for the new session"));
   });
 });

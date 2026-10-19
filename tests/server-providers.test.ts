@@ -36,7 +36,19 @@ const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 };
 type Srv = { base: string; stop: () => Promise<void>; log: () => string };
+// There is no default project: each server home gets one project (TEST_PROJECT = <home>/workspace, seeded in
+// data/projects.json unless the test wrote its own) and sessions are created in it (PJ).
+const TEST_PROJECT = "ptestproj01";
+const PJ = { projectId: TEST_PROJECT };
+function seedTestProject(home: string) {
+  const file = join(home, "data", "projects.json");
+  if (existsSync(file)) return;
+  mkdirSync(join(home, "data"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, "workspace"), { recursive: true });
+  writeFileSync(file, JSON.stringify({ v: 1, projects: [{ id: TEST_PROJECT, path: realpathSync(join(home, "workspace")), name: "", color: null, createdAt: 1, lastUsed: 1 }] }), { mode: 0o600 });
+}
 async function startServer(home: string, args: string[] = [], env: Record<string, string | undefined> = {}): Promise<Srv> {
+  seedTestProject(home);
   const port = freePort();
   const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), ...args],
     { env: baseEnv({ PIAYN_STUB: "1", PIAYN_STUB_PROVIDERS: "1", ...env }), stdout: "pipe", stderr: "pipe" });
@@ -217,7 +229,7 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
       c = client(s.base);
       expect((await c.get("/api/models")).j.codeMode).toBe("on");
       // a session's next message runs with it (GET /api/sessions/:id/model)
-      const id = (await c.post("/api/sessions", {})).j.id;
+      const id = (await c.post("/api/sessions", PJ)).j.id;
       expect((await c.get(`/api/sessions/${id}/model`)).j.codeMode).toBe("on");
       await s.stop();
       s = await startServer(h, ["--code-mode", "only"]);
@@ -274,7 +286,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
       // ---- the stub default (nothing saved): sends work on the stub model
       const me0 = (await c.get("/api/me")).j;
       expect([me0.model, me0.provider.configured, me0.provider.modelAvailable, me0.providers.needsSignIn]).toEqual(["piayn-stub/stub", true, true, 0]);
-      const old = (await c.post("/api/sessions", {})).j.id; // an "old" session: never picks a model, follows the default
+      const old = (await c.post("/api/sessions", PJ)).j.id; // an "old" session: never picks a model, follows the default
       expect((await c.post(`/api/sessions/${old}/messages`, { text: "first" })).status).toBe(202);
       expect((await waitReply(c, old, "stub reply: first")).text).toBe("stub reply: first");
 
@@ -319,7 +331,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
       expect((await waitReply(c, old, "stub-oauth reply")).text).toBe("stub-oauth reply: second");
 
       // ---- a session with its own model: kept across sends and default changes; follow restores the default
-      const own = (await c.post("/api/sessions", {})).j.id;
+      const own = (await c.post("/api/sessions", PJ)).j.id;
       expect((await c.get(`/api/sessions/${own}/model`)).j).toMatchObject({ model: { provider: "stub-oauth", modelId: "stub-oauth-model" }, modelSet: false, available: true });
       expect((await c.post(`/api/sessions/${own}/model`, { provider: "stub-key", modelId: "nope" })).j.code).toBe("unknown_model");
       expect((await c.post(`/api/sessions/${own}/model`, { provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "huge" })).j.code).toBe("bad_thinking");
@@ -402,7 +414,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
     try {
       const me = (await c.get("/api/me")).j;
       expect([me.model, me.thinking, me.provider.pinned, me.provider.modelSource, me.provider.modelAvailable]).toEqual(["stub-key/stub-key-model", "xhigh", true, "flag", true]);
-      const id = (await c.post("/api/sessions", {})).j.id;
+      const id = (await c.post("/api/sessions", PJ)).j.id;
       const sm = (await c.get(`/api/sessions/${id}/model`)).j;
       expect([sm.model, sm.thinkingLevel, sm.pinned]).toEqual([{ provider: "stub-key", modelId: "stub-key-model" }, "high", true]);
       expect((await c.post(`/api/sessions/${id}/model`, { provider: "piayn-stub", modelId: "stub" })).j.code).toBe("model_pinned");
@@ -416,7 +428,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
     try {
       const me = (await c2.get("/api/me")).j;
       expect([me.model, me.provider.modelAvailable, me.provider.modelState]).toEqual(["cliproxyapi/foo/bar", false, "model_unavailable"]);
-      const id = (await c2.post("/api/sessions", {})).j.id;
+      const id = (await c2.post("/api/sessions", PJ)).j.id;
       const r = await c2.post(`/api/sessions/${id}/messages`, { text: "x" });
       expect([r.status, r.j.code, r.j.params?.model]).toEqual([409, "model_unavailable", "foo/bar"]);
     } finally { await s2.stop(); }
@@ -429,11 +441,11 @@ describe("server: providers, sign-in, models, per-session models", () => {
     const s1 = await startServer(h, [], env);
     try {
       const c = client(s1.base);
-      id = (await c.post("/api/sessions", {})).j.id;
+      id = (await c.post("/api/sessions", PJ)).j.id;
       const set = await c.post(`/api/sessions/${id}/model`, { provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "high" });
       expect([set.status, set.j.model, set.j.thinkingLevel, set.j.modelSet]).toEqual([200, { provider: "stub-key", modelId: "stub-key-model" }, "high", true]);
       expect(set.j.vision).toBe(true); // stub-key-model takes images
-      const plain = await c.post("/api/sessions", {});
+      const plain = await c.post("/api/sessions", PJ);
       const ps = await c.post(`/api/sessions/${plain.j.id}/model`, { provider: "stub-key", modelId: "stub-key-text" });
       expect([ps.status, ps.j.vision]).toEqual([200, false]); // a text-only model
     } finally { await s1.stop(); }

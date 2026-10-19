@@ -1,13 +1,14 @@
 // File and image attachments from the Web UI. Two phases:
 // 1. POST /api/sessions/:id/uploads {name, data(base64)} writes the file INTO THE SESSION'S PROJECT at once
-//    (default project: uploads/<session id>/<slug name>; other projects: .piayn/uploads/<session id>/<slug name>, so no
-//    top-level uploads/ lands in the user's repository) and answers with a reference (path relative to the project).
+//    (.piayn/uploads/<session id>/<slug name>, so no top-level uploads/ lands in the user's repository; the old default
+//    project used uploads/<session id>/, still read for the project that took its sessions over: `legacyPrefix`) and answers with a reference (path relative to the project).
 //    JSON keeps the global 415 rule (an HTML form cannot send it), XHR gives per-file progress, and a send that fails
 //    later needs no re-upload.
 // 2. POST /messages {text, attachments:[{name, display}]} references those files: forMessage re-checks them, tells the
 //    agent their paths in a note, and (for a model that declares image input) adds the images as ImageContent parts.
 // One Uploads per project (server.ts). Every operation goes through that project's sandbox file helper (SandboxFs:
 // createDir, listDir, fileInfo, readBinaryFile, createNewFile); the host only does the same realpath/lstat confinement the tools use.
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { checkSecrets, containsKnownSecret, maskAll } from "./mask.ts";
@@ -127,8 +128,13 @@ const b64Bytes = (v: any) => (v && typeof v.__b64 === "string" ? new Uint8Array(
 export type UploadsOptions = {
   /** The project's file helper pool and its root. */
   fs: FsCall; workspace: string; log?: (l: string) => void;
-  /** Where uploads go inside the root: "uploads" (default project, the default) or ".piayn/uploads". */
+  /** Where uploads go inside the root: ".piayn/uploads" for every project ("uploads" when absent: tests). */
   prefix?: string;
+  /**
+   * A second place stored files are READ from (thumbnails, attaching an earlier upload): "uploads" for the project that
+   * took over the old default project's sessions (legacy.ts), whose uploads were stored there. Nothing is written there.
+   */
+  legacyPrefix?: string;
   /** The shared image processor (lazily started Photon worker, openAgent). */
   images: () => Promise<ImageProcessor>;
   /** Files per session directory (tests lower it). */
@@ -142,7 +148,9 @@ export class Uploads {
   constructor(private o: UploadsOptions) {
     this.conf = workspaceConfiner(o.workspace);
     this.prefix = o.prefix ?? "uploads";
-    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(this.prefix) || this.prefix.split("/").some((c) => c === "." || c === "..")) throw new Error(`bad uploads prefix ${this.prefix}`);
+    for (const x of [this.prefix, ...(o.legacyPrefix !== undefined ? [o.legacyPrefix] : [])]) {
+      if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(x) || x.split("/").some((c) => c === "." || c === "..")) throw new Error(`bad uploads prefix ${x}`);
+    }
   }
 
   // Saves of one session run one after another: the per-session count and the name choice cannot race each other.
@@ -169,8 +177,26 @@ export class Uploads {
   /** The stored file's absolute path, or undefined unless it is exactly <prefix>/<id>/<name> (no symlink anywhere). */
   private async file(id: string, name: string): Promise<string | undefined> {
     if (!/^\d+$/.test(id) || !STORED_NAME.test(name)) return undefined;
-    const want = join(this.conf.rootReal, this.prefix, id, name);
-    try { return (await this.conf.safe(`${this.prefix}/${id}/${name}`)) === want ? want : undefined; } catch { return undefined; }
+    // the project's own place first; the legacy place only for a file that exists there and not in the own place
+    let first: string | undefined;
+    for (const prefix of [this.prefix, ...(this.o.legacyPrefix !== undefined ? [this.o.legacyPrefix] : [])]) {
+      const want = join(this.conf.rootReal, prefix, id, name);
+      let ok = false;
+      try { ok = (await this.conf.safe(`${prefix}/${id}/${name}`)) === want; } catch {}
+      if (!ok) continue;
+      if (existsSync(want)) return want;
+      first ??= want;
+    }
+    return first;
+  }
+  /** A file (or anything) named <legacyPrefix>/<id>/<name> exists: the name is taken (save() never shadows an old upload). */
+  private async inLegacy(id: string, name: string): Promise<boolean> {
+    const lp = this.o.legacyPrefix;
+    if (lp === undefined) return false;
+    const want = join(this.conf.rootReal, lp, id, name);
+    let abs: string | undefined;
+    try { abs = await this.conf.safe(`${lp}/${id}/${name}`); } catch { return existsSync(want); } // a symlink there: still taken
+    return abs !== want || existsSync(want);
   }
   private async readBytes(abs: string): Promise<Uint8Array | undefined> {
     const r = await this.o.fs.call("readBinaryFile", [abs]); // the helper refuses FIFOs, devices and files over 10 MiB
@@ -205,6 +231,7 @@ export class Uploads {
       for (let i = 1; i <= 50; i++) {
         const name = candidateName(slug, i);
         if (unsafeName(name)) continue; // "stem-N" could complete a registered value ending in "-N"
+        if (await this.inLegacy(id, name)) continue; // file() would still serve the old one under this name: keep names unique
         const r = await this.o.fs.call("createNewFile", [join(absDir, name), bytes]);
         if (r?.ok) {
           return { name, display, path: `${this.prefix}/${id}/${name}`, size: bytes.length, mime: mime ?? (isText(bytes) ? "text/plain" : "application/octet-stream"), image: !!mime };
@@ -253,7 +280,7 @@ export class Uploads {
       const info = abs && await this.o.fs.call("fileInfo", [abs]);
       if (!abs || !info?.ok || info.value?.kind !== "file") throw new UploadError(400, "not_found", `attachment not found: ${a.name}`);
       const display = safeDisplay(typeof a.display === "string" ? a.display : a.name, a.name);
-      const path = `${this.prefix}/${id}/${a.name}`;
+      const path = abs.slice(this.conf.rootReal.length + (this.conf.rootReal.endsWith("/") ? 0 : 1)); // <prefix>/<id>/<name>, either prefix
       const ref: AttachmentRef = { name: a.name, display, path, size: Number(info.value.size) || 0, mime: "", image: false, sent: false };
       const ext = a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase();
       let why = "";

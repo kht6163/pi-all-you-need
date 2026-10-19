@@ -25,8 +25,8 @@ to the next message of every session that follows it, without a restart. By defa
 (`--auth off`); access is limited to loopback and Tailscale addresses (see **Auth modes** below).
 
 **Projects** (pi-pocket style). Every session belongs to a project: a host folder its tools work in and are confined
-to. **기본 프로젝트** (the default project) is `$PIAYN_HOME/workspace`, so sessions from before projects keep working
-there unchanged. Add any other folder (e.g. `~/code/app`) as a project and start sessions in it; each session's
+to. There is **no default project**: add a folder (e.g. `~/code/app`) as a project and start sessions in it (with no
+project yet, "새 세션" opens the folder picker and asks you to add one first); each session's
 `read` / `write` / `edit` / `bash` see only that folder (see **Projects and the sandbox** under **Security model**).
 **Any** folder can be a project: there are no path rules (`/`, `$HOME`, `~/.ssh`, `$PIAYN_HOME` and its `data/` with
 `credentials.json` included), and nothing inside a project is hidden from its tools.
@@ -168,8 +168,8 @@ rotates it, so the other one has to sign in again. Signing in on the page instea
 Precedence: `--home DIR` > `$PIAYN_HOME` > `~/.piayn` (an empty `PIAYN_HOME` counts as unset; an empty `--home` is an
 error). The path is normalized at startup (`~` expanded, relative paths resolved, created with mode 700, then
 `realpath`). An existing directory you point `--home` at keeps its mode; piayn's own state dirs (`data/`, `data/run/…`,
-`logs/`, `homes/`) and the default workspace (after `realpath`) are always set to 700. Other project folders are never
-chmodded.
+`logs/`, `homes/`) are always set to 700. Project folders are never chmodded, and piayn creates no `workspace/` folder
+(there is no default project; see "The old default project" below).
 
 | Path | What |
 |---|---|
@@ -182,13 +182,13 @@ chmodded.
 | `$PIAYN_HOME/data/piayn.sqlite` (+`-wal`/`-shm`) | all sessions (600), including deleted ones (see "Deleting sessions" below) |
 | `$PIAYN_HOME/data/auth.json`, `sessions.json` | SHA-256 of the login token and of browser session cookies (600). Still piayn's login token, not a provider file (provider sign-ins are in `credentials.json`) |
 | `$PIAYN_HOME/data/piayn.lock` | single-instance lock (`flock`; the file holds `pid starttime` for messages only) |
-| `$PIAYN_HOME/data/projects.json` | the project list `{v: 1, projects: [{id, path (realpath), name, color, createdAt, lastUsed}]}` (600, atomic writes). The default project is never stored as a path (it is always the workspace); an entry `{id: "default"}` holds only its name and color. A file that does not parse is logged once and never overwritten: the server runs with the default project only and every project change answers 503 `projects_unreadable` until you fix or remove it |
+| `$PIAYN_HOME/data/projects.json` | the project list `{v: 1, projects: [{id, path (realpath), name, color, createdAt, lastUsed, legacy?}]}` (600, atomic writes). `legacy: "default"` marks the project that took over the old default project's sessions (see below). A file that does not parse is logged once and never overwritten: the server runs with no project and every project change answers 503 `projects_unreadable` until you fix or remove it |
 | `$PIAYN_HOME/data/run/` | generated sandbox shells (`sh/<project id>`, one per project, 700) + entry script + forwarder, file helper bundle, pidfiles, `proxy/proxy.sock` (700), `spill/` (700) |
-| `$PIAYN_HOME/homes/<project id>/` | the sandbox `HOME` of a non-default project (700, created on first use; mounted at `/run/piayn/home`), so npm / pip / git caches never land in your repository |
+| `$PIAYN_HOME/homes/<project id>/` | the sandbox `HOME` of each project (700, created on first use; mounted at `/run/piayn/home`), so npm / pip / git caches never land in your repository |
 | `$PIAYN_HOME/logs/server.log`, `proxy.log` | server log and sandbox-proxy log (masked, 600; rotated at 10 MiB / 1 MiB, 2 old files kept: `.1`, `.2`) |
 | `$PIAYN_HOME/sandbox-allowlist.txt` | host list for `--sandbox-net allowlist` (created deny-all with commented examples on first use) |
-| `$PIAYN_HOME/workspace/` | the default project (기본 프로젝트) (override: `PIAYN_WORKSPACE`, any folder; set to 700 when piayn creates it or it lies inside `$PIAYN_HOME`, an existing folder elsewhere keeps its mode) |
-| `$PIAYN_HOME/workspace/uploads/<session id>/` | files attached in the Web UI to a default-project session (see "Attachments"); in other projects `<project>/.piayn/uploads/<session id>/` (add `.piayn/` to the project's `.gitignore`). Ordinary project files the agent sees and may change; they are kept when removed from a draft, when the session is deleted and when the project is removed from the list (delete them yourself) |
+| `<project>/.piayn/uploads/<session id>/` | files attached in the Web UI (see "Attachments"; add `.piayn/` to the project's `.gitignore`). Ordinary project files the agent sees and may change; they are kept when removed from a draft, when the session is deleted and when the project is removed from the list (delete them yourself). Uploads of the old default project stay in `workspace/uploads/<session id>/` and are still shown |
+| `$PIAYN_HOME/workspace/` | only in homes from before Stage 2.1i: the old default project's folder. Never created any more; if sessions still belong to it, it becomes a normal project at startup (below) |
 
 **Deleting sessions.** pi-durable 1.3.0 cannot remove a conversation or its entries (its storage records for them are
 immutable; only documents can be retired). Deleting a session is therefore a tombstone: `deletedAt` in the session's
@@ -200,10 +200,25 @@ break the id order, fork ancestry and task ownership it relies on). The only pur
 The other side of that choice: an older piayn reading the same home ignores the flags, so archived and deleted
 sessions reappear there (and renamed titles may be replaced by the first message).
 
-**Projects in the meta; downgrade.** `piayn.meta` gains an optional `projectId` (absent = the default project; sessions
-from before projects need no migration, their conversation's cwd already is the workspace). Version stays 1. An
-**older piayn** reading a home with projects lists sessions of every project together and runs them all in its
+**Projects in the meta; downgrade.** `piayn.meta` has an optional `projectId`; every new session stores it. Version stays
+1. An **older piayn** reading a home with projects lists sessions of every project together and runs them all in its
 workspace (it ignores the session's cwd); `data/projects.json` and `homes/` are simply unused there.
+
+**The old default project (Stage 2.1i).** Earlier versions had a default project (기본 프로젝트) at `$PIAYN_HOME/workspace`
+(or `PIAYN_WORKSPACE`), whose sessions stored no `projectId`. There is no default project any more: `PIAYN_WORKSPACE` is
+ignored and `--workspace` exits 2. At startup, before the server answers, piayn checks once whether any session (active
+or archived) still has no `projectId` (or `"default"`). If so, the old folder becomes a **normal project** with a
+regular id, named after its folder (`workspace`) unless you had renamed the default project, and marked `legacy:
+"default"` in `projects.json`; those sessions belong to it from then on. Nothing else is rewritten: the session metas
+stay as they are and the mark is the mapping, so the change is one atomic write of `projects.json` (a crash before it
+changes nothing; a second start finds the mark and does nothing). The folder is the one those sessions recorded as their
+working directory (where `PIAYN_WORKSPACE` pointed, else `$PIAYN_HOME/workspace`) while it still exists, else
+`$PIAYN_HOME/workspace` (a home that was moved); a folder that is gone still gets its project, listed as unavailable, so the sessions stay visible and can be deleted. If that folder
+already is a project, that project is marked instead. With no such session nothing is created. Afterwards it is an
+ordinary project (rename, recolor, delete with its sessions). Its tools now get the project's own `HOME`
+(`homes/<id>`, mounted at `/run/piayn/home`) like every project instead of the folder itself, so `~/…` paths are refused
+there too; dotfiles the agent left in the folder stay as files of the project. A `projects.json` that cannot be read
+skips this (logged): those sessions then belong to no project until the file is fixed.
 
 piayn never reads Pi's config directory at runtime and has no fallback to it. A missing `models.json` is not an error:
 the server starts, `GET /api/me` reports `provider.configured: false`, sending answers 409 and the UI opens the provider
@@ -306,8 +321,8 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   reading (so a chunked body without a length cannot get past it): 1 MiB (messages 200 KB, rename/archive/delete 4 KB,
   the `DELETE …/queue` routes 1 KB) and 14 MiB of JSON for `POST /api/sessions/:id/uploads` (a 10 MiB file as base64).
   Bun's server-wide limit equals the upload cap, so no other route accepts more than before.
-- **Uploads** (attachments, `src/upload.ts`): stored in the session's project as `uploads/<session id>/<name>` (default
-  project, i.e. `workspace/uploads/…`) or `.piayn/uploads/<session id>/<name>` (other projects), with an ASCII slug
+- **Uploads** (attachments, `src/upload.ts`): stored in the session's project as `.piayn/uploads/<session id>/<name>`
+  (the project that took over the old default project also still reads its old `uploads/<session id>/<name>`), with an ASCII slug
   name (`[A-Za-z0-9][A-Za-z0-9._-]{0,99}`: basename only, no leading dot or dash), written by the sandbox file helper
   with an exclusive create (`O_CREAT|O_EXCL|O_NOFOLLOW`): an upload never overwrites a file (an existing name gets
   `-2`, `-3`, …) and never writes through a symlink; a symlinked `.piayn`, `uploads` or `uploads/<id>` is refused (409
@@ -315,11 +330,11 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   session directory (409), 2 uploads in flight server-wide (429), 10 attachments per message. Every file, images and
   binaries included, is checked for known secrets (as lossy UTF-8, so ASCII inside binaries counts): a file holding
   one is **refused** (400 `secret`), not masked, because masking would silently corrupt it and piayn never writes known
-  secrets into the workspace; a file the token scan cannot cover is refused too (400 `unscannable`, fail closed). The
+  secrets into the project; a file the token scan cannot cover is refused too (400 `unscannable`, fail closed). The
   scan runs once per upload (one pass of the bounded login-token hash scan, not two). The same holds for **names**: a
   slug that holds a known secret or that display masking would change (it looks like a key, e.g. `sk-ant-…`) is
   stored as `file.<ext>` (`file` when the extension itself is unsafe), and the display name then falls back to that
-  stored name, so no secret is ever a workspace file name, a response field or a thumbnail URL. A message that
+  stored name, so no secret is ever a project file name, a response field or a thumbnail URL. A message that
   references a stored name holding a secret (a file the agent created) is refused (400 `secret`).
   Images are recognized by their magic number only (PNG, JPEG, GIF, WebP; never SVG) and stored with the extension
   their bytes say (`x.txt` holding a PNG becomes `x.png`). They are sniffed again on every thumbnail request and on
@@ -331,7 +346,7 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   per message, or the model's `inputLimits.images` when lower). They are then stored in SQLite with the message (and
   in the `pi.inbox` document while a steered or queued message waits) and resent on every turn. **EXIF / location
   metadata is NOT removed** when an image passes through unchanged (only resized, rotated or converted images are
-  re-encoded); the workspace copy is always the original file. The UI state and SSE carry only references (name,
+  re-encoded); the project copy is always the original file. The UI state and SSE carry only references (name,
   size, type), never file contents or base64. Logs record paths and sizes only.
 - **CSRF**: see **Request checks** above (Origin required on every state-changing request, JSON only); the cookie is
   also `SameSite=Strict`.
@@ -482,12 +497,12 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   for a symlink; the re-check catches that before the next tool call, but a swap between that check and bwrap's mount
   is possible (bwrap follows symlinks when it mounts).
   Inside the sandbox `umask` is 022 (files the agent writes in a project are 644, directories 755), although the server
-  itself runs with 077. `HOME` is the project root for the default project (as before) and `/run/piayn/home`
-  (`$PIAYN_HOME/homes/<id>`) for the others. Uploads of a non-default project go to `<project>/.piayn/uploads/<session
-  id>/` (add `.piayn/` to its `.gitignore`); removing a project from the list deletes nothing on disk.
+  itself runs with 077. `HOME` is `/run/piayn/home` (`$PIAYN_HOME/homes/<id>`) in every project. Uploads go to
+  `<project>/.piayn/uploads/<session id>/` (add `.piayn/` to its `.gitignore`); removing a project from the list deletes
+  nothing on disk.
 - **bash sandbox** (bubblewrap): only `/usr`, a few `/etc` files and the session's project folder are visible; private
-  pid/ipc/uts/user/cgroup **and network** namespaces; environment cleared to `PATH HOME LANG TERM TZ` (`HOME` = the
-  project root for the default project, `/run/piayn/home` otherwise) plus the proxy variables below. Nothing inside
+  pid/ipc/uts/user/cgroup **and network** namespaces; environment cleared to `PATH HOME LANG TERM TZ` (`HOME` =
+  `/run/piayn/home`, the project's own `homes/<id>`) plus the proxy variables below. Nothing inside
   the project folder is hidden (no tmpfs masks; a project that contains `$PIAYN_HOME`, `~/.pi` or `~/.ssh` shows
   them). Timeout capped at 120 s, output
   tail capped at 16 KB / 400 lines.
@@ -539,8 +554,8 @@ overwrite an existing `models.json` unless `--force` is given, and replaces any 
   reaches public `http://` and `https://` hosts in both `proxy` and `allowlist` mode. Elsewhere, use undici's `ProxyAgent` or Node ≥ 24
   with `NODE_USE_ENV_PROXY=1`.
 - **read / write / edit**: every path is first resolved with `realpath` on the host and must stay inside the session's
-  project (`../`, absolute paths, symlinks and dangling symlinks pointing out are refused, with clear errors; `~` means
-  the project root in the default project and is refused in the others: "use a path relative to the project"). The actual
+  project (`../`, absolute paths, symlinks and dangling symlinks pointing out are refused, with clear errors; `~` is
+  refused: "use a path relative to the project"). The actual
   I/O then runs in a long-lived helper (`src/fs-helper.ts`, bundled at start) inside the same bwrap sandbox (no
   network), so a symlink swapped in after the check (TOCTOU) resolves inside the sandbox's mount namespace where host
   files do not exist. The helper refuses to open non-regular files (FIFO, socket, device) for read/write/append, so a
@@ -665,8 +680,7 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
     cannot be used now: missing, or replaced by a link). **색상** opens a row of swatches (자동 = the color
     computed from the folder name, then the eight colors, each with its name for screen readers; arrow keys move, Space
     / Enter / a click chooses). The trash button deletes the project together with its sessions, the same as
-    "프로젝트 삭제" in the sidebar (see below); the default project cannot be deleted (the button is disabled with a
-    tooltip). **프로젝트 추가** opens the
+    "프로젝트 삭제" in the sidebar (see below). **프로젝트 추가** opens the
     folder picker in "add" mode (it adds the project and starts no session).
   - **일반** (general): the language menu, the theme (라이트 / 다크 / 시스템) and the busy-input mode (끼어들기 / 대기열,
     the same setting as the toggle above the composer). These three are kept in this browser's `localStorage` only.
@@ -703,8 +717,7 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   are remembered in `localStorage` `piayn.closedProjects`). The **⋯** menu (arrow keys move, Esc closes) offers
   **프로젝트 설정** (settings > projects) and **프로젝트 삭제**: an in-app confirmation names the project and how many
   sessions (active and archived) will be deleted with it, and says the folder and its files stay; confirming deletes
-  the project and all its sessions (`{sessions: "delete"}`; refused while one of them is working). 기본 프로젝트
-  cannot be deleted (the item is disabled with a tooltip). The active list holds only the 200 most recent sessions, so while it is full
+  the project and all its sessions (`{sessions: "delete"}`; refused while one of them is working). The active list holds only the 200 most recent sessions, so while it is full
   each expanded group also loads its project's own list (`GET /api/sessions?project=<id>`, again on every list refresh)
   and shows "Loading sessions…" rather than "No sessions" until it arrives; 보관됨 is one flat list of archived sessions. 최근 / 프로젝트 is remembered
   (`piayn.sideView`), 보관됨 never is. A project whose folder cannot be used now shows a warning icon and its **+** is
@@ -712,8 +725,10 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   project). Colors are one of eight names, `data-color` on the element and a `--proj-<name>` token per theme (no inline
   styles: the CSP stays `style-src 'self'`); automatic colors hash the folder name exactly like the server.
   **새 세션** (and its button in the phone top bar) creates the session in the open session's project, else in the most
-  recently used project, else in 기본 프로젝트; its tooltip names the target ("새 세션 (app)"). A first message or
-  attachment with no session open uses the same target. The chevron next to it opens the **project chooser**: every
+  recently used project; its tooltip names the target ("새 세션 (app)"). With no usable project (none added yet, or
+  every folder missing) it opens the folder picker with "프로젝트를 먼저 추가하세요" above it, and the session starts in the
+  folder you open there. A first message, an attachment or a model choice with no session open uses the same target
+  (and the same prompt; the typed text stays). The chevron next to it opens the **project chooser**: every
   project (a click starts a session there; the target is checked) and **프로젝트 추가…**, which opens the folder picker.
   The top bar shows a **project chip** before the title (the open session's project, or with none open where the next
   session goes; only the square below 600px); clicking it shows that project's group in the 프로젝트 view. Search
@@ -806,12 +821,12 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
 - **Attachments**: the paperclip button (file picker, several at once), pasting files (screenshots get a
   `paste-YYYYMMDD-HHMMSS.png` name; text pasted along with them is pasted as usual) and dropping files anywhere on the
   page (a drop outside the composer never opens the file). Each file is uploaded at once, one at a time per tab, into
-  `workspace/uploads/<session id>/` (a session is created first when none is open); chips above the text show 준비 중… /
+  `<project>/.piayn/uploads/<session id>/` (a session is created first when none is open); chips above the text show 준비 중… /
   업로드 중 N% / the size and a server thumbnail for images, or the error (by its code, in the UI language) with 다시 시도
   (network, busy) and 첨부 빼기. Send is disabled while an upload runs or one failed. The draft (attachments and the typed text) is per
   session (in memory: a reload drops it, the files stay; text typed with no session open moves into the session that
   opens next) and survives a failed send; a message sent while the first attachment is still creating the session
-  waits for that session instead of creating a second one; removing a chip leaves the file in the workspace. A message may be
+  waits for that session instead of creating a second one; removing a chip leaves the file in the project. A message may be
   attachments only. The agent gets the paths in a note (with the original names); images also as images when the
   model takes them, otherwise a gray notice says only the paths were sent (the paperclip tooltip says so too). Sent
   messages show image thumbnails (a link opens the full image) and file chips above the bubble.
@@ -874,21 +889,21 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/models/default` `{provider, modelId, thinkingLevel?}` or `{model: null}` | sets (or clears) the default model: `{ok, default}`; 400 `unknown_model` / `bad_thinking`; 409 `provider_unconfigured` / `model_pinned` |
 | `GET /api/sessions/:id/model` | the session's next model: `{model: {provider, modelId}\|null, thinkingLevel, codeMode (the mode its next message runs with: off / on / only), modelSet (its own model), pinned, available, state, vision (it takes images)}` |
 | `POST /api/sessions/:id/model` `{provider, modelId, thinkingLevel?}` or `{follow: true}` | gives the session its own model (the level is clamped to the model) or makes it follow the default again; the same shape plus `ok`; 400 `unknown_model` / `bad_thinking`; 409 `model_pinned` / `provider_unconfigured` / `needs_sign_in`. A running answer switches at its next request |
-| `GET /api/projects` | `{projects: [{id, name, defaultName, path, display, color, colorAuto, createdAt, lastUsed, isDefault, available, reason?}], colors, unreadable}`: the default project first (`id: "default"`), then the added ones. `name` `""` = show `defaultName` (the folder name; the UI shows 기본 프로젝트 for the default); `color` is the stored color or, with `colorAuto`, the automatic one (hash of the folder name, `h = h*31 + code unit` mod 8); `display` is `~/a/b` inside `$HOME`; `available: false` with `reason` (`project_missing`, `project_replaced`, ) when its folder cannot be used now. `?counts=1` adds `sessions: {active, archived}` per project and `countsComplete` (counts scan every conversation, so it is true unless the scan failed) |
+| `GET /api/projects` | `{projects: [{id, name, defaultName, path, display, color, colorAuto, createdAt, lastUsed, available, reason?}], colors, unreadable}`: the added projects in order (there is no default project; an empty list on a fresh home). `name` `""` = show `defaultName` (the folder name); `color` is the stored color or, with `colorAuto`, the automatic one (hash of the folder name, `h = h*31 + code unit` mod 8); `display` is `~/a/b` inside `$HOME`; `available: false` with `reason` (`project_missing`, `project_replaced`, ) when its folder cannot be used now. `?counts=1` adds `sessions: {active, archived}` per project and `countsComplete` (counts scan every conversation, so it is true unless the scan failed) |
 | `POST /api/projects` `{path, name?, color?}` | adds a folder (body ≤ 8 KB; `~` expanded, realpath'd): **201** the row; 400 `bad_path` / `path_not_absolute` / `not_directory` / `path_loop` / `bad_name` / `bad_color`; 403 `path_no_access` (not readable / searchable); 404 `path_missing`; no path rules (any folder, write access not required); 409 `project_exists` `{id}` / `too_many_projects` `{max}` (200); 503 `projects_unreadable` |
 | `POST /api/projects/:id/rename` `{name}` | 0–80 characters after collapsing whitespace (`""` = the default name); body ≤ 4 KB; 200 the row; 400 `bad_name`; 404 `no_such_project` |
 | `POST /api/projects/:id/recolor` `{color}` | one of `colors`, or `null` (automatic); body ≤ 1 KB; 200 the row; 400 `bad_color`; 404 |
-| `POST /api/projects/:id/remove` `{sessions?: "delete"}` | removes it from the list (nothing on disk is deleted: the folder, uploads and `homes/<id>` stay): `{ok: true, deleted: [session ids]}`; 400 `project_default`, `bad_remove_mode` (any other `sessions` value); 404; 409 `project_in_use_unknown` when the sessions could not be counted (the count scans every conversation, deleted ones included, with no cap). Without `sessions`: 409 `project_in_use` `{active, archived}` while any non-deleted session (archived too) belongs to it. With `{sessions: "delete"}`: every session of the project (active and archived) is deleted first, like `POST /api/sessions/:id/delete` (open streams get `event: gone`); 409 `project_busy` `{busy}` (nothing deleted) while any of them runs an answer or has queued messages; 500 `project_delete_failed` `{deleted, total}` when one cannot be deleted (those already deleted stay deleted; the project and the rest stay) |
+| `POST /api/projects/:id/remove` `{sessions?: "delete"}` | removes it from the list (nothing on disk is deleted: the folder, uploads and `homes/<id>` stay): `{ok: true, deleted: [session ids]}`; 400 `bad_remove_mode` (any other `sessions` value); 404 (also for `default`: there is no default project); 409 `project_in_use_unknown` when the sessions could not be counted (the count scans every conversation, deleted ones included, with no cap). Without `sessions`: 409 `project_in_use` `{active, archived}` while any non-deleted session (archived too) belongs to it. With `{sessions: "delete"}`: every session of the project (active and archived) is deleted first, like `POST /api/sessions/:id/delete` (open streams get `event: gone`); 409 `project_busy` `{busy}` (nothing deleted) while any of them runs an answer or has queued messages; 500 `project_delete_failed` `{deleted, total}` when one cannot be deleted (those already deleted stay deleted; the project and the rest stay) |
 | `GET /api/fs?path=&hidden=1` | the folder picker's listing (host-side; `path` defaults to `$HOME`): `{path (realpath), display, parent (null at /), home, writable, projectId?, dirs: [{name, path, link?, writable, projectId?}], truncated?}`; directories and links to directories only, dot folders only with `hidden=1`, natural order, ≤ 1000 entries and 2 s. Any readable folder can be listed and opened as a project; `writable` (the server user can write there) is a hint only. 403 `path_no_access`; 404 `path_missing` |
 | `POST /api/fs/mkdir` `{path}` | creates one folder (non-recursive) in any existing folder the server user can write to; body ≤ 8 KB: **201** the listing of the new folder; 409 `path_exists`; 403 `path_no_access`; 404 `path_missing` (parent); 400 `bad_path` |
-| `GET /api/sessions` / `POST /api/sessions` `{projectId?}` | list (the 200 most recent active sessions, up to 1000 conversations scanned; with `?project=<id>` the scan has no cap, so a project's older sessions are found; rows `{id, title, createdAt, updatedAt, archived, projectId}`, title display-masked; `projectId` is `"default"` for sessions from before projects) / create a session in a project (no body, `{}` or `""`: the default project; body ≤ 1 KB): **201** `{id, projectId}`; 404 `no_such_project`; 409 `project_unavailable` `{reason}` |
+| `GET /api/sessions` / `POST /api/sessions` `{projectId}` | list (the 200 most recent active sessions, up to 1000 conversations scanned; with `?project=<id>` the scan has no cap, so a project's older sessions are found; rows `{id, title, createdAt, updatedAt, archived, projectId}`, title display-masked; sessions of the old default project carry the id of the project that took them over) / create a session in a project (`projectId` is required; body ≤ 1 KB): **201** `{id, projectId}`; 400 `project_required` (no body, `{}`, `""`, a non-string); 404 `no_such_project`; 409 `project_unavailable` `{reason}` |
 | `GET /api/sessions?archived=1&project=<id>` | archived sessions only (any other value or none: active only; deleted sessions are never listed); `project` limits the list to one project (404 `no_such_project` for an unknown id) |
 | `GET /api/sessions/:id/events` | SSE: full UI state on every change (from pi-durable `viewState` + `pi.live`): `{busy, model, thinking, items, usage}` (`model`: the last one used, `provider/id`; a `codemode` tool item also has `calls: [{id, name, target, status: pending\|running\|ok\|error\|cancelled, durationMs?, error?, output? (a running call's tail)}]` and `callsDropped?`: targets only, never full arguments), usage = `{input, output, cacheRead, cacheWrite, cost, context, contextWindow, compactAt, compactBackgroundAt}` (numbers only; `contextWindow`/`compactAt` are 0 for a model without a known window) |
 | `GET /api/sessions/:id/state` | the same state once, plus `projectId` (also for a session outside the listed 200) |
 | `POST /api/sessions/:id/messages` `{text, requestId?, whenBusy?, attachments?}` | send (**404** if the session was deleted meanwhile; **409** for the session's own model, else the default: `provider_unconfigured` (no model, or its provider is not set up; `params: {model, provider}` when there is a model), `model_unavailable` (`params: {model, provider}`) when the registry does not offer it, `needs_sign_in` (`params: {provider}`); a session following the default is switched to it first). `attachments`: up to 10 `{name, display?}` of files uploaded to this session (`name` = the stored name; `text` may then be empty); each must still be a plain file there (else **400** `not_found`); the answer adds `images: {sent, skipped}` (images sent to the model / not sent). While the session works, `whenBusy` `"steer"` (the default) places it after the current tool round; `"followUp"` runs it after the answer, one per turn (anything else: 400). At most 10 queued messages per session (**409** `queue_full` `{max}`). Other error codes: **413** `message_too_large`, **400** `text_required` / `bad_json_body` / `input_unscannable`. The same `requestId` means the same message, including one that was withdrawn (use a new id per send) |
 | `DELETE /api/sessions/:id/queue/:sid` | withdraw one queued message by its submission id (the state's queued item `id`): `{withdrawn: 0\|1}`, 0 = already placed or withdrawn |
 | `DELETE /api/sessions/:id/queue` | withdraw every queued message: `{withdrawn: n}`. Queued compaction/reset writes are never withdrawn. Both queue routes read no body (413 over 1 KB); the global Origin and JSON content-type checks apply |
-| `POST /api/sessions/:id/uploads` `{name, data}` | upload one file (`data` = standard base64, ≤ 10 MiB decoded; JSON body ≤ 14 MiB): **201** `{name, display, path, size, mime, image}` (`path` is relative to the session's project: `uploads/<id>/<name>` in the default project, `.piayn/uploads/<id>/<name>` in others). Errors carry a `code`: 413 `too_large`, 400 `bad_data` / `secret` / `unscannable`, 409 `too_many` / `not_plain` / `exists` / `project_unavailable` `{reason}`, 429 `busy` |
+| `POST /api/sessions/:id/uploads` `{name, data}` | upload one file (`data` = standard base64, ≤ 10 MiB decoded; JSON body ≤ 14 MiB): **201** `{name, display, path, size, mime, image}` (`path` is relative to the session's project: `.piayn/uploads/<id>/<name>`). Errors carry a `code`: 413 `too_large`, 400 `bad_data` / `secret` / `unscannable`, 409 `too_many` / `not_plain` / `exists` / `project_unavailable` `{reason}`, 429 `busy` |
 | `GET /api/sessions/:id/uploads/:name` | a stored **image** (PNG/JPEG/GIF/WebP by magic number, checked on every request) with its sniffed content type; 404 for anything else (also text files and symlinks); 403 for a cross-site `Sec-Fetch-Site` |
 | `POST /api/sessions/:id/abort` | stop; also withdraws every queued message (pi-durable `Conversation.abort`) |
 | `POST /api/sessions/:id/rename` `{title}` | 1–80 characters after collapsing whitespace (else 400 `title_required` / `title_too_long` `{max}` / `title_unscannable`); stored display-masked; a renamed session keeps its title (the first message no longer sets it); does not change its position. `{ok, session}` (the list row) |
@@ -942,9 +957,10 @@ bun test tests/projects.test.ts tests/server-projects.test.ts
                                 # projects.json (600, atomic, corrupt file kept), resolveFor, browse / mkdir; then over
                                 # HTTP with PIAYN_STUB=1: the routes and codes, pwd / HOME / umask per project, "~"
                                 # refused, a tool in project A cannot read B (but a $HOME project lists .ssh), uploads per project,
-                                # remove rules, a deleted project folder, migration of pre-project sessions (one whose
-                                # cwd is later added as a project stays in the default project, tools and the model's
-                                # cwd section alike), counts / remove / ?project= past 1000 conversations, and the
+                                # remove rules, a deleted project folder, project_required, the old default project's
+                                # sessions becoming a normal project (no projectId / "default", idempotent second start,
+                                # none -> nothing, missing folder -> unavailable, recorded cwd, delete with its sessions,
+                                # corrupt projects.json), counts / remove / ?project= past 1000 conversations, and the
                                 # shared helper budget
 scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
                                 # (default host: this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
