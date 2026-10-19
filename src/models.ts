@@ -368,6 +368,91 @@ export function observingModels<M extends object>(models: M, observe: (r: ModelR
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Stream timing (Stage 2.5o; adapted from pi-pocket (MIT) src/server/timing.ts measureModelStreams/forwardMeasured)
+
+/**
+ * Timing stamped onto a terminal provider message (its `piaynTiming`): when the request started, when the first content
+ * arrived (absent: none came, e.g. an error before any), when the stream ended. Plain numbers (Date.now ms), so it
+ * survives pi-durable's JSON copy into the pi.assistant entry; maskMessage's `{...message}` spread keeps it.
+ */
+export type StreamTiming = { startedAt: number; endedAt: number; firstTokenAt?: number };
+export const TIMING_FIELD = "piaynTiming";
+/** Shortest first-token-to-end window a tokens/s figure is computed over: a buffered flush would read as thousands. */
+export const MIN_STREAM_WINDOW_MS = 250;
+
+/**
+ * Measures every stream / streamSimple request: the stream is forwarded event by event and its terminal message (the
+ * done / error event's AND result(), which pi-durable stores; the same object in pi-ai, stamped either way) gets
+ * TIMING_FIELD. Wraps INSIDE maskingModels (openAgent), i.e. the provider's own stream: masking holds back a streamed
+ * tail, which must not count as the provider's latency. A provider that throws synchronously still throws (maskingModels
+ * turns that into an error stream); one whose stream breaks without a terminal event gets one here, so the generation
+ * waiting on it does not hang. Applies to every provider set later too (CLIProxyAPI, the stub), unlike wrapProvider.
+ */
+export function timingModels<M extends object>(models: M, now: () => number = Date.now): M {
+  return new Proxy(models, {
+    get(target: any, prop, receiver) {
+      if (prop === "streamSimple" || prop === "stream") return (model: any, ...rest: any[]) => forwardMeasured(model, target[prop](model, ...rest), now);
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+function forwardMeasured(model: any, inner: any, now: () => number) {
+  const out = createAssistantMessageEventStream();
+  const startedAt = now();
+  let firstTokenAt: number | undefined;
+  const stamp = (m: any) => {
+    if (!m || typeof m !== "object" || m[TIMING_FIELD]) return m;
+    m[TIMING_FIELD] = { startedAt, endedAt: now(), ...(firstTokenAt !== undefined ? { firstTokenAt } : {}) } satisfies StreamTiming;
+    return m;
+  };
+  (async () => {
+    let finished = false;
+    try {
+      for await (const event of inner) {
+        if (event?.partial && Array.isArray(event.partial.content) && event.partial.content.length > 0) firstTokenAt ??= now();
+        if (event?.type === "done") { stamp(event.message); finished = true; }
+        else if (event?.type === "error") { stamp(event.error); finished = true; }
+        out.push(event);
+      }
+      out.end(stamp(await inner.result()));
+    } catch (e) {
+      const msg = stamp({
+        role: "assistant", content: [], api: model?.api ?? "unknown", provider: model?.provider ?? "unknown", model: model?.id ?? "unknown",
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "error", errorMessage: maskExec(String((e as any)?.message ?? e)), timestamp: startedAt,
+      });
+      if (!finished) out.push({ type: "error", reason: "error", error: msg } as any);
+      out.end(msg);
+    }
+  })();
+  return out;
+}
+
+/** A response's speed for the browser (numbers only): time to first token, and output tokens a second after it. */
+export type ResponseSpeed = { ttftMs?: number; tokensPerSec?: number; output?: number };
+/**
+ * The speed of a stored assistant message (its TIMING_FIELD and usage.output), or undefined: no stamp (older entries,
+ * a partial converted after a restart), an error / aborted response, no first token. tokensPerSec only over a window of
+ * at least MIN_STREAM_WINDOW_MS with output tokens (an answer that came in one flush has a TTFT only).
+ */
+export function responseSpeed(message: any): ResponseSpeed | undefined {
+  const t = message?.[TIMING_FIELD];
+  if (!t || typeof t !== "object" || message.stopReason === "error" || message.stopReason === "aborted") return undefined;
+  const start = Number(t.startedAt), first = Number(t.firstTokenAt), end = Number(t.endedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(first) || !Number.isFinite(end)) return undefined;
+  const output = Number(message.usage?.output);
+  const out = Number.isFinite(output) && output > 0 ? output : 0;
+  const win = end - first;
+  return {
+    ttftMs: Math.max(0, Math.round(first - start)),
+    ...(win >= MIN_STREAM_WINDOW_MS && out > 0 ? { tokensPerSec: Math.round((out / (win / 1000)) * 10) / 10 } : {}),
+    ...(out > 0 ? { output: out } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Stub model for tests (PIAYN_STUB=1): no network, deterministic replies driven by the last message.
 //   "STUB_BASH:<cmd>"  -> calls bash with <cmd>, then summarizes the result
 //   "STUB_TOOL:<name> <json args>" -> calls any tool (read/write/edit) with those arguments

@@ -861,6 +861,10 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   model's `contextWindow` from models.json (128000 when omitted; the stub has 200000). The bar turns amber at the
   background-compaction threshold (window − 16384 − 32768) and red at the blocking one (window − 16384), from
   pi-durable's default compaction policy. Below 900px only the bar and % show; the tooltip has the full numbers.
+  The tooltip also gives the cache hit rate: cache reads among all input tokens (uncached + cache read + cache write).
+- **Answer speed**: every model stream is timed (time to first token; output tokens a second after it, from streams of
+  at least 250 ms). A finished answer shows it small beside its time ("42 tok/s", or "TTFT 450ms" for one that came in
+  one flush; every figure in the tooltip), and the working line shows the current run's latest answer's.
 - **Working state**: a "생각 중…" shimmer while the agent is busy without streaming text or a running tool (placed
   above any queued messages); a suggestion screen for an empty session; Stop shows while the agent works (in place of
   Send while the composer is empty) (Enter sends, Shift+Enter is a new line, IME composition never sends).

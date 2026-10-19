@@ -1221,7 +1221,7 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, toolHunks, toolOpen, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, toolHunks, toolOpen, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, speedView, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1230,6 +1230,15 @@ function timeNode(at) {
   const n = el("time", "msg-time", msgTime(at));
   n.dateTime = d.toISOString();
   n.title = fullTime(at);
+  return n;
+}
+// An answer's speed (Stage 2.5o, item.speed: TTFT and tokens/s of its model call; PiaynLib.speedView): small text beside
+// its time, every figure in the tooltip. null without one (older answers, errors, the live answer).
+function speedNode(speed) {
+  const v = speedView(speed);
+  if (!v) return null;
+  const n = el("span", "msg-speed", v.text);
+  n.title = v.title;
   return n;
 }
 function makeItem(item, key, parent) {
@@ -1410,12 +1419,14 @@ function fillAnswer(n, item) {
   if (item.live) { if (bar) bar.remove(); return; }
   // the answer's time sits in its action bar, after Copy (quiet like the bar); rebuilt when the time or locale changes
   const at = item.at || 0, forkable = !!item.forkable && typeof item.entryId === "number";
+  const speedSig = item.speed ? JSON.stringify(item.speed) : "";
   n.__entryId = item.entryId;
-  if (bar && (bar.__at !== at || bar.__fork !== forkable)) { bar.remove(); bar = null; }
+  if (bar && (bar.__at !== at || bar.__fork !== forkable || bar.__speed !== speedSig)) { bar.remove(); bar = null; }
   if (!bar) {
     bar = el("div", "answer-actions");
     bar.__at = at;
     bar.__fork = forkable;
+    bar.__speed = speedSig;
     const b = el("button", "ans-copy");
     b.type = "button";
     b.append(icon("copy"), el("span"));
@@ -1431,11 +1442,15 @@ function fillAnswer(n, item) {
     }
     const when = timeNode(at);
     if (when) bar.append(when);
+    const sp = speedNode(item.speed);
+    if (sp) bar.append(sp);
     n.append(bar);
   } else {
     // a language switch or a new day ("8:05" becomes "yesterday at 8:05") relabels the time
     const old = bar.querySelector(".msg-time");
     if (old && (relabel || old.textContent !== msgTime(at))) { const when = timeNode(at); if (when) old.replaceWith(when); }
+    const oldSp = bar.querySelector(".msg-speed");
+    if (oldSp && relabel) { const sp = speedNode(item.speed); if (sp) oldSp.replaceWith(sp); }
     if (!relabel) return;
   }
   const b = bar.firstChild;
@@ -1821,18 +1836,22 @@ function renderMeter(usage) {
 // Screen readers hear the state (role=status), not the seconds counting (aria-hidden).
 function fillWorking(n) {
   if (!n.__parts) {
-    const st = el("span", "shimmer"), wait = el("span", "live-wait"), time = el("span", "live-time"), why = el("span", "live-why");
+    const st = el("span", "shimmer"), wait = el("span", "live-wait"), time = el("span", "live-time"), speed = el("span", "live-speed"), why = el("span", "live-why");
     st.setAttribute("role", "status");
     wait.setAttribute("aria-hidden", "true");
     time.setAttribute("aria-hidden", "true");
-    n.__parts = { st, wait, time, why };
-    n.replaceChildren(icon("sparkle"), st, wait, time, why);
+    n.__parts = { st, wait, time, speed, why };
+    n.replaceChildren(icon("sparkle"), st, wait, time, speed, why);
   }
   const p = n.__parts, v = liveLine(liveNow, compacting, Date.now(), liveActive);
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; node.hidden = !text; };
   put(p.st, t(v.key));
   put(p.wait, v.wait > 0 ? t("live.retryIn", { seconds: v.wait }) : "");
   put(p.time, v.elapsed);
+  // the run's newest answer's speed (Stage 2.5o, state.live.speed), every figure in the tooltip
+  put(p.speed, v.speed ? v.speed.text : "");
+  const speedTitle = v.speed ? v.speed.title : "";
+  if (p.speed.title !== speedTitle) p.speed.title = speedTitle;
   put(p.why, v.error);
   const title = v.error ? t("live.retryTitle", { attempt: v.attempt, error: v.error }) : "";
   if (p.why.title !== title) p.why.title = title;

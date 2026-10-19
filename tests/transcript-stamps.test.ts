@@ -110,7 +110,7 @@ describe("message times in the UI", () => {
     expect(fill).toContain('if (item.at) n.title = fullTime(item.at); else n.removeAttribute("title");');
     const ans = fn("fillAnswer");
     expect(ans.indexOf("if (item.live) { if (bar) bar.remove(); return; }")).toBeLessThan(ans.indexOf("timeNode(at)")); // only once finished
-    expect(ans).toContain("if (bar && (bar.__at !== at || bar.__fork !== forkable)) { bar.remove(); bar = null; }");
+    expect(ans).toContain("if (bar && (bar.__at !== at || bar.__fork !== forkable || bar.__speed !== speedSig)) { bar.remove(); bar = null; }");
     // a new day relabels: the answer's time when its text changes, every item through the day in its signature and a
     // re-render just after local midnight
     expect(ans).toContain("if (old && (relabel || old.textContent !== msgTime(at))) {");

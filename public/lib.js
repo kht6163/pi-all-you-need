@@ -291,7 +291,29 @@
     const start = Number.isFinite(live.startedAt) ? Math.min(receivedAt, live.startedAt + off) : seenAt;
     const r = live.retry;
     const retry = r && Number.isFinite(r.at) ? { at: r.at + off, attempt: Number(r.attempt) || 0, what: r.what === "compaction" ? "compaction" : "generation", error: String(r.error || "") } : undefined;
-    return { start, retry };
+    // speed (Stage 2.5o): the running run's newest measured answer (agent.ts runSpeed), numbers only
+    const speed = live.speed && typeof live.speed === "object" ? live.speed : undefined;
+    return { start, retry, ...(speed ? { speed } : {}) };
+  }
+  /**
+   * How fast an answer came (Stage 2.5o; adapted from pi-pocket (MIT) web/composer.js SpeedPart), from its speed
+   * (agent.ts responseSpeed: ttftMs, tokensPerSec, output): `text` short ("42 tok/s", one decimal under 10; "TTFT 450ms"
+   * for an answer that came in one flush), `title` every figure. null without a usable figure.
+   */
+  function speedView(sp) {
+    if (!sp || typeof sp !== "object") return null;
+    const ok = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0;
+    const tps = ok(sp.tokensPerSec) && sp.tokensPerSec > 0 ? sp.tokensPerSec : undefined;
+    const ttft = ok(sp.ttftMs) ? sp.ttftMs : undefined;
+    const out = ok(sp.output) && sp.output > 0 ? Math.round(sp.output) : undefined;
+    if (tps === undefined && ttft === undefined) return null;
+    const text = tps !== undefined ? t("answer.speedTps", { tps: tps < 9.95 ? tps.toFixed(1) : String(Math.round(tps)) }) : t("answer.speedTtft", { time: fmtDuration(ttft) });
+    const title = [
+      tps !== undefined ? t("answer.speedTitleTps", { tps: tps.toFixed(1) }) : "",
+      ttft !== undefined ? t("answer.speedTitleTtft", { time: fmtDuration(ttft) }) : "",
+      out !== undefined ? t("answer.speedTitleOutput", { count: out }) : "",
+    ].filter(Boolean).join(" · ");
+    return { text, title };
   }
   /**
    * What the working line says at local time `now`: `key` (the state, dictionary key: retrying > compacting > working
@@ -301,8 +323,9 @@
   function liveLine(clock, compacting, now, active) {
     const r = clock && clock.retry;
     const elapsed = clock && Number.isFinite(clock.start) ? fmtElapsed(now - clock.start) : "";
-    if (r) return { key: r.what === "compaction" ? "live.retryingCompaction" : "live.retrying", wait: Math.max(0, Math.ceil((r.at - now) / 1000)), attempt: r.attempt, error: r.error, elapsed };
-    return { key: compacting ? "live.compacting" : active ? "live.working" : "chat.thinking", wait: 0, attempt: 0, error: "", elapsed };
+    const speed = speedView(clock && clock.speed);
+    if (r) return { key: r.what === "compaction" ? "live.retryingCompaction" : "live.retrying", wait: Math.max(0, Math.ceil((r.at - now) / 1000)), attempt: r.attempt, error: r.error, elapsed, ...(speed ? { speed } : {}) };
+    return { key: compacting ? "live.compacting" : active ? "live.working" : "chat.thinking", wait: 0, attempt: 0, error: "", elapsed, ...(speed ? { speed } : {}) };
   }
 
   /** What a tool card's summary row shows: icons, verb, target, an optional chip, +/- counts and a status badge. */
@@ -1428,6 +1451,12 @@
       : t("meter.ctxUnknown", { used: group(context) });
     if (compactAt) title += `\n${t("meter.compact", { tokens: group(compactAt) })}`;
     title += `\n${t("meter.detail", { input: group(input), output: group(output), cacheRead: group(cacheRead), cacheWrite: group(cacheWrite) })}`;
+    // cache hit rate (Stage 2.5o, tooltip only: D5/D5b): cache reads among all input tokens (pi-ai's input excludes them)
+    const prompt = input + cacheRead + cacheWrite;
+    if (prompt > 0) {
+      const hit = (cacheRead * 100) / prompt, r = Math.round(hit);
+      title += `\n${t("meter.cacheHit", { pct: hit > 0 && r === 0 ? "<1%" : hit < 100 && r === 100 ? ">99%" : `${r}%` })}`;
+    }
     if (cost > 0) title += `\n${t("meter.cost", { cost: fmtCost(cost) })}`;
     return { text, pct, pctText, level, title };
   }
@@ -2827,7 +2856,7 @@
     return s.i >= 0 ? t("find.count", { index: s.i + 1, total: s.total }) : t("find.total", { count: s.total });
   }
 
-  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,

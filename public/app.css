@@ -412,6 +412,9 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 /* the elapsed time after a countdown: a separator, so the two numbers do not read as one */
 .thinking .live-wait:not([hidden]) + .live-time:not([hidden])::before{ content:"· "; }
 .thinking .live-why{ flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-subtle); font-size:13px; }
+/* the run's newest answer's speed (Stage 2.5o): after the elapsed time, same quiet mono */
+.thinking .live-speed{ color:var(--fg-subtle); font:12px var(--font-mono); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.thinking .live-time:not([hidden]) + .live-speed:not([hidden])::before, .thinking .live-wait:not([hidden]) + .live-time[hidden] + .live-speed:not([hidden])::before{ content:"· "; }
 .thinking [hidden]{ display:none; }
 @keyframes sh{ from{ background-position:100% 0; } to{ background-position:-150% 0; } }
 @media (prefers-reduced-motion: reduce){ .shimmer,.dot-busy,.tool .st{ animation:none; } .shimmer{ color:var(--fg-muted); } .cb-fold .i,.meter-fill{ transition:none; } }
@@ -1063,6 +1066,8 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 /* a message's time (Stage 2.3c): small and subtle, under a user bubble and in an answer's action bar */
 .msg-time{ font-size:12px; color:var(--fg-subtle); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .answer-actions .msg-time{ align-self:center; padding:0 var(--s-1); }
+/* an answer's speed (Stage 2.5o): after its time, as quiet; the full figures in its tooltip */
+.msg-speed{ align-self:center; padding:0 var(--s-1); font-size:12px; color:var(--fg-subtle); font-variant-numeric:tabular-nums; white-space:nowrap; cursor:default; }
 .msg-user > .msg-time{ margin-top:2px; }
 /* a stored user message's actions (Stage 2.3f): Edit, Resend and its time in one quiet row under the bubble */
 .user-actions{ display:flex; align-items:center; gap:2px; margin-top:2px; }

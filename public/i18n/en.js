@@ -141,6 +141,11 @@
     "menu.export": "Export Markdown", // SHORT
     "export.failed": "Could not export: {error}",
     "answer.copy": "Copy answer",
+    "answer.speedTps": "{tps} tok/s",
+    "answer.speedTtft": "TTFT {time}",
+    "answer.speedTitleTps": "{tps} tokens/s",
+    "answer.speedTitleTtft": "first token after {time}",
+    "answer.speedTitleOutput": "{count, plural, one {# output token} other {# output tokens}}",
     "thinking.label": "Thinking", // SHORT
     "thinking.live": "Thinking…", // SHORT
     "log.jumpLatest": "Jump to the latest message",
@@ -284,6 +289,7 @@
     "meter.compact": "Auto-summary from {tokens} tokens",
     "meter.detail": "Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}",
     "meter.cost": "Cost {cost} (models.json prices)",
+    "meter.cacheHit": "Cache hit {pct} (cache reads / all input tokens)",
     "meter.clickCompact": "Click to compact the context now",
 
     // settings > providers: the CLIProxyAPI card

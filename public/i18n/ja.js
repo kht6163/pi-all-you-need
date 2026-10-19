@@ -141,6 +141,11 @@
     "menu.export": "Markdown で書き出す", // SHORT
     "export.failed": "書き出せませんでした: {error}",
     "answer.copy": "回答をコピー",
+    "answer.speedTps": "{tps} tok/s",
+    "answer.speedTtft": "初トークン {time}",
+    "answer.speedTitleTps": "毎秒 {tps} トークン",
+    "answer.speedTitleTtft": "最初のトークンまで {time}",
+    "answer.speedTitleOutput": "{count, plural, other {出力 # トークン}}",
     "thinking.label": "思考", // SHORT
     "thinking.live": "思考中…", // SHORT
     "log.jumpLatest": "最新のメッセージへ移動",
@@ -284,6 +289,7 @@
     "meter.compact": "自動要約: {tokens} トークンから",
     "meter.detail": "入力 {input} · 出力 {output} · キャッシュ読み取り {cacheRead} · キャッシュ書き込み {cacheWrite}",
     "meter.cost": "コスト {cost} (models.json の単価に基づく)",
+    "meter.cacheHit": "キャッシュヒット {pct}（全入力トークン中のキャッシュ読み取り）",
     "meter.clickCompact": "クリックすると今すぐコンテキストを要約できます",
 
     // settings > providers: the CLIProxyAPI card

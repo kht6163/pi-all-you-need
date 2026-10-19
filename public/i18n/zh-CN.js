@@ -142,6 +142,11 @@
     "menu.export": "导出为 Markdown", // SHORT
     "export.failed": "无法导出：{error}",
     "answer.copy": "复制回答",
+    "answer.speedTps": "{tps} tok/s",
+    "answer.speedTtft": "首 token {time}",
+    "answer.speedTitleTps": "每秒 {tps} 个 token",
+    "answer.speedTitleTtft": "首个 token 用时 {time}",
+    "answer.speedTitleOutput": "{count, plural, other {输出 # 个 token}}",
     "thinking.label": "思考", // SHORT
     "thinking.live": "思考中…", // SHORT
     "log.jumpLatest": "跳到最新消息",
@@ -285,6 +290,7 @@
     "meter.compact": "自动摘要：从 {tokens} token 起",
     "meter.detail": "输入 {input} · 输出 {output} · 缓存读取 {cacheRead} · 缓存写入 {cacheWrite}",
     "meter.cost": "费用 {cost}（按 models.json 单价计算）",
+    "meter.cacheHit": "缓存命中 {pct}（缓存读取 / 全部输入 token）",
     "meter.clickCompact": "点击可立即压缩上下文",
 
     // settings > providers: the CLIProxyAPI card

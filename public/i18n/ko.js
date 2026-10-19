@@ -155,6 +155,11 @@
     "menu.export": "Markdown으로 내보내기", // SHORT
     "export.failed": "내보내지 못했어요: {error}",
     "answer.copy": "답변 복사",
+    "answer.speedTps": "{tps} tok/s",
+    "answer.speedTtft": "첫 토큰 {time}",
+    "answer.speedTitleTps": "초당 {tps} 토큰",
+    "answer.speedTitleTtft": "첫 토큰까지 {time}",
+    "answer.speedTitleOutput": "{count, plural, other {출력 #토큰}}",
     "thinking.label": "생각", // SHORT
     "thinking.live": "생각하는 중…", // SHORT
     "log.jumpLatest": "최신 메시지로 이동",
@@ -298,6 +303,7 @@
     "meter.compact": "자동 요약: {tokens} 토큰부터",
     "meter.detail": "입력 {input} · 출력 {output} · 캐시 읽기 {cacheRead} · 캐시 쓰기 {cacheWrite}",
     "meter.cost": "비용 {cost} (models.json 단가 기준)",
+    "meter.cacheHit": "캐시 적중 {pct} (전체 입력 토큰 중 캐시 읽기)",
     "meter.clickCompact": "클릭하면 컨텍스트를 지금 요약할 수 있어요",
 
     // settings > providers: the CLIProxyAPI card

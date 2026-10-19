@@ -10,7 +10,7 @@ import { createSafeBashTool } from "./bash-tool.ts";
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
-import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
+import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
@@ -156,7 +156,8 @@ export async function openAgent(opts: AgentOptions) {
   // provider.
   const store = opts.credentials ?? new InMemoryCredentialStore();
   const base = buildRegistry({ store, log: opts.log, extraProviders: opts.stubProviders ? createStubProviders() : undefined });
-  const masked = opts.stub ? stubThinkingOn(maskingModels(createStubModels(base))) : maskingModels(base);
+  // timingModels (Stage 2.5o) inside the masking: TTFT and tokens/s of the provider's own stream, stamped on the answer
+  const masked = opts.stub ? stubThinkingOn(maskingModels(timingModels(createStubModels(base)))) : maskingModels(timingModels(base));
   // how each model request ended (Stage 2.5l): the server checks a provider whose sign-in a failed request could not renew
   const models = opts.onModelResult ? observingModels(masked, opts.onModelResult) : masked;
   if (opts.provider) opts.provider.attach(base as any);
@@ -1898,9 +1899,12 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
   const assistant = (message: any, isLive: boolean, why?: string, src: Stamp = stamp(undefined, message)) => {
     // forkable: the last text of a stored answer that called no tools (POST /fork refuses the others, forkPoint)
     const parts = message.content ?? [];
-    const last = !isLive && src.entryId !== undefined && isForkable(message) ? parts.findLastIndex((p: any) => p.type === "text" && p.text) : -1;
+    const lastText = parts.findLastIndex((p: any) => p.type === "text" && p.text);
+    const last = !isLive && src.entryId !== undefined && isForkable(message) ? lastText : -1;
+    // speed (Stage 2.5o): the stored answer's TTFT and tokens/s (models.ts responseSpeed), on its last text (numbers only)
+    const speed = !isLive && src.entryId !== undefined ? responseSpeed(message) : undefined;
     parts.forEach((part: any, j: number) => {
-      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live: isLive, ...src, ...(j === last ? { forkable: true } : {}) });
+      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live: isLive, ...src, ...(j === last ? { forkable: true } : {}), ...(j === lastText && speed ? { speed } : {}) });
       if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live: isLive, ...src });
       if (part.type === "toolCall") {
         const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "", ...src };
@@ -2033,9 +2037,11 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   const backoff = live.generation?.retry ? { ...live.generation.retry, attempt: live.generation.attempt, what: "generation" }
     : (() => { const c = compactions.find((x) => x?.retry); return c ? { ...c.retry, attempt: c.attempt, what: "compaction" } : undefined; })();
   const running = live.run !== undefined || compactions.length > 0 || backoff !== undefined;
+  const speed = runSpeed(value);
   const liveLine = running ? {
     now: (opts.now ?? Date.now)(),
     ...(live.run !== undefined && opts.runStartedAt !== undefined ? { startedAt: opts.runStartedAt } : {}),
+    ...(speed ? { speed } : {}),
     ...(backoff ? { retry: { at: Number(backoff.at) || 0, attempt: (Number(backoff.attempt) || 0) + 1, what: backoff.what, error: String(backoff.error ?? "") } } : {}),
   } : undefined;
   const masked = maskDeep({
@@ -2055,6 +2061,23 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   if (masked.items.length > MAX_ITEMS || value.entries?.[0]?.head !== undefined) masked.earlier = true;
   masked.items = windowItems(masked.items);
   return masked;
+}
+/**
+ * The working line's speed (Stage 2.5o): the newest measured answer (models.ts responseSpeed) of the running run, i.e. a
+ * pi.assistant entry written by the run's task (pi.live run.taskId); undefined when idle or before its first answer (an
+ * older run's speed would read as this one's).
+ */
+export function runSpeed(value: any) {
+  const task = value?.docs?.["pi.live"]?.run?.taskId;
+  if (task === undefined) return undefined;
+  const entries: any[] = Array.isArray(value?.entries) ? value.entries : [];
+  for (let k = entries.length - 1; k >= 0; k--) {
+    const e = entries[k];
+    if (e?.kind !== "pi.assistant" || e.byTaskId !== task) continue;
+    const s = responseSpeed(e.model?.[0]);
+    if (s) return s;
+  }
+  return undefined;
 }
 /** Items the state holds (the newest; GET /history pages through the rest). */
 export const MAX_ITEMS = 400;
