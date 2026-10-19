@@ -822,5 +822,25 @@
     "plan.approveFailed": "계획을 승인하지 못했어요: {error}",
     "err.plan_off": "플랜 모드가 켜져 있지 않아요",
     "err.not_supervised": "서버가 piayn serve --supervise로 실행되지 않아 여기서 다시 시작할 수 없어요",
+    // 세션 내 찾기 (Stage 2.5i): #find, Ctrl+F / ⌘F, 세션 메뉴, GET /api/sessions/:id/search
+    "find.open": "세션에서 찾기",
+    "find.label": "이 세션에서 찾기",
+    "find.placeholder": "메시지, 명령, 파일에서 찾기…",
+    "find.prev": "이전 결과 (Enter)",
+    "find.next": "다음 결과 (Shift+Enter)",
+    "find.close": "찾기 닫기 (Esc)",
+    "find.searching": "찾는 중…", // SHORT
+    "find.none": "결과 없음", // SHORT
+    "find.count": "{index}/{total}", // SHORT
+    "find.total": "{count, plural, other {#개 찾음}}", // SHORT
+    "find.newest": "최근 {count}개까지 이동할 수 있어요",
+    "find.failed": "찾지 못했어요: {error}",
+    "find.badQuery": "찾을 말을 1~{max}자로 입력해 주세요",
+    "find.notShown": "불러온 기록에 없어요", // SHORT
+    "find.you": "나",
+    "find.pi": "π",
+    "find.thinking": "생각",
+    "find.note": "알림",
+    "find.tool": "도구",
   };
 })(typeof window !== "undefined" ? window : globalThis);

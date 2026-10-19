@@ -113,6 +113,8 @@
     <div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden>
       <button type="button" role="menuitem" data-act="rename"><svg class="i"><use href="#i-pencil"/></svg><span data-i18n="menu.rename"></span></button>
       <button type="button" role="menuitem" data-act="archive"><svg class="i"><use href="#i-archive"/></svg><span></span></button>
+      <!-- only for the open session (Stage 2.5i): opens the find bar -->
+      <button type="button" role="menuitem" data-act="find"><svg class="i"><use href="#i-search"/></svg><span data-i18n="find.open"></span></button>
       <!-- the whole transcript as a Markdown file (Stage 2.2f, GET /api/sessions/:id/export) -->
       <button type="button" role="menuitem" data-act="export"><svg class="i"><use href="#i-download"/></svg><span data-i18n="menu.export"></span></button>
       <!-- the session folder's uncommitted changes and the agent's edits (Stage 2.5a): opens #changes -->
@@ -163,6 +165,19 @@
       <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile"></span></span>
       <button id="new-top" class="icon-btn only-mobile" data-i18n-aria-label="session.new" data-i18n-title="session.new"><svg class="i"><use href="#i-plus"/></svg></button>
     </header>
+    <!-- find in session (Stage 2.5i): Ctrl+F / ⌘F or the session ⋯ menu; the server searches the whole history
+         (GET /api/sessions/:id/search), the arrows go to older / newer matches (loading earlier history when needed) -->
+    <div id="find" class="find-bar view-chat" role="search" hidden>
+      <div class="find-row">
+        <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="find-q" class="find-q" type="search" enterkeyhint="search" maxlength="200" autocomplete="off" spellcheck="false" data-i18n-aria-label="find.label" data-i18n-placeholder="find.placeholder">
+        <span id="find-count" class="find-count" role="status" aria-live="polite"></span>
+        <button id="find-prev" class="icon-btn" type="button" data-i18n-aria-label="find.prev" data-i18n-title="find.prev" disabled><svg class="i"><use href="#i-arrow-up"/></svg></button>
+        <button id="find-next" class="icon-btn" type="button" data-i18n-aria-label="find.next" data-i18n-title="find.next" disabled><svg class="i"><use href="#i-arrow-down"/></svg></button>
+        <button id="find-close" class="icon-btn" type="button" data-i18n-aria-label="find.close" data-i18n-title="find.close"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div id="find-snip" class="find-snip" hidden></div>
+    </div>
     <section id="log" class="log view-chat"><div id="forked" class="col forked" hidden></div><div id="earlier" class="col earlier" hidden><button id="earlier-btn" class="earlier-btn" type="button"><svg class="i"><use href="#i-arrow-up"/></svg><span></span></button><div id="hist" class="hist"></div></div><div id="col" class="col"></div></section>
     <section class="empty view-empty">
       <div class="empty-inner">

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, sessionPlan, setPlanMode, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, setPlanMode, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -1187,7 +1187,7 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw|files|changes|commands|plan)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|search|entry|fork|resend|view|raw|files|changes|commands|plan)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
       // a suffix: the queue item / entry id (digits), or what of the Changes view (diff, revert)
       const sub = m?.[3], isId = sub !== undefined && /^\d+$/.test(sub);
       if (!m || (sub !== undefined && (isId ? m[2] !== "queue" && m[2] !== "entry" : m[2] !== "changes")) || (m[2] === "entry" && !isId)) return json(404, { error: "not found" });
@@ -1339,6 +1339,17 @@ export async function serve(opts: ServeOptions) {
         const live = view.value?.docs?.["pi.live"];
         view.dispose?.();
         return json(200, await historyItems(conv, b === null ? undefined : Number(b), l === null ? undefined : Number(l), stopped, live));
+      }
+      // Find in session (Stage 2.5i, agent.ts searchSession): ?q= (1..200 characters once trimmed) over the session's whole
+      // stored history. {matches: [{entryId, type, n, snippet, from, len, at?, name?}], total}, newest first, at most 100,
+      // display-masked. The query is never logged (it can be anything the reader typed).
+      if (m[2] === "search" && req.method === "GET") {
+        const q = (url.searchParams.get("q") ?? "").trim();
+        if (!q || q.length > MAX_SEARCH_QUERY) return json(400, { error: "invalid query", code: "bad_find_query", params: { max: MAX_SEARCH_QUERY } });
+        try { return json(200, await searchSession(agent, conv, q)); } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
       }
       // The whole output of a clipped tool card (agent.ts toolResultText): {entryId, toolCallId, text, truncated}, masked,
       // at most 1 MiB. 404 for an id that is not one of this session's tool results.

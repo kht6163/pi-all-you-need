@@ -1449,6 +1449,7 @@
     no_such_change: "err.no_such_change", not_revertible: "err.not_revertible", git_failed: "err.git_failed",
     // plan mode (POST /api/sessions/:id/plan {approve}; session_busy above)
     plan_off: "err.plan_off",
+    bad_find_query: "find.badQuery",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
   function requestErrorText(code, message, params) {
@@ -2493,6 +2494,61 @@
     return c.unread > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
   }
 
+  // ---- find in session (Stage 2.5i; adapted from pi-pocket (MIT) web/sheets/find.js): the server finds the matches
+  // in the whole history (GET /api/sessions/:id/search); these place them in the log and mark them.
+  /** The query as the server matches it: trimmed, runs of white space as one space, lowercased ("" for none). */
+  function findNeedle(q) { return String(q ?? "").trim().replace(/\s+/g, " ").toLowerCase(); }
+  /**
+   * Where `needle` (findNeedle) occurs in `text`, ignoring case, its spaces matching any run of white space (a line
+   * break in the log's text): [start, end] pairs in order, not overlapping, at most `max`.
+   */
+  function findRanges(text, needle, max = 1000) {
+    const out = [];
+    if (!needle || typeof text !== "string" || !text) return out;
+    const re = new RegExp(needle.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "giu");
+    for (let m; out.length < max && (m = re.exec(text));) {
+      if (!m[0]) { re.lastIndex++; continue; }
+      out.push([m.index, m.index + m[0].length]);
+    }
+    return out;
+  }
+  /**
+   * The match to show after `i` of `count` (newest first): dir 1 an older one (Enter, the up arrow), -1 a newer one
+   * (Shift+Enter, the down arrow), wrapping around; none chosen yet (-1) starts at the newest (or the oldest going
+   * newer). -1 without matches.
+   */
+  function findStep(i, count, dir) {
+    if (!(count > 0)) return -1;
+    if (!(i >= 0 && i < count)) return dir < 0 ? count - 1 : 0;
+    return (i + (dir < 0 ? -1 : 1) + count) % count;
+  }
+  /**
+   * The log node of a match among those of its entry (`cands`: {type, node} in the log's order): the n-th item of the
+   * entry when it has the match's type (an answer's thinking, texts and tool cards share one entry), else the first of
+   * that type, else the first. undefined without any.
+   */
+  function findTarget(cands, match) {
+    if (!Array.isArray(cands) || !cands.length || !match) return undefined;
+    const nth = cands[match.n];
+    if (nth && nth.type === match.type) return nth.node;
+    const same = cands.find((c) => c.type === match.type);
+    return (same || cands[0]).node;
+  }
+  /** Who a match is from, for its line under the find bar: the tool's name for a call, else a dictionary text. */
+  function findWho(match) {
+    const m = match || {};
+    if (m.type === "tool") return typeof m.name === "string" && m.name ? m.name : t("find.tool");
+    return t(m.type === "user" ? "find.you" : m.type === "assistant" ? "find.pi" : m.type === "thinking" ? "find.thinking" : "find.note");
+  }
+  /** The find bar's count: searching, nothing found, how many, or which one of how many. */
+  function findCount(f) {
+    const s = f || {};
+    if (s.loading) return t("find.searching");
+    if (!s.q) return "";
+    if (!(s.total > 0)) return t("find.none");
+    return s.i >= 0 ? t("find.count", { index: s.i + 1, total: s.total }) : t("find.total", { count: s.total });
+  }
+
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
@@ -2501,6 +2557,7 @@
     DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
     readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
     COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
-    planToggle, planProposed, latestAnswerAt, restartedServer };
+    planToggle, planProposed, latestAnswerAt, restartedServer,
+    findNeedle, findRanges, findStep, findTarget, findWho, findCount };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

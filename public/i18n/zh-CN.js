@@ -809,5 +809,25 @@
     "plan.approveFailed": "无法批准计划：{error}",
     "err.plan_off": "计划模式未开启",
     "err.not_supervised": "服务器不是通过 piayn serve --supervise 启动的，无法在此重启",
+    // 会话内查找 (Stage 2.5i): #find, Ctrl+F / ⌘F, 会话菜单, GET /api/sessions/:id/search
+    "find.open": "在会话中查找",
+    "find.label": "在此会话中查找",
+    "find.placeholder": "在消息、命令、文件中查找…",
+    "find.prev": "上一个匹配 (Enter)",
+    "find.next": "下一个匹配 (Shift+Enter)",
+    "find.close": "关闭查找 (Esc)",
+    "find.searching": "正在查找…", // SHORT
+    "find.none": "无匹配", // SHORT
+    "find.count": "{index}/{total}", // SHORT
+    "find.total": "{count, plural, other {# 个匹配}}", // SHORT
+    "find.newest": "可在最新的 {count} 个之间跳转",
+    "find.failed": "无法查找：{error}",
+    "find.badQuery": "请输入 1 到 {max} 个字符进行查找",
+    "find.notShown": "不在已加载的历史中", // SHORT
+    "find.you": "你",
+    "find.pi": "π",
+    "find.thinking": "思考",
+    "find.note": "提示",
+    "find.tool": "工具",
   };
 })(typeof window !== "undefined" ? window : globalThis);

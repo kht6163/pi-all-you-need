@@ -808,5 +808,25 @@
     "plan.approveFailed": "計画を承認できませんでした: {error}",
     "err.plan_off": "プランモードはオンになっていません",
     "err.not_supervised": "サーバーが piayn serve --supervise で起動されていないため、ここからは再起動できません",
+    // セッション内検索 (Stage 2.5i): #find, Ctrl+F / ⌘F, セッションメニュー, GET /api/sessions/:id/search
+    "find.open": "セッション内を検索",
+    "find.label": "このセッション内を検索",
+    "find.placeholder": "メッセージ、コマンド、ファイルを検索…",
+    "find.prev": "前の一致 (Enter)",
+    "find.next": "次の一致 (Shift+Enter)",
+    "find.close": "検索を閉じる (Esc)",
+    "find.searching": "検索中…", // SHORT
+    "find.none": "一致なし", // SHORT
+    "find.count": "{index}/{total}", // SHORT
+    "find.total": "{count, plural, other {#件}}", // SHORT
+    "find.newest": "最新の {count} 件まで移動できます",
+    "find.failed": "検索できませんでした: {error}",
+    "find.badQuery": "検索語は 1〜{max} 文字で入力してください",
+    "find.notShown": "読み込んだ履歴にありません", // SHORT
+    "find.you": "あなた",
+    "find.pi": "π",
+    "find.thinking": "思考",
+    "find.note": "お知らせ",
+    "find.tool": "ツール",
   };
 })(typeof window !== "undefined" ? window : globalThis);

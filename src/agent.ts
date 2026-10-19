@@ -1237,6 +1237,82 @@ export async function exportSession(agent: Agent, conv: any, cwd?: string, now =
   } finally { view.dispose?.(); }
 }
 
+// ---- find in session (Stage 2.5i; adapted from pi-pocket (MIT) web/sheets/find.js searchText): the browser's find
+// misses what the transcript has not drawn (earlier history, folded cards), so the server searches the session's whole
+// stored history, the export's way (allEntries, summarize full: masked, not clipped).
+
+/** Longest query, most matches per answer, and the snippet's context before / after the hit (characters). */
+export const MAX_SEARCH_QUERY = 200;
+export const MAX_SEARCH_RESULTS = 100;
+const SNIPPET_BEFORE = 50, SNIPPET_AFTER = 90;
+/** Arguments of a tool call that say what it worked on (its card's target), searched with its output. */
+const SEARCH_ARGS = ["path", "command", "pattern", "url", "query", "code"];
+/**
+ * What a state item says, to find text in: messages (a typed command too), thinking, a tool call's target arguments
+ * and output, a compaction's summary and a reset's handoff. A note's own line is not searched: the UI shows it in its
+ * own language (note.<code>), the item's text is the server's English fallback.
+ */
+export function searchText(item: any): string {
+  const s = (v: unknown) => (typeof v === "string" ? v : "");
+  if (item?.type === "user") return [s(item.command?.typed), s(item.text)].filter(Boolean).join("\n");
+  if (item?.type === "assistant" || item?.type === "thinking") return s(item.text);
+  if (item?.type === "tool") {
+    const a = item.args && typeof item.args === "object" ? item.args : {};
+    return [...SEARCH_ARGS.map((k) => s(a[k])), s(item.output)].filter(Boolean).join("\n");
+  }
+  if (item?.type === "note") return [s(item.summary), s(item.handoff)].filter(Boolean).join("\n");
+  return "";
+}
+export type SearchMatch = { entryId: number; type: string; n: number; snippet: string; from: number; len: number; at?: number; name?: string };
+/**
+ * Matches of `query` (trimmed, runs of white space as one space, case-insensitive) in masked items (summarize's), newest
+ * first, at most `max`: one per item, with its entryId and n (its place among the items of that entry: an answer's
+ * thinking, texts and tool cards share one entry), and a snippet around the first hit (from/len: the hit in the
+ * snippet). The items are already masked, so a secret is neither found nor shown. total: every matching item.
+ */
+export function searchItems(items: any[], query: string, max = MAX_SEARCH_RESULTS): { matches: SearchMatch[]; total: number } {
+  const needle = query.trim().replace(/\s+/g, " ");
+  const matches: SearchMatch[] = [];
+  if (!needle) return { matches, total: 0 };
+  // the client's matcher (lib.js findRanges): found in the text itself, so from/len are the text's offsets even when a
+  // character before the hit changes length when lowercased (İ)
+  const re = new RegExp(needle.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "iu");
+  const n = new Map<number, number>(), place: number[] = [];
+  items.forEach((it, i) => { if (typeof it?.entryId === "number") { place[i] = n.get(it.entryId) ?? 0; n.set(it.entryId, place[i] + 1); } });
+  let total = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (typeof it?.entryId !== "number" || it.queued) continue;
+    const text = searchText(it).replace(/\s+/g, " ");
+    const hit = re.exec(text);
+    if (!hit || !hit[0]) continue;
+    total++;
+    if (matches.length >= max) continue;
+    const at = hit.index, len = hit[0].length;
+    const start = Math.max(0, at - SNIPPET_BEFORE), end = Math.min(text.length, at + len + SNIPPET_AFTER);
+    const lead = start > 0 ? "…" : "";
+    matches.push({
+      entryId: it.entryId, type: String(it.type), n: place[i], snippet: `${lead}${text.slice(start, end)}${end < text.length ? "…" : ""}`, from: at - start + lead.length, len,
+      ...(typeof it.at === "number" ? { at: it.at } : {}), ...(it.type === "tool" && typeof it.name === "string" ? { name: it.name } : {}),
+    });
+  }
+  return { matches, total };
+}
+/**
+ * Find in the session (GET /api/sessions/:id/search?q=): its whole stored history (fork-aware, earlier history included;
+ * the live answer and queued messages are not stored yet), summarized like the export (masked, unclipped), then
+ * searchItems. The query is never logged.
+ */
+export async function searchSession(agent: Agent, conv: any, query: string, max = MAX_SEARCH_RESULTS): Promise<{ matches: SearchMatch[]; total: number }> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  if (!meta?.createdAt || meta.deletedAt) throw new SessionGone("no such session");
+  const stopped = await stoppedTasks(agent, conv);
+  const view = await conv.viewState(context);
+  try {
+    return searchItems(summarize({ ...view.value, entries: await allEntries(conv) }, { stopped, full: true }).items, query, max);
+  } finally { view.dispose?.(); }
+}
+
 // ---- the session's context by hand (Stage 2.2d; adapted from pi-pocket (MIT) commands.ts compact / reset /
 // setInstructions): pi-durable's Conversation.compact / reset / configure({instructions}). None of them is refused while
 // the session works, as in pi-pocket: a manual compaction summarizes while the answer goes on and places its summary at

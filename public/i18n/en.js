@@ -808,5 +808,25 @@
     "plan.approveFailed": "Couldn't approve the plan: {error}",
     "err.plan_off": "Plan mode is not on",
     "err.not_supervised": "The server was not started with piayn serve --supervise, so it can't restart from here",
+    // find in session (Stage 2.5i): #find, Ctrl+F / ⌘F, the session menu, GET /api/sessions/:id/search
+    "find.open": "Find in session",
+    "find.label": "Find in this session",
+    "find.placeholder": "Find in messages, commands, files…",
+    "find.prev": "Older match (Enter)",
+    "find.next": "Newer match (Shift+Enter)",
+    "find.close": "Close find (Esc)",
+    "find.searching": "Searching…", // SHORT
+    "find.none": "No matches", // SHORT
+    "find.count": "{index} of {total}", // SHORT
+    "find.total": "{count, plural, one {# match} other {# matches}}", // SHORT
+    "find.newest": "The newest {count} can be stepped through",
+    "find.failed": "Couldn't search: {error}",
+    "find.badQuery": "Type 1 to {max} characters to find",
+    "find.notShown": "Not in the loaded history", // SHORT
+    "find.you": "You",
+    "find.pi": "π",
+    "find.thinking": "Thinking",
+    "find.note": "Note",
+    "find.tool": "Tool",
   };
 })(typeof window !== "undefined" ? window : globalThis);
