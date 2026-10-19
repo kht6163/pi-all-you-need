@@ -32,12 +32,18 @@ async function startServer(home: string, env: Record<string, string> = {}, args:
   const dec = new TextDecoder();
   const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
   const until = Date.now() + 30000;
+  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
+  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
+  let pending: Promise<any> | undefined;
   while (!out.includes("piayn listening") && Date.now() < until) {
-    const { value, done } = await Promise.race([reader.read(), Bun.sleep(500).then(() => ({ value: undefined, done: false }))]) as any;
+    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
+    if (got === null) continue;
+    pending = undefined;
+    const { value, done } = got;
     if (done) break;
     if (value) out += dec.decode(value);
   }
-  (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; out += dec.decode(value); } } catch {} })();
+  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
   if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)} ${(await new Response(p.stderr as any).text()).slice(0, 600)}`); }
   return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
 }
