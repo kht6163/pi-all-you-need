@@ -252,10 +252,10 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
   const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
 
-  test("index.html: a shared header menu (settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
+  test("index.html: a shared header menu (default model, settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
     const m = html.slice(html.indexOf('<div id="project-head-menu"'), html.indexOf("</div>", html.indexOf('<div id="project-head-menu"')));
     expect(m).toContain('role="menu" data-i18n-aria-label="project.menuLabel" hidden');
-    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["settings", "delete"]);
+    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["model", "settings", "delete"]);
     expect(m).toMatch(/data-act="delete" class="danger"/);
     expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="picker"')); // outside #app: it can make #app inert
     const cf = html.slice(html.indexOf('<div id="confirm"'));
@@ -305,7 +305,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(login.indexOf("closeConfirm(false)")).toBeLessThan(login.indexOf('$("login").hidden = false'));
     expect(fn("relocalize")).toContain("renderConfirm()");
     // settings > projects uses the same flow; the inline confirm is gone
-    expect(app).toContain('else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; deleteProject(p, "settings"); }');
+    expect(app).toContain('else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; spModel = null; deleteProject(p, "settings"); }');
     expect(app).not.toContain("spConfirm");
     expect(app).not.toContain("sp-confirm");
     // forgetting the open session keeps #settings/<tab> while settings is open
@@ -421,5 +421,84 @@ describe("no default project: a new session needs a project (askForProject)", ()
     withLocale("ko", () => expect(I18N.t("project.addFirst")).toContain("프로젝트를 먼저 추가하세요"));
     for (const l of I18N_LOCALES) expect(withLocale(l, () => I18N.t("project.noneUsable"))).not.toBe(withLocale(l, () => I18N.t("project.addFirst")));
     withLocale("en", () => expect(UI.requestErrorText("project_required", "x")).toBe("Choose a project for the new session"));
+  });
+});
+
+describe("per-project default model (Stage 2.4d)", () => {
+  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const models = [{ provider: "stub-key", id: "stub-key-model", name: "Stub Key model" }];
+
+  test("projectModelRef: the stored model unless the registry does not know it; projectModelText: global / name / why not", () => {
+    expect(UI.projectModelRef(null)).toBeNull();
+    expect(UI.projectModelRef(proj({ defaultModel: null }))).toBeNull();
+    const d = { provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "high" };
+    expect(UI.projectModelRef(proj({ defaultModel: d, defaultModelState: "ok" }))).toEqual(d);
+    expect(UI.projectModelRef(proj({ defaultModel: d }))).toEqual(d); // a row patched without a state
+    expect(UI.projectModelRef(proj({ defaultModel: d, defaultModelState: "needs_sign_in" }))).toEqual(d); // chosen; the send gate says why
+    expect(UI.projectModelRef(proj({ defaultModel: d, defaultModelState: "model_unavailable" }))).toBeNull(); // follows the global one
+    expect(UI.projectModelRef(proj({ defaultModel: { provider: "x" } }))).toBeNull();
+    withLocale("en", () => {
+      expect(UI.projectModelText(proj({ defaultModel: null }), models)).toBe("Global default");
+      expect(UI.projectModelText(proj({ defaultModel: d, defaultModelState: "ok" }), models)).toBe("Stub Key model");
+      expect(UI.projectModelText(proj({ defaultModel: { provider: "stub-key", modelId: "gone" }, defaultModelState: "model_unavailable" }), models)).toBe("gone: not available, the global default is used");
+      expect(UI.projectModelText(proj({ defaultModel: d, defaultModelState: "provider_unconfigured" }), models)).toBe("Stub Key model: This model's provider is not set up");
+      expect(I18N.t("project.model.current", { model: "M" })).toBe("Default model: M");
+    });
+    withLocale("ko", () => expect(UI.projectModelText(proj({ defaultModel: null }), [])).toBe("전역 기본값"));
+  });
+
+  test("the header menu shows the project's model and opens settings > projects with its list", () => {
+    const m = html.slice(html.indexOf('<div id="project-head-menu"'), html.indexOf("</div>", html.indexOf('<div id="project-head-menu"')));
+    expect(m).toContain('data-act="model"><svg class="i"><use href="#i-sparkle"/></svg><span class="hm-model"></span>');
+    expect(fn("openHeadMenu")).toContain('m.querySelector(".hm-model").textContent = t("project.model.current", { model: projectModelText(p, modelRows) });');
+    expect(app).toContain('else if (b.dataset.act === "model") openProjectModel(p);');
+    const o = fn("openProjectModel");
+    expect(o).toContain('openSettings("projects")');
+    expect(o).toContain("spModel = p.id;");
+    expect(css).toMatch(/\.hm-model\{[^}]*text-overflow:ellipsis/);
+  });
+
+  test("settings > projects: a model button per row, the shared radio rows, POST /api/projects/:id/model, the chip follows", () => {
+    const row = fn("spRow");
+    expect(row).toContain('spButton("icon-btn sp-mbtn", "sparkle", t("project.model.label"), "model")');
+    expect(row).toContain("if (spModel === p.id) row.append(spModelPanel(p));");
+    const panel = fn("spModelPanel");
+    expect(panel).toContain('modelRadioGroups(rows, keep, cur, "sp-model", locked)');
+    expect(panel).toContain('modelRadioRow("sp-model", "", t("project.model.globalOption"');
+    expect(fn("renderSettingsModels")).toContain('modelRadioGroups(rows, keep, cur, "sm-model", locked)'); // one builder for both
+    const save = fn("setProjectModel");
+    expect(save).toContain("api(`/api/projects/${encodeURIComponent(p.id)}/model`, { method: \"POST\", body: JSON.stringify(body) })");
+    expect(save).toContain("patchProject({ defaultModelState: undefined, ...row })");
+    expect(save).toContain("refreshSessionModel()");
+    expect(app).toContain("setProjectModel(p, { model: null }, \"m:\")");
+    expect(app).toContain('$("sp-list").addEventListener("change"');
+    expect(app).toContain('modelRadioKeys(e, r0, "sp-model")');
+    // the chip and its menu: the project's default first, then the global one
+    expect(fn("chipRef")).toContain('project: sessionInfo.follows === "project"');
+    expect(app).toContain('const projectDefault = () => (mePinned ? null : projectModelRef(projectById(current ? currentProjectId() : newTarget())));');
+    expect(fn("renderModelMenu")).toContain('t(pd ? "model.follow_project" : "model.follow_default", { model: def })');
+    // an open session that follows a default: the server's follows decides the "Follow ..." row, not the cached rows
+    expect(fn("renderModelMenu")).toContain('const pd = known ? (sessionInfo.follows === "project" ? sessionInfo.model : null) : projectDefault();');
+    // the send gate with no session open checks the default the chip shows: the target project's, else the global one
+    const gate = fn("blockState");
+    expect(gate).toContain("const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());");
+    expect(gate).toContain('return projectModelRef(p) ? p.defaultModelState || "ok" : meState;');
+    // the rows' defaultModelState stays in step: a projects reload re-syncs; a provider change reloads the projects
+    expect(fn("loadProjects")).toContain("projectsLoaded = true; syncReady();");
+    expect(fn("afterProviderChange")).toContain("loadProjects().catch(() => {});");
+    expect(fn("setProjectModel")).toContain("syncReady();");
+    expect(css).toMatch(/\.sp-mlist\{[^}]*overflow-y:auto/);
+  });
+
+  test("the new keys in every locale", () => {
+    const keys = ["project.model.label", "project.model.current", "project.model.global", "project.model.globalOption", "project.model.unavailable", "project.model.saved", "project.model.cleared", "project.model.hint", "model.follow_project", "model.following_project"];
+    for (const k of keys) {
+      const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { name: "N", model: "M" })));
+      for (const x of texts) expect([k, x]).not.toEqual([k, k]);
+      expect([k, new Set(texts).size]).toEqual([k, I18N_LOCALES.length]);
+    }
   });
 });

@@ -5,6 +5,10 @@
 //   no stored projectId (or "default") belong to it. An old {id:"default", name, color} entry (the default project's
 //   name / color) is read once for that takeover and dropped on the next save. A corrupt file is logged once, never
 //   overwritten, and every mutation answers 503 projects_unreadable until it is fixed.
+// - defaultModel (Stage 2.4d, optional): the project's default model {provider, modelId, thinkingLevel?} for its
+//   sessions that follow the default (agent.ts pickModel: --model pin > the session's own model > this > the global
+//   default). Read with provider.ts readDefaultModel (a malformed one is dropped); POST /api/projects/:id/model checks
+//   the model before it is stored. An older binary drops it on its next write.
 // - A project path is ANY existing host folder the server can read and enter (no deny list, user's decision): /, $HOME,
 //   $PIAYN_HOME and its data/, credential folders (~/.ssh, ...), system folders, a folder inside or containing another
 //   project. Only validity is checked: absolute, exists, a directory, readable + searchable (R_OK|X_OK); write access is
@@ -18,6 +22,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll, scanExhausted } from "./mask.ts";
+import { readDefaultModel, type DefaultModel } from "./provider.ts";
 
 export const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
@@ -101,15 +106,16 @@ export function normalizeColor(raw: unknown): ProjectColor | null {
 }
 
 /** legacy: this project holds the old default project's sessions (those without a stored projectId; legacy.ts). */
-export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true };
+/** defaultModel: the project's default model (null: its sessions follow the global default). */
+export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null };
 /** A project whose folder was just checked (resolveFor / resolveChecked). */
 export type ResolvedProject = Project;
 export type ProjectRow = {
   id: string; name: string; defaultName: string; path: string; display: string; color: ProjectColor; colorAuto: boolean;
-  createdAt: number; lastUsed: number; available: boolean; reason?: string;
+  createdAt: number; lastUsed: number; available: boolean; reason?: string; defaultModel: DefaultModel | null;
   sessions?: { active: number; archived: number };
 };
-type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string };
+type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown };
 
 export type ProjectStoreOptions = {
   file: string;
@@ -163,13 +169,14 @@ export class ProjectStore {
       if (typeof s.path !== "string" || !isAbsolute(s.path) || CONTROL.test(s.path)) continue;
       // at most one project holds the old default's sessions (the first marked one)
       const legacy = s.legacy === LEGACY_DEFAULT_ID && !this.stored.some((x) => x.legacy);
-      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}) });
+      const defaultModel = readDefaultModel(s.defaultModel) ?? null;
+      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}), defaultModel });
     }
   }
 
   private save(): void {
     const projects: Stored[] = [];
-    for (const p of this.stored) projects.push({ id: p.id, path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}) });
+    for (const p of this.stored) projects.push({ id: p.id, path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}) });
     writeFileAtomic(this.o.file, `${JSON.stringify({ v: 1, projects }, null, 2)}\n`);
   }
   private writable(): void {
@@ -184,10 +191,10 @@ export class ProjectStore {
   }
 
   /** The stored projects in stored order. */
-  list(): Project[] { return this.stored.map((p) => ({ ...p })); }
+  list(): Project[] { return this.stored.map(copy); }
   get(id: string): Project | undefined {
     const p = this.stored.find((x) => x.id === id);
-    return p && { ...p };
+    return p && copy(p);
   }
   /** Project id by realpath (the picker marks folders that already are a project). */
   byPath(): Map<string, string> { return new Map(this.list().map((p) => [p.path, p.id])); }
@@ -257,7 +264,8 @@ export class ProjectStore {
     return {
       id: p.id, name: maskAll(p.name), defaultName: basename(p.path) || p.path, path: p.path, display: displayPath(p.path),
       color: p.color ?? autoColor(p.path), colorAuto: p.color === null, createdAt: p.createdAt, lastUsed: p.lastUsed,
-      available: c.available, ...(c.available ? {} : { reason: c.reason }), ...(sessions ? { sessions } : {}),
+      available: c.available, ...(c.available ? {} : { reason: c.reason }), defaultModel: p.defaultModel ? { ...p.defaultModel } : null,
+      ...(sessions ? { sessions } : {}),
     };
   }
 
@@ -274,24 +282,33 @@ export class ProjectStore {
       let id = newId();
       while (this.get(id)) id = newId();
       const now = this.now();
-      const p: Project = { id, path: real, name, color, createdAt: now, lastUsed: now };
+      const p: Project = { id, path: real, name, color, createdAt: now, lastUsed: now, defaultModel: null };
       this.stored.push(p);
       try { this.save(); } catch (e) { this.stored.pop(); throw e; }
       return { ...p };
     });
   }
 
-  private mutate(id: string, fn: (p: { name: string; color: ProjectColor | null }) => void): Project {
+  private mutate(id: string, fn: (p: { name: string; color: ProjectColor | null; defaultModel: DefaultModel | null }) => void): Project {
     this.writable();
     const p = PROJECT_ID.test(id) ? this.stored.find((x) => x.id === id) : undefined;
     if (!p) throw new ProjectError(404, "no_such_project", "no such project");
-    const before = { name: p.name, color: p.color };
+    const before = { name: p.name, color: p.color, defaultModel: p.defaultModel };
     fn(p);
     try { this.save(); } catch (e) { Object.assign(p, before); throw e; }
     return this.get(id)!;
   }
   rename(id: string, raw: unknown): Project { const name = normalizeProjectName(raw); return this.mutate(id, (p) => { p.name = name; }); }
   recolor(id: string, raw: unknown): Project { const color = normalizeColor(raw); return this.mutate(id, (p) => { p.color = color; }); }
+  /**
+   * The project's default model, or null (its sessions follow the global default). Only the shape is checked here
+   * (readDefaultModel: 400 bad_model); the route checks the model exists and its provider is set up (checkModelChoice).
+   */
+  setDefaultModel(id: string, model: { provider: string; modelId: string; thinkingLevel?: string } | null): Project {
+    const d = model === null ? null : readDefaultModel(model);
+    if (model !== null && (!d || (model.thinkingLevel !== undefined && d.thinkingLevel !== model.thinkingLevel))) throw new ProjectError(400, "bad_model", "the model is not valid");
+    return this.mutate(id, (p) => { p.defaultModel = d ?? null; });
+  }
 
   /**
    * Removes a project from the list (nothing on disk is deleted; a legacy project's mark goes with it). Refused while
@@ -342,7 +359,7 @@ export class ProjectStore {
       let id = newId();
       while (this.get(id)) id = newId();
       const now = this.now();
-      this.stored.push({ id, path: real, name: this.oldDefault.name, color: this.oldDefault.color, createdAt: now, lastUsed: now, legacy: true });
+      this.stored.push({ id, path: real, name: this.oldDefault.name, color: this.oldDefault.color, createdAt: now, lastUsed: now, legacy: true, defaultModel: null });
       try { this.save(); } catch (e) { this.stored.pop(); throw e; }
       return { id, created: true };
     });
@@ -357,6 +374,7 @@ export class ProjectStore {
     try { this.save(); } catch (e: any) { this.o.log?.(`projects.json: cannot record lastUsed: ${String(e?.message ?? e)}`); }
   }
 }
+const copy = (p: Project): Project => ({ ...p, defaultModel: p.defaultModel ? { ...p.defaultModel } : null });
 const safeName = (s: string) => { try { return normalizeProjectName(s); } catch { return ""; } };
 
 // ---- folder browse / mkdir (the picker; host-side) -------------------------------------------------------------------

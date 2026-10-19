@@ -6,7 +6,7 @@ import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
 import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
-import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
+import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, worktreeRootOf, WorktreeError } from "./worktrees.ts";
@@ -359,7 +359,7 @@ export async function serve(opts: ServeOptions) {
   // a tool call resumed by Harness.open waits for it.
   let migrated!: () => void;
   const ready = new Promise<void>((r) => { migrated = r; });
-  const agent: Agent = await openAgent({ dbPath, envFor, legacyProject: () => projects.legacyId, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  const agent: Agent = await openAgent({ dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
@@ -701,6 +701,11 @@ export async function serve(opts: ServeOptions) {
    * /api/projects*, /api/fs* (README "HTTP"): the project list, add / rename / recolor / remove, and the folder picker's
    * browse and mkdir (host-side). Behind every global check; small bodies; responses display-masked.
    */
+  /**
+   * A project row with defaultModelState when it has a default model: refState of it ("ok", or the send gate's code;
+   * model_unavailable: the registry does not know it, so its sessions follow the global default, agent.ts projectRef).
+   */
+  const withModelState = async (row: ProjectRow): Promise<ProjectRow & { defaultModelState?: string }> => row.defaultModel ? { ...row, defaultModelState: await refState(row.defaultModel) } : row;
   async function projectRoutes(url: URL, req: Request, smallJson: SmallJson): Promise<Response> {
     const p = url.pathname, method = req.method;
     const body = async (max: number) => {
@@ -712,7 +717,7 @@ export async function serve(opts: ServeOptions) {
       if (method === "GET") {
         const withCounts = url.searchParams.get("counts") === "1";
         const counts = withCounts ? await sessionCounts() : undefined;
-        const rows = projects.list().map((x) => projects.row(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined));
+        const rows = await Promise.all(projects.list().map((x) => withModelState(projects.row(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
         return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable, ...(counts ? { countsComplete: counts.complete } : {}) }));
       }
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -722,7 +727,7 @@ export async function serve(opts: ServeOptions) {
       log(`project ${added.id} added: ${added.path}`);
       return json(201, maskDeep(projects.row(added)));
     }
-    const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|remove)$/.exec(p);
+    const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
     if (act) {
       if (!PROJECT_ID.test(act[1])) return json(404, { error: "no such project", code: "no_such_project" });
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -737,6 +742,23 @@ export async function serve(opts: ServeOptions) {
         if (error) return error;
         if (!("color" in b)) throw new ProjectError(400, "bad_color", "color is required");
         return json(200, maskDeep(projects.row(projects.recolor(id, b.color))));
+      }
+      // The project's default model (Stage 2.4d): {provider, modelId, thinkingLevel?} checked like a session's own pick
+      // (checkModelChoice: model_pinned 409 under --model, unknown_model 400, bad_thinking 400, provider_unconfigured /
+      // needs_sign_in 409), the level clamped to the model and stored only when given; {model: null} clears it (back to
+      // the global default). Applies from each following session's next message.
+      if (act[2] === "model") {
+        const { body: b, error } = await body(1024);
+        if (error) return error;
+        if (!projects.get(id)) throw new ProjectError(404, "no_such_project", "no such project");
+        let next: { provider: string; modelId: string; thinkingLevel?: string } | null = null;
+        if (!("model" in b && b.model === null)) {
+          const { ref, thinkingLevel } = await checkModelChoice(agent, { provider: b.provider, modelId: b.modelId, thinkingLevel: b.thinkingLevel }, directory);
+          next = { ...ref, ...(typeof b.thinkingLevel === "string" ? { thinkingLevel } : {}) };
+        } else if (agent.pinnedRef()) throw new ProviderError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
+        const row = await withModelState(projects.row(projects.setDefaultModel(id, next)));
+        log(`project ${id}: default model ${next ? `${next.provider}/${next.modelId}${next.thinkingLevel ? ` (thinking ${next.thinkingLevel})` : ""}` : "cleared (global default)"}`);
+        return json(200, maskDeep(row));
       }
       // {} : only a project without sessions (409 project_in_use); {sessions: "delete"}: together with its sessions;
       // + expect {active, archived} (optional): only when the project still has exactly those (409 project_changed)

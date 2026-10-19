@@ -71,6 +71,11 @@ export type AgentOptions = {
    * no project.
    */
   legacyProject?: () => string | undefined;
+  /**
+   * A project's default model (projects.ts Project.defaultModel; Stage 2.4d), read on every use: sessions of the project
+   * that follow the default use it instead of the global default (pickModel). Absent: no project has one.
+   */
+  projectModel?: (projectId: string) => OwnModel | null | undefined;
   /** The env factory waits for it before building any environment (the server: the startup migration, legacy.ts). */
   ready?: Promise<unknown>;
   dbPath: string; shellPath?: string; log: (...a: unknown[]) => void;
@@ -133,6 +138,32 @@ export async function openAgent(opts: AgentOptions) {
   /** The default's thinking level for `ref`: the saved default's level, else --thinking; clamped. */
   const defaultThinking = (ref: ModelRef | undefined): string => opts.provider ? opts.provider.thinkingFor(ref) : clampThinking(ref, thinkingLevel);
   const pinnedRef = (): ModelRef | undefined => opts.provider?.pinnedRef();
+  /**
+   * The project's default model when the registry has it now. One the registry does not know (a CLIProxyAPI list
+   * without it, an unknown provider) is skipped and the global default applies: the rule of the saved global default
+   * (provider.ts savedRef), which then falls back to the automatic choice. A known model whose provider is signed out
+   * stays chosen, and the send gate refuses it with its code (sessionModelInfo), as for the global default.
+   */
+  const projectRef = (projectId: string | undefined): OwnModel | undefined => {
+    const d = projectId ? opts.projectModel?.(projectId) : undefined;
+    if (!d) return undefined;
+    try { return base.getModel(d.provider, d.modelId) ? d : undefined; } catch { return undefined; }
+  };
+  /**
+   * The default for a session of `projectId` that follows it: --model > the project's default (its level, else the
+   * default's level for that model) > the global default (modelRef). {} when nothing is configured.
+   */
+  const defaultFor = (projectId?: string): { model?: ModelRef; thinkingLevel?: string; source?: "pin" | "project" | "global" } => {
+    const pin = pinnedRef();
+    if (pin) return { model: pin, thinkingLevel: defaultThinking(pin), source: "pin" };
+    const pd = projectRef(projectId);
+    if (pd) {
+      const ref = { provider: pd.provider, modelId: pd.modelId };
+      return { model: ref, thinkingLevel: pd.thinkingLevel ? clampThinking(ref, pd.thinkingLevel) : defaultThinking(ref), source: "project" };
+    }
+    const ref = modelRef();
+    return ref ? { model: ref, thinkingLevel: defaultThinking(ref), source: "global" } : {};
+  };
   const registry = createRegistry();
   registry.install(CodingTools); // read, write, edit, bash
   // Code mode (codemode.ts): one sandbox per process; its extension is installed last but NOT in the default selection
@@ -240,16 +271,17 @@ export async function openAgent(opts: AgentOptions) {
   /**
    * What a send applies, under the session lock (sendMessage's `choose`): with --model the pin (a session's own thinking
    * level is kept, clamped); a session with its own model keeps it and only a level it no longer supports is clamped;
-   * every other session follows the default model and level. The session's own pick is meta.ownModel when stored (the
-   * conversation may hold a pin written by an earlier send), else the conversation's model.
+   * every other session follows the default model and level: its project's default when it has one (defaultFor), else
+   * the global one. The session's own pick is meta.ownModel when stored (the conversation may hold a pin written by an
+   * earlier send), else the conversation's model. `meta`: the session's meta (its project; absent: the global default).
    */
-  const pickModel = (cur: { model?: ModelRef; thinkingLevel?: string } | undefined, modelSet: boolean, own?: OwnModel): { model?: ModelRef; thinkingLevel?: string } => {
+  const pickModel = (cur: { model?: ModelRef; thinkingLevel?: string } | undefined, modelSet: boolean, own?: OwnModel, meta?: any): { model?: ModelRef; thinkingLevel?: string } => {
     const mine = modelSet ? (own ? { model: { provider: own.provider, modelId: own.modelId }, thinkingLevel: own.thinkingLevel ?? cur?.thinkingLevel } : cur) : undefined;
     const pin = pinnedRef();
     if (pin) return { model: pin, thinkingLevel: mine?.thinkingLevel ? clampThinking(pin, mine.thinkingLevel) : defaultThinking(pin) };
     if (mine?.model) return { model: mine.model, thinkingLevel: clampThinking(mine.model, mine.thinkingLevel ?? "off") };
-    const ref = modelRef();
-    return ref ? { model: ref, thinkingLevel: defaultThinking(ref) } : {};
+    const d = defaultFor(meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) : undefined);
+    return d.model ? { model: d.model, thinkingLevel: d.thinkingLevel } : {};
   };
   /** The code mode setting in effect (--code-mode pin, the saved one, else off). */
   const codeModeSetting = (): CodeMode => (typeof opts.codeMode === "function" ? opts.codeMode() : opts.codeMode) ?? opts.provider?.codeMode() ?? "off";
@@ -267,15 +299,15 @@ export async function openAgent(opts: AgentOptions) {
    * What a send applies, under the session lock: the model and level (pickModel), and the code mode for that model,
    * with the configure change when the session's current mode (from its resolved agent) differs.
    */
-  const chooseNext = (cur: any, modelSet: boolean, own?: OwnModel): NextChoice => {
-    const next: NextChoice = pickModel(cur, modelSet, own);
+  const chooseNext = (cur: any, modelSet: boolean, own?: OwnModel, meta?: any): NextChoice => {
+    const next: NextChoice = pickModel(cur, modelSet, own, meta);
     const codeMode = codeModeFor(next.model ?? cur?.model);
     next.codeMode = codeMode;
     if (cur && currentCodeMode(cur) !== codeMode) next.codeModeChange = codeModeChange(codeMode);
     return next;
   };
   return {
-    harness, modelRef, pinnedRef, chooseNext, clampThinking, defaultThinking, codemode, codeModeSetting, codeModeFor, codeModeChange,
+    harness, modelRef, pinnedRef, chooseNext, defaultFor, clampThinking, defaultThinking, codemode, codeModeSetting, codeModeFor, codeModeChange,
     /** The session's project id from its meta ("" when it belongs to none; see projectOf). */
     projectOf: (m: any): string => projectOf(m, opts.legacyProject?.()),
     /** The next message's model, with a placeholder when none is configured (new sessions get the real one on send). */
@@ -461,12 +493,14 @@ export async function projectSessions(agent: Agent, projectId: string): Promise<
 
 /**
  * A new session in a project: the conversation's cwd is the project's root (realpath) and meta.projectId its id. A
- * plain path (tests of a bare agent) stores no projectId: the shape of a session of the old default project.
+ * plain path (tests of a bare agent) stores no projectId: the shape of a session of the old default project. It starts
+ * with the default it follows (defaultFor: --model > the project's default > the global one); every send picks again.
  */
 export async function createSession(agent: Agent, project: string | { id: string; path: string }) {
   const p = typeof project === "string" ? { id: "", path: project } : project;
-  const model = agent.model;
-  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model, thinkingLevel: agent.defaultThinking(model) as any, cwd: p.path } }, context);
+  const d = agent.defaultFor(p.id || undefined);
+  const model = d.model ?? agent.model;
+  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model, thinkingLevel: (d.thinkingLevel ?? agent.defaultThinking(model)) as any, cwd: p.path } }, context);
   const now = Date.now();
   const own = p.id ? { projectId: p.id } : {};
   await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now, ...own }); }, context);
@@ -541,8 +575,11 @@ export type MessageAttachments = { refs: AttachmentRef[]; images: ImageContent[]
 
 /** What a send applies: the model and level, the code mode, and the configure change for the mode when it differs. */
 export type NextChoice = { model?: ModelRef; thinkingLevel?: string; codeMode?: EffectiveCodeMode; codeModeChange?: Record<string, unknown> };
-/** What a send applies to the session (Agent.chooseNext): its current model/level and whether it has its own model. */
-export type ChooseNext = (cur: any, modelSet: boolean, own?: OwnModel) => NextChoice;
+/**
+ * What a send applies to the session (Agent.chooseNext): its current model/level, whether it has its own model, and its
+ * meta (the project whose default it follows).
+ */
+export type ChooseNext = (cur: any, modelSet: boolean, own?: OwnModel, meta?: any) => NextChoice;
 
 const ownOf = (m: any): OwnModel | undefined => {
   const o = m?.ownModel;
@@ -550,17 +587,18 @@ const ownOf = (m: any): OwnModel | undefined => {
 };
 
 /**
- * The session's meta.modelSet (false for a session without one) and its own pick. `cur` (the conversation's model
- * and level) is stored as the pick when the session has its own model but no stored pick yet: done before a send may
- * write a pin over the conversation's model.
+ * The session's meta.modelSet (false for a session without one), its own pick and its project fields (`meta`: what
+ * chooseNext needs to find the project's default). `cur` (the conversation's model and level) is stored as the pick
+ * when the session has its own model but no stored pick yet: done before a send may write a pin over the
+ * conversation's model.
  */
-async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLevel?: string }): Promise<{ modelSet: boolean; own?: OwnModel }> {
+async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLevel?: string }): Promise<{ modelSet: boolean; own?: OwnModel; meta: { createdAt: number; projectId?: string } }> {
   return conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     const modelSet = m.modelSet === true;
     if (modelSet && !ownOf(m) && cur?.model) m.ownModel = { provider: cur.model.provider, modelId: cur.model.modelId, ...(cur.thinkingLevel ? { thinkingLevel: cur.thinkingLevel } : {}) };
-    return { modelSet, own: modelSet ? ownOf(m) : undefined };
+    return { modelSet, own: modelSet ? ownOf(m) : undefined, meta: { createdAt: m.createdAt, ...(m.projectId !== undefined ? { projectId: m.projectId } : {}) } };
   }, context);
 }
 
@@ -582,8 +620,8 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     // default, also ones created under an earlier setting: from this message on (a message steered into a running
     // answer: from the next request). A session with its own model (meta.modelSet, read here under the lock) keeps it.
     const cur = await conv.agent(context);
-    const { modelSet, own } = await readModelChoice(conv, cur);
-    const want: NextChoice = choose ? choose(cur, modelSet, own) : modelSet ? {} : { model, thinkingLevel };
+    const { modelSet, own, meta } = await readModelChoice(conv, cur);
+    const want: NextChoice = choose ? choose(cur, modelSet, own, meta) : modelSet ? {} : { model, thinkingLevel };
     const change: { thinkingLevel?: ThinkingLevel; model?: ModelRef } = {};
     if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel as ThinkingLevel;
     if (want.model && (cur.model?.provider !== want.model.provider || cur.model?.modelId !== want.model.modelId)) change.model = { provider: want.model.provider, modelId: want.model.modelId };
@@ -639,7 +677,7 @@ export async function sessionModelInfo(agent: Agent, conv: any, checks: Provider
   const cur = await conv.agent(context);
   const meta = await agent.harness.snapshot(SessionMeta, conv.id, context);
   const modelSet = meta?.modelSet === true;
-  const next = agent.chooseNext(cur, modelSet, modelSet ? ownOf(meta) : undefined);
+  const next = agent.chooseNext(cur, modelSet, modelSet ? ownOf(meta) : undefined, meta);
   const ref = next.model;
   let state: "ok" | "model_unavailable" | "provider_unconfigured" | "needs_sign_in" = "ok";
   if (!ref) state = "provider_unconfigured";
@@ -659,6 +697,8 @@ export async function sessionModelInfo(agent: Agent, conv: any, checks: Provider
     thinkingLevel: next.thinkingLevel ?? cur?.thinkingLevel ?? "off",
     codeMode: next.codeMode ?? "off", // the mode the session's next message runs with
     modelSet, pinned: !!agent.pinnedRef(), available: state === "ok", state, vision,
+    // a session that follows the default: whose default it is (its project's, Stage 2.4d, or the global one)
+    ...(!modelSet && !agent.pinnedRef() && ref ? { follows: agent.defaultFor(agent.projectOf(meta) || undefined).source === "project" ? "project" : "global" } : {}),
   };
 }
 
@@ -693,13 +733,14 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
   if (agent.pinnedRef()) throw choiceError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
   if (input?.follow === true) {
     await withSessionLock(String(conv.id), async () => {
-      await conv.commit(async (tx: any) => {
+      const meta = await conv.commit(async (tx: any) => {
         const m = await tx.doc(SessionMeta, conv.id);
         if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
         delete m.modelSet;
         delete m.ownModel;
+        return { createdAt: m.createdAt, projectId: m.projectId };
       }, context);
-      const next = agent.chooseNext(await conv.agent(context), false);
+      const next = agent.chooseNext(await conv.agent(context), false, undefined, meta);
       const cm = next.codeModeChange && !(await sessionBusy(conv)) ? next.codeModeChange : {};
       if (next.model) await conv.configure({ model: next.model, ...(next.thinkingLevel ? { thinkingLevel: next.thinkingLevel } : {}), ...cm }, context);
     });
@@ -1105,9 +1146,9 @@ export async function compactSession(agent: Pick<Agent, "chooseNext">, conv: any
   const focus = contextText(raw, "instructions", MAX_INSTRUCTIONS);
   return withSessionLock(String(conv.id), async () => {
     const cur = await conv.agent(context);
-    const { modelSet, own } = await readModelChoice(conv, cur); // SessionGone when deleted
+    const { modelSet, own, meta } = await readModelChoice(conv, cur); // SessionGone when deleted
     if (await compactionRunning(conv)) throw new ContextRefused("a compaction is already running", "compacting", 409);
-    const want = agent.chooseNext(cur, modelSet, own);
+    const want = agent.chooseNext(cur, modelSet, own, meta);
     const change: Record<string, unknown> = {};
     if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel;
     if (want.model && (cur.model?.provider !== want.model.provider || cur.model?.modelId !== want.model.modelId)) change.model = { provider: want.model.provider, modelId: want.model.modelId };

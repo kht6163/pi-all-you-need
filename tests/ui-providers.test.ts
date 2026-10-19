@@ -182,7 +182,7 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
   });
   test("app.js: sending is gated on the next model's state (not on 'any provider configured')", () => {
     expect(app).toContain("providerReady = blockState() === \"ok\";");
-    expect(app).toContain('function blockState() { return current && sessionInfo && sessionInfo.sid === current ? sessionInfo.state || "ok" : meState; }');
+    expect(app).toContain('  if (current && sessionInfo && sessionInfo.sid === current) return sessionInfo.state || "ok";\n  const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());\n  return projectModelRef(p) ? p.defaultModelState || "ok" : meState;');
     expect(app).toContain('const tab = settingsRoute(h) || (!anyConfigured ? "providers" : null);');
     expect(app).toContain("/api/sessions/${sid}/model");
   });

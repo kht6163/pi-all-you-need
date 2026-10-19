@@ -146,6 +146,42 @@ describe("ProjectStore", () => {
     expect(readFileSync(file, "utf8")).toBe("{not json");
     expect(codeOf(() => s.resolveFor({ conversationId: 1 }))).toBe("409 project_unavailable");
   });
+  test("defaultModel (Stage 2.4d): set / clear, stored and reloaded, a malformed one dropped, bad shapes refused, rolled back on a failed write", async () => {
+    const dir = join(tmp, "store-model");
+    mkdirSync(dir);
+    const file = join(dir, "projects.json");
+    const s = mk(file);
+    mkdirSync(join(h, "code", "m1"), { recursive: true });
+    const a = await s.add({ path: join(h, "code", "m1") });
+    expect([a.defaultModel, s.row(a).defaultModel]).toEqual([null, null]);
+    expect(JSON.parse(readFileSync(file, "utf8")).projects[0].defaultModel).toBeUndefined(); // none: not written
+    const set = s.setDefaultModel(a.id, { provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "high" });
+    expect(set.defaultModel).toEqual({ provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "high" });
+    expect(s.row(set).defaultModel).toEqual({ provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "high" });
+    expect(JSON.parse(readFileSync(file, "utf8")).projects[0].defaultModel).toEqual({ provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "high" });
+    expect(mk(file).get(a.id)!.defaultModel).toEqual({ provider: "stub-key", modelId: "stub-key-model", thinkingLevel: "high" });
+    // a copy: changing what get() returned does not change the store
+    s.get(a.id)!.defaultModel!.modelId = "changed";
+    expect(s.get(a.id)!.defaultModel!.modelId).toBe("stub-key-model");
+    // without a level: none stored
+    expect(s.setDefaultModel(a.id, { provider: "cliproxyapi", modelId: "vendor/model:free" }).defaultModel).toEqual({ provider: "cliproxyapi", modelId: "vendor/model:free" });
+    for (const bad of [{ provider: "Bad Provider", modelId: "x" }, { provider: "p", modelId: "has space" }, { provider: "p", modelId: "" }, { provider: "p", modelId: "x", thinkingLevel: "huge" }, { provider: 1, modelId: "x" }] as any[]) {
+      expect(codeOf(() => s.setDefaultModel(a.id, bad))).toBe("400 bad_model");
+    }
+    expect(codeOf(() => s.setDefaultModel("pzzzzzzzzzz", null))).toBe("404 no_such_project");
+    expect(s.get(a.id)!.defaultModel).toEqual({ provider: "cliproxyapi", modelId: "vendor/model:free" });
+    // a failed write keeps the old value
+    chmodSync(dir, 0o500);
+    try { expect(() => s.setDefaultModel(a.id, null)).toThrow(); } finally { chmodSync(dir, 0o700); }
+    expect(s.get(a.id)!.defaultModel).toEqual({ provider: "cliproxyapi", modelId: "vendor/model:free" });
+    expect(s.setDefaultModel(a.id, null).defaultModel).toBeNull();
+    expect(JSON.parse(readFileSync(file, "utf8")).projects[0].defaultModel).toBeUndefined();
+    // stored by hand: a malformed record (or an unknown level) is dropped on load, the project kept
+    const f2 = join(dir, "hand.json");
+    const P = (id: string, defaultModel: unknown) => ({ id, path: join(h, "code", "m1"), name: "", color: null, createdAt: 1, lastUsed: 1, defaultModel });
+    writeFileSync(f2, JSON.stringify({ v: 1, projects: [P("pmodel00001", { provider: "x", modelId: "y z" }), P("pmodel00002", "stub/x"), P("pmodel00003", { provider: "x", modelId: "y", thinkingLevel: "huge" })] }));
+    expect(mk(f2).list().map((p) => [p.id, p.defaultModel])).toEqual([["pmodel00001", null], ["pmodel00002", null], ["pmodel00003", { provider: "x", modelId: "y" }]]);
+  });
   test("at most 200 projects; lastUsed is touched", async () => {
     const file = join(tmp, "many.json");
     const root = join(h, "many");

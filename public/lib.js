@@ -1643,6 +1643,27 @@
     const m = (models || []).find((x) => x.provider === ref.provider && x.id === ref.modelId);
     return (m && m.name) || ref.modelId;
   }
+  /**
+   * A project's default model (Stage 2.4d) as its sessions that follow the default use it: the stored {provider,
+   * modelId, thinkingLevel?}, or null when it has none or the server's registry does not know it (defaultModelState
+   * "model_unavailable": those sessions follow the global default, as agent.ts projectRef does).
+   */
+  function projectModelRef(p) {
+    const d = p && p.defaultModel;
+    return d && typeof d.provider === "string" && typeof d.modelId === "string" && p.defaultModelState !== "model_unavailable" ? d : null;
+  }
+  /**
+   * What settings > projects and the project menu show for a project's default model: the global default's text when
+   * it has none, the model's name, or the name with why it cannot be used now (the send gate's code: errText).
+   */
+  function projectModelText(p, models) {
+    const d = p && p.defaultModel;
+    if (!d || !d.modelId) return t("project.model.global");
+    const model = modelRefLabel(d, models), st = p.defaultModelState;
+    if (st === "model_unavailable") return t("project.model.unavailable", { model });
+    if (st && st !== "ok") return t("project.model.problem", { model, problem: errText(st, st) });
+    return model;
+  }
   /** Next / previous index in a list of n with wrap-around (arrow keys); Home / End; -1 for an empty list. */
   function stepIndex(n, i, key) {
     if (!(n > 0)) return -1;
@@ -1998,7 +2019,7 @@
   }
 
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
-    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
+    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText };

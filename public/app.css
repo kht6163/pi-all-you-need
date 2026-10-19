@@ -130,6 +130,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .menu{ position:fixed; z-index:50; min-width:160px; padding:4px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-md); box-shadow:var(--shadow); }
 .menu button{ display:flex; gap:var(--s-2); align-items:center; width:100%; padding:8px 10px; border-radius:var(--r-sm); font-size:14px; color:var(--fg); text-align:left; }
 .menu button:hover, .menu button:focus-visible{ background:var(--surface-2); outline:none; }
+.hm-model{ min-width:0; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .menu .danger{ color:var(--danger); }
 .menu .i{ width:16px; height:16px; }
 /* the h1 keeps its ellipsis through the button: block-level, clipped, one line */
@@ -896,6 +897,12 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .sp-color[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
 .sp-remove[aria-disabled=true]{ opacity:.4; cursor:not-allowed; }
 .sp-remove[aria-disabled=true]:hover{ background:none; color:var(--fg-muted); }
+.sp-model{ font-size:12.5px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.sp-model.warn{ color:var(--warning); }
+.sp-mbtn[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
+/* a project's default model list (Stage 2.4d): the settings > models rows, bounded so a long list scrolls inside */
+.sp-models{ display:flex; flex-direction:column; gap:var(--s-2); padding-left:calc(12px + var(--s-3)); min-width:0; }
+.sp-mlist{ max-height:320px; overflow-y:auto; overscroll-behavior:contain; }
 .sp-palette{ display:flex; flex-wrap:wrap; gap:var(--s-1); padding-left:calc(12px + var(--s-3)); }
 .sp-swatch{ display:inline-grid; place-items:center; min-width:36px; height:32px; padding:0 var(--s-2); border:1px solid var(--border); border-radius:var(--r-md); background:var(--bg); }
 .sp-swatch .proj-sq{ width:14px; height:14px; border-radius:4px; }

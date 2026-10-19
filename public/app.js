@@ -275,7 +275,7 @@ function askForProject(opts = {}) {
 const askedForProject = (err) => !!(err && err.askedForProject);
 function loadProjects() {
   projectsLoading ??= api("/api/projects")
-    .then((r) => { projects = Array.isArray(r.projects) ? r.projects : []; projectsUnreadable = !!r.unreadable; projectsLoaded = true; })
+    .then((r) => { projects = Array.isArray(r.projects) ? r.projects : []; projectsUnreadable = !!r.unreadable; projectsLoaded = true; syncReady(); })
     .finally(() => { projectsLoading = null; });
   return projectsLoading;
 }
@@ -755,7 +755,8 @@ $("session-menu").addEventListener("click", (e) => {
 $("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
 addEventListener("resize", () => closeMenu(false));
 
-// One shared menu for the project headers of the Projects view (their ⋯): project settings, delete project. The same
+// One shared menu for the project headers of the Projects view (their ⋯): the project's default model (shown; opens
+// settings > projects with its model list), project settings, delete project. The same
 // keys and closing rules as the session menu; closeMenu closes it too (a list re-render, scroll, resize, the drawer).
 function headMenuItems() { return [...$("project-head-menu").querySelectorAll("button")]; }
 function closeHeadMenu(refocus) {
@@ -774,6 +775,7 @@ function openHeadMenu(p, btn) {
   closeMenu(false);
   closeProjectMenu(false);
   m.__btn = btn; m.__p = p;
+  m.querySelector(".hm-model").textContent = t("project.model.current", { model: projectModelText(p, modelRows) });
   m.hidden = false;
   const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
   const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
@@ -801,6 +803,7 @@ $("project-head-menu").addEventListener("click", (e) => {
   const p = m.__p;
   closeHeadMenu(true); // the ⋯ is the opener settings and the confirmation return the focus to
   if (b.dataset.act === "settings") openSettings("projects");
+  else if (b.dataset.act === "model") openProjectModel(p);
   else if (b.dataset.act === "delete") deleteProject(p, "sidebar");
 });
 
@@ -2694,7 +2697,7 @@ $("pv-models").addEventListener("change", async (e) => {
 // A sign-in runs in one inline card at a time (POST /login -> long-poll GET /login/<flow>?after=<seq> -> answers);
 // closing the card, leaving the page or the tab cancels it, which frees its callback port on the server. Typed answers
 // stay in their input only until sent: never kept in variables, texts, storage, notices or the console.
-const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
+const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
 // /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
 // model_unavailable | needs_sign_in), the default itself and whether --model pins it.
 let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
@@ -2707,8 +2710,15 @@ let modelRows = null, modelsAt = 0, modelsLoading = null, modelMsg = null;
 let codeModeState = null; // {mode, pinned} from GET /api/models (Settings > Models' code mode)
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** The state of what the next message would use: the open session's model once known, else the default's. */
-function blockState() { return current && sessionInfo && sessionInfo.sid === current ? sessionInfo.state || "ok" : meState; }
+/**
+ * The state of what the next message would use: the open session's model once known, else the default it follows,
+ * as chipRef: its project's default model (defaultModelState of the row, Stage 2.4d) when it has one, else the global one.
+ */
+function blockState() {
+  if (current && sessionInfo && sessionInfo.sid === current) return sessionInfo.state || "ok";
+  const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());
+  return projectModelRef(p) ? p.defaultModelState || "ok" : meState;
+}
 function blockText() { return blockReason(blockState(), meConfigured, !!chipRef().ref) || t("send.blockReason"); }
 /** No model at all while some provider is set up: the way out is choosing one in the model menu. */
 const needsChoice = () => blockState() === "provider_unconfigured" && meConfigured > 0 && !chipRef().ref;
@@ -2857,6 +2867,7 @@ function afterProviderChange() {
   loadProviders();
   refreshMe().catch(() => {});
   if (current) refreshSessionModel();
+  loadProjects().catch(() => {}); // the projects' defaultModelState (chip, send gate, "Follow ..." row) may have changed
   if (modelRows) loadModels(true).then(() => { renderChip(); if (!$("model-menu").hidden) renderModelMenu(); if (page === "settings" && settingsTab === "models") renderSettingsModels(); }).catch(() => {});
 }
 
@@ -3099,9 +3110,17 @@ $("prov-list").addEventListener("click", async (e) => {
 });
 
 // -- composer model chip and menu
+/**
+ * The default the open session (or, with none open, the next new session) follows when its project has a default model
+ * of its own (Stage 2.4d; projectModelRef), else null: the global default (meDefault).
+ */
+const projectDefault = () => (mePinned ? null : projectModelRef(projectById(current ? currentProjectId() : newTarget())));
 function chipRef() {
-  if (current && sessionInfo && sessionInfo.sid === current) return { ref: sessionInfo.model, level: sessionInfo.thinkingLevel, own: !!sessionInfo.modelSet, pinned: !!sessionInfo.pinned || mePinned };
-  return { ref: meDefault ? { provider: meDefault.provider, modelId: meDefault.modelId } : null, level: meDefault ? meDefault.thinkingLevel : "", own: false, pinned: mePinned };
+  if (current && sessionInfo && sessionInfo.sid === current) return { ref: sessionInfo.model, level: sessionInfo.thinkingLevel, own: !!sessionInfo.modelSet, pinned: !!sessionInfo.pinned || mePinned, project: sessionInfo.follows === "project" };
+  // no session open: the default the next one starts with (its project's, else the global one)
+  const pd = projectDefault();
+  if (pd) return { ref: { provider: pd.provider, modelId: pd.modelId }, level: pd.thinkingLevel || "", own: false, pinned: false, project: true };
+  return { ref: meDefault ? { provider: meDefault.provider, modelId: meDefault.modelId } : null, level: meDefault ? meDefault.thinkingLevel : "", own: false, pinned: mePinned, project: false };
 }
 const findModel = (ref) => (ref && modelRows ? modelRows.find((m) => m.provider === ref.provider && m.id === ref.modelId) : undefined);
 function renderChip() {
@@ -3113,7 +3132,7 @@ function renderChip() {
   think.textContent = think.hidden ? "" : thinkingLabel(c.level);
   chip.classList.toggle("warn", blockState() !== "ok");
   chip.classList.toggle("own", c.own);
-  const title = t("model.chip_label", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : label }) + (c.own ? "" : ` · ${t("model.following")}`);
+  const title = t("model.chip_label", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : label }) + (c.own ? "" : ` · ${t(c.project ? "model.following_project" : "model.following")}`);
   chip.title = title;
   chip.setAttribute("aria-label", title);
 }
@@ -3161,9 +3180,13 @@ function renderModelMenu() {
   const focusedKey = a && a.closest && a.closest(".mm-opt") ? a.closest(".mm-opt").dataset.key : null;
   const focusedLevel = a && a.closest && a.closest(".mm-level") ? a.closest(".mm-level").dataset.level : null;
   const kids = [];
-  if (!q.trim() && (meDefault || rows.length)) {
-    const def = meDefault ? modelRefLabel({ provider: meDefault.provider, modelId: meDefault.modelId }, rows) : t("model.unset");
-    const o = modelOption(t("model.follow_default", { model: def }), "", !c.own, locked);
+  // "Follow default": the project's default model when the session's project has one (Stage 2.4d), else the global one.
+  // An open session that follows a default: the server's answer (sessionInfo.follows) decides which, not the cached rows.
+  const known = current && sessionInfo && sessionInfo.sid === current && sessionInfo.follows;
+  const pd = known ? (sessionInfo.follows === "project" ? sessionInfo.model : null) : projectDefault();
+  if (!q.trim() && (meDefault || pd || rows.length)) {
+    const def = pd ? modelRefLabel(pd, rows) : meDefault ? modelRefLabel({ provider: meDefault.provider, modelId: meDefault.modelId }, rows) : t("model.unset");
+    const o = modelOption(t(pd ? "model.follow_project" : "model.follow_default", { model: def }), "", !c.own, locked);
     o.dataset.follow = "1";
     o.dataset.key = "@follow";
     kids.push(o);
@@ -3343,6 +3366,63 @@ function loadSettingsModels() {
     .catch((err) => { if (err.message !== "unauthorized" || err.code) setSmMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
 }
 const defaultRef = () => (meDefault ? { provider: meDefault.provider, modelId: meDefault.modelId } : null);
+/** A radio row for a model list of settings (models, a project's default): `name` groups the inputs, `cur` is checked. */
+function modelRadioRow(name, value, label, sub, on, locked, tags) {
+  const row = el("label", on ? "pv-model selected" : locked ? "pv-model locked" : "pv-model");
+  if (on && locked) row.classList.add("locked");
+  const input = el("input");
+  input.type = "radio";
+  input.name = name;
+  input.value = value;
+  input.checked = on;
+  input.disabled = locked;
+  const txt = el("span", "pv-text");
+  txt.append(el("span", "pv-name", label));
+  if (sub) txt.append(el("span", "pv-id", sub));
+  row.append(input, txt);
+  if (tags) row.append(tags);
+  return row;
+}
+/** The model rows (GET /api/models) grouped by provider as radio rows, those in `keep` (filterModelRows) only. */
+function modelRadioGroups(rows, keep, cur, name, locked) {
+  const kids = [];
+  for (const g of groupModelRows(rows)) {
+    const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
+    if (!ms.length) continue;
+    const box = el("div", "pv-group");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", g.label);
+    box.append(el("div", "pv-group-h", g.label));
+    for (const m of ms) {
+      const k = modelKey(m.provider, m.id);
+      const tags = el("span", "pv-tags");
+      if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
+      if (m.contextWindow) tags.append(el("span", "tag", fmtContextShort(m.contextWindow)));
+      if (m.vision) tags.append(el("span", "tag", t("pv.tag.vision")));
+      if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
+      if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
+      box.append(modelRadioRow(name, k, m.name || m.id, k, k === cur, locked, tags));
+    }
+    kids.push(box);
+  }
+  return kids;
+}
+/**
+ * Arrow keys / Home / End move between the radio rows named `name` in `list` without choosing (a native radio group
+ * would save on each step); Enter chooses the focused row, as do Space and a click.
+ */
+function modelRadioKeys(e, list, name) {
+  const input = e.target;
+  if (!input || input.name !== name || e.altKey || e.ctrlKey || e.metaKey) return;
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (step || e.key === "Home" || e.key === "End") {
+    e.preventDefault();
+    const ins = [...list.querySelectorAll(`input[name="${name}"]`)].filter((i) => !i.disabled);
+    const i = ins.indexOf(input);
+    const j = e.key === "Home" ? 0 : e.key === "End" ? ins.length - 1 : Math.max(0, Math.min(ins.length - 1, i + step));
+    if (ins[j]) { ins[j].focus(); ins[j].scrollIntoView({ block: "nearest" }); }
+  } else if (e.key === "Enter") { e.preventDefault(); if (!input.checked) input.click(); }
+}
 function renderSettingsModels() {
   // locked only while pinned: a save in flight is guarded in saveDefault (disabling would drop the keyboard focus)
   const rows = modelRows || [], ref = defaultRef(), locked = mePinned;
@@ -3355,37 +3435,7 @@ function renderSettingsModels() {
   // the keyboard stays on the same row / level across a rebuild
   const a = document.activeElement;
   const focusKey = a && a.name === "sm-model" ? a.value : null, focusLevel = a && a.dataset && a.dataset.level && $("sm-think").contains(a) ? a.dataset.level : null;
-  const q = $("sm-q").value, keep = filterModelRows(rows, q), kids = [];
-  for (const g of groupModelRows(rows)) {
-    const ms = g.models.filter((m) => keep.has(modelKey(m.provider, m.id)));
-    if (!ms.length) continue;
-    const box = el("div", "pv-group");
-    box.setAttribute("role", "group");
-    box.setAttribute("aria-label", g.label);
-    box.append(el("div", "pv-group-h", g.label));
-    for (const m of ms) {
-      const k = modelKey(m.provider, m.id), on = k === cur;
-      const row = el("label", on ? "pv-model selected" : locked ? "pv-model locked" : "pv-model");
-      if (on && locked) row.classList.add("locked");
-      const input = el("input");
-      input.type = "radio";
-      input.name = "sm-model";
-      input.value = k;
-      input.checked = on;
-      input.disabled = locked;
-      const txt = el("span", "pv-text");
-      txt.append(el("span", "pv-name", m.name || m.id), el("span", "pv-id", k));
-      const tags = el("span", "pv-tags");
-      if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
-      if (m.contextWindow) tags.append(el("span", "tag", fmtContextShort(m.contextWindow)));
-      if (m.vision) tags.append(el("span", "tag", t("pv.tag.vision")));
-      if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
-      if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
-      row.append(input, txt, tags);
-      box.append(row);
-    }
-    kids.push(box);
-  }
+  const q = $("sm-q").value, keep = filterModelRows(rows, q), kids = modelRadioGroups(rows, keep, cur, "sm-model", locked);
   if (!rows.length) kids.push(el("p", "pv-empty", modelsLoading ? "" : t("model.empty")));
   else if (q.trim() && !keep.size) kids.push(el("p", "pv-empty", t("model.no_match", { query: q.trim() })));
   $("sm-list").replaceChildren(...kids);
@@ -3474,20 +3524,8 @@ $("sm-q").addEventListener("input", renderSettingsModels);
 $("sm-q").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("sm-q").value) { e.preventDefault(); e.stopPropagation(); $("sm-q").value = ""; renderSettingsModels(); }
 });
-// As in the CLIProxyAPI list: arrow keys move between rows without choosing (a native radio group would save a new
-// default on each step); Space or Enter chooses the focused row, as does a click.
-$("sm-list").addEventListener("keydown", (e) => {
-  const input = e.target;
-  if (!input || input.name !== "sm-model" || e.altKey || e.ctrlKey || e.metaKey) return;
-  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-  if (step || e.key === "Home" || e.key === "End") {
-    e.preventDefault();
-    const ins = [...$("sm-list").querySelectorAll('input[name="sm-model"]')];
-    const i = ins.indexOf(input);
-    const j = e.key === "Home" ? 0 : e.key === "End" ? ins.length - 1 : Math.max(0, Math.min(ins.length - 1, i + step));
-    if (ins[j]) { ins[j].focus(); ins[j].scrollIntoView({ block: "nearest" }); }
-  } else if (e.key === "Enter") { e.preventDefault(); if (!input.checked) input.click(); }
-});
+// As in the CLIProxyAPI list: arrow keys move between rows without choosing (modelRadioKeys).
+$("sm-list").addEventListener("keydown", (e) => modelRadioKeys(e, $("sm-list"), "sm-model"));
 $("sm-list").addEventListener("change", (e) => {
   const input = e.target;
   if (!input || input.name !== "sm-model") return;
@@ -3879,7 +3917,8 @@ $("picker").addEventListener("keydown", (e) => {
 // ---- settings > projects: every project (GET /api/projects?counts=1) with its color, name (renamed in place: Enter
 // saves, Esc cancels), path, session counts and status; a color choice (automatic or one of the eight); delete (the
 // same flow as the sidebar's project menu, deleteProject: the project together with its sessions; never the default).
-let spRows = null, spComplete = true, spMsg = null, spEdit = null, spColor = null;
+// spModel: the project whose default model list is open (Stage 2.4d; one at a time, like spColor's palette).
+let spRows = null, spComplete = true, spMsg = null, spEdit = null, spColor = null, spModel = null, spModelBusy = false;
 function setSpMsg(fn, kind) {
   spMsg = fn ? { fn, kind } : null;
   const m = $("sp-msg");
@@ -3896,6 +3935,7 @@ async function loadSettingsProjects() {
     spComplete = r.countsComplete !== false;
     projects = spRows; projectsUnreadable = !!r.unreadable; projectsLoaded = true;
     renderSessions();
+    syncReady();
   } catch (err) {
     if (err.message === "unauthorized" && !err.code) return;
     setSpMsg(() => t("project.loadFailed", { error: pkErr(err) }), "error");
@@ -3929,7 +3969,10 @@ function spRow(p) {
   const meta = el("span", "sp-meta");
   if (counts) meta.append(el("span", "", counts), el("span", "sp-dot", "·"));
   meta.append(status);
-  txt.append(nameBtn, path, meta);
+  // the project's default model (Stage 2.4d): its name, the global default, or why it cannot be used now
+  const st = p.defaultModel && p.defaultModelState && p.defaultModelState !== "ok";
+  const model = el("span", st ? "sp-model warn" : "sp-model", t("project.model.current", { model: projectModelText(p, modelRows) }));
+  txt.append(nameBtn, path, meta, model);
   const acts = el("div", "sp-actions");
   const colorBtn = el("button", "btn btn-sm btn-ghost sp-color");
   colorBtn.type = "button";
@@ -3939,9 +3982,11 @@ function spRow(p) {
   colorBtn.append(projSq(p), el("span", "sp-color-name", t("settings.projects.color")));
   colorBtn.title = t("settings.projects.colorOf", { color: colorName });
   colorBtn.setAttribute("aria-label", colorBtn.title);
+  const modelBtn = spButton("icon-btn sp-mbtn", "sparkle", t("project.model.label"), "model");
+  modelBtn.setAttribute("aria-expanded", String(spModel === p.id));
   const rename = spButton("icon-btn", "pencil", t("settings.projects.rename"), "rename");
   const remove = spButton("icon-btn sp-remove", "trash", t("project.delete"), "remove");
-  acts.append(colorBtn, rename, remove);
+  acts.append(colorBtn, modelBtn, rename, remove);
   main.append(projSq(p, "sp-sq"), txt, acts);
   row.append(main);
   if (spColor === p.id) {
@@ -3965,18 +4010,110 @@ function spRow(p) {
     radioGroup(pal, (b) => recolorProject(p, b.dataset.colorOpt || null), true);
     row.append(pal);
   }
+  if (spModel === p.id) row.append(spModelPanel(p));
   return row;
+}
+/**
+ * A project's default model list (Stage 2.4d): "Use the global default" then the models of GET /api/models (the same
+ * radio rows as settings > models), a search over them when there are many, and the thinking levels of the chosen model.
+ * Arrow keys move without choosing; a choice saves at once (POST /api/projects/:id/model). Locked under --model.
+ */
+function spModelPanel(p) {
+  const box = el("div", "sp-models"), rows = modelRows || [], locked = mePinned, d = p.defaultModel || null;
+  const cur = d ? modelKey(d.provider, d.modelId) : "";
+  box.append(el("p", "field-hint", t("project.model.hint")));
+  if (locked) box.append(el("p", "pv-banner", t("model.pinned", { model: meDefault ? modelKey(meDefault.provider, meDefault.modelId) : "" })));
+  const search = el("label", "search pv-search");
+  search.append(icon("search"));
+  const q = el("input");
+  q.type = "search";
+  q.autocomplete = "off";
+  q.dataset.mq = "1";
+  q.placeholder = t("model.search");
+  q.setAttribute("aria-label", t("model.search"));
+  search.append(q);
+  search.hidden = rows.length <= 8;
+  const list = el("div", "pv-models sp-mlist");
+  list.setAttribute("role", "radiogroup");
+  list.setAttribute("aria-label", t("project.model.label"));
+  const fill = () => {
+    const keep = filterModelRows(rows, q.value), kids = [];
+    if (!q.value.trim()) kids.push(modelRadioRow("sp-model", "", t("project.model.globalOption", { model: meDefault ? modelRefLabel(meDefault, rows) : t("model.unset") }), "", !d, locked));
+    kids.push(...modelRadioGroups(rows, keep, cur, "sp-model", locked));
+    if (!rows.length) kids.push(el("p", "pv-empty", modelsLoading ? "" : t("model.empty")));
+    else if (q.value.trim() && !keep.size) kids.push(el("p", "pv-empty", t("model.no_match", { query: q.value.trim() })));
+    list.replaceChildren(...kids);
+  };
+  fill();
+  q.addEventListener("input", fill);
+  box.append(search, list);
+  // thinking: the levels the chosen model supports (the server clamps a level to them)
+  const m = d && findModel(d), levels = m && m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
+  if (d && levels.length > 1) {
+    const level = d.thinkingLevel || "off";
+    const seg = el("div", "seg st-seg sp-mthink");
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", t("model.thinking"));
+    for (const lv of levels) {
+      const b = el("button", "seg-btn", thinkingLabel(lv));
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.dataset.plevel = lv;
+      setRadio(b, lv === level);
+      b.disabled = locked;
+      seg.append(b);
+    }
+    if (!levels.includes(level) && seg.firstChild) seg.firstChild.tabIndex = 0;
+    radioGroup(seg, (b) => { if (b.getAttribute("aria-checked") !== "true") setProjectModel(p, { provider: d.provider, modelId: d.modelId, thinkingLevel: b.dataset.plevel }, `l:${b.dataset.plevel}`); }, true);
+    box.append(el("div", "pv-group-h", t("model.thinking")), seg);
+  }
+  return box;
+}
+/** The project menu's "Default model": settings > projects with that project's model list open. */
+function openProjectModel(p) {
+  spColor = null;
+  spModel = p.id;
+  openSettings("projects");
+  renderSettingsProjects({ id: p.id, act: "m:" });
+  loadModels().then(() => { if (page === "settings" && settingsTab === "projects" && spModel === p.id) renderSettingsProjects({ id: p.id, act: "m:" }); }).catch(() => {});
+}
+/**
+ * Saves a project's default model ({provider, modelId, thinkingLevel?} or {model: null}); the row is patched, the open
+ * session's chip follows when it is in that project. `focus`: what keeps the keyboard after the re-render.
+ */
+async function setProjectModel(p, body, focus) {
+  if (spModelBusy || mePinned) return;
+  spModelBusy = true;
+  const name = projectLabel(p);
+  try {
+    const row = await api(`/api/projects/${encodeURIComponent(p.id)}/model`, { method: "POST", body: JSON.stringify(body) });
+    patchProject({ defaultModelState: undefined, ...row });
+    const d = row.defaultModel;
+    setSpMsg(() => (d ? t("project.model.saved", { name, model: modelRefLabel(d, modelRows) }) : t("project.model.cleared", { name })), "ok");
+    if (current && currentProjectId() === p.id) refreshSessionModel();
+    syncReady(); // with no session open, the chip and the send gate follow the target project's default
+  } catch (err) {
+    if (!(err.message === "unauthorized" && !err.code)) setSpMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
+  }
+  spModelBusy = false;
+  renderSettingsProjects({ id: p.id, act: focus || "m:" });
 }
 function renderSettingsProjects(focus) {
   if (spEdit) return; // a rename input lives in the list
   const list = $("sp-list"), a = document.activeElement;
-  const was = focus || (a && list.contains(a) ? { id: a.closest("[data-project]") && a.closest("[data-project]").dataset.project, act: a.dataset.act || (a.dataset.colorOpt !== undefined ? `c:${a.dataset.colorOpt}` : "") } : null);
+  const was = focus || (a && list.contains(a) ? { id: a.closest("[data-project]") && a.closest("[data-project]").dataset.project, act: a.dataset.act || (a.dataset.colorOpt !== undefined ? `c:${a.dataset.colorOpt}` : a.name === "sp-model" ? `m:${a.value}` : a.dataset.plevel ? `l:${a.dataset.plevel}` : a.dataset.mq ? "q:" : "") } : null);
   if (projectsUnreadable && !spMsg) setSpMsg(() => t("err.projects_unreadable"), "warn");
   const rows = spRows || projects;
   list.replaceChildren(...rows.map(spRow));
   if (was && was.id) {
     const r = list.querySelector(`.sp-row[data-project="${CSS.escape(was.id)}"]`);
-    const n = r && (was.act && was.act.startsWith("c:") ? [...r.querySelectorAll(".sp-swatch")].find((b) => `c:${b.dataset.colorOpt}` === was.act) : r.querySelector(`[data-act="${CSS.escape(was.act || "rename")}"]`));
+    const act = was.act || "";
+    // m:<key> a model row ("m:": the chosen one), l:<level> a thinking level, q: the model search
+    const n = r && (act.startsWith("c:") ? [...r.querySelectorAll(".sp-swatch")].find((b) => `c:${b.dataset.colorOpt}` === act)
+      : act.startsWith("m:") ? [...r.querySelectorAll('input[name="sp-model"]')].find((i) => (act === "m:" ? i.checked : `m:${i.value}` === act)) || r.querySelector('input[name="sp-model"]') || r.querySelector('[data-act="model"]')
+      : act.startsWith("l:") ? [...r.querySelectorAll("[data-plevel]")].find((b) => `l:${b.dataset.plevel}` === act) || r.querySelector('[data-act="model"]')
+      : act === "q:" ? r.querySelector("[data-mq]")
+      : r.querySelector(`[data-act="${CSS.escape(act || "rename")}"]`));
     if (n) n.focus();
   }
 }
@@ -4464,18 +4601,41 @@ $("sp-list").addEventListener("click", (e) => {
   const p = (spRows || projects).find((x) => x.id === r.dataset.project);
   if (!p) return;
   const act = b.dataset.act;
-  if (act === "rename") { spColor = null; renameProjectInRow(p); }
-  else if (act === "color") { spColor = spColor === p.id ? null : p.id; renderSettingsProjects({ id: p.id, act: spColor ? `c:${p.colorAuto ? "" : p.color}` : "color" }); }
-  else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; deleteProject(p, "settings"); }
+  if (act === "rename") { spColor = null; spModel = null; renameProjectInRow(p); }
+  else if (act === "color") { spModel = null; spColor = spColor === p.id ? null : p.id; renderSettingsProjects({ id: p.id, act: spColor ? `c:${p.colorAuto ? "" : p.color}` : "color" }); }
+  else if (act === "model") {
+    spColor = null;
+    spModel = spModel === p.id ? null : p.id;
+    renderSettingsProjects({ id: p.id, act: spModel ? "m:" : "model" });
+    if (spModel) loadModels().then(() => { if (spModel === p.id && page === "settings" && settingsTab === "projects") renderSettingsProjects(); }).catch(() => {});
+  }
+  else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; spModel = null; deleteProject(p, "settings"); }
+});
+// a project's model list: arrows move between the rows (modelRadioKeys), a change saves
+$("sp-list").addEventListener("change", (e) => {
+  const input = e.target, r = input && input.closest(".sp-row");
+  if (!r || input.name !== "sp-model") return;
+  const p = (spRows || projects).find((x) => x.id === r.dataset.project);
+  if (!p) return;
+  if (!input.value) { setProjectModel(p, { model: null }, "m:"); return; }
+  const m = (modelRows || []).find((x) => modelKey(x.provider, x.id) === input.value);
+  if (!m) return;
+  // keep the project's thinking level when the new model has it (else the default's level for that model applies)
+  const lv = p.defaultModel && p.defaultModel.thinkingLevel;
+  const keep = lv && m.reasoning && Array.isArray(m.thinkingLevels) && m.thinkingLevels.includes(lv);
+  setProjectModel(p, { provider: m.provider, modelId: m.id, ...(keep ? { thinkingLevel: lv } : {}) }, `m:${input.value}`);
 });
 $("sp-list").addEventListener("keydown", (e) => {
+  const r0 = e.target.closest && e.target.closest(".sp-row");
+  if (r0 && e.target.name === "sp-model") { modelRadioKeys(e, r0, "sp-model"); if (e.defaultPrevented) return; }
   if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
   const r = e.target.closest(".sp-row");
-  if (!r || !spColor) return;
-  e.preventDefault(); e.stopPropagation(); // closes the palette, not settings
-  const id = r.dataset.project;
-  spColor = null;
-  renderSettingsProjects({ id, act: "color" });
+  if (!r || !(spColor || spModel)) return;
+  e.preventDefault(); e.stopPropagation(); // closes the palette / model list, not settings
+  if (e.target.dataset && e.target.dataset.mq && e.target.value) { e.target.value = ""; e.target.dispatchEvent(new Event("input")); return; }
+  const id = r.dataset.project, was = spModel ? "model" : "color";
+  spColor = null; spModel = null;
+  renderSettingsProjects({ id, act: was });
 });
 
 /** A language switch: every text built here is rebuilt in place (a running sign-in and its typed input survive). */

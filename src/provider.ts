@@ -217,8 +217,8 @@ export function parseModelPin(pin: string, isProvider: (id: string) => boolean):
   return { provider: PROVIDER_ID, modelId: pin };
 }
 
-/** Reads a stored defaultModel record (undefined when absent or malformed). */
-function readDefaultModel(v: any): DefaultModel | undefined {
+/** Reads a stored defaultModel record (undefined when absent or malformed; also a project's, projects.ts). */
+export function readDefaultModel(v: any): DefaultModel | undefined {
   if (!v || typeof v !== "object") return undefined;
   if (typeof v.provider !== "string" || !PROVIDER_REF.test(v.provider) || typeof v.modelId !== "string" || !MODEL_REF_ID.test(v.modelId)) return undefined;
   const out: DefaultModel = { provider: v.provider, modelId: v.modelId };
