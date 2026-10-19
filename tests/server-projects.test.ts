@@ -175,6 +175,12 @@ describe("projects over HTTP", () => {
     expect((await c.post("/api/fs/mkdir", { path: join(tmp, "projC") })).j.code).toBe("path_exists");
     expect((await c.post("/api/fs/mkdir", { path: join(A, "inner") })).status).toBe(201); // inside a project: fine
     expect((await c.post("/api/fs/mkdir", { path: join(home, "data", "x") })).status).toBe(201); // inside piayn's data/: fine
+    // a typed path whose parents are missing ("Create it" in the picker): made with them (mkdir -p), "~" expanded
+    r = await c.post("/api/fs/mkdir", { path: "~/typed/new/deep" });
+    expect([r.status, r.j.path, r.j.display]).toEqual([201, join(testHome, "typed", "new", "deep"), "~/typed/new/deep"]);
+    expect((await c.post("/api/fs/mkdir", { path: "~/typed/new" })).status).toBe(409);
+    expect((await c.post("/api/fs/mkdir", { path: `${tmp}/q1/../q2` })).j.code).toBe("bad_path");
+    expect(existsSync(join(tmp, "q1"))).toBe(false);
     expect((await c.post("/api/fs", {})).status).toBe(405);
   });
 

@@ -314,6 +314,34 @@ describe("browseDirs / makeDir", () => {
     expect(makeDir(join(ph, "newstate"), c).path).toBe(join(ph, "newstate"));
     expect(makeDir(join(ws, "inner"), c).path).toBe(join(ws, "inner"));
     expect(makeDir(join(data, "x"), c).path).toBe(join(data, "x"));
-    expect(codeOf(() => makeDir(join(root, "no", "such"), c))).toBe("404 path_missing");
+  });
+  test("makeDir: creates missing parents too (mkdir -p); the existing part normalised, new names checked", () => {
+    const deep = makeDir(join(root, "no", "such", "deep"));
+    expect(deep.path).toBe(join(root, "no", "such", "deep"));
+    expect(statSync(join(root, "no", "such", "deep")).isDirectory()).toBe(true);
+    expect(codeOf(() => makeDir(join(root, "no", "such")))).toBe("409 path_exists");
+    expect(codeOf(() => makeDir(`${join(root, "no")}/`))).toBe("409 path_exists");
+    // the existing ancestor may go through ".." and symlinks (realpath'd)
+    expect(makeDir(`${root}/b9/../link-to-code/p1/p2`).path).toBe(join(h, "code", "p1", "p2"));
+    // new names: no "." / "..", <= 255 characters; nothing is created on refusal
+    expect(codeOf(() => makeDir(join(root, "m1") + "/../m2"))).toBe("400 bad_path");
+    expect(codeOf(() => makeDir(`${root}/m3/./m4`))).toBe("400 bad_path");
+    expect(codeOf(() => makeDir(join(root, "m5", "x".repeat(256))))).toBe("400 bad_path");
+    expect(codeOf(() => makeDir(`${root}/m6/.`))).toBe("400 bad_path");
+    // NAME_MAX is 255 bytes, not characters: 100 Hangul characters (300 bytes) deeper down are refused up front
+    expect(codeOf(() => makeDir(join(root, "m7", "가".repeat(100))))).toBe("400 bad_path");
+    expect(makeDir(join(root, "m8", "가".repeat(85))).path).toBe(join(root, "m8", "가".repeat(85))); // 255 bytes: fine
+    for (const n of ["m1", "m2", "m3", "m5", "m6", "m7"]) expect(existsSync(join(root, n))).toBe(false);
+    // the deepest existing part must be a folder; a dangling symlink in the way is "exists"
+    expect(codeOf(() => makeDir(join(root, "file.txt", "x", "y")))).toBe("400 not_directory");
+    symlinkSync(join(root, "gone"), join(root, "dangling"));
+    expect(codeOf(() => makeDir(join(root, "dangling", "x")))).toBe("409 path_exists");
+    if (process.getuid?.() !== 0) { // a read-only parent: 403, nothing made
+      const ro = join(root, "ro");
+      mkdirSync(ro);
+      chmodSync(ro, 0o555);
+      try { expect(codeOf(() => makeDir(join(ro, "a", "b")))).toBe("403 path_no_access"); } finally { chmodSync(ro, 0o755); }
+      expect(existsSync(join(ro, "a"))).toBe(false);
+    }
   });
 });

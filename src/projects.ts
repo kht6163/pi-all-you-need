@@ -396,19 +396,37 @@ export function browseDirs(raw: unknown, hidden: boolean, byPath: ReadonlyMap<st
 }
 
 /**
- * Creates one new folder (non-recursive) inside an existing, readable folder (no deny list). 409 path_exists,
- * 404 path_missing (parent), 403 path_no_access. Returns the browse of the new folder.
+ * Creates a folder and any missing folders above it (mkdir -p) under its deepest existing, readable ancestor (no deny
+ * list). Each folder to create must be a plain name (not "." / "..", <= 255 UTF-8 bytes (NAME_MAX), no control
+ * characters), all checked before anything is created; the existing part is normalised like a typed path (realpath,
+ * a directory, readable: 404 / 400 not_directory / 403).
+ * 409 path_exists when the folder itself already exists; a failed create is reported like a browse (EACCES -> 403
+ * path_no_access; folders already made above it stay). Returns the browse of the new folder.
  */
 export function makeDir(raw: unknown, byPath: ReadonlyMap<string, string> = new Map()): BrowseResult {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_INPUT_PATH || CONTROL.test(raw)) throw new ProjectError(400, "bad_path", "the path is not valid");
   const abs = expandTilde(raw);
   if (!isAbsolute(abs)) throw new ProjectError(400, "path_not_absolute", "enter an absolute path");
-  const trimmed = abs.length > 1 ? abs.replace(/\/+$/, "") : abs;
-  const name = basename(trimmed);
-  if (!name || name === "." || name === ".." || name.length > 255 || name.includes("/") || CONTROL.test(name)) throw new ProjectError(400, "bad_path", "the folder name is not valid");
-  const parent = normalizeInputPath(dirname(trimmed));
-  const target = join(parent, name);
-  try { mkdirSync(target); } catch (e: any) {
+  const parts = abs.split("/").filter((x) => x !== "");
+  const last = parts[parts.length - 1];
+  if (last === undefined || last === "." || last === "..") throw new ProjectError(400, "bad_path", "the folder name is not valid");
+  // the deepest existing prefix (followed as the kernel would: "..", symlinks); the rest is created
+  let k = parts.length;
+  while (k > 0) {
+    try { statSync(`/${parts.slice(0, k).join("/")}`); break; } catch { k--; }
+  }
+  const missing = parts.slice(k);
+  if (!missing.length) throw new ProjectError(409, "path_exists", "something with that name already exists");
+  for (const name of missing) { // every new name checked first, so a refusal never leaves a parent folder behind
+    if (name === "." || name === ".." || Buffer.byteLength(name) > 255) throw new ProjectError(400, "bad_path", "the folder name is not valid");
+  }
+  const parent = normalizeInputPath(`/${parts.slice(0, k).join("/")}`);
+  const target = join(parent, ...missing);
+  try {
+    // the first missing folder alone (EEXIST: made meanwhile, or a dangling symlink), then the rest recursively
+    mkdirSync(join(parent, missing[0]!));
+    if (missing.length > 1) mkdirSync(target, { recursive: true });
+  } catch (e: any) {
     if (e?.code === "EEXIST") throw new ProjectError(409, "path_exists", "something with that name already exists");
     throw pathError(e);
   }

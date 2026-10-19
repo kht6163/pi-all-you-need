@@ -382,6 +382,21 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(open).toContain("if (sid && pending && current === sid) addFiles(pending.files, pending.pasted);");
   });
 
+  test("\"Create it\": a typed path that is missing offers .pk-create, which makes it (parents too) and shows the new folder", () => {
+    expect(app).toContain('$("pk-path-form").onsubmit = (e) => { e.preventDefault(); const v = $("pk-path").value.trim(); if (v) pickerGo(v, { typed: true }); };');
+    // only a typed path that is missing gets the button, with the path as typed (the server expands "~" and makes parents)
+    expect(fn("pickerGo")).toContain('setPkMsg(() => pkErr(err), "error", opts.typed && err.code === "path_missing" ? String(path) : undefined);');
+    const msg = fn("setPkMsg");
+    expect(msg).toContain('el("button", "btn btn-sm btn-outline pk-create")');
+    expect(msg).toContain('t("picker.createIt", { path: create })');
+    expect(msg).toContain("b.onclick = () => pickerMkdir(create);");
+    const mk = fn("pickerMkdir");
+    expect(mk).toContain('api("/api/fs/mkdir", { method: "POST", body: JSON.stringify({ path }) })');
+    expect(mk).toContain("p.asked++;"); // an earlier browse must not replace the new folder
+    expect(mk).toContain("showListing(r, { typed: true });");
+    expect(mk).toContain('setPkMsg(() => pkErr(err), "error");'); // a refusal: the error, no second Create button
+    for (const l of I18N_LOCALES) expect(withLocale(l, () => I18N.t("picker.createIt", { path: "~/a/b" }))).toContain("~/a/b");
+  });
   test("the picker's lead line (#pk-lead): shown only when opened by askForProject; translated in every locale", () => {
     const pk = html.slice(html.indexOf('<div id="picker"'));
     expect(pk).toContain('<p id="pk-lead" class="pk-lead" data-i18n="project.addFirst" hidden></p>');
