@@ -35,8 +35,11 @@ export const context = BACKGROUND_CONTEXT;
 //   project's root); every new session stores it. Absent or "default" (sessions of the old default project, before
 //   Stage 2.1i): the project marked legacy in projects.json (legacy.ts migrates at startup; AgentOptions.legacyProject).
 //   An older binary ignores it and runs such a session in its workspace (README "Downgrade").
+// - stoppedTasks: the generation tasks the user stopped (stopSession; the last STOPPED_KEEP), so summarize says
+//   "Stopped." only for a Stop that happened. Absent (sessions stopped before Stage 2.2a's fix): those cut-off answers
+//   read as cut_off.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[] }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -726,6 +729,39 @@ export async function deleteSession(conv: any): Promise<void> {
   });
 }
 
+/** How many stopped generation tasks a session's meta remembers (stoppedTasks); older ones read as cut_off. */
+export const STOPPED_KEEP = 50;
+
+/**
+ * Stop (the abort route, Esc Esc). First record the running generation task in meta.stoppedTasks, read from pi.live in
+ * the same commit, so summarize can tell a Stop from a cut-off it did not cause (Stage 2.2a: a restart whose resumed
+ * generation ends without answering looked exactly like a Stop). onRecorded runs before the abort (the server adds the
+ * task to its open view's set, so the aborted entry never shows as anything else). A failed record never blocks the
+ * Stop. Then pi-durable's abort, which also withdraws every queued message.
+ */
+export async function stopSession(conv: any, onRecorded?: (taskId: number) => unknown): Promise<void> {
+  let task: number | undefined;
+  try {
+    task = await conv.commit(async (tx: any) => {
+      const id = (await tx.doc(LiveDoc, conv.id)).run?.taskId;
+      if (id === undefined) return undefined;
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m.createdAt) return undefined;
+      const kept = (m.stoppedTasks ?? []).filter((t: number) => t !== id);
+      m.stoppedTasks = [...kept, Number(id)].slice(-STOPPED_KEEP);
+      return Number(id);
+    }, context);
+  } catch { task = undefined; }
+  if (task !== undefined) await onRecorded?.(task);
+  await conv.abort(context);
+}
+
+/** The generation tasks recorded as stopped (stopSession), for summarize's opts.stopped. */
+export async function stoppedTasks(agent: Agent, conv: any): Promise<Set<number>> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  return new Set((Array.isArray(meta?.stoppedTasks) ? meta.stoppedTasks : []).map(Number));
+}
+
 /**
  * Withdraw queued (not yet placed) messages: the one with submission id `id`, or all. Returns how many were withdrawn;
  * 0 for an id that was already placed, already withdrawn or belongs to another session (the inbox doc is per
@@ -767,7 +803,11 @@ const userItem = (content: any, entry: any) => {
   return { type: "user", text, attachments };
 };
 
-export type SummarizeOptions = { contextWindow?: (provider: string, modelId: string) => number | undefined };
+export type SummarizeOptions = {
+  contextWindow?: (provider: string, modelId: string) => number | undefined;
+  /** The generation tasks the user stopped (stoppedTasks); without it no cut-off answer reads as "Stopped.". */
+  stopped?: ReadonlySet<number>;
+};
 const n0 = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
 const estimate = (m: any) => { try { return m && typeof m.role === "string" ? estimateMessageTokens(m) : 0; } catch { return 0; } };
 /**
@@ -826,10 +866,27 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
 export function summarize(value: any, opts: SummarizeOptions = {}) {
   const items: any[] = [];
   const tools = new Map<string, any>();
-  const assistant = (message: any, live: boolean, aborted = false) => {
+  const live = value.docs?.["pi.live"] ?? {};
+  // A cut-off answer (stopReason "aborted") looks the same in every case; the task that wrote it and what follows tell
+  // them apart. A fault/orphan: pi-durable's scheduler writes the entry without a task scope (no byTaskId, live.js
+  // settleSchedulerOutcome) -> cut_off. Restart/crash: the resumed generation converts the partial at the start of its
+  // request phase and sends the request again, so the run is still that task or a later answer by it exists ->
+  // resumed. Stop: only on a positive record (opts.stopped, stopSession wrote the run's task before aborting) ->
+  // aborted. Anything else (a resumed generation that ended without answering: no model, a fault before its first
+  // partial; or a Stop from before the record existed) -> cut_off: never "Stopped." without a Stop. Only pi.assistant
+  // entries count as "later": a Stop in a tool round adds aborted tool results by the same task.
+  const lastAnswer = new Map<unknown, number>();
+  (value.entries ?? []).forEach((e: any, i: number) => { if (e?.kind === "pi.assistant" && e.byTaskId !== undefined) lastAnswer.set(e.byTaskId, i); });
+  const cutOff = (entry: any, i: number) => {
+    const by = entry.byTaskId;
+    if (by === undefined) return "cut_off";
+    if (live.run?.taskId === by || (lastAnswer.get(by) ?? -1) > i) return "resumed";
+    return opts.stopped?.has(Number(by)) ? "aborted" : "cut_off";
+  };
+  const assistant = (message: any, isLive: boolean, why?: string) => {
     for (const part of message.content ?? []) {
-      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live, aborted });
-      if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live });
+      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live: isLive });
+      if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live: isLive });
       if (part.type === "toolCall") {
         const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "" };
         tools.set(part.id, tool);
@@ -837,12 +894,15 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
       }
     }
     if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}` });
-    if (message.stopReason === "aborted") items.push({ type: "note", code: "aborted", text: "Answer was cut off (aborted or crashed); it is retried automatically." });
+    if (message.stopReason !== "aborted") return;
+    if (why === "resumed") items.push({ type: "note", code: "resumed", text: "Answer was cut off by a server restart; it was requested again." });
+    else if (why === "aborted") items.push({ type: "note", code: "aborted", text: "Stopped." });
+    else items.push({ type: "note", code: "cut_off", text: "Answer was cut off; it was not retried." });
   };
-  for (const entry of value.entries ?? []) {
+  (value.entries ?? []).forEach((entry: any, i: number) => {
     const message = entry.model?.[0];
     if (entry.kind === "pi.user" || entry.kind === ATTACH_ENTRY_KIND) items.push(userItem(message?.content, entry));
-    else if (entry.kind === "pi.assistant" && message) assistant(message, false);
+    else if (entry.kind === "pi.assistant" && message) assistant(message, false, message.stopReason === "aborted" ? cutOff(entry, i) : undefined);
     else if (entry.kind === "pi.tool-result" && message) {
       const tool = tools.get(message.toolCallId);
       const output = textOf(message.content);
@@ -857,8 +917,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
       if (tool) Object.assign(tool, { status, output }, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
     } else if (entry.kind === "pi.compaction") items.push({ type: "note", code: "compaction", text: "Older messages were summarized." });
     else if (entry.kind === "pi.reset") items.push({ type: "note", code: "reset", text: "Started a fresh context." });
-  }
-  const live = value.docs?.["pi.live"] ?? {};
+  });
   if (live.generation?.message) assistant(live.generation.message, true);
   for (const running of live.tools ?? []) {
     const tool = tools.get(running.callId);

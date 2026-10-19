@@ -4207,12 +4207,12 @@ describe("i18n (web UI languages)", () => {
     expect(withLocale("en", () => UI.requestErrorText("project_unavailable", "x", { reason: "project_missing" }))).toBe("The project folder can't be used: Folder not found");
     for (const l of I18N_LOCALES) withLocale(l, () => {
       for (const c of ["message_too_large", "text_required", "bad_json_body", "input_unscannable", "queue_full", "title_required", "title_too_long", "title_unscannable"]) expect([l, c, UI.requestErrorText(c, "server", { max: 1 })]).not.toEqual([l, c, "server"]);
-      for (const c of ["model_error", "aborted", "compaction", "reset"]) expect([l, c, I18N.has(`note.${c}`)]).toEqual([l, c, true]);
+      for (const c of ["model_error", "aborted", "resumed", "cut_off", "compaction", "reset"]) expect([l, c, I18N.has(`note.${c}`)]).toEqual([l, c, true]);
     });
     // every note summarize() emits carries a code the dictionaries know
     const agentSrc = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
     const noteCodes = [...agentSrc.matchAll(/type: "note", code: "([a-z_]+)"/g)].map((m) => m[1]);
-    expect(noteCodes.sort()).toEqual(["aborted", "compaction", "model_error", "reset"]);
+    expect(noteCodes.sort()).toEqual(["aborted", "compaction", "cut_off", "model_error", "reset", "resumed"]);
     expect(agentSrc).not.toMatch(/type: "note", text:/);
     // yesterday: its own wording (not "loaded Yesterday 11:20 PM"); ko text unchanged
     const now = new Date(2026, 9, 18, 9, 30).getTime(), y = new Date(2026, 9, 17, 23, 20).getTime();
@@ -4285,4 +4285,118 @@ describe("i18n (web UI languages)", () => {
       expect(get("/assets/i18n/ko.js")).toBeUndefined(); // only hashed names are served
     })();
   });
+});
+
+// Stage 2.2a: a cut-off answer (stopReason "aborted") says why. A scheduler-written entry (fault, no byTaskId) ->
+// "cut_off"; after a restart the resumed generation sends the request again, so the run is still that task or a later
+// answer by it exists -> "resumed"; Stop only on a positive record (stopSession puts the run's task in meta.stoppedTasks,
+// summarize gets it as opts.stopped) -> "aborted" ("Stopped."); anything else -> "cut_off", never "Stopped." without a
+// Stop (a resumed generation that ended without answering).
+describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
+  const cut = { role: "assistant", stopReason: "aborted", content: [{ type: "text", text: "partial" }] };
+  const done = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "full" }] };
+  const user = { kind: "pi.user", id: 1, model: [{ role: "user", content: "go" }] };
+  const notes = (s: any) => s.items.filter((i: any) => i.type === "note").map((i: any) => i.code);
+  test("summarize: stop (recorded) / resumed (run still that task, or a later answer by it) / cut_off (no record, no task scope)", async () => {
+    const { summarize } = await import("../src/agent.ts");
+    const a = (id: number, model: any, by?: number) => ({ kind: "pi.assistant", id, ...(by === undefined ? {} : { byTaskId: by }), model: [model] });
+    const st = { stopped: new Set([7]) };
+    expect(notes(summarize({ entries: [user, a(2, cut, 7)], docs: {} }, st))).toEqual(["aborted"]);
+    // no stop record (a resumed generation that ended unanswered: no model, a fault before its first partial; or a Stop
+    // from before the record existed): never "Stopped."
+    expect(notes(summarize({ entries: [user, a(2, cut, 7)], docs: {} }))).toEqual(["cut_off"]);
+    expect(notes(summarize({ entries: [user, a(2, cut, 7)], docs: {} }, { stopped: new Set([8]) }))).toEqual(["cut_off"]);
+    // Stop in a tool round: aborted tool results by the same task follow; still a stop
+    const tr = { kind: "pi.tool-result", id: 3, byTaskId: 7, data: { diagnostics: [{ code: "aborted" }] }, model: [{ role: "toolResult", toolCallId: "x", isError: true, content: [] }] };
+    expect(notes(summarize({ entries: [user, a(2, cut, 7), tr], docs: {} }, st))).toEqual(["aborted"]);
+    // resumed wins over a record: the task went on after this cut (it was stopped later, during the retry)
+    expect(notes(summarize({ entries: [user, a(2, cut, 7)], docs: { "pi.live": { run: { taskId: 7, inputs: [] } } } }, st))).toEqual(["resumed"]);
+    expect(notes(summarize({ entries: [user, a(2, cut, 7), a(3, done, 7)], docs: {} }))).toEqual(["resumed"]);
+    // a later answer by another task (the next message's run) does not make it a restart
+    expect(notes(summarize({ entries: [user, a(2, cut, 7), { ...user, id: 3 }, a(4, done, 9)], docs: { "pi.live": { run: { taskId: 9, inputs: [] } } } }, st))).toEqual(["aborted"]);
+    // no byTaskId (scheduler fault): never "resumed" or "aborted", even with no run (undefined === undefined) or a running other task
+    expect(notes(summarize({ entries: [user, a(2, cut)], docs: {} }, st))).toEqual(["cut_off"]);
+    expect(notes(summarize({ entries: [user, a(2, cut), a(3, done)], docs: { "pi.live": { run: { taskId: 5, inputs: [] } } } }))).toEqual(["cut_off"]);
+    // restarted, then stopped during the retry: the first is "resumed", the second "aborted"
+    expect(notes(summarize({ entries: [user, a(2, cut, 7), a(3, cut, 7)], docs: {} }, st))).toEqual(["resumed", "aborted"]);
+    // the English fallback texts: Stop promises no retry; assistant items carry no aborted flag (the note says why)
+    const s1 = summarize({ entries: [user, a(2, cut, 7)], docs: {} }, st);
+    expect(s1.items.find((i: any) => i.type === "note").text).toBe("Stopped.");
+    expect(s1.items.find((i: any) => i.type === "assistant")).toEqual({ type: "assistant", text: "partial", live: false });
+    expect(summarize({ entries: [user, a(2, cut)], docs: {} }).items.find((i: any) => i.type === "note").text).toBe("Answer was cut off; it was not retried.");
+  });
+
+  test("harness: Stop -> aborted; close mid-answer + reopen -> the same task asks again -> resumed", async () => {
+    process.env.PIAYN_STUB_TPS = "20"; // STUB_LONG:300 stays busy for seconds
+    const A: any = await import("../src/agent.ts");
+    const { openAgent, createSession, getSession, sendMessage, stopSession, stoppedTasks, summarize, context } = A;
+    const dir = join(tmp, "s22a");
+    mkdirSync(dir, { recursive: true });
+    const dbPath = join(dir, "s.sqlite");
+    const open = () => openAgent({ stub: true, dbPath, workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    let agent = await open();
+    let h: any = agent.harness;
+    h.resume();
+    const state = async (c: any) => { const stopped = await stoppedTasks(agent, c); const v = await c.viewState(context); const s = summarize(v.value, { stopped }); v.dispose?.(); return s; };
+    try {
+      const s: any = await createSession(agent, dir);
+      await sendMessage(s, "STUB_LONG:300");
+      await Bun.sleep(800);
+      let recorded: number | undefined;
+      await stopSession(s, (t: number) => { recorded = t; });
+      expect([notes(await state(s)), [...(await stoppedTasks(agent, s))]]).toEqual([["aborted"], [recorded]]);
+      // a bare pi-durable abort (no record) never reads as "Stopped."
+      const q: any = await createSession(agent, dir);
+      await sendMessage(q, "STUB_LONG:300");
+      await Bun.sleep(800);
+      await q.abort(context);
+      expect(notes(await state(q))).toEqual(["cut_off"]);
+      // stopping an idle session records nothing
+      await stopSession(q);
+      expect((await stoppedTasks(agent, q)).size).toBe(0);
+      const r: any = await createSession(agent, dir);
+      const rid = String(r.id);
+      await sendMessage(r, "STUB_LONG:300");
+      await Bun.sleep(800);
+      await h.close(context); // a crash as far as the run is concerned: it is still running in storage
+      agent = await open();
+      h = agent.harness;
+      h.resume();
+      const r2: any = await getSession(agent, rid);
+      // wait until the retry streams (its partial is live), so stopping it cuts a second answer by the same task
+      let during: any;
+      for (let i = 0; i < 100; i++) { during = await state(r2); if (during.items.some((x: any) => x.type === "assistant" && x.live)) break; await Bun.sleep(50); }
+      expect([notes(during), during.busy, during.items.some((x: any) => x.type === "assistant" && x.live)]).toEqual([["resumed"], true, true]);
+      await stopSession(r2); // stopping the retry: the crash cut stays "resumed", the retried attempt reads as a stop
+      expect(notes(await state(r2))).toEqual(["resumed", "aborted"]);
+      delete process.env.PIAYN_STUB_TPS;
+    } finally {
+      delete process.env.PIAYN_STUB_TPS;
+      await h.close(context);
+    }
+  }, 30000);
+
+  test("server: POST /abort records the stop; an open SSE view and GET /state both say \"Stopped.\"", async () => {
+    const h = join(tmp, "s22a-srv");
+    const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB_TPS: "20" });
+    const ctl = new AbortController();
+    try {
+      const B = s.base, O = { origin: B };
+      const id = (await (await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, ...J }, body: PJ })).json()).id;
+      // the view (hub) is open before the Stop: the abort route updates its set, no re-read of meta needed
+      const ev = await fetch(`${B}/api/sessions/${id}/events`, { signal: ctl.signal });
+      const rd = ev.body!.getReader();
+      let buf = "";
+      const pump = (async () => { try { for (;;) { const { value, done } = await rd.read(); if (done) break; buf += new TextDecoder().decode(value); } } catch {} })();
+      expect((await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, ...J }, body: JSON.stringify({ text: "STUB_LONG:300" }) })).status).toBe(202);
+      for (let i = 0; i < 100 && !buf.includes('"live":true'); i++) await Bun.sleep(50);
+      expect((await fetch(`${B}/api/sessions/${id}/abort`, { method: "POST", headers: { ...O, ...J } })).status).toBe(200);
+      for (let i = 0; i < 100 && !buf.includes('"code":"aborted"'); i++) await Bun.sleep(50);
+      expect([buf.includes('"code":"aborted"'), buf.includes('"code":"cut_off"')]).toEqual([true, false]);
+      const st = await (await fetch(`${B}/api/sessions/${id}/state`)).json();
+      expect(notes(st)).toEqual(["aborted"]);
+      ctl.abort();
+      await pump;
+    } finally { ctl.abort(); await s.stop(); }
+  }, 60000);
 });

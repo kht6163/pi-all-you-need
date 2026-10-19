@@ -184,7 +184,9 @@
 
     // notes the server adds to the chat
     "note.model_error": "모델 오류: {message}",
-    "note.aborted": "답변이 중간에 끊겼어요 (중지 또는 중단). 자동으로 다시 시도해요",
+    "note.aborted": "중지했어요",
+    "note.resumed": "서버가 다시 시작되어 답변이 끊겼어요. 답변을 다시 요청했어요",
+    "note.cut_off": "답변이 중간에 끊겼어요. 다시 시도하지 않았어요",
     "note.compaction": "이전 메시지를 요약했어요",
     "note.reset": "새 컨텍스트로 시작했어요",
     "stop": "정지",

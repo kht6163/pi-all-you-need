@@ -171,7 +171,9 @@
 
     // notes the server adds to the chat
     "note.model_error": "模型错误：{message}",
-    "note.aborted": "回答被中断（已停止或崩溃），将自动重试",
+    "note.aborted": "已停止",
+    "note.resumed": "服务器重启导致回答中断，已重新请求回答",
+    "note.cut_off": "回答中断，未重试",
     "note.compaction": "较早的消息已被总结",
     "note.reset": "已开始新的上下文",
     "stop": "停止",

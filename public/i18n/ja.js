@@ -170,7 +170,9 @@
 
     // notes the server adds to the chat
     "note.model_error": "モデルエラー: {message}",
-    "note.aborted": "回答が途中で途切れました (停止またはクラッシュ)。自動的に再試行します",
+    "note.aborted": "停止しました",
+    "note.resumed": "サーバーの再起動で回答が途切れました。回答を再度リクエストしました",
+    "note.cut_off": "回答が途中で途切れました。再試行はしていません",
     "note.compaction": "以前のメッセージを要約しました",
     "note.reset": "新しいコンテキストで開始しました",
     "stop": "停止",

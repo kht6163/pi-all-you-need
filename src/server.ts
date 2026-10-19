@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, stoppedTasks, stopSession, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -398,18 +398,22 @@ export async function serve(opts: ServeOptions) {
 
   // One live view per watched session, shared by all its SSE clients. The hub is created once (promise-cached, so two
   // concurrent first clients cannot each open a view and leak one) and disposed with its last client.
-  type Hub = { view: any; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  // stopped: the session's stopped generation tasks (meta.stoppedTasks, not in the view), loaded once and kept current by
+  // the abort route before it aborts, so summarize sees the Stop on the tick the aborted entry lands.
+  type Hub = { view: any; stopped: Set<number>; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  const summaryOpts = (stopped: ReadonlySet<number>) => ({ contextWindow: agent.contextWindow, stopped });
   const hubs = new Map<string, Promise<Hub>>();
   async function attach(id: string, conv: any, send: (s: string) => void) {
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
+        const stopped = await stoppedTasks(agent, conv);
         const view = await conv.viewState(context);
-        const h: Hub = { view, clients: new Set(), latest: JSON.stringify(summarize(view.value, agent)) };
+        const h: Hub = { view, stopped, clients: new Set(), latest: JSON.stringify(summarize(view.value, summaryOpts(stopped))) };
         const unsub = view.subscribe(() => {
           h.timer ??= setTimeout(() => {
             h.timer = undefined;
-            const next = JSON.stringify(summarize(h.view.value, agent));
+            const next = JSON.stringify(summarize(h.view.value, summaryOpts(h.stopped)));
             if (next === h.latest) return;
             h.latest = next;
             for (const c of h.clients) c(next);
@@ -939,8 +943,9 @@ export async function serve(opts: ServeOptions) {
         }
       }
       if (m[2] === "state" && req.method === "GET") {
+        const stopped = await stoppedTasks(agent, conv);
         const view = await conv.viewState(context);
-        const s = summarize(view.value, agent);
+        const s = summarize(view.value, summaryOpts(stopped));
         view.dispose?.();
         return json(200, { ...s, projectId: await sessionProject(agent, conv) });
       }
@@ -1026,9 +1031,12 @@ export async function serve(opts: ServeOptions) {
         }
       }
       // Stop. pi-durable's Conversation.abort also withdraws every queued message (steer and followUp; queued writes
-      // stay), so Stop discards the queue too; the UI says so.
+      // stay), so Stop discards the queue too; the UI says so. stopSession records the stopped task first (note "Stopped.").
       if (m[2] === "abort" && req.method === "POST") {
-        await conv.abort(context);
+        // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
+        await stopSession(conv, async (task) => {
+          for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
+        });
         return json(200, { ok: true });
       }
       // Withdraw queued messages: one (/queue/<submission id>) or all (/queue) -> {withdrawn: n}; 0 for one id means it

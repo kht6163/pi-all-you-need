@@ -170,7 +170,9 @@
 
     // notes the server adds to the chat
     "note.model_error": "Model error: {message}",
-    "note.aborted": "Answer was cut off (aborted or crashed); it is retried automatically.",
+    "note.aborted": "Stopped.",
+    "note.resumed": "Answer was cut off by a server restart; it was requested again.",
+    "note.cut_off": "Answer was cut off; it was not retried.",
     "note.compaction": "Older messages were summarized.",
     "note.reset": "Started a fresh context.",
     "stop": "Stop",
