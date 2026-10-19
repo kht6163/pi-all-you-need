@@ -352,6 +352,7 @@ export function maskingModels<M extends object>(models: M): M {
 //                         turns thinking on for these sessions, so the thinking guard can be observed)
 //   "STUB_REASONING"   -> "reasoning=<reasoning option it was called with, or off>" (checks --thinking end to end)
 //   "STUB_CWD"         -> "cwd=<the system prompt's cwd section>" (the folder the model is told it works in)
+//   "STUB_CONTEXT"     -> "context=<the system prompt's project_context section, or (none)>" (AGENTS.md / CLAUDE.md)
 //   "STUB_CODE:<js>"   -> calls codemode with <js> as the script (the rest of the message, newlines kept)
 //   "STUB_TOOLS"       -> "tools=<offered tool names, comma-separated> codemode=<yes|no>" (the <codemode> section)
 //   anything else      -> "stub reply: <the input>"
@@ -396,6 +397,11 @@ function stubReply(context: any, options?: any) {
     const texts = [String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map((m: any) => `${textOfMsg(m)}\n${m.sections?.cwd ?? ""}`)];
     const found = [...texts.join("\n").matchAll(/<cwd>\n([\s\S]*?)\n<\/cwd>/g)];
     return fauxAssistantMessage(`cwd=${found.length ? found[found.length - 1][1] : "(none)"}`);
+  }
+  if (input.trim() === "STUB_CONTEXT") { // like STUB_CWD, for the project_context section
+    const texts = [String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map((m: any) => `${textOfMsg(m)}\n${m.sections?.project_context ?? ""}`)];
+    const found = [...texts.join("\n").matchAll(/<project_context>\n([\s\S]*?)\n<\/project_context>/g)];
+    return fauxAssistantMessage(`context=${found.length ? found[found.length - 1][1] : "(none)"}`);
   }
   const code = /^STUB_CODE:([\s\S]+)$/.exec(input.trim());
   if (code) return fauxAssistantMessage(fauxToolCall("codemode", { code: code[1] }), { stopReason: "toolUse" });

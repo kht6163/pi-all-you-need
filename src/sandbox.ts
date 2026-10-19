@@ -639,6 +639,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
   return new Proxy(inner, {
     get(target, prop, receiver) {
       if (prop === "piaynHome") return homePath;
+      if (prop === "piaynRoot") return rootReal; // the project folder (context-files.ts never reads above it)
       const value = Reflect.get(target, prop, receiver);
       if (typeof value !== "function") return value;
       const name = String(prop);

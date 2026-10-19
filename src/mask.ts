@@ -96,6 +96,8 @@ export function registerSecret(value: string | undefined, label = "a secret valu
     known.add(value);
     return true;
 }
+/** How many exact values are known (it only grows): a cache of masked text (context-files.ts) is redone when it changed. */
+export function knownSecretCount(): number { return known.size; }
 /** Labels (never values) of registered secrets that were too short to be masked; cleared when read. */
 export function takeShortSecretWarnings(): string[] {
     return shortLabels.splice(0);

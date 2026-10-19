@@ -230,6 +230,18 @@ describe("projects over HTTP", () => {
     expect((await tool(c, sa, "read", { path: "toB/b-secret.txt" })).status).toBe("error");
   }, 120000);
 
+  test("the project's AGENTS.md is in the system prompt (project_context, masked); a project without one has none", async () => {
+    writeFileSync(join(A, "AGENTS.md"), `Project A rules: run make check.\nkey sk-ant-api03-${"K".repeat(40)}\n`);
+    try {
+      await c.post(`/api/sessions/${sa}/messages`, { text: "STUB_CONTEXT" });
+      const t = (await waitReply(c, sa, "context=")).text;
+      expect(t).toContain("Project instructions from the project's context files");
+      expect(t).toContain(`<file path="${realpathSync(A)}/AGENTS.md">\nProject A rules: run make check.`);
+      expect(t).not.toContain("K".repeat(40));
+      await c.post(`/api/sessions/${sb}/messages`, { text: "STUB_CONTEXT" });
+      expect((await waitReply(c, sb, "context=")).text).toBe("context=(none)");
+    } finally { rmSync(join(A, "AGENTS.md"), { force: true }); }
+   }, 60000);
   test("uploads land in the project: A/.piayn/uploads/<id>; thumbnails", async () => {
     let r = await c.post(`/api/sessions/${sa}/uploads`, { name: "pic.png", data: PNG_1x1 });
     expect([r.status, r.j.path]).toEqual([201, `.piayn/uploads/${sa}/pic.png`]);

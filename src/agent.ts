@@ -14,6 +14,7 @@ import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/p
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
+import { createContextFiles } from "./context-files.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 
 export const context = BACKGROUND_CONTEXT;
@@ -129,6 +130,7 @@ export async function openAgent(opts: AgentOptions) {
   const codemode = createCodemodeRuntime({ ...opts.codemode, log: opts.log });
   const maxNested = opts.codemode?.maxNestedCalls ?? MAX_NESTED_CALLS;
   const ct = new Map<string, any>(CodingTools.tools!.map((t: any) => [t.name, t]));
+  const contextFiles = createContextFiles();
   const piayn = defineExtension({
     name: "piayn",
     // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
@@ -175,6 +177,16 @@ export async function openAgent(opts: AgentOptions) {
           opts.netNote ?? "",
         ].join("\n");
       }, { tag: false }),
+      // The project's AGENTS.md / CLAUDE.md files (context-files.ts), from the cwd up to the project root (env.piaynRoot,
+      // sandbox.ts), read on the host and masked; cached on mtime so the text is the same between turns. None: no section.
+      section("project_context", (input: any) => {
+        const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
+        if (!cwd) return undefined;
+        try { return contextFiles(cwd, String(input?.env?.piaynRoot ?? cwd)); } catch (e: any) {
+          opts.log(`project context files for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
+          return undefined;
+        }
+      }),
       // the folder the tools actually run in (the env built for this request: the session's project), not the stored
       // conversation cwd, which may name a folder the session is no longer bound to
       section("cwd", (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "")),
