@@ -188,7 +188,7 @@ describe("slash command wiring (source checks)", () => {
   });
   test("submit: a known command runs before anything is sent; every command has a runner", () => {
     const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
-    expect(sub.indexOf("parseCommand(text.value)")).toBeGreaterThan(0);
+    expect(sub.indexOf("parseCommand(expandPastes(text.value, pastesOf(current)))")).toBeGreaterThan(0);
     expect(sub.indexOf("runCommand(command, text.value)")).toBeLessThan(sub.indexOf("/messages`"));
     expect(sub.indexOf("runCommand(command, text.value)")).toBeLessThan(sub.indexOf("providerReady"));
     const run = app.slice(app.indexOf("const COMMAND_RUN = {"), app.indexOf("async function runCommand("));
@@ -211,7 +211,7 @@ describe("slash command wiring (source checks)", () => {
   });
   test("while a message is being sent: commands are parsed first, /stop runs, the others say why they wait", () => {
     const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
-    expect(sub.indexOf("parseCommand(text.value)")).toBeLessThan(sub.indexOf("if (sending) return;"));
+    expect(sub.indexOf("parseCommand(expandPastes(text.value, pastesOf(current)))")).toBeLessThan(sub.indexOf("if (sending) return;"));
     const rc = app.slice(app.indexOf("async function runCommand("), app.indexOf("function clearCommandText("));
     expect(rc).toContain('if (cmd.name !== "stop") { notice(() => t("cmd.busy", { name: cmd.name }), "info"); return; }');
     expect(rc.indexOf("if (sending) {")).toBeLessThan(rc.indexOf("sending = true;"));

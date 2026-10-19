@@ -2519,19 +2519,20 @@
     } catch { return false; }
   }
   /**
-   * Remove stored drafts of sessions not in `keepIds` (deleted elsewhere: another tab, browser or the CLI, while this page
-   * was closed), so piayn.draft.* keys do not pile up toward the quota. The caller passes complete lists only (neither
-   * list at the server's cap). The "new" draft always stays. Returns how many were removed.
+   * Remove stored drafts (and their pastes, Stage 2.5n) of sessions not in `keepIds` (deleted elsewhere: another tab,
+   * browser or the CLI, while this page was closed), so piayn.draft.* / piayn.pastes.* keys do not pile up toward the
+   * quota. The caller passes complete lists only (neither list at the server's cap). The "new" ones always stay. Returns how many were removed.
    */
   function pruneDrafts(storage, keepIds) {
     try {
       if (!storage || typeof storage.key !== "function") return 0;
-      const keep = new Set([...(keepIds || [])].filter(Boolean).map((id) => draftKey(id)));
-      keep.add(draftKey(null));
+      const ids = [...(keepIds || [])].filter(Boolean);
+      const keep = new Set([...ids.map((id) => draftKey(id)), ...ids.map((id) => pastesKey(id))]);
+      keep.add(draftKey(null)); keep.add(pastesKey(null));
       const stale = [];
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i);
-        if (typeof k === "string" && k.startsWith("piayn.draft.") && !keep.has(k)) stale.push(k);
+        if (typeof k === "string" && (k.startsWith("piayn.draft.") || k.startsWith("piayn.pastes.")) && !keep.has(k)) stale.push(k);
       }
       for (const k of stale) storage.removeItem(k);
       return stale.length;
@@ -2583,6 +2584,74 @@
     if (key !== "ArrowDown" || !state || v.slice(at).includes("\n")) return null;
     const index = state.index - 1;
     return index < 0 ? { state: null, text: state.draft } : { state: { index, draft: state.draft }, text: list[index] };
+  }
+
+  // ---- long pastes and long messages (Stage 2.5n; adapted from pi-pocket (MIT) composer.js expandPastes and
+  // transcript.js Collapsible). A paste over PASTE_LINES lines or PASTE_CHARS characters goes into the composer as a
+  // "[Pasted #n: 300 lines]" token; the text itself is kept per session (memory + piayn.pastes.<sid|new>) and put back
+  // in the token's place when the message is sent. The token is ASCII English in every UI language, so it still
+  // matches after a language switch (and a typed "[Pasted #n]" of a known n expands too, as in pi-pocket).
+  const PASTE_LINES = 20, PASTE_CHARS = 1000;
+  const PASTED = /\[Pasted #(\d+)(?::[^\]\n]*)?\]/g;
+  /** Long enough to go in as a placeholder (a trailing newline is not a line of its own). */
+  function isLongPaste(value) {
+    const v = String(value ?? "");
+    return v.length > PASTE_CHARS || v.replace(/\n$/, "").split("\n").length > PASTE_LINES;
+  }
+  /** The composer token for paste `n`: its line count, or its length when it is one long line. */
+  function pasteLabel(n, value) {
+    const v = String(value ?? ""), lines = v.replace(/\n$/, "").split("\n").length;
+    return `[Pasted #${n}: ${lines > 1 ? `${lines} lines` : `${v.length} chars`}]`;
+  }
+  /** The next free paste number of a session's pastes ({n: text}). */
+  function nextPasteId(pastes) {
+    return Math.max(0, ...Object.keys(pastes || {}).map(Number).filter((n) => Number.isInteger(n))) + 1;
+  }
+  /** The message with each known token replaced by its paste; an unknown number stays as typed. */
+  function expandPastes(text, pastes) {
+    const have = pastes || {};
+    return String(text ?? "").replace(PASTED, (whole, n) => (Object.hasOwn(have, n) && typeof have[n] === "string" ? have[n] : whole));
+  }
+  /** The pastes whose token is still in `text` (a deleted token drops its paste). Same object when nothing went. */
+  function keptPastes(pastes, text) {
+    const have = pastes || {}, keys = Object.keys(have);
+    if (!keys.length) return have;
+    const used = new Set([...String(text ?? "").matchAll(PASTED)].map((m) => m[1]));
+    if (keys.every((k) => used.has(k))) return have;
+    const out = {};
+    for (const k of keys) if (used.has(k)) out[k] = have[k];
+    return out;
+  }
+  /** Some token in `text` stands for a known paste (the composer's hint line). */
+  function hasPastes(text, pastes) {
+    const have = pastes || {};
+    if (!Object.keys(have).length) return false;
+    for (const m of String(text ?? "").matchAll(PASTED)) if (Object.hasOwn(have, m[1])) return true;
+    return false;
+  }
+  /** The localStorage key of a session's pastes; no session: "new" (as draftKey). */
+  function pastesKey(sid) { return `piayn.pastes.${sid ? String(sid) : "new"}`; }
+  function readPastes(storage, sid) {
+    try {
+      const v = JSON.parse((storage && storage.getItem(pastesKey(sid))) || "{}");
+      const out = {};
+      if (v && typeof v === "object" && !Array.isArray(v)) for (const [k, s] of Object.entries(v)) if (/^\d+$/.test(k) && typeof s === "string") out[k] = s;
+      return out;
+    } catch { return {}; }
+  }
+  /** Store a session's pastes (none removes the key). false: storage refused it (the composer still has them in memory). */
+  function writePastes(storage, sid, pastes) {
+    try {
+      if (!storage) return false;
+      if (!Object.keys(pastes || {}).length) storage.removeItem(pastesKey(sid)); else storage.setItem(pastesKey(sid), JSON.stringify(pastes));
+      return true;
+    } catch { return false; }
+  }
+  /** A user message this long shows folded, with "Show more" (pi-pocket folds at 600 characters). */
+  const FOLD_CHARS = 600, FOLD_LINES = 15;
+  function longMessage(text) {
+    const v = String(text ?? "");
+    return v.length > FOLD_CHARS || v.split("\n").length > FOLD_LINES;
   }
 
   /**
@@ -2764,6 +2833,7 @@
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,
     DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
+    PASTE_LINES, PASTE_CHARS, isLongPaste, pasteLabel, nextPasteId, expandPastes, keptPastes, hasPastes, pastesKey, readPastes, writePastes, FOLD_CHARS, FOLD_LINES, longMessage,
     readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
     COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
     planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount,

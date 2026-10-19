@@ -169,7 +169,7 @@ describe("composer drafts / history / focus in the page (source checks)", () => 
     expect(prune).toContain("sessionListFull(sessionList)");
     expect(prune).toContain("sessionListFull(archived)");
     const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
-    expect(submit).toContain("rememberSent(store(), value)");
+    expect(submit).toContain("rememberSent(store(), full)"); // the sent text, pastes expanded (Stage 2.5n)
     expect(submit).toContain("writeDraft(store(), sid,");
     expect(fn("showNewDraft")).toContain("readDraft(store(), null)");
     // attachments stay in memory: nothing about them goes to storage

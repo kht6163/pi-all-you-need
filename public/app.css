@@ -232,6 +232,11 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 /* queued input: only the bubble is dimmed, so the mode label and the withdraw button stay readable */
 .msg-user.queued{ flex-direction:column; align-items:flex-end; gap:4px; }
 .msg-user.queued .bubble{ opacity:.6; outline:1px dashed var(--border-strong); outline-offset:-1px; }
+/* a long user message (Stage 2.5n): its first lines, fading out, until Show more */
+.bubble.long.folded{ max-height:calc(8 * 1.5em + 20px); overflow:hidden; -webkit-mask-image:linear-gradient(to bottom, #000 calc(100% - 3em), transparent); mask-image:linear-gradient(to bottom, #000 calc(100% - 3em), transparent); }
+/* one that fits after all (app.js foldFits: no fade, no Show more) */
+.bubble.long.folded.fits{ -webkit-mask-image:none; mask-image:none; }
+.msg-user > .msg-more{ margin-top:2px; padding:2px 4px; }
 .q-meta{ display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-subtle); }
 .q-meta .i{ width:12px; height:12px; }
 .q-withdraw{ display:inline-grid; place-items:center; width:28px; height:28px; border-radius:var(--r-full); color:var(--fg-muted); }
@@ -449,6 +454,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .queue-count{ margin-left:auto; }
 .link-btn{ font-size:13px; color:var(--fg-muted); text-decoration:underline; }
 .esc-hint{ max-width:var(--col); margin:0 auto var(--s-2); font-size:13px; color:var(--fg-muted); }
+.paste-hint{ margin:2px 0 0; font-size:12px; color:var(--fg-muted); }
 /* plan mode (Stage 2.5f): the bar above the composer while it is on, the composer's chip (pressed while on) */
 .plan-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--accent); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg); }
 .plan-bar > .i{ width:16px; height:16px; color:var(--accent); flex:none; }

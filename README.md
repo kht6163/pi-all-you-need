@@ -876,6 +876,12 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   attachments only. The agent gets the paths in a note (with the original names); images also as images when the
   model takes them, otherwise a gray notice says only the paths were sent (the paperclip tooltip says so too). Sent
   messages show image thumbnails (a link opens the full image) and file chips above the bubble.
+- **Long pastes and long messages**: pasted text over 1000 characters or 20 lines goes into the composer as a
+  `[Pasted #1: 300 lines]` token (a hint line says so); the text is kept with the session's draft (in this browser's
+  `localStorage`, so a reload keeps it) and goes out in full in the token's place when the message is sent (commands
+  too). The text is kept until the message is sent, so a token deleted and brought back (undo, cut and paste) still
+  expands. A sent message over 600 characters or 15 lines shows folded to its first lines, with Show more / Show less
+  (only when it does not fit anyway); find in session unfolds it.
 - **Busy input**: while the agent works (or something is queued) a 끼어들기 / 대기열 toggle shows above the composer
   (remembered in `localStorage` `piayn-busy-mode`; default 끼어들기, the old behavior; also set in settings > general).
   Enter sends in the selected

@@ -42,6 +42,30 @@ let newDraftShown = false; // the "new" draft is put into the empty no-session c
 let draftsPruned = false; // stale piayn.draft.* keys are removed once per load (refreshSessions)
 // the open composer's draft: while ↑/↓ shows a recalled text, the typed one is kept aside in browsing.draft
 const composerDraft = () => (browsing ? browsing.draft : text.value);
+// Stage 2.5n: long pastes. A paste over PASTE_LINES / PASTE_CHARS goes into the box as a "[Pasted #n: 300 lines]" token
+// (lib.js pasteLabel); its text is kept per session here and in localStorage (piayn.pastes.<sid|new>, next to the
+// draft, so a reload keeps both) and replaces the token when the message is sent (expandPastes). A token deleted from
+// the box keeps its paste until the message is sent (keepPastes then): undo, redo, cut + paste and a drag inside the box
+// bring the token back and it still expands; nothing is dropped before that, so a paste number is never reused for
+// another text meanwhile (nextPasteId). A command run or a forgotten session drops them with its draft.
+const { isLongPaste, pasteLabel, nextPasteId, expandPastes, keptPastes, hasPastes, readPastes, writePastes, longMessage } = window.PiaynLib;
+const pastes = new Map(); // session id (null: no session open) -> { n: text }; read from storage on first use
+function pastesOf(sid) {
+  const k = sid || null;
+  if (!pastes.has(k)) pastes.set(k, readPastes(store(), k));
+  return pastes.get(k);
+}
+function setPastes(sid, obj) {
+  const k = sid || null;
+  pastes.set(k, obj);
+  // a full quota only loses the stored copy (the box still has the token and this tab the text): say so once per paste
+  if (!writePastes(store(), k, obj) && Object.keys(obj).length) notice(() => t("composer.pasteNotKept"), "info");
+}
+/** Drop the pastes of `sid` whose token is no longer in `value` (that session's composer text). */
+function keepPastes(sid, value) {
+  const have = pastesOf(sid), kept = keptPastes(have, value);
+  if (kept !== have) setPastes(sid, kept);
+}
 const MAX_ATTACH = 10;
 // Settings (#settings/<tab>; see the settings section near the end). page: "chat" or "settings" (the dialog over the
 // app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
@@ -520,6 +544,7 @@ async function refreshSessions() {
     if (draftFor === checked) { clearTimeout(draftTimer); draftFor = undefined; }
     texts.delete(checked);
     writeDraft(store(), checked, "");
+    setPastes(null, pastesOf(checked)); setPastes(checked, {}); // its pastes go with the text (Stage 2.5n)
     history.replaceState(null, "", location.pathname + location.search);
   }
   renderSessions();
@@ -1090,6 +1115,9 @@ function forgetSession(id, render = true) {
   texts.delete(id);
   if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; }
   writeDraft(store(), id, ""); // its stored draft goes with it
+  // and its pastes (Stage 2.5n); the open one's go with its text, which stays in the composer as the no-session draft
+  if (current === id) setPastes(null, pastesOf(id));
+  setPastes(id, {});
   if (current !== id) { if (render) renderSessions(); return; }
   if (events) events.close();
   events = null; current = null; lastState = null;
@@ -1132,7 +1160,7 @@ function openSession(id, title) {
     text.value = texts.get(id) ?? readDraft(store(), id); // memory first (storage lags by the debounce)
     autosize();
   } else if (opened && !text.value) { text.value = readDraft(store(), id); autosize(); } // the first session after a load
-  else if (opened) { writeDraft(store(), id, text.value); writeDraft(store(), null, ""); } // typed with no session open: moves in
+  else if (opened) { writeDraft(store(), id, text.value); writeDraft(store(), null, ""); setPastes(id, pastesOf(null)); setPastes(null, {}); } // typed with no session open: moves in (its pastes too)
   if (opened) { texts.delete(id); browsing = null; } // restored into the composer (or replaced by text typed with no session open)
   current = id;
   shownFor = id;
@@ -1224,6 +1252,44 @@ function commandBubble(cmd, expanded) {
   b.append(el("div", "cmd-typed", cmd.typed), d);
   return b;
 }
+/**
+ * A user message's bubble (Stage 2.5n): a long one (lib.js longMessage) shows folded to its first lines, with Show more /
+ * Show less under it (adapted from pi-pocket (MIT) transcript.js Collapsible). The whole text stays in the DOM (find in
+ * session, copy, ↑ read it); a refill keeps an opened one open while its text is the same (n.__unfolded). longMessage
+ * only picks the candidates: a folded one that turns out to fit (a wide column: 601 characters may be 7 lines) shows
+ * whole, without the fade or the button (foldFits, re-checked as its width changes).
+ */
+function userBubble(n, value) {
+  const b = el("div", "bubble", value);
+  if (!longMessage(value)) return [b];
+  const open = n.__unfolded === value;
+  b.classList.add("long");
+  b.classList.toggle("folded", !open);
+  const more = el("button", "link-btn msg-more", t(open ? "chat.showLess" : "chat.showMore"));
+  more.type = "button";
+  more.setAttribute("aria-expanded", String(open));
+  if (foldWatch) foldWatch.observe(b);
+  return [b, more];
+}
+// a long bubble's size changes (put in the log, the window or the column resized): does the folded text fit after all?
+const foldWatch = typeof ResizeObserver === "function" ? new ResizeObserver((list) => { for (const x of list) foldFits(x.target); }) : null;
+/** A folded long bubble whose text fits its max-height: no fade (.fits) and no Show more. */
+function foldFits(b) {
+  if (!b.isConnected) { foldWatch.unobserve(b); return; } // left the log (refilled, another session)
+  if (!b.classList.contains("folded") || !b.clientHeight) return; // opened, or hidden (a folded group): nothing to measure
+  const fits = b.scrollHeight <= b.clientHeight + 2;
+  b.classList.toggle("fits", fits);
+  const more = b.parentElement && b.parentElement.querySelector(":scope > .msg-more");
+  if (more) more.hidden = fits;
+}
+function setUserFold(u, open) {
+  const b = u.querySelector(":scope > .bubble.long"), more = u.querySelector(":scope > .msg-more");
+  if (!b || !more) return;
+  u.__unfolded = open ? u.__text : null;
+  b.classList.toggle("folded", !open);
+  more.textContent = t(open ? "chat.showLess" : "chat.showMore");
+  more.setAttribute("aria-expanded", String(open));
+}
 function fillItem(n, item) {
   // the stored entry it shows (find in session, Stage 2.5i: a match is placed by its entryId and type)
   if (typeof item.entryId === "number" && !item.queued) { n.dataset.eid = String(item.entryId); n.dataset.itype = item.type; }
@@ -1240,7 +1306,7 @@ function fillItem(n, item) {
     // a scheduled message (Stage 2.5k): a quiet mark above it
     if (item.scheduled) { const mk = el("div", "sched-mark"); mk.append(icon("clock"), el("span", "", t("sched.mark"))); kids.push(mk); }
     if (cmd) kids.push(commandBubble(cmd, item.text));
-    else if (item.text || !atts.length) kids.push(el("div", "bubble", item.text));
+    else if (item.text || !atts.length) kids.push(...userBubble(n, item.text || ""));
     const when = item.queued ? null : timeNode(item.at);
     // a stored message (Stage 2.3f): Edit (edit and send again in a new session) and Resend (its menu: this model,
     // another one) in a quiet row with the time; the new session forks just before this message
@@ -1453,6 +1519,8 @@ $("log").addEventListener("click", async (e) => {
   if (w) { if (!w.disabled && current) withdraw(`queue/${w.dataset.qid}`, w, false); return; }
   const fk = e.target.closest(".ans-fork");
   if (fk) { openForkMenu(fk, fk.closest(".msg-assistant").__entryId); return; }
+  const mo = e.target.closest(".msg-more");
+  if (mo) { const u = mo.closest(".msg-user"); setUserFold(u, mo.getAttribute("aria-expanded") !== "true"); return; }
   const ed = e.target.closest(".msg-edit");
   if (ed) { const u = ed.closest(".msg-user"); editAndResend(current, u.__entryId, u.__text); return; }
   const rs = e.target.closest(".msg-resend, .note-retry");
@@ -1963,6 +2031,7 @@ async function findGo(i, load) {
   }
   for (const n of $("log").querySelectorAll("[data-find]")) if (n !== node) delete n.dataset.find;
   node.dataset.find = "1";
+  if (node.classList.contains("msg-user")) setUserFold(node, true); // a folded long message (Stage 2.5n)
   // unfold what hides it: its tool-call group (kept open, as a click would), its own card, inner folds holding the hit
   for (let p = node.parentElement; p && p !== $("log"); p = p.parentElement) {
     if (p.classList.contains("tool-group") && !p.classList.contains("open")) { groupChoice.set(groupChoiceKey(p), true); showGroup(p, true); }
@@ -2364,6 +2433,7 @@ function syncComposer() {
   $("queue-bar").hidden = !busy && queuedCount === 0;
   $("queue-count").textContent = queuedCount ? t("queue.count", { count: queuedCount }) : "";
   $("withdraw-all").hidden = queuedCount === 0;
+  $("paste-hint").hidden = !hasPastes(text.value, pastesOf(current)); // Stage 2.5n
   text.placeholder = !providerReady ? blocked : busy ? t(busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
 }
 // steer / follow-up: Enter sends in the selected mode (no extra key chord: Tab is focus navigation, Alt/Ctrl+Enter
@@ -2752,6 +2822,7 @@ function clearCommandText(sid, typed) {
       texts.delete(sid);
       if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
       writeDraft(store(), sid, "");
+      setPastes(sid, {});
     }
     return;
   }
@@ -2762,13 +2833,15 @@ function clearCommandText(sid, typed) {
   browsing = null;
   if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
   writeDraft(store(), sid, "");
+  setPastes(sid, {});
 }
 
 $("form").onsubmit = async (e) => {
   e.preventDefault();
   // a known "/name" runs in the app instead of being sent (slash commands); anything else, "/usr/bin/x" too, is a message.
   // Before the sending check: /stop works while a message is on its way, the others say why they wait (runCommand).
-  const command = parseCommand(text.value);
+  // (pasted text is put back first: "/schedule in 1h [Pasted #1: …]" schedules the text; the box's own text clears it)
+  const command = parseCommand(expandPastes(text.value, pastesOf(current)));
   if (command) { await runCommand(command, text.value); return; }
   closeCommands(); // a template / skill typed out ("/review"): it is a message, sent as typed (the server expands it)
   if (sending) return;
@@ -2781,6 +2854,8 @@ $("form").onsubmit = async (e) => {
   if (!current && creating) { try { await creating; } catch { /* ensureSession below tries again */ } }
   if (sending) return; // another submit went first while this one waited
   const value = text.value, atts = draft();
+  // what goes out: the box with its paste tokens replaced (read now: a new session takes the "new" pastes over below)
+  const full = expandPastes(value, pastesOf(current));
   if (atts.some((a) => a.status === "reading" || a.status === "uploading")) { notice(() => t("send.waitUpload")); return; }
   if (atts.some((a) => a.status === "error")) { notice(() => t("send.fixFailed")); return; }
   const done = atts.filter((a) => a.status === "done");
@@ -2791,8 +2866,8 @@ $("form").onsubmit = async (e) => {
   try {
     // (attachments imply an open session: addFiles created it). ensureSession, not an inline POST: a file dropped while
     // this create is in flight joins the same session.
-    const sid = current || await ensureSession(rawTitle(value.slice(0, 80)));
-    const body = { text: value, requestId: uuid(), whenBusy: busyMode };
+    const sid = current || await ensureSession(rawTitle(full.slice(0, 80)));
+    const body = { text: full, requestId: uuid(), whenBusy: busyMode };
     if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
     const res = await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
     if (text.value === value) { text.value = ""; autosize(); browsing = null; } // clear only after the server accepted it
@@ -2802,7 +2877,9 @@ $("form").onsubmit = async (e) => {
       if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
       writeDraft(store(), sid, sid === current ? "" : texts.get(sid) || "");
     }
-    rememberSent(store(), value);
+    // the sent pastes go; a token typed again meanwhile keeps its own
+    keepPastes(sid, sid === current ? composerDraft() : texts.get(sid) || "");
+    rememberSent(store(), full);
     // exactly the sent attachments leave the draft (files added meanwhile stay)
     const sent = new Set(done.map((a) => a.key));
     if (done.length) { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !sent.has(a.key))); renderAttachments(); }
@@ -3026,13 +3103,26 @@ function upload(sid, a) {
 $("attach").onclick = () => $("file-input").click();
 $("file-input").onchange = () => { const files = [...$("file-input").files]; $("file-input").value = ""; addFiles(files, false); };
 // Pasted files (screenshots): uploaded as attachments. When the clipboard also has text (e.g. copied from an office
-// app, which adds a picture of it), the text is pasted as usual too.
+// app, which adds a picture of it), the text is pasted as usual too. A long text goes in as a token (Stage 2.5n).
 text.addEventListener("paste", (e) => {
   const files = [...((e.clipboardData && e.clipboardData.files) || [])];
-  if (!files.length) return;
-  if (!e.clipboardData.getData("text/plain")) e.preventDefault();
-  addFiles(files, true);
+  const value = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+  if (files.length) { if (!value) e.preventDefault(); addFiles(files, true); }
+  if (value && isLongPaste(value)) { e.preventDefault(); insertPaste(value); }
 });
+/** Put a long paste in as "[Pasted #n: …]" at the caret; the text is kept (pastesOf) until the message is sent. */
+function insertPaste(value) {
+  const have = pastesOf(current), n = nextPasteId(have);
+  setPastes(current, { ...have, [n]: value });
+  const label = pasteLabel(n, value);
+  // insertText keeps the browser's undo; where it is not supported, setRangeText and the input event by hand
+  let done = false;
+  try { done = document.execCommand("insertText", false, label); } catch {}
+  if (!done || !text.value.includes(label)) {
+    text.setRangeText(label, text.selectionStart, text.selectionEnd, "end");
+    text.dispatchEvent(new Event("input"));
+  }
+}
 // Drag and drop anywhere in the window (a drop that misses the composer must never navigate to the file).
 const hasFiles = (e) => !!e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
 addEventListener("dragover", (e) => {
