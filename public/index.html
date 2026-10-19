@@ -67,6 +67,7 @@
     <symbol id="i-corner-left-up" viewBox="0 0 24 24"><path d="M14 9 9 4 4 9"/><path d="M20 20h-7a4 4 0 0 1-4-4V4"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
     <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
     <symbol id="i-file-diff" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6M12 13V7M9 17h6"/></symbol>
     <symbol id="i-log-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol>
   </defs>
@@ -125,6 +126,7 @@
       <div class="menu-sep" role="separator"></div>
       <button type="button" role="menuitem" data-act="instructions"><svg class="i"><use href="#i-file"/></svg><span data-i18n="menu.instructions"></span></button>
       <button type="button" role="menuitem" data-act="plan"><svg class="i"><use href="#i-list-checks"/></svg><span></span></button>
+      <button type="button" role="menuitem" data-act="goal"><svg class="i"><use href="#i-target"/></svg><span data-i18n="menu.goal"></span></button>
       <button type="button" role="menuitem" data-act="compact"><svg class="i"><use href="#i-shrink"/></svg><span data-i18n="menu.compact"></span></button>
       <button type="button" role="menuitem" data-act="reset"><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="menu.reset"></span></button>
       <div class="menu-sep" role="separator"></div>
@@ -158,6 +160,8 @@
       <span id="wt-pill" class="pill wt-pill" hidden><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><span id="wt-branch" class="wt-branch"></span></span>
       <!-- the session's own instructions are set: opens the editor (#ctx-dialog) -->
       <button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden></button>
+      <!-- the session's "done when" goal (Stage 2.5j): its command and checks; opens the goal editor (#ctx-dialog) -->
+      <button id="goal-chip" class="pill goal-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-target"/></svg><span id="goal-chip-text" class="goal-chip-text"></span></button>
       <!-- the usage meter is a button: a click offers a manual compaction (#ctx-dialog) -->
       <button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></button>
       <!-- the open session's Changes (Stage 2.5a): its count of changed files as a badge; opens #changes -->

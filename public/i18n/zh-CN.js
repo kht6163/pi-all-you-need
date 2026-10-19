@@ -829,5 +829,32 @@
     "find.thinking": "思考",
     "find.note": "提示",
     "find.tool": "工具",
+    // 完成条件 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 完成条件提示
+    "menu.goal": "完成条件…",
+    "cmd.until": "持续工作，直到检查命令（如 bun test）通过（最多检查 5 次）",
+    "cmd.until.args": "[命令]",
+    "goal.chip": "完成条件：{command}", // SHORT
+    "goal.chipTries": "完成条件（{tries}/{max}）：{command}", // SHORT
+    "goal.chipChecking": "正在检查：{command}", // SHORT
+    "goal.chipTitle": "完成条件 {command}：每次回答后运行，失败时智能体继续工作（已检查 {tries}/{max} 次）。点击可修改或取消。",
+    "goal.title": "完成条件 — {title}",
+    "goal.lead": "智能体每次回答后，都会在会话的文件夹（沙箱内）运行此命令。退出码为 0 即完成；否则智能体会收到输出的末尾并继续工作，最多检查 5 次。",
+    "goal.leadDrop": "留空即可取消完成条件。停止也会取消。",
+    "goal.leadStop": "停止会取消完成条件。",
+    "goal.label": "检查命令",
+    "goal.placeholder": "bun test",
+    "goal.save": "设置", // SHORT
+    "goal.set": "智能体会持续工作，直到 {command} 通过",
+    "goal.dropped": "已取消完成条件",
+    "err.bad_goal": "请输入需要通过的命令，例如 bun test",
+    "err.goal_secret": "命令中包含机密值",
+    "err.goal_masked": "命令中仍有被隐藏的部分（[REDACTED]）；请重新输入实际值或删除这些部分后再保存",
+    "note.goal_set": "完成条件：持续工作，直到 {command} 通过（最多检查 {max, plural, other {# 次}}）。",
+    "note.goal_dropped": "已取消完成条件 {command}。",
+    "note.goal_met": "{command} 已通过（第 {tries}/{max} 次检查）：完成条件已满足。",
+    "note.goal_gave_up": "{command} 检查 {max, plural, other {# 次}}后仍然失败：已停止检查。",
+    "note.goal_failed": "{command} 失败（退出码 {code}，第 {tries}/{max} 次检查）；智能体继续工作。",
+    "note.goal_cut_off": "{command} 的检查被服务器重启中断（第 {tries}/{max} 次）；下次回答后会再次运行。",
+    "note.goal_output": "查看输出", // SHORT
   };
 })(typeof window !== "undefined" ? window : globalThis);

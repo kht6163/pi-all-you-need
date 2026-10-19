@@ -828,5 +828,32 @@
     "find.thinking": "思考",
     "find.note": "お知らせ",
     "find.tool": "ツール",
+    // 完了条件 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 完了条件のお知らせ
+    "menu.goal": "完了条件…",
+    "cmd.until": "bun test などのチェックコマンドが通るまで続けます (最大 5 回)",
+    "cmd.until.args": "[コマンド]",
+    "goal.chip": "完了条件: {command}", // SHORT
+    "goal.chipTries": "完了条件 ({tries}/{max}): {command}", // SHORT
+    "goal.chipChecking": "チェック中: {command}", // SHORT
+    "goal.chipTitle": "完了条件 {command}: 回答のたびに実行し、失敗している間はエージェントが作業を続けます ({max} 回中 {tries} 回チェック済み)。クリックで変更・解除します。",
+    "goal.title": "完了条件 — {title}",
+    "goal.lead": "エージェントが回答するたびに、このコマンドをセッションのフォルダ (サンドボックス内) で実行します。終了コード 0 なら完了です。それ以外は出力の末尾がエージェントに渡され、作業を続けます。チェックは最大 5 回です。",
+    "goal.leadDrop": "空にすると完了条件を解除します。停止しても解除されます。",
+    "goal.leadStop": "停止すると完了条件は解除されます。",
+    "goal.label": "チェックコマンド",
+    "goal.placeholder": "bun test",
+    "goal.save": "設定", // SHORT
+    "goal.set": "{command} が通るまでエージェントが作業を続けます",
+    "goal.dropped": "完了条件を解除しました",
+    "err.bad_goal": "通るべきコマンドを入力してください (例: bun test)",
+    "err.goal_secret": "コマンドに秘密の値が含まれています",
+    "err.goal_masked": "コマンドに隠された部分 ([REDACTED]) が残っています。実際の値を入力し直すか、その部分を削除してから保存してください",
+    "note.goal_set": "完了条件: {command} が通るまで続けます (最大 {max, plural, other {# 回}} チェック)。",
+    "note.goal_dropped": "完了条件 {command} を解除しました。",
+    "note.goal_met": "{command} が通りました ({max} 回中 {tries} 回目): 完了条件を満たしました。",
+    "note.goal_gave_up": "{command} は {max, plural, other {# 回}}チェックしても失敗しました: チェックを止めました。",
+    "note.goal_failed": "{command} が失敗しました (終了コード {code}、{max} 回中 {tries} 回目)。エージェントは作業を続けます。",
+    "note.goal_cut_off": "サーバーの再起動で {command} のチェックが中断されました ({max} 回中 {tries} 回目)。次の回答の後にもう一度実行します。",
+    "note.goal_output": "出力を表示", // SHORT
   };
 })(typeof window !== "undefined" ? window : globalThis);

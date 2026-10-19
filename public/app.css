@@ -999,14 +999,22 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .cx-foot{ display:flex; justify-content:space-between; gap:var(--s-2); font-size:12px; color:var(--fg-muted); }
 .cx-msg{ color:var(--danger); text-align:right; overflow-wrap:anywhere; }
 .cx-count.over{ color:var(--danger); }
-/* the compaction note's summary, folded under the note */
+/* the compaction note's summary (and a goal check's output), folded under the note */
 .note details.summary{ margin-top:var(--s-1); font-style:normal; }
 .note details.summary > summary{ cursor:pointer; color:var(--fg-muted); width:fit-content; }
 .note .summary-text{ margin-top:var(--s-1); padding:var(--s-2) var(--s-3); border-left:2px solid var(--border-strong); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); max-height:50vh; overflow:auto; }
+.note .summary-text.check-output{ font:12px/1.5 var(--font-mono); }
 .note .summary-text:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
 /* the reset note's handoff, under the note */
 .note .handoff{ margin-top:var(--s-1); padding:var(--s-2) var(--s-3); border-left:2px solid var(--border-strong); font-style:normal; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); }
 .instr-chip{ cursor:pointer; }
+/* the "done when" goal (Stage 2.5j): command and checks in the header, cut with an ellipsis; accent while it checks */
+.goal-chip{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; cursor:pointer; }
+.goal-chip .i{ width:12px; height:12px; flex:none; }
+.goal-chip-text{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.goal-chip.checking{ color:var(--accent); }
+.goal-chip:hover, .goal-chip:focus-visible{ color:var(--fg); }
+@media (max-width: 599px){ .goal-chip-text{ display:none; } .goal-chip{ padding:4px 6px; } } /* phones: the mark only (the title keeps its room); a tap opens the editor with the command */
 /* the session's git worktree (Stage 2.3b): its branch in the header, a small branch mark in its sidebar row */
 .wt-pill{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; font-family:var(--font-mono); }
 .wt-pill .i{ width:12px; height:12px; }

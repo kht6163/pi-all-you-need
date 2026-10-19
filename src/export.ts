@@ -67,9 +67,11 @@ function userMarkdown(item: any): string {
   return lines.join("\n");
 }
 
-/** A server note (its English text) with what it carries: a compaction's summary folded, a reset's handoff below. */
+/** A server note (its English text) with what it carries: a compaction's summary or a goal check's output folded, a reset's handoff below. */
 function noteMarkdown(item: any): string {
   if (typeof item.summary === "string" && item.summary) return `<details><summary>${escHtml(String(item.text ?? ""))}</summary>\n\n${fence(item.summary)}\n\n</details>`;
+  // a goal check's output (Stage 2.5j: goal_failed, goal_gave_up), folded the same way
+  if (typeof item.output === "string" && item.output) return `<details><summary>${escHtml(String(item.text ?? ""))}</summary>\n\n${fence(item.output)}\n\n</details>`;
   if (item.code === "reset") return ["---", "_New context._", typeof item.handoff === "string" ? item.handoff : ""].filter((s) => s !== "").join("\n\n");
   return item.code === "model_error" ? `> ${String(item.text ?? "").replace(/\n/g, "\n> ")}` : `_${String(item.text ?? "").trim()}_`;
 }

@@ -99,6 +99,11 @@ describe.skipIf(!bwrapAvailable())("ProjectSandboxes.run / git", async () => {
     expect(u.stdout).toBe("가�");
     expect(u.truncated).toBe(true);
     expect((await run(sb, ["printf", "%s", "가나다"], { maxBytes: 9 })).truncated).toBe(false);
+    // keepTail (a goal check's output, Stage 2.5j): the last maxBytes instead
+    const tl = await run(sb, ["bash", "-c", "head -c 300000 /dev/zero | tr '\\0' a; echo END"], { maxBytes: 1000, keepTail: true });
+    expect([tl.code, tl.stdout.length, tl.stdout.endsWith("aaaEND\n"), tl.truncated]).toEqual([0, 1000, true, true]);
+    const small = await run(sb, ["printf", "%s", "short"], { maxBytes: 1000, keepTail: true });
+    expect([small.stdout, small.truncated]).toEqual(["short", false]);
   }, 30000);
 
   test("timeout and abort kill the whole sandbox (grandchildren included)", async () => {

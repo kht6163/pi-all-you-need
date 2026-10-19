@@ -17,9 +17,9 @@ const names = (list: any[]) => list.map((c) => c.name);
 
 describe("lib.js slash commands", () => {
   test("the registry: the built-in commands, each needing a session but help", () => {
-    expect(names(UI.COMMANDS)).toEqual(["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "plan", "help"]);
+    expect(names(UI.COMMANDS)).toEqual(["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "plan", "until", "help"]);
     expect(UI.COMMANDS.filter((c: any) => !c.session).map((c: any) => c.name)).toEqual(["help"]);
-    expect(UI.COMMANDS.filter((c: any) => c.args).map((c: any) => c.name)).toEqual(["compact", "reset", "model", "thinking", "plan"]);
+    expect(UI.COMMANDS.filter((c: any) => c.args).map((c: any) => c.name)).toEqual(["compact", "reset", "model", "thinking", "plan", "until"]);
   });
 
   test("parseCommand: only known names; paths and unknown names stay messages; argument-less commands take no text", () => {

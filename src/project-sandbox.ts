@@ -144,6 +144,8 @@ export type RunOptions = {
   timeoutMs?: number;
   /** Bytes kept of stdout and of stderr, each (default RUN_MAX_BYTES); the rest is read and dropped (truncated). */
   maxBytes?: number;
+  /** Keep the last maxBytes of each stream instead of the first (a check's failures are at its end; goals.ts). */
+  keepTail?: boolean;
   /** Written to the command's stdin, which is otherwise /dev/null (a prompt never waits for input). */
   stdin?: string | Uint8Array;
   /** Extra environment variables (names [A-Za-z_][A-Za-z0-9_]*), set over the sandbox's allowlisted environment. */
@@ -213,14 +215,23 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
     let kept = 0;
     // keeps draining past the cap, so the command never blocks on a full pipe and its exit status stays meaningful
     for await (const chunk of stream) {
+      if (opts.keepTail) {
+        // the newest chunks, dropping whole old ones while the rest still holds maxBytes (cut exactly below)
+        parts.push(chunk);
+        kept += chunk.length;
+        while (parts.length > 1 && kept - parts[0]!.length >= maxBytes) { kept -= parts.shift()!.length; truncated = true; }
+        continue;
+      }
       if (kept >= maxBytes) { if (chunk.length) truncated = true; continue; }
       const take = Math.min(chunk.length, maxBytes - kept);
       if (take < chunk.length) truncated = true;
       parts.push(take === chunk.length ? chunk : chunk.subarray(0, take));
       kept += take;
     }
-    // decoded once, from bytes: a cut multi-byte character becomes U+FFFD at the end only
-    return new TextDecoder().decode(Buffer.concat(parts));
+    let bytes = Buffer.concat(parts);
+    if (opts.keepTail && bytes.length > maxBytes) { bytes = bytes.subarray(bytes.length - maxBytes); truncated = true; }
+    // decoded once, from bytes: a cut multi-byte character becomes U+FFFD at the cut only
+    return new TextDecoder().decode(bytes);
   };
   try {
     const [stdout, stderr, code] = await Promise.all([collect(proc.stdout as ReadableStream<Uint8Array>), collect(proc.stderr as ReadableStream<Uint8Array>), proc.exited]);

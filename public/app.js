@@ -74,7 +74,7 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor } = window.PiaynLib;
-const { planToggle, planProposed, latestAnswerAt, restartedServer } = window.PiaynLib;
+const { planToggle, planProposed, latestAnswerAt, restartedServer, goalChip } = window.PiaynLib;
 
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
@@ -886,6 +886,7 @@ $("session-menu").addEventListener("click", (e) => {
   else if (b.dataset.act === "compact") compactDialog(s.id);
   else if (b.dataset.act === "reset") resetDialog(s.id);
   else if (b.dataset.act === "plan") setPlan(s.id, !planOn(s.id)).catch(() => {});
+  else if (b.dataset.act === "goal") editGoal(s.id);
 });
 $("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
 addEventListener("resize", () => closeMenu(false));
@@ -1103,6 +1104,7 @@ function forgetSession(id, render = true) {
   liveSeen = undefined; syncLiveTimer();
   $("meter").hidden = true;
   $("instr-chip").hidden = true;
+  $("goal-chip").hidden = true;
   changeCounts.delete(id);
   if (ch && ch.sid === id) closeChanges();
   syncChangesBtn();
@@ -1157,6 +1159,7 @@ function openSession(id, title) {
   setView(true);
   $("meter").hidden = true; // until the new session's state arrives
   $("instr-chip").hidden = true;
+  $("goal-chip").hidden = true;
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
   refreshSessionModel(); // the chip: this session's own model or the default
   // desktop: the composer is ready to type in (a phone would pop its keyboard over the transcript)
@@ -1292,6 +1295,17 @@ function fillItem(n, item) {
     body.setAttribute("role", "region");
     body.setAttribute("aria-label", t("note.compaction_summary"));
     d.append(el("summary", "", t("note.compaction_summary")), body);
+    n.replaceChildren(el("div", "", shown), d);
+    return;
+  }
+  // a goal check (Stage 2.5j): the note, then the end of the check's output, folded the same way (monospace)
+  if (item.type === "note" && typeof item.output === "string" && item.output) {
+    const d = el("details", "summary");
+    const body = el("div", "summary-text check-output", item.output);
+    body.tabIndex = 0;
+    body.setAttribute("role", "region");
+    body.setAttribute("aria-label", t("note.goal_output"));
+    d.append(el("summary", "", t("note.goal_output")), body);
     n.replaceChildren(el("div", "", shown), d);
     return;
   }
@@ -2295,6 +2309,7 @@ function render(state) {
   setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting);
   renderMeter(state.usage);
   $("instr-chip").hidden = !state.instructions;
+  syncGoal(state);
   watchCompaction(state);
   // the footer shows the server's default (the next message's model, /api/me), not this session's last one
   $("title").title = current ? `#${current}${state.model && state.model !== lastModel ? ` · ${t("session.lastModel", { model: state.model })}` : ""}` : "";
@@ -2652,6 +2667,11 @@ const COMMAND_RUN = {
     const on = planToggle(arg, planOn(sid));
     if (on === null) return () => t("cmd.planArgs");
     await setPlan(sid, on);
+  },
+  // /until <command>: set the goal; /until alone opens the goal editor (its current command, or empty)
+  until: async (arg, sid) => {
+    if (!String(arg ?? "").trim()) { editGoal(sid); return; }
+    await postGoal(sid, { command: arg });
   },
   export: (arg, sid) => exportSession(knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }),
   // the popup lists them all, with what they do (without a session too: those needing one are marked off)
@@ -5464,6 +5484,62 @@ $("plan-approve").onclick = async () => {
     if (err.message !== "unauthorized" || err.code) notice(() => t("plan.approveFailed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally { planApproving = false; syncPlan(); }
 };
+
+// ---- "done when" goals (Stage 2.5j; POST /api/sessions/:id/goal {command} | {clear}, src/goals.ts). The state's goal
+// {command, tries, max, at, checking?} (absent: none) comes with /state and the SSE state; the list row has goal: true.
+// After each of the agent's answers the server runs the command; the transcript's goal notes say how it went. The
+// header's #goal-chip shows it (lib.js goalChip) and opens the editor (#ctx-dialog: empty drops it), as do the session
+// ⋯ menu and /until [command]. Stop drops it (server).
+/** The goal chip for the open session's state. */
+function syncGoal(state) {
+  const chip = $("goal-chip"), c = current ? goalChip(state) : null;
+  chip.hidden = !c;
+  if (!c) return;
+  const txt = t(c.key, c.params);
+  if ($("goal-chip-text").textContent !== txt) $("goal-chip-text").textContent = txt;
+  chip.classList.toggle("checking", c.key === "goal.chipChecking");
+  chip.title = t("goal.chipTitle", c.params);
+  chip.setAttribute("aria-label", `${txt}. ${chip.title}`); // (on phones only the mark shows)
+}
+/** Set (`{command}`) or drop (`{clear: true}`) session `sid`'s goal; a notice says so. Throws the request's error. */
+async function postGoal(sid, body) {
+  const r = await api(`/api/sessions/${sid}/goal`, { method: "POST", body: JSON.stringify(body) });
+  // the answer's goal until the stream's state brings it
+  if (sid === current && lastState) { lastState = { ...lastState }; if (r.goal) lastState.goal = r.goal; else delete lastState.goal; syncGoal(lastState); }
+  if (body.clear) { if (r.changed) notice(() => t("goal.dropped"), "info"); }
+  else notice(() => t("goal.set", { command: r.goal ? r.goal.command : "" }), "info");
+  refreshSessions().catch(() => {});
+  return r;
+}
+/**
+ * The goal editor: the session's command (the open one's from its state, another's fetched first: GET /state), empty
+ * drops it. The command comes display-masked: sent back unchanged it is not posted (the server would keep the stored
+ * one anyway; an edit that keeps [REDACTED] parts is refused, goal_masked).
+ */
+async function editGoal(id) {
+  let g = null;
+  if (id === current && lastState) g = lastState.goal || null;
+  else {
+    try { g = (await api(`/api/sessions/${id}/state`)).goal || null; }
+    catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
+  }
+  const name = sessionName(id);
+  openCtxDialog({
+    title: () => t("goal.title", { title: name }),
+    lead: () => [["", t("goal.lead")], ["cf-note", t(g ? "goal.leadDrop" : "goal.leadStop")]],
+    label: () => t("goal.label"),
+    placeholder: () => t("goal.placeholder"),
+    ok: () => t("goal.save"),
+    max: GOAL_MAX, text: g ? g.command : "",
+    submit: async (text) => {
+      if (!text.trim() && !g) return () => t("err.bad_goal");
+      if (g && text.trim() === g.command) return; // unchanged
+      try { await postGoal(id, text.trim() ? { command: text } : { clear: true }); } catch (err) { return cxFailed(err); }
+    },
+  });
+}
+const GOAL_MAX = 2000; // goals.ts MAX_GOAL_COMMAND
+$("goal-chip").onclick = () => { if (current) editGoal(current); };
 
 // ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
 // instructions | compact | reset). Opened from the session ⋯ menu, the usage meter (compact) and the instructions chip.

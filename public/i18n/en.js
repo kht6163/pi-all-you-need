@@ -828,5 +828,32 @@
     "find.thinking": "Thinking",
     "find.note": "Note",
     "find.tool": "Tool",
+    // "done when" goals (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, the goal notes
+    "menu.goal": "Done when…",
+    "cmd.until": "Keep going until a check command passes, such as bun test (5 checks at most)",
+    "cmd.until.args": "[command]",
+    "goal.chip": "Until: {command}", // SHORT
+    "goal.chipTries": "Until ({tries}/{max}): {command}", // SHORT
+    "goal.chipChecking": "Checking: {command}", // SHORT
+    "goal.chipTitle": "Done when {command} passes: it runs after each answer, and while it fails the agent keeps going ({tries} of {max} checks used). Click to change or drop it.",
+    "goal.title": "Done when — {title}",
+    "goal.lead": "After each of the agent's answers, this command runs in the session's folder (in the sandbox). Exit code 0: done. Otherwise the agent gets the end of its output and keeps going, 5 checks at most.",
+    "goal.leadDrop": "Leave it empty to drop the goal. Stop drops it too.",
+    "goal.leadStop": "Stop drops the goal.",
+    "goal.label": "Check command",
+    "goal.placeholder": "bun test",
+    "goal.save": "Set goal", // SHORT
+    "goal.set": "The agent keeps going until {command} passes",
+    "goal.dropped": "Goal dropped",
+    "err.bad_goal": "Say which command has to pass, such as bun test",
+    "err.goal_secret": "The command holds a secret value",
+    "err.goal_masked": "Hidden parts ([REDACTED]) are still in the command; type the real values again or remove them, then save",
+    "note.goal_set": "Goal: keep going until {command} passes ({max, plural, one {# check} other {# checks}} at most).",
+    "note.goal_dropped": "Dropped the goal {command}.",
+    "note.goal_met": "{command} passes (check {tries} of {max}): the goal is met.",
+    "note.goal_gave_up": "{command} still fails after {max, plural, one {# check} other {# checks}}: stopped checking.",
+    "note.goal_failed": "{command} failed (exit code {code}, check {tries} of {max}); the agent keeps going.",
+    "note.goal_cut_off": "{command} was cut off by a server restart (check {tries} of {max}); it runs again after the next answer.",
+    "note.goal_output": "Show the output", // SHORT
   };
 })(typeof window !== "undefined" ? window : globalThis);

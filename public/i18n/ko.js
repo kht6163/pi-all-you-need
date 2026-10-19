@@ -842,5 +842,32 @@
     "find.thinking": "생각",
     "find.note": "알림",
     "find.tool": "도구",
+    // 완료 조건 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 완료 조건 알림
+    "menu.goal": "완료 조건…",
+    "cmd.until": "bun test 같은 검사 명령이 통과할 때까지 계속해요 (최대 5번 검사)",
+    "cmd.until.args": "[명령]",
+    "goal.chip": "완료 조건: {command}", // SHORT
+    "goal.chipTries": "완료 조건 ({tries}/{max}): {command}", // SHORT
+    "goal.chipChecking": "검사 중: {command}", // SHORT
+    "goal.chipTitle": "완료 조건 {command}: 답할 때마다 실행하고, 실패하는 동안 에이전트가 계속 작업해요 ({max}번 중 {tries}번 검사함). 눌러서 바꾸거나 없애요.",
+    "goal.title": "완료 조건 — {title}",
+    "goal.lead": "에이전트가 답할 때마다 이 명령을 세션 폴더에서(샌드박스 안에서) 실행해요. 종료 코드가 0이면 끝이에요. 아니면 에이전트가 출력의 끝부분을 받아 계속 작업해요. 검사는 최대 5번이에요.",
+    "goal.leadDrop": "비워 두면 완료 조건을 없애요. 중지해도 없어져요.",
+    "goal.leadStop": "중지하면 완료 조건이 없어져요.",
+    "goal.label": "검사 명령",
+    "goal.placeholder": "bun test",
+    "goal.save": "설정", // SHORT
+    "goal.set": "완료 조건을 정했어요. 이 명령이 통과할 때까지 에이전트가 계속 작업해요: {command}",
+    "goal.dropped": "완료 조건을 없앴어요",
+    "err.bad_goal": "통과해야 할 명령을 입력해 주세요 (예: bun test)",
+    "err.goal_secret": "명령에 비밀 값이 들어 있어요",
+    "err.goal_masked": "명령에 가려진 부분([REDACTED])이 남아 있어요. 실제 값을 다시 입력하거나 그 부분을 지운 뒤 저장하세요",
+    "note.goal_set": "완료 조건을 정했어요: {command} (통과할 때까지 계속, 최대 {max, plural, other {#번}} 검사).",
+    "note.goal_dropped": "완료 조건을 없앴어요: {command}.",
+    "note.goal_met": "{command} 통과 ({max}번 중 {tries}번째 검사): 완료 조건을 채웠어요.",
+    "note.goal_gave_up": "{max, plural, other {#번}} 검사해도 실패해서 검사를 멈췄어요: {command}.",
+    "note.goal_failed": "{command} 실패 (종료 코드 {code}, {max}번 중 {tries}번째 검사): 에이전트가 계속 작업해요.",
+    "note.goal_cut_off": "서버 재시작으로 {command} 검사가 끊겼어요 ({max}번 중 {tries}번째). 다음 답 뒤에 다시 실행해요.",
+    "note.goal_output": "출력 보기", // SHORT
   };
 })(typeof window !== "undefined" ? window : globalThis);

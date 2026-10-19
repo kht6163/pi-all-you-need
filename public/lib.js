@@ -1449,6 +1449,8 @@
     no_such_change: "err.no_such_change", not_revertible: "err.not_revertible", git_failed: "err.git_failed",
     // plan mode (POST /api/sessions/:id/plan {approve}; session_busy above)
     plan_off: "err.plan_off",
+    // "done when" goals (POST /api/sessions/:id/goal; text_too_long, input_unscannable above)
+    bad_goal: "err.bad_goal", goal_secret: "err.goal_secret", goal_masked: "err.goal_masked",
     bad_find_query: "find.badQuery",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
@@ -2164,6 +2166,7 @@
     { name: "changes", session: true },
     { name: "export", session: true },
     { name: "plan", args: true, session: true },
+    { name: "until", args: true, session: true },
     { name: "help" },
   ];
   /** The command a composer text runs, { name, arg, command }, or null for a message to the model. */
@@ -2250,6 +2253,18 @@
       return it && it.type === "assistant" && !it.queued && typeof it.at === "number" ? it.at : undefined;
     }
     return undefined;
+  }
+  // ---- "done when" goals (Stage 2.5j): the state's goal {command, tries, max, at, checking?} (absent: none) ------------
+  /**
+   * What the goal chip says: {key, params} of its text (goal.chipChecking while a check runs in a working session,
+   * goal.chipTries once a check failed, else goal.chip), or null without a goal.
+   */
+  function goalChip(state) {
+    const g = state && state.goal;
+    if (!g || typeof g.command !== "string" || !g.command) return null;
+    const params = { command: g.command, tries: Number(g.tries) || 0, max: Number(g.max) || 5 };
+    if (state.busy && typeof g.checking === "number") return { key: "goal.chipChecking", params };
+    return { key: params.tries > 0 ? "goal.chipTries" : "goal.chip", params };
   }
   /**
    * Settings > General > Restart server (Stage 2.5g): whether an /api/me answer comes from a new server process (its
@@ -2557,7 +2572,7 @@
     DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
     readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
     COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
-    planToggle, planProposed, latestAnswerAt, restartedServer,
+    planToggle, planProposed, latestAnswerAt, restartedServer, goalChip,
     findNeedle, findRanges, findStep, findTarget, findWho, findCount };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

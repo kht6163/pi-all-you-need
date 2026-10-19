@@ -1,7 +1,7 @@
 // The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, Harness, hook, InboxDoc, LiveDoc, section, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, section, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
@@ -19,6 +19,7 @@ import { createContextFiles } from "./context-files.ts";
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
+import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 
 export const context = BACKGROUND_CONTEXT;
@@ -53,10 +54,13 @@ export const context = BACKGROUND_CONTEXT;
 // - plan: plan mode (Stage 2.5f, plan.ts) {on: true, at}: while on, the plan_mode section tells the model to plan and
 //   beforeTool blocks what would change something. Removed when it goes off (setPlanMode, approvePlan). A fork starts
 //   with it off (fork: "initial"; forkSession copies only its own fields).
+// - goal: the session's "done when" check (Stage 2.5j, goals.ts) {command, tries, max, at, counted?, checking?}: after
+//   each final answer the goal hook runs it (AgentOptions.runGoalCheck). Removed when it passes, after MAX_CHECKS
+//   failed checks, by Stop, or by the user (setGoal / clearGoal). A fork starts without one.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 export type SessionWorktree = { path: string; branch: string; source: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -113,6 +117,16 @@ export type AgentOptions = {
   extraExtensions?: Extension[];
   /** Prompt templates and skills (prompts.ts, Stage 2.5e): the project's skills go into the skills section. Absent: none. */
   commands?: CommandSources;
+  /**
+   * Runs a session's goal check (Stage 2.5j, goals.ts; the server: project-sandbox.ts run() in the session's project and
+   * folder): `output` is stdout and stderr together, RAW (the hook exec-masks it), at most its end; `code` null when it
+   * was killed (timeout, `signal`). Absent: goals are never checked (a goal can still be set).
+   */
+  runGoalCheck?: (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => Promise<{ code: number | null; output: string; timedOut: boolean }>;
+  /** How long a goal check may run (default goals.ts CHECK_TIMEOUT_MS; tests shorten it). */
+  goalTimeoutMs?: number;
+  /** Called after the goal hook changed a session's goal (the server pushes the new state to its open streams). */
+  onGoal?: (conversationId: string) => void;
 };
 /**
  * Thinking levels `piayn serve --thinking` accepts (pi-ai's list). "off" sends no reasoning option at all. The level a
@@ -180,6 +194,117 @@ export async function openAgent(opts: AgentOptions) {
   const maxNested = opts.codemode?.maxNestedCalls ?? MAX_NESTED_CALLS;
   const ct = new Map<string, any>(CodingTools.tools!.map((t: any) => [t.name, t]));
   const contextFiles = createContextFiles();
+  // ---- "done when" goals (Stage 2.5j, goals.ts; adapted from pi-pocket (MIT) extensions/goals.ts onYield) ----
+  // The harness is opened below (the extension must exist first); the hook only runs once it is.
+  let harnessRef: any;
+  /** The goal checks running now, by session: Stop (cancelGoalCheck) kills one at once. */
+  const goalChecks = new Map<string, AbortController>();
+  const goalTimeout = opts.goalTimeoutMs ?? CHECK_TIMEOUT_MS;
+  // the server is shutting down (closeGoals): a check its sandbox stop killed is no result
+  let goalsClosing = false;
+  class GoalShutdownCut extends Error {}
+  /**
+   * A check killed by the shutdown: wait (at most 10 s) until the harness closing aborts the hook, then throw. A phase
+   * that throws while the harness closes leaves its task as it was (pi-durable scheduler #run), so after the restart the
+   * hook runs again and finds the started memo: the check is cut off, not run again, and not counted as a failure.
+   */
+  const shutdownCut = async (signal: AbortSignal | undefined): Promise<never> => {
+    if (signal && !signal.aborted) await new Promise<void>((r) => { const t = setTimeout(r, 10_000); signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
+    throw new GoalShutdownCut("goal check cut off by the server's shutdown");
+  };
+  /** Change a session's goal in one commit (not under the session lock: the hook runs inside a run, which a locked action may be waiting for). */
+  const goalCommit = async <T>(id: string, change: (m: any) => T): Promise<T | undefined> => {
+    const conv = await harnessRef.conversation(id as any, context).catch(() => undefined);
+    if (!conv) return undefined;
+    return conv.commit(async (tx: any) => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m.createdAt || m.deletedAt) return undefined;
+      return change(m);
+    }, context);
+  };
+  /** One check, run (or, after a restart that cut one off, not run again). undefined: Stop cancelled it. */
+  const runGoal = async (id: string, meta: any, command: string, signal: AbortSignal | undefined): Promise<GoalCheck | undefined> => {
+    const ac = new AbortController();
+    const abort = () => ac.abort();
+    signal?.addEventListener("abort", abort);
+    goalChecks.get(id)?.abort();
+    goalChecks.set(id, ac);
+    const started = Date.now();
+    await goalCommit(id, (m) => { if (m.goal?.command === command) m.goal.checking = started; });
+    opts.onGoal?.(id);
+    try {
+      if (signal?.aborted) return undefined;
+      if (goalsClosing) return await shutdownCut(signal);
+      const r = await opts.runGoalCheck!({ conversationId: id, projectId: meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) || null : undefined, cwd: meta?.worktree?.path }, command, { signal: ac.signal, timeoutMs: goalTimeout });
+      if (goalsClosing) return await shutdownCut(signal);
+      if (ac.signal.aborted) return undefined;
+      const why = r.timedOut ? `It did not finish within ${goalTimeout >= 60_000 ? `${Math.round(goalTimeout / 60_000)} minute(s)` : `${Math.round(goalTimeout / 1000)} second(s)`}.` : "";
+      return { command, passed: r.code === 0, code: r.code ?? -1, tail: checkTail(r.output, why) };
+    } catch (e: any) {
+      // shutdownCut's throw (above) must reach the harness: its wait ends with the hook's abort, which also aborted ac
+      if (e instanceof GoalShutdownCut) throw e;
+      if (goalsClosing) return await shutdownCut(signal);
+      if (ac.signal.aborted) return undefined;
+      return { command, passed: false, code: -1, tail: checkTail("", `The check could not run: ${maskExec(String(e?.message ?? e)).slice(0, 300)}`) };
+    } finally {
+      signal?.removeEventListener("abort", abort);
+      if (goalChecks.get(id) === ac) goalChecks.delete(id);
+      await goalCommit(id, (m) => { if (m.goal?.checking === started) delete m.goal.checking; }).catch(() => {});
+      opts.onGoal?.(id);
+    }
+  };
+  /**
+   * After a final answer: run the goal's check and say how it went. Counted once per answer (the generation task):
+   * a restart that runs the hook again finds the check in the task's memo; one cut off by the restart (the started
+   * memo without a result) is not run again. Plan mode skips it (the agent only proposes; the check waits until the
+   * plan is approved). Returns the next user message while the check fails and checks are left.
+   */
+  const goalYield = async (_answer: any, api: any, hookCtx: any): Promise<{ continue: { type: "text"; text: string }[] } | undefined> => {
+    if (!opts.runGoalCheck || !harnessRef) return undefined;
+    const id = String(api.conversationId);
+    const meta: any = await api.snapshot(SessionMeta, api.conversationId, context).catch(() => undefined);
+    const goal: GoalState | undefined = meta?.goal;
+    if (!meta?.createdAt || meta.deletedAt || !goal?.command || meta.plan?.on === true) return undefined;
+    let check = await api.memo(GOAL_CHECK_MEMO, hookCtx) as GoalCheck | undefined;
+    if (check === undefined) {
+      const started = (await api.memo(GOAL_STARTED_MEMO, hookCtx)) === true;
+      if (!started) await api.memo(GOAL_STARTED_MEMO, true, hookCtx);
+      const ran = started ? { command: goal.command, passed: false, code: -1, tail: CUT_OFF_TAIL, cutOff: true as const } : await runGoal(id, meta, goal.command, hookCtx?.abortSignal);
+      if (!ran) return undefined; // stopped: nothing counted, no next message
+      check = await api.memo(GOAL_CHECK_MEMO, ran, hookCtx) as GoalCheck;
+    }
+    // count it (once per answer) and see where the goal stands; a goal dropped or replaced meanwhile is left alone
+    const task = String(api.taskId);
+    const now = await goalCommit(id, (m) => {
+      const g: GoalState | undefined = m.goal;
+      if (!g || g.command !== check!.command) return undefined;
+      delete g.checking; // (also one a restart left behind)
+      const fresh = !(g.counted ?? []).includes(task);
+      if (fresh) {
+        g.counted = [...(g.counted ?? []), task].slice(-COUNTED);
+        g.tries = (Number(g.tries) || 0) + 1;
+      }
+      const tries = g.tries, max = Number(g.max) || MAX_CHECKS;
+      const event: GoalEvent | undefined = check!.passed ? "met" : tries >= max ? "gave_up" : undefined;
+      if (event) delete m.goal;
+      return { fresh, tries, max, event };
+    }).catch(() => undefined);
+    opts.onGoal?.(id);
+    if (!now) return undefined;
+    if (now.event) {
+      // the note, after the answer: a write with a model message waits for the run's final boundary (pi-durable inbox)
+      if (now.fresh) {
+        const text = goalEntryText(now.event, check.command, now.tries, now.max, check.code);
+        const conv = await harnessRef.conversation(api.conversationId, context).catch(() => undefined);
+        await conv?.submit({ type: "write", entry: { kind: GOAL_ENTRY_KIND, data: { event: now.event, command: maskExec(check.command), tries: now.tries, max: now.max, code: check.code, ...(now.event === "gave_up" && check.tail ? { tail: check.tail } : {}), at: Date.now() }, model: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] } }, context).catch((e: any) => opts.log(`session ${id}: goal note not written: ${maskAll(String(e?.message ?? e))}`));
+        opts.log(`session ${id} goal ${now.event === "met" ? "met" : "given up"} after ${now.tries} check(s)`);
+      }
+      return undefined;
+    }
+    if (now.fresh) opts.log(`session ${id} goal check ${now.tries} of ${now.max} failed (exit code ${check.code})`);
+    // as content parts: a typed pi.user message is plain text (sendMessage), so the transcript can tell them apart (viewItems)
+    return { continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] };
+  };
   const piayn = defineExtension({
     name: "piayn",
     // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
@@ -222,7 +347,7 @@ export async function openAgent(opts: AgentOptions) {
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
         return cutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
       },
-    })],
+    }), hook(GenerationTask, { onYield: goalYield as any })],
     sections: [
       section("preamble", (input: any) => {
         const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
@@ -253,6 +378,12 @@ export async function openAgent(opts: AgentOptions) {
       section("plan_mode", async (input: any) => {
         const meta: any = await input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
         return meta?.plan?.on === true ? PLANNING : undefined;
+      }),
+      // The session's goal (Stage 2.5j, goals.ts goalSection): present while it has one, so the model knows its answers
+      // are checked; clearing it removes the section (a prompt patch).
+      section("goal", async (input: any) => {
+        const meta: any = await input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
+        return meta?.goal?.command ? goalSection({ command: meta.goal.command, max: Number(meta.goal.max) || MAX_CHECKS }) : undefined;
       }),
       // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
       // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
@@ -296,6 +427,7 @@ export async function openAgent(opts: AgentOptions) {
     settings: { toolExecution: "sequential", extensions: defaultExtensions as any },
     onReport: (e: any) => opts.log("pi-durable:", maskAll(String(e?.message ?? e))),
   }, context);
+  harnessRef = harness;
   // The model's context window for the top-bar meter (usageSummary): from models.json (cliproxy default 128000 when a
   // model omits it, models.ts) or the stub's 200000. undefined for a model the registry does not know.
   const contextWindow = (provider: string, modelId: string): number | undefined => {
@@ -355,8 +487,15 @@ export async function openAgent(opts: AgentOptions) {
     /** Which sessions work and when each last finished (activity.ts): list rows' busy / endedAt. The server follows the
      * task graph (activity.follow); until then every row is idle. */
     activity: new SessionActivity(),
+    /** Kill the session's running goal check, if one runs (Stop): its run then ends without a next message. */
+    cancelGoalCheck: (id: string): boolean => { const ac = goalChecks.get(String(id)); ac?.abort(); return !!ac; },
+    /** The server shuts down (before it stops the sandboxes): a check killed now is cut off, not a result (shutdownCut). */
+    closeGoals: (): void => { goalsClosing = true; },
   };
 }
+/** The goal hook's memos in the generation task (pi-pocket's CHECK_MEMO / STARTED_MEMO): a restart never runs it twice. */
+const GOAL_CHECK_MEMO = "piayn.goal-check";
+const GOAL_STARTED_MEMO = "piayn.goal-check-started";
 
 export type Agent = Awaited<ReturnType<typeof openAgent>>;
 
@@ -436,7 +575,7 @@ export function normalizeTitle(raw: unknown): string {
 // `status` adds busy / endedAt (Stage 2.5c, Agent.activity): only while it works, once a run ended in this process.
 type ProjectOfFn = (m: any) => string;
 type StatusFn = (id: string) => RowStatus;
-const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...status?.(id) });
+const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...status?.(id) });
 const statusOf = (agent?: Partial<Pick<Agent, "activity">>): StatusFn | undefined => { const a = agent?.activity; return a ? (id) => a.field(id) : undefined; };
 /** The session's list row (as GET /api/sessions shows it). */
 export async function sessionRow(agent: Agent, conv: any) {
@@ -868,6 +1007,42 @@ export async function setPlanMode(conv: any, on: boolean, agent?: Pick<Agent, "p
     plan = planField(m.plan);
   }, agent?.projectOf, statusOf(agent));
   return { changed, row, ...plan };
+}
+
+/** The session's goal for the browser (/state, the SSE state): {goal: {command (display-masked), tries, max, at, checking?}} or nothing. */
+export async function sessionGoal(agent: Pick<Agent, "harness">, conv: any): Promise<{ goal?: GoalView }> {
+  return goalField((await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) as any)?.goal, maskAll);
+}
+/** A goal set / dropped note (display-only: the goal section tells the model). */
+async function goalNote(conv: any, event: GoalEvent, g: GoalState): Promise<void> {
+  await conv.submit({ type: "write", entry: { kind: GOAL_ENTRY_KIND, data: { event, command: maskExec(g.command), tries: g.tries, max: g.max, at: Date.now() } } }, context);
+}
+/**
+ * Set the session's goal (Stage 2.5j; `command` checked by goals.ts goalCommand): replaces any goal, its checks start at
+ * 0. The check runs after the agent's next final answer (not now). A transcript note says so. Under the session lock.
+ * The display-masked command sent back unchanged keeps the stored one; an edit keeping [REDACTED] parts: goal_masked.
+ */
+export async function setGoal(conv: any, command: string, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>): Promise<{ row: any; goal?: GoalView }> {
+  const g: GoalState = { command, tries: 0, max: MAX_CHECKS, at: Date.now() };
+  const row = await changeMeta(conv, (m) => {
+    // The editor gets the command display-masked (sessionGoal), as the instructions: that text sent back unchanged keeps
+    // the stored command; an edit that keeps a display-masked part (more [REDACTED] than stored) is refused
+    // (goal_masked): the literal would run in place of the real value.
+    const before = typeof m.goal?.command === "string" ? m.goal.command : "";
+    const shown = maskAll(before);
+    if (before && command === shown) g.command = before;
+    else if (shown !== before && redactions(command) > redactions(before)) throw new GoalRefused("the command keeps hidden ([REDACTED]) parts", "goal_masked", 400);
+    m.goal = g;
+  }, agent?.projectOf, statusOf(agent));
+  await goalNote(conv, "set", g).catch(() => {});
+  return { row, ...goalField(g, maskAll) };
+}
+/** Drop the session's goal: {changed} false when it had none. A transcript note says so. Under the session lock. */
+export async function clearGoal(conv: any, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>): Promise<{ changed: boolean; row: any }> {
+  let old: GoalState | undefined;
+  const row = await changeMeta(conv, (m) => { old = m.goal ? { ...m.goal } : undefined; delete m.goal; }, agent?.projectOf, statusOf(agent));
+  if (old?.command) await goalNote(conv, "dropped", old).catch(() => {});
+  return { changed: !!old?.command, row };
 }
 
 /**
@@ -1468,6 +1643,8 @@ export async function withdrawQueued(conv: any, id?: number): Promise<number> {
   }, context);
 }
 
+/** The goal hook's next message (goalYield): one text part, never a typed message's plain string. */
+const isGoalContinue = (content: any) => Array.isArray(content) && content.length === 1 && content[0]?.type === "text" && typeof content[0].text === "string";
 const textOf = (content: any) => typeof content === "string" ? content
   : (content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
 /**
@@ -1650,7 +1827,12 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
   (value.entries ?? []).forEach((entry: any, i: number) => {
     const message = entry.model?.[0];
     const src = stamp(entry, message);
-    if (entry.kind === "pi.user" || entry.kind === ATTACH_ENTRY_KIND) items.push({ ...userItem(message?.content, entry), ...src });
+    // a goal check's message to the agent (goals.ts goalContinue) reads as a check note, its output folded under it. Only
+    // the hook's own message (content parts: goalYield); typed text is a plain string, so text that reads like one
+    // (a pasted check message) stays the user's message.
+    const check = entry.kind === "pi.user" && isGoalContinue(message?.content) ? goalCheckNote(message.content[0].text) : undefined;
+    if (check) items.push({ type: "note", ...check, ...src });
+    else if (entry.kind === "pi.user" || entry.kind === ATTACH_ENTRY_KIND) items.push({ ...userItem(message?.content, entry), ...src });
     else if (entry.kind === "pi.assistant" && message) assistant(message, false, message.stopReason === "aborted" ? cutOff(entry, i) : undefined, src);
     else if (entry.kind === "pi.tool-result" && message) {
       const tool = tools.get(message.toolCallId);
@@ -1688,6 +1870,12 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
       // a file reverted from the Changes view (Stage 2.5a): its model message tells the agent; shown as a note
       const path = entry.data.path, deleted = entry.data.kind === "deleted";
       items.push({ type: "note", code: deleted ? "file_reverted_deleted" : "file_reverted", params: { path }, text: deleted ? `Reverted ${path}: it was new since the last commit and is deleted.` : `Reverted ${path} to the last commit.`, ...src });
+    }
+    else if (entry.kind === GOAL_ENTRY_KIND && entry.data && typeof entry.data.command === "string") {
+      // a goal set, dropped, met or given up (Stage 2.5j): a note; a given-up one has the last check's output folded
+      const d = entry.data, event = ["set", "dropped", "met", "gave_up"].includes(d.event) ? d.event : "set";
+      const params = { command: d.command, tries: Number(d.tries) || 0, max: Number(d.max) || MAX_CHECKS, code: Number(d.code ?? -1) };
+      items.push({ type: "note", code: `goal_${event}`, params, text: goalEntryText(event, d.command, params.tries, params.max, params.code).replace(GOAL_PREFIX, ""), ...(typeof d.tail === "string" && d.tail ? { output: d.tail } : {}), ...stamp(entry, message ?? d) });
     }
     else if (entry.kind === "pi.reset") {
       // a reset with a handoff note carries it as its user message (resetSession): shown under the note

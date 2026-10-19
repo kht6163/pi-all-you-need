@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, setPlanMode, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, setPlanMode, sessionGoal, setGoal, clearGoal, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
-import { ProjectSandboxes } from "./project-sandbox.ts";
+import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, worktreeRootOf, WorktreeError } from "./worktrees.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
@@ -32,6 +32,7 @@ import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 import { PLAN_APPROVED, type PlanState } from "./plan.ts";
+import { CHECK_MAX_BYTES, goalCommand, GoalRefused, type GoalView } from "./goals.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -375,7 +376,20 @@ export async function serve(opts: ServeOptions) {
   const ready = new Promise<void>((r) => { migrated = r; });
   // Prompt templates and skills (src/prompts.ts, Stage 2.5e): the session folder's and $PIAYN_HOME's prompts/ and skills/
   const commands = createCommandSources(paths.root);
-  const agent: Agent = await openAgent({ commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  /**
+   * A session's goal check (Stage 2.5j, goals.ts): `bash -c` in its project's sandbox and folder (its worktree if any),
+   * the project's network as the agent's own bash has it (a check that passes there must not fail here for want of it),
+   * stderr into stdout, the output's end kept (CHECK_MAX_BYTES). RAW output: the goal hook exec-masks it.
+   */
+  const runGoalCheck = async (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => {
+    const p = projects.resolveFor({ conversationId: t.conversationId, projectId: t.projectId ?? null });
+    const r = await sandboxRun(sandboxes.get(p), ["/bin/bash", "-c", `exec 2>&1\n${command}`], { cwd: t.cwd, net: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
+    return { code: r.code, output: r.stdout + r.stderr, timedOut: r.timedOut };
+  };
+  // the goal hook changed a session's goal: its open streams get it (set once the hubs exist, below)
+  let goalChanged = (_id: string) => {};
+  const goalTimeoutMs = Number(process.env.PIAYN_GOAL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_GOAL_TIMEOUT_MS) : undefined; // tests
+  const agent: Agent = await openAgent({ runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
@@ -486,26 +500,37 @@ export async function serve(opts: ServeOptions) {
   // says branchPending); a later answer pushes. headSeq: only the newest read sets the head (reads can finish out of order).
   type RunStart = { taskId: unknown; at?: number; pending: boolean; tried: number };
   // plan: the session's plan mode (meta.plan, not in the view; sessionPlan), loaded once and kept current by the plan
-  // route, which pushes (push: the hub's own, also used by the view subscription).
-  type Hub = { view: any; stopped: Set<number>; plan: { plan?: PlanState }; push?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  // route, which pushes (push: the hub's own, also used by the view subscription). goal: its goal (meta.goal,
+  // sessionGoal), likewise, kept current by the goal route and the goal hook (goalChanged).
+  type Hub = { view: any; stopped: Set<number>; plan: { plan?: PlanState }; goal: { goal?: GoalView }; push?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart) => ({
     contextWindow: agent.contextWindow, stopped,
     runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
   });
   const hubs = new Map<string, Promise<Hub>>();
-  /** A hub's state for its clients: the summary, the branch and plan mode. */
-  const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown), ...h.plan });
+  /** A hub's state for its clients: the summary, the branch, plan mode and the goal. */
+  const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown), ...h.plan, ...h.goal });
+  /** Read a session's goal again for its hubs and push it (the goal route, the goal hook). */
+  const pushGoal = async (id: string) => {
+    for (const [k, p] of hubs) {
+      if (Number(k) !== Number(id)) continue;
+      const h = await p.catch(() => undefined);
+      if (h) { h.goal = await sessionGoal(agent, { id: Number(id) }); h.push?.(); }
+    }
+  };
+  goalChanged = (id) => { void pushGoal(id).catch(() => {}); };
   async function attach(id: string, conv: any, send: (s: string) => void) {
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
         const stopped = await stoppedTasks(agent, conv);
         const plan = await sessionPlan(agent, conv);
+        const goal = await sessionGoal(agent, conv);
         const view = await conv.viewState(context);
         const firstHead = headFor(conv);
         const first = await headWithin(firstHead);
-        const h: Hub = { view, stopped, plan, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
+        const h: Hub = { view, stopped, plan, goal, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
         const push = () => {
           const next = hubState(h);
           if (next === h.latest) return;
@@ -1187,7 +1212,7 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|search|entry|fork|resend|view|raw|files|changes|commands|plan)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|search|entry|fork|resend|view|raw|files|changes|commands|plan|goal)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
       // a suffix: the queue item / entry id (digits), or what of the Changes view (diff, revert)
       const sub = m?.[3], isId = sub !== undefined && /^\d+$/.test(sub);
       if (!m || (sub !== undefined && (isId ? m[2] !== "queue" && m[2] !== "entry" : m[2] !== "changes")) || (m[2] === "entry" && !isId)) return json(404, { error: "not found" });
@@ -1364,7 +1389,7 @@ export async function serve(opts: ServeOptions) {
         const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
         view.dispose?.();
         const forkedFrom = await forkedFromInfo(agent, conv);
-        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...await sessionPlan(agent, conv), ...(forkedFrom ? { forkedFrom } : {}) });
+        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...await sessionPlan(agent, conv), ...await sessionGoal(agent, conv), ...(forkedFrom ? { forkedFrom } : {}) });
       }
       if (m[2] === "events" && req.method === "GET") {
         srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
@@ -1454,11 +1479,19 @@ export async function serve(opts: ServeOptions) {
       }
       // Stop. pi-durable's Conversation.abort also withdraws every queued message (steer and followUp; queued writes
       // stay), so Stop discards the queue too; the UI says so. stopSession records the stopped task first (note "Stopped.").
+      // A Stop of a run also ends its goal loop (Stage 2.5j): a running check is killed and the goal dropped (with a note).
       if (m[2] === "abort" && req.method === "POST") {
         // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
+        let ran = false;
         await stopSession(conv, async (task) => {
+          ran = true;
+          agent.cancelGoalCheck(String(conv.id));
           for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
         });
+        if (ran) {
+          const g = await clearGoal(conv, agent).catch(() => undefined);
+          if (g?.changed) { log(`session ${id} goal dropped by Stop`); await pushGoal(id); }
+        }
         return json(200, { ok: true });
       }
       // Withdraw queued messages: one (/queue/<submission id>) or all (/queue) -> {withdrawn: n}; 0 for one id means it
@@ -1752,6 +1785,33 @@ export async function serve(opts: ServeOptions) {
           throw e;
         }
       }
+      // "Done when" goal (Stage 2.5j, src/goals.ts; pi-pocket's setGoal / clearGoal): POST, 4 KB body.
+      // - {command} -> 200 {ok, goal, session (the list row)}: replaces any goal (checks from 0); checked after the agent's
+      //   next final answer. 400 bad_goal / input_unscannable / goal_secret, 413 text_too_long {max}. The display-masked
+      //   command (state.goal.command) sent back unchanged keeps the stored one; an edit keeping [REDACTED]: 400 goal_masked.
+      // - {clear: true} -> 200 {ok, changed, session}; changed false when there was none.
+      // Every open stream of the session gets the new state. The command is never logged (it may hold anything).
+      if (m[2] === "goal" && req.method === "POST") {
+        const { body, error } = await smallJson(4096);
+        if (error) return error;
+        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_goal" });
+        try {
+          if (body.clear === true) {
+            const r = await clearGoal(conv, agent);
+            if (r.changed) { log(`session ${id} goal dropped`); await pushGoal(id); }
+            return json(200, { ok: true, changed: r.changed, session: r.row });
+          }
+          const command = goalCommand(body.command);
+          const r = await setGoal(conv, command, agent);
+          log(`session ${id} goal set (${command.length} characters)`);
+          await pushGoal(id);
+          return json(200, { ok: true, goal: r.goal, session: r.row });
+        } catch (e) {
+          if (e instanceof GoalRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
+      }
       // Rename / archive / delete: POST, so the global checks above apply (Origin required -> 403, application/json ->
       // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
       if ((m[2] === "rename" || m[2] === "archive" || m[2] === "delete") && req.method === "POST") {
@@ -1801,6 +1861,7 @@ export async function serve(opts: ServeOptions) {
     authWatch?.close();
     flows.close();
     server.stop(true);
+    agent.closeGoals(); // (a goal check the sandbox stop kills is cut off, not counted: agent.ts shutdownCut)
     sandboxes.stop();
     proxy?.close();
     await agent.harness.close(context).catch(() => {});

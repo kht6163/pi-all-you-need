@@ -57,6 +57,7 @@ describe("src/export.ts", () => {
         { type: "note", code: "aborted", text: "Stopped." },
         { type: "note", code: "compaction", text: "Older messages were summarized.", summary: "the summary" },
         { type: "note", code: "reset", text: "Started a fresh context.", handoff: "carry on" },
+        { type: "note", code: "goal_failed", text: "`bun test` failed (exit code 1, check 1 of 5).", output: "1 fail" },
         { type: "user", text: "", attachments: [{ name: "f.txt", display: "f.txt" }] },
         { type: "user", text: "queued one", queued: true, id: "9", mode: "followUp" },
       ],
@@ -69,6 +70,7 @@ describe("src/export.ts", () => {
     expect(md).toContain("_No result: the call did not finish._");
     expect(md).toContain("_Stopped._");
     expect(md).toContain("<details><summary>Older messages were summarized.</summary>\n\n```\nthe summary\n```\n\n</details>");
+    expect(md).toContain("<details><summary>`bun test` failed (exit code 1, check 1 of 5).</summary>\n\n```\n1 fail\n```\n\n</details>");
     expect(md).toContain("---\n\n_New context._\n\ncarry on");
     expect(md).toContain("_(files only)_");
     expect(md).not.toContain("private reasoning");

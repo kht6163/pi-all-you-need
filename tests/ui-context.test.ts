@@ -24,7 +24,7 @@ describe("the session's context in the UI", () => {
 
   test("index.html: menu entries before delete, the meter is a button, the chip, #ctx-dialog outside #app", () => {
     const m = html.slice(html.indexOf('<div id="session-menu"'), html.indexOf("</div>\n", html.indexOf('data-act="delete"')));
-    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["rename", "archive", "find", "export", "changes", "worktree", "instructions", "plan", "compact", "reset", "delete"]);
+    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["rename", "archive", "find", "export", "changes", "worktree", "instructions", "plan", "goal", "compact", "reset", "delete"]);
     expect(m).toContain('<use href="#i-shrink"/>');
     expect(html).toContain('<symbol id="i-shrink"');
     expect(html).toMatch(/<button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden>/);
