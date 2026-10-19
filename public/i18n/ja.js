@@ -101,6 +101,13 @@
     "theme.dark": "ダーク", // SHORT
     "theme.system": "システム", // SHORT
     "settings.busyHint": "エージェントの作業中に Enter で送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
+    "settings.restart": "サーバーを再起動",
+    "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
+    "settings.restart.button": "再起動",
+    "settings.restart.confirm": "サーバーを再起動しますか？作成中の回答はいったん中断され、再起動後に続きます。",
+    "settings.restart.waiting": "サーバーを再起動しています…",
+    "settings.restart.timeout": "サーバーがまだ戻っていません。少ししてからページを再読み込みしてください。",
+    "settings.restart.error": "再起動できませんでした: {error}",
     "pill.archived": "アーカイブ済", // SHORT
     "pill.instructions": "指示",
     "session.lastModel": "このセッションの最後のモデル: {model}",
@@ -791,5 +798,6 @@
     "plan.failed": "プランモードを切り替えられませんでした: {error}",
     "plan.approveFailed": "計画を承認できませんでした: {error}",
     "err.plan_off": "プランモードはオンになっていません",
+    "err.not_supervised": "サーバーが piayn serve --supervise で起動されていないため、ここからは再起動できません",
   };
 })(typeof window !== "undefined" ? window : globalThis);

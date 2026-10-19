@@ -115,6 +115,13 @@
     "theme.dark": "다크", // SHORT
     "theme.system": "시스템", // SHORT
     "settings.busyHint": "에이전트가 일하는 동안 Enter로 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
+    "settings.restart": "서버 다시 시작",
+    "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
+    "settings.restart.button": "다시 시작",
+    "settings.restart.confirm": "서버를 다시 시작할까요? 작성 중인 답변은 잠깐 끊겼다가 다시 시작한 뒤 이어져요.",
+    "settings.restart.waiting": "서버를 다시 시작하는 중이에요…",
+    "settings.restart.timeout": "서버가 아직 돌아오지 않았어요. 잠시 뒤에 페이지를 새로 고치세요.",
+    "settings.restart.error": "다시 시작하지 못했어요: {error}",
     "pill.archived": "보관됨", // SHORT
     "pill.instructions": "지시사항",
     "session.lastModel": "이 세션의 마지막 모델: {model}",
@@ -805,5 +812,6 @@
     "plan.failed": "플랜 모드를 바꾸지 못했어요: {error}",
     "plan.approveFailed": "계획을 승인하지 못했어요: {error}",
     "err.plan_off": "플랜 모드가 켜져 있지 않아요",
+    "err.not_supervised": "서버가 piayn serve --supervise로 실행되지 않아 여기서 다시 시작할 수 없어요",
   };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -97,6 +97,16 @@ For supervision (systemd, scripts that send signals), run the **real** Bun binar
 exec "$(bun -e 'console.log(process.execPath)')" bin/piayn.ts serve --host <your Tailscale IP> --port 8788
 ```
 
+**`serve --supervise`** runs the server as a child of a small supervisor (`src/supervise.ts`; the child gets the same
+arguments and `PIAYN_SUPERVISED=1`). The child is started again **at once** when it exits 75 (a restart asked for by
+`POST /api/restart`, Settings > General > **서버 다시 시작**, or `kill -USR2` of either process) and **after a crash** with a
+backoff of 1 s, 2 s, 4 s, … up to 30 s (a run of 60 s or more starts the count again; `PIAYN_SUPERVISE_BACKOFF_MS`
+changes the first step, for tests). It stops with the child's code when the child exits 0, exits 2 (bad arguments) or 3
+(the home is locked by another piayn), or fails before its first start completed. Ctrl+C / SIGTERM / SIGHUP go to the
+child and the supervisor exits once it has (a second one kills it); a child whose supervisor is gone stops too. Without
+`--supervise` the restart route answers 409 `not_supervised` and the settings card is hidden. `PIAYN_SUPERVISED=1`
+counts only together with the supervisor's IPC channel, so the variable left in a shell does not turn restarts on.
+
 ## Providers and models
 
 piayn uses pi-ai's built-in providers (about 40: Anthropic, OpenAI, Google, xAI, OpenRouter, Groq, Mistral, DeepSeek,
@@ -696,6 +706,9 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
     folder picker in "add" mode (it adds the project and starts no session).
   - **일반** (general): the language menu, the theme (라이트 / 다크 / 시스템) and the busy-input mode (끼어들기 / 대기열,
     the same setting as the toggle above the composer). These three are kept in this browser's `localStorage` only.
+    Under `serve --supervise` (`/api/me` `supervised`) a **서버 다시 시작** card: after a confirmation it calls
+    `POST /api/restart`, waits for a new process (`/api/me` `boot` changes; 60 s at most) and reloads that page (other
+    open tabs and devices only reconnect; reload them by hand).
   **Nothing configured**: the UI opens settings > providers on load (the URL is replaced, so Back never lands on a view
   that cannot send), the gear carries a dot, the footer says "모델 미설정",
   the empty view offers "프로바이더 설정하기", and the composer shows "프로바이더가 설정되지 않아 메시지를 보낼 수
@@ -884,7 +897,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | Route | |
 |---|---|
 | `POST /api/login` `{token}` / `POST /api/logout` | cookie session (`--auth token`; 404 with auth off) |
-| `GET /api/me` | `{ok, auth, model, thinking, sandboxNet, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts); the UI skips the login screen when it answers (always with auth off) |
+| `GET /api/me` | `{ok, auth, supervised, boot, model, thinking, sandboxNet, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts); the UI skips the login screen when it answers (always with auth off) |
 | `GET /api/provider` | provider page state, never the key: `{configured, status, error?, lastError?, source: "stored"\|"env"\|"none", envVar?, keyStored, managed, baseUrl, fetchedAt, modelCount, metadata, model: {current, saved, pinned, source, available, savedMissing}, models: [{id, name, ownedBy, api, reasoning, vision, contextWindow, hidden}], managedExternally, busy}` |
 | `POST /api/provider` `{baseUrl, apiKey?}` | save the address (+ key) and fetch the models; nothing is written unless the fetch succeeds. Without `apiKey` the stored one is reused for the **same** address only. Body ≤ 4 KB. **200** `{ok, …state, warning?, warningCode?, warningParams?}` (`short_key` `{min}`); **400** `invalid_url` / `bad_key` / `key_required` / invalid JSON; **409** `busy` / `managed_externally`; **502** `unreachable` / `unauthorized` / `redirect` / `http_error` / `too_large` / `bad_json` / `bad_shape` / `empty`; **504** `timeout` (each with an English `error`, never upstream text, and `params` where the UI text needs values: `http_error` `{status}`, `timeout` `{seconds}`, `key_required` `{baseChanged}`, `model_pinned` `{model}`). A failed fetch keeps the last good list (`lastError`) |
 | `POST /api/provider/refresh` `{}` | fetch again with the saved address and key (body ≤ 1 KB); 400 `unconfigured`, otherwise as above |
@@ -897,6 +910,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/providers/login/:flowId/cancel` `{}` | cancels it (frees its callback port): `{ok}`; 404 `flow_gone` |
 | `POST /api/providers/:id/logout` `{}` | removes the stored credential: `{ok, warnings?: ["env_fallback"]}` (an environment key is used instead); 409 `env_managed` (environment / server credentials); 404 `not_stored` (also for `cliproxyapi`, which is set on its card) |
 | `GET /api/models` | models of the configured providers: `{models: [{provider, providerName, id, name, reasoning, vision, contextWindow, thinkingLevels, needsSignIn, toolMode?}], default, pinned, thinkingDefault, codeMode, codeModePinned}` (`toolMode`: CLIProxyAPI's `code_mode` / `code_mode_only` hint; `codeMode`: the code mode setting in effect, `codeModePinned`: set by `--code-mode`) |
+| `POST /api/restart` `{}` | restarts the server (only under `serve --supervise`): `{ok}`, then the process shuts down as on SIGTERM and exits 75, and the supervisor starts a new one (an answer being written continues there, as after any restart); 409 `not_supervised` otherwise. `/api/me` reports `supervised` and `boot` (a random id per process) |
 | `POST /api/settings/codemode` `{mode}` | sets the code mode (`off`, `on`, `only`, `auto`; body ≤ 256 bytes): `{ok, codeMode}`; 400 `bad_code_mode`; 409 `code_mode_pinned` (`--code-mode`); 413 over the cap. Applies from each session's next message |
 | `POST /api/models/default` `{provider, modelId, thinkingLevel?}` or `{model: null}` | sets (or clears) the default model: `{ok, default}`; 400 `unknown_model` / `bad_thinking`; 409 `provider_unconfigured` / `model_pinned` |
 | `GET /api/sessions/:id/model` | the session's next model: `{model: {provider, modelId}\|null, thinkingLevel, codeMode (the mode its next message runs with: off / on / only), modelSet (its own model), pinned, available, state, vision (it takes images), follows?}` (`follows`: `project` / `global`, whose default a session without its own model follows; absent with `modelSet` or under `--model`). Order: `--model` > the session's own model > its project's default > the global default |

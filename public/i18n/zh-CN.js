@@ -102,6 +102,13 @@
     "theme.dark": "深色", // SHORT
     "theme.system": "跟随系统", // SHORT
     "settings.busyHint": "代理工作时按 Enter 发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
+    "settings.restart": "重启服务器",
+    "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
+    "settings.restart.button": "重启",
+    "settings.restart.confirm": "要重启服务器吗？正在生成的回答会短暂中断，并在重启后继续。",
+    "settings.restart.waiting": "正在重启服务器…",
+    "settings.restart.timeout": "服务器尚未恢复。请稍后刷新页面。",
+    "settings.restart.error": "无法重启：{error}",
     "pill.archived": "已归档", // SHORT
     "pill.instructions": "指令",
     "session.lastModel": "此会话最后使用的模型：{model}",
@@ -792,5 +799,6 @@
     "plan.failed": "无法切换计划模式：{error}",
     "plan.approveFailed": "无法批准计划：{error}",
     "err.plan_off": "计划模式未开启",
+    "err.not_supervised": "服务器不是通过 piayn serve --supervise 启动的，无法在此重启",
   };
 })(typeof window !== "undefined" ? window : globalThis);

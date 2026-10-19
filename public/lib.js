@@ -2159,6 +2159,13 @@
     }
     return undefined;
   }
+  /**
+   * Settings > General > Restart server (Stage 2.5g): whether an /api/me answer comes from a new server process (its
+   * boot id differs from the one before the restart; the old process may still answer for a moment).
+   */
+  function restartedServer(beforeBoot, me) {
+    return !!me && me.ok === true && typeof me.boot === "string" && me.boot !== "" && me.boot !== beforeBoot;
+  }
   /** Whether the composer's text is the picked command's name typed out ("/name"): a built-in's in any case, a template's exactly. */
   const commandTyped = (text, c) => { const v = String(text ?? "").trim(); return c.server ? v === `/${c.name}` : lower(v) === `/${c.name}`; };
   /**
@@ -2403,6 +2410,6 @@
     DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
     readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
     COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
-    planToggle, planProposed, latestAnswerAt };
+    planToggle, planProposed, latestAnswerAt, restartedServer };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

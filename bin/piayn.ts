@@ -10,7 +10,10 @@
 //                                       OAuth entries only with --include-oauth: the refresh token is then SHARED with
 //                                       Pi, and whichever side refreshes first makes the other sign in again.
 //   piayn serve [--host 127.0.0.1|<Tailscale IP>] [--port 8788] [--model PROVIDER/ID or a CLIProxyAPI ID (pins the model for every session; default: the saved default)] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max]
-//               [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]
+//               [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie] [--supervise]
+//     --supervise: run the server as a child of this process (src/supervise.ts) and start it again when it asks to
+//         (exit 75: POST /api/restart, Settings > General > Restart server, or SIGUSR2) or after a crash (backoff 1 s,
+//         2 s, 4 s ... 30 s). Ctrl+C / SIGTERM stop both. PIAYN_SUPERVISE_BACKOFF_MS changes the first backoff (tests).
 //     --auth off (default; env PIAYN_AUTH=off, alias "none"): no login screen, no token, no cookie. The bind address
 //         must be loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and every
 //         request's peer address must be loopback/Tailscale too. Anyone on the tailnet (incl. shared-in users) and any
@@ -112,6 +115,10 @@ if (cmd === "init") {
   process.stdout.write(`${createToken(paths.data)}\n`);
 } else if (cmd === "import-pi-auth") {
   await importPiAuth();
+} else if (cmd === "serve" && argv.includes("--supervise")) {
+  // the settings above were checked here already: a typo exits 2 before any child runs
+  const { supervise, childArgs } = await import("../src/supervise.ts");
+  process.exit(await supervise({ cmd: [process.execPath, import.meta.path, ...childArgs(argv)], base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined }));
 } else if (cmd === "serve") {
   const { serve } = await import("../src/server.ts");
   const { LockHeld } = await import("../src/lock.ts");
@@ -132,12 +139,13 @@ if (cmd === "init") {
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls
       stubProviders: process.env.PIAYN_STUB_PROVIDERS === "1", // tests / smoke checks: stub-key, stub-oauth, ... (no network)
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
+      supervised: process.env.PIAYN_SUPERVISED === "1", // set by --supervise for its child (POST /api/restart)
     });
   } catch (e: any) {
     fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : 1);
   }
 } else {
-  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn import-pi-auth [--providers id,...] [--include-oauth] [--force] | piayn serve [--host H] [--port P] [--model PROVIDER/ID|ID] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max] [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie]   (global: --home DIR)", 2);
+  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn import-pi-auth [--providers id,...] [--include-oauth] [--force] | piayn serve [--host H] [--port P] [--model PROVIDER/ID|ID] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max] [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie] [--supervise]   (global: --home DIR)", 2);
 }
 
 /**

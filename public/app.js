@@ -74,7 +74,7 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor } = window.PiaynLib;
-const { planToggle, planProposed, latestAnswerAt } = window.PiaynLib;
+const { planToggle, planProposed, latestAnswerAt, restartedServer } = window.PiaynLib;
 
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
@@ -139,6 +139,7 @@ function relocalize() {
   if (pk) { renderPlaces(); renderPicker(); } // the folder picker, when open
   if (page === "settings" && settingsTab === "projects") renderSettingsProjects();
   if (spMsg) setSpMsg(spMsg.fn, spMsg.kind);
+  if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind);
   renderConfirm(); // the open confirmation, if any
   renderCtxDialog(); // the open context dialog, if any (its typed text stays)
   renderFileViewer(); // the open file viewer, if any
@@ -2921,6 +2922,7 @@ function applyMe(me) {
   lastModel = me.model || "";
   meVision = me.vision !== false;
   if (Number(me.uploadMax) > 0) uploadMax = Number(me.uploadMax);
+  $("sg-restart-card").hidden = !me.supervised; // only `serve --supervise` can start the server again
   syncReady();
   if (page === "settings" && settingsTab === "models") renderSettingsModels();
   // the default may have changed (another tab, a sign-in): the open session's chip follows it
@@ -4058,6 +4060,46 @@ radioGroup($("sg-theme"), (b) => setTheme(b.dataset.themeOpt));
 radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
 radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));
 syncSettingsGeneral();
+
+// Settings > General > Restart server (Stage 2.5g; shown when /api/me says supervised): POST /api/restart, then
+// /api/me until a new process (another boot id) answers, then a reload: a restart is mostly for changed server or
+// public/ files, so the page loads afresh rather than only reconnecting its streams. Gives up after 60 s. Only this tab
+// reloads: other tabs and devices just reconnect their streams (settings.restart.hint asks to reload them by hand).
+let restartMsg = null, restarting = false;
+function setRestartMsg(fn, kind) {
+  restartMsg = fn ? { fn, kind } : null;
+  const m = $("sg-restart-msg");
+  m.hidden = !fn;
+  m.textContent = fn ? fn() : "";
+  m.className = `pv-meta ${kind || ""}`.trim();
+}
+$("sg-restart").addEventListener("click", async () => {
+  if (restarting || !confirm(t("settings.restart.confirm"))) return;
+  restarting = true;
+  $("sg-restart").disabled = true;
+  setRestartMsg(null);
+  const before = lastMe && lastMe.boot;
+  try {
+    await api("/api/restart", { method: "POST", body: "{}" });
+  } catch (err) {
+    restarting = false;
+    $("sg-restart").disabled = false;
+    if (!(err.message === "unauthorized" && !err.code)) setRestartMsg(() => t("settings.restart.error", { error: err.code && I18N.has(`err.${err.code}`) ? errText(err.code, err.message, err.params) : err.message }), "error");
+    return;
+  }
+  setRestartMsg(() => t("settings.restart.waiting"), "");
+  const until = Date.now() + 60000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 500));
+    const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
+    if (r && r.status === 401) { location.reload(); return; } // (the new process wants a login)
+    const me = r && r.ok ? await r.json().catch(() => null) : null;
+    if (restartedServer(before, me)) { location.reload(); return; }
+  }
+  restarting = false;
+  $("sg-restart").disabled = false;
+  setRestartMsg(() => t("settings.restart.timeout"), "error");
+});
 
 // ---- the folder picker (#picker): a modal over everything (settings included; #app is inert behind it). Places (home,
 // the whole computer, the projects, recent folders), a breadcrumb path bar or a typed path, the shown folder's

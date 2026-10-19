@@ -101,6 +101,13 @@
     "theme.dark": "Dark", // SHORT
     "theme.system": "System", // SHORT
     "settings.busyHint": "How a message sent with Enter while the agent works is delivered. Same setting as the toggle above the composer.",
+    "settings.restart": "Restart server",
+    "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
+    "settings.restart.button": "Restart", // SHORT
+    "settings.restart.confirm": "Restart the server? Answers being written are interrupted and continue after the restart.",
+    "settings.restart.waiting": "Restarting the server…",
+    "settings.restart.timeout": "The server is not back yet. Reload the page in a moment.",
+    "settings.restart.error": "Couldn't restart: {error}",
     "pill.archived": "Archived", // SHORT
     "pill.instructions": "Instructions",
     "session.lastModel": "Last model of this session: {model}",
@@ -791,5 +798,6 @@
     "plan.failed": "Couldn't change plan mode: {error}",
     "plan.approveFailed": "Couldn't approve the plan: {error}",
     "err.plan_off": "Plan mode is not on",
+    "err.not_supervised": "The server was not started with piayn serve --supervise, so it can't restart from here",
   };
 })(typeof window !== "undefined" ? window : globalThis);

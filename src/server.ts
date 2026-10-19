@@ -17,6 +17,7 @@ import { FLOW_ID, LoginFlows, type FlowSnapshot } from "./login-flow.ts";
 import { HIDDEN_PROVIDERS, preferredDefault, ProviderDirectory } from "./registry.ts";
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
+import { RESTART_CODE } from "./supervise.ts";
 import { maskAll, maskAllClipped, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
@@ -47,6 +48,8 @@ export type ServeOptions = {
   allowedHosts?: string[];
   /** PIAYN_STUB_PROVIDERS=1 (tests, smoke checks): the registry also holds stub-key, stub-oauth, ... (no network). */
   stubProviders?: boolean;
+  /** Run by `serve --supervise` (env PIAYN_SUPERVISED=1; counts only with the IPC channel, process.send): POST /api/restart exits 75 and the supervisor starts it again. */
+  supervised?: boolean;
 };
 
 /** HTTP status per sign-in / provider error code (LoginError from credentials.ts, registry.ts, login-flow.ts). */
@@ -244,11 +247,16 @@ export function normHostPort(v: string, defaultPort?: number): string | undefine
   } catch { return undefined; }
 }
 
+/** This process's id in /api/me (boot): the web UI's restart waits for a different one. */
+const BOOT_ID = crypto.randomUUID();
 const RATE_WINDOW_MS = Math.max(1000, Number(process.env.PIAYN_RATE_WINDOW_MS) || 60_000);
 
 export async function serve(opts: ServeOptions) {
   installCrashHandlers();
   const authMode: AuthMode = opts.auth ?? "off";
+  // Supervised only with a live IPC channel as well: PIAYN_SUPERVISED=1 left in a shell (or inherited by a hand-started
+  // serve) has no supervisor behind it, and a restart there (exit 75) would leave the server down for good.
+  const supervised = !!opts.supervised && typeof process.send === "function";
   // Wildcard/unspecified addresses are refused in both modes (even when PIAYN_ALLOW_HOST names them).
   const refusal = bindRefusal(opts.host, authMode);
   if (refusal) throw new Error(refusal);
@@ -980,7 +988,7 @@ export async function serve(opts: ServeOptions) {
         const configured = !!opts.stub || sum.configured > 0;
         const st = await refState(ref);
         return json(200, maskDeep({
-          ok: true, auth: authMode, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, sandboxNet: net, vision, uploadMax: UPLOAD_MAX_BYTES,
+          ok: true, auth: authMode, supervised, boot: BOOT_ID, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, sandboxNet: net, vision, uploadMax: UPLOAD_MAX_BYTES,
           provider: {
             configured, status: opts.stub ? "ready" : provider.status, modelAvailable: st === "ok", modelState: st, pinned: !!opts.modelId,
             modelSource: opts.stub && !provider.modelSource() ? "default" : provider.modelSource(), default: defaultInfo(),
@@ -1021,6 +1029,16 @@ export async function serve(opts: ServeOptions) {
         const { body, error } = await smallJson(256);
         if (error) return error;
         try { return json(200, { ok: true, codeMode: provider.setCodeMode(body?.mode) }); } catch (e) { return codedError(e); }
+      }
+      // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).
+      // Answers first, then the usual shutdown with exit 75 (RESTART_CODE); the supervisor starts a new process, which
+      // resumes what the shutdown leaves (as after a SIGTERM). Behind the Host, peer, Origin, 415 and auth checks.
+      if (url.pathname === "/api/restart") {
+        if (req.method !== "POST") return json(405, { error: "method not allowed" });
+        if (!supervised) return json(409, { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" });
+        log("restart requested from the web UI");
+        setTimeout(() => void shutdown("restart", RESTART_CODE), 100); // after the answer has gone out
+        return json(200, { ok: true });
       }
       if (url.pathname === "/api/debug/streams" && req.method === "GET" && opts.stub) return json(200, { streams: streams.size, ...hubStats() });
       if (url.pathname === "/api/debug/sandboxes" && req.method === "GET" && opts.stub) return json(200, { pools: sandboxes.pools, helpers: sandboxes.helpers, budget: sandboxes.budget.used, pids: sandboxes.helperPids(), codemode: agent.codemode.stats() });
@@ -1761,7 +1779,7 @@ export async function serve(opts: ServeOptions) {
   log(`piayn listening on ${originFor("http", opts.host, opts.port)} (auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
 
   let closing = false;
-  const shutdown = async (sig: string) => {
+  const shutdown = async (sig: string, code = 0) => {
     if (closing) return;
     closing = true;
     log(`${sig}: shutting down`);
@@ -1778,9 +1796,16 @@ export async function serve(opts: ServeOptions) {
     // after the harness: a script still running is not decided by this (it resumes in the next process)
     await agent.codemode.close().catch(() => {});
     lock.release();
-    process.exit(0);
+    process.exit(code);
   };
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
   process.on("SIGINT", () => void shutdown("SIGINT"));
+  if (supervised) {
+    // SIGUSR2: a restart from outside (the supervisor passes its own SIGUSR2 on). The IPC channel: "ready" tells the
+    // supervisor this start worked; its end (the supervisor was killed) stops this process instead of orphaning it.
+    process.on("SIGUSR2", () => void shutdown("SIGUSR2", RESTART_CODE));
+    process.send!({ type: "ready" });
+    process.on("disconnect", () => void shutdown("supervisor gone"));
+  }
   return server;
 }
