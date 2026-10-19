@@ -1015,6 +1015,40 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .fv-entry span{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fv-note{ margin:0 0 var(--s-2); color:var(--fg-muted); font-size:14px; overflow-wrap:anywhere; }
 .fv-error{ margin:0; color:var(--danger); font-size:14px; overflow-wrap:anywhere; }
+/* the Changes view (#changes, Stage 2.5a): the viewer's panel, a file list or one file's diff */
+.ch-panel{ width:min(960px, 100%); height:min(86vh, 100%); padding:0; gap:0; border-top-color:var(--accent); overflow:hidden; }
+.ch-head{ display:flex; align-items:center; gap:var(--s-1); padding:var(--s-2) var(--s-2) var(--s-2) var(--s-3); border-bottom:1px solid var(--border); }
+.ch-bar{ display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--s-2); padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--border); }
+.ch-seg{ border-radius:var(--r-md); }
+.ch-seg .seg-btn{ border-radius:calc(var(--r-md) - 2px); padding:4px 12px; }
+.ch-seg .seg-btn[aria-checked=true]{ background:var(--surface-3); color:var(--fg); font-weight:600; }
+.ch-actions{ display:flex; gap:var(--s-2); }
+.ch-actions .btn{ display:inline-flex; align-items:center; gap:6px; }
+.ch-actions .i{ width:14px; height:14px; }
+.ch-body{ padding:var(--s-2); }
+.ch-body > .diff{ padding:0; }
+.ch-list{ list-style:none; margin:0; padding:0; }
+.ch-row{ display:flex; align-items:center; gap:var(--s-2); width:100%; min-height:40px; padding:4px var(--s-2); border-radius:var(--r-sm); font:13px/1.4 var(--font-mono); color:var(--fg); text-align:left; }
+.ch-row:hover:not(:disabled), .ch-row:focus-visible{ background:var(--surface-2); }
+.ch-row:disabled{ color:var(--fg-muted); cursor:default; }
+.ch-st{ flex:none; width:2.4ch; text-align:center; font-weight:700; }
+.ch-st.M{ color:var(--warning); }
+.ch-st.A, .ch-st.new{ color:var(--diff-add-fg); }
+.ch-st.D{ color:var(--diff-del-fg); }
+.ch-st.R{ color:var(--accent); }
+.ch-st.none{ color:var(--fg-subtle); }
+.ch-path{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ch-pi{ flex:none; color:var(--accent); font-weight:700; }
+.ch-n{ flex:none; font-size:12px; font-variant-numeric:tabular-nums; }
+.ch-n .a{ color:var(--diff-add-fg); }
+.ch-n .d{ color:var(--diff-del-fg); margin-left:4px; }
+.ch-n.none{ color:var(--fg-subtle); }
+#ch-meta.ch-ok{ color:var(--success); }
+#ch-meta.ch-err{ color:var(--danger); }
+/* the header button's count badge */
+.changes-btn{ position:relative; flex:none; }
+.changes-count{ position:absolute; top:2px; right:0; min-width:16px; height:16px; padding:0 4px; border-radius:var(--r-full); background:var(--primary); color:var(--primary-fg); font:600 10px/16px var(--font-sans); text-align:center; }
+.changes-count[hidden]{ display:none; }
 /* a path the viewer opens: inline code in answers and viewed Markdown, a tool card's path */
 code[data-path]{ cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; }
 code[data-path]:hover{ color:var(--accent); }
@@ -1024,4 +1058,9 @@ code[data-path]:focus-visible{ outline:2px solid var(--accent); outline-offset:1
   .fv-panel{ width:100%; height:100%; max-height:none; border:0; border-radius:0;
     padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .fv-head .icon-btn{ width:40px; height:40px; }
+  .changes{ padding:0; }
+  .ch-panel{ width:100%; height:100%; max-height:none; border:0; border-radius:0;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .ch-head .icon-btn{ width:40px; height:40px; }
+  .ch-row{ min-height:44px; }
 }

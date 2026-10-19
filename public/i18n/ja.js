@@ -685,5 +685,58 @@
     "mention.truncated": "ファイルが多いため、一覧の一部だけを検索します",
     "err.outside_project": "プロジェクト外のパスです",
     "err.no_such_file": "そのファイルやフォルダはありません",
+    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
+    "changes.open": "変更", // SHORT
+    "changes.openCount": "{count, plural, other {変更: 変更されたファイル # 件}}",
+    "changes.title": "変更",
+    "changes.close": "閉じる", // SHORT
+    "changes.refresh": "更新",
+    "changes.back": "一覧に戻る",
+    "changes.filter": "表示",
+    "changes.all": "すべて", // SHORT
+    "changes.piOnly": "π のみ", // SHORT
+    "changes.piOnlyTitle": "このセッションでエージェントが書き込み・編集したファイルのみ",
+    "changes.loading": "読み込み中…",
+    "changes.failed": "変更を読み込めませんでした: {error}",
+    "changes.count": "{count, plural, =0 {未コミットの変更はありません} other {未コミットの変更 # 件}}",
+    "changes.countPi": "{count, plural, =0 {エージェントが編集したファイルはありません} other {エージェントが編集したファイル # 件}}",
+    "changes.none": "未コミットの変更はありません",
+    "changes.nonePi": "このセッションでエージェントが編集したファイルはありません",
+    "changes.notGit": "git リポジトリではありません。エージェントが編集したファイルだけを表示します",
+    "changes.noCommits": "まだコミットがありません。すべてのファイルが新規です",
+    "changes.more": "{count, plural, other {ほかに # 件の変更ファイルは一覧にありません}}",
+    "changes.byPi": "このセッションでエージェントが編集",
+    "changes.noChange": "未コミットの変更なし",
+    "changes.masked": "パスに隠された秘密の値が含まれるため、ここでは開けません",
+    "changes.otherSession": "このセッションを開くとファイルを表示できます",
+    "changes.status.M": "変更",
+    "changes.status.A": "追加",
+    "changes.status.D": "削除",
+    "changes.status.R": "名前変更",
+    "changes.status.new": "新規 (未追跡)",
+    "changes.renamedFrom": "{path} から",
+    "changes.diffFailed": "diff を読み込めませんでした: {error}",
+    "changes.binary": "バイナリファイルのためテキスト diff はありません",
+    "changes.noDiff": "テキストの変更はありません",
+    "changes.truncated": "diff が長すぎるため先頭だけを表示しています",
+    "changes.openFile": "ファイルを開く", // SHORT
+    "changes.revert": "元に戻す", // SHORT
+    "changes.revertTitle": "{path} を元に戻しますか?",
+    "changes.revertBody": "未コミットの変更を取り消し、ファイルを最後のコミットの状態に戻します。",
+    "changes.revertBodyNew": "最後のコミット以降に作られたファイルなので削除されます。",
+    "changes.revertNote": "エージェントにはトランスクリプトのメモで伝えます。この操作は取り消せません。",
+    "changes.revertYes": "元に戻す", // SHORT
+    "changes.revertCancel": "キャンセル", // SHORT
+    "changes.reverted": "{path} を元に戻しました",
+    "changes.revertedDeleted": "{path} を元に戻しました。新しいファイルは削除しました",
+    "changes.revertFailed": "元に戻せませんでした: {error}",
+    "note.file_reverted": "{path} を最後のコミットの状態に戻しました。",
+    "note.file_reverted_deleted": "{path} を元に戻しました。最後のコミット以降に作られたファイルなので削除しました。",
+    "err.no_such_change": "そのファイルにはもう未コミットの変更がありません",
+    "err.not_revertible": "このファイルはここでは元に戻せません ({reason})。git を使ってください",
+    "err.git_failed": "git が失敗しました。もう一度試してください",
+    "deny.renamed": "名前が変更されています",
+    "deny.conflict": "マージの競合があります",
+    "deny.folder": "入れ子のリポジトリです",
   };
 })(typeof window !== "undefined" ? window : globalThis);

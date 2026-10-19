@@ -7,7 +7,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
+import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
@@ -858,6 +858,64 @@ export async function detachWorktree(conv: any, root: string, wt: SessionWorktre
   await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: wt.branch, at: Date.now() } } }, context);
 }
 
+// ---- Changes (Stage 2.5a, src/changes.ts): the files the agent edited, and the note of a revert.
+/** Every entry of the session's history (fork-aware: inherited ones too), oldest first. */
+async function allEntries(conv: any): Promise<any[]> {
+  const entries: any[] = [];
+  let cursor: unknown;
+  do {
+    const page = await conv.entries({ order: "ascending" }, EXPORT_PAGE, cursor, context);
+    entries.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return entries;
+}
+const EDIT_TOOLS = new Set(["write", "edit"]);
+/**
+ * The files the agent wrote or edited in the session (adapted from pi-pocket (MIT) changes.ts piEdits): its own write /
+ * edit calls whose result is not an error, and the ones its codemode scripts made (the script result's details.calls,
+ * status "ok"), oldest first, each with the entry of the answer that made the call. Paths as the tools got them
+ * (relative to the session's folder, or absolute): changes.ts resolves them. A call without a result yet is left out.
+ */
+export async function sessionEdits(conv: any): Promise<{ path: string; entryId: number }[]> {
+  const calls = new Map<string, { name: string; args: any; entryId: number }>();
+  const out: { path: string; entryId: number }[] = [];
+  for (const entry of await allEntries(conv)) {
+    const message = entry.model?.[0], id = Number(entry.id);
+    if (entry.kind === "pi.assistant" && message) {
+      for (const p of message.content ?? []) if (p?.type === "toolCall" && typeof p.id === "string") calls.set(p.id, { name: String(p.name ?? ""), args: p.arguments, entryId: id });
+    } else if (entry.kind === "pi.tool-result" && message && !message.isError) {
+      const call = calls.get(message.toolCallId);
+      if (!call) continue;
+      if (EDIT_TOOLS.has(call.name)) { const p = callPath(call.name, call.args)?.path; if (p) out.push({ path: p, entryId: call.entryId }); }
+      else if (call.name === CODEMODE_TOOL_NAME) {
+        for (const c of Array.isArray(message.details?.calls) ? message.details.calls : []) {
+          const name = String(c?.name ?? "");
+          if (!EDIT_TOOLS.has(name) || c?.status !== "ok") continue;
+          const p = callPath(name, c.args)?.path;
+          if (p) out.push({ path: p, entryId: call.entryId });
+        }
+      }
+    }
+  }
+  return out;
+}
+/**
+ * The transcript note of a revert from the Changes view (Stage 2.5a; after pi-pocket (MIT) commands.ts note): an entry
+ * {path, kind: "restored" | "deleted", at} WITH a model message ("[note] The user …"), so the agent learns it at its next
+ * request (pi-durable appends a passive write at once and starts no run). The caller holds the session lock and
+ * checked the session is not working.
+ */
+export const REVERT_ENTRY_KIND = "piayn.revert";
+export async function noteRevert(conv: any, path: string, kind: "restored" | "deleted"): Promise<void> {
+  const shown = maskExec(path);
+  const text = kind === "deleted"
+    ? `[note] The user reverted ${shown} from the Changes view: the file was new since the last commit and is deleted now.`
+    : `[note] The user reverted ${shown} from the Changes view: its uncommitted changes are undone, it is as the last commit has it now.`;
+  const at = Date.now();
+  await conv.submit({ type: "write", entry: { kind: REVERT_ENTRY_KIND, data: { path, kind, at }, model: [{ role: "user", content: [{ type: "text", text }], timestamp: at }] } }, context);
+}
+
 /**
  * A refused fork (POST /api/sessions/:id/fork): 404 no_such_entry (not an entry of this session's history), 400
  * not_forkable (not one of the assistant's finished answers), 404 no such session (SessionGone covers it otherwise).
@@ -1081,13 +1139,7 @@ export async function exportSession(agent: Agent, conv: any, cwd?: string, now =
   const stopped = await stoppedTasks(agent, conv);
   const view = await conv.viewState(context);
   try {
-    const entries: any[] = [];
-    let cursor: unknown;
-    do {
-      const page = await conv.entries({ order: "ascending" }, EXPORT_PAGE, cursor, context);
-      entries.push(...page.items);
-      cursor = page.next;
-    } while (cursor !== undefined);
+    const entries = await allEntries(conv);
     const s = summarize({ ...view.value, entries }, { stopped, full: true });
     const title = maskAll(String(meta?.title ?? ""));
     const folder = cwd ?? String(view.value?.docs?.["pi.agent"]?.cwd ?? "");
@@ -1462,6 +1514,11 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
       if (d.event === "removed") items.push({ type: "note", code: "worktree_removed", params: { branch }, text: `Removed the worktree; the branch ${branch} stays, and the session works in the project folder again.`, ...w });
       else if (skipped) items.push({ type: "note", code: "worktree_created_skipped", params: { branch, count: skipped }, text: `Working in its own git worktree on branch ${branch}. ${skipped} new file(s) were too big to copy.`, ...w });
       else items.push({ type: "note", code: "worktree_created", params: { branch }, text: `Working in its own git worktree on branch ${branch}.`, ...w });
+    }
+    else if (entry.kind === REVERT_ENTRY_KIND && entry.data && typeof entry.data.path === "string") {
+      // a file reverted from the Changes view (Stage 2.5a): its model message tells the agent; shown as a note
+      const path = entry.data.path, deleted = entry.data.kind === "deleted";
+      items.push({ type: "note", code: deleted ? "file_reverted_deleted" : "file_reverted", params: { path }, text: deleted ? `Reverted ${path}: it was new since the last commit and is deleted.` : `Reverted ${path} to the last commit.`, ...src });
     }
     else if (entry.kind === "pi.reset") {
       // a reset with a handoff note carries it as its user message (resetSession): shown under the note

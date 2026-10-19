@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -16,7 +16,7 @@ import { FLOW_ID, LoginFlows, type FlowSnapshot } from "./login-flow.ts";
 import { HIDDEN_PROVIDERS, preferredDefault, ProviderDirectory } from "./registry.ts";
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
-import { maskAll, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
+import { maskAll, maskAllClipped, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
@@ -27,6 +27,7 @@ import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
+import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -326,6 +327,7 @@ export async function serve(opts: ServeOptions) {
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
   const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
+  const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
   log(`PIAYN_HOME ${paths.root}; ${projects.list().length} project(s); sandbox network ${net}`);
   /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
@@ -1049,8 +1051,10 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw|files)(?:\/(\d{1,15}))?$/.exec(url.pathname);
-      if (!m || (m[3] !== undefined && m[2] !== "queue" && m[2] !== "entry") || (m[2] === "entry" && m[3] === undefined)) return json(404, { error: "not found" });
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw|files|changes)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
+      // a suffix: the queue item / entry id (digits), or what of the Changes view (diff, revert)
+      const sub = m?.[3], isId = sub !== undefined && /^\d+$/.test(sub);
+      if (!m || (sub !== undefined && (isId ? m[2] !== "queue" && m[2] !== "entry" : m[2] !== "changes")) || (m[2] === "entry" && !isId)) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
       const id = m[1];
@@ -1123,6 +1127,55 @@ export async function serve(opts: ServeOptions) {
           if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
           return json(200, maskDeep(filterFiles(list, q)));
         } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          return codedError(e);
+        }
+      }
+      // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git in the project's
+      // sandbox, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
+      // calls; also outside git). GET /changes -> {git, noCommits?, files: [{path, from?, status: M|A|D|R|??, added?,
+      // removed?, byPi, masked?}], more, piOnly: [{path, entryId, masked?}]} (paths display-masked; a masked one cannot be
+      // asked for). One look at a time per session (a second request shares it). GET /changes/diff?path= -> {path,
+      // status, diff, truncated} (git diff HEAD / --no-index for a new file, --no-ext-diff --no-textconv, at most
+      // MAX_DIFF bytes, display-masked). POST /changes/revert {path} -> {ok, path, kind: restored | deleted}: under the
+      // session lock, refused while the session works (409 session_busy); a transcript note tells the agent.
+      // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed.
+      if (m[2] === "changes" && ((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) {
+        try {
+          const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+          const target = { sb: sandboxes.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+          if (sub === undefined) {
+            let look = changesLooks.get(id);
+            if (!look) {
+              look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
+              changesLooks.set(id, look);
+              look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
+            }
+            return json(200, await look);
+          }
+          if (sub === "diff") {
+            const d = await diffOf(target, url.searchParams.get("path"));
+            const shown = maskAllClipped(d.diff);
+            return json(200, { path: maskAll(d.path), status: d.status, diff: shown.text, truncated: d.truncated || shown.truncated });
+          }
+          if (len > 8192) return json(413, { error: "request too large" });
+          const { body, error } = await smallJson(8192);
+          if (error) return error;
+          const path = (body as any)?.path;
+          const kind = await withSessionLock(String(conv.id), async () => {
+            if (await sessionWorking(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
+            const kind = await revertFile(target, path);
+            await noteRevert(conv, path, kind);
+            return kind;
+          });
+          changesLooks.delete(id);
+          log(`session ${id}: reverted ${maskAll(String(path))} (${kind})`);
+          return json(200, { ok: true, path: maskAll(String(path)), kind });
+        } catch (e) {
+          if (e instanceof ChangesError) {
+            if (e.code === "git_failed") log(`session ${id}: changes: ${maskAll(e.message)}`);
+            return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
+          }
           if (e instanceof SessionGone) return gone();
           return codedError(e);
         }

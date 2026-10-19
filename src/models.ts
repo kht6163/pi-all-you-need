@@ -358,6 +358,7 @@ export function maskingModels<M extends object>(models: M): M {
 //   a compaction's summarization request (pi-durable's summarizer system prompt) -> "stub summary: focus=<the
 //   "Additional focus" of a manual compaction, or none>"
 //   "STUB_CODE:<js>"   -> calls codemode with <js> as the script (the rest of the message, newlines kept)
+//   "STUB_NOTES"       -> "notes=<the user messages of the context starting "[note] ", joined by " | ", or (none)>"
 //   "STUB_TOOLS"       -> "tools=<offered tool names, comma-separated> codemode=<yes|no>" (the <codemode> section)
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
@@ -425,6 +426,10 @@ function stubReply(context: any, options?: any) {
   if (input.startsWith("STUB_BIG:")) return fauxAssistantMessage(`big ${input.length}`);
   const code = /^STUB_CODE:([\s\S]+)$/.exec(input.trim());
   if (code) return fauxAssistantMessage(fauxToolCall("codemode", { code: code[1] }), { stopReason: "toolUse" });
+  if (input.trim() === "STUB_NOTES") { // notes the server added for the model (a revert from the Changes view)
+    const found = all.filter((m: any) => m?.role === "user").map(textOfMsg).filter((t: string) => t.startsWith("[note] "));
+    return fauxAssistantMessage(`notes=${found.length ? found.join(" | ") : "(none)"}`);
+  }
   if (input.trim() === "STUB_TOOLS") {
     // replay the system messages in order (pi-ai SystemMessage): sections replaced / removed (null), tools added / removed
     const tools = new Map<string, true>(((context.tools ?? []) as any[]).map((t) => [t.name, true]));

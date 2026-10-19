@@ -66,6 +66,7 @@
     <symbol id="i-hard-drive" viewBox="0 0 24 24"><path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/></symbol>
     <symbol id="i-corner-left-up" viewBox="0 0 24 24"><path d="M14 9 9 4 4 9"/><path d="M20 20h-7a4 4 0 0 1-4-4V4"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    <symbol id="i-file-diff" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6M12 13V7M9 17h6"/></symbol>
     <symbol id="i-log-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol>
   </defs>
 </svg>
@@ -113,6 +114,8 @@
       <button type="button" role="menuitem" data-act="archive"><svg class="i"><use href="#i-archive"/></svg><span></span></button>
       <!-- the whole transcript as a Markdown file (Stage 2.2f, GET /api/sessions/:id/export) -->
       <button type="button" role="menuitem" data-act="export"><svg class="i"><use href="#i-download"/></svg><span data-i18n="menu.export"></span></button>
+      <!-- the session folder's uncommitted changes and the agent's edits (Stage 2.5a): opens #changes -->
+      <button type="button" role="menuitem" data-act="changes"><svg class="i"><use href="#i-file-diff"/></svg><span data-i18n="changes.open"></span></button>
       <!-- only for a session in its own git worktree (Stage 2.3b, DELETE /api/sessions/:id/worktree) -->
       <button type="button" role="menuitem" data-act="worktree" hidden><svg class="i"><use href="#i-git-branch"/></svg><span data-i18n="menu.removeWorktree"></span></button>
       <!-- the session's context (Stage 2.2d): compact, a new context, its instructions; each opens #ctx-dialog -->
@@ -152,6 +155,8 @@
       <button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden></button>
       <!-- the usage meter is a button: a click offers a manual compaction (#ctx-dialog) -->
       <button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></button>
+      <!-- the open session's Changes (Stage 2.5a): its count of changed files as a badge; opens #changes -->
+      <button id="changes-btn" class="icon-btn changes-btn" type="button" aria-haspopup="dialog" data-i18n-title="changes.open" hidden><svg class="i"><use href="#i-file-diff"/></svg><span id="changes-count" class="changes-count" hidden></span></button>
       <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile"></span></span>
       <button id="new-top" class="icon-btn only-mobile" data-i18n-aria-label="session.new" data-i18n-title="session.new"><svg class="i"><use href="#i-plus"/></svg></button>
     </header>
@@ -393,6 +398,30 @@
         <button id="pk-open" type="button" class="btn btn-primary"></button>
       </div>
     </footer>
+  </div>
+</div>
+<!-- the Changes view (Stage 2.5a): the session folder's uncommitted changes (GET /api/sessions/:id/changes) as a list,
+     one file's diff (GET /changes/diff) with Revert (POST /changes/revert, after #confirm), and "π only": the files the
+     agent edited in the session. A modal like #viewer, full screen on phones; before #confirm and #viewer in the page so
+     those open over it. app.js fills it (openChanges). -->
+<div id="changes" class="confirm changes" hidden>
+  <div class="cf-backdrop" id="ch-backdrop"></div>
+  <div id="ch-panel" class="cf-panel ch-panel" role="dialog" aria-modal="true" aria-labelledby="ch-title" aria-describedby="ch-meta">
+    <div class="ch-head">
+      <button id="ch-back" class="icon-btn" type="button" data-i18n-aria-label="changes.back" data-i18n-title="changes.back" hidden><svg class="i"><use href="#i-corner-left-up"/></svg></button>
+      <h2 id="ch-title" class="fv-title"></h2>
+      <button id="ch-refresh" class="icon-btn" type="button" data-i18n-aria-label="changes.refresh" data-i18n-title="changes.refresh"><svg class="i"><use href="#i-rotate-ccw"/></svg></button>
+      <button id="ch-close" class="icon-btn" type="button" data-i18n-aria-label="changes.close" data-i18n-title="changes.close"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="ch-bar">
+      <div id="ch-filter" class="seg ch-seg" role="radiogroup" data-i18n-aria-label="changes.filter">
+        <button type="button" class="seg-btn" role="radio" data-filter="all" aria-checked="true" data-i18n="changes.all"></button>
+        <button type="button" class="seg-btn" role="radio" data-filter="pi" aria-checked="false" tabindex="-1" data-i18n="changes.piOnly" data-i18n-title="changes.piOnlyTitle"></button>
+      </div>
+      <div class="ch-actions"><button id="ch-open" class="btn btn-sm btn-outline" type="button" hidden><svg class="i"><use href="#i-file"/></svg><span data-i18n="changes.openFile"></span></button><button id="ch-revert" class="btn btn-sm sp-danger" type="button" hidden><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="changes.revert"></span></button></div>
+    </div>
+    <div id="ch-meta" class="fv-meta" aria-live="polite"></div>
+    <div id="ch-body" class="fv-body ch-body" tabindex="0" data-i18n-aria-label="changes.title"></div>
   </div>
 </div>
 <!-- an in-app confirmation for a destructive action (project delete): a modal over everything, #app inert behind it;

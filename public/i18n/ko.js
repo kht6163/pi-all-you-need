@@ -699,5 +699,58 @@
     "mention.truncated": "파일이 많아 목록 일부만 찾아요",
     "err.outside_project": "프로젝트 밖의 경로예요",
     "err.no_such_file": "그런 파일이나 폴더가 없어요",
+    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
+    "changes.open": "변경 사항", // SHORT
+    "changes.openCount": "{count, plural, other {변경 사항: 바뀐 파일 #개}}",
+    "changes.title": "변경 사항",
+    "changes.close": "닫기", // SHORT
+    "changes.refresh": "새로고침",
+    "changes.back": "목록으로",
+    "changes.filter": "보기",
+    "changes.all": "전체", // SHORT
+    "changes.piOnly": "π만", // SHORT
+    "changes.piOnlyTitle": "이 세션에서 에이전트가 쓰거나 편집한 파일만",
+    "changes.loading": "불러오는 중…",
+    "changes.failed": "변경 사항을 불러오지 못했어요: {error}",
+    "changes.count": "{count, plural, =0 {커밋하지 않은 변경이 없어요} other {커밋하지 않은 변경 #개}}",
+    "changes.countPi": "{count, plural, =0 {에이전트가 편집한 파일이 없어요} other {에이전트가 편집한 파일 #개}}",
+    "changes.none": "커밋하지 않은 변경이 없어요",
+    "changes.nonePi": "이 세션에서 에이전트가 편집한 파일이 없어요",
+    "changes.notGit": "git 저장소가 아니에요. 에이전트가 편집한 파일만 보여요",
+    "changes.noCommits": "아직 커밋이 없어요. 모든 파일이 새 파일이에요",
+    "changes.more": "{count, plural, other {바뀐 파일 #개는 목록에 없어요}}",
+    "changes.byPi": "이 세션에서 에이전트가 편집함",
+    "changes.noChange": "커밋하지 않은 변경 없음",
+    "changes.masked": "경로에 숨긴 비밀 값이 있어서 여기서 열 수 없어요",
+    "changes.otherSession": "이 세션을 열어야 파일을 볼 수 있어요",
+    "changes.status.M": "수정됨",
+    "changes.status.A": "추가됨",
+    "changes.status.D": "삭제됨",
+    "changes.status.R": "이름 바뀜",
+    "changes.status.new": "새 파일(추적 안 됨)",
+    "changes.renamedFrom": "{path}에서",
+    "changes.diffFailed": "diff를 불러오지 못했어요: {error}",
+    "changes.binary": "바이너리 파일이라 텍스트 diff가 없어요",
+    "changes.noDiff": "텍스트 변경이 없어요",
+    "changes.truncated": "diff가 너무 길어서 앞부분만 보여요",
+    "changes.openFile": "파일 열기", // SHORT
+    "changes.revert": "되돌리기", // SHORT
+    "changes.revertTitle": "{path}를 되돌릴까요?",
+    "changes.revertBody": "커밋하지 않은 변경을 취소해요. 파일이 마지막 커밋 상태로 돌아가요.",
+    "changes.revertBodyNew": "마지막 커밋 뒤에 새로 생긴 파일이라 삭제돼요.",
+    "changes.revertNote": "에이전트에게는 대화 기록의 메모로 알려요. 되돌린 뒤에는 취소할 수 없어요.",
+    "changes.revertYes": "되돌리기", // SHORT
+    "changes.revertCancel": "취소", // SHORT
+    "changes.reverted": "{path}를 되돌렸어요",
+    "changes.revertedDeleted": "{path}를 되돌렸어요. 새 파일은 삭제했어요",
+    "changes.revertFailed": "되돌리지 못했어요: {error}",
+    "note.file_reverted": "{path}를 마지막 커밋 상태로 되돌렸어요.",
+    "note.file_reverted_deleted": "{path}를 되돌렸어요. 마지막 커밋 뒤에 새로 생긴 파일이라 삭제했어요.",
+    "err.no_such_change": "그 파일에는 이제 커밋하지 않은 변경이 없어요",
+    "err.not_revertible": "이 파일은 여기서 되돌릴 수 없어요({reason}). git을 쓰세요",
+    "err.git_failed": "git이 실패했어요. 다시 시도하세요",
+    "deny.renamed": "이름이 바뀐 파일이에요",
+    "deny.conflict": "병합 충돌이 있어요",
+    "deny.folder": "중첩된 저장소예요",
   };
 })(typeof window !== "undefined" ? window : globalThis);

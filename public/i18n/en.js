@@ -685,5 +685,58 @@
     "mention.truncated": "Too many files: only part of the list is searched",
     "err.outside_project": "This path is outside the project",
     "err.no_such_file": "No such file or folder",
+    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
+    "changes.open": "Changes", // SHORT
+    "changes.openCount": "{count, plural, one {Changes: # changed file} other {Changes: # changed files}}",
+    "changes.title": "Changes",
+    "changes.close": "Close", // SHORT
+    "changes.refresh": "Refresh",
+    "changes.back": "Back to the list",
+    "changes.filter": "Show",
+    "changes.all": "All", // SHORT
+    "changes.piOnly": "π only", // SHORT
+    "changes.piOnlyTitle": "Only the files the agent wrote or edited in this session",
+    "changes.loading": "Loading…",
+    "changes.failed": "Couldn't load the changes: {error}",
+    "changes.count": "{count, plural, =0 {No uncommitted changes} one {# uncommitted change} other {# uncommitted changes}}",
+    "changes.countPi": "{count, plural, =0 {No files edited by the agent} one {# file edited by the agent} other {# files edited by the agent}}",
+    "changes.none": "No uncommitted changes",
+    "changes.nonePi": "The agent has not edited any file in this session",
+    "changes.notGit": "Not a git repository: only the files the agent edited are listed",
+    "changes.noCommits": "No commit yet: every file is new",
+    "changes.more": "{count, plural, one {# more changed file is not listed} other {# more changed files are not listed}}",
+    "changes.byPi": "Edited by the agent in this session",
+    "changes.noChange": "no uncommitted change",
+    "changes.masked": "Its path holds a hidden secret value, so it cannot be opened here",
+    "changes.otherSession": "Open this session to view the file",
+    "changes.status.M": "Modified",
+    "changes.status.A": "Added",
+    "changes.status.D": "Deleted",
+    "changes.status.R": "Renamed",
+    "changes.status.new": "New (untracked)",
+    "changes.renamedFrom": "from {path}",
+    "changes.diffFailed": "Couldn't load the diff: {error}",
+    "changes.binary": "Binary file: no text diff",
+    "changes.noDiff": "No text changes",
+    "changes.truncated": "The diff is too long: only its start is shown",
+    "changes.openFile": "Open file", // SHORT
+    "changes.revert": "Revert", // SHORT
+    "changes.revertTitle": "Revert {path}?",
+    "changes.revertBody": "Its uncommitted changes are undone: the file goes back to how the last commit has it.",
+    "changes.revertBodyNew": "It is new since the last commit: the file is deleted.",
+    "changes.revertNote": "The agent is told with a note in the transcript. This can't be undone.",
+    "changes.revertYes": "Revert", // SHORT
+    "changes.revertCancel": "Cancel", // SHORT
+    "changes.reverted": "Reverted {path}",
+    "changes.revertedDeleted": "Reverted {path}: the new file was deleted",
+    "changes.revertFailed": "Couldn't revert it: {error}",
+    "note.file_reverted": "Reverted {path} to the last commit.",
+    "note.file_reverted_deleted": "Reverted {path}: it was new since the last commit and is deleted.",
+    "err.no_such_change": "That file has no uncommitted changes anymore",
+    "err.not_revertible": "This file can't be reverted here ({reason}): use git",
+    "err.git_failed": "git failed. Try again",
+    "deny.renamed": "it was renamed",
+    "deny.conflict": "it has a merge conflict",
+    "deny.folder": "it is a nested repository",
   };
 })(typeof window !== "undefined" ? window : globalThis);

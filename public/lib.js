@@ -170,10 +170,10 @@
     }
     return hunks.map(countHunk);
   }
-  /** Hunks cut to MAX_DIFF_LINES lines in all; `more` on the last one kept counts the rest (and `extra` more). */
-  function capHunks(hunks, extra) {
+  /** Hunks cut to `max` (MAX_DIFF_LINES) lines in all; `more` on the last one kept counts the rest (and `extra` more). */
+  function capHunks(hunks, extra, max = MAX_DIFF_LINES) {
     const out = [];
-    let left = MAX_DIFF_LINES, dropped = 0;
+    let left = max, dropped = 0;
     for (const h of hunks) {
       if (left <= 0) { dropped += h.lines.length; continue; }
       const kept = h.lines.length > left ? Object.assign({}, h, { lines: h.lines.slice(0, left) }) : h;
@@ -1353,6 +1353,9 @@
     not_resendable: "err.not_resendable", text_masked: "err.text_masked", bad_request_id: "err.bad_request_id",
     // the file viewer (GET /api/sessions/:id/view; bad_path above)
     outside_project: "err.outside_project", no_such_file: "err.no_such_file",
+    // the Changes view (GET /api/sessions/:id/changes*, POST /changes/revert; session_busy above); params.reason of
+    // not_revertible is a deny.<code> key (renamed, conflict, folder)
+    no_such_change: "err.no_such_change", not_revertible: "err.not_revertible", git_failed: "err.git_failed",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
   function requestErrorText(code, message, params) {
@@ -1820,6 +1823,37 @@
   /** The viewer's GET /view and /raw URLs for a path. */
   const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
 
+  // ---- the Changes view (Stage 2.5a; after pi-pocket (MIT) web/diff.js DiffReview) ---------------------------------
+  // GET /api/sessions/:id/changes gives {git, noCommits?, files, more, piOnly} (src/changes.ts); one file's diff comes
+  // from GET /changes/diff?path= and is shown with parseUnifiedDiff + diffDom, capped at CHANGE_DIFF_LINES lines.
+  /** The most diff lines one file shows (the rest: "N more lines"). */
+  const CHANGE_DIFF_LINES = 5000;
+  /** The list (no path) or one file's diff URL. */
+  const changesUrl = (sid, path) => `/api/sessions/${encodeURIComponent(sid)}/changes${path === undefined ? "" : `/diff?path=${encodeURIComponent(path)}`}`;
+  /** A git status letter's label key; "" for a file the agent edited that has no uncommitted change (piOnly). */
+  const CHANGE_STATUS = { M: "changes.status.M", A: "changes.status.A", D: "changes.status.D", R: "changes.status.R", "??": "changes.status.new" };
+  /**
+   * The rows the list shows: the changed files (only the agent's with `piOnly`), then the files the agent edited that
+   * have no uncommitted change (status "", noChange: true; in both views: they are the agent's by definition).
+   */
+  function changeRows(c, piOnly) {
+    const files = Array.isArray(c && c.files) ? c.files : [], mine = Array.isArray(c && c.piOnly) ? c.piOnly : [];
+    return [
+      ...files.filter((f) => !piOnly || f.byPi).map((f) => ({ ...f, status: Object.prototype.hasOwnProperty.call(CHANGE_STATUS, f.status) ? f.status : "M" })),
+      ...mine.map((f) => ({ path: f.path, status: "", byPi: true, noChange: true, entryId: f.entryId, ...(f.masked ? { masked: true } : {}) })),
+    ];
+  }
+  /** The header badge's count: the uncommitted changes in git (listed and not), else the files the agent edited. */
+  const changeCount = (c) => !c ? 0 : c.git ? (Array.isArray(c.files) ? c.files.length : 0) + (Number(c.more) || 0) : Array.isArray(c.piOnly) ? c.piOnly.length : 0;
+  /** git's "Binary files a/x and b/x differ" (a diff without text lines). */
+  const isBinaryDiff = (diff) => /^Binary files .* differ$/m.test(String(diff ?? "")) && !/^@@/m.test(String(diff ?? ""));
+  /** The hunks a file's diff shows: file headers (diff --git, index, ---, +++) dropped, at most CHANGE_DIFF_LINES lines. */
+  function changeHunks(diff) {
+    const hunks = parseUnifiedDiff(diff).map((h) => (h.numbered ? h : { ...h, lines: h.lines.filter((l) => l.t !== "meta" || /^(rename|similarity|old mode|new mode|deleted file|new file)/.test(l.s)) }))
+      .filter((h) => h.lines.length || h.header);
+    return capHunks(hunks, 0, CHANGE_DIFF_LINES);
+  }
+
   // ---- earlier history (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History) ---------------------------
   // The state holds the newest 400 items of the view, which starts at the last compaction or reset. "Load earlier
   // messages" pages through the rest (GET /api/sessions/:id/history?before=<entryId>) into a list of its own above the
@@ -2104,7 +2138,7 @@
     return index < 0 ? { state: null, text: state.draft } : { state: { index, draft: state.draft }, text: list[index] };
   }
 
-  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,

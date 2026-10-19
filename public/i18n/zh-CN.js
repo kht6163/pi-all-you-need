@@ -686,5 +686,58 @@
     "mention.truncated": "文件太多：只搜索了部分列表",
     "err.outside_project": "此路径在项目之外",
     "err.no_such_file": "没有这个文件或文件夹",
+    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
+    "changes.open": "更改", // SHORT
+    "changes.openCount": "{count, plural, other {更改: # 个已更改的文件}}",
+    "changes.title": "更改",
+    "changes.close": "关闭", // SHORT
+    "changes.refresh": "刷新",
+    "changes.back": "返回列表",
+    "changes.filter": "显示",
+    "changes.all": "全部", // SHORT
+    "changes.piOnly": "仅 π", // SHORT
+    "changes.piOnlyTitle": "仅显示本会话中代理写入或编辑的文件",
+    "changes.loading": "正在加载…",
+    "changes.failed": "无法加载更改: {error}",
+    "changes.count": "{count, plural, =0 {没有未提交的更改} other {# 处未提交的更改}}",
+    "changes.countPi": "{count, plural, =0 {代理没有编辑文件} other {代理编辑的 # 个文件}}",
+    "changes.none": "没有未提交的更改",
+    "changes.nonePi": "代理在本会话中没有编辑任何文件",
+    "changes.notGit": "不是 git 仓库: 只列出代理编辑的文件",
+    "changes.noCommits": "还没有提交: 所有文件都是新的",
+    "changes.more": "{count, plural, other {另有 # 个已更改的文件未列出}}",
+    "changes.byPi": "本会话中由代理编辑",
+    "changes.noChange": "没有未提交的更改",
+    "changes.masked": "路径中含有隐藏的密钥值，无法在此打开",
+    "changes.otherSession": "打开此会话后才能查看该文件",
+    "changes.status.M": "已修改",
+    "changes.status.A": "已添加",
+    "changes.status.D": "已删除",
+    "changes.status.R": "已重命名",
+    "changes.status.new": "新文件 (未跟踪)",
+    "changes.renamedFrom": "来自 {path}",
+    "changes.diffFailed": "无法加载 diff: {error}",
+    "changes.binary": "二进制文件: 没有文本 diff",
+    "changes.noDiff": "没有文本更改",
+    "changes.truncated": "diff 太长: 只显示开头部分",
+    "changes.openFile": "打开文件", // SHORT
+    "changes.revert": "还原", // SHORT
+    "changes.revertTitle": "还原 {path}?",
+    "changes.revertBody": "将撤销未提交的更改: 文件恢复为最后一次提交时的状态。",
+    "changes.revertBodyNew": "这是最后一次提交之后新建的文件: 文件将被删除。",
+    "changes.revertNote": "会在对话记录中用备注告知代理。此操作无法撤销。",
+    "changes.revertYes": "还原", // SHORT
+    "changes.revertCancel": "取消", // SHORT
+    "changes.reverted": "已还原 {path}",
+    "changes.revertedDeleted": "已还原 {path}: 新文件已删除",
+    "changes.revertFailed": "无法还原: {error}",
+    "note.file_reverted": "已将 {path} 还原为最后一次提交时的状态。",
+    "note.file_reverted_deleted": "已还原 {path}: 它是最后一次提交之后新建的，已删除。",
+    "err.no_such_change": "该文件已没有未提交的更改",
+    "err.not_revertible": "此文件无法在此还原 ({reason}): 请使用 git",
+    "err.git_failed": "git 失败，请重试",
+    "deny.renamed": "文件已重命名",
+    "deny.conflict": "存在合并冲突",
+    "deny.folder": "这是嵌套的仓库",
   };
 })(typeof window !== "undefined" ? window : globalThis);
