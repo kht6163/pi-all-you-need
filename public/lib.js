@@ -1356,6 +1356,8 @@
     // the Changes view (GET /api/sessions/:id/changes*, POST /changes/revert; session_busy above); params.reason of
     // not_revertible is a deny.<code> key (renamed, conflict, folder)
     no_such_change: "err.no_such_change", not_revertible: "err.not_revertible", git_failed: "err.git_failed",
+    // plan mode (POST /api/sessions/:id/plan {approve}; session_busy above)
+    plan_off: "err.plan_off",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
   function requestErrorText(code, message, params) {
@@ -2069,6 +2071,7 @@
     { name: "stop", session: true },
     { name: "changes", session: true },
     { name: "export", session: true },
+    { name: "plan", args: true, session: true },
     { name: "help" },
   ];
   /** The command a composer text runs, { name, arg, command }, or null for a message to the model. */
@@ -2124,6 +2127,37 @@
       out.push({ name: r.name, kind: r.kind, description: String(r.description ?? ""), argumentHint: typeof r.argumentHint === "string" ? r.argumentHint : "", source: r.source === "global" ? "global" : "project", server: true, args: true, session: false });
     }
     return out;
+  }
+  // ---- plan mode (Stage 2.5f): the state's plan {on, at} (absent: off; POST /api/sessions/:id/plan) ---------------------
+  /** What "/plan <arg>" asks for: "" toggles `on`, on / off (any case) set it; null for anything else. */
+  function planToggle(arg, on) {
+    const a = lower(String(arg ?? "").trim());
+    return a === "" ? !on : a === "on" ? true : a === "off" ? false : null;
+  }
+  /**
+   * Whether the plan is there to approve: plan mode is on, the session is idle with nothing queued, and an answer came
+   * after plan mode went on (state.plan.at) and after `keptAt` (the newest answer when the user chose "Keep planning").
+   */
+  function planProposed(state, keptAt) {
+    const plan = state && state.plan;
+    if (!plan || plan.on !== true || state.busy || state.compacting) return false;
+    const items = Array.isArray(state.items) ? state.items : [];
+    if (items.some((i) => i && i.queued)) return false;
+    const at = latestAnswerAt(items);
+    return at !== undefined && at > (Number(plan.at) || 0) && at > (Number(keptAt) || 0);
+  }
+  /**
+   * When the newest stored answer came, or undefined: only when the run ended with it, i.e. the last item (thinking
+   * aside) is an assistant text with a time. A run that stopped partway ends with a tool call, an error / Stopped /
+   * cut-off note or the user's message: the text before its tool call is not a finished plan.
+   */
+  function latestAnswerAt(items) {
+    for (let i = (items || []).length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it && it.type === "thinking") continue;
+      return it && it.type === "assistant" && !it.queued && typeof it.at === "number" ? it.at : undefined;
+    }
+    return undefined;
   }
   /** Whether the composer's text is the picked command's name typed out ("/name"): a built-in's in any case, a template's exactly. */
   const commandTyped = (text, c) => { const v = String(text ?? "").trim(); return c.server ? v === `/${c.name}` : lower(v) === `/${c.name}`; };
@@ -2368,6 +2402,7 @@
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,
     DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
     readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
-    COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor };
+    COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
+    planToggle, planProposed, latestAnswerAt };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

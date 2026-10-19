@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, sessionPlan, setPlanMode, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -30,6 +30,7 @@ import { rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
+import { PLAN_APPROVED, type PlanState } from "./plan.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -476,30 +477,34 @@ export async function serve(opts: ServeOptions) {
   // the head at most HEAD_WAIT_MS (a cold or busy helper pool must not hold up opening a session; until it comes the state
   // says branchPending); a later answer pushes. headSeq: only the newest read sets the head (reads can finish out of order).
   type RunStart = { taskId: unknown; at?: number; pending: boolean; tried: number };
-  type Hub = { view: any; stopped: Set<number>; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  // plan: the session's plan mode (meta.plan, not in the view; sessionPlan), loaded once and kept current by the plan
+  // route, which pushes (push: the hub's own, also used by the view subscription).
+  type Hub = { view: any; stopped: Set<number>; plan: { plan?: PlanState }; push?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart) => ({
     contextWindow: agent.contextWindow, stopped,
     runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
   });
   const hubs = new Map<string, Promise<Hub>>();
-  /** A hub's state for its clients: the summary and the branch. */
-  const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown) });
+  /** A hub's state for its clients: the summary, the branch and plan mode. */
+  const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown), ...h.plan });
   async function attach(id: string, conv: any, send: (s: string) => void) {
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
         const stopped = await stoppedTasks(agent, conv);
+        const plan = await sessionPlan(agent, conv);
         const view = await conv.viewState(context);
         const firstHead = headFor(conv);
         const first = await headWithin(firstHead);
-        const h: Hub = { view, stopped, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
+        const h: Hub = { view, stopped, plan, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
         const push = () => {
           const next = hubState(h);
           if (next === h.latest) return;
           h.latest = next;
           for (const c of h.clients) c(next);
         };
+        h.push = push;
         const trackRun = (): Promise<void> | undefined => {
           const task = runTaskOf(h.view.value);
           if (task === undefined) { h.runStart = undefined; return; }
@@ -1164,7 +1169,7 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw|files|changes|commands)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw|files|changes|commands|plan)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
       // a suffix: the queue item / entry id (digits), or what of the Changes view (diff, revert)
       const sub = m?.[3], isId = sub !== undefined && /^\d+$/.test(sub);
       if (!m || (sub !== undefined && (isId ? m[2] !== "queue" && m[2] !== "entry" : m[2] !== "changes")) || (m[2] === "entry" && !isId)) return json(404, { error: "not found" });
@@ -1330,7 +1335,7 @@ export async function serve(opts: ServeOptions) {
         const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
         view.dispose?.();
         const forkedFrom = await forkedFromInfo(agent, conv);
-        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...(forkedFrom ? { forkedFrom } : {}) });
+        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...await sessionPlan(agent, conv), ...(forkedFrom ? { forkedFrom } : {}) });
       }
       if (m[2] === "events" && req.method === "GET") {
         srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
@@ -1663,6 +1668,59 @@ export async function serve(opts: ServeOptions) {
           if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
           if (e instanceof SessionGone) return gone();
           return codedError(e);
+        }
+      }
+      // Plan mode (Stage 2.5f, plan.ts; pi-pocket's setPlan / approvePlan): POST, 4 KB body.
+      // - {on: true|false} -> 200 {ok, on, changed, session (the list row), plan?}; the same value again changes nothing.
+      // - {approve: true, requestId?} -> plan mode goes off and PLAN_APPROVED is sent as the user's message (the send
+      //   gate first, as POST /messages) -> 202 {ok, approved: true, ...the send's answer}. 409 plan_off when plan mode
+      //   is not on (202 with that submission's id when the requestId's approval already went through: a retry), 409
+      //   session_busy while the session works (approve once the plan is there). A send that then fails turns plan mode
+      //   back on as it was (its `at` kept, so the plan is still there to approve).
+      // Every open stream of the session gets the new state (the hub's plan, pushed).
+      if (m[2] === "plan" && req.method === "POST") {
+        const { body, error } = await smallJson(4096);
+        if (error) return error;
+        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_plan" });
+        const approve = body.approve === true;
+        if (!approve && typeof body.on !== "boolean") return json(400, { error: "on must be true or false (or approve: true)", code: "bad_plan" });
+        const pushPlan = async (plan: { plan?: PlanState }) => {
+          for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) { const h = await p.catch(() => undefined); if (h) { h.plan = plan; h.push?.(); } }
+        };
+        try {
+          if (!approve) {
+            const r = await setPlanMode(conv, body.on, agent);
+            if (r.changed) { log(`session ${id} plan mode ${body.on ? "on" : "off"}`); await pushPlan(r.plan ? { plan: r.plan } : {}); }
+            return json(200, { ok: true, on: body.on, changed: r.changed, session: r.row, ...(r.plan ? { plan: r.plan } : {}) });
+          }
+          const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
+          // plan mode off: an approval sent again with the requestId of one that went through gets that one's answer
+          const planOff = async () => {
+            const done = requestId !== undefined ? await submittedRequest(conv, requestId) : undefined;
+            return done !== undefined ? json(202, { ok: true, approved: true, id: done }) : json(409, { error: "plan mode is not on", code: "plan_off" });
+          };
+          const prev = (await sessionPlan(agent, conv)).plan;
+          if (!prev) return await planOff();
+          if (await sessionWorking(conv)) return json(409, { error: "the session is working: approve the plan once it has answered", code: "session_busy" });
+          const g = await modelGate(conv);
+          if (g.refuse) return g.refuse;
+          const off = await setPlanMode(conv, false, agent);
+          if (!off.changed) return await planOff(); // a second approval raced this one
+          await pushPlan({});
+          let sent: any;
+          try { sent = await sendMessage(conv, PLAN_APPROVED, requestId, agent.thinkingLevel, "followUp", undefined, g.next, agent.chooseNext); }
+          catch (e) {
+            // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
+            const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);
+            if (back?.plan) await pushPlan({ plan: back.plan });
+            throw e;
+          }
+          log(`session ${id} plan approved`);
+          return json(202, { ok: true, approved: true, ...sent });
+        } catch (e) {
+          if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
+          if (e instanceof SessionGone) return gone();
+          throw e;
         }
       }
       // Rename / archive / delete: POST, so the global checks above apply (Origin required -> 403, application/json ->

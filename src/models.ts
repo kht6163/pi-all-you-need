@@ -355,6 +355,7 @@ export function maskingModels<M extends object>(models: M): M {
 //   "STUB_CONTEXT"     -> "context=<the system prompt's project_context section, or (none)>" (AGENTS.md / CLAUDE.md)
 //   "STUB_SKILLS"      -> "skills=<the system prompt's skills section, or (none)>" (the project's skills, prompts.ts)
 //   "STUB_INSTRUCTIONS" -> "instructions=<the system prompt's instructions section, or (none)>" (per-session instructions)
+//   "STUB_PLAN"        -> "plan=<the plan_mode section in effect, or (none)>" (plan mode, plan.ts PLANNING)
 //   "STUB_BIG:<text>"  -> "big <n>" (n = the message's length): a large message with a short answer (compaction tests)
 //   a compaction's summarization request (pi-durable's summarizer system prompt) -> "stub summary: focus=<the
 //   "Additional focus" of a manual compaction, or none>"
@@ -428,6 +429,17 @@ function stubReply(context: any, options?: any) {
     const removed = all.some((m: any) => m?.role === "system" && m.sections && "instructions" in m.sections && m.sections.instructions === null);
     const lastPatch = [...all].reverse().find((m: any) => m?.role === "system" && m.sections && "instructions" in m.sections);
     return fauxAssistantMessage(`instructions=${lastPatch && lastPatch.sections.instructions === null && removed ? "(none)" : found.length ? found[found.length - 1][1] : "(none)"}`);
+  }
+  if (input.trim() === "STUB_PLAN") { // the plan_mode section in effect: the last patch wins (null: it was removed)
+    let plan: string | undefined;
+    const sp = /<plan_mode>\n([\s\S]*?)\n<\/plan_mode>/.exec(String(context.systemPrompt ?? ""));
+    if (sp) plan = sp[1];
+    for (const m of all) {
+      if (m?.role !== "system") continue;
+      if (m.sections && "plan_mode" in m.sections) { const v = m.sections.plan_mode; plan = v === null ? undefined : (/<plan_mode>\n([\s\S]*?)\n<\/plan_mode>/.exec(String(v))?.[1] ?? String(v)); }
+      else { const f = /<plan_mode>\n([\s\S]*?)\n<\/plan_mode>/.exec(textOfMsg(m)); if (f) plan = f[1]; }
+    }
+    return fauxAssistantMessage(`plan=${plan ?? "(none)"}`);
   }
   if (input.startsWith("STUB_BIG:")) return fauxAssistantMessage(`big ${input.length}`);
   const code = /^STUB_CODE:([\s\S]+)$/.exec(input.trim());

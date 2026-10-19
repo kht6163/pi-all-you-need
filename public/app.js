@@ -9,6 +9,10 @@ const root = document.documentElement;
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
+// plan mode (see "plan mode" below; here because syncHeader runs before that part of the file): the newest answer's time
+// per session when "Keep planning" was chosen, and an approval in flight
+const planKept = new Map();
+let planApproving = false;
 let stick = true; // the log follows new output (see syncJump: off while the reader has scrolled up)
 // the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick (fillWorking),
 // whether the log shows progress above it (progressShown)
@@ -70,6 +74,7 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor } = window.PiaynLib;
+const { planToggle, planProposed, latestAnswerAt } = window.PiaynLib;
 
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
@@ -450,6 +455,7 @@ function syncHeader(state) {
   $("archived-pill").hidden = !isArchived(entry);
   if (current && state) lastState = state;
   syncWorktreePill(entry, current ? lastState : null);
+  syncPlan();
   if (!current) syncTab(); // the tab's title: piayn with no session open, else the header's (below)
   if (!current) return;
   const t = headerTitle(entry, state || lastState, extraTitle[current]);
@@ -837,6 +843,7 @@ function openMenu(s, btn) {
   arch.querySelector("use").setAttribute("href", s.archived ? "#i-archive-restore" : "#i-archive");
   arch.querySelector("span").textContent = t(s.archived ? "menu.unarchive" : "menu.archive");
   m.querySelector('[data-act="worktree"]').hidden = !(s.worktree && s.worktree.branch); // only a session in its own worktree
+  m.querySelector('[data-act="plan"] span').textContent = t(planOn(s.id) ? "menu.planOff" : "menu.planOn");
   m.__btn = btn; m.__s = s;
   m.hidden = false;
   // position:fixed next to the button, kept inside the viewport (opens upwards when there is no room below)
@@ -875,6 +882,7 @@ $("session-menu").addEventListener("click", (e) => {
   else if (b.dataset.act === "instructions") editInstructions(s.id);
   else if (b.dataset.act === "compact") compactDialog(s.id);
   else if (b.dataset.act === "reset") resetDialog(s.id);
+  else if (b.dataset.act === "plan") setPlan(s.id, !planOn(s.id)).catch(() => {});
 });
 $("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
 addEventListener("resize", () => closeMenu(false));
@@ -2406,6 +2414,11 @@ const COMMAND_RUN = {
   },
   stop: () => { if (!busy && !compacting && !queuedCount) return () => t("cmd.notWorking"); stop(); },
   changes: (arg, sid) => { openChanges(sid); },
+  plan: async (arg, sid) => {
+    const on = planToggle(arg, planOn(sid));
+    if (on === null) return () => t("cmd.planArgs");
+    await setPlan(sid, on);
+  },
   export: (arg, sid) => exportSession(knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }),
   // the popup lists them all, with what they do (without a session too: those needing one are marked off)
   help: () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: "" }); },
@@ -5109,6 +5122,73 @@ $("changes").addEventListener("keydown", (e) => {
     f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
   }
 });
+
+// ---- plan mode (Stage 2.5f; POST /api/sessions/:id/plan {on} | {approve}, src/plan.ts). The state's plan {on, at}
+// (absent: off) comes with /state and the SSE state; the list row has plan: true. While it is on, #plan-bar says so;
+// once the agent has answered (lib.js planProposed) it offers Approve plan (plan mode off + the approval message, sent
+// by the server) and Keep planning (hides the offer until the next answer: planKept, this tab only). #plan-chip, the
+// session ⋯ menu and /plan [on|off] turn it on and off.
+/** Whether plan mode is on in session `sid`: the open session's state, else its list row. */
+function planOn(sid) {
+  if (sid === current && lastState) return !!(lastState.plan && lastState.plan.on);
+  const row = knownSessions().find((s) => s.id === sid);
+  return !!(row && row.plan);
+}
+/** Turn plan mode on or off; a notice says how it went (throws the request's error after showing it). */
+async function setPlan(sid, on) {
+  let r;
+  try { r = await api(`/api/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({ on }) }); }
+  catch (err) {
+    if (err.message !== "unauthorized" || err.code) notice(() => t("plan.failed", { error: requestErrorText(err.code, err.message, err.params) }));
+    throw err;
+  }
+  // the answer's plan until the stream's state brings it (the server's time: answers are compared with it)
+  if (sid === current && lastState) { lastState = { ...lastState }; if (r.plan) lastState.plan = r.plan; else delete lastState.plan; syncPlan(); }
+  notice(() => t(on ? "plan.turnedOn" : "plan.turnedOff"), "info");
+  refreshSessions().catch(() => {});
+}
+/** The plan chip and bar for the open session's state. */
+function syncPlan() {
+  const st = current ? lastState : null, on = !!(st && st.plan && st.plan.on);
+  const chip = $("plan-chip");
+  chip.hidden = !current;
+  chip.classList.toggle("on", on);
+  chip.setAttribute("aria-pressed", String(on));
+  const bar = $("plan-bar");
+  bar.hidden = !on;
+  if (!on) return;
+  const ready = planProposed(st, planKept.get(current));
+  const txt = t(ready ? "plan.ready" : "plan.on");
+  if ($("plan-text").textContent !== txt) $("plan-text").textContent = txt;
+  $("plan-approve").hidden = !ready;
+  $("plan-approve").disabled = planApproving;
+  $("plan-keep").hidden = !ready;
+  $("plan-off").hidden = ready;
+}
+$("plan-chip").onclick = () => { if (current) setPlan(current, !planOn(current)).catch(() => {}); };
+$("plan-off").onclick = () => { if (current) setPlan(current, false).catch(() => {}); };
+$("plan-keep").onclick = () => {
+  if (!current || !lastState) return;
+  planKept.set(current, latestAnswerAt(lastState.items));
+  syncPlan();
+  notice(() => t("plan.keepHint"), "info");
+  text.focus();
+};
+$("plan-approve").onclick = async () => {
+  const sid = current;
+  if (!sid || planApproving) return;
+  planApproving = true;
+  syncPlan();
+  notice("");
+  try {
+    await api(`/api/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({ approve: true, requestId: uuid() }) });
+    stick = true;
+  } catch (err) {
+    // plan_off: it is off already (an earlier approval went through, or it was turned off elsewhere; the state shows it)
+    if (err.code === "plan_off") return;
+    if (err.message !== "unauthorized" || err.code) notice(() => t("plan.approveFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+  } finally { planApproving = false; syncPlan(); }
+};
 
 // ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
 // instructions | compact | reset). Opened from the session ⋯ menu, the usage meter (compact) and the instructions chip.

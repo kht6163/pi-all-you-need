@@ -772,5 +772,24 @@
     "deny.renamed": "名前が変更されています",
     "deny.conflict": "マージの競合があります",
     "deny.folder": "入れ子のリポジトリです",
+    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
+    "menu.planOn": "プランモードをオン",
+    "menu.planOff": "プランモードをオフ",
+    "cmd.plan": "プランモード: 計画だけ立て、何も変更しません",
+    "cmd.plan.args": "[on | off]",
+    "cmd.planArgs": "/plan の後には on か off だけを指定できます",
+    "plan.chip": "プラン", // SHORT
+    "plan.chipTitle": "プランモード: エージェントは読んで計画を提案します。承認するまで何も変更しません",
+    "plan.on": "プランモード: エージェントは読んで計画を提案します。承認するまで何も変わりません。",
+    "plan.ready": "計画ができました。承認するとプランモードがオフになり、エージェントが計画を実行します。",
+    "plan.turnOff": "オフにする", // SHORT
+    "plan.keep": "計画を続ける", // SHORT
+    "plan.approve": "計画を承認", // SHORT
+    "plan.keepHint": "計画へのフィードバックを送ってください。プランモードはそのままです",
+    "plan.turnedOn": "プランモードをオンにしました",
+    "plan.turnedOff": "プランモードをオフにしました",
+    "plan.failed": "プランモードを切り替えられませんでした: {error}",
+    "plan.approveFailed": "計画を承認できませんでした: {error}",
+    "err.plan_off": "プランモードはオンになっていません",
   };
 })(typeof window !== "undefined" ? window : globalThis);

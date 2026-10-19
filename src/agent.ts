@@ -18,6 +18,7 @@ import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import { createContextFiles } from "./context-files.ts";
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
+import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 
 export const context = BACKGROUND_CONTEXT;
@@ -49,10 +50,13 @@ export const context = BACKGROUND_CONTEXT;
 // - stoppedTasks: the generation tasks the user stopped (stopSession; the last STOPPED_KEEP), so summarize says
 //   "Stopped." only for a Stop that happened. Absent (sessions stopped before Stage 2.2a's fix): those cut-off answers
 //   read as cut_off.
+// - plan: plan mode (Stage 2.5f, plan.ts) {on: true, at}: while on, the plan_mode section tells the model to plan and
+//   beforeTool blocks what would change something. Removed when it goes off (setPlanMode, approvePlan). A fork starts
+//   with it off (fork: "initial"; forkSession copies only its own fields).
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 export type SessionWorktree = { path: string; branch: string; source: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[] }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -187,7 +191,7 @@ export async function openAgent(opts: AgentOptions) {
       // script's code) is refused, not run with "[REDACTED]" in place of the value. The model output was already masked
       // before storage and the call marked (models.ts); the args check also covers nested calls (a script's tools.*
       // calls, checked with their final arguments). Logged without the value.
-      beforeTool: (call: any, api: any) => {
+      beforeTool: async (call: any, api: any) => {
         const inner = call?.parent ? " (nested in codemode)" : "";
         if (call?.[SECRET_REFUSED] || containsKnownSecretDeep(call?.arguments ?? {})) {
           opts.log(`tool call refused: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
@@ -197,6 +201,16 @@ export async function openAgent(opts: AgentOptions) {
         if (call?.parent?.callId && !countNested(String(call.parent.callId), maxNested)) {
           opts.log(`tool call refused: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: over ${maxNested} calls in one script`);
           return { block: `refused: a script may make at most ${maxNested} tool calls` };
+        }
+        // plan mode (plan.ts): the session's meta, read per call (a nested call carries the session's conversation id,
+        // so a script's tools.* calls get the same check); a subagent without piayn meta is never in plan mode
+        const meta: any = await api?.snapshot?.(SessionMeta, api.conversationId, context).catch(() => undefined);
+        if (meta?.plan?.on === true) {
+          const why = blockedInPlanMode(String(call?.name), call?.arguments ?? {});
+          if (why) {
+            opts.log(`tool call blocked: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: plan mode`);
+            return { block: why };
+          }
         }
         return undefined;
       },
@@ -233,6 +247,12 @@ export async function openAgent(opts: AgentOptions) {
           opts.log(`project context files for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
           return undefined;
         }
+      }),
+      // Plan mode (Stage 2.5f, plan.ts PLANNING): present while the session's meta.plan is on; turning it off removes the
+      // section (a prompt patch), so the next request knows it may change things again.
+      section("plan_mode", async (input: any) => {
+        const meta: any = await input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
+        return meta?.plan?.on === true ? PLANNING : undefined;
       }),
       // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
       // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
@@ -416,7 +436,7 @@ export function normalizeTitle(raw: unknown): string {
 // `status` adds busy / endedAt (Stage 2.5c, Agent.activity): only while it works, once a run ended in this process.
 type ProjectOfFn = (m: any) => string;
 type StatusFn = (id: string) => RowStatus;
-const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...status?.(id) });
+const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...status?.(id) });
 const statusOf = (agent?: Partial<Pick<Agent, "activity">>): StatusFn | undefined => { const a = agent?.activity; return a ? (id) => a.field(id) : undefined; };
 /** The session's list row (as GET /api/sessions shows it). */
 export async function sessionRow(agent: Agent, conv: any) {
@@ -816,6 +836,38 @@ async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn =
 export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>) {
   const t = normalizeTitle(raw);
   return changeMeta(conv, (m) => { m.title = maskAll(t).slice(0, TITLE_MAX); m.titleSet = true; }, agent?.projectOf, statusOf(agent));
+}
+
+/**
+ * The id of the submission admitted with `requestId` in this session, or undefined (an approval sent again with the
+ * same requestId after the first one went through: POST /plan answers as it did then).
+ */
+export async function submittedRequest(conv: any, requestId: string): Promise<string | undefined> {
+  const sub = await conv.commit((tx: any) => tx.submissionByRequest(conv.id, requestId), context); // reads only (as sendMessage's check)
+  return sub ? String(sub.id) : undefined;
+}
+
+/** The session's plan mode for the browser (/state, the SSE state): {plan: {on, at}} while on, nothing while off. */
+export async function sessionPlan(agent: Pick<Agent, "harness">, conv: any): Promise<{ plan?: PlanState }> {
+  return planField((await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) as any)?.plan);
+}
+
+/**
+ * Turn plan mode on or off (Stage 2.5f, plan.ts). {changed, row, plan}: changed false when it already was so (nothing
+ * written; `at` stays when it went on). Turning it on stamps `at`: an answer after it is the plan to approve (the UI's
+ * planProposed). `at`: put back an earlier state's time instead (an approval whose send failed restores the plan mode
+ * it turned off, so the answer before it is still the plan to approve). Under the session lock like every meta change.
+ */
+export async function setPlanMode(conv: any, on: boolean, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>, at?: number): Promise<{ changed: boolean; row: any; plan?: PlanState }> {
+  let changed = false, plan: { plan?: PlanState } = {};
+  const row = await changeMeta(conv, (m) => {
+    if ((m.plan?.on === true) !== on) {
+      changed = true;
+      if (on) m.plan = { on: true, at: at ?? Date.now() }; else delete m.plan;
+    }
+    plan = planField(m.plan);
+  }, agent?.projectOf, statusOf(agent));
+  return { changed, row, ...plan };
 }
 
 /**

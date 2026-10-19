@@ -786,5 +786,24 @@
     "deny.renamed": "이름이 바뀐 파일이에요",
     "deny.conflict": "병합 충돌이 있어요",
     "deny.folder": "중첩된 저장소예요",
+    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
+    "menu.planOn": "플랜 모드 켜기",
+    "menu.planOff": "플랜 모드 끄기",
+    "cmd.plan": "플랜 모드: 계획만 세우고 아무것도 바꾸지 않아요",
+    "cmd.plan.args": "[on | off]",
+    "cmd.planArgs": "/plan 뒤에는 on이나 off만 쓸 수 있어요",
+    "plan.chip": "플랜", // SHORT
+    "plan.chipTitle": "플랜 모드: 에이전트가 읽고 계획만 세워요. 승인하기 전에는 아무것도 바꾸지 않아요",
+    "plan.on": "플랜 모드: 에이전트가 읽고 계획을 제안해요. 승인하기 전에는 아무것도 바뀌지 않아요.",
+    "plan.ready": "계획이 준비됐어요. 승인하면 플랜 모드가 꺼지고 에이전트가 계획대로 진행해요.",
+    "plan.turnOff": "끄기", // SHORT
+    "plan.keep": "계속 계획하기", // SHORT
+    "plan.approve": "계획 승인", // SHORT
+    "plan.keepHint": "계획에 대한 의견을 보내 주세요. 플랜 모드는 그대로예요",
+    "plan.turnedOn": "플랜 모드를 켰어요",
+    "plan.turnedOff": "플랜 모드를 껐어요",
+    "plan.failed": "플랜 모드를 바꾸지 못했어요: {error}",
+    "plan.approveFailed": "계획을 승인하지 못했어요: {error}",
+    "err.plan_off": "플랜 모드가 켜져 있지 않아요",
   };
 })(typeof window !== "undefined" ? window : globalThis);

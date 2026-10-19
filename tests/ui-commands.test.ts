@@ -17,9 +17,9 @@ const names = (list: any[]) => list.map((c) => c.name);
 
 describe("lib.js slash commands", () => {
   test("the registry: the built-in commands, each needing a session but help", () => {
-    expect(names(UI.COMMANDS)).toEqual(["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "help"]);
+    expect(names(UI.COMMANDS)).toEqual(["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "plan", "help"]);
     expect(UI.COMMANDS.filter((c: any) => !c.session).map((c: any) => c.name)).toEqual(["help"]);
-    expect(UI.COMMANDS.filter((c: any) => c.args).map((c: any) => c.name)).toEqual(["compact", "reset", "model", "thinking"]);
+    expect(UI.COMMANDS.filter((c: any) => c.args).map((c: any) => c.name)).toEqual(["compact", "reset", "model", "thinking", "plan"]);
   });
 
   test("parseCommand: only known names; paths and unknown names stay messages; argument-less commands take no text", () => {
@@ -107,7 +107,7 @@ describe("lib.js slash commands", () => {
     expect(["/skill:", "/skill:fi", "/plan.v"].map((q) => UI.commandQuery(q))).toEqual(["skill:", "skill:fi", "plan.v"]);
     const all = [...UI.COMMANDS, ...list];
     expect(names(UI.suggestCommands("skill:", all))).toEqual(["skill:fix-bug"]);
-    expect(names(UI.suggestCommands("plan", all))).toEqual(["Plan.v2"]);
+    expect(names(UI.suggestCommands("plan", all))).toEqual(["plan", "Plan.v2"]); // (the built-in /plan first, Stage 2.5f)
     expect(names(UI.suggestCommands("rev", all))).toEqual(["review"]);
     expect(names(UI.suggestCommands("", all))).toEqual([...names(UI.COMMANDS), "review", "Plan.v2", "skill:fix-bug"]);
     // not parseCommand's: their text is sent (the server expands it)

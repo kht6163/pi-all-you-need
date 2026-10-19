@@ -1,0 +1,157 @@
+/**
+ * Plan mode (Stage 2.5f): while a session is in plan mode the agent reads and explores, then proposes a plan; nothing
+ * that changes something runs until the user approves it (POST /api/sessions/:id/plan {approve: true}). The agent may
+ * use read, bash for simple read-only commands (readOnlyCommand), and codemode, whose nested calls get the same check
+ * one by one (they go through the same beforeTool hook, agent.ts); write, edit and every other bash command are blocked
+ * with a tool error saying why. This keeps the agent to planning; it is not a security boundary (the sandbox is):
+ * programs a repository configured to run on their own (a git fsmonitor, a diff driver) run as they would anyway.
+ *
+ * The state lives in the session's meta (agent.ts SessionMeta.plan); the prompt section and the hook read it per request
+ * and per call. Adapted from pi-pocket (MIT) src/server/extensions/plan.ts: commandWords, readOnlyCommand and its
+ * READERS table are taken over as they are; the browser, subagent and read-only-annotation branches are left out
+ * (piayn has none of those tools).
+ */
+
+/** The plan_mode prompt section while plan mode is on (agent.ts section("plan_mode")). */
+export const PLANNING = "Plan mode is on. Read and explore, then propose a plan; change nothing yet. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Writing, editing, and other commands are blocked until the user approves the plan. End your answer with the plan as a short numbered list.";
+/** The message an approval sends (pi-pocket's PLAN_APPROVED). */
+export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out.";
+
+/** Tools that change nothing, or whose own calls are checked one by one (codemode's nested calls). */
+const ALWAYS_ALLOWED = new Set(["read", "codemode"]);
+
+type ArgsCheck = (args: readonly string[]) => boolean;
+const anyArgs: ArgsCheck = () => true;
+
+/**
+ * Refuses arguments that turn on any of these options: single letters (also inside `-abc`) or long names. Long names
+ * also count shortened, as getopt and git accept them: `--outp` is `--output`.
+ */
+function refuses(letters: string, ...long: string[]): ArgsCheck {
+  return (args) => !args.some((arg) => {
+    if (arg.startsWith("--")) {
+      const name = arg.split("=", 1)[0]!;
+      return name.length > 2 && long.some((refused) => refused.startsWith(name));
+    }
+    return /^-./.test(arg) && [...letters].some((letter) => arg.slice(1).includes(letter));
+  });
+}
+
+const GIT_READS = new Set(["status", "log", "diff", "show", "blame", "ls-files", "ls-tree", "rev-parse", "describe", "shortlog", "grep"]);
+/** Git commands that only read, without options that write a file or run a program (a pager, an external diff). */
+const gitReads: ArgsCheck = (args) => {
+  let at = 0;
+  while (args[at] === "--no-pager") at++;
+  if (!GIT_READS.has(args[at] ?? "")) return false;
+  return refuses("O", "--output", "--ext-diff", "--open-files-in-pager")(args.slice(at + 1));
+};
+
+/** `find` actions that delete, write, or run something. */
+const FIND_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"]);
+
+/** Commands that only read, each with a check of the arguments that would make it write or run something else. */
+const READERS: Readonly<Record<string, ArgsCheck>> = {
+  cat: anyArgs, cd: anyArgs, cmp: anyArgs, column: anyArgs, cut: anyArgs, df: anyArgs, diff: anyArgs, dirname: anyArgs,
+  basename: anyArgs, du: anyArgs, echo: anyArgs, false: anyArgs,
+  fd: refuses("xX", "--exec", "--exec-batch"),
+  // Compiling a magic file writes one.
+  file: refuses("C", "--compile"),
+  find: (args) => !args.some((arg) => FIND_ACTIONS.has(arg)),
+  git: gitReads,
+  grep: anyArgs, head: anyArgs, id: anyArgs, jq: anyArgs, ls: anyArgs, md5sum: anyArgs, nl: anyArgs, printenv: anyArgs,
+  // `printf -v name` and `test -v name` evaluate a subscript in the name, which can run a command: `a[$(…)]`.
+  printf: (args) => !(args[0] ?? "").startsWith("-v"),
+  pwd: anyArgs, readlink: anyArgs, realpath: anyArgs,
+  // A hostname program runs to fill in hyperlinks.
+  rg: refuses("", "--pre", "--hostname-bin"),
+  sha1sum: anyArgs, sha256sum: anyArgs,
+  // A compress program runs when sort spills to temporary files.
+  sort: refuses("o", "--output", "--compress-program"),
+  stat: anyArgs, tail: anyArgs,
+  test: (args) => !args.includes("-v"),
+  tr: anyArgs,
+  // With -H, -R writes an HTML file into each folder.
+  tree: refuses("oR"),
+  true: anyArgs, uname: anyArgs,
+  // A second file name is where uniq writes; `-` names standard input.
+  uniq: (args) => args.filter((arg) => arg === "-" || !arg.startsWith("-")).length <= 1,
+  wc: anyArgs, which: anyArgs, whoami: anyArgs,
+};
+
+/**
+ * The simple commands of a command line, as words: split at `|`, `||`, `&&`, `;`, and new lines, with quotes and
+ * backslashes resolved the way bash does. Undefined for anything that is more than plain words: redirects,
+ * substitutions, variables, globs, subshells, background jobs, line continuations, or an unfinished quote.
+ */
+export function commandWords(command: string): string[][] | undefined {
+  const commands: string[][] = [[]];
+  let word: string | undefined;
+  let quote: "'" | '"' | undefined;
+  const add = (text: string) => { word = (word ?? "") + text; };
+  const endWord = () => {
+    if (word !== undefined) commands.at(-1)!.push(word);
+    word = undefined;
+  };
+  const endCommand = () => { endWord(); commands.push([]); };
+  for (let at = 0; at < command.length; at++) {
+    const char = command[at]!;
+    const next = command[at + 1];
+    if (quote === "'") {
+      if (char === "'") quote = undefined;
+      else add(char);
+    } else if (quote === '"') {
+      if (char === '"') quote = undefined;
+      else if (char === "$" || char === "`") return undefined;
+      else if (char !== "\\") add(char);
+      // Inside double quotes a backslash escapes only a quote or another backslash; before anything else it stays.
+      else if (next === '"' || next === "\\") add(command[++at]!);
+      else if (next === "\n") return undefined;
+      else add(char);
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      add("");
+    } else if (char === "\\") {
+      if (next === undefined || next === "\n") return undefined;
+      add(command[++at]!);
+    } else if (char === "\n" || char === ";") {
+      endCommand();
+    } else if (char === "|" || char === "&") {
+      // A single `&` sends a job to the background.
+      if (char === "&" && next !== "&") return undefined;
+      if (next === char) at++;
+      endCommand();
+    } else if (/\s/.test(char)) {
+      endWord();
+    } else if ("<>()`${}*?[]!#".includes(char)) {
+      return undefined;
+    } else {
+      add(char);
+    }
+  }
+  if (quote !== undefined) return undefined;
+  endWord();
+  return commands.filter((words) => words.length > 0);
+}
+
+/** Whether a shell command only reads: every command in it is a known reader, with arguments that keep it one. */
+export function readOnlyCommand(command: string): boolean {
+  const commands = commandWords(command);
+  if (commands === undefined || commands.length === 0) return false;
+  return commands.every(([name = "", ...args]) => Object.hasOwn(READERS, name) && READERS[name]!(args));
+}
+
+/** Why a call may not run in plan mode (the tool error's text, after "Tool call blocked: "), or undefined when it may. */
+export function blockedInPlanMode(tool: string, args: Record<string, unknown>): string | undefined {
+  if (ALWAYS_ALLOWED.has(tool)) return undefined;
+  if (tool === "bash" && typeof args?.command === "string" && readOnlyCommand(args.command)) return undefined;
+  const what = tool === "bash" ? "This command is not a simple read-only one" : `The ${tool} tool can change things`;
+  return `Plan mode is on: ${what}, so it is blocked. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`;
+}
+
+/** A session's plan mode as its meta stores it: {on: true, at} while on (at: when it went on), absent while off. */
+export type PlanState = { on: true; at: number };
+/** The state's plan field ({plan: {on, at}} while on, nothing while off), from the stored meta value. */
+export function planField(plan: unknown): { plan?: PlanState } {
+  const p = plan as any;
+  return p?.on === true ? { plan: { on: true, at: Number(p.at) || 0 } } : {};
+}

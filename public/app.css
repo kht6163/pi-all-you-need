@@ -413,6 +413,15 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .queue-count{ margin-left:auto; }
 .link-btn{ font-size:13px; color:var(--fg-muted); text-decoration:underline; }
 .esc-hint{ max-width:var(--col); margin:0 auto var(--s-2); font-size:13px; color:var(--fg-muted); }
+/* plan mode (Stage 2.5f): the bar above the composer while it is on, the composer's chip (pressed while on) */
+.plan-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--accent); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg); }
+.plan-bar > .i{ width:16px; height:16px; color:var(--accent); flex:none; }
+.plan-text{ flex:1 1 12em; min-width:0; }
+.plan-chip{ display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--fg-muted); font-size:13px; flex:none; }
+.plan-chip:hover{ background:var(--surface-2); color:var(--fg); }
+.plan-chip .i{ width:14px; height:14px; }
+.plan-chip.on{ color:var(--accent); border-color:var(--accent); }
+.plan-chip:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
 
 /* ---------- piayn: base additions ---------- */
 [hidden]{ display:none !important; }
@@ -761,6 +770,8 @@ textarea.flow-input{ height:auto; min-height:40px; padding:var(--s-2) var(--s-3)
   .composer-row{ display:contents; }
   .composer::after{ content:""; order:4; flex-basis:100%; height:0; }
   .model-chip{ order:5; height:30px; max-width:calc(100% - var(--s-2)); margin:-2px 0 2px; }
+  .composer:has(#plan-chip:not([hidden])) .model-chip{ max-width:calc(100% - 7em); } /* (room for the plan chip beside it) */
+  .plan-chip{ order:5; height:30px; margin:-2px 0 2px; }
 }
 /* Japanese and Chinese have no spaces between words: keep-all (for Korean) would not break their lines at all */
 html:lang(ja) body, html:lang(zh) body{ word-break:normal; }

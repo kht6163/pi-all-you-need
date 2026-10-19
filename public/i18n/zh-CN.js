@@ -773,5 +773,24 @@
     "deny.renamed": "文件已重命名",
     "deny.conflict": "存在合并冲突",
     "deny.folder": "这是嵌套的仓库",
+    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
+    "menu.planOn": "开启计划模式",
+    "menu.planOff": "关闭计划模式",
+    "cmd.plan": "计划模式：先制定计划，不做任何更改",
+    "cmd.plan.args": "[on | off]",
+    "cmd.planArgs": "/plan 后面只能写 on 或 off",
+    "plan.chip": "计划", // SHORT
+    "plan.chipTitle": "计划模式：智能体只阅读并提出计划；批准之前不会更改任何内容",
+    "plan.on": "计划模式：智能体阅读并提出计划；批准之前不会更改任何内容。",
+    "plan.ready": "计划已就绪。批准后计划模式会关闭，智能体将按计划执行。",
+    "plan.turnOff": "关闭", // SHORT
+    "plan.keep": "继续计划", // SHORT
+    "plan.approve": "批准计划", // SHORT
+    "plan.keepHint": "请发送你对计划的意见；计划模式保持开启",
+    "plan.turnedOn": "计划模式已开启",
+    "plan.turnedOff": "计划模式已关闭",
+    "plan.failed": "无法切换计划模式：{error}",
+    "plan.approveFailed": "无法批准计划：{error}",
+    "err.plan_off": "计划模式未开启",
   };
 })(typeof window !== "undefined" ? window : globalThis);

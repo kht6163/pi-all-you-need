@@ -66,6 +66,7 @@
     <symbol id="i-hard-drive" viewBox="0 0 24 24"><path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/></symbol>
     <symbol id="i-corner-left-up" viewBox="0 0 24 24"><path d="M14 9 9 4 4 9"/><path d="M20 20h-7a4 4 0 0 1-4-4V4"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></symbol>
     <symbol id="i-file-diff" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6M12 13V7M9 17h6"/></symbol>
     <symbol id="i-log-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol>
   </defs>
@@ -121,6 +122,7 @@
       <!-- the session's context (Stage 2.2d): compact, a new context, its instructions; each opens #ctx-dialog -->
       <div class="menu-sep" role="separator"></div>
       <button type="button" role="menuitem" data-act="instructions"><svg class="i"><use href="#i-file"/></svg><span data-i18n="menu.instructions"></span></button>
+      <button type="button" role="menuitem" data-act="plan"><svg class="i"><use href="#i-list-checks"/></svg><span></span></button>
       <button type="button" role="menuitem" data-act="compact"><svg class="i"><use href="#i-shrink"/></svg><span data-i18n="menu.compact"></span></button>
       <button type="button" role="menuitem" data-act="reset"><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="menu.reset"></span></button>
       <div class="menu-sep" role="separator"></div>
@@ -188,6 +190,15 @@
         <span id="queue-count" class="queue-count"></span>
         <button type="button" id="withdraw-all" class="link-btn" data-i18n="queue.cancelAll" hidden></button>
       </div>
+      <!-- plan mode (Stage 2.5f) is on in this session: what it means, and once the agent has answered, Approve plan
+           (plan mode off + the approval message) / Keep planning; Turn off otherwise -->
+      <div id="plan-bar" class="plan-bar" hidden>
+        <svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg>
+        <span id="plan-text" class="plan-text" role="status"></span>
+        <button type="button" id="plan-off" class="link-btn" data-i18n="plan.turnOff"></button>
+        <button type="button" id="plan-keep" class="link-btn" data-i18n="plan.keep" hidden></button>
+        <button type="button" id="plan-approve" class="btn btn-primary btn-sm" data-i18n="plan.approve" hidden></button>
+      </div>
       <p id="esc-hint" class="esc-hint" role="status" hidden></p>
       <p id="setup-bar" class="setup-bar" hidden><svg class="i"><use href="#i-triangle-alert"/></svg><span id="setup-text"></span><button type="button" id="setup-link" class="link-btn"></button></p>
       <p id="notice" class="notice" role="status" hidden></p>
@@ -213,6 +224,8 @@
           <button type="button" id="attach" class="icon-btn attach" data-i18n-aria-label="att.label" data-i18n-title="att.title"><svg class="i"><use href="#i-paperclip"/></svg></button>
           <input type="file" id="file-input" multiple hidden>
           <button type="button" id="model-chip" class="model-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu"><svg class="i"><use href="#i-box"/></svg><span id="model-chip-text" class="mc-text"></span><span id="model-chip-think" class="mc-think" hidden></span><svg class="i mc-chev"><use href="#i-chevron-down"/></svg></button>
+          <!-- plan mode on / off for the open session (Stage 2.5f) -->
+          <button type="button" id="plan-chip" class="plan-chip" aria-pressed="false" data-i18n-title="plan.chipTitle" hidden><svg class="i"><use href="#i-list-checks"/></svg><span data-i18n="plan.chip"></span></button>
           <span class="hint hide-mobile" data-i18n="composer.hint"></span>
           <button type="button" id="stop" class="send stop" hidden><svg class="i"><use href="#i-square"/></svg></button>
           <button type="submit" id="send" class="send" disabled><svg class="i"><use href="#i-arrow-up"/></svg></button>

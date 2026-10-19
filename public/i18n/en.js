@@ -772,5 +772,24 @@
     "deny.renamed": "it was renamed",
     "deny.conflict": "it has a merge conflict",
     "deny.folder": "it is a nested repository",
+    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
+    "menu.planOn": "Turn plan mode on",
+    "menu.planOff": "Turn plan mode off",
+    "cmd.plan": "Plan mode: plan first, change nothing",
+    "cmd.plan.args": "[on | off]",
+    "cmd.planArgs": "/plan takes only on or off",
+    "plan.chip": "Plan", // SHORT
+    "plan.chipTitle": "Plan mode: the agent reads and proposes a plan; nothing changes until you approve it",
+    "plan.on": "Plan mode: the agent reads and proposes a plan; nothing changes until you approve it.",
+    "plan.ready": "The plan is ready. Approving turns plan mode off and the agent carries the plan out.",
+    "plan.turnOff": "Turn off", // SHORT
+    "plan.keep": "Keep planning", // SHORT
+    "plan.approve": "Approve plan", // SHORT
+    "plan.keepHint": "Send your feedback on the plan; plan mode stays on",
+    "plan.turnedOn": "Plan mode is on",
+    "plan.turnedOff": "Plan mode is off",
+    "plan.failed": "Couldn't change plan mode: {error}",
+    "plan.approveFailed": "Couldn't approve the plan: {error}",
+    "err.plan_off": "Plan mode is not on",
   };
 })(typeof window !== "undefined" ? window : globalThis);
