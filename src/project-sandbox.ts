@@ -4,12 +4,15 @@
 // (FS_HELPER_MAX * 2 = 16); a pool unused for 10 minutes is stopped, and at most 32 pools exist (the least recently
 // used idle one is stopped first). The shared in-sandbox files (fwd.py, entry.sh, node-proxy.cjs), the pidfile dir,
 // the reaper and the proxy socket are the same for every project.
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+// run() / git() (below) run one argv-based command in a project's sandbox for the server itself (git status, branch,
+// file lists): infrastructure for worktrees, the branch display and @ mentions.
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { bwrapPath, commandBwrapArgs, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
 export type SandboxProject = { id: string; path: string };
-export type ProjectSandbox = { layout: SandboxLayout; shellPath: string; fs: SandboxFs; homePath: string };
+/** `running`: the kill functions of the run() commands in flight (killed when the project's sandbox goes). */
+export type ProjectSandbox = { layout: SandboxLayout; shellPath: string; fs: SandboxFs; homePath: string; running: Set<() => void> };
 
 export type ProjectSandboxesOptions = {
   runDir: string; pgids: string; helperJs: string; net: SandboxNet; proxySocket?: string;
@@ -45,7 +48,7 @@ export class ProjectSandboxes {
   get(p: SandboxProject): ProjectSandbox {
     if (this.stopped) throw new Error("sandboxes stopped");
     const old = this.entries.get(p.id);
-    if (old && old.path !== p.path) { old.sb.fs.stop(); this.entries.delete(p.id); }
+    if (old && old.path !== p.path) { stopSandbox(old.sb); this.entries.delete(p.id); }
     let e = this.entries.get(p.id);
     if (!e) {
       if (this.entries.size >= (this.o.maxPools ?? 32)) this.evictOne();
@@ -55,7 +58,7 @@ export class ProjectSandboxes {
       const layout: SandboxLayout = { workspace: p.path, net: this.o.net, proxySocket: this.o.net !== "off" ? this.o.proxySocket : undefined, runDir: this.o.runDir, home };
       const fs = new SandboxFs(this.o.helperJs, layout, (l) => this.o.log?.(`[${p.id}] ${l}`), this.o.timeoutMs ?? FS_CALL_TIMEOUT_MS,
         { max: this.o.poolMax ?? 4, maxIdle: this.o.poolIdle ?? 1, budget: this.budget });
-      e = { path: p.path, sb: { layout, shellPath: join(this.o.runDir, "sh", p.id), fs, homePath: SCRATCH_HOME }, script: "" };
+      e = { path: p.path, sb: { layout, shellPath: join(this.o.runDir, "sh", p.id), fs, homePath: SCRATCH_HOME, running: new Set() }, script: "" };
       this.entries.set(p.id, e);
     }
     // (re)written when its content changes (e.g. the bwrap binary moved); compared with the file on disk, so a
@@ -74,16 +77,35 @@ export class ProjectSandboxes {
     return e.sb;
   }
 
-  /** Stops the least recently used pool with no call in flight. */
+  /**
+   * run() in a project's sandbox: `target` is a project (its sandbox is created on first use, like get()), an id whose
+   * sandbox exists or a sandbox that is still current (not released, replaced or stopped: stop()/release() could not
+   * kill its commands any more). The output is raw (see run()). Every failure is a rejection, never a synchronous throw.
+   */
+  async run(target: SandboxProject | ProjectSandbox | string, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
+    if (this.stopped) throw new Error("sandboxes stopped");
+    let sb: ProjectSandbox;
+    if (typeof target === "string") {
+      const e = this.entries.get(target);
+      if (!e) throw new Error(`no sandbox for project ${target}`);
+      sb = e.sb;
+    } else if ("layout" in target) {
+      if (![...this.entries.values()].some((e) => e.sb === target)) throw new Error("sandbox released");
+      sb = target;
+    } else sb = this.get(target);
+    return run(sb, argv, opts);
+  }
+
+  /** Stops the least recently used pool with no call (and no run()) in flight. */
   private evictOne(): void {
     for (const [id, e] of this.entries) {
-      if (e.sb.fs.active === 0) { e.sb.fs.stop(); this.entries.delete(id); return; }
+      if (e.sb.fs.active === 0 && e.sb.running.size === 0) { stopSandbox(e.sb); this.entries.delete(id); return; }
     }
   }
   /** Stops pools without calls for idleMs. */
   sweep(now = Date.now()): void {
     for (const [id, e] of [...this.entries]) {
-      if (e.sb.fs.active === 0 && now - e.sb.fs.lastUsed > (this.o.idleMs ?? 600_000)) { e.sb.fs.stop(); this.entries.delete(id); }
+      if (e.sb.fs.active === 0 && e.sb.running.size === 0 && now - e.sb.fs.lastUsed > (this.o.idleMs ?? 600_000)) { stopSandbox(e.sb); this.entries.delete(id); }
     }
   }
   /**
@@ -92,7 +114,7 @@ export class ProjectSandboxes {
    */
   release(id: string): void {
     const e = this.entries.get(id);
-    if (e) { e.sb.fs.stop(); this.entries.delete(id); }
+    if (e) { stopSandbox(e.sb); this.entries.delete(id); }
     rmSync(join(this.o.runDir, "sh", id), { force: true });
   }
   get pools(): number { return this.entries.size; }
@@ -102,9 +124,140 @@ export class ProjectSandboxes {
   stop(): void {
     this.stopped = true;
     clearInterval(this.timer);
-    for (const e of this.entries.values()) e.sb.fs.stop();
+    for (const e of this.entries.values()) stopSandbox(e.sb);
     this.entries.clear();
   }
   /** Whether a pool currently exists for the id (tests). */
   has(id: string): boolean { return this.entries.has(id); }
+}
+
+/** Stops a project's helper pool and kills its run() commands. */
+function stopSandbox(sb: ProjectSandbox): void {
+  sb.fs.stop();
+  for (const kill of [...sb.running]) kill();
+}
+
+export type RunOptions = {
+  /** Working directory: absolute or relative to the project root, must be an existing folder inside it (default the root). */
+  cwd?: string;
+  /** Killed (the whole sandbox) after this long (default RUN_TIMEOUT_MS); the result then has timedOut and code null. */
+  timeoutMs?: number;
+  /** Bytes kept of stdout and of stderr, each (default RUN_MAX_BYTES); the rest is read and dropped (truncated). */
+  maxBytes?: number;
+  /** Written to the command's stdin, which is otherwise /dev/null (a prompt never waits for input). */
+  stdin?: string | Uint8Array;
+  /** Extra environment variables (names [A-Za-z_][A-Za-z0-9_]*), set over the sandbox's allowlisted environment. */
+  env?: Record<string, string>;
+  /** true: the project's network mode (the egress proxy when it has one). Default false: no network at all. */
+  net?: boolean;
+  signal?: AbortSignal;
+};
+/** code: the exit status, null when the command was killed (timeout, abort, the sandbox stopped). */
+export type RunResult = { code: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean };
+
+export const RUN_TIMEOUT_MS = 10_000;
+export const RUN_MAX_BYTES = 1024 * 1024;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const hasNul = (s: string) => s.includes("\0");
+
+/**
+ * Runs argv in the project's sandbox, the same layout as the agent's bash (the project root read-write, the project's
+ * scratch HOME, the allowlisted environment, private namespaces, entry.sh so umask is 022) but with no network unless
+ * opts.net. argv is passed as it is (bwrap -> entry.sh -> `exec "$@"`): no shell ever parses it. The cwd is checked on
+ * the host (realpath inside the project root, an existing folder) and passed to bwrap's --chdir.
+ * The command is bwrap's direct child (bwrap is this process's child): killing bwrap ends every process in the
+ * sandbox (--die-with-parent + the private pid namespace), so no pidfile is needed.
+ *
+ * The output is RAW: anything shown in the browser or written to a log must go through maskAll (display) or maskExec
+ * first; never hand stdout/stderr to a log line as they are.
+ */
+export async function run(sb: ProjectSandbox, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
+  if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "") throw new Error("invalid argv");
+  // a command name starting with "-" would be read as an option of bash's exec builtin (-c: empty environment, -a: argv0)
+  if (argv[0].startsWith("-")) throw new Error("invalid argv");
+  const extraEnv = Object.entries(opts.env ?? {});
+  for (const [k, v] of extraEnv) if (!ENV_NAME.test(k) || typeof v !== "string" || hasNul(v)) throw new Error(`invalid environment variable: ${k}`);
+  const l = sb.layout;
+  // host-side confinement (clear errors); inside the sandbox only the project root exists anyway
+  const { rootReal, safe } = workspaceConfiner(l.workspace, { tilde: false });
+  const real = opts.cwd === undefined ? rootReal : await safe(opts.cwd);
+  let isDir = false;
+  try { isDir = statSync(real).isDirectory(); } catch {}
+  if (!isDir) throw new Error(`not a folder in the project: ${opts.cwd}`);
+  // the root is bound at layout.workspace: map the real path onto it (the same unless the root's path has a symlink)
+  const rel = relative(rootReal, real);
+  const cwd = rel ? join(l.workspace, rel) : l.workspace;
+
+  const layout: SandboxLayout = opts.net ? l : { ...l, net: "off", proxySocket: undefined };
+  const env = extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : [];
+  // env(1) reads NAME=VALUE operands up to the command: a command name containing "=" would be taken for one
+  if (env.length && argv[0].includes("=")) throw new Error("invalid argv");
+  const cmd = [
+    "/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd),
+    "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-run", ...env, ...argv,
+  ];
+  const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS;
+  const maxBytes = Math.max(0, opts.maxBytes ?? RUN_MAX_BYTES);
+  if (opts.signal?.aborted) throw new Error("aborted");
+  const stdin = opts.stdin === undefined ? "ignore" : typeof opts.stdin === "string" ? new TextEncoder().encode(opts.stdin) : opts.stdin;
+  const proc = Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
+  let timedOut = false, killed = false;
+  const kill = () => { killed = true; try { proc.kill("SIGKILL"); } catch {} };
+  sb.running.add(kill);
+  const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
+  const onAbort = () => kill();
+  opts.signal?.addEventListener("abort", onAbort);
+  let truncated = false;
+  const collect = async (stream: ReadableStream<Uint8Array>) => {
+    const parts: Uint8Array[] = [];
+    let kept = 0;
+    // keeps draining past the cap, so the command never blocks on a full pipe and its exit status stays meaningful
+    for await (const chunk of stream) {
+      if (kept >= maxBytes) { if (chunk.length) truncated = true; continue; }
+      const take = Math.min(chunk.length, maxBytes - kept);
+      if (take < chunk.length) truncated = true;
+      parts.push(take === chunk.length ? chunk : chunk.subarray(0, take));
+      kept += take;
+    }
+    // decoded once, from bytes: a cut multi-byte character becomes U+FFFD at the end only
+    return new TextDecoder().decode(Buffer.concat(parts));
+  };
+  try {
+    const [stdout, stderr, code] = await Promise.all([collect(proc.stdout as ReadableStream<Uint8Array>), collect(proc.stderr as ReadableStream<Uint8Array>), proc.exited]);
+    return { code: killed ? null : code, stdout, stderr, truncated, timedOut };
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onAbort);
+    sb.running.delete(kill);
+  }
+}
+
+/**
+ * Options git() always sets, before the caller's arguments. The project's own .git/config, hooks and attributes are
+ * written by the agent: nothing in them may run a program the server did not ask for, or wait for input.
+ * - core.fsmonitor=false: no fsmonitor hook program; core.hooksPath=/dev/null: no hooks (pre-commit, post-checkout...).
+ * - --no-pager: never a pager. GIT_TERMINAL_PROMPT=0 and stdin at /dev/null: never a credential prompt.
+ * - GIT_CONFIG_NOSYSTEM=1: no /etc/gitconfig (the global one is the project's scratch HOME, never the host's).
+ * - GIT_OPTIONAL_LOCKS=0: a read (status) does not take index.lock, so it never races the agent's own git.
+ * - GIT_LITERAL_PATHSPECS=1: pathspecs are plain paths (they may come from the browser): no globs, no ":(...)" magic.
+ * Not set here: --no-ext-diff / --no-textconv; a caller of diff, log -p, show or blame passes them. Network: none,
+ * unless opts.net (run()'s default), which is what keeps fetch/clone/submodule offline (no protocol.allow=never: it
+ * would also refuse local paths and file://, e.g. for a worktree or a local clone). Every program git might still
+ * start from the repository's config (a filter driver, a merge driver) runs inside the same sandbox as the agent's bash.
+ * - color.ui=false and the per-command color.* (which override color.ui): no ANSI escapes even when the repository's
+ *   config says "always"; core.quotePath=true: non-ASCII paths quoted the default way.
+ * Other output-format settings (status.short, diff.noprefix, ...) stay the agent's: callers parse only porcelain, -z
+ * or --format output and treat it as untrusted text.
+ * The output is RAW (see run()): mask it before it reaches the browser or a log.
+ */
+export const GIT_SAFE_ARGS: readonly string[] = [
+  "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=true",
+  ...["ui", "advice", "branch", "diff", "grep", "interactive", "push", "remote", "showBranch", "status", "transport"].flatMap((k) => ["-c", `color.${k}=false`]),
+  "--no-pager",
+];
+export const GIT_SAFE_ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1" };
+
+/** git <GIT_SAFE_ARGS> <args> in the project's sandbox, in cwd (inside the project; default the root). */
+export function git(sb: ProjectSandbox, cwd: string | undefined, args: readonly string[], opts: Omit<RunOptions, "cwd"> = {}): Promise<RunResult> {
+  return run(sb, ["git", ...GIT_SAFE_ARGS, ...args], { ...opts, cwd, env: { ...GIT_SAFE_ENV, ...(opts.env ?? {}) } });
 }
