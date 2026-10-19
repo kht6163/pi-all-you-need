@@ -582,5 +582,31 @@
     "think.high": "High",
     "think.xhigh": "Extra high",
     "think.max": "Max",
+
+    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
+    "menu.removeWorktree": "Remove worktree", // SHORT
+    "worktree.option": "Own git worktree",
+    "worktree.optionHint": "New sessions get a git worktree and branch of their own, so several can work in parallel without overwriting each other",
+    "worktree.pillTitle": "Works in its own git worktree · branch {branch}",
+    "worktree.removeTitle": "Remove the worktree?",
+    "worktree.removeYes": "Remove", // SHORT
+    "worktree.removeConfirm": "The worktree folder of “{title}” is deleted, with any uncommitted changes in it. The branch {branch} and its commits stay.",
+    "worktree.removed": "Worktree removed; the branch {branch} stays",
+    "worktree.removeFailed": "Could not remove the worktree: {error}",
+    "worktree.fallback": "{error}. Started a normal session in the project folder instead.",
+    "worktree.skipped": "{count, plural, one {# new file was} other {# new files were}} too big to copy into the worktree",
+    "note.worktree_created": "Working in its own git worktree on branch {branch}.",
+    "note.worktree_created_skipped": "Working in its own git worktree on branch {branch}. {count, plural, one {# new file was} other {# new files were}} too big to copy.",
+    "note.worktree_removed": "Removed the worktree; the branch {branch} stays, and the session works in the project folder again.",
+    "err.worktree_unavailable": "This project can't have a worktree: {reason}",
+    "err.worktree_failed": "Could not make the worktree",
+    "err.worktree_remove_failed": "Could not remove the worktree",
+    "err.no_worktree": "This session has no worktree",
+    "err.session_busy": "The session is working: stop it first",
+    "err.bad_worktree": "Invalid worktree option",
+    "deny.not_git": "Not a git repository",
+    "deny.not_toplevel": "Not the top folder of its git repository",
+    "deny.not_main": "Its .git is not a folder (a worktree or submodule of another repository)",
+    "deny.no_commits": "The repository has no commits yet",
   };
 })(typeof window !== "undefined" ? window : globalThis);

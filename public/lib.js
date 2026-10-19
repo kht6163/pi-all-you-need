@@ -1157,6 +1157,10 @@
     projects_unreadable: "err.projects_unreadable", too_many_projects: "err.too_many_projects", path_missing: "err.path_missing",
     path_exists: "err.path_exists", path_not_absolute: "err.path_not_absolute", not_directory: "err.not_directory", path_loop: "err.path_loop",
     path_no_access: "err.path_no_access", bad_name: "err.bad_name", bad_color: "err.bad_color", bad_path: "err.bad_path",
+    // per-session worktrees (POST /api/sessions {worktree: true}, DELETE /api/sessions/:id/worktree); params.reason of
+    // worktree_unavailable is a deny.<code> key too (not_git, not_toplevel, not_main, no_commits)
+    worktree_unavailable: "err.worktree_unavailable", worktree_failed: "err.worktree_failed", worktree_remove_failed: "err.worktree_remove_failed",
+    no_worktree: "err.no_worktree", session_busy: "err.session_busy", bad_worktree: "err.bad_worktree",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
   function requestErrorText(code, message, params) {

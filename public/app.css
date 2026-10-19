@@ -749,6 +749,11 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .proj-opt-path{ font:11.5px/1.3 var(--font-mono); color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .proj-opt-check{ color:var(--accent); }
 .proj-menu [aria-disabled=true]{ opacity:.55; cursor:not-allowed; }
+/* the "Own git worktree" option (menuitemcheckbox): a box that is ticked while on */
+.proj-menu .wt-opt .wt-box{ display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; flex:none; border:1.5px solid var(--fg-muted); border-radius:4px; }
+.proj-menu .wt-opt .wt-box .i{ width:12px; height:12px; stroke-width:3; visibility:hidden; }
+.proj-menu .wt-opt[aria-checked=true] .wt-box{ background:var(--primary); border-color:var(--primary); color:var(--primary-fg); }
+.proj-menu .wt-opt[aria-checked=true] .wt-box .i{ visibility:visible; }
 .menu-sep{ height:1px; margin:4px 2px; background:var(--border); }
 /* topbar chip: the square and the name (square only below 600px) */
 .proj-chip{ display:inline-flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; max-width:32%; height:28px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); font-size:13px; color:var(--fg-muted); }
@@ -883,6 +888,11 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 /* the reset note's handoff, under the note */
 .note .handoff{ margin-top:var(--s-1); padding:var(--s-2) var(--s-3); border-left:2px solid var(--border-strong); font-style:normal; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); }
 .instr-chip{ cursor:pointer; }
+/* the session's git worktree (Stage 2.3b): its branch in the header, a small branch mark in its sidebar row */
+.wt-pill{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; font-family:var(--font-mono); }
+.wt-pill .i{ width:12px; height:12px; }
+.wt-branch{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; } /* shown on phones too (a title is not reachable by touch): cut with an ellipsis */
+.s-wt{ width:12px; height:12px; color:var(--fg-muted); }
 .instr-chip:hover, .instr-chip:focus-visible{ color:var(--fg); }
 @media (max-width: 599px){
   .sp-main{ flex-wrap:wrap; }

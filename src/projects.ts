@@ -221,7 +221,8 @@ export class ProjectStore {
    * project, an unknown id is removed and refused; null: a piayn session that belongs to no project, refused the same
    * way). agent.ts passes the session's project for every piayn session, so a session is never captured by a folder
    * added later. Only a conversation with no piayn meta (a subagent, which inherits its parent's cwd) gets no projectId:
-   * then the project whose path equals the conversation's cwd; a cwd matching nothing is refused (logged once).
+   * then the project whose path equals the conversation's cwd, or whose session worktree folder (.piayn/worktrees/<id>)
+   * holds it; a cwd matching nothing is refused (logged once).
    * Checked on every call; throws ProjectError project_unavailable with the reason.
    */
   resolveFor(t: { conversationId: unknown; projectId?: string | null; cwd?: string }): ResolvedProject {
@@ -230,7 +231,12 @@ export class ProjectStore {
       p = t.projectId ? this.get(t.projectId) : undefined;
       if (!p) throw new ProjectError(409, "project_unavailable", "the session's project was removed (project_removed)", { reason: "project_removed" });
     } else if (t.cwd !== undefined) {
-      p = this.list().find((x) => x.path === t.cwd);
+      // the project whose folder is the cwd; else the one whose session worktree folder holds it (a subagent of a
+      // session in its worktree, <root>/.piayn/worktrees/<id>: worktrees.ts WORKTREES_DIR). Any other folder inside a
+      // project is refused as before: a subagent of a removed project must not fall into an enclosing one.
+      const cwd = t.cwd;
+      p = this.list().find((x) => x.path === cwd)
+        ?? this.list().find((x) => { const base = join(x.path, ".piayn", "worktrees"); return cwd !== base && within(cwd, base); });
     }
     if (!p) {
       const key = String(t.conversationId);

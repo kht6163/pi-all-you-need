@@ -582,5 +582,31 @@
     "think.high": "高",
     "think.xhigh": "非常に高い",
     "think.max": "最大",
+
+    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
+    "menu.removeWorktree": "ワークツリーを削除", // SHORT
+    "worktree.option": "専用の git ワークツリー",
+    "worktree.optionHint": "新しいセッションごとに専用の git ワークツリーとブランチを作り、複数のセッションが互いに上書きせず並行して作業できます",
+    "worktree.pillTitle": "専用の git ワークツリーで作業中 · ブランチ {branch}",
+    "worktree.removeTitle": "ワークツリーを削除しますか？",
+    "worktree.removeYes": "削除", // SHORT
+    "worktree.removeConfirm": "「{title}」のワークツリーのフォルダと、その中のコミットしていない変更が消えます。ブランチ {branch} とそのコミットは残ります。",
+    "worktree.removed": "ワークツリーを削除しました。ブランチ {branch} は残っています",
+    "worktree.removeFailed": "ワークツリーを削除できませんでした: {error}",
+    "worktree.fallback": "{error}。代わりにプロジェクトフォルダーで通常のセッションを開始しました。",
+    "worktree.skipped": "{count, plural, other {新しいファイル # 件}}は大きすぎるため、ワークツリーにコピーしませんでした",
+    "note.worktree_created": "ブランチ {branch} の専用 git ワークツリーで作業します。",
+    "note.worktree_created_skipped": "ブランチ {branch} の専用 git ワークツリーで作業します。{count, plural, other {新しいファイル # 件}}は大きすぎるためコピーしませんでした。",
+    "note.worktree_removed": "ワークツリーを削除しました。ブランチ {branch} は残り、セッションは再びプロジェクトフォルダで作業します。",
+    "err.worktree_unavailable": "このプロジェクトにはワークツリーを作れません: {reason}",
+    "err.worktree_failed": "ワークツリーを作成できませんでした",
+    "err.worktree_remove_failed": "ワークツリーを削除できませんでした",
+    "err.no_worktree": "このセッションにはワークツリーがありません",
+    "err.session_busy": "セッションが作業中です。先に停止してください",
+    "err.bad_worktree": "ワークツリーの指定が正しくありません",
+    "deny.not_git": "git リポジトリではありません",
+    "deny.not_toplevel": "git リポジトリの最上位フォルダではありません",
+    "deny.not_main": ".git がフォルダではありません（別のリポジトリのワークツリーかサブモジュール）",
+    "deny.no_commits": "リポジトリにまだコミットがありません",
   };
 })(typeof window !== "undefined" ? window : globalThis);

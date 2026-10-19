@@ -132,7 +132,11 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(app).not.toMatch(/setAttribute\("style"/);
     expect(app).not.toMatch(/\.style\.(?:setProperty|cssText)/);
     expect(app).toContain("n.dataset.color = projectColor(p)");
-    expect((app.match(/api\("\/api\/sessions", \{ method: "POST", body: JSON\.stringify\(\{ projectId: pid \}\) \}\)/g) ?? []).length).toBe(2); // newSession + ensureSession
+    // newSession + ensureSession through postSession; the body names the project (newSessionBody adds worktree: true
+    // when that option is on; postSession retries without it where the project cannot have one)
+    expect((app.match(/await postSession\(pid\)/g) ?? []).length).toBe(2);
+    expect((app.match(/api\("\/api\/sessions", \{ method: "POST", body: newSessionBody\(pid(?:, false)?\) \}\)/g) ?? []).length).toBe(2);
+    expect(app).toContain("const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true } : { projectId: pid });");
     expect(app).not.toMatch(/api\("\/api\/sessions", \{ method: "POST" \}\)/);
     const esc = app.slice(app.indexOf('$("picker").addEventListener("keydown"'));
     expect(esc.slice(0, 600)).toMatch(/e\.key === "Escape"\) \{\s*e\.preventDefault\(\); e\.stopPropagation\(\);/);
@@ -343,10 +347,10 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(ask).toContain('openPicker("new", { first: why });');
     const ns = fn("newSession");
     expect(ns).toContain("if (!pid) { askForProject(); return; }");
-    expect(ns.indexOf("if (!pid)")).toBeLessThan(ns.indexOf('api("/api/sessions"'));
+    expect(ns.indexOf("if (!pid)")).toBeLessThan(ns.indexOf('postSession(pid)'));
     const es = fn("ensureSession");
     expect(es).toContain("if (!pid) { askForProject(ask); throw Object.assign(new Error(\"project_required\"), { askedForProject: true }); }");
-    expect(es.indexOf("if (!pid)")).toBeLessThan(es.indexOf('api("/api/sessions"'));
+    expect(es.indexOf("if (!pid)")).toBeLessThan(es.indexOf('postSession(pid)'));
     // the send, attachment and model paths show no extra error for it (the text and files stay in the draft)
     expect(app).toContain("if (askedForProject(err)) { /* the folder picker asks for a project; the text stays for after it */ }");
     expect(app).toContain('if (!askedForProject(err)) notice(() => t("att.sessionFailed"');

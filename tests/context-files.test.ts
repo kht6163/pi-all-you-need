@@ -49,6 +49,30 @@ describe("loadContextFiles", () => {
     expect(loadContextFiles(root, join(tmp, "missing")).files).toEqual([]);
   });
 
+  test("a worktree top (Stage 2.3b): the walk stops there; the root's own file stands in only when the worktree top has none", () => {
+    const root = project();
+    const w = join(root, ".piayn", "worktrees", "7"), deep = join(w, "src");
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(root, "AGENTS.md"), "root rules (gitignored: never in a worktree)\n");
+    writeFileSync(join(root, ".piayn", "AGENTS.md"), "BETWEEN\n"); // a folder between the root and the worktree: skipped
+    writeFileSync(join(deep, "CLAUDE.md"), "deep\n");
+    const p3 = (cwd: string, top?: string) => loadContextFiles(cwd, root, top).files.map((f) => f.path);
+    expect(p3(deep, w)).toEqual([join(root, "AGENTS.md"), join(deep, "CLAUDE.md")]);
+    expect(p3(w, w)).toEqual([join(root, "AGENTS.md")]);
+    // the worktree's own copy (a tracked AGENTS.md, or any other name) wins: the root's is not read too
+    writeFileSync(join(w, "CLAUDE.md"), "worktree copy\n");
+    expect(p3(deep, w)).toEqual([join(w, "CLAUDE.md"), join(deep, "CLAUDE.md")]);
+    // no top, or one that is the root, outside the root, or not holding the cwd: the plain walk up to the root
+    expect(p3(deep)).toEqual([join(root, "AGENTS.md"), join(root, ".piayn", "AGENTS.md"), join(w, "CLAUDE.md"), join(deep, "CLAUDE.md")]);
+    expect(p3(root, root)).toEqual([join(root, "AGENTS.md")]);
+    expect(p3(root, w)).toEqual([join(root, "AGENTS.md")]);
+    expect(p3(deep, tmp)).toEqual(p3(deep));
+    // the cached section follows the top too
+    const cf = createContextFiles();
+    expect(cf(deep, root, w)).not.toContain("BETWEEN");
+    expect(cf(deep, root)).toContain("BETWEEN");
+  });
+
   test("regular files inside the project only: a folder named AGENTS.md and a link out of the project are skipped (the next name is used); a link inside counts", () => {
     const root = project();
     const outside = join(tmp, `outside${n}.md`);

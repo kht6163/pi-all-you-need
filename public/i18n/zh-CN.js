@@ -583,5 +583,31 @@
     "think.high": "高",
     "think.xhigh": "很高",
     "think.max": "最高",
+
+    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
+    "menu.removeWorktree": "移除工作树", // SHORT
+    "worktree.option": "独立 git 工作树",
+    "worktree.optionHint": "新会话各自拥有独立的 git 工作树和分支，多个会话可以并行工作而不互相覆盖",
+    "worktree.pillTitle": "在独立 git 工作树中工作 · 分支 {branch}",
+    "worktree.removeTitle": "移除工作树？",
+    "worktree.removeYes": "移除", // SHORT
+    "worktree.removeConfirm": "将删除“{title}”的工作树文件夹及其中未提交的更改。分支 {branch} 及其提交会保留。",
+    "worktree.removed": "已移除工作树，分支 {branch} 保留",
+    "worktree.removeFailed": "无法移除工作树：{error}",
+    "worktree.fallback": "{error}。已改为在项目文件夹中启动普通会话。",
+    "worktree.skipped": "{count, plural, other {# 个新文件}}太大，未复制到工作树",
+    "note.worktree_created": "在分支 {branch} 的独立 git 工作树中工作。",
+    "note.worktree_created_skipped": "在分支 {branch} 的独立 git 工作树中工作。{count, plural, other {# 个新文件}}太大，未复制。",
+    "note.worktree_removed": "已移除工作树，分支 {branch} 保留，会话重新在项目文件夹中工作。",
+    "err.worktree_unavailable": "此项目无法创建工作树：{reason}",
+    "err.worktree_failed": "无法创建工作树",
+    "err.worktree_remove_failed": "无法移除工作树",
+    "err.no_worktree": "此会话没有工作树",
+    "err.session_busy": "会话正在工作，请先停止",
+    "err.bad_worktree": "工作树选项无效",
+    "deny.not_git": "不是 git 仓库",
+    "deny.not_toplevel": "不是 git 仓库的顶层文件夹",
+    "deny.not_main": ".git 不是文件夹（其他仓库的工作树或子模块）",
+    "deny.no_commits": "仓库还没有提交",
   };
 })(typeof window !== "undefined" ? window : globalThis);

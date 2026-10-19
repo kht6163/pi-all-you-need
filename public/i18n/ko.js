@@ -596,5 +596,31 @@
     "think.high": "높음", // SHORT
     "think.xhigh": "매우 높음", // SHORT
     "think.max": "최대", // SHORT
+
+    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
+    "menu.removeWorktree": "워크트리 제거", // SHORT
+    "worktree.option": "전용 git 워크트리",
+    "worktree.optionHint": "새 세션마다 전용 git 워크트리와 브랜치를 만들어, 여러 세션이 서로 덮어쓰지 않고 함께 작업해요",
+    "worktree.pillTitle": "전용 git 워크트리에서 작업 중 · 브랜치 {branch}",
+    "worktree.removeTitle": "워크트리를 제거할까요?",
+    "worktree.removeYes": "제거", // SHORT
+    "worktree.removeConfirm": "“{title}”의 워크트리 폴더와 그 안의 커밋하지 않은 변경이 지워져요. 브랜치 {branch}와 커밋은 남아요.",
+    "worktree.removed": "워크트리를 제거했어요. 브랜치 {branch}는 남아 있어요",
+    "worktree.removeFailed": "워크트리를 제거하지 못했어요: {error}",
+    "worktree.fallback": "{error}. 대신 프로젝트 폴더에서 일반 세션으로 시작했어요.",
+    "worktree.skipped": "{count, plural, other {새 파일 #개}}는 너무 커서 워크트리에 복사하지 않았어요",
+    "note.worktree_created": "브랜치 {branch}의 전용 git 워크트리에서 작업해요.",
+    "note.worktree_created_skipped": "브랜치 {branch}의 전용 git 워크트리에서 작업해요. {count, plural, other {새 파일 #개}}는 너무 커서 복사하지 않았어요.",
+    "note.worktree_removed": "워크트리를 제거했어요. 브랜치 {branch}는 남고, 세션은 다시 프로젝트 폴더에서 작업해요.",
+    "err.worktree_unavailable": "이 프로젝트에는 워크트리를 만들 수 없어요: {reason}",
+    "err.worktree_failed": "워크트리를 만들지 못했어요",
+    "err.worktree_remove_failed": "워크트리를 제거하지 못했어요",
+    "err.no_worktree": "이 세션에는 워크트리가 없어요",
+    "err.session_busy": "세션이 작업 중이에요. 먼저 멈추세요",
+    "err.bad_worktree": "워크트리 옵션이 올바르지 않아요",
+    "deny.not_git": "git 저장소가 아니에요",
+    "deny.not_toplevel": "git 저장소의 최상위 폴더가 아니에요",
+    "deny.not_main": ".git이 폴더가 아니에요(다른 저장소의 워크트리나 서브모듈)",
+    "deny.no_commits": "저장소에 커밋이 아직 없어요",
   };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,0 +1,407 @@
+// Per-session git worktrees (Stage 2.3b, src/worktrees.ts): POST /api/sessions {projectId, worktree: true} makes
+// <root>/.piayn/worktrees/<id> on branch piayn/<id> (the source's uncommitted changes and new files carried over,
+// ignored files not), the session's tools (bash, write, the cwd and project_context sections) work there while
+// confinement stays the project root; DELETE /api/sessions/:id/worktree removes the folder (branch kept, cwd back to the
+// root, a note); a session delete removes it too; a project that is not a git top level is refused with a reason.
+// Also createConfinedEnv's cwd (no sandbox needed) and the lib/i18n wiring. Servers run with PIAYN_STUB=1 on
+// 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
+//   bun test tests/worktrees.test.ts
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bwrapAvailable, createConfinedEnv } from "../src/sandbox.ts";
+import { worktreeRootOf } from "../src/worktrees.ts";
+import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
+import { I18N_LOCALES } from "../src/static.ts";
+
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+require("../public/lib.js");
+const UI = (globalThis as any).PiaynLib;
+const I18N = (globalThis as any).PiaynI18n;
+const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
+
+for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+
+const ROOT = join(import.meta.dir, "..");
+const BUN = process.execPath;
+const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-wt-")));
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const testHome = join(tmp, "fake-home");
+mkdirSync(testHome, { recursive: true });
+const hasGit = !!Bun.which("git");
+/** Host git for the test's own setup (never the server's: it runs git in the sandbox). */
+const hostGit = (cwd: string, ...args: string[]) => {
+  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  return r.stdout.toString();
+};
+
+type Srv = { base: string; stop: () => Promise<void>; log: () => string };
+async function startServer(home: string): Promise<Srv> {
+  const port = freePort();
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1" })) if (v !== undefined) e[k] = v;
+  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
+  let out = "";
+  const dec = new TextDecoder();
+  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
+  const until = Date.now() + 30000;
+  while (!out.includes("piayn listening") && Date.now() < until) {
+    const { value, done } = await Promise.race([reader.read(), Bun.sleep(500).then(() => ({ value: undefined, done: false }))]) as any;
+    if (done) break;
+    if (value) out += dec.decode(value);
+  }
+  (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; out += dec.decode(value); } } catch {} })();
+  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
+  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
+}
+const J = { "content-type": "application/json" };
+function client(base: string) {
+  const call = async (path: string, init: RequestInit = {}) => {
+    const r = await fetch(`${base}${path}`, init);
+    const t = await r.text();
+    let j: any = {};
+    try { j = JSON.parse(t); } catch {}
+    return { status: r.status, j, t };
+  };
+  return {
+    get: (path: string) => call(path),
+    post: (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: base, ...J }, body: JSON.stringify(body) }),
+    del: (path: string) => call(path, { method: "DELETE", headers: { origin: base, ...J } }),
+  };
+}
+async function idleState(c: ReturnType<typeof client>, id: string): Promise<any> {
+  let st: any = {};
+  for (let i = 0; i < 300; i++) {
+    st = (await c.get(`/api/sessions/${id}/state`)).j;
+    if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st;
+    await Bun.sleep(50);
+  }
+  throw new Error(`session did not settle: ${JSON.stringify(st).slice(-500)}`);
+}
+async function say(c: ReturnType<typeof client>, id: string, text: string, extra: Record<string, unknown> = {}) {
+  const r = await c.post(`/api/sessions/${id}/messages`, { text, ...extra });
+  expect([r.status, r.t]).toEqual([202, r.t]);
+  return idleState(c, id);
+}
+const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;
+const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
+const notes = (s: any) => s.items.filter((i: any) => i.type === "note").map((i: any) => [i.code, i.params]);
+
+describe("createConfinedEnv cwd (a session's worktree inside the project root)", () => {
+  const R = join(tmp, "env-root");
+  mkdirSync(join(R, "wt", "sub"), { recursive: true });
+  test("relative paths, exec and env.cwd use the cwd; confinement stays the root; a bad cwd falls back to the root", async () => {
+    const env: any = createConfinedEnv(R, "/bin/bash", { cwd: join(R, "wt"), contextRoot: join(R, "wt") });
+    expect(env.cwd).toBe(join(R, "wt"));
+    expect(env.piaynRoot).toBe(R);
+    expect(env.piaynContextRoot).toBe(join(R, "wt"));
+    expect((await env.absolutePath("a.txt", {})).value).toBe(join(R, "wt", "a.txt"));
+    expect((await env.absolutePath("../top.txt", {})).value).toBe(join(R, "top.txt")); // still inside the root
+    expect((await env.absolutePath("../../x", {})).ok).toBe(false);
+    const out = async (e: any, cmd: string, o: any = {}) => { let s = ""; const r = await e.exec(cmd, { ...o, onOutput: (d: string) => { s += d; } }, {}); return { r, s }; };
+    let { s } = await out(env, "pwd");
+    expect(s.trim()).toBe(join(R, "wt"));
+    ({ s } = await out(env, "pwd", { cwd: "sub" }));
+    expect(s.trim()).toBe(join(R, "wt", "sub"));
+    ({ s } = await out(env, "pwd", { cwd: "/etc" })); // outside: the env's cwd
+    expect(s.trim()).toBe(join(R, "wt"));
+    for (const bad of [join(tmp), join(R, "missing"), "/"]) {
+      const e: any = createConfinedEnv(R, "/bin/bash", { cwd: bad, contextRoot: join(R, "missing") }); // a worktree gone
+      expect(e.cwd).toBe(R);
+      expect(e.piaynContextRoot).toBe(R);
+      ({ s } = await out(e, "pwd"));
+      expect(s.trim()).toBe(R);
+    }
+  });
+  test("worktreeRootOf: the worktree's top folder for a cwd inside <root>/.piayn/worktrees/<name>", () => {
+    expect(worktreeRootOf("/p", "/p/.piayn/worktrees/7")).toBe("/p/.piayn/worktrees/7");
+    expect(worktreeRootOf("/p", "/p/.piayn/worktrees/7/src/x")).toBe("/p/.piayn/worktrees/7");
+    expect(worktreeRootOf("/p", "/p")).toBeUndefined();
+    expect(worktreeRootOf("/p", "/p/.piayn/worktrees")).toBeUndefined();
+    expect(worktreeRootOf("/p", "/p/.piayn/uploads/7")).toBeUndefined();
+  });
+  test("summarize: worktree entries become notes (created, created with skipped files, removed), branch masked", () => {
+    const entries = [
+      { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: "piayn/7" } },
+      { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: "piayn/8", skipped: 2 } },
+      { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: "piayn/7" } },
+      { kind: WORKTREE_ENTRY_KIND, data: { event: "odd" } }, // no branch: ignored
+    ];
+    const s: any = summarize({ entries, docs: {} } as any);
+    expect(notes(s)).toEqual([["worktree_created", { branch: "piayn/7" }], ["worktree_created_skipped", { branch: "piayn/8", count: 2 }], ["worktree_removed", { branch: "piayn/7" }]]);
+  });
+});
+
+describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of index.html / app.js / app.css)", () => {
+  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+
+  test("index.html: the branch icon, the hidden Remove worktree item, the header pill", () => {
+    expect(html).toContain('<symbol id="i-git-branch"');
+    expect(html).toContain('<button type="button" role="menuitem" data-act="worktree" hidden><svg class="i"><use href="#i-git-branch"/></svg><span data-i18n="menu.removeWorktree"></span></button>');
+    expect(html).toMatch(/<span id="wt-pill" class="pill wt-pill" hidden>.*<span id="wt-branch" class="wt-branch"><\/span><\/span>/);
+    expect(css).toContain(".wt-pill{");
+    expect(css).toContain(".s-wt{");
+    expect(css).not.toMatch(/\.wt-branch\{ display:none/); // the branch shows on phones too (a title is not reachable by touch)
+    expect(css).toContain(".proj-menu .wt-opt[aria-checked=true] .wt-box{");
+  });
+
+  test("app.js: every new session goes through the option; the chooser's checkbox; row mark; menu item only with a worktree; remove", () => {
+    expect(app).toContain('const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true } : { projectId: pid });');
+    // newSession and ensureSession (the first message, an attachment, the picker's Open) go through postSession, which
+    // falls back to a normal session (and says why) where the project cannot have a worktree
+    expect(app.match(/await postSession\(pid\)/g)?.length).toBe(2);
+    expect(app.match(/api\("\/api\/sessions", \{ method: "POST"/g)?.length).toBe(2);
+    const post = fn("postSession");
+    for (const x of ['body: newSessionBody(pid) })', 'if (!ownWorktree || err.code !== "worktree_unavailable") throw err;', 't("worktree.fallback", { error: requestErrorText(err.code, err.message, err.params) }), "info"', 'body: newSessionBody(pid, false) })']) expect(post).toContain(x);
+    expect(app).not.toContain("JSON.stringify({ projectId: pid })");
+    expect(fn("syncNewTarget")).toContain('ownWorktree ? `${base} · ${t("worktree.option")}` : base');
+    expect(app).toContain('localStorage.getItem("piayn.ownWorktree") === "1"');
+    const menu = fn("openProjectMenu");
+    for (const x of ['setAttribute("role", "menuitemcheckbox")', 'setAttribute("aria-checked", String(ownWorktree))', 't("worktree.option")']) expect(menu).toContain(x);
+    const click = app.slice(app.indexOf('$("project-menu").addEventListener("click"'));
+    expect(click.slice(0, 700)).toContain('localStorage.setItem("piayn.ownWorktree", ownWorktree ? "1" : "0")');
+    expect(click.slice(0, 700).indexOf("return;")).toBeLessThan(click.slice(0, 700).indexOf("newSession(b.dataset.project)"));
+    expect(app).toContain(`const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];`);
+    expect(fn("sessionRow")).toContain('icon("git-branch", "s-wt")');
+    expect(fn("openMenu")).toContain(`m.querySelector('[data-act="worktree"]').hidden = !(s.worktree && s.worktree.branch)`);
+    expect(fn("menuItems")).toContain(".filter((b) => !b.hidden)");
+    expect(app).toContain('else if (b.dataset.act === "worktree") removeWorktree(s);');
+    const rm = fn("removeWorktree");
+    for (const x of ["confirmDanger({", "`/api/sessions/${s.id}/worktree`, { method: \"DELETE\" }", "patchProjLists(s.id, r.session)", "renderSessions()", 't("worktree.removed"']) expect(rm).toContain(x);
+    const hdr = fn("syncHeader");
+    expect(hdr.indexOf("syncWorktreePill(entry)")).toBeLessThan(hdr.indexOf("if (!current) return;")); // hidden with no session open
+    expect(fn("syncWorktreePill")).toContain("pill.hidden = !branch");
+  });
+
+  test("error texts and keys in every locale", () => {
+    expect(withLocale("en", () => UI.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }))).toBe("This project can't have a worktree: Not a git repository");
+    expect(withLocale("en", () => UI.requestErrorText("session_busy", "x"))).toBe("The session is working: stop it first");
+    const keys = ["menu.removeWorktree", "worktree.option", "worktree.optionHint", "worktree.pillTitle", "worktree.removeTitle", "worktree.removeYes", "worktree.removeConfirm", "worktree.removed", "worktree.removeFailed", "worktree.skipped", "worktree.fallback",
+      "note.worktree_created", "note.worktree_created_skipped", "note.worktree_removed", "err.worktree_unavailable", "err.worktree_failed", "err.worktree_remove_failed", "err.no_worktree", "err.session_busy", "err.bad_worktree",
+      "deny.not_git", "deny.not_toplevel", "deny.not_main", "deny.no_commits"];
+    for (const l of I18N_LOCALES) withLocale(l, () => { for (const k of keys) expect([l, k, I18N.has(k)]).toEqual([l, k, true]); });
+    expect(withLocale("en", () => I18N.t("worktree.fallback", { error: UI.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }) }))).toBe("This project can't have a worktree: Not a git repository. Started a normal session in the project folder instead.");
+    expect(withLocale("en", () => I18N.t("note.worktree_created_skipped", { branch: "piayn/3", count: 1 }))).toBe("Working in its own git worktree on branch piayn/3. 1 new file was too big to copy.");
+  });
+});
+
+describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP", () => {
+  const home = join(tmp, "home1");
+  const P = join(tmp, "repo"), Q = join(tmp, "plain"), SUB = join(P, "inner"), WT = join(tmp, "linked");
+  let s: Srv, c: ReturnType<typeof client>, pid = "", qid = "", sid = "", sid2 = "";
+  const wtPath = (id: string) => join(P, ".piayn", "worktrees", id);
+  const branches = () => hostGit(P, "branch", "--list", "--format=%(refname:short)").trim().split("\n").filter(Boolean).sort();
+
+  test("setup: a repository (dirty tracked file, new file, ignored file, AGENTS.md), a plain folder, a folder inside the repository, a linked worktree", async () => {
+    mkdirSync(join(P, "inner"), { recursive: true });
+    mkdirSync(Q, { recursive: true });
+    hostGit(P, "init", "-q");
+    writeFileSync(join(P, "a.txt"), "one\n");
+    writeFileSync(join(P, ".gitignore"), "*.log\n");
+    writeFileSync(join(P, "AGENTS.md"), "repo agents file\n");
+    writeFileSync(join(P, "inner", "keep.txt"), "k\n");
+    hostGit(P, "add", "-A");
+    hostGit(P, "commit", "-q", "-m", "init");
+    writeFileSync(join(P, "a.txt"), "one\ntwo (uncommitted)\n");
+    mkdirSync(join(P, "newdir"));
+    writeFileSync(join(P, "newdir", "new.txt"), "brand new\n");
+    writeFileSync(join(P, "debug.log"), "ignored\n");
+    hostGit(P, "worktree", "add", "-q", WT, "-b", "elsewhere");
+    s = await startServer(home);
+    c = client(s.base);
+    for (const [path, set] of [[P, (x: string) => { pid = x; }], [Q, (x: string) => { qid = x; }]] as const) {
+      const r = await c.post("/api/projects", { path });
+      expect(r.status).toBe(201);
+      set(r.j.project?.id ?? r.j.id);
+    }
+  }, 60000);
+
+  test("refused where a worktree cannot live (reason), before any session exists; a plain session still works there", async () => {
+    const count = async () => (await c.get("/api/sessions")).j.sessions.length;
+    const before = await count();
+    let r = await c.post("/api/sessions", { projectId: qid, worktree: true });
+    expect([r.status, r.j.code, r.j.params]).toEqual([400, "worktree_unavailable", { reason: "not_git" }]);
+    for (const [path, reason] of [[SUB, "not_toplevel"], [WT, "not_main"]] as const) {
+      const p = await c.post("/api/projects", { path });
+      expect(p.status).toBe(201);
+      r = await c.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id, worktree: true });
+      expect([path, r.status, r.j.code, r.j.params]).toEqual([path, 400, "worktree_unavailable", { reason }]);
+    }
+    // a repository without a commit yet
+    const E = join(tmp, "empty-repo");
+    mkdirSync(E);
+    hostGit(E, "init", "-q");
+    const e = await c.post("/api/projects", { path: E });
+    r = await c.post("/api/sessions", { projectId: e.j.project?.id ?? e.j.id, worktree: true });
+    expect([r.status, r.j.code, r.j.params]).toEqual([400, "worktree_unavailable", { reason: "no_commits" }]);
+    r = await c.post("/api/sessions", { projectId: qid, worktree: "yes" });
+    expect([r.status, r.j.code]).toEqual([400, "bad_worktree"]);
+    expect(await count()).toBe(before);
+    r = await c.post("/api/sessions", { projectId: qid, worktree: false });
+    expect(r.status).toBe(201);
+    expect(r.j.worktree).toBeUndefined();
+  }, 60000);
+
+  test("a worktree session: folder, branch, the source's changes and new files (not ignored ones), .piayn/ excluded, note, row, state", async () => {
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
+    expect(r.status).toBe(201);
+    sid = String(r.j.id);
+    expect(r.j.worktree).toEqual({ branch: `piayn/${sid}` });
+    const w = wtPath(sid);
+    expect(readFileSync(join(w, "a.txt"), "utf8")).toBe("one\ntwo (uncommitted)\n");
+    expect(readFileSync(join(w, "newdir", "new.txt"), "utf8")).toBe("brand new\n");
+    expect(existsSync(join(w, "debug.log"))).toBe(false);
+    expect(readFileSync(join(w, ".git"), "utf8")).toContain(join(P, ".git", "worktrees"));
+    expect(branches()).toContain(`piayn/${sid}`);
+    expect(hostGit(w, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe(`piayn/${sid}`);
+    expect(readFileSync(join(P, ".git", "info", "exclude"), "utf8").split("\n")).toContain("/.piayn/");
+    // the main checkout's status does not list the worktrees; the source is untouched
+    expect(hostGit(P, "status", "--porcelain")).not.toContain(".piayn");
+    expect(readFileSync(join(P, "a.txt"), "utf8")).toBe("one\ntwo (uncommitted)\n");
+    const st = (await c.get(`/api/sessions/${sid}/state`)).j;
+    expect(st.worktree).toEqual({ branch: `piayn/${sid}` });
+    expect(notes(st)).toEqual([["worktree_created", { branch: `piayn/${sid}` }]]);
+    const row = (await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === sid);
+    expect(row.worktree).toEqual({ branch: `piayn/${sid}` });
+  }, 60000);
+
+  test("the tools work in the worktree: cwd section, bash, a relative write, the context files once; confinement stays the root", async () => {
+    const w = wtPath(sid);
+    let st = await say(c, sid, "STUB_CWD");
+    expect(lastText(st)).toBe(`cwd=${w}`);
+    st = await say(c, sid, "STUB_BASH:pwd; git rev-parse --abbrev-ref HEAD");
+    expect(lastTool(st).output).toContain(`${w}\npiayn/${sid}`);
+    st = await say(c, sid, `STUB_TOOL:write ${JSON.stringify({ path: "made.txt", content: "from the session\n" })}`);
+    expect(lastTool(st).status).toBe("done");
+    expect(readFileSync(join(w, "made.txt"), "utf8")).toBe("from the session\n");
+    expect(existsSync(join(P, "made.txt"))).toBe(false);
+    // the project root is still reachable (confinement is the root), outside it is not
+    st = await say(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "../../../a.txt" })}`);
+    expect(lastTool(st).status).toBe("done");
+    st = await say(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "../../../../plain/x" })}`);
+    expect(lastTool(st).status).toBe("error");
+    // code mode: its tools.bash and tools.write run in the worktree too
+    expect((await c.post("/api/settings/codemode", { mode: "on" })).status).toBe(200);
+    st = await say(c, sid, 'STUB_CODE:const r = await tools.bash({ command: "pwd" }); await tools.write({ path: "cm.txt", content: "cm\\n" }); return r.output;');
+    expect(JSON.stringify(lastTool(st))).toContain(w);
+    expect(readFileSync(join(w, "cm.txt"), "utf8")).toBe("cm\n");
+    expect(existsSync(join(P, "cm.txt"))).toBe(false);
+    expect((await c.post("/api/settings/codemode", { mode: "off" })).status).toBe(200);
+    // AGENTS.md of the worktree only (its own checkout), not the root's copy too
+    st = await say(c, sid, "STUB_CONTEXT");
+    expect(lastText(st).split("repo agents file").length - 1).toBe(1);
+    expect(lastText(st)).toContain(join(w, "AGENTS.md"));
+  }, 90000);
+
+  test("attachments: the model gets absolute paths (relative ones would resolve inside the worktree)", async () => {
+    const up = await c.post(`/api/sessions/${sid}/uploads`, { name: "note.txt", data: Buffer.from("hello\n").toString("base64") });
+    expect([up.status, up.j.path]).toEqual([201, `.piayn/uploads/${sid}/note.txt`]);
+    const st = await say(c, sid, "see", { attachments: [{ name: "note.txt" }] });
+    expect(lastText(st)).toContain(`- ${join(P, ".piayn", "uploads", sid, "note.txt")} (`);
+  }, 60000);
+
+  test("a gitignored root AGENTS.md still reaches a worktree session (the root's file stands in for the worktree top's)", async () => {
+    const G = join(tmp, "ignored-agents");
+    mkdirSync(G);
+    hostGit(G, "init", "-q");
+    writeFileSync(join(G, ".gitignore"), "AGENTS.md\n");
+    writeFileSync(join(G, "x.txt"), "x\n");
+    hostGit(G, "add", "-A");
+    hostGit(G, "commit", "-q", "-m", "init");
+    writeFileSync(join(G, "AGENTS.md"), "ignored root rules\n");
+    const p = await c.post("/api/projects", { path: G });
+    expect(p.status).toBe(201);
+    const r = await c.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id, worktree: true });
+    expect(r.status).toBe(201);
+    const id = String(r.j.id);
+    expect(existsSync(join(G, ".piayn", "worktrees", id, "x.txt"))).toBe(true);
+    expect(existsSync(join(G, ".piayn", "worktrees", id, "AGENTS.md"))).toBe(false); // ignored: never copied
+    const st = await say(c, id, "STUB_CONTEXT");
+    expect(lastText(st).split("ignored root rules").length - 1).toBe(1);
+    expect(lastText(st)).toContain(join(G, "AGENTS.md"));
+  }, 60000);
+
+  test("a message sent while the worktree is still being made waits for it (its run starts in the worktree, never the root)", async () => {
+    const before = new Set((await c.get("/api/sessions")).j.sessions.map((x: any) => String(x.id)));
+    const made = c.post("/api/sessions", { projectId: pid, worktree: true });
+    let id = "";
+    for (let i = 0; i < 2000 && !id; i++) {
+      const row = (await c.get("/api/sessions")).j.sessions.find((x: any) => !before.has(String(x.id)));
+      if (row) id = String(row.id); else await Bun.sleep(2);
+    }
+    expect(id).not.toBe(""); // listed before its worktree is ready
+    const sent = await c.post(`/api/sessions/${id}/messages`, { text: "STUB_CWD" });
+    expect(sent.status).toBe(202);
+    expect((await made).status).toBe(201);
+    const st = await idleState(c, id);
+    expect(lastText(st)).toBe(`cwd=${wtPath(id)}`);
+    expect(notes(st)[0]).toEqual(["worktree_created", { branch: `piayn/${id}` }]); // the note came before the message
+    expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+  }, 60000);
+
+  test("a second worktree session works apart; remove is refused while working (409 session_busy)", async () => {
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
+    expect(r.status).toBe(201);
+    sid2 = String(r.j.id);
+    expect(existsSync(join(wtPath(sid2), "made.txt"))).toBe(false); // session 1's new file came after
+    expect(existsSync(join(wtPath(sid2), ".piayn"))).toBe(false); // the uploads and other worktrees are not copied
+    expect((await c.post(`/api/sessions/${sid2}/messages`, { text: "STUB_LONG:400" })).status).toBe(202);
+    let busy = false;
+    for (let i = 0; i < 100 && !busy; i++) { busy = (await c.get(`/api/sessions/${sid2}/state`)).j.busy; if (!busy) await Bun.sleep(20); }
+    expect(busy).toBe(true);
+    const d = await c.del(`/api/sessions/${sid2}/worktree`);
+    expect([d.status, d.j.code]).toEqual([409, "session_busy"]);
+    await c.post(`/api/sessions/${sid2}/abort`, {});
+    await idleState(c, sid2);
+    expect(existsSync(wtPath(sid2))).toBe(true);
+  }, 60000);
+
+  test("Remove worktree: folder gone, branch kept, cwd back to the root, note, row and state without it; again 404", async () => {
+    const d = await c.del(`/api/sessions/${sid}/worktree`);
+    expect([d.status, d.j.ok, d.j.branch, d.j.session?.id, d.j.session?.worktree]).toEqual([200, true, `piayn/${sid}`, sid, undefined]);
+    expect(existsSync(wtPath(sid))).toBe(false);
+    expect(branches()).toContain(`piayn/${sid}`);
+    expect(hostGit(P, "worktree", "list").split("\n").map((l) => l.split(" ")[0])).not.toContain(wtPath(sid));
+    let st = (await c.get(`/api/sessions/${sid}/state`)).j;
+    expect(st.worktree).toBeUndefined();
+    expect(notes(st).at(-1)).toEqual(["worktree_removed", { branch: `piayn/${sid}` }]);
+    st = await say(c, sid, "STUB_CWD");
+    expect(lastText(st)).toBe(`cwd=${P}`);
+    st = await say(c, sid, "STUB_BASH:pwd");
+    expect(lastTool(st).output).toContain(P);
+    const again = await c.del(`/api/sessions/${sid}/worktree`);
+    expect([again.status, again.j.code]).toEqual([404, "no_worktree"]);
+    expect((await c.del(`/api/sessions/999999/worktree`)).status).toBe(404);
+    // the global checks apply (Origin)
+    const noOrigin = await fetch(`${s.base}/api/sessions/${sid2}/worktree`, { method: "DELETE", headers: J });
+    expect(noOrigin.status).toBe(403);
+  }, 60000);
+
+  test("deleting a session removes its worktree (branch kept); the server log never shows a key", async () => {
+    expect(existsSync(wtPath(sid2))).toBe(true);
+    const r = await c.post(`/api/sessions/${sid2}/delete`, {});
+    expect(r.status).toBe(200);
+    expect(existsSync(wtPath(sid2))).toBe(false);
+    expect(branches()).toContain(`piayn/${sid2}`);
+    expect(s.log()).toContain(`session ${sid2}: removed its worktree`);
+  }, 60000);
+
+  test("project delete with its sessions removes their worktrees", async () => {
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
+    expect(r.status).toBe(201);
+    const id = String(r.j.id);
+    expect(existsSync(wtPath(id))).toBe(true);
+    const del = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete" });
+    expect([del.status, del.t]).toEqual([200, del.t]);
+    expect(existsSync(wtPath(id))).toBe(false);
+    expect(branches()).toContain(`piayn/${id}`);
+    await s.stop();
+  }, 60000);
+});

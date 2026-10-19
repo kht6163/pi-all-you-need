@@ -37,11 +37,14 @@ export const context = BACKGROUND_CONTEXT;
 //   project's root); every new session stores it. Absent or "default" (sessions of the old default project, before
 //   Stage 2.1i): the project marked legacy in projects.json (legacy.ts migrates at startup; AgentOptions.legacyProject).
 //   An older binary ignores it and runs such a session in its workspace (README "Downgrade").
+// - worktree: the session's own git worktree (Stage 2.3b, worktrees.ts) {path, branch, source}; the conversation's cwd
+//   is then its path (inside the project root). Removed (Remove worktree) or absent: the cwd is the project root.
 // - stoppedTasks: the generation tasks the user stopped (stopSession; the last STOPPED_KEEP), so summarize says
 //   "Stopped." only for a Stop that happened. Absent (sessions stopped before Stage 2.2a's fix): those cut-off answers
 //   read as cut_off.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[] }>({
+export type SessionWorktree = { path: string; branch: string; source: string };
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -183,7 +186,9 @@ export async function openAgent(opts: AgentOptions) {
       section("project_context", (input: any) => {
         const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
         if (!cwd) return undefined;
-        try { return contextFiles(cwd, String(input?.env?.piaynRoot ?? cwd)); } catch (e: any) {
+        // piaynContextRoot: a worktree session's top folder (the walk stops there; the root's file fills in for it)
+        const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
+        try { return contextFiles(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
           opts.log(`project context files for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
           return undefined;
         }
@@ -351,7 +356,14 @@ export function normalizeTitle(raw: unknown): string {
 // after the title was stored is masked too, so nothing leaves the server unmasked.
 // `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
 type ProjectOfFn = (m: any) => string;
-const rowOf = (of: ProjectOfFn, id: string, m: any) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m) });
+const rowOf = (of: ProjectOfFn, id: string, m: any) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m) });
+/** The session's list row (as GET /api/sessions shows it). */
+export async function sessionRow(agent: Agent, conv: any) {
+  return rowOf(agent.projectOf, String(conv.id), await agent.harness.snapshot(SessionMeta, conv.id, context));
+}
+/** A session's worktree for the browser (rows, /state): the branch (masked like any repository text), or nothing. */
+export const worktreeField = (m: any): { worktree?: { branch: string } } =>
+  m?.worktree && typeof m.worktree.branch === "string" ? { worktree: { branch: maskAll(m.worktree.branch) } } : {};
 /** A session of the old default project: no stored projectId, or "default" (legacy.ts). */
 export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "string" && m.projectId && m.projectId !== "default");
 /**
@@ -729,17 +741,55 @@ export async function archiveSession(conv: any, archived: boolean, agent?: Pick<
  * still going ends harmlessly in a session nobody can open. The title stays (a possible future "restore").
  */
 export async function deleteSession(conv: any): Promise<void> {
-  await withSessionLock(String(conv.id), async () => {
-    await conv.commit(async (tx: any) => {
-      const m = await tx.doc(SessionMeta, conv.id);
-      if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-      m.deletedAt = Date.now();
-      delete m.archivedAt;
-    }, context);
-    // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
-    // old default project): those are the user's files in the project (the agent may have used them elsewhere); the README says so.
-    await conv.abort(context);
-  });
+  await withSessionLock(String(conv.id), () => deleteSessionLocked(conv));
+}
+/** deleteSession's work, for a caller that already holds the session's lock (a new session whose worktree failed). */
+export async function deleteSessionLocked(conv: any): Promise<void> {
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    m.deletedAt = Date.now();
+    delete m.archivedAt;
+  }, context);
+  // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
+  // old default project): those are the user's files in the project (the agent may have used them elsewhere); the README says so.
+  await conv.abort(context);
+}
+
+/**
+ * The transcript note of a worktree change (Stage 2.3b): a display-only entry {event: "created" | "removed", branch,
+ * skipped?} with no model message (pi-durable appends it at once, even mid-run, and it starts no run). The model learns
+ * its new folder from the cwd section, which pi-durable patches into the context when it changes.
+ */
+export const WORKTREE_ENTRY_KIND = "piayn.worktree";
+/** The session's worktree (meta.worktree), if it has one. */
+export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionWorktree | undefined> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  const w = meta?.worktree;
+  return w && typeof w.path === "string" && typeof w.branch === "string" ? { path: w.path, branch: w.branch, source: String(w.source ?? "") } : undefined;
+}
+/**
+ * A new session moves into its worktree: the conversation's cwd becomes its path, meta.worktree is stored and the note
+ * says so (`skipped`: new files left out for size). SessionGone when the session was deleted meanwhile. The caller holds
+ * the session lock from the session's creation on (POST /api/sessions), so no message can start a run in the root first.
+ */
+export async function attachWorktree(conv: any, wt: SessionWorktree, skipped = 0): Promise<void> {
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    m.worktree = { path: wt.path, branch: wt.branch, source: wt.source };
+  }, context);
+  await conv.configure({ cwd: wt.path }, context);
+  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: wt.branch, ...(skipped ? { skipped } : {}) } } }, context);
+}
+/**
+ * After its worktree folder was removed: the session's cwd goes back to the project root `root`, meta.worktree goes and
+ * the note says the branch stays. The caller holds the session lock (withSessionLock) and checked it is not working.
+ */
+export async function detachWorktree(conv: any, root: string, wt: SessionWorktree): Promise<void> {
+  await conv.configure({ cwd: root }, context);
+  await conv.commit(async (tx: any) => { const m = await tx.doc(SessionMeta, conv.id); if (m.createdAt) delete m.worktree; }, context);
+  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: wt.branch } } }, context);
 }
 
 /** How many stopped generation tasks a session's meta remembers (stoppedTasks); older ones read as cut_off. */
@@ -1126,6 +1176,13 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
       // the summary the model now sees in place of the older messages: shown folded under the note
       const summary = compactionSummary(entry);
       items.push({ type: "note", code: "compaction", text: "Older messages were summarized.", ...(summary ? { summary } : {}) });
+    }
+    else if (entry.kind === WORKTREE_ENTRY_KIND && entry.data && typeof entry.data.branch === "string") {
+      // the session moved into its own worktree, or out of it (Remove worktree; the branch stays)
+      const d = entry.data, branch = d.branch, skipped = Number(d.skipped) || 0;
+      if (d.event === "removed") items.push({ type: "note", code: "worktree_removed", params: { branch }, text: `Removed the worktree; the branch ${branch} stays, and the session works in the project folder again.` });
+      else if (skipped) items.push({ type: "note", code: "worktree_created_skipped", params: { branch, count: skipped }, text: `Working in its own git worktree on branch ${branch}. ${skipped} new file(s) were too big to copy.` });
+      else items.push({ type: "note", code: "worktree_created", params: { branch }, text: `Working in its own git worktree on branch ${branch}.` });
     }
     else if (entry.kind === "pi.reset") {
       // a reset with a handoff note carries it as its user message (resetSession): shown under the note

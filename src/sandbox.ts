@@ -10,9 +10,9 @@
 //   leftover groups, but only when the leader still has the same pgid and start time (a reused PID is never hit).
 // - read/write/edit: host-side realpath confinement for clear errors, then the actual I/O runs in a long-lived helper
 //   inside an identical sandbox (fs-helper.ts), so a symlink swapped after the check cannot reach the host fs (TOCTOU).
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lstat, mkdtemp, realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { err, FileError, ok } from "@earendil-works/pi-durable/env";
 
@@ -625,10 +625,24 @@ class SpillEnv extends NodeExecutionEnv {
  * Host-side path check shared by the tools' env and the upload routes (src/upload.ts): realpath confinement into the
  * project root. safe(p) returns the resolved absolute path or throws.
  */
-export function workspaceConfiner(root: string, opts: { tilde?: boolean } = {}) {
+export function workspaceConfiner(root: string, opts: { tilde?: boolean; cwd?: string } = {}) {
   const rootReal = realpathSync(root);
   const tilde = opts.tilde === false ? null : rootReal;
-  return { rootReal, safe: async (p: string) => checkInside(await confinePath(rootReal, rootReal, p, tilde), rootReal, p) };
+  // relative paths resolve against cwd (a folder inside the root: a session's worktree), else the root
+  const base = opts.cwd ?? rootReal;
+  return { rootReal, safe: async (p: string) => checkInside(await confinePath(rootReal, base, p, tilde), rootReal, p) };
+}
+
+/**
+ * The real path of `cwd` when it is an existing folder inside the project root `rootReal`, else the root (a session's
+ * worktree removed behind its back: its tools fall back to the root instead of failing every call).
+ */
+export function cwdInside(rootReal: string, cwd: string | undefined): string {
+  if (cwd === undefined) return rootReal;
+  try {
+    const real = realpathSync(cwd);
+    return inside(real, rootReal) && statSync(real).isDirectory() ? real : rootReal;
+  } catch { return rootReal; }
 }
 
 /**
@@ -637,11 +651,15 @@ export function workspaceConfiner(root: string, opts: { tilde?: boolean } = {}) 
  * agent in tests); with another HOME (a scratch home the file tools cannot see) "~" paths are refused. The env answers
  * `piaynHome` with it (the bash tool's environment).
  */
-export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: SandboxFs; spillDir?: string; homePath?: string } = {}) {
+export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: SandboxFs; spillDir?: string; homePath?: string; cwd?: string; contextRoot?: string } = {}) {
   const rootReal0 = realpathSync(root);
   const homePath = opts.homePath ?? rootReal0;
-  const { rootReal, safe } = workspaceConfiner(root, { tilde: homePath === rootReal0 });
-  const nodeOpts = { cwd: rootReal, shellPath, shellEnv: toolEnv(homePath) as any };
+  // the session's folder (Stage 2.3b: its worktree, inside the root); confinement stays the root
+  const cwdReal = cwdInside(rootReal0, opts.cwd);
+  const { rootReal, safe } = workspaceConfiner(root, { tilde: homePath === rootReal0, cwd: cwdReal });
+  const nodeOpts = { cwd: cwdReal, shellPath, shellEnv: toolEnv(homePath) as any };
+  // inside the sandbox the root is bound at `root` (the same path unless the root's path has a symlink)
+  const inSandbox = (real: string) => { const rel = relative(rootReal, real); return rel ? join(root, rel) : root; };
   const inner: any = opts.spillDir ? new SpillEnv(nodeOpts, opts.spillDir) : new NodeExecutionEnv(nodeOpts);
   const denied = (path: string, e: any) => err(new FileError("permission_denied", String(e?.message ?? e), path));
   const fs = opts.fs;
@@ -649,6 +667,10 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
     get(target, prop, receiver) {
       if (prop === "piaynHome") return homePath;
       if (prop === "piaynRoot") return rootReal; // the project folder (context-files.ts never reads above it)
+      // where the context files' walk stops (a worktree's own top folder: its AGENTS.md, not the root's copy too; the
+      // root's file is still read when the worktree top has none, context-files.ts find)
+      // (only while the cwd is inside it: a worktree gone behind the session's back falls back to the root for both)
+      if (prop === "piaynContextRoot") return opts.contextRoot !== undefined && inside(cwdReal, opts.contextRoot) ? opts.contextRoot : rootReal;
       const value = Reflect.get(target, prop, receiver);
       if (typeof value !== "function") return value;
       const name = String(prop);
@@ -697,8 +719,15 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
       }
       if (name === "exec") {
         // argv form would bypass the shell (and thus the sandbox): quote it into a shell command instead.
+        // The sandbox shell starts at the root (bwrap --chdir): a session working elsewhere (its worktree) gets a cd
+        // first, to the env's cwd or a folder inside the root the caller asked for (else the env's cwd).
         return (command: string | readonly string[], options: any, context: any) => {
-          const cmd = typeof command === "string" ? command : command.map(q).join(" ");
+          let cmd = typeof command === "string" ? command : command.map(q).join(" ");
+          let dir = cwdReal;
+          if (typeof options?.cwd === "string") {
+            try { const real = realpathSync(resolve(cwdReal, options.cwd)); if (inside(real, rootReal) && statSync(real).isDirectory()) dir = real; } catch {}
+          }
+          if (dir !== rootReal) cmd = `cd -- ${q(inSandbox(dir))} || exit 1\n${cmd}`;
           return value.call(target, cmd, { ...(options ?? {}), cwd: rootReal }, context);
         };
       }

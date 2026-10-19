@@ -262,8 +262,10 @@ export class Uploads {
    * Re-checks the attachments of a message and builds what the model gets: a note listing every path (English, it is
    * for the model) and up to maxImages image parts for a model with image input. Images are read again and sniffed
    * again (the agent may have rewritten the file), and checked for known secrets again (their base64 is not masked).
+   * `absolute`: the note gives absolute paths (a session working in its worktree, where a path relative to the project
+   * root would resolve elsewhere); the refs keep the root-relative path either way.
    */
-  async forMessage(id: string, atts: { name: string; display?: string }[], model: ModelImageInput): Promise<{ refs: AttachmentRef[]; images: ImageContent[]; note: string; skipped: number }> {
+  async forMessage(id: string, atts: { name: string; display?: string }[], model: ModelImageInput, absolute = false): Promise<{ refs: AttachmentRef[]; images: ImageContent[]; note: string; skipped: number }> {
     if (!Array.isArray(atts)) throw new UploadError(400, "bad_attachment", "attachments must be an array");
     if (atts.length > MAX_ATTACHMENTS) throw new UploadError(400, "too_many_attachments", `at most ${MAX_ATTACHMENTS} attachments per message`);
     const seen = new Set<string>();
@@ -308,7 +310,7 @@ export class Uploads {
       }
       const kind = ref.mime ? `${ref.mime}, ` : "";
       const orig = display !== a.name ? `; original name ${JSON.stringify(display)}` : "";
-      lines.push(`- ${path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
+      lines.push(`- ${absolute ? abs : path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
       refs.push(ref);
     }
     return { refs, images, skipped, note: `[Attached files: the user saved these in the project folder]\n${lines.join("\n")}` };

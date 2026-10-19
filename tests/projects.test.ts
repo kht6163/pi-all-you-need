@@ -164,7 +164,7 @@ describe("ProjectStore", () => {
     expect(s.get("p0000000007")!.lastUsed).toBe(5000);
     expect(JSON.parse(readFileSync(file, "utf8")).projects.find((p: any) => p.id === "p0000000007").lastUsed).toBe(5000);
   });
-  test("resolveFor: by projectId, by cwd (subagents), no project (refused, logged once), removed, missing, replaced", async () => {
+  test("resolveFor: by projectId, by cwd (subagents; a session worktree inside a project), no project (refused, logged once), removed, missing, replaced", async () => {
     const dir = join(tmp, "store2");
     mkdirSync(dir);
     const logs: string[] = [];
@@ -175,6 +175,13 @@ describe("ProjectStore", () => {
     const a = await s.add({ path: pa });
     expect(s.resolveFor({ conversationId: 1, projectId: a.id }).path).toBe(pa);
     expect(s.resolveFor({ conversationId: 2, cwd: pa }).id).toBe(a.id); // a subagent: no meta, the parent's cwd
+    // a subagent of a session in its worktree (<root>/.piayn/worktrees/<id>): that project; any other folder inside a
+    // project is refused (a subagent of a removed project must not fall into an enclosing one)
+    expect(s.resolveFor({ conversationId: 2, cwd: join(pa, ".piayn", "worktrees", "12") }).id).toBe(a.id);
+    expect(s.resolveFor({ conversationId: 2, cwd: join(pa, ".piayn", "worktrees", "12", "src") }).id).toBe(a.id);
+    expect(codeOf(() => s.resolveFor({ conversationId: 10, cwd: join(pa, "inner") }))).toBe("409 project_unavailable");
+    expect(codeOf(() => s.resolveFor({ conversationId: 11, cwd: join(pa, ".piayn", "worktrees") }))).toBe("409 project_unavailable");
+    expect(codeOf(() => s.resolveFor({ conversationId: 12, cwd: join(pa, ".piayn", "uploads", "1") }))).toBe("409 project_unavailable");
     // no default to fall back to: a cwd matching no project, a piayn session without a project (null), nothing at all
     expect(codeOf(() => s.resolveFor({ conversationId: 3, cwd: ws }))).toBe("409 project_unavailable");
     expect(codeOf(() => s.resolveFor({ conversationId: 4, cwd: "/somewhere/else" }))).toBe("409 project_unavailable");

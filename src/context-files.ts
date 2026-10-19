@@ -1,6 +1,7 @@
 // Project context files (AGENTS.md / CLAUDE.md) for the system prompt's project_context section, like Pi's
 // loadProjectContextFiles (pi-coding-agent resource-loader.ts) and pi-pocket's prompt.ts: one file per folder, from the
-// session's cwd up to the project root (never above it), root-most first. Read on the host, not through the sandbox:
+// session's cwd up to the project root (never above it; a session in its git worktree: up to the worktree's top, with
+// the root's own file when the worktree top has none), root-most first. Read on the host, not through the sandbox:
 // only regular files whose real path is inside the project (checked again on the opened fd, so a path swapped for a
 // link between the check and the read is not followed), size-capped (only the capped prefix is read), secrets masked
 // (maskAll, before the cut so a secret across the cut is still recognized). The section text is
@@ -45,25 +46,38 @@ function folders(cwd: string, root: string): string[] {
   return out;
 }
 
-/** The context file of each folder (stat only): a regular file whose real path is inside the project. */
-function find(cwd: string, root: string): Found[] {
+/** The folder's context file (stat only): the first name that exists as a regular file whose real path is inside the project. */
+function fileOf(dir: string, rootReal: string): Found | undefined {
+  for (const name of CONTEXT_FILE_NAMES) {
+    const path = join(dir, name);
+    try {
+      const st = statSync(path);
+      if (!st.isFile()) continue;
+      const real = realpathSync(path); // a link may point anywhere: only a file inside the project is read
+      if (!inside(real, rootReal)) continue;
+      return { path, real, mtimeMs: st.mtimeMs, size: st.size };
+    } catch { /* missing or unreadable: the next name */ }
+  }
+  return undefined;
+}
+
+/**
+ * The context file of each folder from `cwd` up to `root`. With `top` (a session's worktree folder inside the root,
+ * Stage 2.3b) the walk stops at `top` instead, and the root's own file stands in for the worktree top's when the
+ * worktree has none (a gitignored root AGENTS.md is never in a worktree; a tracked one is, and is not read twice).
+ * The folders between (.piayn, .piayn/worktrees) are skipped.
+ */
+function find(cwd: string, root: string, top?: string): Found[] {
   let rootReal: string;
   try { rootReal = realpathSync(root); } catch { return []; }
+  const r = resolve(root), w = top !== undefined ? resolve(top) : undefined;
+  const worktree = w !== undefined && w !== r && inside(w, r) && inside(resolve(cwd), w) ? w : undefined;
   const out: Found[] = [];
   const seen = new Set<string>();
-  for (const dir of folders(cwd, root)) {
-    for (const name of CONTEXT_FILE_NAMES) {
-      const path = join(dir, name);
-      try {
-        const st = statSync(path);
-        if (!st.isFile()) continue;
-        const real = realpathSync(path); // a link may point anywhere: only a file inside the project is read
-        if (!inside(real, rootReal)) continue;
-        if (!seen.has(real)) { seen.add(real); out.push({ path, real, mtimeMs: st.mtimeMs, size: st.size }); }
-        break;
-      } catch { /* missing or unreadable: the next name */ }
-    }
-  }
+  const add = (f: Found | undefined) => { if (f && !seen.has(f.real)) { seen.add(f.real); out.push(f); } };
+  const dirs = folders(cwd, worktree ?? root);
+  if (worktree !== undefined && !fileOf(worktree, rootReal)) add(fileOf(r, rootReal));
+  for (const dir of dirs) add(fileOf(dir, rootReal));
   return out;
 }
 
@@ -100,14 +114,17 @@ export function readCapped(real: string, rootReal: string, max: number): { text:
   } finally { closeSync(fd); }
 }
 
-/** The context files from `cwd` up to `root`, root-most first, each capped and masked; capped in total too. */
-export function loadContextFiles(cwd: string, root: string): { files: ContextFile[]; omitted: string[] } {
+/**
+ * The context files from `cwd` up to `root` (with `top`: up to the worktree's top, the root's file standing in for a
+ * missing one there; find), root-most first, each capped and masked; capped in total too.
+ */
+export function loadContextFiles(cwd: string, root: string, top?: string): { files: ContextFile[]; omitted: string[] } {
   const files: ContextFile[] = [];
   const omitted: string[] = [];
   let rootReal: string;
   try { rootReal = realpathSync(root); } catch { return { files, omitted }; }
   let total = 0;
-  for (const f of find(cwd, root)) {
+  for (const f of find(cwd, root, top)) {
     const left = CONTEXT_TOTAL_MAX - total;
     if (left <= 0) { omitted.push(f.path); continue; }
     try {
@@ -139,18 +156,18 @@ export function formatContextFiles(r: { files: ContextFile[]; omitted: string[] 
 }
 
 /**
- * The project_context section, cached per (root, cwd) and recomputed only when a file's path, mtime or size (or the
+ * The project_context section, cached per (root, cwd, top) and recomputed only when a file's path, mtime or size (or the
  * set of known secret values) changed.
  */
 export function createContextFiles() {
   const cache = new Map<string, { sig: string; text: string | undefined }>();
-  return (cwd: string, root: string): string | undefined => {
-    const key = `${root}\0${cwd}`;
+  return (cwd: string, root: string, top?: string): string | undefined => {
+    const key = `${root}\0${cwd}\0${top ?? ""}`;
     // a newly known secret value masks the same files differently
-    const sig = JSON.stringify([knownSecretCount(), find(cwd, root).map((f) => [f.path, f.real, f.mtimeMs, f.size])]);
+    const sig = JSON.stringify([knownSecretCount(), find(cwd, root, top).map((f) => [f.path, f.real, f.mtimeMs, f.size])]);
     const hit = cache.get(key);
     if (hit && hit.sig === sig) return hit.text;
-    const text = formatContextFiles(loadContextFiles(cwd, root));
+    const text = formatContextFiles(loadContextFiles(cwd, root, top));
     if (cache.size > 200) cache.delete(cache.keys().next().value!); // a bound: the oldest key goes
     cache.set(key, { sig, text });
     return text;

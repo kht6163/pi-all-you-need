@@ -195,6 +195,25 @@ try { sideView = sideViewChoice(localStorage.getItem("piayn.sideView")); } catch
 try { const v = JSON.parse(localStorage.getItem("piayn.closedProjects") || "[]"); if (Array.isArray(v)) closedProjects = new Set(v.filter((x) => typeof x === "string").slice(0, 500)); } catch {}
 const saveClosed = () => { try { localStorage.setItem("piayn.closedProjects", JSON.stringify([...closedProjects])); } catch {} };
 const sessionProjects = {}; // session id -> project id, for sessions not (yet) in a list: just created, or an #id older than the list
+const sessionWorktrees = {}; // session id -> its worktree {branch} (POST /api/sessions, /state), for sessions not (yet) in a list
+// "Own git worktree" (Stage 2.3b; the project chooser's checkbox, remembered): every new session (New session, a
+// project's "+", the chooser, a first message or attachment, the picker's Open) gets a git worktree and branch of its own
+// where the project can have one; elsewhere a normal session (postSession), so the option never blocks a session
+let ownWorktree = false;
+try { ownWorktree = localStorage.getItem("piayn.ownWorktree") === "1"; } catch {}
+const newSessionBody = (pid, worktree = ownWorktree) => JSON.stringify(worktree ? { projectId: pid, worktree: true } : { projectId: pid });
+/**
+ * POST /api/sessions for project `pid`. With the worktree option on, a project that cannot have a worktree (400
+ * worktree_unavailable: not a git repository, a folder inside one, no commits yet) gets a normal session instead, and an
+ * info notice says why (and so that the option is on). Any other failure throws as before.
+ */
+async function postSession(pid) {
+  try { return await api("/api/sessions", { method: "POST", body: newSessionBody(pid) }); } catch (err) {
+    if (!ownWorktree || err.code !== "worktree_unavailable") throw err;
+    notice(() => t("worktree.fallback", { error: requestErrorText(err.code, err.message, err.params) }), "info");
+    return api("/api/sessions", { method: "POST", body: newSessionBody(pid, false) });
+  }
+}
 const projectById = (id) => projects.find((p) => p.id === id);
 // The active list holds only the 200 most recent sessions. While it is full, each expanded group of the Projects view
 // also loads its project's own list (GET /api/sessions?project=<id>, no scan cap), so a project whose sessions are all
@@ -314,11 +333,13 @@ function sessionRow(s, now) {
   a.dataset.id = s.id;
   a.dataset.title = sessionTitle(s.title);
   const p = projectOfSession(s), pname = p ? projectLabel(p) : "";
-  a.title = `${a.dataset.title}${pname ? ` · ${pname}` : ""} · #${s.id}${s.updatedAt ? ` · ${fullTime(s.updatedAt)}` : ""}`;
+  const wt = s.worktree && s.worktree.branch ? s.worktree.branch : "";
+  a.title = `${a.dataset.title}${pname ? ` · ${pname}` : ""}${wt ? ` · ${wt}` : ""} · #${s.id}${s.updatedAt ? ` · ${fullTime(s.updatedAt)}` : ""}`;
   if (s.id === current) a.setAttribute("aria-current", "page");
   const line = el("span", "s-line");
   if (p) { const sq = projSq(p); sq.title = pname; line.append(sq); }
   line.append(el("span", "s-title", a.dataset.title));
+  if (wt) line.append(icon("git-branch", "s-wt")); // (the branch is in the link's tooltip)
   a.append(line, el("span", "s-time", relTime(s.updatedAt, now)));
   a.onclick = (e) => { e.preventDefault(); leaveSettings(); openSession(s.id, a.dataset.title); setDrawer(false); };
   const more = el("button", "s-more");
@@ -392,10 +413,19 @@ function syncHeader(state) {
   syncNewTarget();
   const entry = current ? knownSessions().find((s) => s.id === current) : undefined;
   $("archived-pill").hidden = !isArchived(entry);
+  syncWorktreePill(entry);
   if (!current) return;
   if (state) lastState = state;
   const t = headerTitle(entry, state || lastState, extraTitle[current]);
   if ($("title").textContent !== t) $("title").textContent = t;
+}
+/** The header's worktree pill: the open session's branch (its list row, else what its creation or /state said). */
+function syncWorktreePill(entry) {
+  const wt = current ? (entry ? entry.worktree : sessionWorktrees[current]) : null, branch = wt && typeof wt.branch === "string" ? wt.branch : "";
+  const pill = $("wt-pill");
+  pill.hidden = !branch;
+  if ($("wt-branch").textContent !== branch) $("wt-branch").textContent = branch;
+  if (branch) { pill.title = t("worktree.pillTitle", { branch }); pill.setAttribute("aria-label", pill.title); }
 }
 const fetchState = (path) => fetch(path, { credentials: "same-origin" });
 let extraTitle = {}; // own titles ("" = none) of opened sessions that are older than the list's 200 (from their state)
@@ -411,6 +441,7 @@ async function sessionUsable(id) {
   if (r.status === "error") notice(() => t("session.checkFailed", { id, error: r.error }));
   if (r.state) extraTitle[id] = rawTitleFromState(r.state);
   if (r.state && typeof r.state.projectId === "string") sessionProjects[id] = r.state.projectId; // the topbar chip
+  if (r.state) { if (r.state.worktree) sessionWorktrees[id] = r.state.worktree; else delete sessionWorktrees[id]; } // the branch pill
   return "ok";
 }
 async function refreshSessions() {
@@ -496,14 +527,16 @@ async function newSession(projectId) {
   const pid = typeof projectId === "string" ? projectId : newTarget();
   if (!pid) { askForProject(); return; }
   let r;
-  try { r = await api("/api/sessions", { method: "POST", body: JSON.stringify({ projectId: pid }) }); } catch (err) {
+  try { r = await postSession(pid); } catch (err) {
     if (err.message === "unauthorized" && !err.code) return;
     notice(() => t("project.openFailed", { error: requestErrorText(err.code, err.message, err.params) }));
     loadProjects().then(renderSessions).catch(() => {}); // a project gone or unusable meanwhile: show its state
     return;
   }
   sessionProjects[r.id] = r.projectId || pid;
+  if (r.worktree) sessionWorktrees[r.id] = r.worktree;
   openSession(r.id, t("session.new"));
+  if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
   refreshSessions();
   if (!mobile.matches) text.focus();
   return String(r.id);
@@ -512,7 +545,8 @@ $("new").onclick = () => newSession();
 $("new-top").onclick = () => newSession();
 /** The new-session buttons name their target project in the tooltip. */
 function syncNewTarget() {
-  const p = projectById(newTarget()), label = p ? t("project.newSessionIn", { name: projectLabel(p) }) : t("session.new");
+  const p = projectById(newTarget()), base = p ? t("project.newSessionIn", { name: projectLabel(p) }) : t("session.new");
+  const label = ownWorktree ? `${base} · ${t("worktree.option")}` : base; // the remembered option, visible on hover
   if ($("new").title !== label) { $("new").title = label; $("new-top").title = label; $("new-top").setAttribute("aria-label", label); }
 }
 
@@ -558,7 +592,7 @@ $("proj-chip").onclick = () => {
 
 // ---- the project chooser (the chevron next to "New session"): every project (a click starts a session there) and
 // "Add project…" (the folder picker). Arrow keys / Home / End move, Esc or Tab close it, as in the session menu.
-const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"]')];
+const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];
 function closeProjectMenu(refocus) {
   const m = $("project-menu");
   if (m.hidden) return;
@@ -586,6 +620,17 @@ function openProjectMenu() {
     kids.push(b);
   }
   if (kids.length) kids.push(el("div", "menu-sep"));
+  // the "Own git worktree" option: a checkbox item; a click toggles it and keeps the menu open
+  const wt = el("button", "wt-opt");
+  wt.type = "button";
+  wt.setAttribute("role", "menuitemcheckbox");
+  wt.setAttribute("aria-checked", String(ownWorktree));
+  wt.dataset.act = "worktree";
+  wt.title = t("worktree.optionHint");
+  const box = el("span", "wt-box");
+  box.append(icon("check"));
+  wt.append(box, el("span", "", t("worktree.option")));
+  kids.push(wt);
   const add = el("button");
   add.type = "button";
   add.setAttribute("role", "menuitem");
@@ -618,8 +663,15 @@ $("project-menu").addEventListener("keydown", (e) => {
   else if (e.key === "Tab") { e.preventDefault(); closeProjectMenu(true); }
 });
 $("project-menu").addEventListener("click", (e) => {
-  const b = e.target.closest('[role="menuitem"]');
+  const b = e.target.closest('[role="menuitem"], [role="menuitemcheckbox"]');
   if (!b || b.getAttribute("aria-disabled") === "true") return;
+  if (b.dataset.act === "worktree") {
+    ownWorktree = !ownWorktree;
+    b.setAttribute("aria-checked", String(ownWorktree));
+    try { localStorage.setItem("piayn.ownWorktree", ownWorktree ? "1" : "0"); } catch {}
+    syncNewTarget();
+    return;
+  }
   if (b.dataset.act === "add") { closeProjectMenu(false); setDrawer(false); openPicker("new"); return; }
   newSession(b.dataset.project);
 });
@@ -629,7 +681,7 @@ addEventListener("resize", () => closeProjectMenu(false));
 // One shared menu for every row. Arrow keys / Home / End move between its items; Esc or Tab closes it and returns focus
 // to the row's ⋯ button. It also closes on a pointer down outside it, a list scroll, the drawer closing and a resize.
 // Its state lives on the element (menu.__btn / __s), so closeMenu is safe before any other script state exists.
-function menuItems() { return [...$("session-menu").querySelectorAll("button")]; }
+function menuItems() { return [...$("session-menu").querySelectorAll("button")].filter((b) => !b.hidden); }
 function closeMenu(refocus) {
   closeHeadMenu(false); // the project header menu closes for every reason this one does
   const m = $("session-menu");
@@ -648,6 +700,7 @@ function openMenu(s, btn) {
   const arch = m.querySelector('[data-act="archive"]');
   arch.querySelector("use").setAttribute("href", s.archived ? "#i-archive-restore" : "#i-archive");
   arch.querySelector("span").textContent = t(s.archived ? "menu.unarchive" : "menu.archive");
+  m.querySelector('[data-act="worktree"]').hidden = !(s.worktree && s.worktree.branch); // only a session in its own worktree
   m.__btn = btn; m.__s = s;
   m.hidden = false;
   // position:fixed next to the button, kept inside the viewport (opens upwards when there is no room below)
@@ -680,6 +733,7 @@ $("session-menu").addEventListener("click", (e) => {
   if (b.dataset.act === "rename") renameInRow(s, row);
   else if (b.dataset.act === "archive") archive(s, !s.archived);
   else if (b.dataset.act === "export") exportSession(s);
+  else if (b.dataset.act === "worktree") removeWorktree(s);
   else if (b.dataset.act === "delete") removeSession(s);
   else if (b.dataset.act === "instructions") editInstructions(s.id);
   else if (b.dataset.act === "compact") compactDialog(s.id);
@@ -839,6 +893,34 @@ async function removeSession(s) {
   try { await api(`/api/sessions/${s.id}/delete`, { method: "POST" }); } catch (err) { notice(() => t("delete.failed", { error: err.message })); return; } finally { deleting = null; }
   forgetSession(s.id);
   await refreshSessions().catch(() => {});
+}
+/**
+ * Remove the session's git worktree (DELETE /api/sessions/:id/worktree): after a confirmation (#confirm), since the folder goes
+ * with any uncommitted changes in it; the branch stays. The server refuses while the session works (session_busy). The
+ * answer's row replaces the session's in every list (no worktree any more); the transcript gets a note from the server.
+ */
+async function removeWorktree(s) {
+  const branch = s.worktree && s.worktree.branch ? s.worktree.branch : "";
+  const ok = await confirmDanger({
+    title: () => t("worktree.removeTitle"),
+    body: () => [["cf-warn", t("worktree.removeConfirm", { title: sessionTitle(s.title), branch })]],
+    ok: () => t("worktree.removeYes"),
+    cancel: () => t("ctx.cancel"),
+  });
+  if (!ok) return;
+  let r;
+  try { r = await api(`/api/sessions/${s.id}/worktree`, { method: "DELETE" }); } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    notice(() => t("worktree.removeFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+    return;
+  }
+  delete sessionWorktrees[s.id];
+  if (r.session) {
+    for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === s.id); if (i >= 0) list[i] = r.session; }
+    patchProjLists(s.id, r.session);
+  }
+  renderSessions();
+  notice(() => t("worktree.removed", { branch: r.branch || branch }), "info");
 }
 /**
  * Drop a deleted session everywhere in this tab; if it is the open one, close it (the next refresh opens another).
@@ -1510,8 +1592,9 @@ function ensureSession(title, ask) {
   creating ??= (async () => {
     const pid = newTarget();
     if (!pid) { askForProject(ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
-    const { id, projectId } = await api("/api/sessions", { method: "POST", body: JSON.stringify({ projectId: pid }) });
+    const { id, projectId, worktree } = await postSession(pid);
     sessionProjects[id] = projectId || pid;
+    if (worktree) sessionWorktrees[id] = worktree;
     openSession(id, title || t("session.new"));
     refreshSessions().catch(() => {});
     return String(id);
@@ -1523,7 +1606,7 @@ async function addFiles(files, pasted) {
   if (!providerReady) { notice(() => t("att.noProvider"), "info"); return; }
   let sid;
   // no project yet: the files wait in the picker (askForProject) and are attached after Open starts the session
-  try { sid = await ensureSession(undefined, { files, pasted }); } catch (err) { if (!askedForProject(err)) notice(() => t("att.sessionFailed", { error: err.message })); return; }
+  try { sid = await ensureSession(undefined, { files, pasted }); } catch (err) { if (!askedForProject(err)) notice(() => t("att.sessionFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
   const list = drafts.get(sid) || [];
   drafts.set(sid, list);
   for (const file of files) {

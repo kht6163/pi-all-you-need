@@ -4212,7 +4212,8 @@ describe("i18n (web UI languages)", () => {
     // every note summarize() emits carries a code the dictionaries know
     const agentSrc = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
     const noteCodes = [...agentSrc.matchAll(/type: "note", code: "([a-z_]+)"/g)].map((m) => m[1]);
-    expect(noteCodes.sort()).toEqual(["aborted", "compaction", "cut_off", "model_error", "reset", "resumed"]);
+    expect(noteCodes.sort()).toEqual(["aborted", "compaction", "cut_off", "model_error", "reset", "resumed", "worktree_created", "worktree_created_skipped", "worktree_removed"]);
+    for (const l of I18N_LOCALES) withLocale(l, () => { for (const c of noteCodes) expect([l, c, I18N.has(`note.${c}`)]).toEqual([l, c, true]); });
     expect(agentSrc).not.toMatch(/type: "note", text:/);
     // yesterday: its own wording (not "loaded Yesterday 11:20 PM"); ko text unchanged
     const now = new Date(2026, 9, 18, 9, 30).getTime(), y = new Date(2026, 9, 17, 23, 20).getTime();
@@ -4233,7 +4234,7 @@ describe("i18n (web UI languages)", () => {
     const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
     expect(htmlKeys.length).toBeGreaterThan(50);
     for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
-    const PREFIX = /^(login|sidebar|session|search|archived|sessions|group|time|menu|rename|archive|unarchive|delete|status|foot|model|provider|theme|topbar|pill|empty|chip|chat|queue|code|tool|diff|composer|send|stop|esc|setup|att|upload|error|meter|pv|lang|prov|flow|think|err|warn|project|picker|deny|color|settings|ctx|answer|thinking|log|export|live|note)\.[\w.]+$/;
+    const PREFIX = /^(login|sidebar|session|search|archived|sessions|group|time|menu|rename|archive|unarchive|delete|status|foot|model|provider|theme|topbar|pill|empty|chip|chat|queue|code|tool|diff|composer|send|stop|esc|setup|att|upload|error|meter|pv|lang|prov|flow|think|err|warn|project|picker|deny|color|settings|ctx|answer|thinking|log|export|live|note|worktree)\.[\w.]+$/;
     for (const f of ["public/app.js", "public/lib.js"]) {
       const lits = [...readFileSync(join(ROOT, f), "utf8").matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter((x) => PREFIX.test(x));
       expect(lits.length).toBeGreaterThan(20);
