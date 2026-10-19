@@ -62,7 +62,8 @@ function callBody(tool: any): string {
 function userMarkdown(item: any): string {
   const body = typeof item.text === "string" ? item.text.trim() : "";
   const names = (Array.isArray(item.attachments) ? item.attachments : []).map((x: any) => String(x?.display || x?.name || "")).filter(Boolean);
-  const lines = ["**User**", "", body === "" ? "_(files only)_" : body];
+  // a scheduled message (Stage 2.5k) says so in its heading
+  const lines = [item.scheduled ? "**User** _(scheduled)_" : "**User**", "", body === "" ? "_(files only)_" : body];
   if (names.length > 0) lines.push("", `Attached: ${names.map((n: string) => `\`${n.replace(/`/g, "'")}\``).join(", ")}`);
   return lines.join("\n");
 }

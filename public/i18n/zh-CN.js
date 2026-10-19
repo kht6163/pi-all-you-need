@@ -856,5 +856,45 @@
     "note.goal_failed": "{command} 失败（退出码 {code}，第 {tries}/{max} 次检查）；智能体继续工作。",
     "note.goal_cut_off": "{command} 的检查被服务器重启中断（第 {tries}/{max} 次）；下次回答后会再次运行。",
     "note.goal_output": "查看输出", // SHORT
+    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
+    "menu.schedules": "定时消息…",
+    "cmd.schedule": "稍后或定期发送消息，例如 in 30m check the build",
+    "cmd.schedule.args": "[时间 消息]",
+    "sched.mark": "定时", // SHORT
+    "sched.chip": "定时 {count}", // SHORT
+    "sched.chipTitle": "有 {count} 条定时消息在等待。点击查看或取消。",
+    "sched.title": "定时消息 — {title}",
+    "sched.lead": "到时间后，消息会作为此会话的下一条消息发送（代理工作时进入队列）。即使关闭浏览器或服务器重启也会发送。",
+    "sched.help": "先用英文写时间：in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30，或 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00。时间按你的时区计算。",
+    "sched.none": "没有定时消息。",
+    "sched.label": "新建：时间，然后是消息",
+    "sched.placeholder": "in 30m check the build",
+    "sched.add": "定时", // SHORT
+    "sched.cancel": "删除", // SHORT
+    "sched.cancelOne": "取消定时消息：{text}",
+    "sched.cancelled": "已取消定时消息",
+    "sched.added": "已定时于 {next}",
+    "sched.addedRepeat": "已定时：{repeat}；首次 {next}",
+    "sched.whenOnce": "{next}",
+    "sched.whenRepeat": "{repeat} · 下次 {next}",
+    "sched.everyMinutes": "每 {count} 分钟",
+    "sched.everyHours": "每 {count} 小时",
+    "sched.everyDays": "每 {count} 天",
+    "sched.daily": "每天 {at}",
+    "sched.weekdays": "工作日 {at}",
+    "sched.weekends": "周末 {at}",
+    "sched.days": "{days} {at}",
+    "err.bad_schedule": "先写时间，再写消息：in 30m check the build",
+    "err.bad_zone": "服务器不认识浏览器的时区",
+    "err.bad_when": "先写时间：in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
+    "err.when_too_often": "重复间隔不能短于 {min} 分钟",
+    "err.when_too_far": "最多只能提前一年定时",
+    "err.when_passed": "今天的 {at} 已经过了",
+    "err.when_ambiguous": "请按间隔（every 2 days）或按时刻（every day 8:00）重复，不能同时使用",
+    "err.schedule_text_required": "请在时间后写上要发给代理的消息",
+    "err.too_many_schedules": "每个会话最多 {max} 条定时消息",
+    "err.no_such_schedule": "该定时消息已不存在（已发送或已取消）",
+    "note.schedule_failed": "定时消息未能发送。",
+    "note.schedule_queue_full": "定时消息未能发送：队列已满。",
   };
 })(typeof window !== "undefined" ? window : globalThis);

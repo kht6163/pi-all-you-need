@@ -855,5 +855,45 @@
     "note.goal_failed": "{command} failed (exit code {code}, check {tries} of {max}); the agent keeps going.",
     "note.goal_cut_off": "{command} was cut off by a server restart (check {tries} of {max}); it runs again after the next answer.",
     "note.goal_output": "Show the output", // SHORT
+    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
+    "menu.schedules": "Scheduled messages…",
+    "cmd.schedule": "Send a message later or on repeat, such as in 30m check the build",
+    "cmd.schedule.args": "[when message]",
+    "sched.mark": "Scheduled", // SHORT
+    "sched.chip": "{count} scheduled", // SHORT
+    "sched.chipTitle": "{count, plural, one {# scheduled message waits} other {# scheduled messages wait}}. Click to see or cancel them.",
+    "sched.title": "Scheduled messages — {title}",
+    "sched.lead": "At its time, the message goes to this session as your next message (queued while the agent works), also with the browser closed and after a server restart.",
+    "sched.help": "Say when first: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, or every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00. Times are in your time zone.",
+    "sched.none": "Nothing is scheduled.",
+    "sched.label": "New: when, then the message",
+    "sched.placeholder": "in 30m check the build",
+    "sched.add": "Schedule", // SHORT
+    "sched.cancel": "Delete", // SHORT
+    "sched.cancelOne": "Cancel the scheduled message: {text}",
+    "sched.cancelled": "Scheduled message cancelled",
+    "sched.added": "Scheduled for {next}",
+    "sched.addedRepeat": "Scheduled {repeat}; first on {next}",
+    "sched.whenOnce": "{next}",
+    "sched.whenRepeat": "{repeat} · next {next}",
+    "sched.everyMinutes": "every {count, plural, one {# minute} other {# minutes}}",
+    "sched.everyHours": "every {count, plural, one {# hour} other {# hours}}",
+    "sched.everyDays": "every {count, plural, one {# day} other {# days}}",
+    "sched.daily": "every day at {at}",
+    "sched.weekdays": "weekdays at {at}",
+    "sched.weekends": "weekends at {at}",
+    "sched.days": "{days} at {at}",
+    "err.bad_schedule": "Say when, then the message: in 30m check the build",
+    "err.bad_zone": "Your browser's time zone is not known to the server",
+    "err.bad_when": "Say when first: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
+    "err.when_too_often": "A schedule can repeat at most every {min} minutes",
+    "err.when_too_far": "A message can be scheduled up to a year ahead",
+    "err.when_passed": "{at} today has passed",
+    "err.when_ambiguous": "Repeat after a time (every 2 days) or at a clock time (every day 8:00), not both",
+    "err.schedule_text_required": "Say what the agent should get, after when",
+    "err.too_many_schedules": "A session can have {max} scheduled messages at most",
+    "err.no_such_schedule": "That scheduled message is gone (sent or cancelled)",
+    "note.schedule_failed": "A scheduled message could not be sent.",
+    "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
   };
 })(typeof window !== "undefined" ? window : globalThis);

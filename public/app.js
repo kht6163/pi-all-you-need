@@ -74,7 +74,7 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor } = window.PiaynLib;
-const { planToggle, planProposed, latestAnswerAt, restartedServer, goalChip } = window.PiaynLib;
+const { planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount } = window.PiaynLib;
 
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
@@ -887,6 +887,7 @@ $("session-menu").addEventListener("click", (e) => {
   else if (b.dataset.act === "reset") resetDialog(s.id);
   else if (b.dataset.act === "plan") setPlan(s.id, !planOn(s.id)).catch(() => {});
   else if (b.dataset.act === "goal") editGoal(s.id);
+  else if (b.dataset.act === "schedules") editSchedules(s.id);
 });
 $("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
 addEventListener("resize", () => closeMenu(false));
@@ -1105,6 +1106,7 @@ function forgetSession(id, render = true) {
   $("meter").hidden = true;
   $("instr-chip").hidden = true;
   $("goal-chip").hidden = true;
+  $("sched-chip").hidden = true;
   changeCounts.delete(id);
   if (ch && ch.sid === id) closeChanges();
   syncChangesBtn();
@@ -1160,6 +1162,7 @@ function openSession(id, title) {
   $("meter").hidden = true; // until the new session's state arrives
   $("instr-chip").hidden = true;
   $("goal-chip").hidden = true;
+  $("sched-chip").hidden = true;
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
   refreshSessionModel(); // the chip: this session's own model or the default
   // desktop: the composer is ready to type in (a phone would pop its keyboard over the transcript)
@@ -1232,6 +1235,8 @@ function fillItem(n, item) {
     const kids = [];
     if (atts.length) kids.push(attachmentList(document, current, atts));
     const cmd = commandOfItem(item);
+    // a scheduled message (Stage 2.5k): a quiet mark above it
+    if (item.scheduled) { const mk = el("div", "sched-mark"); mk.append(icon("clock"), el("span", "", t("sched.mark"))); kids.push(mk); }
     if (cmd) kids.push(commandBubble(cmd, item.text));
     else if (item.text || !atts.length) kids.push(el("div", "bubble", item.text));
     const when = item.queued ? null : timeNode(item.at);
@@ -2310,6 +2315,7 @@ function render(state) {
   renderMeter(state.usage);
   $("instr-chip").hidden = !state.instructions;
   syncGoal(state);
+  syncSchedules(state);
   watchCompaction(state);
   // the footer shows the server's default (the next message's model, /api/me), not this session's last one
   $("title").title = current ? `#${current}${state.model && state.model !== lastModel ? ` · ${t("session.lastModel", { model: state.model })}` : ""}` : "";
@@ -2672,6 +2678,11 @@ const COMMAND_RUN = {
   until: async (arg, sid) => {
     if (!String(arg ?? "").trim()) { editGoal(sid); return; }
     await postGoal(sid, { command: arg });
+  },
+  // /schedule <when> <message>: set one up; /schedule alone opens the session's list of scheduled messages
+  schedule: async (arg, sid) => {
+    if (!String(arg ?? "").trim()) { editSchedules(sid); return; }
+    await postSchedule(sid, arg);
   },
   export: (arg, sid) => exportSession(knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }),
   // the popup lists them all, with what they do (without a session too: those needing one are marked off)
@@ -5541,6 +5552,91 @@ async function editGoal(id) {
 const GOAL_MAX = 2000; // goals.ts MAX_GOAL_COMMAND
 $("goal-chip").onclick = () => { if (current) editGoal(current); };
 
+// ---- scheduled messages (Stage 2.5k; POST /api/sessions/:id/schedules {when, zone}, DELETE /schedules/<id>,
+// src/schedules.ts). The state's schedules [{id, text, next, every?, zone, createdAt, runs}] (absent: none) come with
+// /state and the SSE state. At its time the server sends the message as the session's next one (queued while it works);
+// the transcript marks it (item.scheduled). The header's #sched-chip shows how many wait and opens their list (#ctx-dialog
+// with a list: each with Cancel, and a field for a new one: "<when> <message>"), as do the session ⋯ menu and
+// /schedule [when message]. Times are read in the browser's time zone (sent as zone).
+const SCHED_MAX = 4100; // schedules.ts MAX_SCHEDULE_TEXT, plus the time in front
+const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } };
+/** The schedule chip for the open session's state; an open list of this session follows the state. */
+function syncSchedules(state) {
+  const n = current ? scheduleCount(state) : 0, chip = $("sched-chip");
+  chip.hidden = !n;
+  if (n) {
+    const txt = t("sched.chip", { count: n });
+    if ($("sched-chip-text").textContent !== txt) $("sched-chip-text").textContent = txt;
+    chip.title = t("sched.chipTitle", { count: n });
+    chip.setAttribute("aria-label", chip.title);
+  }
+  if (cx && cx.o.schedulesOf === current) { cx.o.items = (state && state.schedules) || []; renderCtxDialog(); }
+}
+/** One row of the list: when (and how it repeats), the message, Cancel. */
+function scheduleRow(sid, s) {
+  const li = el("li");
+  const w = scheduleWhen(s, I18N.locale());
+  const body = el("div", "sched-body");
+  body.append(el("div", "sched-when", w.repeat ? t("sched.whenRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.whenOnce", { next: w.next })), el("div", "sched-text", s.text));
+  const x = el("button", "btn btn-outline btn-sm sched-cancel", t("sched.cancel"));
+  x.type = "button";
+  x.setAttribute("aria-label", t("sched.cancelOne", { text: s.text.slice(0, 80) }));
+  x.onclick = async () => {
+    if (x.disabled) return;
+    x.disabled = true;
+    try {
+      const r = await api(`/api/sessions/${sid}/schedules/${encodeURIComponent(s.id)}`, { method: "DELETE" });
+      takeSchedules(sid, r.schedules);
+      notice(() => t("sched.cancelled"), "info");
+      if (cx) { cx.msg = null; $("cx-msg").textContent = ""; $("cx-text").focus(); }
+    } catch (err) { x.disabled = false; if (cx) { cx.msg = cxFailed(err); $("cx-msg").textContent = cx.msg(); } }
+  };
+  li.append(body, x);
+  return li;
+}
+/** A route's answer {schedules?}: the open session's state and an open list take it until the stream's state brings it. */
+function takeSchedules(sid, list) {
+  const items = Array.isArray(list) ? list : [];
+  if (sid === current && lastState) { lastState = { ...lastState }; if (items.length) lastState.schedules = items; else delete lastState.schedules; syncSchedules(lastState); }
+  else if (cx && cx.o.schedulesOf === sid) { cx.o.items = items; renderCtxDialog(); }
+}
+/** Set up `text` ("<when> <message>") in session `sid`; a notice says when it goes out. Throws the request's error. */
+async function postSchedule(sid, text) {
+  const zone = browserZone();
+  const r = await api(`/api/sessions/${sid}/schedules`, { method: "POST", body: JSON.stringify({ when: text, ...(zone ? { zone } : {}) }) });
+  takeSchedules(sid, r.schedules);
+  const s = r.schedule;
+  if (s) notice(() => { const w = scheduleWhen(s, I18N.locale()); return w.repeat ? t("sched.addedRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.added", { next: w.next }); }, "info");
+  return r;
+}
+/** The list of session `id`'s scheduled messages (the open one's from its state, another's fetched first: GET /state). */
+async function editSchedules(id) {
+  let items = [];
+  if (id === current && lastState) items = lastState.schedules || [];
+  else {
+    try { items = (await api(`/api/sessions/${id}/state`)).schedules || []; }
+    catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
+  }
+  const name = sessionName(id);
+  const o = {
+    schedulesOf: id, items,
+    title: () => t("sched.title", { title: name }),
+    lead: () => [["", t("sched.lead")], ["cf-note", t("sched.help")]],
+    list: () => o.items.length ? o.items.map((s) => scheduleRow(id, s)) : [el("li", "sched-empty", t("sched.none"))],
+    listSig: () => o.items,
+    label: () => t("sched.label"),
+    placeholder: () => t("sched.placeholder"),
+    ok: () => t("sched.add"),
+    max: SCHED_MAX, text: "",
+    submit: async (text) => {
+      if (!text.trim()) return () => t("err.bad_schedule");
+      try { await postSchedule(id, text.trim()); } catch (err) { return cxFailed(err); }
+    },
+  };
+  openCtxDialog(o);
+}
+$("sched-chip").onclick = () => { if (current) editSchedules(current); };
+
 // ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
 // instructions | compact | reset). Opened from the session ⋯ menu, the usage meter (compact) and the instructions chip.
 // #ctx-dialog is a modal like #confirm with a text field: Esc / the backdrop / Cancel close it, Tab stays inside, the
@@ -5553,6 +5649,12 @@ function renderCtxDialog() {
   const o = cx.o;
   $("cx-title").textContent = o.title();
   $("cx-lead").replaceChildren(...o.lead().map(([cls, text]) => el("p", cls, text)));
+  // a list the opener gives (scheduled messages): its rows, refilled only when they change (a focused Cancel stays)
+  $("cx-list").hidden = !o.list;
+  if (o.list) {
+    const sig = `${I18N.locale()}|${JSON.stringify(o.listSig ? o.listSig() : null)}`;
+    if ($("cx-list").__sig !== sig) { $("cx-list").__sig = sig; $("cx-list").replaceChildren(...o.list()); }
+  }
   $("cx-label").textContent = o.label();
   $("cx-text").placeholder = o.placeholder ? o.placeholder() : "";
   $("cx-ok").textContent = o.ok();
@@ -5577,6 +5679,7 @@ function openCtxDialog(o) {
   const a = document.activeElement;
   cx = { o, opener: a && a !== document.body ? a : null, busy: false, msg: null };
   $("cx-text").value = o.text || "";
+  $("cx-list").__sig = undefined;
   $("cx-opt-box").checked = !!(o.option && o.option.checked);
   $("cx-msg").textContent = "";
   renderCtxDialog();
@@ -5600,8 +5703,9 @@ $("ctx-dialog").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeCtxDialog(); }
   else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); $("cx-form").requestSubmit(); }
   else if (e.key === "Tab") {
-    // the text field, the option when shown, and the two buttons (a disabled OK is skipped)
-    const f = [$("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"));
+    // a list's buttons (scheduled messages: Cancel), the text field, the option when shown, and the two buttons (a
+    // disabled OK is skipped)
+    const f = [...$("cx-list").querySelectorAll("button"), $("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"));
     const i = f.indexOf(document.activeElement);
     e.preventDefault();
     f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();

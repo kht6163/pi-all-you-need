@@ -869,5 +869,45 @@
     "note.goal_failed": "{command} 실패 (종료 코드 {code}, {max}번 중 {tries}번째 검사): 에이전트가 계속 작업해요.",
     "note.goal_cut_off": "서버 재시작으로 {command} 검사가 끊겼어요 ({max}번 중 {tries}번째). 다음 답 뒤에 다시 실행해요.",
     "note.goal_output": "출력 보기", // SHORT
+    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
+    "menu.schedules": "예약 메시지…",
+    "cmd.schedule": "메시지를 나중에 또는 반복해서 보내요. 예: in 30m check the build",
+    "cmd.schedule.args": "[언제 메시지]",
+    "sched.mark": "예약됨", // SHORT
+    "sched.chip": "예약 {count}", // SHORT
+    "sched.chipTitle": "예약 메시지 {count}개가 기다리고 있어요. 눌러서 보거나 취소하세요.",
+    "sched.title": "예약 메시지 — {title}",
+    "sched.lead": "정한 시각에 이 세션의 다음 메시지로 보내요(에이전트가 작업 중이면 대기열에 넣어요). 브라우저를 닫아도, 서버가 다시 시작돼도 보내요.",
+    "sched.help": "시각을 먼저 영어로 쓰세요: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, 또는 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00. 시각은 내 시간대 기준이에요.",
+    "sched.none": "예약된 메시지가 없어요.",
+    "sched.label": "새 예약: 시각, 그다음 메시지",
+    "sched.placeholder": "in 30m check the build",
+    "sched.add": "예약", // SHORT
+    "sched.cancel": "삭제", // SHORT
+    "sched.cancelOne": "예약 메시지 취소: {text}",
+    "sched.cancelled": "예약 메시지를 취소했어요",
+    "sched.added": "{next}에 보내도록 예약했어요",
+    "sched.addedRepeat": "{repeat} 보내도록 예약했어요. 처음은 {next}",
+    "sched.whenOnce": "{next}",
+    "sched.whenRepeat": "{repeat} · 다음 {next}",
+    "sched.everyMinutes": "{count}분마다",
+    "sched.everyHours": "{count}시간마다",
+    "sched.everyDays": "{count}일마다",
+    "sched.daily": "매일 {at}",
+    "sched.weekdays": "평일 {at}",
+    "sched.weekends": "주말 {at}",
+    "sched.days": "{days} {at}",
+    "err.bad_schedule": "시각, 그다음 메시지를 쓰세요: in 30m check the build",
+    "err.bad_zone": "서버가 브라우저의 시간대를 몰라요",
+    "err.bad_when": "시각을 먼저 쓰세요: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
+    "err.when_too_often": "반복은 {min}분보다 자주 할 수 없어요",
+    "err.when_too_far": "1년 뒤까지만 예약할 수 있어요",
+    "err.when_passed": "오늘 {at}은 이미 지났어요",
+    "err.when_ambiguous": "간격(every 2 days)이나 시각(every day 8:00) 중 하나로만 반복하세요",
+    "err.schedule_text_required": "시각 뒤에 에이전트에게 보낼 메시지를 쓰세요",
+    "err.too_many_schedules": "세션 하나에 예약 메시지는 최대 {max}개예요",
+    "err.no_such_schedule": "그 예약 메시지는 없어요(보냈거나 취소됨)",
+    "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
+    "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
   };
 })(typeof window !== "undefined" ? window : globalThis);

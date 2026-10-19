@@ -24,7 +24,7 @@ describe("the session's context in the UI", () => {
 
   test("index.html: menu entries before delete, the meter is a button, the chip, #ctx-dialog outside #app", () => {
     const m = html.slice(html.indexOf('<div id="session-menu"'), html.indexOf("</div>\n", html.indexOf('data-act="delete"')));
-    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["rename", "archive", "find", "export", "changes", "worktree", "instructions", "plan", "goal", "compact", "reset", "delete"]);
+    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["rename", "archive", "find", "export", "changes", "worktree", "instructions", "plan", "goal", "schedules", "compact", "reset", "delete"]);
     expect(m).toContain('<use href="#i-shrink"/>');
     expect(html).toContain('<symbol id="i-shrink"');
     expect(html).toMatch(/<button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden>/);
@@ -51,7 +51,7 @@ describe("the session's context in the UI", () => {
     expect(fn("closeCtxDialog")).toContain("syncInert()");
     const keys = app.slice(app.indexOf('$("ctx-dialog").addEventListener("keydown"'));
     expect(keys.slice(0, 900)).toMatch(/e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeCtxDialog\(\); \}/);
-    expect(keys.slice(0, 900)).toContain('[$("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"))');
+    expect(keys.slice(0, 900)).toContain('[...$("cx-list").querySelectorAll("button"), $("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"))');
     const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
     expect(login.indexOf("closeCtxDialog()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
     expect(fn("relocalize")).toContain("renderCtxDialog()");

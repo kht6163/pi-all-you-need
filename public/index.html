@@ -127,6 +127,7 @@
       <button type="button" role="menuitem" data-act="instructions"><svg class="i"><use href="#i-file"/></svg><span data-i18n="menu.instructions"></span></button>
       <button type="button" role="menuitem" data-act="plan"><svg class="i"><use href="#i-list-checks"/></svg><span></span></button>
       <button type="button" role="menuitem" data-act="goal"><svg class="i"><use href="#i-target"/></svg><span data-i18n="menu.goal"></span></button>
+      <button type="button" role="menuitem" data-act="schedules"><svg class="i"><use href="#i-clock"/></svg><span data-i18n="menu.schedules"></span></button>
       <button type="button" role="menuitem" data-act="compact"><svg class="i"><use href="#i-shrink"/></svg><span data-i18n="menu.compact"></span></button>
       <button type="button" role="menuitem" data-act="reset"><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="menu.reset"></span></button>
       <div class="menu-sep" role="separator"></div>
@@ -162,6 +163,8 @@
       <button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden></button>
       <!-- the session's "done when" goal (Stage 2.5j): its command and checks; opens the goal editor (#ctx-dialog) -->
       <button id="goal-chip" class="pill goal-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-target"/></svg><span id="goal-chip-text" class="goal-chip-text"></span></button>
+      <!-- the session's scheduled messages (Stage 2.5k): how many wait; opens their list (#ctx-dialog) -->
+      <button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-clock"/></svg><span id="sched-chip-text" class="sched-chip-text"></span></button>
       <!-- the usage meter is a button: a click offers a manual compaction (#ctx-dialog) -->
       <button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></button>
       <!-- the open session's Changes (Stage 2.5a): its count of changed files as a badge; opens #changes -->
@@ -485,6 +488,8 @@
   <form id="cx-form" class="cf-panel cx-panel" role="dialog" aria-modal="true" aria-labelledby="cx-title" aria-describedby="cx-lead">
     <h2 id="cx-title" class="cf-title"></h2>
     <div id="cx-lead" class="cf-body"></div>
+    <!-- a list the opener gives (scheduled messages, Stage 2.5k: each with Cancel) -->
+    <ul id="cx-list" class="cx-list" hidden></ul>
     <label id="cx-label" class="cx-label" for="cx-text"></label>
     <textarea id="cx-text" class="cx-text" rows="6" autocomplete="off" spellcheck="false"></textarea>
     <div class="cx-foot"><span id="cx-count" class="cx-count" aria-live="polite"></span><span id="cx-msg" class="cx-msg" role="alert"></span></div>

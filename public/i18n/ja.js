@@ -855,5 +855,45 @@
     "note.goal_failed": "{command} が失敗しました (終了コード {code}、{max} 回中 {tries} 回目)。エージェントは作業を続けます。",
     "note.goal_cut_off": "サーバーの再起動で {command} のチェックが中断されました ({max} 回中 {tries} 回目)。次の回答の後にもう一度実行します。",
     "note.goal_output": "出力を表示", // SHORT
+    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
+    "menu.schedules": "予約メッセージ…",
+    "cmd.schedule": "メッセージを後で、または繰り返し送ります。例: in 30m check the build",
+    "cmd.schedule.args": "[いつ メッセージ]",
+    "sched.mark": "予約", // SHORT
+    "sched.chip": "予約 {count}", // SHORT
+    "sched.chipTitle": "予約メッセージが {count} 件待っています。クリックで表示・取り消し。",
+    "sched.title": "予約メッセージ — {title}",
+    "sched.lead": "指定した時刻に、このセッションの次のメッセージとして送ります (エージェントの作業中はキューに入ります)。ブラウザを閉じていても、サーバーが再起動しても送ります。",
+    "sched.help": "時刻を先に英語で書きます: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, または every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00。時刻はあなたのタイムゾーンです。",
+    "sched.none": "予約はありません。",
+    "sched.label": "新規: 時刻、続けてメッセージ",
+    "sched.placeholder": "in 30m check the build",
+    "sched.add": "予約", // SHORT
+    "sched.cancel": "削除", // SHORT
+    "sched.cancelOne": "予約メッセージを取り消す: {text}",
+    "sched.cancelled": "予約メッセージを取り消しました",
+    "sched.added": "{next} に予約しました",
+    "sched.addedRepeat": "{repeat} で予約しました。初回は {next}",
+    "sched.whenOnce": "{next}",
+    "sched.whenRepeat": "{repeat} · 次回 {next}",
+    "sched.everyMinutes": "{count} 分ごと",
+    "sched.everyHours": "{count} 時間ごと",
+    "sched.everyDays": "{count} 日ごと",
+    "sched.daily": "毎日 {at}",
+    "sched.weekdays": "平日 {at}",
+    "sched.weekends": "週末 {at}",
+    "sched.days": "{days} {at}",
+    "err.bad_schedule": "時刻、続けてメッセージを書いてください: in 30m check the build",
+    "err.bad_zone": "ブラウザのタイムゾーンをサーバーが認識できません",
+    "err.bad_when": "時刻を先に書いてください: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
+    "err.when_too_often": "繰り返しは {min} 分より短くできません",
+    "err.when_too_far": "予約できるのは 1 年先までです",
+    "err.when_passed": "今日の {at} は過ぎています",
+    "err.when_ambiguous": "間隔 (every 2 days) か時刻 (every day 8:00) のどちらかで繰り返してください",
+    "err.schedule_text_required": "時刻の後にエージェントへのメッセージを書いてください",
+    "err.too_many_schedules": "1 つのセッションの予約は最大 {max} 件です",
+    "err.no_such_schedule": "その予約メッセージはありません (送信済みか取り消し済み)",
+    "note.schedule_failed": "予約メッセージを送れませんでした。",
+    "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
   };
 })(typeof window !== "undefined" ? window : globalThis);

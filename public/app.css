@@ -1015,6 +1015,21 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .goal-chip.checking{ color:var(--accent); }
 .goal-chip:hover, .goal-chip:focus-visible{ color:var(--fg); }
 @media (max-width: 599px){ .goal-chip-text{ display:none; } .goal-chip{ padding:4px 6px; } } /* phones: the mark only (the title keeps its room); a tap opens the editor with the command */
+/* scheduled messages (Stage 2.5k): how many wait, in the header; the list in #ctx-dialog; the mark on a sent one */
+.sched-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; }
+.sched-chip .i{ width:12px; height:12px; flex:none; }
+.sched-chip:hover, .sched-chip:focus-visible{ color:var(--fg); }
+@media (max-width: 599px){ .sched-chip-text{ display:none; } .sched-chip{ padding:4px 6px; } }
+.cx-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); max-height:40vh; overflow-y:auto; }
+.cx-list[hidden]{ display:none; }
+.cx-list li{ display:flex; align-items:flex-start; gap:var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
+.cx-list .sched-body{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.cx-list .sched-when{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.cx-list .sched-text{ font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:6em; overflow:hidden; }
+.cx-list .sched-cancel{ flex:none; }
+.cx-list .sched-empty{ color:var(--fg-muted); font-size:13px; border-style:dashed; background:none; }
+.sched-mark{ display:inline-flex; align-items:center; gap:4px; align-self:flex-end; font-size:12px; color:var(--fg-muted); }
+.sched-mark .i{ width:12px; height:12px; }
 /* the session's git worktree (Stage 2.3b): its branch in the header, a small branch mark in its sidebar row */
 .wt-pill{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; font-family:var(--font-mono); }
 .wt-pill .i{ width:12px; height:12px; }

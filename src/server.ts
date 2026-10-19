@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, setPlanMode, sessionGoal, setGoal, clearGoal, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, setPlanMode, sessionGoal, setGoal, clearGoal, sessionSchedules, addSchedule, cancelSchedule, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
@@ -33,6 +33,7 @@ import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, ty
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 import { PLAN_APPROVED, type PlanState } from "./plan.ts";
 import { CHECK_MAX_BYTES, goalCommand, GoalRefused, type GoalView } from "./goals.ts";
+import { scheduleKind, ScheduleRefused, scheduleRequest, type ScheduleView } from "./schedules.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -389,7 +390,12 @@ export async function serve(opts: ServeOptions) {
   // the goal hook changed a session's goal: its open streams get it (set once the hubs exist, below)
   let goalChanged = (_id: string) => {};
   const goalTimeoutMs = Number(process.env.PIAYN_GOAL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_GOAL_TIMEOUT_MS) : undefined; // tests
-  const agent: Agent = await openAgent({ runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  // a schedule task changed a session's schedules (Stage 2.5k): its open streams get them (set once the hubs exist)
+  let schedulesChanged = (_id: string) => {};
+  // tests only: the harness clock this far ahead (a restart "later" sends what came due meanwhile), the schedules' look
+  const clockOffset = Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0;
+  const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
+  const agent: Agent = await openAgent({ ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
@@ -501,16 +507,17 @@ export async function serve(opts: ServeOptions) {
   type RunStart = { taskId: unknown; at?: number; pending: boolean; tried: number };
   // plan: the session's plan mode (meta.plan, not in the view; sessionPlan), loaded once and kept current by the plan
   // route, which pushes (push: the hub's own, also used by the view subscription). goal: its goal (meta.goal,
-  // sessionGoal), likewise, kept current by the goal route and the goal hook (goalChanged).
-  type Hub = { view: any; stopped: Set<number>; plan: { plan?: PlanState }; goal: { goal?: GoalView }; push?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  // sessionGoal), likewise, kept current by the goal route and the goal hook (goalChanged). schedules: its scheduled
+  // messages (sessionSchedules), kept current by the schedules routes and the schedule tasks (schedulesChanged).
+  type Hub = { view: any; stopped: Set<number>; plan: { plan?: PlanState }; goal: { goal?: GoalView }; schedules: { schedules?: ScheduleView[] }; push?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart) => ({
     contextWindow: agent.contextWindow, stopped,
     runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
   });
   const hubs = new Map<string, Promise<Hub>>();
-  /** A hub's state for its clients: the summary, the branch, plan mode and the goal. */
-  const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown), ...h.plan, ...h.goal });
+  /** A hub's state for its clients: the summary, the branch, plan mode, the goal and the scheduled messages. */
+  const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown), ...h.plan, ...h.goal, ...h.schedules });
   /** Read a session's goal again for its hubs and push it (the goal route, the goal hook). */
   const pushGoal = async (id: string) => {
     for (const [k, p] of hubs) {
@@ -520,6 +527,15 @@ export async function serve(opts: ServeOptions) {
     }
   };
   goalChanged = (id) => { void pushGoal(id).catch(() => {}); };
+  /** Read a session's scheduled messages again for its hubs and push them (the schedules routes, the schedule tasks). */
+  const pushSchedules = async (id: string) => {
+    for (const [k, p] of hubs) {
+      if (Number(k) !== Number(id)) continue;
+      const h = await p.catch(() => undefined);
+      if (h) { h.schedules = await sessionSchedules(agent, { id: Number(id) }); h.push?.(); }
+    }
+  };
+  schedulesChanged = (id) => { void pushSchedules(id).catch(() => {}); };
   async function attach(id: string, conv: any, send: (s: string) => void) {
     let p = hubs.get(id);
     if (!p) {
@@ -527,10 +543,11 @@ export async function serve(opts: ServeOptions) {
         const stopped = await stoppedTasks(agent, conv);
         const plan = await sessionPlan(agent, conv);
         const goal = await sessionGoal(agent, conv);
+        const schedules = await sessionSchedules(agent, conv);
         const view = await conv.viewState(context);
         const firstHead = headFor(conv);
         const first = await headWithin(firstHead);
-        const h: Hub = { view, stopped, plan, goal, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
+        const h: Hub = { view, stopped, plan, goal, schedules, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
         const push = () => {
           const next = hubState(h);
           if (next === h.latest) return;
@@ -1212,10 +1229,10 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|search|entry|fork|resend|view|raw|files|changes|commands|plan|goal)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|search|entry|fork|resend|view|raw|files|changes|commands|plan|goal|schedules)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
       // a suffix: the queue item / entry id (digits), or what of the Changes view (diff, revert)
       const sub = m?.[3], isId = sub !== undefined && /^\d+$/.test(sub);
-      if (!m || (sub !== undefined && (isId ? m[2] !== "queue" && m[2] !== "entry" : m[2] !== "changes")) || (m[2] === "entry" && !isId)) return json(404, { error: "not found" });
+      if (!m || (sub !== undefined && (isId ? m[2] !== "queue" && m[2] !== "entry" && m[2] !== "schedules" : m[2] !== "changes")) || (m[2] === "entry" && !isId)) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
       const id = m[1];
@@ -1389,7 +1406,7 @@ export async function serve(opts: ServeOptions) {
         const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
         view.dispose?.();
         const forkedFrom = await forkedFromInfo(agent, conv);
-        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...await sessionPlan(agent, conv), ...await sessionGoal(agent, conv), ...(forkedFrom ? { forkedFrom } : {}) });
+        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...await sessionPlan(agent, conv), ...await sessionGoal(agent, conv), ...await sessionSchedules(agent, conv), ...(forkedFrom ? { forkedFrom } : {}) });
       }
       if (m[2] === "events" && req.method === "GET") {
         srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
@@ -1811,6 +1828,38 @@ export async function serve(opts: ServeOptions) {
           if (e instanceof SessionGone) return gone();
           throw e;
         }
+      }
+      // Scheduled messages (Stage 2.5k, src/schedules.ts; pi-pocket's Schedules.add / cancel). /state and the SSE state
+      // carry them (schedules: [{id, text (display-masked), next, every?, zone, createdAt, runs}], soonest first).
+      // - POST /schedules {when, text?, zone?} (4 KB + the text) -> 201 {ok, schedule, schedules}: `when` starts with the
+      //   time (when.ts: in 30m, 7:00, tomorrow 9am, fri 17:30, every 2h, every weekday 8:00, ...), followed by the message
+      //   unless `text` is given; zone: the browser's time zone. 400 bad_schedule / bad_zone / bad_when / when_too_often
+      //   {min} / when_too_far / when_passed {at} / when_ambiguous / schedule_text_required / input_unscannable, 413
+      //   text_too_long {max}, 409 too_many_schedules {max}.
+      // - DELETE /schedules/<id> -> 200 {ok, schedules}; 404 no_such_schedule.
+      // Neither the text nor the time is logged (only the schedule's id and kind).
+      if (m[2] === "schedules" && req.method === "POST" && sub === undefined) {
+        const { body, error } = await smallJson(4096 + 4 * 4000);
+        if (error) return error;
+        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_schedule" });
+        try {
+          const s = await addSchedule(agent, conv, scheduleRequest(body, agent.now()));
+          log(`session ${id} scheduled message ${s.id} set (${scheduleKind(s)})`);
+          await pushSchedules(id);
+          return json(201, { ok: true, schedule: s, ...await sessionSchedules(agent, conv) });
+        } catch (e) {
+          if (e instanceof ScheduleRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+          if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
+      }
+      if (m[2] === "schedules" && req.method === "DELETE" && isId) {
+        if (len > 1024) return json(413, { error: "request too large" });
+        if (!(await cancelSchedule(agent, conv, String(Number(sub))))) return json(404, { error: "no such scheduled message", code: "no_such_schedule" });
+        log(`session ${id} scheduled message ${Number(sub)} cancelled`);
+        await pushSchedules(id);
+        return json(200, { ok: true, ...await sessionSchedules(agent, conv) });
       }
       // Rename / archive / delete: POST, so the global checks above apply (Origin required -> 403, application/json ->
       // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).

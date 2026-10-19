@@ -1,0 +1,98 @@
+// Scheduled messages in the UI (Stage 2.5k): lib.js scheduleWhen / scheduleCount, /schedule in the command registry,
+// the sched.* / err.* / note.schedule_* texts in every language, and source checks of index.html / app.js / app.css
+// (#sched-chip, the session ⋯ menu entry, the list in #ctx-dialog, the mark on a scheduled message). Browser-less.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { I18N_LOCALES } from "../src/static.ts";
+
+const ROOT = join(import.meta.dir, "..");
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+require("../public/lib.js");
+const UI = (globalThis as any).PiaynLib;
+const I18N = (globalThis as any).PiaynI18n;
+
+describe("lib.js schedule helpers", () => {
+  // Monday, October 5, 2026, 08:00 in Seoul (Sunday 23:00 UTC)
+  const next = Date.UTC(2026, 9, 4, 23, 0);
+  test("scheduleWhen: the next time in the schedule's zone and language; a repeat as a key and params", () => {
+    const once = UI.scheduleWhen({ next, zone: "Asia/Seoul" }, "en");
+    expect(once.repeat).toBeUndefined();
+    expect(once.next).toContain("08:00");
+    expect(once.next).toContain("Mon");
+    expect(UI.scheduleWhen({ next, zone: "UTC" }, "en").next).toContain("23:00");
+    expect(UI.scheduleWhen({ next, zone: "Asia/Seoul" }, "ko").next).toContain("08:00");
+    // an unknown zone falls back to the browser's
+    expect(typeof UI.scheduleWhen({ next, zone: "Nowhere/Land" }, "en").next).toBe("string");
+    // a time past the largest Date does not throw (the list and the dialog still render)
+    expect(UI.scheduleWhen({ next: 8.64e17, zone: "UTC" }, "en").next).toBe(String(8.64e17));
+    const rep = (every: any) => UI.scheduleWhen({ next, zone: "UTC", every }, "en").repeat;
+    expect([rep({ minutes: 30 }), rep({ minutes: 120 }), rep({ minutes: 2880 }), rep({ minutes: 1440 })]).toEqual([
+      { key: "sched.everyMinutes", params: { count: 30 } }, { key: "sched.everyHours", params: { count: 2 } },
+      { key: "sched.everyDays", params: { count: 2 } }, { key: "sched.everyDays", params: { count: 1 } }]);
+    expect([rep({ at: "08:00" }), rep({ at: "08:00", days: [1, 2, 3, 4, 5] }), rep({ at: "10:30", days: [0, 6] })]).toEqual([
+      { key: "sched.daily", params: { at: "08:00" } }, { key: "sched.weekdays", params: { at: "08:00" } }, { key: "sched.weekends", params: { at: "10:30" } }]);
+    expect(rep({ at: "09:00", days: [1, 4] })).toEqual({ key: "sched.days", params: { days: "Mon, Thu", at: "09:00" } });
+  });
+
+  test("scheduleCount; the repeat texts read well", () => {
+    expect([UI.scheduleCount(null), UI.scheduleCount({}), UI.scheduleCount({ schedules: [{}, {}] })]).toEqual([0, 0, 2]);
+    I18N.setLocale("en");
+    expect([I18N.t("sched.everyMinutes", { count: 30 }), I18N.t("sched.everyHours", { count: 1 }), I18N.t("sched.chipTitle", { count: 1 })])
+      .toEqual(["every 30 minutes", "every 1 hour", "1 scheduled message waits. Click to see or cancel them."]);
+  });
+
+  test("/schedule is a session command with an argument; the refusals have texts", () => {
+    expect(UI.COMMANDS.find((c: any) => c.name === "schedule")).toEqual({ name: "schedule", args: true, session: true });
+    expect(UI.parseCommand("/schedule in 30m check the build")).toMatchObject({ name: "schedule", arg: "in 30m check the build" });
+    for (const code of ["bad_schedule", "bad_zone", "bad_when", "when_too_often", "when_too_far", "when_passed", "when_ambiguous", "schedule_text_required", "too_many_schedules", "no_such_schedule"]) {
+      expect([code, UI.requestErrorText(code, "x", { min: 10, max: 50, at: "07:00" })]).not.toEqual([code, "x"]);
+    }
+    I18N.setLocale("en");
+    expect(UI.requestErrorText("when_too_often", "x", { min: 10 })).toBe("A schedule can repeat at most every 10 minutes");
+  });
+});
+
+describe("scheduled messages in the page", () => {
+  test("every language has the texts, with the same placeholders as English", () => {
+    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
+    const keys = Object.keys(dicts.en).filter((k) => k.startsWith("sched.") || k === "menu.schedules" || k.startsWith("cmd.schedule") || k.startsWith("note.schedule_") || /^err\.(bad_schedule|bad_zone|bad_when|when_|schedule_text|too_many_schedules|no_such_schedule)/.test(k));
+    expect(keys.length).toBe(39);
+    const holes = (s: string) => [...new Set([...s.matchAll(/\{(\w+)/g)].map((m) => m[1]))].sort();
+    for (const l of Object.keys(dicts)) for (const k of keys) {
+      expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
+      expect([l, k, holes(dicts[l][k])]).toEqual([l, k, holes(dicts.en[k])]);
+    }
+  });
+
+  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+
+  test("index.html: the header chip, the menu entry after the goal, the list in #ctx-dialog", () => {
+    expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden>');
+    expect(html.indexOf('data-act="schedules"')).toBeGreaterThan(html.indexOf('data-act="goal"'));
+    const dlg = html.slice(html.indexOf('<div id="ctx-dialog"'), html.indexOf("</form>", html.indexOf('<div id="ctx-dialog"')));
+    expect(dlg).toContain('<ul id="cx-list" class="cx-list" hidden></ul>');
+    expect(css).toContain(".cx-list[hidden]{ display:none; }");
+    expect(css).toContain(".sched-mark{");
+  });
+
+  test("app.js: the menu, the chip and /schedule open the list; it posts the browser's zone; Cancel deletes", () => {
+    expect(app).toContain('else if (b.dataset.act === "schedules") editSchedules(s.id);');
+    expect(app).toContain('$("sched-chip").onclick = () => { if (current) editSchedules(current); };');
+    expect(app).toContain("if (!String(arg ?? \"\").trim()) { editSchedules(sid); return; }");
+    expect(fn("postSchedule")).toContain("JSON.stringify({ when: text, ...(zone ? { zone } : {}) })");
+    expect(fn("scheduleRow")).toContain('{ method: "DELETE" }');
+    expect(fn("render")).toContain("syncSchedules(state);");
+    // the list follows the stream's state while open; a language switch re-renders it (signature includes the locale)
+    expect(fn("syncSchedules")).toContain("cx.o.schedulesOf === current");
+    expect(fn("renderCtxDialog")).toContain("I18N.locale()");
+    // a scheduled message's bubble has the mark
+    expect(fn("fillItem")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
+    // the chip is hidden when a session is left or another opened
+    expect(app.match(/\$\("sched-chip"\)\.hidden = true;/g)?.length).toBe(2);
+  });
+});

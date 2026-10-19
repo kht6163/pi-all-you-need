@@ -1451,6 +1451,10 @@
     plan_off: "err.plan_off",
     // "done when" goals (POST /api/sessions/:id/goal; text_too_long, input_unscannable above)
     bad_goal: "err.bad_goal", goal_secret: "err.goal_secret", goal_masked: "err.goal_masked",
+    // scheduled messages (POST /api/sessions/:id/schedules, DELETE /schedules/<id>; text_too_long, input_unscannable above)
+    bad_schedule: "err.bad_schedule", bad_zone: "err.bad_zone", bad_when: "err.bad_when", when_too_often: "err.when_too_often", when_too_far: "err.when_too_far",
+    when_passed: "err.when_passed", when_ambiguous: "err.when_ambiguous", schedule_text_required: "err.schedule_text_required",
+    too_many_schedules: "err.too_many_schedules", no_such_schedule: "err.no_such_schedule",
     bad_find_query: "find.badQuery",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
@@ -2167,6 +2171,7 @@
     { name: "export", session: true },
     { name: "plan", args: true, session: true },
     { name: "until", args: true, session: true },
+    { name: "schedule", args: true, session: true },
     { name: "help" },
   ];
   /** The command a composer text runs, { name, arg, command }, or null for a message to the model. */
@@ -2265,6 +2270,41 @@
     const params = { command: g.command, tries: Number(g.tries) || 0, max: Number(g.max) || 5 };
     if (state.busy && typeof g.checking === "number") return { key: "goal.chipChecking", params };
     return { key: params.tries > 0 ? "goal.chipTries" : "goal.chip", params };
+  }
+  // ---- scheduled messages (Stage 2.5k): the state's schedules [{id, text, next, every?, zone, createdAt, runs}] ---------
+  /** The day names of `lang` (0 Sunday … 6 Saturday), short. */
+  function dayNames(lang) {
+    // 2026-10-04 was a Sunday
+    try { const f = new Intl.DateTimeFormat(lang, { weekday: "short", timeZone: "UTC" }); return [0, 1, 2, 3, 4, 5, 6].map((d) => f.format(new Date(Date.UTC(2026, 9, 4 + d)))); }
+    catch { return ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]; }
+  }
+  /**
+   * How a schedule reads in the list: `next` (when it goes out next, in its time zone and `lang`: weekday, date, time)
+   * and, for a repeat, `repeat` {key, params} (sched.every* / sched.daily / sched.weekdays / sched.weekends / sched.days).
+   */
+  function scheduleWhen(s, lang) {
+    let next = "";
+    const o = { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    try { next = new Intl.DateTimeFormat(lang, { ...o, timeZone: s.zone || undefined }).format(new Date(s.next)); }
+    catch { try { next = new Intl.DateTimeFormat(lang, o).format(new Date(s.next)); } catch { const d = new Date(s.next); next = Number.isFinite(d.getTime()) ? d.toISOString() : String(s.next); } }
+    const e = s && s.every;
+    if (!e || typeof e !== "object") return { next };
+    if (typeof e.minutes === "number") {
+      const m = e.minutes;
+      const repeat = m % 1440 === 0 ? { key: "sched.everyDays", params: { count: m / 1440 } } : m % 60 === 0 ? { key: "sched.everyHours", params: { count: m / 60 } } : { key: "sched.everyMinutes", params: { count: m } };
+      return { next, repeat };
+    }
+    const at = String(e.at || "");
+    const days = Array.isArray(e.days) ? e.days : undefined;
+    if (!days) return { next, repeat: { key: "sched.daily", params: { at } } };
+    if (days.join() === "1,2,3,4,5") return { next, repeat: { key: "sched.weekdays", params: { at } } };
+    if (days.join() === "0,6") return { next, repeat: { key: "sched.weekends", params: { at } } };
+    const names = dayNames(lang);
+    return { next, repeat: { key: "sched.days", params: { days: days.map((d) => names[d] || String(d)).join(", "), at } } };
+  }
+  /** How many scheduled messages the state has (the header chip: hidden at 0). */
+  function scheduleCount(state) {
+    return state && Array.isArray(state.schedules) ? state.schedules.length : 0;
   }
   /**
    * Settings > General > Restart server (Stage 2.5g): whether an /api/me answer comes from a new server process (its
@@ -2572,7 +2612,7 @@
     DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
     readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
     COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
-    planToggle, planProposed, latestAnswerAt, restartedServer, goalChip,
+    planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount,
     findNeedle, findRanges, findStep, findTarget, findWho, findCount };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

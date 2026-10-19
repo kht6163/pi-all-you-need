@@ -20,6 +20,7 @@ import type { CommandSources, Expanded } from "./prompts.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
+import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 
 export const context = BACKGROUND_CONTEXT;
@@ -127,6 +128,12 @@ export type AgentOptions = {
   goalTimeoutMs?: number;
   /** Called after the goal hook changed a session's goal (the server pushes the new state to its open streams). */
   onGoal?: (conversationId: string) => void;
+  /** The harness clock (pi-durable HarnessOptions.now; default Date.now): schedules sleep on it. Tests move it ahead. */
+  now?: () => number;
+  /** How often a sleeping schedule looks at itself again (default schedules.ts SCHEDULE_TICK_MS; tests shorten it). */
+  scheduleTickMs?: number;
+  /** Called after a schedule task changed a session's schedules (sent, moved on, ended): the server pushes the new state. */
+  onSchedule?: (conversationId: string) => void;
 };
 /**
  * Thinking levels `piayn serve --thinking` accepts (pi-ai's list). "off" sends no reasoning option at all. The level a
@@ -305,8 +312,31 @@ export async function openAgent(opts: AgentOptions) {
     // as content parts: a typed pi.user message is plain text (sendMessage), so the transcript can tell them apart (viewItems)
     return { continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] };
   };
+  // ---- scheduled messages (Stage 2.5k, schedules.ts; adapted from pi-pocket (MIT) schedules.ts) ----
+  // A schedule's message goes out as the session's next message, queued as a follow-up while it works (sendMessage with
+  // the session's model choice, as a typed one would; its entry marks it scheduled). Not under a run: the session lock
+  // is free unless a send or a meta change holds it for a moment. A refused sending (a full queue) leaves a note.
+  const sendScheduled = async (cid: string, item: ScheduleItem, requestId: string, signal?: AbortSignal): Promise<SendOutcome> => {
+    const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
+    const meta: any = conv ? await harnessRef.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
+    if (!conv || !meta?.createdAt || meta.deletedAt) return "gone";
+    try {
+      await sendMessage(conv, item.text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, { id: item.id });
+      opts.log(`session ${cid} scheduled message ${item.id} sent (${scheduleKind(item)})`);
+      return "sent";
+    } catch (e: any) {
+      if (e instanceof SessionGone) return "gone";
+      if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart, with the same request id
+      const code = e instanceof QueueFull ? "queue_full" : e instanceof InputRejected ? "input_unscannable" : "send_failed";
+      opts.log(`session ${cid} scheduled message ${item.id} not sent (${code}): ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+      await conv.submit({ type: "write", entry: { kind: SCHEDULE_ENTRY_KIND, data: { event: "failed", code, id: item.id, at: Date.now() } } }, context).catch(() => {});
+      return { failed: code };
+    }
+  };
+  const scheduleTask = createScheduleTask({ send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs });
   const piayn = defineExtension({
     name: "piayn",
+    tasks: [scheduleTask as any],
     // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
     // script's nested calls may run in parallel, and bash / write / edit must never race another tool (read is shared).
     tools: [lockedTool(ct.get("read"), "shared"), lockedTool(ct.get("write"), "exclusive"), lockedTool(ct.get("edit"), "exclusive"),
@@ -385,6 +415,12 @@ export async function openAgent(opts: AgentOptions) {
         const meta: any = await input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
         return meta?.goal?.command ? goalSection({ command: meta.goal.command, max: Number(meta.goal.max) || MAX_CHECKS }) : undefined;
       }),
+      // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
+      // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
+      section("schedules", async (input: any) => {
+        const doc: any = await input?.read?.snapshot?.(ScheduleDoc, input.conversationId, context).catch(() => undefined);
+        return (Number(doc?.nextId) || 1) > 1 ? SCHEDULE_GUIDE : undefined;
+      }),
       // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
       // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
       // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)
@@ -426,6 +462,7 @@ export async function openAgent(opts: AgentOptions) {
     // The default selection leaves code mode out: "off" is a session without a stored selection.
     settings: { toolExecution: "sequential", extensions: defaultExtensions as any },
     onReport: (e: any) => opts.log("pi-durable:", maskAll(String(e?.message ?? e))),
+    ...(opts.now ? { now: opts.now } : {}),
   }, context);
   harnessRef = harness;
   // The model's context window for the top-bar meter (usageSummary): from models.json (cliproxy default 128000 when a
@@ -491,6 +528,10 @@ export async function openAgent(opts: AgentOptions) {
     cancelGoalCheck: (id: string): boolean => { const ac = goalChecks.get(String(id)); ac?.abort(); return !!ac; },
     /** The server shuts down (before it stops the sandboxes): a check killed now is cut off, not a result (shutdownCut). */
     closeGoals: (): void => { goalsClosing = true; },
+    /** The durable task behind each schedule (addSchedule creates one per schedule). */
+    scheduleTask,
+    /** The harness clock (AgentOptions.now): when.ts reads times against it. */
+    now: (): number => (opts.now ?? Date.now)(),
   };
 }
 /** The goal hook's memos in the generation task (pi-pocket's CHECK_MEMO / STARTED_MEMO): a restart never runs it twice. */
@@ -798,8 +839,10 @@ export function checkSendable(text: string): void {
  * `command`: the text came from a typed prompt template or skill command (prompts.ts expandCommand, Stage 2.5e): the
  * session is titled by what was typed, and the entry (piayn.user) keeps it, so the transcript shows the command with
  * its expansion folded (userItem's `command`).
+ * `scheduled`: a scheduled message going out (Stage 2.5k, schedules.ts): the model gets the text after SCHEDULED_PREFIX,
+ * the entry (piayn.user) marks it, so the transcript shows the text alone with a "scheduled" mark (userItem).
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded) {
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string }) {
   const refs = attachments?.refs ?? [];
   checkSendable(text);
   // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
@@ -845,9 +888,10 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     // references (summarize shows them; the note and the image parts never reach the UI state).
     const content = refs.length
       ? [...(text.trim() ? [{ type: "text", text: maskExec(text) }] : []), { type: "text", text: maskExec(attachments!.note) }, ...attachments!.images]
-      : maskExec(text);
+      : scheduled ? scheduledContent(text) : maskExec(text);
     const cmd = command ? { command: { kind: command.kind, name: command.name, typed: maskExec(command.typed) } } : {};
-    const entry = refs.length || command ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd } } } : {};
+    const sched = scheduled ? { scheduled: { id: String(scheduled.id) } } : {};
+    const entry = refs.length || command || scheduled ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
     const sub = await conv.submit({ type: "input", content, requestId, whenBusy, ...entry }, context);
     return { id: String(sub.id) };
   });
@@ -1013,6 +1057,41 @@ export async function setPlanMode(conv: any, on: boolean, agent?: Pick<Agent, "p
 export async function sessionGoal(agent: Pick<Agent, "harness">, conv: any): Promise<{ goal?: GoalView }> {
   return goalField((await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) as any)?.goal, maskAll);
 }
+/** The session's scheduled messages for the browser (/state, the SSE state): {schedules: [...]} (soonest first) or nothing. */
+export async function sessionSchedules(agent: Pick<Agent, "harness">, conv: any): Promise<{ schedules?: ScheduleView[] }> {
+  return schedulesField(await agent.harness.snapshot(ScheduleDoc, conv.id, context).catch(() => undefined));
+}
+/**
+ * Set up a scheduled message (Stage 2.5k; `req` checked by schedules.ts scheduleRequest): its task is created in the
+ * same commit. The text is stored execution-masked, as a sent message is. Refused: InputRejected (not fully scannable),
+ * ScheduleRefused too_many_schedules (409, MAX_SCHEDULES), SessionGone. Under the session lock (a delete runs before or
+ * after it).
+ */
+export async function addSchedule(agent: Pick<Agent, "scheduleTask" | "now">, conv: any, req: ScheduleRequest): Promise<ScheduleView> {
+  checkSendable(req.text);
+  return withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const doc = await tx.doc(ScheduleDoc, conv.id);
+    if (Object.keys(doc.items).length >= MAX_SCHEDULES) throw new ScheduleRefused(`a session can have ${MAX_SCHEDULES} scheduled messages at most`, "too_many_schedules", 409, { max: MAX_SCHEDULES });
+    const id = String(Number(doc.nextId) || 1);
+    const taskId = await tx.createTask(agent.scheduleTask, { scheduleId: id }, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id });
+    const item: ScheduleItem = { id, text: maskExec(req.text), next: req.next, ...(req.every ? { every: req.every } : {}), zone: req.zone, createdAt: agent.now(), runs: 0, taskId: Number(taskId) };
+    doc.nextId = Number(id) + 1;
+    doc.items[id] = item;
+    return schedulesField({ items: { [id]: item } }).schedules![0];
+  }, context));
+}
+/** Cancel a scheduled message: its task is aborted and it is removed. false when the session has no such schedule. */
+export async function cancelSchedule(agent: Pick<Agent, "harness">, conv: any, id: string): Promise<boolean> {
+  const doc: any = await agent.harness.snapshot(ScheduleDoc, conv.id, context).catch(() => undefined);
+  const item: ScheduleItem | undefined = doc?.items?.[id];
+  if (!item) return false;
+  // the task's abort removes it; one already gone (or ending) is removed here
+  await agent.harness.abortTask(item.taskId as any, context).catch(() => undefined);
+  await conv.commit(async (tx: any) => { delete (await tx.doc(ScheduleDoc, conv.id)).items[id]; }, context);
+  return true;
+}
 /** A goal set / dropped note (display-only: the goal section tells the model). */
 async function goalNote(conv: any, event: GoalEvent, g: GoalState): Promise<void> {
   await conv.submit({ type: "write", entry: { kind: GOAL_ENTRY_KIND, data: { event, command: maskExec(g.command), tries: g.tries, max: g.max, at: Date.now() } } }, context);
@@ -1073,6 +1152,9 @@ export async function deleteSessionLocked(conv: any): Promise<void> {
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     m.deletedAt = Date.now();
     delete m.archivedAt;
+    // its schedules end (Stage 2.5k): each task finds its schedule gone at its next look (schedules.ts SCHEDULE_TICK_MS)
+    const sched = await tx.doc(ScheduleDoc, conv.id);
+    for (const k of Object.keys(sched.items)) delete sched.items[k];
   }, context);
   // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
   // old default project): those are the user's files in the project (the agent may have used them elsewhere); the README says so.
@@ -1673,6 +1755,8 @@ const userItem = (content: any, entry: any) => {
   // a typed template / skill command (Stage 2.5e): what was typed, shown with the text it became folded below it
   const c = data.command;
   const command = c && typeof c.typed === "string" && (c.kind === "template" || c.kind === "skill") ? { command: { kind: c.kind, name: String(c.name ?? ""), typed: c.typed } } : {};
+  // a scheduled message (Stage 2.5k): the text without the prefix the model got, and the mark
+  if (data.scheduled) return { type: "user", text: text.startsWith(SCHEDULED_PREFIX) ? text.slice(SCHEDULED_PREFIX.length) : text, attachments, ...command, scheduled: true };
   return { type: "user", text, attachments, ...command };
 };
 
@@ -1876,6 +1960,11 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
       const d = entry.data, event = ["set", "dropped", "met", "gave_up"].includes(d.event) ? d.event : "set";
       const params = { command: d.command, tries: Number(d.tries) || 0, max: Number(d.max) || MAX_CHECKS, code: Number(d.code ?? -1) };
       items.push({ type: "note", code: `goal_${event}`, params, text: goalEntryText(event, d.command, params.tries, params.max, params.code).replace(GOAL_PREFIX, ""), ...(typeof d.tail === "string" && d.tail ? { output: d.tail } : {}), ...stamp(entry, message ?? d) });
+    }
+    else if (entry.kind === SCHEDULE_ENTRY_KIND && entry.data?.event === "failed") {
+      // a scheduled message that could not be sent (Stage 2.5k): a note with the reason's code
+      const code = String(entry.data.code ?? "send_failed");
+      items.push({ type: "note", code: code === "queue_full" ? "schedule_queue_full" : "schedule_failed", params: { reason: code }, text: scheduleNoteText(code), ...stamp(entry, message ?? entry.data) });
     }
     else if (entry.kind === "pi.reset") {
       // a reset with a handoff note carries it as its user message (resetSession): shown under the note
