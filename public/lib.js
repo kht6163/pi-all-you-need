@@ -816,6 +816,20 @@
   }
   /** Full local date and time (the list rows' tooltips). */
   function fullTime(ts) { return ts ? fmtDate(new Date(ts), { dateStyle: "medium", timeStyle: "short" }) : ""; }
+  /**
+   * A transcript message's time (its item's `at`, Stage 2.3c), shown small under the message with fullTime as its
+   * tooltip: today the clock time, yesterday "yesterday at" it, then the date and time (with the year when not this
+   * year). The today / yesterday forms depend on `now`, so the log re-renders at local midnight (app.js render: the
+   * day is part of every item's signature). "" without a time.
+   */
+  function msgTime(ts, now = Date.now()) {
+    if (!ts) return "";
+    const d = new Date(ts), days = daysAgo(ts, now);
+    if (days <= 0) return clock(d);
+    if (days === 1) return t("time.yesterdayAt", { time: clock(d) });
+    const sameYear = d.getFullYear() === new Date(now).getFullYear();
+    return fmtDate(d, { ...(sameYear ? {} : { year: "numeric" }), month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  }
   /** List group heading: today, yesterday, previous 7 days, older. */
   function dayGroup(ts, now = Date.now()) {
     const days = ts ? daysAgo(ts, now) : Infinity;
@@ -1569,7 +1583,7 @@
   }
 
 
-  const api = { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };

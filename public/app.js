@@ -10,7 +10,7 @@ let current = null, events = null, busy = false, compacting = false, sending = f
 let stick = true; // the log follows new output (see syncJump: off while the reader has scrolled up)
 // the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick (fillWorking),
 // whether the log shows progress above it (progressShown)
-let liveNow = null, liveSeen, liveTimer, liveActive = false, liveFor = null;
+let liveNow = null, liveSeen, liveTimer, dayTimer, liveActive = false, liveFor = null;
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
 // runs after the answer ends), the queued count from the last state, and the Esc-Esc stop timing.
 let busyMode = "steer", queuedCount = 0, escAt = 0, escTimer = 0;
@@ -1005,7 +1005,17 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName } = window.PiaynLib;
+const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+// A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
+// without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
+function timeNode(at) {
+  const d = new Date(at || NaN);
+  if (!Number.isFinite(d.getTime())) return null; // (toISOString throws on an out-of-range time)
+  const n = el("time", "msg-time", msgTime(at));
+  n.dateTime = d.toISOString();
+  n.title = fullTime(at);
+  return n;
+}
 function makeItem(item) {
   if (item.type === "working") { const n = el("div", "thinking live"); fillItem(n, item); return n; }
   const n = item.type === "tool" || item.type === "thinking" ? el("details") : el("div");
@@ -1024,6 +1034,8 @@ function fillItem(n, item) {
     const kids = [];
     if (atts.length) kids.push(attachmentList(document, current, atts));
     if (item.text || !atts.length) kids.push(el("div", "bubble", item.text));
+    const when = item.queued ? null : timeNode(item.at);
+    if (when) kids.push(when);
     if (item.queued) {
       // queued, not yet placed: its mode, and an x that withdraws it (not for a queued compaction/reset write)
       const meta = el("div", "q-meta");
@@ -1046,6 +1058,8 @@ function fillItem(n, item) {
   if (item.type === "assistant") return fillAnswer(n, item);
   if (item.type === "thinking") return fillThinking(n, item);
   n.className = "note";
+  // a note's time only as its tooltip: notes stay one quiet line
+  if (item.at) n.title = fullTime(item.at); else n.removeAttribute("title");
   // server notes carry a code (+ params): shown in the UI language; text is the server's English fallback
   const noteKey = item.type === "note" && typeof item.code === "string" ? `note.${item.code}` : "";
   const shown = noteKey && I18N.has(noteKey) ? t(noteKey, item.params || {}) : item.text;
@@ -1082,14 +1096,25 @@ function fillAnswer(n, item) {
   n.__text = item.text;
   let bar = n.querySelector(":scope > .answer-actions");
   if (item.live) { if (bar) bar.remove(); return; }
+  // the answer's time sits in its action bar, after Copy (quiet like the bar); rebuilt when the time or locale changes
+  const at = item.at || 0;
+  if (bar && bar.__at !== at) { bar.remove(); bar = null; }
   if (!bar) {
     bar = el("div", "answer-actions");
+    bar.__at = at;
     const b = el("button", "ans-copy");
     b.type = "button";
     b.append(icon("copy"), el("span"));
     bar.append(b);
+    const when = timeNode(at);
+    if (when) bar.append(when);
     n.append(bar);
-  } else if (!relabel) return;
+  } else {
+    // a language switch or a new day ("8:05" becomes "yesterday at 8:05") relabels the time
+    const old = bar.querySelector(".msg-time");
+    if (old && (relabel || old.textContent !== msgTime(at))) { const when = timeNode(at); if (when) old.replaceWith(when); }
+    if (!relabel) return;
+  }
   const b = bar.firstChild;
   b.title = t("answer.copy");
   b.setAttribute("aria-label", t("answer.copy"));
@@ -1388,6 +1413,13 @@ function syncLiveTimer() {
   if (row && !liveTimer) liveTimer = setInterval(() => { const r = $("col").querySelector('[data-key="working"]'); if (r) fillWorking(r); else syncLiveTimer(); }, 1000);
   else if (!row && liveTimer) { clearInterval(liveTimer); liveTimer = undefined; }
 }
+/** Re-render the last state just after the next local midnight, so message times move to "yesterday" (see render). */
+function syncDayTimer() {
+  clearTimeout(dayTimer);
+  const next = new Date();
+  next.setHours(24, 0, 1, 0);
+  dayTimer = setTimeout(() => { if (current && lastState) render(lastState); }, next - Date.now());
+}
 function render(state) {
   const log = $("log");
   queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
@@ -1408,9 +1440,11 @@ function render(state) {
   if (state !== liveFor) { liveFor = state; liveNow = liveClock(state.live, Date.now(), liveSeen); }
   // its signature: what the row shows apart from the ticking seconds (the tick refills those)
   if (showWorking) { items.splice(done.length, 0, { type: "working", compacting, active: liveActive, retry: state.live?.retry ?? null, startedAt: state.live?.startedAt ?? null }); keys.splice(done.length, 0, "working"); }
-  // the locale is part of every signature: after a language switch each node is refilled in place (open cards stay open)
-  const loc = I18N.locale();
+  // the locale is part of every signature: after a language switch each node is refilled in place (open cards stay open).
+  // So is the local day: message times say "8:05" today and "yesterday at 8:05" after midnight (syncDayTimer).
+  const loc = I18N.locale() + new Date().toDateString();
   reconcile($("col"), keys, items, items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  syncDayTimer();
   syncHeader(state);
   setView(items.length === 0);
   syncLiveTimer();

@@ -780,7 +780,7 @@ export async function attachWorktree(conv: any, wt: SessionWorktree, skipped = 0
     m.worktree = { path: wt.path, branch: wt.branch, source: wt.source };
   }, context);
   await conv.configure({ cwd: wt.path }, context);
-  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: wt.branch, ...(skipped ? { skipped } : {}) } } }, context);
+  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: wt.branch, ...(skipped ? { skipped } : {}), at: Date.now() } } }, context);
 }
 /**
  * After its worktree folder was removed: the session's cwd goes back to the project root `root`, meta.worktree goes and
@@ -789,7 +789,7 @@ export async function attachWorktree(conv: any, wt: SessionWorktree, skipped = 0
 export async function detachWorktree(conv: any, root: string, wt: SessionWorktree): Promise<void> {
   await conv.configure({ cwd: root }, context);
   await conv.commit(async (tx: any) => { const m = await tx.doc(SessionMeta, conv.id); if (m.createdAt) delete m.worktree; }, context);
-  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: wt.branch } } }, context);
+  await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: wt.branch, at: Date.now() } } }, context);
 }
 
 /** How many stopped generation tasks a session's meta remembers (stoppedTasks); older ones read as cut_off. */
@@ -1115,6 +1115,19 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   };
 }
 
+/** Where a transcript item came from: entryId, the pi-durable entry (none for the live answer or a queued input). */
+type Stamp = { entryId?: number; at?: number };
+/**
+ * An item's origin (Stage 2.3c): the pi-durable entry id it came from and its time `at` (ms): the message timestamp
+ * pi-durable / pi-ai stamp on every user, assistant and tool-result message (for a display-only entry without one,
+ * `timed.at`), kept only when positive and within the Date range (so the browser can format it). Left out when
+ * unknown, so an item without them is what it was before. The client's reconcile keys do not use them
+ * (PiaynLib.itemKeys): a live answer, which has no entry yet, keeps its node when it is stored.
+ */
+const stamp = (entry: any, timed: any): Stamp => {
+  const id = Number(entry?.id), at = timed?.timestamp ?? timed?.at;
+  return { ...(entry?.id !== undefined && Number.isFinite(id) ? { entryId: id } : {}), ...(typeof at === "number" && Number.isFinite(at) && at > 0 && at <= 8.64e15 ? { at } : {}) };
+};
 /**
  * UI summary of a conversation view. Every string is masked before it leaves the server (display level, maskAll). Live
  * texts (the answer still streaming, a running tool's output) are execution-masked partials (known secrets never
@@ -1140,26 +1153,27 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
     if (live.run?.taskId === by || (lastAnswer.get(by) ?? -1) > i) return "resumed";
     return opts.stopped?.has(Number(by)) ? "aborted" : "cut_off";
   };
-  const assistant = (message: any, isLive: boolean, why?: string) => {
+  const assistant = (message: any, isLive: boolean, why?: string, src: Stamp = stamp(undefined, message)) => {
     for (const part of message.content ?? []) {
-      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live: isLive });
-      if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live: isLive });
+      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live: isLive, ...src });
+      if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live: isLive, ...src });
       if (part.type === "toolCall") {
-        const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "" };
+        const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "", ...src };
         tools.set(part.id, tool);
         items.push(tool);
       }
     }
-    if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}` });
+    if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}`, ...src });
     if (message.stopReason !== "aborted") return;
-    if (why === "resumed") items.push({ type: "note", code: "resumed", text: "Answer was cut off by a server restart; it was requested again." });
-    else if (why === "aborted") items.push({ type: "note", code: "aborted", text: "Stopped." });
-    else items.push({ type: "note", code: "cut_off", text: "Answer was cut off; it was not retried." });
+    if (why === "resumed") items.push({ type: "note", code: "resumed", text: "Answer was cut off by a server restart; it was requested again.", ...src });
+    else if (why === "aborted") items.push({ type: "note", code: "aborted", text: "Stopped.", ...src });
+    else items.push({ type: "note", code: "cut_off", text: "Answer was cut off; it was not retried.", ...src });
   };
   (value.entries ?? []).forEach((entry: any, i: number) => {
     const message = entry.model?.[0];
-    if (entry.kind === "pi.user" || entry.kind === ATTACH_ENTRY_KIND) items.push(userItem(message?.content, entry));
-    else if (entry.kind === "pi.assistant" && message) assistant(message, false, message.stopReason === "aborted" ? cutOff(entry, i) : undefined);
+    const src = stamp(entry, message);
+    if (entry.kind === "pi.user" || entry.kind === ATTACH_ENTRY_KIND) items.push({ ...userItem(message?.content, entry), ...src });
+    else if (entry.kind === "pi.assistant" && message) assistant(message, false, message.stopReason === "aborted" ? cutOff(entry, i) : undefined, src);
     else if (entry.kind === "pi.tool-result" && message) {
       const tool = tools.get(message.toolCallId);
       const output = textOf(message.content);
@@ -1175,19 +1189,21 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
     } else if (entry.kind === "pi.compaction") {
       // the summary the model now sees in place of the older messages: shown folded under the note
       const summary = compactionSummary(entry);
-      items.push({ type: "note", code: "compaction", text: "Older messages were summarized.", ...(summary ? { summary } : {}) });
+      items.push({ type: "note", code: "compaction", text: "Older messages were summarized.", ...(summary ? { summary } : {}), ...src });
     }
     else if (entry.kind === WORKTREE_ENTRY_KIND && entry.data && typeof entry.data.branch === "string") {
-      // the session moved into its own worktree, or out of it (Remove worktree; the branch stays)
+      // the session moved into its own worktree, or out of it (Remove worktree; the branch stays). No model message, so
+      // its time is the data's own (at, written since Stage 2.3c; older notes have none)
       const d = entry.data, branch = d.branch, skipped = Number(d.skipped) || 0;
-      if (d.event === "removed") items.push({ type: "note", code: "worktree_removed", params: { branch }, text: `Removed the worktree; the branch ${branch} stays, and the session works in the project folder again.` });
-      else if (skipped) items.push({ type: "note", code: "worktree_created_skipped", params: { branch, count: skipped }, text: `Working in its own git worktree on branch ${branch}. ${skipped} new file(s) were too big to copy.` });
-      else items.push({ type: "note", code: "worktree_created", params: { branch }, text: `Working in its own git worktree on branch ${branch}.` });
+      const w = stamp(entry, d);
+      if (d.event === "removed") items.push({ type: "note", code: "worktree_removed", params: { branch }, text: `Removed the worktree; the branch ${branch} stays, and the session works in the project folder again.`, ...w });
+      else if (skipped) items.push({ type: "note", code: "worktree_created_skipped", params: { branch, count: skipped }, text: `Working in its own git worktree on branch ${branch}. ${skipped} new file(s) were too big to copy.`, ...w });
+      else items.push({ type: "note", code: "worktree_created", params: { branch }, text: `Working in its own git worktree on branch ${branch}.`, ...w });
     }
     else if (entry.kind === "pi.reset") {
       // a reset with a handoff note carries it as its user message (resetSession): shown under the note
       const handoff = message ? textOf(message.content) : "";
-      items.push({ type: "note", code: "reset", text: "Started a fresh context.", ...(handoff ? { handoff } : {}) });
+      items.push({ type: "note", code: "reset", text: "Started a fresh context.", ...(handoff ? { handoff } : {}), ...src });
     }
   });
   if (live.generation?.message) assistant(live.generation.message, true);

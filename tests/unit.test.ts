@@ -4323,7 +4323,7 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
     // the English fallback texts: Stop promises no retry; assistant items carry no aborted flag (the note says why)
     const s1 = summarize({ entries: [user, a(2, cut, 7)], docs: {} }, st);
     expect(s1.items.find((i: any) => i.type === "note").text).toBe("Stopped.");
-    expect(s1.items.find((i: any) => i.type === "assistant")).toEqual({ type: "assistant", text: "partial", live: false });
+    expect(s1.items.find((i: any) => i.type === "assistant")).toEqual({ type: "assistant", text: "partial", live: false, entryId: 2 }); // entryId: Stage 2.3c
     expect(summarize({ entries: [user, a(2, cut)], docs: {} }).items.find((i: any) => i.type === "note").text).toBe("Answer was cut off; it was not retried.");
   });
 

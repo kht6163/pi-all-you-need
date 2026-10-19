@@ -83,6 +83,18 @@ describe("compact / reset / instructions over HTTP", () => {
     sid = String(r.j.id);
   }, 40000);
 
+  test("transcript items (Stage 2.3c): the stored message and answer carry their entry id and time in /state", async () => {
+    const t0 = Date.now();
+    const st = await say(c, sid, "stamped hello");
+    const t1 = Date.now();
+    const u = st.items.find((i: any) => i.type === "user" && i.text === "stamped hello");
+    const a = [...st.items].reverse().find((i: any) => i.type === "assistant");
+    expect([typeof u?.entryId, typeof a?.entryId]).toEqual(["number", "number"]);
+    expect(a.entryId).toBeGreaterThan(u.entryId);
+    for (const x of [u.at, a.at]) { expect(x).toBeGreaterThanOrEqual(t0 - 1000); expect(x).toBeLessThanOrEqual(t1 + 1000); }
+    expect(a.at).toBeGreaterThanOrEqual(u.at);
+  }, 40000);
+
   test("instructions: GET empty; POST sets (masked, trimmed), reaches the prompt; caps and shape; \"\" clears", async () => {
     expect((await c.get(`/api/sessions/${sid}/instructions`)).j).toEqual({ text: "", masked: false });
     let r = await c.post(`/api/sessions/${sid}/instructions`, { text: `  Be brief. ${SECRET}  ` });
