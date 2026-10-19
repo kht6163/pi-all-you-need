@@ -8,6 +8,7 @@ const t = I18N.t;
 const root = document.documentElement;
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
+let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
 let stick = true; // the log follows new output (see syncJump: off while the reader has scrolled up)
 // the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick (fillWorking),
 // whether the log shows progress above it (progressShown)
@@ -68,6 +69,7 @@ async function api(path, opts = {}) {
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
+const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, matchModels, thinkingFor } = window.PiaynLib;
 
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
@@ -137,6 +139,7 @@ function relocalize() {
   renderFileViewer(); // the open file viewer, if any
   renderChanges(); syncChangesBtn(); // the Changes view, if open, and the header button's label
   if (mention) renderMention(fileLists.get(mention.sid)); // the @ popup's notes
+  if (cmdPop) renderCommands(); // the / popup's descriptions
   // messages shown once: re-rendered from their key / text function
   if (loginErrorKey) setLoginError(loginErrorKey);
   if (noticeMsg) notice(noticeMsg, noticeKind);
@@ -1118,6 +1121,7 @@ function openSession(id, title) {
   current = id;
   shownFor = id;
   closeMention(); // another session's files
+  closeCommands(); // (the commands offered depend on a session being open)
   for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); // only the open session's list stays (a big list costs memory)
   if (ch && ch.sid !== id) closeChanges(); // another session's changes
   changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); // the badge: this session's changed files
@@ -2083,8 +2087,10 @@ function notice(msg, kind) {
   const shown = typeof msg === "function" ? msg() : msg || "";
   $("notice").textContent = shown; $("notice").hidden = !shown; $("notice").classList.toggle("info", kind === "info");
 }
-text.addEventListener("input", () => { autosize(); syncComposer(); updateMention(); browsing = null; scheduleDraft(); });
+// (browsing ends before the popups are updated: a recalled "/name" being edited offers commands again)
+text.addEventListener("input", () => { autosize(); syncComposer(); browsing = null; updateMention(); scheduleDraft(); });
 text.onkeydown = (e) => {
+  if (commandKey(e)) return;
   if (mentionKey(e)) return;
   if (historyKey(e)) return;
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); }
@@ -2124,6 +2130,7 @@ function closeMention() {
 }
 /** Shows (or hides) the popup for the @path at the caret. */
 function updateMention() {
+  if (updateCommands()) return; // "/name" being typed: the command popup instead (Stage 2.5d)
   const m = current && text.selectionStart === text.selectionEnd ? mentionAt(text.value, text.selectionStart) : null;
   if (!m) mentionClosedAt = null;
   if (!m || m.start === mentionClosedAt) { closeMention(); return; }
@@ -2193,7 +2200,7 @@ function mentionKey(e) {
 const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 text.addEventListener("click", updateMention);
 text.addEventListener("keyup", (e) => { if (CARET_KEYS.has(e.key)) updateMention(); });
-text.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== text) closeMention(); }, 0));
+text.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== text) { closeMention(); closeCommands(); } }, 0));
 // mousedown only keeps the focus in the text field (and a phone its keyboard); the pick waits for the click, which a
 // browser does not fire after a finger scrolled the list (adapted from pi-pocket (MIT) composer.js: mousedown + click)
 $("mention").addEventListener("mousedown", (e) => e.preventDefault());
@@ -2204,8 +2211,203 @@ $("mention").addEventListener("click", (e) => {
 // focusing the composer of a session gets its list ready before the first @
 text.addEventListener("focus", () => { if (current && !fileLists.has(current)) loadFileList(current); });
 
+// ---- slash commands (Stage 2.5d): typing "/" at the start of the composer offers the app's commands (lib.js COMMANDS,
+// filtered as the name is typed: suggestCommands). ↑/↓ move, Tab completes, Enter picks (or runs the name typed out),
+// Esc closes (until the text changes); a tap or click picks. A command that takes an argument goes into the box as
+// "/name " for it; one without runs at once. On send, a known "/name [arg]" (parseCommand) runs here instead of going
+// to the model, and its text leaves the box once it worked (attachments stay; it is not kept in the ↑ history: it is
+// not a message). Commands map to the features already there: the context dialogs' requests, the model menu, Stop,
+// the Changes view, export. Not while ↑/↓ shows a recalled text. Adapted from pi-pocket (MIT) composer.js / commands.js.
+let cmdClosedFor = null; // the text Esc closed the popup on: it stays closed while the text is the same
+let cmdAll = false; // /help with no session open: the popup lists every command, those needing a session marked off
+function closeCommands() {
+  if (!cmdPop && $("cmd").hidden) return;
+  cmdPop = null;
+  $("cmd").hidden = true;
+  $("cmd").replaceChildren();
+  text.setAttribute("aria-controls", "mention");
+  if ($("mention").hidden) { text.setAttribute("aria-expanded", "false"); text.removeAttribute("aria-activedescendant"); }
+}
+/** Shows (or hides) the popup for a "/name" being typed: true while it shows (the @ popup then stays closed). */
+function updateCommands() {
+  const q = browsing || text.selectionStart !== text.selectionEnd ? null : commandQuery(text.value);
+  if (q === null || text.value !== cmdClosedFor) cmdClosedFor = null;
+  if (q === null || current) cmdAll = false;
+  const items = q === null || cmdClosedFor !== null ? [] : suggestCommands(q, cmdAll ? COMMANDS : COMMANDS.filter((c) => !c.session || current));
+  if (!items.length) { closeCommands(); return false; }
+  cmdPop = { q, items, pick: cmdPop && cmdPop.q === q ? Math.min(cmdPop.pick, items.length - 1) : 0 };
+  closeMention();
+  renderCommands();
+  return true;
+}
+function renderCommands() {
+  const box = $("cmd");
+  box.replaceChildren(...cmdPop.items.map((c, i) => {
+    const off = c.session && !current; // (listed by /help only) picking it says it needs a session
+    const o = el("div", off ? "mn-opt cmd-opt cmd-off" : "mn-opt cmd-opt");
+    if (off) o.setAttribute("aria-disabled", "true");
+    o.id = `cm-${i}`;
+    o.setAttribute("role", "option");
+    o.setAttribute("aria-selected", String(i === cmdPop.pick));
+    o.dataset.i = String(i);
+    const name = el("span", "cmd-name");
+    name.append(markedText(document, `/${c.name}`, c.hits.map((h) => h + 1)));
+    o.append(name);
+    if (c.args) o.append(el("span", "cmd-args", t(`cmd.${c.name}.args`)));
+    o.append(el("span", "cmd-desc", t(`cmd.${c.name}`)));
+    return o;
+  }));
+  box.hidden = false;
+  text.setAttribute("aria-controls", "cmd");
+  text.setAttribute("aria-expanded", "true");
+  text.setAttribute("aria-activedescendant", `cm-${cmdPop.pick}`);
+  const on = box.querySelector(`#cm-${cmdPop.pick}`);
+  if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
+}
+/** Puts "/name" (and a space for its argument) into the box. */
+function fillCommand(c) {
+  text.value = commandText(c);
+  text.focus();
+  text.setSelectionRange(text.value.length, text.value.length);
+  autosize(); syncComposer(); scheduleDraft();
+  updateCommands();
+}
+/** A picked command: one that takes an argument waits for it, the others run at once (through the form's submit). */
+function chooseCommand(c) {
+  if (!c) return;
+  if (c.session && !current) { notice(() => t("cmd.needSession", { name: c.name }), "info"); return; }
+  fillCommand(c);
+  if (!c.args) { closeCommands(); $("form").requestSubmit(); }
+}
+/** The composer's keys while the popup shows: true when the key was the popup's. */
+function commandKey(e) {
+  if (!cmdPop || $("cmd").hidden || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return false;
+  const n = cmdPop.items.length, c = cmdPop.items[cmdPop.pick];
+  if (e.key === "Escape") { e.preventDefault(); cmdClosedFor = text.value; closeCommands(); return true; }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    cmdPop.pick = (cmdPop.pick + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    renderCommands();
+    return true;
+  }
+  if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); fillCommand(c); return true; }
+  // Enter picks, unless the picked name is typed out already: then it is sent as typed (and runs)
+  if (e.key === "Enter" && !e.shiftKey && text.value.trim().toLowerCase() !== `/${c.name}`) { e.preventDefault(); chooseCommand(c); return true; }
+  return false;
+}
+// mousedown keeps the focus (and a phone its keyboard); the pick waits for the click, as in the @ popup
+$("cmd").addEventListener("mousedown", (e) => e.preventDefault());
+$("cmd").addEventListener("click", (e) => {
+  const o = e.target.closest && e.target.closest(".cmd-opt");
+  if (o && cmdPop) chooseCommand(cmdPop.items[Number(o.dataset.i)]);
+});
+/** POST the open session's model choice (body as the model menu's) and keep its answer. */
+async function commandModel(sid, body) {
+  const r = await api(`/api/sessions/${sid}/model`, { method: "POST", body: JSON.stringify(body) });
+  if (sid === current) { sessionGen++; sessionInfo = { sid, ...r }; }
+  syncReady();
+  return r;
+}
+/** Opens the model menu (when closed) on the composer's model chip, with its search set to `q` when it shows one. */
+function commandModelMenu(q) {
+  if ($("model-menu").hidden) openModelMenu();
+  if (q && !$("model-search").hidden) { $("model-q").value = q; renderModelMenu(); }
+}
+/** A request that failed (the error text function the context dialogs' requests return) as a thrown error. */
+async function orThrow(p) { const why = await p; if (why) throw Object.assign(new Error("failed"), { why }); }
+/**
+ * What each command does, with its argument ("" for none) and the open session's id. It returns nothing when done,
+ * a function giving the text of why it did nothing (an info notice; the text stays in the box), or throws when a
+ * request failed (its `why` text, else the request's error).
+ */
+const COMMAND_RUN = {
+  compact: (arg, sid) => orThrow(runCompact(sid, arg)),
+  reset: (arg, sid) => orThrow(runReset(sid, arg)),
+  instructions: (arg, sid) => editInstructions(sid),
+  model: async (arg, sid) => {
+    if (!arg) { commandModelMenu(""); return; }
+    if (chipRef().pinned) return () => t("cmd.modelPinned");
+    if (arg.toLowerCase() === "default") { await commandModel(sid, { follow: true }); notice(() => t("cmd.modelFollow"), "info"); return; }
+    const rows = await loadModels();
+    const c = chipRef(), found = matchModels(rows, arg, c.ref && c.ref.provider);
+    if (!found.length) return () => t("cmd.noModel", { query: arg });
+    if (found.length > 1) { commandModelMenu(arg); return; } // several: the menu, searching for them
+    const ref = { provider: found[0].provider, modelId: found[0].id };
+    await commandModel(sid, ref);
+    renderChip();
+    notice(() => t("cmd.modelSet", { model: modelRefLabel(ref, modelRows) }), "info");
+  },
+  thinking: async (arg, sid) => {
+    if (!arg) { commandModelMenu(""); return; }
+    const c = chipRef();
+    if (c.pinned) return () => t("cmd.modelPinned");
+    const rows = await loadModels(), m = findModel(c.ref);
+    const levels = m && m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
+    const label = modelRefLabel(c.ref, rows);
+    if (!c.ref || levels.length < 2) return () => t("cmd.noThinking", { model: label });
+    const level = thinkingFor(levels, arg);
+    if (!level) return () => t("cmd.badLevel", { levels: levels.join(", ") });
+    await commandModel(sid, { provider: c.ref.provider, modelId: c.ref.modelId, thinkingLevel: level });
+    renderChip();
+    notice(() => t("cmd.thinkingSet", { level: thinkingLabel(level) }), "info");
+  },
+  stop: () => { if (!busy && !compacting && !queuedCount) return () => t("cmd.notWorking"); stop(); },
+  changes: (arg, sid) => { openChanges(sid); },
+  export: (arg, sid) => exportSession(knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }),
+  // the popup lists them all, with what they do (without a session too: those needing one are marked off)
+  help: () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: "" }); },
+};
+/** Runs a parsed command typed as `typed`; the box is emptied when it worked and still holds that text. */
+async function runCommand(cmd, typed) {
+  closeCommands();
+  closeMention();
+  const sid = current;
+  if (cmd.command.session && !sid) { notice(() => t("cmd.needSession", { name: cmd.name }), "info"); return; }
+  // a message (or another command) is still being sent: /stop stops at once, the others say to wait
+  if (sending) {
+    if (cmd.name !== "stop") { notice(() => t("cmd.busy", { name: cmd.name }), "info"); return; }
+    const not = COMMAND_RUN.stop(cmd.arg, sid);
+    if (not) notice(not, "info"); else clearCommandText(sid, typed);
+    return;
+  }
+  sending = true;
+  syncComposer();
+  notice("");
+  let not = null;
+  try { not = await COMMAND_RUN[cmd.name](cmd.arg, sid); }
+  catch (err) {
+    // (a 401 shows the login form instead)
+    if (err.message !== "unauthorized" || err.code) { const why = err.why || (() => requestErrorText(err.code, err.message, err.params)); notice(() => t("cmd.failed", { name: cmd.name, error: why() })); }
+    return;
+  } finally { sending = false; syncComposer(); }
+  if (not) { notice(not, "info"); return; }
+  clearCommandText(sid, typed);
+}
+/** A command typed as `typed` in session `sid` worked: its text leaves that session's box and stored draft. */
+function clearCommandText(sid, typed) {
+  if (current !== sid) {
+    // switched away meanwhile: the composer is another session's now; only sid's parked copy goes, if it is the command
+    if (sid && texts.get(sid) === typed) {
+      texts.delete(sid);
+      if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
+      writeDraft(store(), sid, "");
+    }
+    return;
+  }
+  if (text.value !== typed) return; // replaced meanwhile (/help, typing)
+  text.value = "";
+  autosize(); syncComposer();
+  browsing = null;
+  if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
+  writeDraft(store(), sid, "");
+}
+
 $("form").onsubmit = async (e) => {
   e.preventDefault();
+  // a known "/name" runs in the app instead of being sent (slash commands); anything else, "/usr/bin/x" too, is a message.
+  // Before the sending check: /stop works while a message is on its way, the others say why they wait (runCommand).
+  const command = parseCommand(text.value);
+  if (command) { await runCommand(command, text.value); return; }
   if (sending) return;
   if (!providerReady) {
     await refreshMe().catch(() => {}); // another tab or device may have configured it since
@@ -2315,7 +2517,7 @@ function sessionSent() {
 function historyKey(e) {
   if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return false;
   if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
-  if (!$("mention").hidden || text.selectionStart !== text.selectionEnd) return false;
+  if (!$("mention").hidden || !$("cmd").hidden || text.selectionStart !== text.selectionEnd) return false;
   const list = browsing ? browsing.list : historyList(current ? sessionSent() : [], readSent(store()));
   const r = browseHistory(browsing, e.key, text.value, text.selectionStart, list);
   if (!r) return false;
@@ -2326,7 +2528,7 @@ function historyKey(e) {
   text.setSelectionRange(r.text.length, r.text.length);
   autosize();
   syncComposer();
-  closeMention(); // (not stored as the draft: the typed one stays stored until the recalled text is edited)
+  closeMention(); closeCommands(); // (not stored as the draft: the typed one stays stored until the recalled text is edited)
   return true;
 }
 // ---- attachments: attach button, paste and drag-and-drop. Each file is uploaded at once (one at a time per tab) into
@@ -4949,13 +5151,16 @@ async function editInstructions(id) {
     placeholder: () => t("ctx.instructionsPlaceholder"),
     ok: () => t("ctx.save"),
     max: CX_MAX.instructions, text: cur,
-    submit: async (text) => {
-      try {
-        const r = await api(`/api/sessions/${id}/instructions`, { method: "POST", body: JSON.stringify({ text }) });
-        notice(() => t(r.text ? "ctx.instructionsSaved" : "ctx.instructionsCleared", { title: name }), "info");
-      } catch (err) { return cxFailed(err); }
-    },
+    submit: (text) => saveInstructions(id, text),
   });
+}
+/** POST the session's instructions ("" clears them) and say so; the error's text when it failed (the dialog's submit, /instructions). */
+async function saveInstructions(id, text) {
+  const name = sessionName(id);
+  try {
+    const r = await api(`/api/sessions/${id}/instructions`, { method: "POST", body: JSON.stringify({ text }) });
+    notice(() => t(r.text ? "ctx.instructionsSaved" : "ctx.instructionsCleared", { title: name }), "info");
+  } catch (err) { return cxFailed(err); }
 }
 /**
  * Manual compactions that were still summarizing when POST /compact answered (202 with their task id), by session id;
@@ -4998,23 +5203,25 @@ function compactDialog(id) {
     placeholder: () => t("ctx.compactPlaceholder"),
     ok: () => t("ctx.compactOk"),
     max: CX_MAX.compact, text: "",
-    submit: async (text) => {
-      let r;
-      try { r = await api(`/api/sessions/${id}/compact`, { method: "POST", body: JSON.stringify(text.trim() ? { instructions: text } : {}) }); }
-      catch (err) { return cxFailed(err); }
-      if (r.outcome === "started") {
-        const sid = String(id);
-        compactPending.set(sid, r.task);
-        // the open session's state may already have ended it (in the time this answer took): told from that state
-        if (sid === current && lastState && !lastState.compacting && compactEnded(sid, r.task, lastState)) return;
-        notice(() => t("ctx.compacting"), "info");
-      }
-      else if (r.outcome === "done") notice(() => t("ctx.compacted"), "info");
-      else if (r.outcome === "nothing") notice(() => t("ctx.nothing"), "info");
-      else if (r.outcome === "aborted") notice(() => t("ctx.compactAborted"), "info");
-      else { const error = String(r.error || ""); notice(() => t("ctx.compactFailed", { error })); }
-    },
+    submit: (text) => runCompact(id, text),
   });
+}
+/** POST /compact (optional instructions) and tell how it went; the error's text when the request failed (dialog, /compact). */
+async function runCompact(id, text) {
+  let r;
+  try { r = await api(`/api/sessions/${id}/compact`, { method: "POST", body: JSON.stringify(text.trim() ? { instructions: text } : {}) }); }
+  catch (err) { return cxFailed(err); }
+  if (r.outcome === "started") {
+    const sid = String(id);
+    compactPending.set(sid, r.task);
+    // the open session's state may already have ended it (in the time this answer took): told from that state
+    if (sid === current && lastState && !lastState.compacting && compactEnded(sid, r.task, lastState)) return;
+    notice(() => t("ctx.compacting"), "info");
+  }
+  else if (r.outcome === "done") notice(() => t("ctx.compacted"), "info");
+  else if (r.outcome === "nothing") notice(() => t("ctx.nothing"), "info");
+  else if (r.outcome === "aborted") notice(() => t("ctx.compactAborted"), "info");
+  else { const error = String(r.error || ""); notice(() => t("ctx.compactFailed", { error })); }
 }
 function resetDialog(id) {
   const name = sessionName(id);
@@ -5025,12 +5232,14 @@ function resetDialog(id) {
     placeholder: () => t("ctx.resetPlaceholder"),
     ok: () => t("ctx.resetOk"),
     max: CX_MAX.reset, text: "",
-    submit: async (text) => {
-      try { await api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) }); }
-      catch (err) { return cxFailed(err); }
-      notice(() => t("ctx.resetDone"), "info");
-    },
+    submit: (text) => runReset(id, text),
   });
+}
+/** POST /reset (optional handoff note); the error's text when it failed (the dialog's submit, /reset). */
+async function runReset(id, text) {
+  try { await api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) }); }
+  catch (err) { return cxFailed(err); }
+  notice(() => t("ctx.resetDone"), "info");
 }
 $("meter").onclick = () => { if (current) compactDialog(current); };
 $("instr-chip").onclick = () => { if (current) editInstructions(current); };

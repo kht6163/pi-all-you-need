@@ -148,7 +148,7 @@ describe("composer drafts / history / focus in the page (source checks)", () => 
     expect(fn("sessionSent")).toContain('.msg-user:not(.queued)');
   });
   test("drafts: debounced writes on input, flushed on pagehide and on a switch; restored on open; removed on send / delete", () => {
-    expect(app).toContain("browsing = null; scheduleDraft(); });");
+    expect(app).toContain("browsing = null; updateMention(); scheduleDraft(); });");
     expect(app).toContain('addEventListener("pagehide", flushDraft);');
     expect(fn("scheduleDraft")).toContain("setTimeout(flushDraft");
     const open = fn("openSession");

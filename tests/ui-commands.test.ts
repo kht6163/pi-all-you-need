@@ -1,0 +1,173 @@
+// Slash commands in the composer (Stage 2.5d): lib.js COMMANDS / parseCommand / commandQuery / suggestCommands /
+// commandText / matchModels / thinkingFor, the cmd.* texts in every language, and source checks of index.html / app.js
+// (the #cmd listbox, the keys it takes before the @ popup and the ↑/↓ history, the submit that runs a command instead
+// of sending it). Browser-less.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { I18N_LOCALES } from "../src/static.ts";
+
+const ROOT = join(import.meta.dir, "..");
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+require("../public/lib.js");
+const UI = (globalThis as any).PiaynLib;
+const I18N = (globalThis as any).PiaynI18n;
+const names = (list: any[]) => list.map((c) => c.name);
+
+describe("lib.js slash commands", () => {
+  test("the registry: the built-in commands, each needing a session but help", () => {
+    expect(names(UI.COMMANDS)).toEqual(["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "help"]);
+    expect(UI.COMMANDS.filter((c: any) => !c.session).map((c: any) => c.name)).toEqual(["help"]);
+    expect(UI.COMMANDS.filter((c: any) => c.args).map((c: any) => c.name)).toEqual(["compact", "reset", "model", "thinking"]);
+  });
+
+  test("parseCommand: only known names; paths and unknown names stay messages; argument-less commands take no text", () => {
+    const p = (s: string) => { const r = UI.parseCommand(s); return r && [r.name, r.arg]; };
+    expect(p("/compact")).toEqual(["compact", ""]);
+    expect(p("  /compact keep the parser plan  ")).toEqual(["compact", "keep the parser plan"]);
+    expect(p("/reset line one\nline two")).toEqual(["reset", "line one\nline two"]);
+    expect(p("/Compact")).toEqual(["compact", ""]);
+    expect(p("/model sonnet 4")).toEqual(["model", "sonnet 4"]);
+    expect(p("/stop")).toEqual(["stop", ""]);
+    expect(p("/help")).toEqual(["help", ""]);
+    expect(p("/instructions")).toEqual(["instructions", ""]); // opens the editor; it never overwrites from the box
+    for (const s of ["/usr/bin/foo is broken", "/usr is broken", "/etc/hosts", "/compactx", "/compact/x", "/ compact", "compact", "/", "", "/stop the server first", "/changes in a.ts look wrong", "/export now", "x /compact", "/model-x", "/instructions are unclear, please re-read them"]) expect([s, UI.parseCommand(s)]).toEqual([s, null]);
+    // a list of its own (the commands available here)
+    expect(UI.parseCommand("/compact", [{ name: "help" }])).toBe(null);
+    expect(UI.parseCommand("/help", [{ name: "help" }]).name).toBe("help");
+  });
+
+  test("commandQuery: the name typed after a leading / while the text is only that", () => {
+    expect(["/", "/co", "/Model", "/a-b"].map((s) => UI.commandQuery(s))).toEqual(["", "co", "model", "a-b"]);
+    for (const s of ["", "co", " /co", "/co ", "/usr/", "/compact x", "a/b", "/co\n"]) expect([s, UI.commandQuery(s)]).toEqual([s, null]);
+  });
+
+  test("suggestCommands: all for \"\", name prefix first, then contains (2+ letters), then letters in order; hits mark them", () => {
+    expect(names(UI.suggestCommands(""))).toEqual(names(UI.COMMANDS));
+    expect(names(UI.suggestCommands("c"))).toEqual(["compact", "changes"]);
+    expect(UI.suggestCommands("co")[0]).toMatchObject({ name: "compact", hits: [0, 1] });
+    // "es" starts nothing: changes holds it (contains), then the scattered ones (reset: e…s? no: r-e-s-e-t holds "es")
+    expect(names(UI.suggestCommands("es"))).toEqual(["reset", "changes"]);
+    expect(UI.suggestCommands("es")[0].hits).toEqual([1, 2]);
+    const cmp = UI.suggestCommands("cmp");
+    expect(names(cmp)).toEqual(["compact"]);
+    expect(cmp[0].hits).toEqual([0, 2, 3]);
+    expect(names(UI.suggestCommands("t"))).toEqual(["thinking"]);
+    expect(names(UI.suggestCommands("th"))).toEqual(["thinking"]);
+    expect(UI.suggestCommands("usr")).toEqual([]);
+    expect(UI.suggestCommands("zz")).toEqual([]);
+    // the registry is not changed by the hits
+    expect(UI.COMMANDS[0].hits).toBeUndefined();
+    // a narrower list (no session open: only help)
+    expect(names(UI.suggestCommands("", UI.COMMANDS.filter((c: any) => !c.session)))).toEqual(["help"]);
+  });
+
+  test("commandText: a space after a name that takes an argument", () => {
+    expect(UI.commandText({ name: "compact", args: true })).toBe("/compact ");
+    expect(UI.commandText({ name: "stop" })).toBe("/stop");
+    expect(UI.commandText({ name: "" })).toBe("/");
+  });
+
+  test("matchModels: exact provider/id, id or name first; else every word; one id from several providers -> the current one", () => {
+    const rows = [
+      { provider: "anthropic", id: "claude-sonnet-4", name: "Claude Sonnet 4" },
+      { provider: "anthropic", id: "claude-opus-4", name: "Claude Opus 4" },
+      { provider: "cliproxyapi", id: "claude-sonnet-4", name: "claude-sonnet-4" },
+      { provider: "openai", id: "gpt-5", name: "GPT-5" },
+    ];
+    const keys = (l: any[]) => l.map((m) => `${m.provider}/${m.id}`);
+    expect(keys(UI.matchModels(rows, "anthropic/claude-sonnet-4"))).toEqual(["anthropic/claude-sonnet-4"]);
+    expect(keys(UI.matchModels(rows, "GPT-5"))).toEqual(["openai/gpt-5"]);
+    expect(keys(UI.matchModels(rows, "claude opus"))).toEqual(["anthropic/claude-opus-4"]);
+    expect(keys(UI.matchModels(rows, "claude"))).toHaveLength(3);
+    expect(keys(UI.matchModels(rows, "claude-sonnet-4"))).toEqual(["anthropic/claude-sonnet-4", "cliproxyapi/claude-sonnet-4"]);
+    expect(keys(UI.matchModels(rows, "claude-sonnet-4", "cliproxyapi"))).toEqual(["cliproxyapi/claude-sonnet-4"]);
+    expect(UI.matchModels(rows, "llama")).toEqual([]);
+    expect(UI.matchModels(rows, "  ")).toEqual([]);
+    expect(UI.matchModels(null, "x")).toEqual([]);
+  });
+
+  test("thinkingFor: a level id or its label in the UI language, any case", () => {
+    const levels = ["off", "low", "medium", "high"];
+    expect(UI.thinkingFor(levels, "HIGH")).toBe("high");
+    expect(UI.thinkingFor(levels, "max")).toBe(null);
+    expect(UI.thinkingFor(levels, I18N.t("think.medium"))).toBe("medium"); // ko label
+    expect(UI.thinkingFor(null, "low")).toBe(null);
+  });
+});
+
+describe("slash command texts", () => {
+  test("every command has a description (and an argument hint when it takes one) in every language", () => {
+    const dicts = (globalThis as any).PiaynLocales;
+    for (const l of I18N_LOCALES) {
+      const d = dicts[l];
+      for (const c of UI.COMMANDS) {
+        expect([l, c.name, typeof d[`cmd.${c.name}`]]).toEqual([l, c.name, "string"]);
+        if (c.args) expect([l, c.name, typeof d[`cmd.${c.name}.args`]]).toEqual([l, c.name, "string"]);
+      }
+      for (const k of ["cmd.label", "cmd.needSession", "cmd.failed", "cmd.noModel", "cmd.modelSet", "cmd.modelFollow", "cmd.modelPinned", "cmd.noThinking", "cmd.badLevel", "cmd.thinkingSet", "cmd.notWorking", "cmd.busy"]) expect([l, k, typeof d[k]]).toEqual([l, k, "string"]);
+    }
+  });
+});
+
+describe("slash command wiring (source checks)", () => {
+  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  test("index.html: #cmd listbox beside #mention", () => {
+    expect(html).toContain('<div id="cmd" class="mention-menu" role="listbox" data-i18n-aria-label="cmd.label" hidden></div>');
+    expect(html.indexOf('id="cmd"')).toBeGreaterThan(html.indexOf('id="mention"'));
+    expect(css).toContain(".cmd-desc{");
+  });
+  test("keys: the command popup before the @ popup and the history; history leaves an open popup alone", () => {
+    const keys = app.slice(app.indexOf("text.onkeydown = (e) => {"));
+    expect(keys.indexOf("commandKey(e)")).toBeGreaterThan(0);
+    expect(keys.indexOf("commandKey(e)")).toBeLessThan(keys.indexOf("mentionKey(e)"));
+    expect(keys.indexOf("mentionKey(e)")).toBeLessThan(keys.indexOf("historyKey(e)"));
+    expect(app).toContain('if (!$("mention").hidden || !$("cmd").hidden || text.selectionStart !== text.selectionEnd) return false;');
+    // Esc is consumed (the Esc-Esc stop ignores a defaultPrevented one); IME composition is left alone
+    const ck = app.slice(app.indexOf("function commandKey(e)"), app.indexOf("function commandKey(e)") + 1200);
+    expect(ck).toContain('if (e.key === "Escape") { e.preventDefault();');
+    expect(ck).toContain("e.isComposing || e.keyCode === 229");
+    // the popup is not offered for a recalled text, and updateMention asks the command popup first
+    expect(app).toContain("const q = browsing || text.selectionStart !== text.selectionEnd ? null : commandQuery(text.value);");
+    expect(app).toContain('if (updateCommands()) return; // "/name" being typed');
+    expect(app).toContain("browsing = null; updateMention();");
+  });
+  test("submit: a known command runs before anything is sent; every command has a runner", () => {
+    const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
+    expect(sub.indexOf("parseCommand(text.value)")).toBeGreaterThan(0);
+    expect(sub.indexOf("runCommand(command, text.value)")).toBeLessThan(sub.indexOf("/messages`"));
+    expect(sub.indexOf("runCommand(command, text.value)")).toBeLessThan(sub.indexOf("providerReady"));
+    const run = app.slice(app.indexOf("const COMMAND_RUN = {"), app.indexOf("async function runCommand("));
+    for (const c of UI.COMMANDS) expect([c.name, run.includes(`\n  ${c.name}: `)]).toEqual([c.name, true]);
+    // the dialogs and the commands share one request each
+    expect(app).toContain("submit: (text) => runCompact(id, text),");
+    expect(app).toContain("submit: (text) => runReset(id, text),");
+    expect(app).toContain("submit: (text) => saveInstructions(id, text),");
+    // a command is not kept in the sent-message ring
+    const rc = app.slice(app.indexOf("async function runCommand("), app.indexOf('$("form").onsubmit'));
+    expect(rc).not.toContain("rememberSent");
+    expect(rc).toContain('writeDraft(store(), sid, "")');
+    // the box is cleared for the session the command ran in only: a switch meanwhile leaves the new one's text alone
+    const clr = app.slice(app.indexOf("function clearCommandText("), app.indexOf('$("form").onsubmit'));
+    expect(clr.indexOf("if (current !== sid) {")).toBeGreaterThan(0);
+    expect(clr.indexOf("if (current !== sid) {")).toBeLessThan(clr.indexOf('text.value = "";'));
+    expect(app).toContain("instructions: (arg, sid) => editInstructions(sid),");
+  });
+  test("while a message is being sent: commands are parsed first, /stop runs, the others say why they wait", () => {
+    const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
+    expect(sub.indexOf("parseCommand(text.value)")).toBeLessThan(sub.indexOf("if (sending) return;"));
+    const rc = app.slice(app.indexOf("async function runCommand("), app.indexOf("function clearCommandText("));
+    expect(rc).toContain('if (cmd.name !== "stop") { notice(() => t("cmd.busy", { name: cmd.name }), "info"); return; }');
+    expect(rc.indexOf("if (sending) {")).toBeLessThan(rc.indexOf("sending = true;"));
+  });
+  test("/help without a session lists every command, the session-only ones marked off", () => {
+    expect(app).toContain("help: () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: \"\" }); },");
+    expect(app).toContain("suggestCommands(q, cmdAll ? COMMANDS : COMMANDS.filter((c) => !c.session || current))");
+    const ch = app.slice(app.indexOf("function chooseCommand(c)"), app.indexOf("function commandKey(e)"));
+    expect(ch).toContain('if (c.session && !current) { notice(() => t("cmd.needSession", { name: c.name }), "info"); return; }');
+    expect(css).toContain(".cmd-off{");
+  });
+});

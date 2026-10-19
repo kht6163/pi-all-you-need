@@ -647,6 +647,13 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
 (applies the saved theme before first paint), the dictionaries `i18n/<locale>.js`, the runtime `i18n.js`, `lib.js`
 (pure helpers, unit-tested under bun with a tiny fake DOM) and `app.js`; all are content-hashed `immutable` assets.
 
+- **Slash commands**: typing `/` at the start of the composer lists the app's commands (`/compact [what to keep]`,
+  `/reset [handoff note]`, `/instructions` (opens the editor), `/model [name | default]`, `/thinking [level]`, `/stop`, `/changes`,
+  `/export`, `/help`), filtered as the name is typed; ↑/↓ move, Tab completes, Enter picks, Esc closes, a tap picks.
+  They run in the app with the routes below and are never sent to the model. Only these names are taken: a message such
+  as `/usr/bin/foo is broken` is sent as usual, and so is a command without an argument followed by text. While a
+  message is still being sent `/stop` works at once and the others say to wait; `/help` lists every command even with
+  no session open (those that need one are dimmed).
 - **Settings** (the gear button in the sidebar footer; `#settings/<tab>`): one dialog over the app. On desktop a large
   centered panel with the tabs in a column on the left; below 900px (the drawer breakpoint) it fills the screen and the
   tabs are a segmented row on top. The sidebar and the chat are `inert` behind it (Tab stays inside). It has its own

@@ -2053,6 +2053,82 @@
   }
 
 
+  // ---- slash commands (Stage 2.5d): "/name [text]" typed into the composer runs a command of the app instead of
+  // going to the model (adapted from pi-pocket (MIT) web/commands.js COMMANDS / parseCommand / suggestCommands). Only
+  // these names are taken, so "/usr/bin/foo is broken" or "/etc is odd" is still a message; a command without `args`
+  // is taken only when nothing follows its name ("/stop the server first" is a message too; /instructions takes none
+  // either: it opens the editor, so "/instructions are unclear" is a message, not a silent overwrite). Every entry's
+  // description is t(`cmd.<name>`), the argument hint of one with `args` t(`cmd.<name>.args`). session: it needs an
+  // open session (the popup leaves it out without one). What each one does is app.js's (COMMAND_RUN).
+  const COMMANDS = [
+    { name: "compact", args: true, session: true },
+    { name: "reset", args: true, session: true },
+    { name: "instructions", session: true },
+    { name: "model", args: true, session: true },
+    { name: "thinking", args: true, session: true },
+    { name: "stop", session: true },
+    { name: "changes", session: true },
+    { name: "export", session: true },
+    { name: "help" },
+  ];
+  /** The command a composer text runs, { name, arg, command }, or null for a message to the model. */
+  function parseCommand(text, list = COMMANDS) {
+    const m = /^\/([a-z][\w-]*)(?:\s+([\s\S]*))?$/i.exec(String(text ?? "").trim());
+    if (!m) return null;
+    const command = list.find((c) => c.name === m[1].toLowerCase());
+    const arg = (m[2] || "").trim();
+    return command && (command.args || !arg) ? { name: command.name, arg, command } : null;
+  }
+  /** What the popup filters by: the name typed after a leading "/" while the whole text is just that, else null. */
+  function commandQuery(text) {
+    const m = /^\/([\w-]*)$/.exec(String(text ?? ""));
+    return m ? m[1].toLowerCase() : null;
+  }
+  /**
+   * The commands of `list` matching a commandQuery, best first: [{ ...command, hits }] (hits: offsets into the name to
+   * mark). Names that start with the query, then (two letters or more) names that hold it, then names with its letters
+   * in order ("/cmp" finds /compact); the registry's order inside each. "" lists them all.
+   */
+  function suggestCommands(query, list = COMMANDS) {
+    const q = String(query ?? "").toLowerCase(), found = [];
+    for (const c of list) {
+      const name = c.name;
+      let rank = -1, hits = [];
+      if (name.startsWith(q)) { rank = 0; hits = Array.from({ length: q.length }, (_, i) => i); }
+      else if (q.length >= 2 && name.includes(q)) { const at = name.indexOf(q); rank = 1; hits = Array.from({ length: q.length }, (_, i) => at + i); }
+      else if (q.length >= 2) {
+        let at = 0;
+        for (let i = 0; i < name.length && at < q.length; i++) if (name[i] === q[at]) { hits.push(i); at++; }
+        if (at === q.length) rank = 2;
+      }
+      if (rank >= 0) found.push({ rank, c: { ...c, hits } });
+    }
+    return found.sort((a, b) => a.rank - b.rank).map((x) => x.c);
+  }
+  /** The text a picked command puts into the composer: "/name", with a space after it when it takes an argument. */
+  const commandText = (command) => `/${command.name}${command.args ? " " : ""}`;
+  /**
+   * Models (GET /api/models rows) a "/model <query>" means: the ones whose "provider/id", id or name is the query (any
+   * case), else those with every word of it in provider, id or name. The same id from several providers: `provider`'s.
+   */
+  function matchModels(rows, query, provider) {
+    const q = lower(query).trim();
+    if (!q) return [];
+    const list = rows || [];
+    let found = list.filter((m) => [`${m.provider}/${m.id}`, m.id, m.name || ""].some((s) => lower(s) === q));
+    if (!found.length) { const keep = filterModelRows(list, q); found = list.filter((m) => keep.has(modelKey(m.provider, m.id))); }
+    if (found.length > 1 && found.every((m) => m.id === found[0].id)) {
+      const mine = found.find((m) => m.provider === provider);
+      if (mine) found = [mine];
+    }
+    return found;
+  }
+  /** The thinking level of `levels` a "/thinking <arg>" names: its id or its label in the UI language (any case), else null. */
+  function thinkingFor(levels, arg) {
+    const a = lower(arg).trim();
+    return (levels || []).find((lv) => lower(lv) === a || lower(thinkingLabel(lv)) === a) ?? null;
+  }
+
   // ---- composer drafts and sent-message history (Stage 2.4e). Storage is passed in (the page gives localStorage) and
   // every access is in try/catch: a private window, blocked site data or a full quota only loses the stored copy.
   const DRAFT_MAX = 50000; // characters kept per stored draft (the composer itself keeps all of it in memory)
@@ -2262,6 +2338,7 @@
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,
     DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
-    readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor };
+    readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
+    COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, matchModels, thinkingFor };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

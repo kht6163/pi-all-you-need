@@ -203,6 +203,8 @@
       </div>
       <!-- @ file mentions: the open session's files matching the @path at the caret (rows built by app.js) -->
       <div id="mention" class="mention-menu" role="listbox" data-i18n-aria-label="mention.label" hidden></div>
+      <!-- slash commands: the app's commands matching the "/name" being typed (rows built by app.js from lib.js COMMANDS) -->
+      <div id="cmd" class="mention-menu" role="listbox" data-i18n-aria-label="cmd.label" hidden></div>
       <form id="form" class="composer">
         <!-- attachment chips of this session's draft (uploaded at once into <project>/.piayn/uploads/<id>/, sent with the next message) -->
         <ul id="attachments" class="attachments" data-i18n-aria-label="composer.attachments" hidden></ul>

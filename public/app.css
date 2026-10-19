@@ -736,9 +736,16 @@ textarea.flow-input{ height:auto; min-height:40px; padding:var(--s-2) var(--s-3)
 .mn-parent{ flex:1; min-width:0; font:12px/1.4 var(--font-mono); color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .mn-opt mark{ background:none; color:var(--accent); font-weight:600; }
 .mn-note{ margin:0; padding:var(--s-2); font-size:12px; color:var(--fg-muted); }
+/* slash commands (#cmd shares the popup's look): /name, its argument hint, what it does */
+.cmd-name{ flex:none; font:13px/1.4 var(--font-mono); white-space:nowrap; }
+.cmd-args{ flex:none; font:12px/1.4 var(--font-mono); color:var(--fg-muted); white-space:nowrap; }
+.cmd-desc{ flex:1; min-width:0; font-size:12px; line-height:1.4; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
+.cmd-off{ opacity:.55; } /* needs a session (shown by /help with none open) */
 @media (max-width: 899px){
   .mention-menu{ width:calc(100% - 2 * var(--s-3)); max-height:min(40dvh, 320px); }
   .mn-opt{ min-height:44px; }
+  .cmd-opt{ flex-wrap:wrap; row-gap:0; }
+  .cmd-desc{ flex-basis:100%; text-align:left; white-space:normal; }
 }
 /* phones: the chip gets its own line under the text (the text field keeps the row's width) */
 @media (max-width: 599px){

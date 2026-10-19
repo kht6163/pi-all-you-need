@@ -63,13 +63,16 @@ describe("the session's context in the UI", () => {
   test("the three flows call their routes; an empty optional field sends no text", () => {
     const ins = fn("editInstructions");
     expect(ins).toContain("api(`/api/sessions/${id}/instructions`)");
-    expect(ins).toContain('api(`/api/sessions/${id}/instructions`, { method: "POST", body: JSON.stringify({ text }) })');
+    expect(ins).toContain("submit: (text) => saveInstructions(id, text),"); // (shared with /instructions: Stage 2.5d)
+    expect(fn("saveInstructions")).toContain('api(`/api/sessions/${id}/instructions`, { method: "POST", body: JSON.stringify({ text }) })');
     expect(ins).toContain('...(masked ? [["cf-warn", t("ctx.instructionsMasked")]] : [])'); // hidden parts: said before
-    const cp = fn("compactDialog");
+    expect(fn("compactDialog")).toContain("submit: (text) => runCompact(id, text),");
+    const cp = fn("runCompact");
     expect(cp).toContain('api(`/api/sessions/${id}/compact`, { method: "POST", body: JSON.stringify(text.trim() ? { instructions: text } : {}) })');
     for (const o of ['"started"', '"done"', '"nothing"', '"aborted"']) expect(cp).toContain(`r.outcome === ${o}`);
     const rs = fn("resetDialog");
-    expect(rs).toContain('api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) })');
+    expect(rs).toContain("submit: (text) => runReset(id, text),");
+    expect(fn("runReset")).toContain('api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) })');
     expect(rs).toContain('t("ctx.resetWarn")'); // the earlier messages leave the view: said before
   });
 
@@ -89,7 +92,7 @@ describe("the session's context in the UI", () => {
     expect(e).toContain("if (seenFailures.get(id) !== task) { seenFailures.set(id, task);"); // not shown twice
     expect(e).toContain("if (state.compacting) return false;");
     // the 202: armed by task id; an end already in the open session's state is told from it, without "Compacting…"
-    const cp = fn("compactDialog");
+    const cp = fn("runCompact");
     expect(cp).toContain("compactPending.set(sid, r.task);");
     expect(cp).toContain("if (sid === current && lastState && !lastState.compacting && compactEnded(sid, r.task, lastState)) return;");
     // Stop aborts a running manual compaction: its end reads as cancelled, not as compacted
