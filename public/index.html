@@ -448,6 +448,12 @@
               <div><button id="sg-restart" class="btn btn-outline" type="button"><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="settings.restart.button"></span></button></div>
               <p id="sg-restart-msg" class="pv-meta" role="status" hidden></p>
             </section>
+            <!-- GET /api/version: piayn's version, the git commit of this checkout, Bun's version (app.js renderAbout) -->
+            <section id="sg-about-card" class="card st-card" aria-labelledby="sg-about-h">
+              <h3 id="sg-about-h" class="card-title" data-i18n="settings.about"></h3>
+              <dl id="sg-about" class="about-list"></dl>
+              <p id="sg-about-msg" class="pv-meta error" role="status" hidden></p>
+            </section>
           </div>
         </section>
       </div>

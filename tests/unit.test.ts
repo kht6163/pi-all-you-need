@@ -4070,6 +4070,7 @@ describe("Stage 2.2 provider", () => {
       // save: every model, files 600, no restart needed
       const saved = await post("/api/provider", { baseUrl: `${a.url}/v1`, apiKey: DUMMY });
       expect([saved.status, saved.j.configured, saved.j.modelCount, saved.j.keyStored, saved.j.model.current]).toEqual([200, true, 2, true, "fa-1"]);
+      expect(["added" in saved.j, "removed" in saved.j]).toEqual([false, false]); // a first save: no list before, no counts (2.5v)
       expect([mode(join(h, "data", "provider-key")), mode(join(h, "models.json")), mode(join(h, "data", "provider.json"))]).toEqual(["600", "600", "600"]);
       expect(JSON.parse(readFileSync(join(h, "models.json"), "utf8")).providers.cliproxyapi.apiKey).toBe("@piayn/stored-key");
       const me1 = (await call("/api/me")).j;
@@ -4086,12 +4087,14 @@ describe("Stage 2.2 provider", () => {
       expect(b.hits.length).toBe(0);
       const moved = await post("/api/provider", { baseUrl: b.url, apiKey: DUMMY2 });
       expect([moved.status, moved.j.model.current, moved.j.model.savedMissing]).toEqual([200, "fb-1", true]);
+      expect([moved.j.added, moved.j.removed]).toEqual([1, 2]); // fb-1 in, fa-1 and fa-2 out (2.5v)
       expect(await reply(id, "third", "B:model")).toContain("B:model:fb-1");
       // a slow answer keeps streaming through a refresh (the swap does not touch a running request)
       const slowSent = await post(`/api/sessions/${id}/messages`, { text: "SLOW_REPLY please" });
       expect(slowSent.status).toBe(202);
       await Bun.sleep(700);
-      expect((await post("/api/provider/refresh", {})).status).toBe(200);
+      const again = await post("/api/provider/refresh", {});
+      expect([again.status, again.j.added, again.j.removed]).toEqual([200, 0, 0]); // the same list (2.5v)
       let slow = "";
       for (let i = 0; i < 100; i++) { const st = (await call(`/api/sessions/${id}/state`)).j; const last = [...st.items].reverse().find((x: any) => x.type === "assistant"); if (!st.busy && last?.text.includes("w29")) { slow = last.text; break; } await Bun.sleep(100); }
       expect(slow).toContain("w29 end-of-reply");

@@ -3,16 +3,17 @@
 //   - exit 75 (RESTART_CODE: POST /api/restart, or SIGUSR2 to either process): at once;
 //   - any other exit after the server was up once (a crash, a start that fails after an edit to the code): after a
 //     backoff of 1 s, 2 s, 4 s, ... capped at 30 s; a run that lasted 60 s or more starts the count again.
-// It stops with the child's code when the child exits 0, exits 2 (usage) or 3 (PIAYN_HOME lock held), or fails before
+// It stops with the child's code when the child exits 0, exits 2 (usage), 3 (PIAYN_HOME lock held) or 4 (the port is
+// in use by another program, Stage 2.5v), or fails before
 // it was ever up (the "ready" IPC message after "piayn listening"): those do not fix themselves. SIGINT / SIGTERM /
-// SIGHUP are passed on to the child and this process exits once it has (0); a second one kills the child (SIGKILL).
+// SIGHUP are passed on to the child (SIGHUP as SIGTERM; the child also stops gracefully on SIGHUP of its own) and this process exits once it has (0); a second one kills the child (SIGKILL).
 // The child stops on its own when this process goes away (IPC "disconnect", see serve in server.ts).
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
 import type { Subprocess } from "bun";
 
 export const RESTART_CODE = 75;
-/** Exit codes that end supervision even after the server was up: usage errors and a held PIAYN_HOME lock. */
-export const FATAL_CODES: readonly number[] = [2, 3];
+/** Exit codes that end supervision even after the server was up: usage errors, a held PIAYN_HOME lock, a taken port. */
+export const FATAL_CODES: readonly number[] = [2, 3, 4];
 export const STABLE_MS = 60_000;
 export const MAX_BACKOFF_MS = 30_000;
 

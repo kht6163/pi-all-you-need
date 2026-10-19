@@ -246,6 +246,15 @@ export function readDefaultModel(v: any): DefaultModel | undefined {
   return out;
 }
 
+/** How a fetched model list differs from the one in use (Stage 2.5v; pi-pocket model-refresh.ts reports the same). */
+export type ListChanges = { added?: number; removed?: number };
+/** Counts of ids new in `after` and gone from `before`; undefined without a list before (a first save). */
+export function listChanges(before: readonly string[] | undefined, after: readonly string[]): { added: number; removed: number } | undefined {
+  if (!before) return undefined;
+  const b = new Set(before), a = new Set(after);
+  return { added: [...a].filter((id) => !b.has(id)).length, removed: [...b].filter((id) => !a.has(id)).length };
+}
+
 /** Holds the provider configuration, swaps it into the live model registry (hot reload) and serves the page's routes. */
 export class ProviderStore {
   status: "unconfigured" | "ready" | "error" = "unconfigured";
@@ -428,7 +437,7 @@ export class ProviderStore {
   }
 
   /** Save the address (+ key) and fetch the model list; nothing is written unless the fetch succeeds. */
-  async save(input: { baseUrl?: unknown; apiKey?: unknown }): Promise<{ warning?: string }> {
+  async save(input: { baseUrl?: unknown; apiKey?: unknown }): Promise<{ warning?: string } & ListChanges> {
     this.guard();
     this.busy = true;
     try {
@@ -451,6 +460,8 @@ export class ProviderStore {
       registerSecret(key, "provider API key");
       // provider-level headers of the current file (env references or harmless literals) stay, for the same address only
       const mapped = mapCatalog(cat.plain, cat.rich, base, keyRef, { headers: this.currentBase() === base ? this.raw?.headers : undefined });
+      // what this fetch changed, against the list in use (none before: no counts); for the page's "2 added, 1 removed"
+      const changes = listChanges(this.raw?.models.map((m) => m.id), mapped.json.providers[PROVIDER_ID].models.map((m: { id: string }) => m.id));
       try {
         this.backupHandWritten();
         if (newKey) writeFileAtomic(this.keyPath, `${JSON.stringify({ v: 1, baseUrl: base, apiKey: key })}\n`);
@@ -464,10 +475,13 @@ export class ProviderStore {
       this.lastError = undefined;
       const r = this.load();
       if (r.fatal || this.status !== "ready") this.opts.log(`provider reload after save: ${maskAll(String(r.fatal ?? this.error ?? this.status))}`);
-      this.opts.log(`provider saved: ${base}, ${mapped.count} models (${mapped.metadata}${cat.richError ? `, details unavailable: ${cat.richError}` : ""}${mapped.skipped ? `, ${mapped.skipped} invalid ids skipped` : ""})`);
-      return newKey && key.length < MIN_SECRET_LENGTH
-        ? { warning: `the key is shorter than ${MIN_SECRET_LENGTH} characters, so it is not masked in output and logs`, warningCode: "short_key", warningParams: { min: MIN_SECRET_LENGTH } }
-        : {};
+      this.opts.log(`provider saved: ${base}, ${mapped.count} models (${mapped.metadata}${cat.richError ? `, details unavailable: ${cat.richError}` : ""}${mapped.skipped ? `, ${mapped.skipped} invalid ids skipped` : ""}${changes ? `, ${changes.added} added, ${changes.removed} removed` : ""})`);
+      return {
+        ...changes,
+        ...(newKey && key.length < MIN_SECRET_LENGTH
+          ? { warning: `the key is shorter than ${MIN_SECRET_LENGTH} characters, so it is not masked in output and logs`, warningCode: "short_key", warningParams: { min: MIN_SECRET_LENGTH } }
+          : {}),
+      };
     } catch (e: any) {
       if (e instanceof ProviderError && e.code !== "busy") this.lastError = { code: e.code, message: e.message, ...(e.params ? { params: e.params } : {}) };
       throw e;
@@ -475,7 +489,7 @@ export class ProviderStore {
   }
 
   /** Fetch the list again with the saved address and key. */
-  async refresh(): Promise<{ warning?: string }> {
+  async refresh(): Promise<{ warning?: string } & ListChanges> {
     this.guard();
     const base = this.currentBase();
     if (!base || !this.currentKey()) throw new ProviderError("unconfigured", 400, "save an address and an API key first");

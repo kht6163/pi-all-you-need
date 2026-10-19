@@ -18,6 +18,7 @@ import { HIDDEN_PROVIDERS, preferredDefault, ProviderDirectory } from "./registr
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
+import { versionInfo } from "./version.ts";
 import { maskAll, maskAllClipped, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
@@ -249,6 +250,25 @@ export function normHostPort(v: string, defaultPort?: number): string | undefine
   } catch { return undefined; }
 }
 
+/** The port is taken (EADDRINUSE): `piayn serve` exits 4 with this message. */
+export class PortInUse extends Error {}
+/** A clear error for a failed listen: PortInUse for EADDRINUSE, else the code and Bun's message. */
+export function listenError(e: any, host: string, port: number): Error {
+  if (e?.code === "EADDRINUSE") return new PortInUse(`port ${port} on ${host} is already in use (is piayn already running? pick another with --port)`);
+  return new Error(`could not listen on ${host}:${port}: ${[e?.code, e?.message ?? String(e)].filter(Boolean).join(" ")}`);
+}
+/**
+ * Bind host:port once and let go at once: run before the agent opens and resumes interrupted work (as pi-pocket binds
+ * before opening its database, src/server/main.ts), so a server that cannot serve never starts resumed tool calls.
+ * Bun.serve's own failure (the port taken in between) is turned into the same error.
+ */
+export function checkPort(host: string, port: number) {
+  if (!port) return; // 0: any free port
+  let l: { stop: (force?: boolean) => void };
+  try { l = Bun.listen({ hostname: host, port, socket: { data() {} } }); } catch (e) { throw listenError(e, host, port); }
+  l.stop(true);
+}
+
 /** This process's id in /api/me (boot): the web UI's restart waits for a different one. */
 const BOOT_ID = crypto.randomUUID();
 const RATE_WINDOW_MS = Math.max(1000, Number(process.env.PIAYN_RATE_WINDOW_MS) || 60_000);
@@ -275,6 +295,7 @@ export async function serve(opts: ServeOptions) {
   const net: SandboxNet = opts.sandboxNet ?? DEFAULT_SANDBOX_NET;
   const lock = acquireLock(join(paths.data, "piayn.lock"));
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
+  try { checkPort(opts.host, opts.port); } catch (e) { lock.release(); throw e; }
 
   // Secrets the server knows (API key, $ENV header values) are registered and masked exactly wherever they appear.
   // No models.json yet is not an error: the server starts and the web UI's provider page sets it up. A broken one (bad
@@ -952,7 +973,30 @@ export async function serve(opts: ServeOptions) {
     return json(404, { error: "not found" });
   }
 
-  const server = Bun.serve({
+  let server: ReturnType<typeof Bun.serve>;
+  // Stops what serve() started, in order. Shared by shutdown() and the failed Bun.serve below (started = false: there is
+  // no server to stop yet, but resume has already restarted goal checks, title jobs and code-mode scripts).
+  const teardown = async (started: boolean) => {
+    clearInterval(pruneTimer);
+    clearInterval(revalidateTimer);
+    agent.activity.close();
+    offAuth();
+    authWatch?.close();
+    flows.close();
+    if (started) server.stop(true);
+    agent.closeGoals(); // (a goal check the sandbox stop kills is cut off, not counted: agent.ts shutdownCut)
+    agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
+    sandboxes.stop();
+    proxy?.close();
+    // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
+    // harness, at most 5 s (one may wait for a session lock)
+    await Promise.race([agent.settleTitles(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+    await agent.harness.close(context).catch(() => {});
+    // after the harness: a script still running is not decided by this (it resumes in the next process)
+    await agent.codemode.close().catch(() => {});
+    lock.release();
+  };
+  try { server = Bun.serve({
     hostname: opts.host,
     port: opts.port,
     idleTimeout: 60,
@@ -1039,6 +1083,11 @@ export async function serve(opts: ServeOptions) {
       if (url.pathname === "/api/logout" && req.method === "POST") {
         auth.endSession(cookieOf(req));
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
+      }
+      // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
+      if (url.pathname === "/api/version") {
+        if (req.method !== "GET") return json(405, { error: "method not allowed" });
+        return json(200, maskDeep(versionInfo()));
       }
       if (url.pathname === "/api/me" && req.method === "GET") {
         // model: the next message's model ("" when no provider is configured). vision: it takes images (attached images
@@ -1946,36 +1995,25 @@ export async function serve(opts: ServeOptions) {
       log("request error:", String((e as any)?.message ?? e));
       return new Response(JSON.stringify({ error: "internal error" }), { status: 500, headers: { "content-type": "application/json", "cache-control": "private, no-store" } });
     },
-  });
-  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
+  }); } catch (e) {
+    // the port was taken after checkPort: undo what started (resumed work stops as on a shutdown) and say why
+    await teardown(false);
+    throw listenError(e, opts.host, opts.port);
+  }
+  const ver = versionInfo();
+  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (version ${ver.version}${ver.commit ? ` ${ver.commit}` : ""}, auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
 
   let closing = false;
   const shutdown = async (sig: string, code = 0) => {
     if (closing) return;
     closing = true;
     log(`${sig}: shutting down`);
-    clearInterval(pruneTimer);
-    clearInterval(revalidateTimer);
-    agent.activity.close();
-    offAuth();
-    authWatch?.close();
-    flows.close();
-    server.stop(true);
-    agent.closeGoals(); // (a goal check the sandbox stop kills is cut off, not counted: agent.ts shutdownCut)
-    agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
-    sandboxes.stop();
-    proxy?.close();
-    // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
-    // harness, at most 5 s (one may wait for a session lock)
-    await Promise.race([agent.settleTitles(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
-    await agent.harness.close(context).catch(() => {});
-    // after the harness: a script still running is not decided by this (it resumes in the next process)
-    await agent.codemode.close().catch(() => {});
-    lock.release();
+    await teardown(true);
     process.exit(code);
   };
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
   process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGHUP", () => void shutdown("SIGHUP")); // the terminal closed (Bun's default would end it mid-write)
   if (supervised) {
     // SIGUSR2: a restart from outside (the supervisor passes its own SIGUSR2 on). The IPC channel: "ready" tells the
     // supervisor this start worked; its end (the supervisor was killed) stops this process instead of orphaning it.

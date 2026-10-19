@@ -1237,3 +1237,9 @@ code[data-path]:focus-visible{ outline:2px solid var(--accent); outline-offset:1
 .keys-list dt kbd{ margin:0; font-size:12px; color:var(--fg); }
 .keys-list dt .keys-sep{ font-size:12px; color:var(--fg-subtle); }
 .keys-list dd{ margin:0; color:var(--fg-muted); }
+
+/* Settings > General > About (Stage 2.5v): label / value rows from GET /api/version */
+.about-list{ display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 16px; margin:0; font-size:13px; }
+.about-list dt{ color:var(--fg-muted); }
+.about-list dd{ margin:0; font-family:var(--font-mono); overflow-wrap:anywhere; }
+.about-list dd.muted{ font-family:inherit; color:var(--fg-muted); }

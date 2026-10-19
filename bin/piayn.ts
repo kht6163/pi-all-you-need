@@ -27,13 +27,25 @@
 //     --thinking: the default level; each request uses the nearest level its model supports (clampThinkingLevel).
 //     --code-mode (env PIAYN_CODE_MODE): overrides the saved code mode (Settings > Models) for this process: off, on
 //         (scripts alongside the tools), only (scripts only), auto (per model, from CLIProxyAPI's tool_mode).
+//   piayn version | --version | -V      print the version (package.json + git commit + bun; src/version.ts)
+//   piayn help [command] | --help | -h  every command and option (src/cli-help.ts; kept in step with this file by
+//                                       tests/cli.test.ts). Both run before anything touches the filesystem.
+//   Exit codes: 0, 1 error, 2 bad option, 3 PIAYN_HOME lock held, 4 the port is in use (serve; PortInUse).
 // Global: --home DIR  (precedence: --home > $PIAYN_HOME > ~/.piayn)
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { earlyRequest, helpText } from "../src/cli-help.ts";
 import { ensureDirs, initHome, modelsJsonPath, resolvePaths } from "../src/home.ts";
 
 const argv = process.argv.slice(2);
+// --help / --version first: no home directory, no settings checks, no server module.
+const early = earlyRequest(argv);
+if (early) {
+  if ("version" in early) { const { versionLine } = await import("../src/version.ts"); process.stdout.write(`${versionLine()}\n`); }
+  else process.stdout.write(helpText(early.help));
+  process.exit(0);
+}
 const cmd = argv[0] && !argv[0].startsWith("--") ? argv[0] : "serve";
 const flag = (name: string, def?: string) => {
   const i = argv.indexOf(`--${name}`);
@@ -45,7 +57,7 @@ const flag = (name: string, def?: string) => {
 const fail = (msg: string, code = 1): never => { console.error(`piayn: ${msg}`); process.exit(code); };
 
 // Validate the command before anything touches the filesystem: a typo must not create a home directory.
-if (!["init", "token", "serve", "import-pi-auth"].includes(cmd)) fail(`unknown command "${cmd}" (use init, token, serve or import-pi-auth; see the header of bin/piayn.ts)`, 2);
+if (!["init", "token", "serve", "import-pi-auth"].includes(cmd)) fail(`unknown command "${cmd}" (use serve, init, token, import-pi-auth, version or help; see piayn --help)`, 2);
 // Removed in Stage 2.1i with the default project (PIAYN_WORKSPACE is simply ignored): projects are added in the web UI.
 if (argv.includes("--workspace")) fail("--workspace was removed: there is no default project any more; add project folders in the web UI", 2);
 
@@ -54,7 +66,11 @@ let sandboxNet: "proxy" | "allowlist" | "off" | undefined; // undefined: DEFAULT
 let thinking = "off";
 let codeMode: string | undefined;
 let authMode: "off" | "token" = "off";
+let port = 8788;
 if (cmd === "serve") {
+  const p = flag("port", process.env.PIAYN_PORT || undefined) ?? "8788";
+  if (!/^\d{1,5}$/.test(p) || Number(p) > 65535) fail(`--port must be a number from 0 to 65535 (got ${p})`, 2);
+  port = Number(p);
   const { parseAuthMode } = await import("../src/server.ts");
   try { authMode = parseAuthMode(flag("auth", process.env.PIAYN_AUTH || undefined)); } catch (e: any) { fail(e.message, 2); } // flag > env > "off"
   const net = flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined);
@@ -122,10 +138,11 @@ if (cmd === "init") {
 } else if (cmd === "serve") {
   const { serve } = await import("../src/server.ts");
   const { LockHeld } = await import("../src/lock.ts");
+  const { PortInUse } = await import("../src/server.ts");
   try {
     await serve({
       host: flag("host", process.env.PIAYN_HOST ?? "127.0.0.1")!,
-      port: Number(flag("port", process.env.PIAYN_PORT ?? "8788")),
+      port,
       home,
       // --model / PIAYN_MODEL pin the model; without them the provider page's choice (or its default) applies
       modelId: flag("model") ?? (process.env.PIAYN_MODEL || undefined),
@@ -142,10 +159,11 @@ if (cmd === "init") {
       supervised: process.env.PIAYN_SUPERVISED === "1", // set by --supervise for its child (POST /api/restart)
     });
   } catch (e: any) {
-    fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : 1);
+    fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : e instanceof PortInUse ? 4 : 1);
   }
 } else {
-  fail("usage: piayn init [--import-pi [--force]] | piayn token | piayn import-pi-auth [--providers id,...] [--include-oauth] [--force] | piayn serve [--host H] [--port P] [--model PROVIDER/ID|ID] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max] [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie] [--supervise]   (global: --home DIR)", 2);
+  process.stderr.write(helpText());
+  process.exit(2);
 }
 
 /**

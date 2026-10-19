@@ -84,7 +84,7 @@ const MAX_ATTACH = 10;
 // holds the key, only whether one is stored).
 let page = "chat", providerReady = true, provider = null, pvBusy = false, pvModelBusy = false, pvSig = "", pvLocalError = "", pvLastQ = null, pvGroupOpen = false;
 const rowById = new Map(); // model id -> its row in the list (never looked up with a selector built from a server id)
-const { normalizeBaseUrl, providerErrorText, providerWarningText, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom } = window.PiaynLib;
+const { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, aboutRows, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom } = window.PiaynLib;
 
 // crypto.randomUUID needs a secure context (https or localhost); over plain http on the Tailscale IP it is undefined.
 // crypto.getRandomValues works everywhere, so build a v4 UUID from it.
@@ -192,6 +192,7 @@ function relocalize() {
   if (page === "settings" && settingsTab === "projects") renderSettingsProjects();
   if (spMsg) setSpMsg(spMsg.fn, spMsg.kind);
   if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind);
+  renderAbout(); // its labels
   renderConfirm(); // the open confirmation, if any
   renderCtxDialog(); // the open context dialog, if any (its typed text stays)
   syncLaunchBtn(); relocalizeLauncher(); // the launcher's button and, when open, its rows (its typed query stays); the "?" list
@@ -3333,7 +3334,7 @@ function selectTab(tab, focus) {
   if (tab === "providers") loadProvider();
   else if (tab === "models") loadSettingsModels();
   else if (tab === "projects") loadSettingsProjects();
-  else syncSettingsGeneral();
+  else { syncSettingsGeneral(); loadAbout(); }
   syncHash(); // #settings/<tab> (written once the back stack's own go(-n) has landed, if one is under way)
 }
 /** Closes the dialog without touching the history (Back, an edited URL, or a session opened while it is open). */
@@ -3612,7 +3613,8 @@ async function pvRequest(path, body, btn) {
     const m = $("pv-meta");
     m.className = "pv-meta ok";
     const warning = providerWarningText(res);
-    m.textContent = t("pv.loaded", { count: Number(res.modelCount) || 0, model: modelLabel(res.model && res.model.current, res.models) }) + (warning ? ` · ${warning}` : "");
+    const changed = listChangesText(res); // what this fetch added / removed (none on a first save)
+    m.textContent = t("pv.loaded", { count: Number(res.modelCount) || 0, model: modelLabel(res.model && res.model.current, res.models) }) + (changed ? ` · ${changed}` : "") + (warning ? ` · ${warning}` : "");
     if (!wasReady && providerReady) $("pv-start").hidden = false;
     const sel = rowById.get(selectedModel());
     pvRefocus(sel && !sel.hidden ? sel.querySelector("input") : btn);
@@ -4680,6 +4682,30 @@ $("sg-keys").onclick = () => openKeys();
 radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
 radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));
 syncSettingsGeneral();
+
+// -- settings > general > about (Stage 2.5v): GET /api/version (package.json version, git commit, Bun), fetched the
+// first time the tab shows (a restart reloads the page, so once per page); a failure is retried on the next visit.
+let aboutInfo = null, aboutFailed = false, aboutLoading = false;
+function renderAbout() {
+  const dl = $("sg-about");
+  dl.replaceChildren();
+  for (const [key, value, muted] of aboutRows(aboutInfo)) {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = t(key);
+    dd.textContent = value;
+    if (muted) dd.className = "muted";
+    dl.append(dt, dd);
+  }
+  const msg = $("sg-about-msg");
+  msg.hidden = !aboutFailed;
+  msg.textContent = aboutFailed ? t("about.loadFailed") : "";
+}
+async function loadAbout() {
+  if (aboutInfo || aboutLoading) return;
+  aboutLoading = true;
+  try { aboutInfo = await api("/api/version"); aboutFailed = false; } catch (err) { if (err.message !== "unauthorized") aboutFailed = true; } finally { aboutLoading = false; }
+  renderAbout();
+}
 
 // -- settings > models: session titles (Stage 2.5r, src/titles.ts): by the first message (off) or written by the
 // session's model after its first answer (on), from GET /api/models (autoTitles). Saved on the server (POST

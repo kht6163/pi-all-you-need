@@ -1752,6 +1752,29 @@
     if (code === "thinking_unused") return t("pv.warn.thinking_unused", { level: String(p.level || "") });
     return res.warning ? String(res.warning) : "";
   }
+  /**
+   * What a list fetch changed (POST /api/provider[/refresh] added / removed, Stage 2.5v): "2 added, 1 removed", "no
+   * changes", or "" when the response has no counts (a first save, an older server).
+   */
+  function listChangesText(res) {
+    const n = (v) => (Number.isInteger(v) && v >= 0 ? v : undefined);
+    const added = n(res && res.added), removed = n(res && res.removed);
+    if (added === undefined || removed === undefined) return "";
+    return added || removed ? t("pv.changes", { added, removed }) : t("pv.noChanges");
+  }
+  /**
+   * Settings > General > About rows from GET /api/version: [text key, value, muted]. A missing commit shows
+   * about.noCommit (muted); values are short strings (anything else is dropped).
+   */
+  function aboutRows(v) {
+    const s = (x) => (typeof x === "string" && x && x.length <= 80 ? x : "");
+    if (!v || !s(v.version)) return [];
+    return [
+      ["about.version", s(v.version), false],
+      ["about.commit", s(v.commit) || t("about.noCommit"), !s(v.commit)],
+      ...(s(v.bun) ? [["about.bun", s(v.bun), false]] : []),
+    ];
+  }
   /** Context window for a tag: 1000000 -> "1M", 1500000 -> "1.5M", 272000 -> "272K"; nothing for 0 / missing. */
   function fmtContext(n) {
     const v = Number(n) || 0;
@@ -3181,7 +3204,7 @@
     return String(keys).split(" ").map((k) => (k === "…" ? [k, false] : [k === "Mod" ? (mac ? "⌘" : "Ctrl") : k, true]));
   }
 
-  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, applyTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, applyTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, aboutRows, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,

@@ -113,6 +113,12 @@
     "settings.busyHint": "How a message sent with Enter while the agent works is delivered. Same setting as the toggle above the composer.",
     "settings.restart": "Restart server",
     "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
+    "settings.about": "About",
+    "about.version": "Version",
+    "about.commit": "Commit",
+    "about.bun": "Bun",
+    "about.noCommit": "(not a git checkout)",
+    "about.loadFailed": "Could not load the version",
     "settings.restart.button": "Restart", // SHORT
     "settings.restart.title": "Restart the server?",
     "settings.restart.confirm": "Restart the server? Answers being written are interrupted and continue after the restart.",
@@ -343,6 +349,8 @@
     "pv.emptyList": "Enter the address and key and press ‘Load models’; the models appear here.",
     "pv.noMatch": "No models match ‘{query}’",
     "pv.loaded": "{count, plural, one {Loaded # model} other {Loaded # models}}. Default model: {model}",
+    "pv.changes": "{added} added, {removed} removed",
+    "pv.noChanges": "no changes",
     "pv.hiddenConfirm": "{model} is not a chat model (image, voice or video). The next message of every session may fail. Make it the default model?",
     "pv.hiddenTitle": "Not a chat model",
     "pv.hiddenYes": "Make default", // SHORT

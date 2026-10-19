@@ -12,7 +12,16 @@ Pinned: `@earendil-works/pi-durable@1.3.0`, `@earendil-works/pi-ai@1.3.0`, `@ear
 ```bash
 bun install --frozen-lockfile
 bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
+bun bin/piayn.ts --help                                  # every command and option (piayn help serve: one command's)
+bun bin/piayn.ts --version                               # e.g. "piayn 0.2.0 (e15bfb4, bun 1.4.3)"
 ```
+
+`piayn --help` / `piayn help [command]` / `piayn <command> --help` and `piayn --version` / `piayn version` / `-V`
+(package.json's version, the git commit of this checkout when there is one, Bun's version; also in Settings > General >
+**정보** and `GET /api/version`) never create a home directory. A port that is already taken stops `serve` with
+"port N on HOST is already in use" and **exit 4**, before anything else starts (exit codes: 1 error, 2 bad option or
+`--port` outside 0–65535, 3 the home is in use by another piayn, 4 the port is in use). SIGINT, SIGTERM and **SIGHUP**
+(the terminal closed) all stop the server gracefully (exit 0).
 
 Open `http://127.0.0.1:8788/`. With no provider set up the UI opens **settings > providers** (설정 > 프로바이더): pick a
 provider and press **API 키** (paste a key) or **…(으)로 로그인** (sign in with a subscription such as Claude Pro/Max,
@@ -101,8 +110,8 @@ exec "$(bun -e 'console.log(process.execPath)')" bin/piayn.ts serve --host <your
 arguments and `PIAYN_SUPERVISED=1`). The child is started again **at once** when it exits 75 (a restart asked for by
 `POST /api/restart`, Settings > General > **서버 다시 시작**, or `kill -USR2` of either process) and **after a crash** with a
 backoff of 1 s, 2 s, 4 s, … up to 30 s (a run of 60 s or more starts the count again; `PIAYN_SUPERVISE_BACKOFF_MS`
-changes the first step, for tests). It stops with the child's code when the child exits 0, exits 2 (bad arguments) or 3
-(the home is locked by another piayn), or fails before its first start completed. Ctrl+C / SIGTERM / SIGHUP go to the
+changes the first step, for tests). It stops with the child's code when the child exits 0, exits 2 (bad arguments), 3
+(the home is locked by another piayn) or 4 (the port is in use), or fails before its first start completed. Ctrl+C / SIGTERM / SIGHUP go to the
 child and the supervisor exits once it has (a second one kills it); a child whose supervisor is gone stops too. Without
 `--supervise` the restart route answers 409 `not_supervised` and the settings card is hidden. `PIAYN_SUPERVISED=1`
 counts only together with the supervisor's IPC channel, so the variable left in a shell does not turn restarts on.
@@ -727,7 +736,8 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
     the same setting as the toggle above the composer). These three are kept in this browser's `localStorage` only.
     Under `serve --supervise` (`/api/me` `supervised`) a **서버 다시 시작** card: after a confirmation it calls
     `POST /api/restart`, waits for a new process (`/api/me` `boot` changes; 60 s at most) and reloads that page (other
-    open tabs and devices only reconnect; reload them by hand).
+    open tabs and devices only reconnect; reload them by hand). An **정보** (About) card shows piayn's version, the git
+    commit and Bun's version (`GET /api/version`).
   **Nothing configured**: the UI opens settings > providers on load (the URL is replaced, so Back never lands on a view
   that cannot send), the gear carries a dot, the footer says "모델 미설정",
   the empty view offers "프로바이더 설정하기", and the composer shows "프로바이더가 설정되지 않아 메시지를 보낼 수
@@ -944,10 +954,11 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | Route | |
 |---|---|
 | `POST /api/login` `{token}` / `POST /api/logout` | cookie session (`--auth token`; 404 with auth off) |
+| `GET /api/version` | `{version, commit?, bun}`: package.json's version, the git commit of the checkout (short; absent outside a git checkout), Bun's version; read once per process, no paths. 405 for other methods |
 | `GET /api/me` | `{ok, auth, supervised, boot, model, thinking, sandboxNet, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts); the UI skips the login screen when it answers (always with auth off) |
 | `GET /api/provider` | provider page state, never the key: `{configured, status, error?, lastError?, source: "stored"\|"env"\|"none", envVar?, keyStored, managed, baseUrl, fetchedAt, modelCount, metadata, model: {current, saved, pinned, source, available, savedMissing}, models: [{id, name, ownedBy, api, reasoning, vision, contextWindow, hidden}], managedExternally, busy}` |
 | `POST /api/provider` `{baseUrl, apiKey?}` | save the address (+ key) and fetch the models; nothing is written unless the fetch succeeds. Without `apiKey` the stored one is reused for the **same** address only. Body ≤ 4 KB. **200** `{ok, …state, warning?, warningCode?, warningParams?}` (`short_key` `{min}`); **400** `invalid_url` / `bad_key` / `key_required` / invalid JSON; **409** `busy` / `managed_externally`; **502** `unreachable` / `unauthorized` / `redirect` / `http_error` / `too_large` / `bad_json` / `bad_shape` / `empty`; **504** `timeout` (each with an English `error`, never upstream text, and `params` where the UI text needs values: `http_error` `{status}`, `timeout` `{seconds}`, `key_required` `{baseChanged}`, `model_pinned` `{model}`). A failed fetch keeps the last good list (`lastError`) |
-| `POST /api/provider/refresh` `{}` | fetch again with the saved address and key (body ≤ 1 KB); 400 `unconfigured`, otherwise as above |
+| `POST /api/provider/refresh` `{}` | fetch again with the saved address and key (body ≤ 1 KB); 400 `unconfigured`, otherwise as above. Both this and `POST /api/provider` add `added` / `removed` (model ids new in / gone from the list in use; absent on a first save), shown after the loaded line as "2 added, 1 removed" or "no changes" |
 | `POST /api/provider/model` `{model}` | default model for the next message of every session (`null`: automatic). Body ≤ 1 KB. **200** `{ok, model, warning?, warningCode?, warningParams?}` (`thinking_unused` `{level}`); 400 `unknown_model`; 409 `model_pinned` (`--model` / `PIAYN_MODEL`) / `managed_externally` |
 | `GET /api/providers` | `{providers: [{id, name, kind: "custom"\|"builtin", configured, source: "stored"\|"env"\|"ambient"\|null, sourceLabel (an env var NAME at most), authType, apiKeyLogin, oauth: {label, subscription}\|null, needsSignIn, modelCount, legacy, extra: "azure"\|"cloudflare"\|"bedrock"\|"vertex"\|null}], sweep: {at, running}, anyConfigured}`; CLIProxyAPI first. Starts a background sign-in check when the last one is over 10 minutes old |
 | `POST /api/providers/check` `{}` | checks the stored subscription sign-ins now (20 s budget; `sweep.timedOut` when some are still running), then the same body |
