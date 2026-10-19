@@ -1193,7 +1193,7 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, toolHunks, toolOpen, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1338,7 +1338,7 @@ function fillAnswer(n, item) {
   // after a language switch: rebuild every block (code blocks carry translated copy / fold labels)
   const loc = I18N.locale(), relabel = n.__locale !== loc;
   if (relabel) { n.__locale = loc; body.replaceChildren(); }
-  fillMarkdown(body, item.text);
+  fillMarkdown(body, item.text, current);
   n.__text = item.text;
   let bar = n.querySelector(":scope > .answer-actions");
   if (item.live) { if (bar) bar.remove(); return; }
@@ -1395,14 +1395,17 @@ function fillThinking(n, item) {
 // streams, only blocks whose source changed are replaced, so finished paragraphs and code blocks stay untouched; code
 // blocks whose source is unchanged are not even rebuilt (renderMarkdown gets the shown sources and returns __same
 // stand-ins for them), so only the streaming fence is highlighted again on each tick.
-function fillMarkdown(n, text) {
+// An image path in an answer (Stage 2.5m: ![alt](shot.png)) loads through the viewer's raw route, relative to the session's
+// folder (sid); a click opens it in the viewer.
+function fillMarkdown(n, text, sid) {
   const old = Array.from(n.childNodes);
-  const blocks = renderMarkdown(document, text, old.map((o) => o.__src));
+  const image = sid ? (p) => viewUrl(sid, p, true) : undefined;
+  const blocks = renderMarkdown(document, text, old.map((o) => o.__src), { image });
   blocks.forEach((b, i) => {
     if (b.__same) return; // same source as old[i] (which exists: its __src was in prev): keep it
     if (!old[i]) n.append(b);
     // a replaced code block keeps the user's expanded fold: through streaming ticks and when its fence closes
-    else if (old[i].__src !== b.__src) { carryFold(old[i], b); old[i].replaceWith(b); }
+    else if (old[i].__src !== b.__src) { carryFold(old[i], b); carryImages(old[i], b); old[i].replaceWith(b); }
   });
   for (const extra of old.slice(blocks.length)) extra.remove();
 }
@@ -1545,6 +1548,8 @@ function fillTool(n, item) {
   if (sm.chip) parts.push(el("span", "chip", sm.chip));
   if (sm.count) { const c = el("span", "count"); c.append(el("span", "add", `+${sm.count.add}`), " ", el("span", "del", `−${sm.count.del}`)); parts.push(c); }
   if (sm.badge) parts.push(el("span", `badge badge-${sm.tone}`, sm.badge));
+  // images the tool returned (Stage 2.5m): counted on the summary, so a folded card says it has them
+  if (item.images > 0) { const c = el("span", "img-count"); c.append(icon("image"), el("span", "", t("tool.images", { count: item.images }))); parts.push(c); }
   parts.push(icon("chevron", "chev"));
   s.replaceChildren(...parts);
   s.title = sm.target;
@@ -1559,6 +1564,7 @@ function fillTool(n, item) {
     const head = hunks.length ? [diffView(hunks)] : item.name === "bash" || item.name === "read" ? [] : [el("pre", "args", JSON.stringify(item.args ?? {}, null, 2))];
     body.replaceChildren(...head, ...(pre ? [pre] : []));
   }
+  syncToolImages(body, item);
   const out = toolOutput(body, item);
   let pre = body.querySelector(".term");
   if (!pre) pre = body.appendChild(el("pre", "term"));
@@ -1572,7 +1578,20 @@ function fillTool(n, item) {
 function toolOutput(body, item) {
   const full = body.__full && body.__full.id === item.resultEntryId ? body.__full : null;
   if (full) return full.cut ? `${full.text}\n${t("tool.fullCut")}` : full.text;
-  return item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" ? "" : t("tool.noOutput"));
+  return item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" || item.images > 0 ? "" : t("tool.noOutput"));
+}
+// The images a tool returned (Stage 2.5m; item.images, GET /api/sessions/:id/image/<resultEntryId>/<n>): thumbnails
+// above the output (PiaynLib.toolImages), each opening the full image; rebuilt only when the result or the language changes.
+function syncToolImages(body, item) {
+  const sig = item.images > 0 && typeof item.resultEntryId === "number" ? `${current}:${item.resultEntryId}:${item.images}:${I18N.locale()}` : "";
+  let row = body.querySelector(":scope > .tool-images");
+  if (body.__imgs === sig && (!sig || row)) return;
+  body.__imgs = sig;
+  if (row) row.remove();
+  row = sig ? toolImages(document, current, item) : null;
+  if (!row) return;
+  const pre = body.querySelector(":scope > .term");
+  if (pre) pre.before(row); else body.append(row);
 }
 function syncFullButton(body, item) {
   const can = !!item.truncated && typeof item.resultEntryId === "number" && !(body.__full && body.__full.id === item.resultEntryId);
@@ -5055,7 +5074,7 @@ async function deleteProject(p, from) {
 // too large (its size). #viewer is a modal like #confirm, full screen on phones: Esc / the backdrop / Close close it,
 // Tab stays inside. Paths in answers (inline code that looksLikePath, marked by lib.js) and the read / write / edit
 // cards' paths open it (a delegated click on #log); a path in a viewed Markdown file opens relative to that file.
-const { markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, highlightFile } = window.PiaynLib;
+const { markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, highlightFile, toolImages } = window.PiaynLib;
 const PATH_TOOLS = new Set(["read", "write", "edit"]);
 let fv = null; // { sid, path (as asked), line, view (the FileView) | null, error: () => text | null, source, opener }
 function openFileViewer(path, line = 0) {
@@ -5128,7 +5147,9 @@ function fileViewBody(v) {
   if (!text) return [el("p", "fv-note", t("viewer.emptyFile"))];
   if (isMarkdown(v.lang) && !fv.source) {
     const md = el("div", "md fv-md");
-    md.append(...renderMarkdown(document, text));
+    // an image path in it is relative to the file's folder, like a path in it (the click handler below)
+    const base = dirOf(v.path);
+    md.append(...renderMarkdown(document, text, undefined, { image: (p) => viewUrl(fv.sid, fromBase(base, p), true) }));
     return [md];
   }
   const pre = el("pre", "fv-code"), code = el("code");
@@ -5174,7 +5195,7 @@ $("fv-body").addEventListener("click", (e) => {
 });
 $("viewer").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeFileViewer(); }
-  else if ((e.key === "Enter" || e.key === " ") && !e.repeat && e.target.matches && e.target.matches("code[data-path]")) { e.preventDefault(); e.target.click(); }
+  else if ((e.key === "Enter" || e.key === " ") && !e.repeat && e.target.matches && e.target.matches("code[data-path], img[data-path]")) { e.preventDefault(); e.target.click(); }
   else if (e.key === "Tab") {
     const f = [...$("fv-panel").querySelectorAll("button, a[href], input, select, textarea, [tabindex]")].filter((x) => !x.disabled && !x.closest("[hidden]") && x.getClientRects().length);
     if (!f.length) return;
@@ -5194,7 +5215,7 @@ function openPathFrom(e, p) {
 }
 $("log").addEventListener("keydown", (e) => {
   if ((e.key !== "Enter" && e.key !== " ") || e.repeat || e.isComposing) return;
-  const p = e.target.closest && e.target.closest("code[data-path]");
+  const p = e.target.closest && e.target.closest("code[data-path], img[data-path]");
   if (p && !p.closest("a")) openPathFrom(e, p);
 });
 

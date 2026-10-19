@@ -195,6 +195,9 @@
     "tool.showFullFailed": "전체 출력을 불러오지 못했어요: {error}",
     "tool.fullCut": "(앞부분 1 MB만 보여요)",
     "tool.callCut": "(마지막 2,000자만 보여요)",
+    "tool.image": "이미지 {n}",
+    "tool.imageFailed": "이미지 {n}: 보여 줄 수 없어요",
+    "tool.images": "{count, plural, other {이미지 #개}}", // SHORT
     "toolGroup.read": "{count, plural, other {파일 #개 읽음}}",
     "toolGroup.edit": "{count, plural, other {파일 #개 수정}}",
     "toolGroup.write": "{count, plural, other {파일 #개 작성}}",

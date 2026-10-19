@@ -9,7 +9,7 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
-import { containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
@@ -21,7 +21,7 @@ import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
-import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
+import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 
 export const context = BACKGROUND_CONTEXT;
 
@@ -1943,7 +1943,11 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
       // new line 12, `-12 text` removed from old line 12, ` 12 text` unchanged, a `...` line for left-out lines; the
       // client's PiaynLib.parseEditDiff reads it). Only a successful edit has one; never details.patch (the same again).
       const diff = tool?.name === "edit" && !message.isError && typeof message.details?.diff === "string" && message.details.diff !== "" ? { diff: message.details.diff } : {};
-      if (tool) Object.assign(tool, { status, output }, diff, entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid } : {}, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+      // images (Stage 2.5m): how many image parts the result holds (a read of a png); only the count goes into the state,
+      // the bytes come from GET /image/<resultEntryId>/<n> (toolResultImage). Only with a result entry id to load them by.
+      const imgs = Array.isArray(message.content) ? Math.min(MAX_TOOL_IMAGES, message.content.filter((p: any) => p?.type === "image").length) : 0;
+      const ids = entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid, ...(imgs ? { images: imgs } : {}) } : {};
+      if (tool) Object.assign(tool, { status, output }, diff, ids, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
     } else if (entry.kind === "pi.compaction") {
       // the summary the model now sees in place of the older messages: shown folded under the note
       const summary = compactionSummary(entry);
@@ -2180,4 +2184,39 @@ export async function toolResultText(conv: any, entryId: number): Promise<{ entr
   if (!entry || Number(entry.id) !== entryId || entry.kind !== "pi.tool-result" || !message) return undefined;
   const { text, truncated } = maskAllClipped(textOf(message.content));
   return { entryId, toolCallId: maskAll(String(message.toolCallId ?? "")), text, truncated };
+}
+
+// ---- images a tool returned (Stage 2.5m; adapted from pi-pocket (MIT) transcripts.ts entryImage and the
+// GET /api/c/:id/image/:entry/:index route): a tool result's image parts (pi-durable's read of a png/jpeg/gif/webp
+// returns one) are shown as thumbnails; the state only says how many (item.images), the bytes come from here.
+/** Image parts shown per tool result (the rest are not linked). */
+export const MAX_TOOL_IMAGES = 8;
+/** Largest image served (decoded bytes): the upload cap, as the raw route's. */
+export const TOOL_IMAGE_MAX_BYTES = UPLOAD_MAX_BYTES;
+
+/**
+ * The `n`th image part of one stored tool result (GET /api/sessions/:id/image/:entryId/:n), as bytes and the type its
+ * magic number says (png/jpeg/gif/webp; never SVG, whatever mimeType the part claims). undefined for an id that is not
+ * one of this conversation's tool results, an index past its images (or MAX_TOOL_IMAGES), data that is not strict
+ * base64, an image over TOOL_IMAGE_MAX_BYTES, bytes that are no known image, or bytes holding a known secret (image
+ * bytes cannot be masked: refused, as the raw route does).
+ */
+export async function toolResultImage(conv: any, entryId: number, n: number, log?: (l: string) => void): Promise<{ bytes: Uint8Array; mime: ImageMime } | undefined> {
+  if (!Number.isSafeInteger(entryId) || entryId < 1 || !Number.isSafeInteger(n) || n < 0 || n >= MAX_TOOL_IMAGES) return undefined;
+  const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
+  const entry = page.items?.[0];
+  const message = entry?.model?.[0];
+  if (!entry || Number(entry.id) !== entryId || entry.kind !== "pi.tool-result" || !Array.isArray(message?.content)) return undefined;
+  const part = message.content.filter((p: any) => p?.type === "image")[n];
+  const data = part?.data;
+  // strict base64 (Buffer.from would skip anything else), its length checked before decoding
+  if (typeof data !== "string" || data.length % 4 !== 0 || data.length > Math.ceil(TOOL_IMAGE_MAX_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return undefined;
+  const bytes = new Uint8Array(Buffer.from(data, "base64"));
+  const mime = sniffImage(bytes);
+  if (!mime || bytes.length > TOOL_IMAGE_MAX_BYTES) return undefined;
+  if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) {
+    log?.(`tool image refused: contains a known secret (${bytes.length} bytes)`);
+    return undefined;
+  }
+  return { bytes, mime };
 }

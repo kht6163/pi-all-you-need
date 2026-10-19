@@ -758,6 +758,20 @@
         out.push(k);
         i = j + n; continue;
       }
+      // ![alt](src) (Stage 2.5m): a local image path renders inline (mdImage), anything else as a link or text
+      if (c === "!" && text[i + 1] === "[" && depth < 4) {
+        const close = closeAt = ahead(closeAt, "](", i + 2);
+        const nl = nlAt = ahead(nlAt, "\n", i);
+        const open = openAt = ahead(openAt, "[", i + 2);
+        if (close > i && (nl < 0 || nl > close) && (open < 0 || open >= close)) {
+          const end = parenAt = ahead(parenAt, ")", close + 2);
+          if (end > 0 && (nl < 0 || nl > end)) {
+            flush();
+            out.push(mdImage(doc, text.slice(i + 2, close), text.slice(close + 2, end).trim().replace(/\s+"[^"]*"$/, "").replace(/^<|>$/g, "")));
+            i = end + 1; continue;
+          }
+        }
+      }
       if (c === "[" && depth < 4) {
         const close = closeAt = ahead(closeAt, "](", i + 1);
         const nl = nlAt = ahead(nlAt, "\n", i);
@@ -811,6 +825,55 @@
     }
     flush();
     return out;
+  }
+
+  // ---- images in Markdown (Stage 2.5m; after pi-pocket (MIT) web/ui.js imageSource / Thumb) --------------------------
+  // Only a local file of the project shows inline, through the viewer's raw route (GET /raw?path=: confined to the project,
+  // sniffed png/jpeg/gif/webp, never SVG): the page's CSP (img-src 'self' data:) would block a web image anyway, and an
+  // answer must not make the browser fetch a URL (no tracking pixel, no data sent out in a query). A web image shows as a
+  // link, a data: or other URL as its alt text. renderMarkdown's opts.image maps a path to the URL (answers: the session's
+  // folder; a viewed Markdown file: its own folder); without it an image path shows as a path chip that opens the viewer.
+  /** Extensions shown as an inline image (the raw route's types). */
+  const MD_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+  /** The path of a local image source (relative, absolute or file://), decoded; undefined for a URL, "~", "" or junk. */
+  function localImagePath(src) {
+    let v = String(src ?? "").trim();
+    if (/^file:\/\//i.test(v)) v = v.replace(/^file:\/\/(localhost)?/i, "");
+    else if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(v)) return undefined;
+    try { v = decodeURIComponent(v); } catch { /* keep it as written */ }
+    if (!v || v.length > 1024 || v.startsWith("~") || /[\x00-\x1f\x7f]/.test(v) || !/[^/]/.test(v)) return undefined;
+    return v;
+  }
+  let mdImageUrl; // renderMarkdown's opts.image while it renders (synchronous)
+  /** One ![alt](src): <img data-path> (a click opens the viewer), a path chip if it cannot load, else a link / text. */
+  function mdImage(doc, alt, src) {
+    const path = localImagePath(src);
+    const ext = path ? (/\.([A-Za-z0-9]+)$/.exec(path)?.[1] ?? "").toLowerCase() : "";
+    const url = path && MD_IMAGE_EXTS.has(ext) && mdImageUrl ? mdImageUrl(path) : undefined;
+    const label = alt.trim();
+    if (url) {
+      const img = doc.createElement("img");
+      img.className = "md-img";
+      img.setAttribute("src", url);
+      img.setAttribute("alt", label || path);
+      img.setAttribute("loading", "lazy");
+      img.setAttribute("decoding", "async");
+      markPath(img, path);
+      // a file that is gone or not an image: its path instead, still opening the viewer (which says what it is)
+      img.addEventListener("error", () => { if (!img.parentNode) return; const chip = pathChip(doc, label || path, path); chip.__imgSrc = url; img.replaceWith(chip); }, { once: true });
+      return img;
+    }
+    if (path) return pathChip(doc, label || path, path);
+    const href = safeHref(String(src ?? "").trim().replace(/^<|>$/g, ""));
+    if (href) return link(doc, href, [doc.createTextNode(label || href)]);
+    return doc.createTextNode(label);
+  }
+  function pathChip(doc, label, path) {
+    const k = doc.createElement("code");
+    k.className = "md-img-path";
+    k.textContent = label;
+    markPath(k, path);
+    return k;
   }
 
   const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
@@ -896,6 +959,25 @@
   /** A block replaced by a re-render (its source changed) keeps a fold the user set by hand (open or closed). */
   function carryFold(oldNode, newNode) {
     if (oldNode && newNode && oldNode.__fold && oldNode.__fold.user && newNode.__fold && oldNode.dataset) setFold(newNode, oldNode.dataset.fold === "open", true);
+  }
+  /**
+   * A rebuilt Markdown block (a streaming answer's paragraph, every tick) keeps the images it already showed (Stage
+   * 2.5m): each new img.md-img whose src an image of the old block had takes that node's place (loaded, loading, or the
+   * path chip it became when it failed: `__imgSrc`), so the image is neither requested again (the raw route is no-store)
+   * nor flickers.
+   */
+  function carryImages(oldNode, newNode) {
+    if (!oldNode || !newNode || !oldNode.querySelectorAll || !newNode.querySelectorAll) return;
+    const had = new Map();
+    for (const n of oldNode.querySelectorAll("img.md-img, code.md-img-path")) {
+      const src = n.nodeName === "IMG" ? n.getAttribute("src") : n.__imgSrc;
+      if (src && !had.has(src)) had.set(src, n);
+    }
+    if (!had.size) return;
+    for (const img of newNode.querySelectorAll("img.md-img")) {
+      const src = img.getAttribute("src"), keep = had.get(src);
+      if (keep) { had.delete(src); img.replaceWith(keep); }
+    }
   }
   /**
    * Code block: header with the language and a copy button (app.js handles .cb-copy clicks), then <pre><code> with
@@ -1038,7 +1120,13 @@
    * Markdown text -> array of block nodes (each with __src). prev: optional array of the __src values already shown
    * (fillMarkdown); an entry {__src, __same: true} then means "keep the shown node at this index" (see blocks()).
    */
-  function renderMarkdown(doc, text, prev) { return blocks(doc, String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0, Array.isArray(prev) ? prev : undefined); }
+  function renderMarkdown(doc, text, prev, opts) {
+    // opts.image(path) -> the URL an image path loads from (see mdImage); set only while this call renders
+    const was = mdImageUrl;
+    mdImageUrl = typeof opts?.image === "function" ? opts.image : undefined;
+    try { return blocks(doc, String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0, Array.isArray(prev) ? prev : undefined); }
+    finally { mdImageUrl = was; }
+  }
 
   // ---- session list ----------------------------------------------------------------------------------------------------
   /** A session's own title on one line, or "" while it has none (the server's "(untitled)" counts as none). */
@@ -1403,6 +1491,48 @@
       size.textContent = formatBytes(a?.size);
       chip.append(icon(doc, "file"), name, size);
       row.appendChild(chip);
+    }
+    return row;
+  }
+  /** An image a tool returned (Stage 2.5m): the n-th image part of the stored tool result `entryId`. */
+  function entryImageUrl(sessionId, entryId, n) {
+    const id = String(sessionId ?? "");
+    if (!/^\d+$/.test(id) || !Number.isSafeInteger(entryId) || entryId < 1 || !Number.isSafeInteger(n) || n < 0) return undefined;
+    return `/api/sessions/${id}/image/${entryId}/${n}`;
+  }
+  /**
+   * The images a tool returned (state item.images: how many; item.resultEntryId: its result entry), as thumbnails like a
+   * message's attached images: each links to the full image (a new tab), served by GET /image/<entryId>/<n>. null when
+   * there are none. A thumbnail that cannot load (a refused image) shows its label instead.
+   */
+  function toolImages(doc, sessionId, item) {
+    const count = Math.min(Number(item?.images) || 0, 8), rid = item?.resultEntryId;
+    if (count < 1 || typeof rid !== "number") return null;
+    const row = doc.createElement("div");
+    row.className = "attach-row tool-images";
+    for (let n = 0; n < count; n++) {
+      const url = entryImageUrl(sessionId, rid, n);
+      if (!url) return null;
+      const label = t("tool.image", { n: n + 1 });
+      const a = doc.createElement("a");
+      a.className = "att-img";
+      a.setAttribute("href", url);
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+      a.setAttribute("title", label);
+      const img = doc.createElement("img");
+      img.setAttribute("src", url);
+      img.setAttribute("alt", label);
+      img.setAttribute("loading", "lazy");
+      img.setAttribute("decoding", "async");
+      // broken: the label only, no longer a link (the route would answer a 404 JSON in the new tab)
+      img.addEventListener("error", () => {
+        a.replaceChildren(doc.createTextNode(t("tool.imageFailed", { n: n + 1 })));
+        a.className = "att-img broken";
+        for (const k of ["href", "target", "rel"]) a.removeAttribute(k);
+      }, { once: true });
+      a.appendChild(img);
+      row.appendChild(a);
     }
     return row;
   }
@@ -2628,7 +2758,7 @@
     return s.i >= 0 ? t("find.count", { index: s.i + 1, total: s.total }) : t("find.total", { count: s.total });
   }
 
-  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,

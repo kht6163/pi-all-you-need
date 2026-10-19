@@ -181,6 +181,9 @@
     "tool.showFullFailed": "出力全体を読み込めませんでした: {error}",
     "tool.fullCut": "(先頭の 1 MB のみ表示しています)",
     "tool.callCut": "(末尾の 2,000 文字のみ表示しています)",
+    "tool.image": "画像 {n}",
+    "tool.imageFailed": "画像 {n} を表示できません",
+    "tool.images": "{count, plural, other {画像 # 枚}}", // SHORT
     "toolGroup.read": "{count, plural, other {ファイル # 件を読み取り}}",
     "toolGroup.edit": "{count, plural, other {ファイル # 件を編集}}",
     "toolGroup.write": "{count, plural, other {ファイル # 件を作成}}",

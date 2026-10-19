@@ -181,6 +181,9 @@
     "tool.showFullFailed": "Could not load the full output: {error}",
     "tool.fullCut": "(only the first 1 MB is shown)",
     "tool.callCut": "(only the last 2,000 characters are shown)",
+    "tool.image": "Image {n}",
+    "tool.imageFailed": "Image {n} could not be shown",
+    "tool.images": "{count, plural, one {# image} other {# images}}", // SHORT
     "toolGroup.read": "{count, plural, one {read # file} other {read # files}}",
     "toolGroup.edit": "{count, plural, one {edited # file} other {edited # files}}",
     "toolGroup.write": "{count, plural, one {wrote # file} other {wrote # files}}",

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, setPlanMode, sessionGoal, setGoal, clearGoal, sessionSchedules, addSchedule, cancelSchedule, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, setPlanMode, sessionGoal, setGoal, clearGoal, sessionSchedules, addSchedule, cancelSchedule, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
@@ -1241,6 +1241,21 @@ export async function serve(opts: ServeOptions) {
           return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": `inline; filename="${up[2]}"` } });
         }
         return json(405, { error: "method not allowed" });
+      }
+      // An image a tool returned (Stage 2.5m, agent.ts toolResultImage): GET /api/sessions/:id/image/<entryId>/<n> -> the
+      // n-th image part of that stored tool result (sniffed png/jpeg/gif/webp, never SVG; size capped; refused when it
+      // holds a known secret). Bound to the entry, not a path: only this session's own tool results (fork-aware entries).
+      // Like the raw route, a request another site starts (Sec-Fetch-Site) is refused.
+      const ti = /^\/api\/sessions\/(\d+)\/image\/(\d{1,15})\/(\d{1,3})$/.exec(url.pathname);
+      if (ti) {
+        if (req.method !== "GET") return json(405, { error: "method not allowed" });
+        const sfs = req.headers.get("sec-fetch-site");
+        if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
+        const conv = await getSession(agent, ti[1]);
+        if (!conv) return json(404, { error: "no such session" });
+        const img = await toolResultImage(conv, Number(ti[2]), Number(ti[3]), (l) => log(`session ${ti[1]}: ${l}`));
+        if (!img) return json(404, { error: "no such image" });
+        return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
       }
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).

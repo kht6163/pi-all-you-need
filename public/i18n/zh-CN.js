@@ -182,6 +182,9 @@
     "tool.showFullFailed": "无法加载完整输出：{error}",
     "tool.fullCut": "（仅显示前 1 MB）",
     "tool.callCut": "（仅显示最后 2,000 个字符）",
+    "tool.image": "图片 {n}",
+    "tool.imageFailed": "无法显示图片 {n}",
+    "tool.images": "{count, plural, other {# 张图片}}", // SHORT
     "toolGroup.read": "{count, plural, other {读取 # 个文件}}",
     "toolGroup.edit": "{count, plural, other {编辑 # 个文件}}",
     "toolGroup.write": "{count, plural, other {写入 # 个文件}}",
