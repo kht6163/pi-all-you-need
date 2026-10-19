@@ -112,6 +112,13 @@
     "settings.codeMode.error": "코드 모드 설정을 저장하지 못했어요",
     "settings.codeMode.pinned": "서버 옵션(--code-mode)으로 고정돼 있어요",
     "settings.codeMode.cacheNote": "변경은 각 세션의 다음 메시지부터 적용되고, 그 세션의 프롬프트 캐시가 새로 시작돼요.",
+    "settings.autoTitles": "세션 제목",
+    "settings.autoTitles.off": "첫 메시지",
+    "settings.autoTitles.on": "모델이 짓기",
+    "settings.autoTitles.hint": "‘모델이 짓기’를 켜면, 첫 메시지가 긴 세션은 첫 답변 뒤에 그 세션의 모델에게 짧은 제목(3–6 단어, 메시지의 언어로)을 한 번 물어봐요. 그 모델로 작은 요청이 하나 더 나가요. 직접 바꾼 제목은 바꾸지 않아요.",
+    "settings.autoTitles.savedOn": "이제 모델이 세션 제목을 지어요",
+    "settings.autoTitles.savedOff": "세션 제목은 첫 메시지로 정해요",
+    "settings.autoTitles.error": "세션 제목 설정을 저장하지 못했어요",
     "settings.general.lede": "언어, 테마, 작업 중 입력 방식은 이 브라우저에만 저장돼요.",
     "settings.theme": "테마",
     "theme.light": "라이트", // SHORT

@@ -192,7 +192,8 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
 export type DefaultModel = { provider: string; modelId: string; thinkingLevel?: string };
 // codeMode: Settings -> Models' code mode (codemode.ts CODE_MODES); absent or invalid = "off". An older binary drops it
 // on its next write (a downgrade resets it to off).
-type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode };
+// autoTitles: Settings -> Models' model-written session titles (Stage 2.5r, titles.ts); only `true` is stored (absent = off).
+type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode; autoTitles?: true };
 export type ModelRef = { provider: string; modelId: string };
 export type ModelSource = "flag" | "env" | "saved" | "default";
 type Registry = { setProvider(p: any): void; deleteProvider(id: string): void; getModel(provider: string, id: string): any; getProvider?(id: string): any };
@@ -268,6 +269,7 @@ export class ProviderStore {
         metadata: s?.metadata === "rich" || s?.metadata === "basic" ? s.metadata : undefined,
         // every write spreads readSettings(): a field not parsed here would be dropped by the next model refresh
         ...(isCodeMode(s?.codeMode) && s.codeMode !== "off" ? { codeMode: s.codeMode } : {}),
+        ...(s?.autoTitles === true ? { autoTitles: true as const } : {}),
       };
     } catch { return { v: 1, model: null }; }
   }
@@ -553,6 +555,18 @@ export class ProviderStore {
     this.saveSettingsOrThrow();
     this.opts.log(`code mode: ${mode}`);
     return this.codeMode();
+  }
+
+  /** Model-written session titles (Stage 2.5r): the saved setting, off unless turned on. */
+  autoTitles(): boolean { return this.settings.autoTitles === true; }
+  /** Settings -> Models' session titles (POST /api/settings/titles {on}). Errors: bad_auto_titles 400, fs 500. */
+  setAutoTitles(on: unknown): boolean {
+    if (typeof on !== "boolean") throw new ProviderError("bad_auto_titles", 400, "on must be true or false");
+    const { autoTitles: _old, ...rest } = this.readSettings();
+    this.settings = { ...rest, ...(on ? { autoTitles: true as const } : {}) };
+    this.saveSettingsOrThrow();
+    this.opts.log(`session titles by the model: ${on ? "on" : "off"}`);
+    return this.autoTitles();
   }
 
   /** What the page shows. Never contains the key (only whether one is stored). */

@@ -1451,11 +1451,12 @@
   function titleFromState(state) { return rawTitleFromState(state) || t("session.new"); }
 
   /**
-   * The header title of the open session, from whatever is known: its list entry (the server's title), else its state
-   * (first user message, e.g. right after the first send, before the list is refreshed), else a title found earlier.
+   * The header title of the open session, from whatever is known: its list entry (the server's title), else a title
+   * kept for a session outside the lists (a rename, the model's title: Stage 2.5r; or its first message, found when it
+   * was opened), else its state (first user message, e.g. right after the first send, before the list is refreshed).
    */
   function headerTitle(entry, state, extra) {
-    return (entry && rawTitle(entry.title)) || rawTitleFromState(state) || rawTitle(extra) || t("session.new");
+    return (entry && rawTitle(entry.title)) || rawTitle(extra) || rawTitleFromState(state) || t("session.new");
   }
 
   // ---- session actions (rename / archive) ---------------------------------------------------------------------------
@@ -1468,6 +1469,16 @@
   function normalizeTitle(raw) {
     const t = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
     return t.length > TITLE_MAX ? "" : t;
+  }
+  /**
+   * `event: title` {id, title} (Stage 2.5r: the model wrote a session's title): sets that session's title in the rows of
+   * `lists` (the active and the archived list). Whether a row changed (then the list is drawn again).
+   */
+  function applyTitle(lists, ev) {
+    if (!ev || typeof ev.id !== "string" || typeof ev.title !== "string" || !ev.title) return false;
+    let changed = false;
+    for (const list of lists || []) for (const r of Array.isArray(list) ? list : []) if (r && r.id === ev.id && r.title !== ev.title) { r.title = ev.title; changed = true; }
+    return changed;
   }
   /** Whether a list entry is an archived session (GET /api/sessions?archived=1 rows carry archived: true). */
   function isArchived(entry) { return !!(entry && entry.archived); }
@@ -2924,7 +2935,7 @@
     return s.i >= 0 ? t("find.count", { index: s.i + 1, total: s.total }) : t("find.total", { count: s.total });
   }
 
-  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, applyTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,

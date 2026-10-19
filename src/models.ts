@@ -8,6 +8,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCal
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { TITLE_PROMPT } from "./titles.ts";
 
 export const PROVIDER_ID = "cliproxyapi";
 /** Model used when nothing else names one (and it is in the list). */
@@ -475,6 +476,10 @@ export function responseSpeed(message: any): ResponseSpeed | undefined {
 //   "STUB_CODE:<js>"   -> calls codemode with <js> as the script (the rest of the message, newlines kept)
 //   "STUB_NOTES"       -> "notes=<the user messages of the context starting "[note] ", joined by " | ", or (none)>"
 //   "STUB_TOOLS"       -> "tools=<offered tool names, comma-separated> codemode=<yes|no>" (the <codemode> section)
+//   a title request (titles.ts TITLE_PROMPT, Stage 2.5r) -> `Title: "Stub <the message's first three words>".` (cleaned to
+//                         "Stub w1 w2 w3"); a message holding STUB_TITLE_PROSE -> a long sentence (no title),
+//                         STUB_TITLE_SECRET -> a title with $PIAYN_STUB_SECRET in it, STUB_TITLE_CUT -> cut off at the
+//                         token limit (stopReason "length")
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
@@ -492,6 +497,13 @@ function stubReply(context: any, options?: any) {
   if ([String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map(textOfMsg)].some((t) => /^You are a context summarization assistant/.test(t))) {
     const focus = /\n\nAdditional focus: ([\s\S]*)$/.exec(textOfMsg(lastUser));
     return fauxAssistantMessage(`stub summary: focus=${focus ? focus[1].trim() : "none"}`);
+  }
+  if (textOfMsg(lastUser).startsWith(TITLE_PROMPT)) {
+    const message = /<message>\n([\s\S]*?)\n<\/message>/.exec(textOfMsg(lastUser))?.[1] ?? "";
+    if (message.includes("STUB_TITLE_PROSE")) return fauxAssistantMessage("Well, I think this session is mostly about something the user wants done, so a title could be many things really.");
+    if (message.includes("STUB_TITLE_SECRET")) return fauxAssistantMessage(`Title: ${process.env.PIAYN_STUB_SECRET ?? ""} rollout notes`);
+    if (message.includes("STUB_TITLE_CUT")) return fauxAssistantMessage("Partial title words", { stopReason: "length" });
+    return fauxAssistantMessage(`Title: "Stub ${message.trim().split(/\s+/).slice(0, 3).join(" ")}".`);
   }
   const readEdit = /^STUB_READ_EDIT:(\S+)$/.exec(textOfMsg(lastUser).trim());
   if (readEdit && last?.role === "toolResult" && last.toolName === "read") {

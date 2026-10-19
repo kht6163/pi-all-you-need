@@ -99,6 +99,13 @@
     "settings.codeMode.error": "无法保存代码模式设置",
     "settings.codeMode.pinned": "已由服务器选项 (--code-mode) 固定",
     "settings.codeMode.cacheNote": "更改从各会话的下一条消息起生效，并会让该会话的提示缓存重新开始。",
+    "settings.autoTitles": "会话标题",
+    "settings.autoTitles.off": "第一条消息",
+    "settings.autoTitles.on": "由模型生成",
+    "settings.autoTitles.hint": "选择“由模型生成”后，第一条消息较长的会话会在第一次回答后向该会话的模型请求一次简短标题（3–6 个词，使用消息的语言）。这会向该模型多发一个小请求。你自己设置的标题不会被替换。",
+    "settings.autoTitles.savedOn": "现在由模型生成会话标题",
+    "settings.autoTitles.savedOff": "会话标题取自第一条消息",
+    "settings.autoTitles.error": "无法保存会话标题设置",
     "settings.general.lede": "语言、主题和工作中的输入方式只保存在此浏览器中。",
     "settings.theme": "主题",
     "theme.light": "浅色", // SHORT

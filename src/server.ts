@@ -392,12 +392,14 @@ export async function serve(opts: ServeOptions) {
   const goalTimeoutMs = Number(process.env.PIAYN_GOAL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_GOAL_TIMEOUT_MS) : undefined; // tests
   // a schedule task changed a session's schedules (Stage 2.5k): its open streams get them (set once the hubs exist)
   let schedulesChanged = (_id: string) => {};
+  // the model wrote a session's title (Stage 2.5r): set once the streams exist (below)
+  let titleWritten = (_id: string, _title: string) => {};
   // a model request ended (Stage 2.5l): the provider directory, made after the agent, checks a sign-in it names (below)
   let modelResult = (_r: ModelResult) => {};
   // tests only: the harness clock this far ahead (a restart "later" sends what came due meanwhile), the schedules' look
   const clockOffset = Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0;
   const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
-  const agent: Agent = await openAgent({ ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), onModelResult: (r) => modelResult(r), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  const agent: Agent = await openAgent({ ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), onModelResult: (r) => modelResult(r), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), onTitle: (id, title) => titleWritten(id, title), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
@@ -643,6 +645,9 @@ export async function serve(opts: ServeOptions) {
     const d = JSON.stringify(maskDeep({ provider: { id: c.providerId, name: c.name }, needsSignIn: c.needsSignIn, count: c.count }));
     for (const st of streams) st.notify?.(d, "providers");
   });
+  // notify(data, "title") sends `event: title` {id, title} (Stage 2.5r): the model wrote a session's title (agent.ts
+  // writeTitle; display-masked again here, as list rows are), so every open tab renames the row and the header at once.
+  titleWritten = (id, title) => { const d = JSON.stringify({ id, title: maskAll(title) }); for (const st of streams) st.notify?.(d, "title"); };
   const revalidate = () => { for (const st of [...streams]) if (!st.valid()) st.close(); };
   // Every open stream of a deleted session ends with `event: gone`; closing its last client disposes the hub (detach).
   // goneIds: sessions deleted while this process runs. A stream whose getSession passed just before the delete but that
@@ -789,7 +794,7 @@ export async function serve(opts: ServeOptions) {
     if (p === "/api/models") {
       if (method !== "GET") return json(405, { error: "method not allowed" });
       // codeMode: the setting (Settings > Models); codeModePinned: set by --code-mode (the setting is read-only then)
-      return json(200, maskDeep({ models: await directory.availableModels(), default: defaultInfo(), pinned: provider.pinned, thinkingDefault: agent.thinkingLevel, codeMode: agent.codeModeSetting(), codeModePinned: provider.codeModePinned }));
+      return json(200, maskDeep({ models: await directory.availableModels(), default: defaultInfo(), pinned: provider.pinned, thinkingDefault: agent.thinkingLevel, codeMode: agent.codeModeSetting(), codeModePinned: provider.codeModePinned, autoTitles: provider.autoTitles() }));
     }
     if (p === "/api/models/default") {
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -1087,6 +1092,14 @@ export async function serve(opts: ServeOptions) {
         const { body, error } = await smallJson(256);
         if (error) return error;
         try { return json(200, { ok: true, codeMode: provider.setCodeMode(body?.mode) }); } catch (e) { return codedError(e); }
+      }
+      // Settings > Models' session titles by the model (Stage 2.5r, titles.ts) {on: boolean}: data/provider.json; applies
+      // from the next first answer (a session already past its first answer keeps its title).
+      if (url.pathname === "/api/settings/titles") {
+        if (req.method !== "POST") return json(405, { error: "method not allowed" });
+        const { body, error } = await smallJson(256);
+        if (error) return error;
+        try { return json(200, { ok: true, autoTitles: provider.setAutoTitles(body?.on) }); } catch (e) { return codedError(e); }
       }
       // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).
       // Answers first, then the usual shutdown with exit 75 (RESTART_CODE); the supervisor starts a new process, which
@@ -1942,8 +1955,12 @@ export async function serve(opts: ServeOptions) {
     flows.close();
     server.stop(true);
     agent.closeGoals(); // (a goal check the sandbox stop kills is cut off, not counted: agent.ts shutdownCut)
+    agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     sandboxes.stop();
     proxy?.close();
+    // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
+    // harness, at most 5 s (one may wait for a session lock)
+    await Promise.race([agent.settleTitles(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
     await agent.harness.close(context).catch(() => {});
     // after the harness: a script still running is not decided by this (it resumes in the next process)
     await agent.codemode.close().catch(() => {});

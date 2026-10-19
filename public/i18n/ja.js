@@ -98,6 +98,13 @@
     "settings.codeMode.error": "コードモードの設定を保存できませんでした",
     "settings.codeMode.pinned": "サーバーのオプション (--code-mode) で固定されています",
     "settings.codeMode.cacheNote": "変更は各セッションの次のメッセージから適用され、そのセッションのプロンプトキャッシュは最初からになります。",
+    "settings.autoTitles": "セッションのタイトル",
+    "settings.autoTitles.off": "最初のメッセージ",
+    "settings.autoTitles.on": "モデルが付ける",
+    "settings.autoTitles.hint": "「モデルが付ける」にすると、最初のメッセージが長いセッションでは、最初の回答のあとにそのセッションのモデルへ短いタイトル（3〜6語、メッセージの言語で）を一度だけ尋ねます。そのモデルへの小さなリクエストが一つ増えます。自分で付けたタイトルは置き換えません。",
+    "settings.autoTitles.savedOn": "セッションのタイトルをモデルが付けるようにしました",
+    "settings.autoTitles.savedOff": "セッションのタイトルは最初のメッセージから付けます",
+    "settings.autoTitles.error": "セッションのタイトルの設定を保存できませんでした",
     "settings.general.lede": "言語、テーマ、作業中の入力方法はこのブラウザーにだけ保存されます。",
     "settings.theme": "テーマ",
     "theme.light": "ライト", // SHORT

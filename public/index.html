@@ -353,6 +353,17 @@
               <p class="field-hint" data-i18n="settings.codeMode.cacheNote"></p>
               <p id="sm-code-msg" class="pv-meta" role="status" hidden></p>
             </section>
+            <!-- session titles (Stage 2.5r): first message / written by the model, saved on the server (POST
+                 /api/settings/titles); filled by app.js -->
+            <section class="card st-card" aria-labelledby="sm-titles-h">
+              <h3 id="sm-titles-h" class="card-title" data-i18n="settings.autoTitles"></h3>
+              <p class="field-hint" data-i18n="settings.autoTitles.hint"></p>
+              <div id="sm-titles" class="seg st-seg" role="radiogroup" aria-labelledby="sm-titles-h">
+                <button type="button" class="seg-btn" role="radio" data-titles-opt="off"><span data-i18n="settings.autoTitles.off"></span></button>
+                <button type="button" class="seg-btn" role="radio" data-titles-opt="on"><span data-i18n="settings.autoTitles.on"></span></button>
+              </div>
+              <p id="sm-titles-msg" class="pv-meta" role="status" hidden></p>
+            </section>
           </div>
         </section>
         <section id="st-projects" class="st-pane" role="tabpanel" aria-labelledby="st-tab-projects" tabindex="-1" hidden>

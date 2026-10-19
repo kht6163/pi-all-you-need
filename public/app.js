@@ -629,6 +629,19 @@ function onActivity(ev) {
   if (fresh.length && !unknownTimer) unknownTimer = setTimeout(() => { unknownTimer = 0; refreshSessions().catch(() => {}); }, 300);
   syncRowStates();
 }
+/**
+ * `event: title` {id, title} (Stage 2.5r): the model wrote a session's title; its rows (either list, a project's list)
+ * and the header follow. The open session outside every list (opened via #id) keeps it as its extra title.
+ */
+function onTitleEvent(data) {
+  let ev;
+  try { ev = JSON.parse(data); } catch { return; }
+  if (window.PiaynLib.applyTitle([knownSessions()], ev)) { renderSessions(); return; } // (also the open session's header)
+  if (ev && ev.id === current && typeof ev.title === "string" && ev.title && !knownSessions().some((s) => s.id === current)) {
+    extraTitle[current] = rawTitle(ev.title);
+    syncHeader();
+  }
+}
 /** The open session's live state: its row works exactly while the state says so (before the `sessions` event lands). */
 function syncOwnRow(state) {
   const b = working(state);
@@ -647,6 +660,7 @@ function syncListFeed() {
   listEvents = new EventSource("/api/sessions/events");
   listEvents.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} });
   listEvents.addEventListener("providers", (ev) => onSignInChange(ev.data));
+  listEvents.addEventListener("title", (ev) => onTitleEvent(ev.data));
   listEvents.addEventListener("logout", () => { if (listEvents) listEvents.close(); listEvents = null; showLogin(); });
   listEvents.onerror = async () => {
     const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
@@ -1217,6 +1231,7 @@ function openSession(id, title) {
   events.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }); // every session's busy / ended
   syncListFeed(); // (closes the list's own feed: this stream carries its events)
   events.addEventListener("providers", (ev) => onSignInChange(ev.data)); // a provider's sign-in expired or works again
+  events.addEventListener("title", (ev) => onTitleEvent(ev.data)); // the model wrote a session's title (Stage 2.5r)
   events.addEventListener("logout", () => { events.close(); showLogin(); }); // server closed the stream: logged out or token rotated
   // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
   // Without this, EventSource would keep retrying against a 404.
@@ -3630,6 +3645,7 @@ let flow = null; // the sign-in card: { provider, name, type, id, seq, events, p
 let sessionInfo = null, sessionGen = 0;
 let modelRows = null, modelsAt = 0, modelsLoading = null, modelMsg = null;
 let codeModeState = null; // {mode, pinned} from GET /api/models (Settings > Models' code mode)
+let autoTitlesState = null; // true / false from GET /api/models (Settings > Models' session titles, Stage 2.5r); null: not loaded
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -4095,6 +4111,7 @@ function loadModels(force) {
     .then((r) => {
       modelRows = Array.isArray(r.models) ? r.models : []; modelsAt = Date.now();
       if (typeof r.codeMode === "string") codeModeState = { mode: r.codeMode, pinned: !!r.codeModePinned };
+      if (typeof r.autoTitles === "boolean" && !titlesBusy) autoTitlesState = r.autoTitles;
       return modelRows;
     })
     .finally(() => { modelsLoading = null; });
@@ -4438,6 +4455,7 @@ function renderCodeMode() {
   $("sm-code-model").hidden = !tm;
   $("sm-code-model").textContent = tm === "code_mode_only" ? t("settings.codeMode.modelHint") : tm === "code_mode" ? t("settings.codeMode.modelHintOn") : "";
   if (codeModeMsg) setCodeModeMsg(codeModeMsg.fn, codeModeMsg.kind);
+  renderTitles();
 }
 $("st-codemode").addEventListener("change", async () => {
   const sel = $("st-codemode"), mode = sel.value, prev = codeModeState ? codeModeState.mode : "off";
@@ -4522,6 +4540,46 @@ radioGroup($("sg-theme"), (b) => setTheme(b.dataset.themeOpt));
 radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
 radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));
 syncSettingsGeneral();
+
+// -- settings > models: session titles (Stage 2.5r, src/titles.ts): by the first message (off) or written by the
+// session's model after its first answer (on), from GET /api/models (autoTitles). Saved on the server (POST
+// /api/settings/titles {on}); the buttons are disabled until the setting is known and while a save is in flight.
+let titlesBusy = false, titlesMsg = null;
+function setTitlesMsg(fn, kind) {
+  titlesMsg = fn ? { fn, kind } : null;
+  const m = $("sm-titles-msg");
+  m.hidden = !fn;
+  m.textContent = fn ? fn() : "";
+  m.className = `pv-meta ${kind || ""}`.trim();
+}
+function renderTitles() {
+  for (const b of $("sm-titles").querySelectorAll("[data-titles-opt]")) {
+    setRadio(b, (b.dataset.titlesOpt === "on") === (autoTitlesState === true));
+    b.disabled = titlesBusy || autoTitlesState === null;
+  }
+  if (titlesMsg) setTitlesMsg(titlesMsg.fn, titlesMsg.kind);
+}
+async function saveAutoTitles(on) {
+  if (titlesBusy || autoTitlesState === null || on === autoTitlesState) return;
+  const prev = autoTitlesState, refocus = $("sm-titles").contains(document.activeElement);
+  titlesBusy = true;
+  autoTitlesState = on;
+  renderTitles();
+  try {
+    const r = await api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) });
+    autoTitlesState = r.autoTitles === true;
+    const saved = autoTitlesState;
+    setTitlesMsg(() => t(saved ? "settings.autoTitles.savedOn" : "settings.autoTitles.savedOff"), "ok");
+  } catch (err) {
+    autoTitlesState = prev;
+    if (!(err.message === "unauthorized" && !err.code)) setTitlesMsg(() => t("settings.autoTitles.error"), "error");
+  }
+  titlesBusy = false;
+  renderTitles();
+  if (refocus) $("sm-titles").querySelector('[aria-checked="true"]')?.focus(); // (the buttons were disabled meanwhile)
+}
+radioGroup($("sm-titles"), (b) => saveAutoTitles(b.dataset.titlesOpt === "on"));
+renderTitles();
 
 // Settings > General > Restart server (Stage 2.5g; shown when /api/me says supervised): POST /api/restart, then
 // /api/me until a new process (another boot id) answers, then a reload: a restart is mostly for changed server or

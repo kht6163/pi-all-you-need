@@ -1,7 +1,7 @@
 // The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, section, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, section, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
@@ -17,6 +17,7 @@ import { buildRegistry, createStubProviders, resolveThinking } from "./registry.
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import { createContextFiles } from "./context-files.ts";
 import type { CommandSources, Expanded } from "./prompts.ts";
+import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
@@ -58,10 +59,13 @@ export const context = BACKGROUND_CONTEXT;
 // - goal: the session's "done when" check (Stage 2.5j, goals.ts) {command, tries, max, at, counted?, checking?}: after
 //   each final answer the goal hook runs it (AgentOptions.runGoalCheck). Removed when it passes, after MAX_CHECKS
 //   failed checks, by Stop, or by the user (setGoal / clearGoal). A fork starts without one.
+// - titleTried: when the model-written title (Stage 2.5r, titles.ts; writeTitle in openAgent) looked at the session
+//   after its first answer: set once, whether it then asked the model or not, so it never asks twice (also not after a
+//   restart that cut the request off). Absent: not looked at yet. A fork copies no meta field but its own (forkSession).
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 export type SessionWorktree = { path: string; branch: string; source: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -140,6 +144,13 @@ export type AgentOptions = {
    * The error text is masked.
    */
   onModelResult?: (r: ModelResult) => void;
+  /**
+   * Model-written session titles (Stage 2.5r, titles.ts): read after each final answer. Default: the provider store's
+   * setting (data/provider.json autoTitles), else off. Tests pass a getter.
+   */
+  autoTitles?: () => boolean;
+  /** Called after the model's title replaced a session's first-message title (the server pushes `event: title`). */
+  onTitle?: (conversationId: string, title: string) => void;
 };
 /**
  * Thinking levels `piayn serve --thinking` accepts (pi-ai's list). "off" sends no reasoning option at all. The level a
@@ -321,6 +332,85 @@ export async function openAgent(opts: AgentOptions) {
     // as content parts: a typed pi.user message is plain text (sendMessage), so the transcript can tell them apart (viewItems)
     return { continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] };
   };
+  // ---- model-written titles (Stage 2.5r, titles.ts; adapted from pi-pocket (MIT) src/server/titles.ts writeTitle) ----
+  // After a final answer (the generation hook, beside the goal's): a session whose title is still its first message's
+  // (not renamed, not a fork's) and was never looked at gets one request to its own model, NOT awaited by the hook (the
+  // run ends as usual; the request goes on beside it). Only the session's first answer counts: while the setting is off
+  // nothing is looked at; the first answer after it is turned on marks the session and asks nothing when that answer is
+  // not the session's first. The hook runs BEFORE pi-durable stores the answer (generation.js answer(): onYield, then
+  // the commit; a goal check can hold it for seconds), so the job gets the yielded answer too (firstExchange's pending).
+  const autoTitles = (): boolean => (opts.autoTitles ? opts.autoTitles() : opts.provider?.autoTitles()) === true;
+  /** The title requests running now, by session (one at a time each); settleTitles waits for them (tests, shutdown). */
+  const titleJobs = new Map<string, Promise<void>>();
+  const titleAborts = new Set<AbortController>();
+  let titlesClosing = false;
+  const titleOpen = (m: any): boolean => !!m?.createdAt && !m.deletedAt && !m.titleSet && !m.titleTried && !m.forkedFrom && typeof m.title === "string" && m.title !== "";
+  const titleYield = (answer: any, api: any): void => {
+    if (!harnessRef || titlesClosing || !autoTitles()) return;
+    const id = String(api?.conversationId), task = api?.taskId;
+    if (titleJobs.has(id) || task === undefined) return;
+    const job = (async () => {
+      const meta: any = await api.snapshot(SessionMeta, api.conversationId, context).catch(() => undefined);
+      if (titleOpen(meta)) await writeTitle(api.conversationId, String(task), answer);
+    })().catch((e: any) => opts.log(`session ${id}: no title: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`))
+      .finally(() => { if (titleJobs.get(id) === job) titleJobs.delete(id); });
+    titleJobs.set(id, job);
+  };
+  /**
+   * The title request for the answer of generation task `task` (`answer`, the yielded message, maybe not stored yet):
+   * when that answer is the session's first finished one
+   * and its first message wants a title (wantsTitle), the session's model is asked; its reply, masked and cleaned
+   * (cleanTitle, then normalizeTitle), replaces the first-message title unless someone renamed the session meanwhile.
+   */
+  const writeTitle = async (cid: unknown, task: string, answer: any): Promise<void> => {
+    const id = String(cid);
+    const conv = await harnessRef.conversation(cid as any, context).catch(() => undefined);
+    if (!conv) return;
+    if (titlesClosing) return;
+    const first = await firstExchange(conv, { taskId: task, answer });
+    if (!first) return; // no finished answer yet (or not within the first pages): a later answer looks again
+    // marked once (under the session lock, as a rename): from here on the session is never looked at again
+    const provisional: string | undefined = await withSessionLock(id, () => conv.commit(async (tx: any) => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!titleOpen(m)) return undefined;
+      m.titleTried = Date.now();
+      return m.title;
+    }, context));
+    if (provisional === undefined || first.taskId !== task || !wantsTitle(first.text)) return;
+    const ref = (await conv.agent(context))?.model;
+    let model: any;
+    try { model = ref && (models as any).getModel(ref.provider, ref.modelId); } catch { model = undefined; }
+    if (!model) return;
+    // the conversation's identity with the provider, as pi-durable sends with its own requests (some providers refuse
+    // a request without one); only read: a conversation without one simply sends none
+    const sessionId = (await harnessRef.snapshot(ProviderDoc, conv.id, context).catch(() => undefined))?.sessionId;
+    // the shutdown began meanwhile (closeTitles aborts only the requests already out): none is sent
+    if (titlesClosing) return;
+    const ac = new AbortController();
+    titleAborts.add(ac);
+    const timer = setTimeout(() => ac.abort(), TITLE_TIMEOUT_MS);
+    let reply: any;
+    try {
+      reply = await (models as any).completeSimple(model, { messages: [{ role: "user", content: [{ type: "text", text: titleRequest(first.text, first.answer) }], timestamp: Date.now() }] },
+        { maxTokens: Math.min(TITLE_MAX_TOKENS, Number(model.maxTokens) || TITLE_MAX_TOKENS), cacheRetention: "none", signal: ac.signal, ...(typeof sessionId === "string" ? { sessionId } : {}) });
+    } finally { clearTimeout(timer); titleAborts.delete(ac); }
+    if (titlesClosing) return;
+    // only a reply that ended by itself: one cut off at the token limit is a model that went on, not a title
+    if (reply?.stopReason !== "stop") { opts.log(`session ${id}: no title (${String(reply?.stopReason ?? "no reply")}${reply?.errorMessage ? `: ${maskAll(String(reply.errorMessage)).slice(0, 200)}` : ""})`); return; }
+    const raw = cleanTitle(maskAll(textOf(reply.content)));
+    let title: string;
+    try { title = maskAll(normalizeTitle(raw ?? "")).slice(0, TITLE_MAX); } catch { opts.log(`session ${id}: no title (the reply was no title)`); return; }
+    const done = await withSessionLock(id, () => conv.commit(async (tx: any) => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      // renamed (titleSet), deleted, or changed otherwise meanwhile: the reply is dropped
+      if (!m.createdAt || m.deletedAt || m.titleSet || m.title !== provisional) return false;
+      m.title = title;
+      return true;
+    }, context));
+    if (!done) return;
+    opts.log(`session ${id} titled by its model (${title.length} characters)`);
+    opts.onTitle?.(id, title);
+  };
   // ---- scheduled messages (Stage 2.5k, schedules.ts; adapted from pi-pocket (MIT) schedules.ts) ----
   // A schedule's message goes out as the session's next message, queued as a follow-up while it works (sendMessage with
   // the session's model choice, as a typed one would; its entry marks it scheduled). Not under a run: the session lock
@@ -386,7 +476,7 @@ export async function openAgent(opts: AgentOptions) {
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
         return cutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
       },
-    }), hook(GenerationTask, { onYield: goalYield as any })],
+    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); return goalYield(answer, api, hookCtx); }) as any })],
     sections: [
       section("preamble", (input: any) => {
         const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
@@ -539,6 +629,10 @@ export async function openAgent(opts: AgentOptions) {
     closeGoals: (): void => { goalsClosing = true; },
     /** The durable task behind each schedule (addSchedule creates one per schedule). */
     scheduleTask,
+    /** Wait until the running title requests (Stage 2.5r) are done (tests; the shutdown, after closeTitles). */
+    settleTitles: async (): Promise<void> => { while (titleJobs.size) await Promise.allSettled([...titleJobs.values()]); },
+    /** The server shuts down: running title requests are aborted and new ones not started. */
+    closeTitles: (): void => { titlesClosing = true; for (const ac of titleAborts) ac.abort(); },
     /** The harness clock (AgentOptions.now): when.ts reads times against it. */
     now: (): number => (opts.now ?? Date.now)(),
   };
@@ -1738,6 +1832,28 @@ export async function withdrawQueued(conv: any, id?: number): Promise<number> {
 const isGoalContinue = (content: any) => Array.isArray(content) && content.length === 1 && content[0]?.type === "text" && typeof content[0].text === "string";
 const textOf = (content: any) => typeof content === "string" ? content
   : (content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
+/**
+ * The session's first message and its first finished answer (Stage 2.5r, the model-written title): the text as the
+ * transcript shows it (a typed template / skill: its expansion; attachments: only the typed text), the answer's text,
+ * and the generation task that wrote it. Only the first finished answer (stopReason "stop"): a failed or stopped one
+ * before it is passed over. undefined when there is none yet (or not within the first few pages). `pending`: an answer
+ * yielded but maybe not stored yet (the generation hook runs before pi-durable's commit): with no stored finished answer
+ * after the first message (all pages read), a finished pending one is the first.
+ */
+export async function firstExchange(conv: any, pending?: { taskId: string; answer: any }): Promise<{ text: string; answer: string; taskId?: string } | undefined> {
+  let cursor: unknown, text: string | undefined, pages = 0;
+  do {
+    const page = await conv.entries({ order: "ascending" }, HISTORY_PAGE, cursor, context);
+    for (const e of page.items ?? []) {
+      const message = e?.model?.[0];
+      if (text === undefined) { if (isUserEntry(e)) text = String(userItem(message?.content, e).text ?? ""); continue; }
+      if (e?.kind === "pi.assistant" && message?.stopReason === "stop") return { text, answer: textOf(message.content), ...(e.byTaskId !== undefined ? { taskId: String(e.byTaskId) } : {}) };
+    }
+    cursor = page.next;
+  } while (cursor !== undefined && ++pages < 4);
+  if (text !== undefined && cursor === undefined && pending?.answer?.stopReason === "stop") return { text, answer: textOf(pending.answer.content), taskId: pending.taskId };
+  return undefined;
+}
 /**
  * The session whose uploads folder holds an attachment: the <id> of its stored path <prefix>/<id>/<name> (either
  * prefix). A fork's inherited messages hold the source's files (Stage 2.3e), so the thumbnail URL names that session

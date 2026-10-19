@@ -98,6 +98,13 @@
     "settings.codeMode.error": "Couldn't save the code mode setting",
     "settings.codeMode.pinned": "Set by the server (--code-mode)",
     "settings.codeMode.cacheNote": "Changing it applies from each session's next message and restarts the provider's prompt cache for that session.",
+    "settings.autoTitles": "Session titles",
+    "settings.autoTitles.off": "First message",
+    "settings.autoTitles.on": "Written by the model",
+    "settings.autoTitles.hint": "With “Written by the model”, a session whose first message is long gets a short title (3–6 words, in the message's language) from its own model, asked once after the first answer. That's one small extra request to that model. A title you set yourself is never replaced.",
+    "settings.autoTitles.savedOn": "The model now writes session titles",
+    "settings.autoTitles.savedOff": "Sessions are titled by their first message",
+    "settings.autoTitles.error": "Couldn't save the session title setting",
     "settings.general.lede": "Language, theme and the busy-input mode are saved in this browser only.",
     "settings.theme": "Theme",
     "theme.light": "Light", // SHORT
