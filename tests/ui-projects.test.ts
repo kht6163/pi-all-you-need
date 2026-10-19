@@ -207,12 +207,14 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(login.indexOf("closePicker()")).toBeGreaterThan(-1);
     expect(login.indexOf("closePicker()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
     expect(login).toContain("closeProjectMenu(false)");
-    expect(fn("openPicker")).toContain("history.pushState({ piaynPicker: 1 }");
+    // a layer of the back stack (Stage 2.5t, tests/ui-back.test.ts): Back closes it; closing it takes its entry off
+    expect(fn("openPicker")).toContain('backStack.open("picker", () => closePicker());');
     const close = fn("closePicker");
-    expect(close).toContain("history.back()");
-    expect(close).toContain("opts.fromPop");
-    expect(app).toMatch(/addEventListener\("popstate", \(\) => \{\n  if \(pickerPopWait\) \{ pickerPopWait\(\); return; \}\n  if \(pk\) closePicker\(\{ fromPop: true \}\);/);
-    expect(app).toMatch(/addEventListener\("hashchange", \(\) => \{\n  if \(pk\) closePicker\(\{ fromPop: true \}\);/);
+    expect(close).toContain('const popped = backStack.close("picker");');
+    expect(close).toContain("return popped;");
+    expect(app).toContain('addEventListener("popstate", () => backStack.onPop());');
+    expect(app).not.toContain("pickerPopWait");
+    expect(app).toMatch(/addEventListener\("hashchange", \(\) => \{\n  if \(pk\) closePicker\(\);/);
     // Open navigates only after the picker's history entry is gone
     expect(app).toContain("await closePicker();\n  if (mode === \"add\")");
   });
@@ -346,7 +348,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(ask.indexOf('why === "unreadable"')).toBeLessThan(ask.indexOf("openPicker("));
     expect(ask).toContain('openPicker("new", { first: why });');
     const ns = fn("newSession");
-    expect(ns).toContain("if (!pid) { askForProject(); return; }");
+    expect(ns).toContain("if (!pid) { setDrawer(false); askForProject(); return; }");
     expect(ns.indexOf("if (!pid)")).toBeLessThan(ns.indexOf('postSession(pid)'));
     const es = fn("ensureSession");
     expect(es).toContain("if (!pid) { askForProject(ask); throw Object.assign(new Error(\"project_required\"), { askedForProject: true }); }");

@@ -2780,10 +2780,10 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(usable).toContain('if (r.status === "login") { showLogin(); return "login"; }');
     expect(usable).not.toContain("replaceState");
     const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(usable === "missing" && current === checked\) \{[\s\S]*replaceState/);
+    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(usable === "missing" && current === checked\) \{[\s\S]*syncHash\(\);/); // (the dropped #id: through syncHash, Stage 2.5t)
     const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(handler).toMatch(/else if \(r === "login"\) current = h;/);
-    expect(handler).toMatch(/else if \(r === "missing" && current\) history\.replaceState/);
+    expect(handler).toMatch(/else if \(r === "missing" && current\) syncHash\(\);/); // (#current again, through syncHash: Stage 2.5t)
     expect(app).toMatch(/if \(current && !\$\("app"\)\.hidden\) openSession\(current, ""\);/);
   });
   test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays linear and correct", () => {

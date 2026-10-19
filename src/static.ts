@@ -1,5 +1,6 @@
 // Static files: content-hashed JS/CSS (immutable; index.html names them by {{NAME_EXT}} placeholders, e.g. {{APP_JS}},
-// {{I18N_ZH_CN_JS}} for i18n/zh-CN.js: every non-alphanumeric character becomes "_"), index.html (no-cache), favicon. Strong ETags + 304. br (preferred)
+// {{I18N_ZH_CN_JS}} for i18n/zh-CN.js: every non-alphanumeric character becomes "_"), index.html (no-cache), favicon,
+// manifest.webmanifest (no-cache). Strong ETags + 304. br (preferred)
 // or gzip only for JS/CSS (never HTML, SSE, or API responses); Vary: Accept-Encoding on everything compressible.
 // Note: browsers advertise br only over https, so plain-http clients get gzip.
 import { createHash } from "node:crypto";
@@ -54,6 +55,16 @@ export function loadStatic(publicDir: string) {
     const body = readFileSync(join(publicDir, name));
     assets.set(`/${name}`, { body, etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`, type: "image/svg+xml", cache: "public, max-age=86400" });
   }
+  // home-screen icons (Stage 2.5t): favicon.svg drawn at 180/192/512 px (square: iOS and launchers round it). iOS takes
+  // only a PNG apple-touch-icon; the manifest lists the PNGs next to the SVG for launchers that want a raster one.
+  for (const name of ["apple-touch-icon.png", "icon-192.png", "icon-512.png"]) {
+    const body = readFileSync(join(publicDir, name));
+    assets.set(`/${name}`, { body, etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`, type: "image/png", cache: "public, max-age=86400" });
+  }
+  // the web app manifest (Stage 2.5t, linked from index.html): name, standalone display, theme colors, favicon.svg and the PNGs as icons.
+  // Not hashed (its URL is what an installed app keeps); no-cache, so a changed one is seen at the next check.
+  const manifest = readFileSync(join(publicDir, "manifest.webmanifest"));
+  assets.set("/manifest.webmanifest", { body: manifest, etag: `"${createHash("sha256").update(manifest).digest("hex").slice(0, 16)}"`, type: "application/manifest+json; charset=utf-8", cache: "no-cache" });
 
   return function serveStatic(req: Request, pathname: string): Response | undefined {
     const a = assets.get(pathname);

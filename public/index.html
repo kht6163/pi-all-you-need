@@ -6,6 +6,13 @@
 <meta name="theme-color" content="#0a0a0a">
 <title>piayn</title>
 <link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">
+<!-- installable (Stage 2.5t): the manifest (no service worker: plain http), and the home-screen metas iOS reads -->
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="piayn">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script src="{{THEME_JS}}"></script>
 <link rel="stylesheet" href="{{APP_CSS}}">
 </head>

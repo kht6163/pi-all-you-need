@@ -307,9 +307,11 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     expect((html.match(/class="input lang-select"|class="lang-select"/g) ?? []).length).toBe(2); // login card + settings
   });
   test("app.js: push on open, replace on tab switch, #provider redirect, Esc / Back close, focus in and back, inert behind", () => {
-    expect(app).toContain('history.pushState({ piaynSettings: 1 }, "", `#settings/${tab}`)');
+    // pushed (or taking over a layer entry just left, Stage 2.5t tests/ui-back.test.ts), the depth under it recorded
+    expect(app).toContain("const entry = { piaynSettings: 1, piaynLayers: n };");
+    expect(app).toContain('else history.pushState(entry, "", `#settings/${tab}`);');
     const sel = app.slice(app.indexOf("function selectTab"), app.indexOf("function hideSettings"));
-    expect(sel).toContain("history.replaceState(history.state, \"\", want)");
+    expect(sel).toContain("syncHash();"); // (a replace, once the back stack is idle: tests/ui-back.test.ts)
     expect(sel).not.toContain("pushState");
     expect(app).toContain("if (tab) { showSettings(tab); return; }");
     expect(app).toContain('if (history.state && history.state.piaynSettings) { history.back(); return; }');

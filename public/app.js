@@ -6,6 +6,17 @@ const $ = (id) => document.getElementById(id);
 const I18N = window.PiaynI18n;
 const t = I18N.t;
 const root = document.documentElement;
+// Back (a phone's back gesture or button, the browser's) closes the newest layer first - the drawer, a menu, a dialog,
+// the file viewer, the Changes view, the find bar, the folder picker - instead of leaving the session (Stage 2.5t,
+// public/lib.js layerStack). Each layer's open registers it, its close takes it off. Made here, before any close
+// function can run (closeMenu and setDrawer run while the script loads).
+const backStack = window.PiaynLib.layerStack({
+  state: () => history.state, href: () => location.href,
+  push: (st, url) => history.pushState(st, "", url), replace: (st, url) => history.replaceState(st, "", url), go: (n) => history.go(n),
+  defer: (f) => setTimeout(f, 0), later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id),
+});
+// popstate comes before hashchange: the layers above the entry landed on are closed before the route is read
+addEventListener("popstate", () => backStack.onPop());
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
@@ -182,6 +193,7 @@ const coarse = matchMedia("(pointer: coarse)");
 const desktop = () => !mobile.matches && !coarse.matches; // (a touch screen at any width counts as a phone)
 function setDrawer(open) {
   closeMenu(false);
+  if (open) backStack.open("drawer", () => setDrawer(false)); else backStack.close("drawer");
   document.body.classList.toggle("drawer-open", open);
   $("menu").setAttribute("aria-expanded", String(open));
   syncInert();
@@ -545,7 +557,7 @@ async function refreshSessions() {
     texts.delete(checked);
     writeDraft(store(), checked, "");
     setPastes(null, pastesOf(checked)); setPastes(checked, {}); // its pastes go with the text (Stage 2.5n)
-    history.replaceState(null, "", location.pathname + location.search);
+    syncHash(); // (written once the back stack's own go(-n) has landed, if one is under way)
   }
   renderSessions();
   syncForked(); // the lineage line follows the lists (a source deleted meanwhile: /state is asked, see syncForked)
@@ -689,7 +701,7 @@ addEventListener("keydown", (e) => {
 // back/forward or an edited URL: open the session the #hash names (an unknown one is dropped by refreshSessions), or
 // settings (#settings, #settings/<tab>; the old #provider is rewritten to #settings/providers in place)
 addEventListener("hashchange", () => {
-  if (pk) closePicker({ fromPop: true }); // an edited URL (or a Back past the picker's entry): nothing stays over it
+  if (pk) closePicker(); // an edited URL (or a Back past the picker's entry): nothing stays over it
   closeFileViewer(); // Back (the natural way out of the full-screen viewer on a phone) or another session: not over it
   closeChanges(); // the same for the Changes view
   const h = location.hash.slice(1), tab = settingsRoute(h);
@@ -701,16 +713,20 @@ addEventListener("hashchange", () => {
   resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1)).then((r) => {
     if (r === "ok") openSession(h, "");
     else if (r === "login") current = h; // login form shown, hash kept: opened after signing in
-    else if (r === "missing" && current) history.replaceState(null, "", `#${current}`); // no such session (404): stay
+    else if (r === "missing" && current) syncHash(); // no such session (404): stay (#current, once our go(-n) has landed)
   }).catch(() => {});
 });
 /** A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none). */
 async function newSession(projectId) {
-  setDrawer(false); leaveSettings(); closeProjectMenu(false);
+  // the drawer closes in the same task as openSession (below), as a row tap: its history entry then stays as the new
+  // session's, and Back returns to the one before (closed before the await, its go(-1) would land first and the new
+  // #id would replace the previous session's entry)
+  leaveSettings(); closeProjectMenu(false);
   const pid = typeof projectId === "string" ? projectId : newTarget();
-  if (!pid) { askForProject(); return; }
+  if (!pid) { setDrawer(false); askForProject(); return; }
   let r;
   try { r = await postSession(pid); } catch (err) {
+    setDrawer(false);
     if (err.message === "unauthorized" && !err.code) return;
     notice(() => t("project.openFailed", { error: requestErrorText(err.code, err.message, err.params) }));
     loadProjects().then(renderSessions).catch(() => {}); // a project gone or unusable meanwhile: show its state
@@ -718,6 +734,7 @@ async function newSession(projectId) {
   }
   sessionProjects[r.id] = r.projectId || pid;
   if (r.worktree) sessionWorktrees[r.id] = r.worktree;
+  setDrawer(false);
   openSession(r.id, t("session.new"));
   if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
   refreshSessions();
@@ -780,6 +797,7 @@ function closeProjectMenu(refocus) {
   const m = $("project-menu");
   if (m.hidden) return;
   m.hidden = true;
+  backStack.close("project-menu");
   $("new-pick").setAttribute("aria-expanded", "false");
   removeEventListener("pointerdown", projectMenuOutside, true);
   if (refocus) $("new-pick").focus();
@@ -822,6 +840,7 @@ function openProjectMenu() {
   kids.push(add);
   m.replaceChildren(...kids);
   m.hidden = false;
+  backStack.open("project-menu", () => closeProjectMenu(false));
   const r = btn.closest(".new-row").getBoundingClientRect(), w = Math.min(Math.max(r.width, 260), innerWidth - 16), h = m.offsetHeight;
   m.style.width = `${w}px`;
   m.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
@@ -870,6 +889,7 @@ function closeMenu(refocus) {
   const m = $("session-menu");
   if (m.hidden) return;
   m.hidden = true;
+  backStack.close("session-menu");
   const btn = m.__btn;
   m.__btn = m.__s = null;
   removeEventListener("pointerdown", menuOutside, true);
@@ -888,6 +908,7 @@ function openMenu(s, btn) {
   m.querySelector('[data-act="plan"] span').textContent = t(planOn(s.id) ? "menu.planOff" : "menu.planOn");
   m.__btn = btn; m.__s = s;
   m.hidden = false;
+  backStack.open("session-menu", () => closeMenu(false));
   // position:fixed next to the button, kept inside the viewport (opens upwards when there is no room below)
   const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
   const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
@@ -940,6 +961,7 @@ function closeHeadMenu(refocus) {
   const m = $("project-head-menu");
   if (m.hidden) return;
   m.hidden = true;
+  backStack.close("head-menu");
   const btn = m.__btn;
   m.__btn = m.__p = null;
   removeEventListener("pointerdown", headMenuOutside, true);
@@ -954,6 +976,7 @@ function openHeadMenu(p, btn) {
   m.__btn = btn; m.__p = p;
   m.querySelector(".hm-model").textContent = t("project.model.current", { model: projectModelText(p, modelRows) });
   m.hidden = false;
+  backStack.open("head-menu", () => closeHeadMenu(false));
   const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
   const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
   let top = r.bottom + 4;
@@ -1992,6 +2015,7 @@ function openFind() {
   const bar = $("find"), q = $("find-q");
   const reopen = !bar.hidden;
   bar.hidden = false;
+  backStack.open("find", () => closeFind(false));
   q.focus();
   q.select();
   if (!findObserver && typeof MutationObserver === "function") {
@@ -2010,6 +2034,7 @@ function closeFind(refocus) {
   if (window.CSS && CSS.highlights) { CSS.highlights.delete("piayn-find"); CSS.highlights.delete("piayn-find-current"); }
   if (bar.hidden) return;
   bar.hidden = true;
+  backStack.close("find");
   $("find-snip").hidden = true;
   if (refocus) text.focus({ preventScroll: true });
 }
@@ -2159,6 +2184,7 @@ function closeForkMenu(refocus) {
   const m = $("fork-menu");
   if (m.hidden) return;
   m.hidden = true;
+  backStack.close("fork-menu");
   const btn = m.__btn;
   m.__btn = null;
   removeEventListener("pointerdown", forkMenuOutside, true);
@@ -2189,6 +2215,7 @@ function openForkMenu(btn, entryId) {
   m.setAttribute("aria-label", t("fork.menu"));
   m.__btn = btn; m.__sid = current; m.__entry = entryId;
   m.hidden = false;
+  backStack.open("fork-menu", () => closeForkMenu(false));
   placeForkMenu(m, btn); // position:fixed under the button, kept inside the viewport
   btn.setAttribute("aria-expanded", "true");
   addEventListener("pointerdown", forkMenuOutside, true);
@@ -2288,6 +2315,7 @@ function openResendMenu(btn, entryId, retry) {
   m.setAttribute("aria-label", t(retry ? "resend.retryMenu" : "resend.menu"));
   m.__btn = btn; m.__sid = current; m.__entry = entryId;
   m.hidden = false;
+  backStack.open("fork-menu", () => closeForkMenu(false));
   placeForkMenu(m, btn);
   btn.setAttribute("aria-expanded", "true");
   addEventListener("pointerdown", forkMenuOutside, true);
@@ -3264,8 +3292,7 @@ function selectTab(tab, focus) {
   else if (tab === "models") loadSettingsModels();
   else if (tab === "projects") loadSettingsProjects();
   else syncSettingsGeneral();
-  const want = `#settings/${tab}`;
-  if (location.hash !== want) history.replaceState(history.state, "", want);
+  syncHash(); // #settings/<tab> (written once the back stack's own go(-n) has landed, if one is under way)
 }
 /** Closes the dialog without touching the history (Back, an edited URL, or a session opened while it is open). */
 function hideSettings() {
@@ -3287,12 +3314,22 @@ function hideSettings() {
 }
 /** The URL hash for what is shown: #settings/<tab> while settings is open, else #<open session>. */
 function syncHash() {
-  const want = page === "settings" ? `#settings/${settingsTab}` : current ? `#${current}` : "";
-  if (location.hash !== want) history.replaceState(history.state, "", want || location.pathname + location.search);
+  // (after the back stack's own go(-n) lands, if one is under way: written to the entry it lands on, backStack.whenIdle)
+  backStack.whenIdle(() => {
+    const want = page === "settings" ? `#settings/${settingsTab}` : current ? `#${current}` : "";
+    if (location.hash !== want) history.replaceState(history.state, "", want || location.pathname + location.search);
+  });
 }
 function openSettings(tab) {
   if (page === "settings") { selectTab(tab, true); return; }
-  history.pushState({ piaynSettings: 1 }, "", `#settings/${tab}`); // pushed: the phone's Back button closes it
+  // our own go(-n) under way (a layer closed just before): pushed now, the landing would leave the settings entry
+  if (!backStack.idle()) { backStack.whenIdle(() => openSettings(tab)); return; }
+  // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer's, the
+  // model menu's) becomes the settings entry instead of staying under it as a Back that shows nothing
+  setDrawer(false); closeMenu(false); closeModelMenu(false);
+  const st = history.state, n = backStack.size(), reuse = !!(st && st.piaynLayers > n) && backStack.idle();
+  const entry = { piaynSettings: 1, piaynLayers: n };
+  if (reuse) history.replaceState(entry, "", `#settings/${tab}`); else history.pushState(entry, "", `#settings/${tab}`); // pushed: the phone's Back button closes it
   showSettings(tab);
 }
 function closeSettings() {
@@ -4241,6 +4278,7 @@ function openModelMenu() {
   if (!m.hidden) { closeModelMenu(true); return; }
   if (page === "settings") return; // behind the dialog (inert): never opened from there
   m.hidden = false;
+  backStack.open("model-menu", () => closeModelMenu(false));
   $("model-chip").setAttribute("aria-expanded", "true");
   $("model-q").value = "";
   setModelMsg(null);
@@ -4261,6 +4299,7 @@ function closeModelMenu(refocus) {
   const m = $("model-menu");
   if (m.hidden) return;
   m.hidden = true;
+  backStack.close("model-menu");
   $("model-chip").setAttribute("aria-expanded", "false");
   removeEventListener("pointerdown", modelMenuOutside, true);
   if (refocus) $("model-chip").focus();
@@ -4704,8 +4743,8 @@ function openPicker(mode, opts = {}) {
   closeModelMenu(false);
   const a = document.activeElement;
   pk = { mode, opener: a && a !== document.body ? a : null, listing: null, sel: null, asked: 0, busy: false, msg: null };
-  // a history entry of its own (same URL): Back / the phone's back gesture closes only the picker (popstate below)
-  try { history.pushState({ piaynPicker: 1 }, "", location.href); } catch {}
+  // a layer (a history entry of its own): Back / the phone's back gesture closes only the picker
+  backStack.open("picker", () => closePicker());
   $("picker").hidden = false;
   const lead = $("pk-lead"), panel = $("picker").querySelector(".pk-panel");
   lead.hidden = !opts.first;
@@ -4725,24 +4764,15 @@ function openPicker(mode, opts = {}) {
   pickerGo(null, { focus: true });
 }
 /**
- * Closes the picker. Unless Back already did (fromPop), its history entry is popped too; the returned promise settles
- * once that Back has been handled, so a caller that navigates next (Open: a new session's #id) does not race it.
+ * Closes the picker. Unless Back already did, its history entry is taken off too (backStack.close); the returned promise
+ * settles once that is done, so a caller that navigates next (Open: a new session's #id) does not race it.
  */
-let pickerPopWait = null;
-function closePicker(opts = {}) {
+function closePicker() {
   if (!pk) return Promise.resolve();
   const o = pk.opener;
   pk = null;
   pkTyped = null;
-  let popped = Promise.resolve();
-  if (!opts.fromPop && history.state && history.state.piaynPicker) {
-    popped = new Promise((res) => {
-      const done = () => { if (pickerPopWait === done) pickerPopWait = null; res(); };
-      pickerPopWait = done;
-      setTimeout(done, 1000); // no popstate (should not happen): do not hang the caller
-    });
-    history.back();
-  }
+  const popped = backStack.close("picker");
   $("picker").hidden = true;
   $("app").inert = false;
   syncInert(); // the drawer / settings state of the sidebar and the chat
@@ -4751,12 +4781,6 @@ function closePicker(opts = {}) {
   else if (!mobile.matches) text.focus();
   return popped;
 }
-// Back while the picker is open lands on the entry under its own: close it, nothing else changes. The Back that
-// closePicker itself started only settles its promise.
-addEventListener("popstate", () => {
-  if (pickerPopWait) { pickerPopWait(); return; }
-  if (pk) closePicker({ fromPop: true });
-});
 function setPkMsg(fn, kind, create) {
   if (!pk) return;
   pk.msg = fn ? { fn, kind, create } : null;
@@ -5367,6 +5391,7 @@ function openFileViewer(path, line = 0) {
   closeProjectMenu(false);
   fv = { sid: current, path, line, view: null, error: null, source: false, opener: was ? was.opener : a && a !== document.body ? a : null };
   $("viewer").hidden = false;
+  backStack.open("viewer", closeFileViewer);
   $("app").inert = true;
   renderFileViewer();
   if (!was) $("fv-close").focus();
@@ -5392,6 +5417,7 @@ function closeFileViewer() {
   if (!fv) return;
   const { opener } = fv;
   fv = null;
+  backStack.close("viewer");
   $("viewer").hidden = true;
   $("fv-body").replaceChildren();
   $("app").inert = !$("changes").hidden; // opened from the Changes view: the app stays behind it
@@ -5560,6 +5586,7 @@ function openChanges(sid = current) {
   const was = ch, a = document.activeElement;
   ch = { sid, data: was && was.sid === sid ? was.data : null, error: null, loading: false, filter: chFilter, file: null, diff: null, diffError: null, msg: null, opener: was ? was.opener : a && a !== document.body ? a : null };
   $("changes").hidden = false;
+  backStack.open("changes", closeChanges);
   $("app").inert = true;
   renderChanges();
   $("ch-close").focus();
@@ -5592,6 +5619,7 @@ function closeChanges() {
   if (!ch) return;
   const { opener } = ch;
   ch = null;
+  backStack.close("changes");
   $("changes").hidden = true;
   $("ch-body").replaceChildren();
   $("app").inert = false;
@@ -6023,6 +6051,7 @@ function openCtxDialog(o) {
   $("cx-msg").textContent = "";
   renderCtxDialog();
   $("ctx-dialog").hidden = false;
+  backStack.open("ctx-dialog", closeCtxDialog);
   $("app").inert = true;
   $("cx-text").focus();
 }
@@ -6030,6 +6059,7 @@ function closeCtxDialog() {
   if (!cx) return;
   const { opener } = cx;
   cx = null;
+  backStack.close("ctx-dialog");
   $("ctx-dialog").hidden = true;
   $("app").inert = false;
   syncInert();
@@ -6195,6 +6225,7 @@ function confirmDanger(o) {
     cf = { o, resolve, opener: a && a !== document.body ? a : null };
     renderConfirm();
     $("confirm").hidden = false;
+    backStack.open("confirm", () => closeConfirm(false)); // Back answers no
     $("app").inert = true;
     $("cf-cancel").focus();
   });
@@ -6203,6 +6234,7 @@ function closeConfirm(answer) {
   if (!cf) return;
   const { resolve, opener } = cf;
   cf = null;
+  backStack.close("confirm");
   $("confirm").hidden = true;
   $("app").inert = !$("changes").hidden; // a confirmation over the Changes view (Revert): the app stays behind it
   syncInert(); // the drawer / settings state of the sidebar and the chat

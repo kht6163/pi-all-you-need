@@ -2968,6 +2968,86 @@
     return s.i >= 0 ? t("find.count", { index: s.i + 1, total: s.total }) : t("find.total", { count: s.total });
   }
 
+  // ---- the back stack (Stage 2.5t; the idea adapted from pi-pocket (MIT) web/back.js): every layer over the chat (the
+  // drawer, a menu, a dialog, the file viewer, the Changes view, the find bar, the folder picker) is a history entry of
+  // its own, so Back (a phone's back gesture or button, the browser's) closes the newest layer instead of leaving the
+  // session. Each entry this writes carries its depth (history.state.piaynLayers: how many layers stand at it) and the
+  // URL it was written with (piaynUrl). A popstate closes the layers above the depth it lands on. The app closing a
+  // layer itself (a tap, Esc) takes its entry back off with go(-n) - unless the route changed meanwhile (a session
+  // opened from the drawer: syncHash replaced the entry's URL), then the entry stays as the new route's, its depth
+  // lowered, so Back goes to the previous session and not to the drawer. History writes wait for the end of the task
+  // (h.defer), so a layer swapped for another (a menu item that opens a dialog) writes nothing and several closes net
+  // into one go(-n). Settings is a route (#settings/<tab>, pushed by app.js openSettings) and not a layer.
+  // h: { state(), href(), push(state, url), replace(state, url), go(n), defer(fn), later(fn, ms) -> id, clear(id) }.
+  const LAYER_POP_MS = 1000; // a go(-n) that never lands (should not happen) stops waiting after this
+  function layerStack(h) {
+    const layers = []; // { key, close } oldest first
+    let waiters = [], inflight = null, queued = false, idle = [];
+    // the depth a go(-n) that timed out was to land on (a slow phone, a tab in the background): its late popstate is
+    // still ours, not the person's Back, so a layer opened meanwhile is not closed by it
+    let lost = null;
+    const depth = () => { const s = h.state(); return s && Number.isInteger(s.piaynLayers) && s.piaynLayers > 0 ? s.piaynLayers : 0; };
+    const settle = () => { const w = waiters; waiters = []; for (const f of w) f(); };
+    const landed = () => { const w = idle; idle = []; for (const f of w) { try { f(); } catch {} } };
+    const queue = () => { if (!queued) { queued = true; h.defer(() => { queued = false; flush(); }); } };
+    function flush() {
+      if (inflight !== null) return; // our own go(-n) is under way: onPop writes again once it lands
+      const d = depth(), n = layers.length, url = h.href();
+      try {
+        if (n > d) for (let k = d + 1; k <= n; k++) h.push({ piaynLayers: k, piaynUrl: url }, url);
+        else if (n < d) {
+          const s = h.state() || {};
+          if (s.piaynUrl === url) { // the route is the one under the closed layers: step back to it
+            // (lost: stop waiting, never step again; only a layer opened meanwhile is still written)
+            inflight = h.later(() => { inflight = null; lost = n; landed(); settle(); if (layers.length > depth()) flush(); }, LAYER_POP_MS);
+            lost = null;
+            h.go(n - d);
+            return;
+          }
+          h.replace({ ...s, piaynLayers: n, piaynUrl: url }, url); // the route moved: this entry is the new route's
+        }
+      } catch {} // (a browser that refuses a history write: the layers still work, Back just leaves)
+      settle();
+    }
+    return {
+      /** How many layers are open. */
+      size: () => layers.length,
+      /** No go(-n) of ours under way (the current entry is the one the app sees). */
+      idle: () => inflight === null,
+      /**
+       * Runs `fn` now, or once our go(-n) has landed: a route write (syncHash's replaceState) made while it is under way
+       * would rename the layer entry being left, and the landing would then read the old route (a session opened from
+       * the drawer after an awaited request: hashchange back to the old one).
+       */
+      whenIdle(fn) { if (inflight === null) fn(); else idle.push(fn); },
+      /** Is the layer `key` open (registered)? */
+      has: (key) => layers.some((l) => l.key === key),
+      /** A layer opened (again: nothing). `close` closes it when Back lands under its entry. */
+      open(key, close) {
+        if (layers.some((l) => l.key === key)) return;
+        layers.push({ key, close });
+        queue();
+      },
+      /** The app closed the layer `key` (not open: nothing). Settles once its history entry is gone (or kept as a route). */
+      close(key) {
+        const i = layers.findIndex((l) => l.key === key);
+        if (i < 0) return Promise.resolve();
+        layers.splice(i, 1);
+        return new Promise((res) => { waiters.push(res); queue(); });
+      },
+      /** popstate: close the layers above the depth the person's Back landed on (newest first), write what is owed. */
+      onPop() {
+        // our own go(-n) landed: nothing to close (a layer opened meanwhile stays and is written now)
+        if (inflight !== null) { h.clear(inflight); inflight = null; landed(); flush(); return; }
+        const d = depth(), late = lost;
+        lost = null;
+        if (late !== null && d === late) { flush(); return; } // the timed-out go(-n) landed after all: the same
+        while (layers.length > d) { const l = layers.pop(); try { l.close(); } catch {} }
+        flush();
+      },
+    };
+  }
+
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, applyTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
@@ -2978,6 +3058,7 @@
     readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
     COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
     planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount,
-    findNeedle, findRanges, findStep, findTarget, findWho, findCount };
+    findNeedle, findRanges, findStep, findTarget, findWho, findCount,
+    LAYER_POP_MS, layerStack };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);
