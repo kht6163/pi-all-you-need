@@ -902,6 +902,9 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .cx-label[hidden], .cx-text[hidden], .cx-foot[hidden]{ display:none; }
 .cx-text{ width:100%; min-height:120px; max-height:50vh; resize:vertical; padding:var(--s-2) var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); color:var(--fg); font:14px/1.5 var(--font-mono); }
 .cx-text:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
+.cx-opt{ display:flex; align-items:center; gap:var(--s-2); font-size:13px; color:var(--fg); cursor:pointer; }
+.cx-opt[hidden]{ display:none; }
+.cx-opt input{ width:16px; height:16px; margin:0; flex:none; accent-color:var(--primary); }
 .cx-foot{ display:flex; justify-content:space-between; gap:var(--s-2); font-size:12px; color:var(--fg-muted); }
 .cx-msg{ color:var(--danger); text-align:right; overflow-wrap:anywhere; }
 .cx-count.over{ color:var(--danger); }
@@ -934,7 +937,23 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .msg-time{ font-size:12px; color:var(--fg-subtle); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .answer-actions .msg-time{ align-self:center; padding:0 var(--s-1); }
 .msg-user > .msg-time{ margin-top:2px; }
+/* a stored user message's actions (Stage 2.3f): Edit, Resend and its time in one quiet row under the bubble */
+.user-actions{ display:flex; align-items:center; gap:2px; margin-top:2px; }
+.msg-edit, .msg-resend, .note-retry{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; font-style:normal; color:var(--fg-subtle); }
+.msg-edit:hover, .msg-edit:focus-visible, .msg-resend:hover, .msg-resend:focus-visible, .note-retry:hover, .note-retry:focus-visible{ background:var(--surface-2); color:var(--fg); }
+.msg-edit .i, .msg-resend .i, .note-retry .i{ width:14px; height:14px; }
+.user-actions .msg-time{ padding:0 var(--s-1); }
+/* Retry on an answer's model error / cut-off note: after the note's text */
+.note-retry{ margin-left:var(--s-2); vertical-align:middle; }
+/* the resend menu's model list (#fork-menu, "Another model…"): the menu scrolls */
+.fork-menu{ max-height:min(70vh, 480px); overflow:auto; max-width:min(360px, calc(100vw - 16px)); }
+.fork-menu .rs-model{ justify-content:space-between; }
+.rs-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.rs-prov{ flex:none; font:500 11px/1 var(--font-mono); color:var(--fg-subtle); }
+.rs-empty{ padding:8px 10px; font-size:13px; color:var(--fg-muted); }
 @media (hover: hover){
+  .user-actions{ opacity:0; transition:opacity var(--dur) var(--ease); }
+  .msg-user:hover > .user-actions, .user-actions:focus-within, .user-actions:has([aria-expanded="true"]){ opacity:1; }
   .answer-actions{ opacity:0; transition:opacity var(--dur) var(--ease); }
   .msg-assistant:hover > .answer-actions, .answer-actions:focus-within{ opacity:1; }
   /* while its fork menu is open (focus and pointer are in the menu, outside the answer) the bar stays */

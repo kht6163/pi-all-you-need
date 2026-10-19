@@ -1182,6 +1182,8 @@
     no_worktree: "err.no_worktree", session_busy: "err.session_busy", bad_worktree: "err.bad_worktree",
     // fork from an answer (POST /api/sessions/:id/fork)
     not_forkable: "err.not_forkable", no_such_entry: "err.no_such_entry", bad_entry: "err.bad_entry",
+    // send a message again (POST /api/sessions/:id/resend)
+    not_resendable: "err.not_resendable", text_masked: "err.text_masked", bad_request_id: "err.bad_request_id",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
   function requestErrorText(code, message, params) {

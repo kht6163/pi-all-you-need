@@ -629,5 +629,23 @@
     "err.not_forkable": "フォークできるのはツールを呼び出していない回答だけです",
     "err.no_such_entry": "このセッションにそのメッセージはありません",
     "err.bad_entry": "無効なメッセージ ID です",
+    // 再送信 (Stage 2.3f): ユーザーのメッセージを新しいセッションで再送信（編集、別のモデル）、エラーから再試行
+    "resend.edit": "編集して再送信",
+    "resend.editTitle": "編集して再送信",
+    "resend.editLead": "編集したメッセージは、元のメッセージの直前で分岐した新しいセッションに送られます。元のセッションはそのままです。",
+    "resend.editSend": "新しいセッションで送信",
+    "resend.action": "再送信", // SHORT
+    "resend.menu": "このメッセージを新しいセッションで再送信",
+    "resend.same": "{model} で再送信",
+    "resend.sameRetry": "{model} で再試行",
+    "resend.other": "別のモデル…",
+    "resend.retry": "再試行", // SHORT
+    "resend.retryMenu": "この回答の前のメッセージを新しいセッションで再送信",
+    "resend.failed": "再送信できませんでした: {error}",
+    "resend.fallback": "{error}。ワークツリーなしで再送信しました。新しいセッションはプロジェクトフォルダで作業します。",
+    "resend.opened": "新しいセッションを開きました。元のセッションは変わりません。",
+    "err.not_resendable": "再送信できるのは自分のメッセージだけです",
+    "err.text_masked": "メッセージに伏せられた（[REDACTED]）部分が残っています。入力し直すか削除してください",
+    "err.bad_request_id": "無効なリクエスト ID です",
   };
 })(typeof window !== "undefined" ? window : globalThis);

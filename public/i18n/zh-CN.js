@@ -630,5 +630,23 @@
     "err.not_forkable": "只能从未调用工具的回答分叉",
     "err.no_such_entry": "此会话中没有该消息",
     "err.bad_entry": "无效的消息 ID",
+    // 重新发送 (Stage 2.3f)：在新会话中重新发送用户消息（编辑、换模型），从错误处重试
+    "resend.edit": "编辑并重新发送",
+    "resend.editTitle": "编辑并重新发送",
+    "resend.editLead": "编辑后的消息会发送到一个在原消息之前分叉的新会话。原会话保持不变。",
+    "resend.editSend": "在新会话中发送",
+    "resend.action": "重新发送", // SHORT
+    "resend.menu": "在新会话中重新发送此消息",
+    "resend.same": "用 {model} 重新发送",
+    "resend.sameRetry": "用 {model} 重试",
+    "resend.other": "其他模型…",
+    "resend.retry": "重试", // SHORT
+    "resend.retryMenu": "在新会话中重新发送此回答之前的消息",
+    "resend.failed": "无法重新发送：{error}",
+    "resend.fallback": "{error}。已在没有工作树的情况下重新发送；新会话在项目文件夹中工作。",
+    "resend.opened": "已打开新会话。原会话保持不变。",
+    "err.not_resendable": "只能重新发送你自己的消息",
+    "err.text_masked": "消息中仍有隐藏的（[REDACTED]）部分：请重新输入或删除",
+    "err.bad_request_id": "无效的请求 ID",
   };
 })(typeof window !== "undefined" ? window : globalThis);

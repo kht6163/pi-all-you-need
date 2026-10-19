@@ -629,5 +629,23 @@
     "err.not_forkable": "Only an answer that called no tools can be forked",
     "err.no_such_entry": "This session has no such message",
     "err.bad_entry": "Invalid message id",
+    // resend (Stage 2.3f): a user message sent again in a new session, edited or to another model; Retry on errors
+    "resend.edit": "Edit and send again",
+    "resend.editTitle": "Edit and send again",
+    "resend.editLead": "The edited message goes to a new session that forks just before the original. The original stays as it is.",
+    "resend.editSend": "Send in a new session",
+    "resend.action": "Resend", // SHORT
+    "resend.menu": "Send this message again in a new session",
+    "resend.same": "Resend with {model}",
+    "resend.sameRetry": "Retry with {model}",
+    "resend.other": "Another model…",
+    "resend.retry": "Retry", // SHORT
+    "resend.retryMenu": "Send the message before this answer again in a new session",
+    "resend.failed": "Could not send it again: {error}",
+    "resend.fallback": "{error}. Sent again without a worktree; the new session works in the project folder.",
+    "resend.opened": "Opened the new session. The original is unchanged.",
+    "err.not_resendable": "Only one of your messages can be sent again",
+    "err.text_masked": "The message keeps hidden ([REDACTED]) parts: retype or remove them",
+    "err.bad_request_id": "Invalid request id",
   };
 })(typeof window !== "undefined" ? window : globalThis);

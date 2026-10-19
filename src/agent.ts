@@ -40,14 +40,17 @@ export const context = BACKGROUND_CONTEXT;
 // - worktree: the session's own git worktree (Stage 2.3b, worktrees.ts) {path, branch, source}; the conversation's cwd
 //   is then its path (inside the project root). Removed (Remove worktree) or absent: the cwd is the project root.
 // - forkedFrom: the session it was forked from (Stage 2.3e, forkSession) {sessionId, entryId}: its history is that
-//   session's through entry entryId. Absent: not a fork.
+//   session's through entry entryId (0: none of it, a resend of the session's first message, Stage 2.3f). Absent: not
+//   a fork.
+// - resends: the forks made by POST /resend with a requestId (Stage 2.3f, resendFork) [{requestId, id}], the last
+//   RESENDS_KEEP: written in the fork's own commit, so a repeated request finds its fork instead of making another.
 // - stoppedTasks: the generation tasks the user stopped (stopSession; the last STOPPED_KEEP), so summarize says
 //   "Stopped." only for a Stop that happened. Absent (sessions stopped before Stage 2.2a's fix): those cut-off answers
 //   read as cut_off.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 export type SessionWorktree = { path: string; branch: string; source: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[] }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -561,6 +564,10 @@ async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLeve
   }, context);
 }
 
+/** sendMessage's check of the text alone (InputRejected), also run by a resend before its fork exists (resendText). */
+export function checkSendable(text: string): void {
+  if (scanExhausted(text)) throw new InputRejected(`message refused: ${text.length} characters cannot be fully scanned for secrets (token scan budget); send it in smaller parts`);
+}
 /**
  * Sends a message. `thinkingLevel` / `model` are the default's; with `choose` (the server passes Agent.chooseNext) the
  * model and level are picked under the lock from the session's own state instead (a session with its own model keeps
@@ -568,7 +575,7 @@ async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLeve
  */
 export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext) {
   const refs = attachments?.refs ?? [];
-  if (scanExhausted(text)) throw new InputRejected(`message refused: ${text.length} characters cannot be fully scanned for secrets (token scan budget); send it in smaller parts`);
+  checkSendable(text);
   // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
   return withSessionLock(String(conv.id), async () => {
     // The server's thinking level and default model (saved default / --model) apply to every session that follows the
@@ -656,6 +663,26 @@ export async function sessionModelInfo(agent: Agent, conv: any, checks: Provider
 }
 
 /**
+ * A model choice {provider, modelId, thinkingLevel?} checked as setSessionModel checks it (also POST /resend's model,
+ * before its fork exists): the ref and the level clamped to the model (the model's default level when none is given).
+ * ProviderError: model_pinned 409, unknown_model 400, bad_thinking 400, provider_unconfigured 409, needs_sign_in 409.
+ */
+export async function checkModelChoice(agent: Agent, input: any, checks: ProviderChecks): Promise<{ ref: ModelRef; thinkingLevel: string }> {
+  if (agent.pinnedRef()) throw choiceError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
+  const provider = input?.provider, modelId = input?.modelId, level = input?.thinkingLevel;
+  if (typeof provider !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(provider) || typeof modelId !== "string" || !/^[^\s\x00-\x1f\x7f]{1,256}$/.test(modelId)) {
+    throw choiceError("unknown_model", 400, "that model is not available; reload the list");
+  }
+  let m: any;
+  try { m = agent.registry.getModel(provider, modelId); } catch { m = undefined; }
+  if (!m) throw choiceError("unknown_model", 400, "that model is not available; reload the list");
+  if (level !== undefined && level !== null && (typeof level !== "string" || !(THINKING_LEVELS as readonly string[]).includes(level))) throw choiceError("bad_thinking", 400, "unsupported thinking level");
+  if (provider !== STUB_PROVIDER && !(await checks.isConfigured(provider))) throw choiceError("provider_unconfigured", 409, "this model's provider is not set up");
+  if (checks.needsSignIn(provider)) throw choiceError("needs_sign_in", 409, "sign-in expired; sign in again under Providers");
+  const ref = { provider, modelId };
+  return { ref, thinkingLevel: agent.clampThinking(ref, typeof level === "string" ? level : agent.defaultThinking(ref)) };
+}
+/**
  * Picks the session's own model ({provider, modelId, thinkingLevel?}) or makes it follow the default again
  * ({follow: true}). Checked like the default (ProviderError codes): model_pinned 409 (--model), unknown_model 400,
  * bad_thinking 400, provider_unconfigured 409, needs_sign_in 409; SessionGone when deleted. The level is clamped to the
@@ -678,18 +705,8 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
     });
     return sessionModelInfo(agent, conv, checks);
   }
-  const provider = input?.provider, modelId = input?.modelId, level = input?.thinkingLevel;
-  if (typeof provider !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(provider) || typeof modelId !== "string" || !/^[^\s\x00-\x1f\x7f]{1,256}$/.test(modelId)) {
-    throw choiceError("unknown_model", 400, "that model is not available; reload the list");
-  }
-  let m: any;
-  try { m = agent.registry.getModel(provider, modelId); } catch { m = undefined; }
-  if (!m) throw choiceError("unknown_model", 400, "that model is not available; reload the list");
-  if (level !== undefined && level !== null && (typeof level !== "string" || !(THINKING_LEVELS as readonly string[]).includes(level))) throw choiceError("bad_thinking", 400, "unsupported thinking level");
-  if (provider !== STUB_PROVIDER && !(await checks.isConfigured(provider))) throw choiceError("provider_unconfigured", 409, "this model's provider is not set up");
-  if (checks.needsSignIn(provider)) throw choiceError("needs_sign_in", 409, "sign-in expired; sign in again under Providers");
-  const ref = { provider, modelId };
-  const thinkingLevel = agent.clampThinking(ref, typeof level === "string" ? level : agent.defaultThinking(ref));
+  const { ref, thinkingLevel } = await checkModelChoice(agent, input, checks);
+  const { provider, modelId } = ref;
   await withSessionLock(String(conv.id), async () => {
     // the code mode for the new model (auto follows its toolMode), when the session is idle
     const cur = await conv.agent(context);
@@ -823,9 +840,13 @@ export async function forkPoint(conv: any, entryId: number): Promise<any> {
   if (entry.kind !== "pi.assistant" || !isForkable(entry.model?.[0])) throw new ForkRefused("fork from one of the assistant's finished answers", "not_forkable", 400);
   return entry;
 }
-/** The " (fork)" a fork's title ends with; the source's title is cut so the whole fits TITLE_MAX. */
+/** The " (fork)" a fork's title ends with (a resend's: " (edit)" / " (retry)"); the source's title is cut so the whole fits TITLE_MAX. */
 const FORK_SUFFIX = " (fork)";
-export const forkTitle = (title: string): string => `${maskAll(title || "(untitled)").slice(0, TITLE_MAX - FORK_SUFFIX.length)}${FORK_SUFFIX}`;
+export const forkTitle = (title: string, suffix = FORK_SUFFIX): string => `${maskAll(title || "(untitled)").slice(0, TITLE_MAX - suffix.length)}${suffix}`;
+/** How a branch differs from its source (branchSession): its title suffix, a model of its own, the resend's request id. */
+export type BranchOptions = { suffix?: string; model?: { ref: ModelRef; thinkingLevel: string }; requestId?: string };
+/** How many resend request ids a session's meta remembers (resends). */
+export const RESENDS_KEEP = 20;
 /**
  * Fork session `src` at its entry `entryId` (Stage 2.3e; adapted from pi-pocket (MIT) commands.ts fork): a new
  * session of the same project whose history is the source's through that entry (pi-durable conv.fork: the entries
@@ -838,24 +859,106 @@ export const forkTitle = (title: string): string => `${maskAll(title || "(untitl
  * (the route makes it, attachWorktree). The caller checked the project (projects.exclusive) and forkPoint.
  */
 export async function forkSession(agent: Agent, src: any, entryId: number, root: { id: string; path: string }) {
+  return branchSession(agent, src, entryId, root);
+}
+/**
+ * forkSession at any visible entry `at` (Stage 2.3f: a resend forks just before a user message, whatever entry that
+ * is), or, with `at` undefined (the message was the session's first), a new session with none of its history: the
+ * source's current model, thinking level and instructions, forkedFrom.entryId 0. `o.model`: the branch's own model
+ * (modelSet / ownModel and the agent's model and level, all in the creating commit). `o.requestId`: recorded in the
+ * source's meta (resends) in that same commit, so resendFork finds this branch for a repeated request.
+ */
+export async function branchSession(agent: Agent, src: any, at: number | undefined, root: { id: string; path: string }, o: BranchOptions = {}) {
   const meta: any = await agent.harness.snapshot(SessionMeta, src.id, context);
   if (!meta?.createdAt || meta.deletedAt) throw new SessionGone("no such session");
   const now = Date.now();
-  const forked = await src.fork(entryId, {
+  const model = o.model ? { model: { provider: o.model.ref.provider, modelId: o.model.ref.modelId }, thinkingLevel: o.model.thinkingLevel as any } : {};
+  const init = async (tx: any, id: any) => {
+    Object.assign(await tx.doc(SessionMeta, id), {
+      title: forkTitle(meta.title ?? "", o.suffix), createdAt: now, updatedAt: now,
+      ...(root.id ? { projectId: root.id } : {}),
+      forkedFrom: { sessionId: String(src.id), entryId: at ?? 0 },
+      ...(o.model ? { modelSet: true, ownModel: { ...model.model!, thinkingLevel: o.model.thinkingLevel } }
+        : { ...(meta.modelSet ? { modelSet: true } : {}), ...(meta.ownModel ? { ownModel: structuredClone(meta.ownModel) } : {}) }),
+      ...(at !== undefined && Array.isArray(meta.stoppedTasks) && meta.stoppedTasks.length ? { stoppedTasks: [...meta.stoppedTasks] } : {}),
+    });
+    if (o.requestId !== undefined) {
+      const sm = await tx.doc(SessionMeta, src.id);
+      if (!sm.createdAt || sm.deletedAt) throw new SessionGone("no such session");
+      sm.resends = [...(Array.isArray(sm.resends) ? sm.resends : []), { requestId: o.requestId, id: String(id) }].slice(-RESENDS_KEEP);
+    }
+  };
+  if (at !== undefined) return src.fork(at, { ownership: { kind: "ownerless" }, agent: { cwd: root.path, ...model }, init }, context);
+  const cur = await src.agent(context);
+  return agent.harness.createConversation({
     ownership: { kind: "ownerless" },
-    agent: { cwd: root.path },
-    init: async (tx: any, id: any) => {
-      Object.assign(await tx.doc(SessionMeta, id), {
-        title: forkTitle(meta.title ?? ""), createdAt: now, updatedAt: now,
-        ...(root.id ? { projectId: root.id } : {}),
-        forkedFrom: { sessionId: String(src.id), entryId },
-        ...(meta.modelSet ? { modelSet: true } : {}),
-        ...(meta.ownModel ? { ownModel: structuredClone(meta.ownModel) } : {}),
-        ...(Array.isArray(meta.stoppedTasks) && meta.stoppedTasks.length ? { stoppedTasks: [...meta.stoppedTasks] } : {}),
-      });
+    agent: {
+      ...(cur?.model ? { model: cur.model } : {}), ...(cur?.thinkingLevel ? { thinkingLevel: cur.thinkingLevel } : {}),
+      ...(typeof cur?.instructions === "string" && cur.instructions ? { instructions: cur.instructions } : {}),
+      cwd: root.path, ...model,
     },
+    init,
   }, context);
-  return forked;
+}
+/** The live session a resend with this request id already made from `src` (meta.resends), else undefined. */
+export async function resendFork(agent: Agent, src: any, requestId: string): Promise<any> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, src.id, context);
+  const hit = (Array.isArray(meta?.resends) ? meta.resends : []).findLast((r: any) => r?.requestId === requestId);
+  return hit ? getSession(agent, String(hit.id)) : undefined;
+}
+export type ResendPoint = { entryId: number; at?: number; text: string; attachments: { name: string; display: string }[]; owner?: string };
+const isUserEntry = (e: any) => e?.kind === "pi.user" || e?.kind === ATTACH_ENTRY_KIND;
+/**
+ * The user message a resend sends again (Stage 2.3f; adapted from pi-pocket (MIT) commands.ts resend): entry
+ * `entryId` when it is one (pi.user, or piayn.user with attachments); for an answer (pi.assistant: Retry on its model
+ * error or cut-off note), the newest user message before it. `at`: the newest visible entry before that message (the
+ * fork ends there; undefined when it was the first), `text` what the user typed as stored (execution-masked), and the
+ * attachments to send again: their names and the session whose uploads folder holds them (owner). ForkRefused:
+ * bad_entry 400, no_such_entry 404, not_resendable 400 (another kind, or no user message before the answer).
+ */
+export async function resendPoint(conv: any, entryId: number): Promise<ResendPoint> {
+  if (!Number.isSafeInteger(entryId) || entryId < 1) throw new ForkRefused("invalid entryId", "bad_entry", 400);
+  const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
+  let entry = page.items?.[0];
+  if (!entry || Number(entry.id) !== entryId) throw new ForkRefused("no such message in this session", "no_such_entry", 404);
+  if (entry.kind === "pi.assistant") {
+    // the answer's prompt: the newest user message before it (pages newest first, at most HISTORY_SCAN entries)
+    let cursor: unknown, seen = 0, found: any;
+    do {
+      const p = await conv.entries({ maxEntryId: entryId - 1 }, HISTORY_PAGE, cursor, context);
+      found = (p.items ?? []).find(isUserEntry);
+      seen += (p.items ?? []).length;
+      cursor = p.next;
+    } while (!found && cursor !== undefined && seen < HISTORY_SCAN);
+    if (!found) throw new ForkRefused("no message of yours before this answer", "not_resendable", 400);
+    entry = found;
+  } else if (!isUserEntry(entry)) throw new ForkRefused("send one of your messages again", "not_resendable", 400);
+  const id = Number(entry.id);
+  const prev = (await conv.entries({ maxEntryId: id - 1 }, 1, undefined, context)).items?.[0];
+  const item: any = userItem(entry.model?.[0]?.content, entry);
+  const refs = entry.kind === ATTACH_ENTRY_KIND && Array.isArray(entry.data?.attachments) ? entry.data.attachments.slice(0, MAX_ATTACHMENTS) : [];
+  const owner = refs.map((a: any) => uploadOwner(a).owner).find((x: any) => x !== undefined);
+  return {
+    entryId: id, ...(prev ? { at: Number(prev.id) } : {}), text: String(item.text ?? ""),
+    attachments: refs.filter((a: any) => typeof a?.name === "string").map((a: any) => ({ name: a.name, display: String(a.display ?? a.name) })),
+    ...(owner ? { owner } : {}),
+  };
+}
+/**
+ * The text a resend sends: the stored one when `edited` is absent or what the user saw of it (the display-masked text,
+ * ends trimmed): an edit that changes nothing is the same as sending the message again, and keeps the stored values
+ * behind its [REDACTED] parts. An edit that keeps a display-masked part (more [REDACTED] than stored) is refused
+ * (text_masked), as for instructions: the literal would replace the real value. Empty with no attachments:
+ * text_required. An edit sendMessage would refuse (checkSendable: InputRejected) is refused here already.
+ */
+export function resendText(point: ResendPoint, edited: unknown): { text: string; edited: boolean } {
+  if (edited !== undefined && typeof edited !== "string") throw new ForkRefused("text must be text", "bad_text", 400);
+  const shown = maskAll(point.text);
+  if (edited === undefined || edited.trim() === shown.trim()) return { text: point.text, edited: false };
+  if (shown !== point.text && redactions(edited) > redactions(point.text)) throw new ForkRefused("the message keeps hidden ([REDACTED]) parts", "text_masked", 400);
+  if (!edited.trim() && !point.attachments.length) throw new ForkRefused("text is required", "text_required", 400);
+  checkSendable(edited); // as sendMessage, before the fork exists (InputRejected: 400 input_unscannable)
+  return { text: edited, edited: true };
 }
 /**
  * A fork's source for /state: {sessionId, entryId, title (display-masked; "" when untitled), gone (deleted, or no
@@ -1274,11 +1377,13 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
         items.push(tool);
       }
     });
-    if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}`, ...src });
+    // retryable: a stored answer's error / cut-off note offers Retry (POST /resend with the answer's entryId)
+    const retry = src.entryId !== undefined ? { retryable: true } : {};
+    if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}`, ...src, ...retry });
     if (message.stopReason !== "aborted") return;
     if (why === "resumed") items.push({ type: "note", code: "resumed", text: "Answer was cut off by a server restart; it was requested again.", ...src });
     else if (why === "aborted") items.push({ type: "note", code: "aborted", text: "Stopped.", ...src });
-    else items.push({ type: "note", code: "cut_off", text: "Answer was cut off; it was not retried.", ...src });
+    else items.push({ type: "note", code: "cut_off", text: "Answer was cut off; it was not retried.", ...src, ...retry });
   };
   (value.entries ?? []).forEach((entry: any, i: number) => {
     const message = entry.model?.[0];

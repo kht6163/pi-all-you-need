@@ -51,7 +51,7 @@ describe("the session's context in the UI", () => {
     expect(fn("closeCtxDialog")).toContain("syncInert()");
     const keys = app.slice(app.indexOf('$("ctx-dialog").addEventListener("keydown"'));
     expect(keys.slice(0, 900)).toMatch(/e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeCtxDialog\(\); \}/);
-    expect(keys.slice(0, 900)).toContain('[$("cx-text"), $("cx-cancel"), $("cx-ok")]');
+    expect(keys.slice(0, 900)).toContain('[$("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"))');
     const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
     expect(login.indexOf("closeCtxDialog()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
     expect(fn("relocalize")).toContain("renderCtxDialog()");

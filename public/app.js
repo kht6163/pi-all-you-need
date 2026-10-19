@@ -1047,7 +1047,22 @@ function fillItem(n, item) {
     if (atts.length) kids.push(attachmentList(document, current, atts));
     if (item.text || !atts.length) kids.push(el("div", "bubble", item.text));
     const when = item.queued ? null : timeNode(item.at);
-    if (when) kids.push(when);
+    // a stored message (Stage 2.3f): Edit (edit and send again in a new session) and Resend (its menu: this model,
+    // another one) in a quiet row with the time; the new session forks just before this message
+    n.__entryId = item.entryId; n.__text = item.text || "";
+    if (!item.queued && typeof item.entryId === "number") {
+      const bar = el("div", "user-actions");
+      const edit = el("button", "msg-edit"), again = el("button", "msg-resend");
+      edit.type = again.type = "button";
+      edit.title = t("resend.edit"); edit.setAttribute("aria-label", t("resend.edit"));
+      edit.append(icon("pencil"));
+      again.title = t("resend.menu"); again.setAttribute("aria-label", t("resend.menu"));
+      again.setAttribute("aria-haspopup", "menu"); again.setAttribute("aria-expanded", "false");
+      again.append(icon("rotate-ccw"), el("span", "", t("resend.action")));
+      bar.append(edit, again);
+      if (when) bar.append(when);
+      kids.push(bar);
+    } else if (when) kids.push(when);
     if (item.queued) {
       // queued, not yet placed: its mode, and an x that withdraws it (not for a queued compaction/reset write)
       const meta = el("div", "q-meta");
@@ -1091,6 +1106,17 @@ function fillItem(n, item) {
     body.setAttribute("aria-label", t("note.compaction_summary"));
     d.append(el("summary", "", t("note.compaction_summary")), body);
     n.replaceChildren(el("div", "", shown), d);
+    return;
+  }
+  // a stored answer's model error / cut-off note (item.retryable): Retry opens the resend menu for the message before it
+  if (item.type === "note" && item.retryable && typeof item.entryId === "number") {
+    const b = el("button", "note-retry");
+    b.type = "button";
+    b.title = t("resend.retryMenu");
+    b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+    b.append(icon("rotate-ccw"), el("span", "", t("resend.retry")));
+    n.__entryId = item.entryId;
+    n.replaceChildren(el("span", "", shown), b);
     return;
   }
   n.textContent = shown;
@@ -1214,6 +1240,10 @@ $("log").addEventListener("click", async (e) => {
   if (w) { if (!w.disabled && current) withdraw(`queue/${w.dataset.qid}`, w, false); return; }
   const fk = e.target.closest(".ans-fork");
   if (fk) { openForkMenu(fk, fk.closest(".msg-assistant").__entryId); return; }
+  const ed = e.target.closest(".msg-edit");
+  if (ed) { const u = ed.closest(".msg-user"); editAndResend(current, u.__entryId, u.__text); return; }
+  const rs = e.target.closest(".msg-resend, .note-retry");
+  if (rs) { openResendMenu(rs, rs.closest(".msg-user, .note").__entryId, rs.classList.contains("note-retry")); return; }
   const a = e.target.closest(".ans-copy");
   if (a) {
     const ok = await copyText(a.closest(".msg-assistant").__text || "");
@@ -1594,14 +1624,10 @@ function openForkMenu(btn, entryId) {
   box.append(icon("check"));
   wt.append(box, el("span", "", t("fork.worktree")));
   m.replaceChildren(go, el("div", "menu-sep"), wt);
+  m.setAttribute("aria-label", t("fork.menu"));
   m.__btn = btn; m.__sid = current; m.__entry = entryId;
   m.hidden = false;
-  // position:fixed under the button, kept inside the viewport (opens upwards when there is no room below)
-  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
-  m.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
-  let top = r.bottom + 4;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
-  m.style.top = `${top}px`;
+  placeForkMenu(m, btn); // position:fixed under the button, kept inside the viewport
   btn.setAttribute("aria-expanded", "true");
   addEventListener("pointerdown", forkMenuOutside, true);
   go.focus();
@@ -1620,9 +1646,17 @@ $("fork-menu").addEventListener("click", (e) => {
   const b = e.target.closest('[role="menuitem"], [role="menuitemcheckbox"]'), m = $("fork-menu");
   if (!b) return;
   if (b.dataset.act === "worktree") { forkWorktree = !forkWorktree; b.setAttribute("aria-checked", String(forkWorktree)); return; }
+  if (b.dataset.act === "models") { showResendModels(b); return; }
   const sid = m.__sid, entryId = m.__entry;
   closeForkMenu(false);
-  if (sid) forkFrom(sid, entryId, forkWorktree);
+  if (!sid) return;
+  if (b.dataset.act === "fork") { forkFrom(sid, entryId, forkWorktree); return; }
+  // resend (Stage 2.3f): this session's model (same) or the one picked from the list (model)
+  const pick = b.dataset.act === "model" ? (modelRows || []).find((x) => modelKey(x.provider, x.id) === b.dataset.key) : undefined;
+  if (b.dataset.act === "same" || pick) {
+    resendFrom(sid, { entryId, ...(pick ? { model: { provider: pick.provider, modelId: pick.id } } : {}) }, forkWorktree)
+      .catch((err) => { if (err.message !== "unauthorized" || err.code) notice(() => t("resend.failed", { error: requestErrorText(err.code, err.message, err.params) })); });
+  }
 });
 $("log").addEventListener("scroll", () => closeForkMenu(false), { passive: true });
 addEventListener("resize", () => closeForkMenu(false));
@@ -1654,6 +1688,123 @@ async function forkFrom(sid, entryId, worktree) {
   if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
   refreshSessions().catch(() => {});
   return id;
+}
+
+// ---- send a message again in a new session (Stage 2.3f; adapted from pi-pocket (MIT) sheets/message.js). A user
+// message's Resend button, and Retry on an answer's error / cut-off note (the server resends the message before that
+// answer), open #fork-menu with: this model, "Another model…" (expands the model list in place; not while the model is
+// pinned), and the "Own git worktree" option. The Edit button opens #ctx-dialog with the text and the same option
+// (starting as the new-session one, ownWorktree). POST /api/sessions/:id/resend makes the new session, which opens at once.
+function openResendMenu(btn, entryId, retry) {
+  const m = $("fork-menu");
+  if (!m.hidden && m.__btn === btn) { closeForkMenu(true); return; } // the same button again: toggle
+  closeForkMenu(false); closeMenu(false); closeProjectMenu(false);
+  if (!current || typeof entryId !== "number") return;
+  forkWorktree = ownWorktree;
+  const c = chipRef();
+  const item = (act, ic, label) => {
+    const b = el("button");
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.dataset.act = act;
+    b.append(icon(ic), el("span", "", label));
+    return b;
+  };
+  const same = item("same", "rotate-ccw", t(retry ? "resend.sameRetry" : "resend.same", { model: c.ref ? modelRefLabel(c.ref, modelRows) : t("model.unset") }));
+  const kids = [same];
+  if (!chipRef().pinned) kids.push(item("models", "sparkle", t("resend.other"))); // data-act="models"
+  const wt = el("button", "wt-opt");
+  wt.type = "button";
+  wt.setAttribute("role", "menuitemcheckbox");
+  wt.setAttribute("aria-checked", String(forkWorktree));
+  wt.dataset.act = "worktree";
+  wt.title = t("fork.worktreeHint");
+  const box = el("span", "wt-box");
+  box.append(icon("check"));
+  wt.append(box, el("span", "", t("fork.worktree")));
+  m.replaceChildren(...kids, el("div", "menu-sep"), wt);
+  m.setAttribute("aria-label", t(retry ? "resend.retryMenu" : "resend.menu"));
+  m.__btn = btn; m.__sid = current; m.__entry = entryId;
+  m.hidden = false;
+  placeForkMenu(m, btn);
+  btn.setAttribute("aria-expanded", "true");
+  addEventListener("pointerdown", forkMenuOutside, true);
+  same.focus();
+  loadModels().catch(() => {}); // the list "Another model…" shows (cached 30 s)
+}
+/** "Another model…": the configured models other than this session's, as menu items in its place (the menu scrolls). */
+function showResendModels(b) {
+  const m = $("fork-menu"), c = chipRef();
+  const fill = () => {
+    if (!b.isConnected) return;
+    const rows = (modelRows || []).filter((x) => !(c.ref && x.provider === c.ref.provider && x.id === c.ref.modelId));
+    const items = rows.map((x) => {
+      const o = el("button", "rs-model");
+      o.type = "button";
+      o.setAttribute("role", "menuitem");
+      o.dataset.act = "model";
+      o.dataset.key = modelKey(x.provider, x.id);
+      o.append(el("span", "rs-name", x.name || x.id), el("span", "rs-prov", x.provider));
+      return o;
+    });
+    if (!items.length) { const p = el("p", "rs-empty", t("model.empty")); b.replaceWith(p); return; }
+    b.replaceWith(...items);
+    items[0].focus();
+    placeForkMenu(m, m.__btn);
+  };
+  if (modelRows) fill(); else loadModels().then(fill, () => {});
+}
+/** #fork-menu under its button (position:fixed), kept inside the viewport; upwards when there is no room below. */
+function placeForkMenu(m, btn) {
+  if (!btn) return;
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+  let top = r.bottom + 4;
+  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  m.style.top = `${top}px`;
+}
+/**
+ * POST /resend for session `sid` (body: entryId, text?, model?) and open the new session; one requestId per action (a
+ * repeated request finds its fork). With the worktree option, a project that cannot have a worktree (400
+ * worktree_unavailable) gets a session without one, and an info notice says why (as forkFrom). Errors are thrown.
+ */
+async function resendFrom(sid, body, worktree) {
+  const requestId = `resend:${uuid()}`;
+  const post = (wt) => api(`/api/sessions/${sid}/resend`, { method: "POST", body: JSON.stringify({ ...body, requestId, ...(wt ? { worktree: true } : {}) }) });
+  let r;
+  try { r = await post(worktree); } catch (err) {
+    if (!worktree || err.code !== "worktree_unavailable") throw err;
+    notice(() => t("resend.fallback", { error: requestErrorText(err.code, err.message, err.params) }), "info");
+    r = await post(false);
+  }
+  const id = String(r.id);
+  if (r.projectId) sessionProjects[id] = r.projectId;
+  if (r.worktree) sessionWorktrees[id] = r.worktree;
+  if (r.forkedFrom) sessionForks[id] = { ...r.forkedFrom };
+  setDrawer(false); leaveSettings();
+  openSession(id);
+  if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
+  else notice(() => t("resend.opened"), "info");
+  refreshSessions().catch(() => {});
+  return id;
+}
+/**
+ * Edit: the message's text in #ctx-dialog; its send makes the new session with the edited text (resendFrom). The
+ * dialog's option is "Own git worktree" for this edit (starts as the new-session option, ownWorktree, as the menus).
+ */
+function editAndResend(sid, entryId, text) {
+  if (!sid || typeof entryId !== "number") return;
+  openCtxDialog({
+    title: () => t("resend.editTitle"),
+    lead: () => [["", t("resend.editLead")]],
+    label: () => t("resend.edit"),
+    ok: () => t("resend.editSend"),
+    max: 200000, text: text || "",
+    option: { label: () => t("fork.worktree"), hint: () => t("fork.worktreeHint"), checked: ownWorktree },
+    submit: async (value, worktree) => {
+      try { await resendFrom(sid, { entryId, text: value }, worktree); } catch (err) { return cxFailed(err); }
+    },
+  });
 }
 /**
  * The lineage of a fork whose source is in no list (deleted since, or older than the lists): /state says. One request
@@ -3817,8 +3968,9 @@ async function deleteProject(p, from) {
 // ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
 // instructions | compact | reset). Opened from the session ⋯ menu, the usage meter (compact) and the instructions chip.
 // #ctx-dialog is a modal like #confirm with a text field: Esc / the backdrop / Cancel close it, Tab stays inside, the
-// form's submit runs o.submit(text), which returns an error text function to show (the dialog stays open) or nothing.
-let cx = null; // { o: {title, lead: () => [[class, text]], label?, ok, max, text, optional}, opener, busy }
+// form's submit runs o.submit(text, checked), which returns an error text function to show (the dialog stays open) or
+// nothing. o.option {label, hint?, checked}: a checkbox under the text (its state is submit's `checked`).
+let cx = null; // { o: {title, lead: () => [[class, text]], label?, ok, max, text, optional, option?}, opener, busy }
 const CX_MAX = { instructions: 8000, compact: 8000, reset: 20000 }; // agent.ts MAX_INSTRUCTIONS / MAX_HANDOFF
 function renderCtxDialog() {
   if (!cx) return;
@@ -3829,6 +3981,8 @@ function renderCtxDialog() {
   $("cx-text").placeholder = o.placeholder ? o.placeholder() : "";
   $("cx-ok").textContent = o.ok();
   $("cx-cancel").textContent = t("ctx.cancel");
+  $("cx-opt").hidden = !o.option;
+  if (o.option) { $("cx-opt-text").textContent = o.option.label(); $("cx-opt").title = o.option.hint ? o.option.hint() : ""; }
   syncCtxCount();
   if (cx.msg) $("cx-msg").textContent = cx.msg();
 }
@@ -3847,6 +4001,7 @@ function openCtxDialog(o) {
   const a = document.activeElement;
   cx = { o, opener: a && a !== document.body ? a : null, busy: false, msg: null };
   $("cx-text").value = o.text || "";
+  $("cx-opt-box").checked = !!(o.option && o.option.checked);
   $("cx-msg").textContent = "";
   renderCtxDialog();
   $("ctx-dialog").hidden = false;
@@ -3869,8 +4024,8 @@ $("ctx-dialog").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeCtxDialog(); }
   else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); $("cx-form").requestSubmit(); }
   else if (e.key === "Tab") {
-    // the text field and the two buttons (a disabled OK is skipped)
-    const f = [$("cx-text"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled);
+    // the text field, the option when shown, and the two buttons (a disabled OK is skipped)
+    const f = [$("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"));
     const i = f.indexOf(document.activeElement);
     e.preventDefault();
     f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
@@ -3883,7 +4038,7 @@ $("cx-form").onsubmit = async (e) => {
   if (value.trim().length > mine.o.max) return;
   mine.busy = true; mine.msg = null; $("cx-msg").textContent = ""; syncCtxCount();
   let err;
-  try { err = await mine.o.submit(value); } catch (x) { err = () => requestErrorText(x.code, x.message, x.params); }
+  try { err = await mine.o.submit(value, $("cx-opt-box").checked); } catch (x) { err = () => requestErrorText(x.code, x.message, x.params); }
   if (cx !== mine) return; // closed meanwhile (login, Esc)
   mine.busy = false;
   if (err) { mine.msg = err; $("cx-msg").textContent = err(); syncCtxCount(); $("cx-text").focus(); return; }

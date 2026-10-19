@@ -643,5 +643,23 @@
     "err.not_forkable": "도구를 호출하지 않은 답변에서만 포크할 수 있어요",
     "err.no_such_entry": "이 세션에 그 메시지가 없어요",
     "err.bad_entry": "잘못된 메시지 ID예요",
+    // 재전송 (Stage 2.3f): 사용자 메시지를 새 세션에서 다시 보내기 (편집, 다른 모델), 오류에서 다시 시도
+    "resend.edit": "편집해서 다시 보내기",
+    "resend.editTitle": "편집해서 다시 보내기",
+    "resend.editLead": "편집한 메시지는 원래 메시지 바로 앞에서 갈라진 새 세션으로 가요. 원래 세션은 그대로예요.",
+    "resend.editSend": "새 세션에서 보내기",
+    "resend.action": "다시 보내기", // SHORT
+    "resend.menu": "이 메시지를 새 세션에서 다시 보내기",
+    "resend.same": "{model}(으)로 다시 보내기",
+    "resend.sameRetry": "{model}(으)로 다시 시도",
+    "resend.other": "다른 모델…",
+    "resend.retry": "다시 시도", // SHORT
+    "resend.retryMenu": "이 답변 앞의 메시지를 새 세션에서 다시 보내기",
+    "resend.failed": "다시 보내지 못했어요: {error}",
+    "resend.fallback": "{error}. 워크트리 없이 다시 보냈어요. 새 세션은 프로젝트 폴더에서 작업해요.",
+    "resend.opened": "새 세션을 열었어요. 원래 세션은 그대로예요.",
+    "err.not_resendable": "내가 보낸 메시지만 다시 보낼 수 있어요",
+    "err.text_masked": "메시지에 가려진([REDACTED]) 부분이 남아 있어요. 다시 입력하거나 지워 주세요",
+    "err.bad_request_id": "잘못된 요청 ID예요",
   };
 })(typeof window !== "undefined" ? window : globalThis);
