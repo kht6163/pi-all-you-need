@@ -2018,10 +2018,97 @@
     return frag;
   }
 
+
+  // ---- composer drafts and sent-message history (Stage 2.4e). Storage is passed in (the page gives localStorage) and
+  // every access is in try/catch: a private window, blocked site data or a full quota only loses the stored copy.
+  const DRAFT_MAX = 50000; // characters kept per stored draft (the composer itself keeps all of it in memory)
+  const SENT_KEY = "piayn.sent", SENT_MAX = 50, SENT_TEXT_MAX = 4000;
+  /** The localStorage key of a session's unsent composer text; no session (the new-session composer): "new". */
+  function draftKey(sid) { return `piayn.draft.${sid ? String(sid) : "new"}`; }
+  function readDraft(storage, sid) {
+    try { const v = storage ? storage.getItem(draftKey(sid)) : null; return typeof v === "string" ? v : ""; } catch { return ""; }
+  }
+  /** Store (a blank text removes the key; a long one is cut at DRAFT_MAX). false: storage refused it. */
+  function writeDraft(storage, sid, text) {
+    try {
+      if (!storage) return false;
+      const v = String(text ?? "");
+      if (!v.trim()) storage.removeItem(draftKey(sid)); else storage.setItem(draftKey(sid), v.slice(0, DRAFT_MAX));
+      return true;
+    } catch { return false; }
+  }
+  /**
+   * Remove stored drafts of sessions not in `keepIds` (deleted elsewhere: another tab, browser or the CLI, while this page
+   * was closed), so piayn.draft.* keys do not pile up toward the quota. The caller passes complete lists only (neither
+   * list at the server's cap). The "new" draft always stays. Returns how many were removed.
+   */
+  function pruneDrafts(storage, keepIds) {
+    try {
+      if (!storage || typeof storage.key !== "function") return 0;
+      const keep = new Set([...(keepIds || [])].filter(Boolean).map((id) => draftKey(id)));
+      keep.add(draftKey(null));
+      const stale = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (typeof k === "string" && k.startsWith("piayn.draft.") && !keep.has(k)) stale.push(k);
+      }
+      for (const k of stale) storage.removeItem(k);
+      return stale.length;
+    } catch { return 0; }
+  }
+  /** What this browser sent (any session), oldest first: the fallback after the open session's own messages. */
+  function readSent(storage) {
+    try {
+      const list = JSON.parse((storage && storage.getItem(SENT_KEY)) || "[]");
+      return Array.isArray(list) ? list.filter((x) => typeof x === "string" && x.trim()) : [];
+    } catch { return []; }
+  }
+  /** Remember a sent text as the newest (an identical one moves up); blank or longer than SENT_TEXT_MAX: not kept. */
+  function rememberSent(storage, text) {
+    const v = String(text ?? "");
+    if (!v.trim() || v.length > SENT_TEXT_MAX) return;
+    const list = readSent(storage).filter((x) => x !== v);
+    list.push(v);
+    try { storage.setItem(SENT_KEY, JSON.stringify(list.slice(-SENT_MAX))); } catch { /* the ring stays as it was */ }
+  }
+  /** ↑'s list, newest first: the session's own messages (oldest first in), then the ring's others; blanks and repeats out. */
+  function historyList(sessionTexts, sent) {
+    const out = [], seen = new Set();
+    for (const src of [sessionTexts || [], sent || []]) {
+      for (let i = src.length - 1; i >= 0; i--) {
+        const v = src[i];
+        if (typeof v !== "string" || !v.trim() || seen.has(v)) continue;
+        seen.add(v);
+        out.push(v);
+      }
+    }
+    return out;
+  }
+  /**
+   * One ↑/↓ press through `list` (newest first; adapted from pi-pocket (MIT) composer.js browseHistory). state: null
+   * (not browsing) or { index, draft }. ↑ starts in an empty box or with the caret at 0 (as pi-pocket: in a long line that
+   * wraps, ↑ first moves the caret up the visual rows, which a "\n" check cannot see), then goes further back from the
+   * first line; ↓ on the last line comes forward and finally back to the draft. Returns
+   * { state, text } (put text in the box) or null (the key is the caret's own).
+   */
+  function browseHistory(state, key, value, caret, list) {
+    const v = String(value ?? ""), at = Math.max(0, Math.min(v.length, caret | 0)), n = (list || []).length;
+    if (key === "ArrowUp") {
+      if (state ? v.slice(0, at).includes("\n") : v && at > 0) return null;
+      const index = state ? state.index + 1 : 0;
+      if (index >= n) return null;
+      return { state: { index, draft: state ? state.draft : v }, text: list[index] };
+    }
+    if (key !== "ArrowDown" || !state || v.slice(at).includes("\n")) return null;
+    const index = state.index - 1;
+    return index < 0 ? { state: null, text: state.draft } : { state: { index, draft: state.draft }, text: list[index] };
+  }
+
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
-    MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText };
+    MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,
+    DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);
