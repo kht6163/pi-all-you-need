@@ -120,6 +120,7 @@ function relocalize() {
   if (spMsg) setSpMsg(spMsg.fn, spMsg.kind);
   renderConfirm(); // the open confirmation, if any
   renderCtxDialog(); // the open context dialog, if any (its typed text stays)
+  renderFileViewer(); // the open file viewer, if any
   // messages shown once: re-rendered from their key / text function
   if (loginErrorKey) setLoginError(loginErrorKey);
   if (noticeMsg) notice(noticeMsg, noticeKind);
@@ -157,7 +158,7 @@ let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
 function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in).
-function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeProjectMenu(false); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
+function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeFileViewer(); closeProjectMenu(false); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -517,6 +518,7 @@ addEventListener("keydown", (e) => {
 // settings (#settings, #settings/<tab>; the old #provider is rewritten to #settings/providers in place)
 addEventListener("hashchange", () => {
   if (pk) closePicker({ fromPop: true }); // an edited URL (or a Back past the picker's entry): nothing stays over it
+  closeFileViewer(); // Back (the natural way out of the full-screen viewer on a phone) or another session: not over it
   const h = location.hash.slice(1), tab = settingsRoute(h);
   if (tab) { showSettings(tab); return; }
   if (page === "settings") hideSettings(); // Back from settings (or an edited URL) returns to the chat
@@ -1234,6 +1236,8 @@ async function withdraw(path, btn, quiet) {
 $("withdraw-all").onclick = () => current && withdraw("queue", null, true);
 // (on #log: the live items in #col and the earlier ones in #hist)
 $("log").addEventListener("click", async (e) => {
+  const fp = e.target.closest("[data-path]"); // a file path (Stage 2.4a): opens the viewer; inside a link, the link wins
+  if (fp && !fp.closest("a")) { openPathFrom(e, fp); return; }
   const full = e.target.closest(".tool-full");
   if (full) { showFullOutput(full); return; }
   const w = e.target.closest(".q-withdraw");
@@ -1282,7 +1286,10 @@ function fillTool(n, item) {
   if (!n.dataset.user) n.open = toolOpen(item.status);
   const sm = toolSummary(item);
   const s = n.querySelector("summary") || n.appendChild(el("summary"));
-  const parts = [icon(sm.statusIcon, "st"), icon(sm.icon, "ti"), el("span", "verb", sm.verb), el("code", "target", sm.target)];
+  const target = el("code", "target", sm.target);
+  const a = item.args || {};
+  if (PATH_TOOLS.has(item.name) && typeof a.path === "string" && a.path && !a.path.includes("\n")) markPath(target, a.path); // opens the viewer
+  const parts = [icon(sm.statusIcon, "st"), icon(sm.icon, "ti"), el("span", "verb", sm.verb), target];
   if (sm.chip) parts.push(el("span", "chip", sm.chip));
   if (sm.count) { const c = el("span", "count"); c.append(el("span", "add", `+${sm.count.add}`), " ", el("span", "del", `−${sm.count.del}`)); parts.push(c); }
   if (sm.badge) parts.push(el("span", `badge badge-${sm.tone}`, sm.badge));
@@ -1382,7 +1389,10 @@ function fillCall(li, c) {
   li.dataset.status = status;
   const word = status === "error" ? t("tool.badge.error") : t(`tool.call.${status}`);
   const row = el("div", "call-row");
-  row.append(icon(CALL_STATUS[status], "cst"), icon(tool ? tool.icon : "wrench", "cti"), el("span", "verb", verb), el("code", "target", c.target || ""));
+  const target = el("code", "target", c.target || "");
+  // a read / write / edit call opens its whole path (codemode.ts callPath; the target may be cut), at a read's offset
+  if (PATH_TOOLS.has(c.name) && typeof c.path === "string" && c.path) markPath(target, c.line > 1 ? `${c.path}:${c.line}` : c.path);
+  row.append(icon(CALL_STATUS[status], "cst"), icon(tool ? tool.icon : "wrench", "cti"), el("span", "verb", verb), target);
   const d = fmtDuration(c.durationMs);
   if (d) row.append(el("span", "dur", d));
   if (status === "error" || status === "cancelled") row.append(el("span", `badge badge-${status === "error" ? "danger" : "muted"}`, word));
@@ -3964,6 +3974,155 @@ async function deleteProject(p, from) {
   else { const n = $("new"); if (n.getClientRects().length && !n.closest("[inert]")) n.focus(); } // its ⋯ is gone
   await refreshSessions().catch(() => {});
 }
+
+// ---- the file viewer (Stage 2.4a; adapted from pi-pocket (MIT) web/sheets/file.js and ui.js openFile): GET
+// /api/sessions/:id/view?path= gives a FileView (src/view.ts): text (highlighted; Markdown rendered, with a Source
+// toggle), an image (loaded from /raw), a folder (its entries open in place; the up button opens the parent), binary or
+// too large (its size). #viewer is a modal like #confirm, full screen on phones: Esc / the backdrop / Close close it,
+// Tab stays inside. Paths in answers (inline code that looksLikePath, marked by lib.js) and the read / write / edit
+// cards' paths open it (a delegated click on #log); a path in a viewed Markdown file opens relative to that file.
+const { markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, highlightFile } = window.PiaynLib;
+const PATH_TOOLS = new Set(["read", "write", "edit"]);
+let fv = null; // { sid, path (as asked), line, view (the FileView) | null, error: () => text | null, source, opener }
+function openFileViewer(path, line = 0) {
+  if (!current || !path) return;
+  const was = fv;
+  const a = document.activeElement;
+  closeMenu(false);
+  closeProjectMenu(false);
+  fv = { sid: current, path, line, view: null, error: null, source: false, opener: was ? was.opener : a && a !== document.body ? a : null };
+  $("viewer").hidden = false;
+  $("app").inert = true;
+  renderFileViewer();
+  if (!was) $("fv-close").focus();
+  else $("fv-body").focus(); // moving inside the viewer (an entry, the parent): the focus stays in it
+  loadFileView(fv);
+}
+async function loadFileView(st) {
+  try {
+    const v = await api(viewUrl(st.sid, st.path));
+    if (fv !== st) return;
+    st.view = v;
+  } catch (err) {
+    if (fv !== st) return;
+    if (err.message === "unauthorized" && !err.code) return; // the login form closed the viewer
+    st.error = () => t("viewer.failed", { error: requestErrorText(err.code, err.message, err.params) });
+  }
+  renderFileViewer();
+  // path:42 opens the text at line 42 (about: one line of the pre is its line height)
+  const pre = $("fv-body").querySelector(".fv-code");
+  if (st.line > 1 && pre) $("fv-body").scrollTop = (st.line - 1) * (parseFloat(getComputedStyle(pre).lineHeight) || 20);
+}
+function closeFileViewer() {
+  if (!fv) return;
+  const { opener } = fv;
+  fv = null;
+  $("viewer").hidden = true;
+  $("fv-body").replaceChildren();
+  $("app").inert = false;
+  syncInert();
+  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+}
+/** The FileView's body: built again on every render (a language switch, the Markdown toggle). */
+function fileViewBody(v) {
+  if (v.kind === "dir") {
+    if (!v.entries.length) return [el("p", "fv-note", t("viewer.emptyDir"))];
+    const ul = el("ul", "fv-list");
+    for (const e of v.entries) {
+      const b = el("button", `fv-entry${e.dir ? " dir" : ""}`);
+      b.type = "button";
+      // a name that holds a known secret comes masked (view.ts): no path to open it by
+      if (e.masked) { b.disabled = true; b.title = t("viewer.maskedName"); }
+      else b.dataset.path = `${v.path.replace(/\/+$/, "")}/${e.name}`;
+      b.append(icon(e.link ? "link" : e.dir ? "folder" : "file"), el("span", "", e.name));
+      const li = el("li");
+      li.append(b);
+      ul.append(li);
+    }
+    return v.truncated ? [ul, el("p", "fv-note", t("viewer.truncated", { count: v.entries.length }))] : [ul];
+  }
+  if (v.kind === "image") {
+    const img = el("img", "fv-img");
+    img.alt = v.display;
+    img.src = viewUrl(fv.sid, v.path, true);
+    img.onerror = () => img.replaceWith(el("p", "fv-note", t("viewer.badImage")));
+    return [img];
+  }
+  if (v.kind === "binary") return [el("p", "fv-note", t("viewer.binary", { size: formatBytes(v.size) }))];
+  if (v.kind === "too_large") return [el("p", "fv-note", t("viewer.tooLarge", { size: formatBytes(v.size) }))];
+  const text = String(v.text ?? "");
+  if (!text) return [el("p", "fv-note", t("viewer.emptyFile"))];
+  if (isMarkdown(v.lang) && !fv.source) {
+    const md = el("div", "md fv-md");
+    md.append(...renderMarkdown(document, text));
+    return [md];
+  }
+  const pre = el("pre", "fv-code"), code = el("code");
+  const segs = highlightFile(viewerLang(v.lang, v.path), text); // a bigger budget than a chat block's (lib.js)
+  if (segs) appendSegs(document, code, segs); else code.textContent = text;
+  pre.append(code);
+  return [pre];
+}
+function renderFileViewer() {
+  if (!fv) return;
+  const v = fv.view;
+  $("fv-title").textContent = v ? v.display : fv.path;
+  $("fv-title").title = v ? v.path : fv.path;
+  $("fv-up").hidden = !v || (v.kind === "dir" && !v.parent);
+  const md = !!v && v.kind === "text" && isMarkdown(v.lang) && !!v.text;
+  $("fv-mode").hidden = !md;
+  if (md) $("fv-mode").textContent = t(fv.source ? "viewer.rendered" : "viewer.source");
+  $("fv-copy").hidden = !v;
+  $("fv-meta").textContent = fv.error ? "" : !v ? t("viewer.loading") : v.kind === "dir" ? t("viewer.items", { count: v.size }) : formatBytes(v.size);
+  $("fv-body").replaceChildren(...(fv.error ? [el("p", "fv-error", fv.error())] : v ? fileViewBody(v) : []));
+}
+$("fv-close").onclick = () => closeFileViewer();
+$("fv-backdrop").onclick = () => closeFileViewer();
+$("fv-up").onclick = () => { const v = fv && fv.view; if (v) openFileViewer(v.kind === "dir" ? v.parent : dirOf(v.path)); };
+$("fv-mode").onclick = () => { if (!fv) return; fv.source = !fv.source; renderFileViewer(); };
+$("fv-copy").onclick = async () => {
+  const b = $("fv-copy"), v = fv && fv.view;
+  if (!v) return;
+  const ok = await copyText(v.path);
+  b.replaceChildren(icon(ok ? "check" : "alert"));
+  b.title = t(ok ? "viewer.copied" : "viewer.copyFailed");
+  clearTimeout(b.__t);
+  b.__t = setTimeout(() => { b.replaceChildren(icon("copy")); b.title = t("viewer.copyPath"); }, 1500);
+};
+// an entry of a folder, or a path in a viewed Markdown file (relative to that file's folder; a link stays a link)
+$("fv-body").addEventListener("click", (e) => {
+  const p = e.target.closest("[data-path]");
+  if (!p || !fv || !fv.view || p.closest("a")) return;
+  e.preventDefault();
+  if (p.classList.contains("fv-entry")) { openFileViewer(p.dataset.path); return; }
+  const { path, line } = splitLine(p.dataset.path);
+  openFileViewer(fromBase(dirOf(fv.view.path), path), line);
+});
+$("viewer").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeFileViewer(); }
+  else if ((e.key === "Enter" || e.key === " ") && !e.repeat && e.target.matches && e.target.matches("code[data-path]")) { e.preventDefault(); e.target.click(); }
+  else if (e.key === "Tab") {
+    const f = [...$("fv-panel").querySelectorAll("button, a[href], input, select, textarea, [tabindex]")].filter((x) => !x.disabled && !x.closest("[hidden]") && x.getClientRects().length);
+    if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    e.preventDefault();
+    f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+  }
+});
+/** A path in the transcript (an answer's inline code, a tool card's path): relative to the session's folder. */
+function openPathFrom(e, p) {
+  e.preventDefault(); // a tool card's path is inside its <summary>: no toggle
+  const sel = getSelection();
+  if (sel && sel.toString() && sel.containsNode(p, true)) return; // selecting the text, not opening it
+  e.stopPropagation();
+  const { path, line } = splitLine(p.dataset.path);
+  openFileViewer(path, line);
+}
+$("log").addEventListener("keydown", (e) => {
+  if ((e.key !== "Enter" && e.key !== " ") || e.repeat || e.isComposing) return;
+  const p = e.target.closest && e.target.closest("code[data-path]");
+  if (p && !p.closest("a")) openPathFrom(e, p);
+});
 
 // ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
 // instructions | compact | reset). Opened from the session ⋯ menu, the usage meter (compact) and the instructions chip.

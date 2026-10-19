@@ -263,13 +263,36 @@
   const isIdStart = (c) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
   const isDigit = (c) => c >= "0" && c <= "9";
 
-  /** [cls, text] segments of `code` in language `lang` (a fence info / hlLang id), or null: unknown language or over the caps. */
-  function highlight(lang, code) {
+  // The file viewer shows files up to 512 KiB (src/view.ts VIEW_BYTES): a bigger budget than a chat block's, as a
+  // viewed file is highlighted once, not on every streaming tick; above it only the first lines are highlighted.
+  const VIEW_HL_CHARS = 200000, VIEW_HL_LINES = 5000;
+  /**
+   * highlight() for the file viewer: the whole file within VIEW_HL_CHARS / VIEW_HL_LINES, else the first whole lines
+   * that fit, highlighted, then the rest as one plain segment; null for an unknown language.
+   */
+  function highlightFile(lang, code) {
+    code = String(code ?? "");
+    if (!hlLang(lang)) return null;
+    let cut = Math.min(code.length, VIEW_HL_CHARS), lines = 0;
+    for (let k = code.indexOf("\n"); k >= 0 && k < cut; k = code.indexOf("\n", k + 1)) if (++lines >= VIEW_HL_LINES) { cut = k + 1; break; }
+    if (cut < code.length) { const nl = code.lastIndexOf("\n", cut - 1); if (nl >= 0) cut = nl + 1; } // not mid-line
+    const segs = highlight(lang, code.slice(0, cut), { maxChars: VIEW_HL_CHARS, maxLines: VIEW_HL_LINES + 1 });
+    if (!segs || cut >= code.length) return segs;
+    const last = segs[segs.length - 1];
+    if (last && last[0] === "") last[1] += code.slice(cut); else segs.push(["", code.slice(cut)]);
+    return segs;
+  }
+  /**
+   * [cls, text] segments of `code` in language `lang` (a fence info / hlLang id), or null: unknown language or over the
+   * caps (HL_MAX_*, a chat block's; `caps` {maxChars, maxLines} sets others: the file viewer's, highlightFile).
+   */
+  function highlight(lang, code, caps) {
     const id = hlLang(lang);
     code = String(code ?? "");
-    if (!id || code.length > HL_MAX_CHARS) return null;
+    const maxChars = caps && caps.maxChars > 0 ? caps.maxChars : HL_MAX_CHARS, maxLines = caps && caps.maxLines > 0 ? caps.maxLines : HL_MAX_LINES;
+    if (!id || code.length > maxChars) return null;
     let lines = 1;
-    for (let k = code.indexOf("\n"); k >= 0; k = code.indexOf("\n", k + 1)) if (++lines > HL_MAX_LINES) return null;
+    for (let k = code.indexOf("\n"); k >= 0; k = code.indexOf("\n", k + 1)) if (++lines > maxLines) return null;
     const out = [];
     const emit = (cls, s) => {
       if (!s) return;
@@ -510,7 +533,9 @@
         let code = text.slice(i + n, j).replace(/\n/g, " ");
         if (code.length > 2 && code[0] === " " && code[code.length - 1] === " " && code.trim()) code = code.slice(1, -1);
         flush();
-        const k = doc.createElement("code"); k.textContent = code; out.push(k);
+        const k = doc.createElement("code"); k.textContent = code;
+        if (looksLikePath(code)) markPath(k, code); // a file name opens the viewer (app.js: delegated click on #log)
+        out.push(k);
         i = j + n; continue;
       }
       if (c === "[" && depth < 4) {
@@ -1184,6 +1209,8 @@
     not_forkable: "err.not_forkable", no_such_entry: "err.no_such_entry", bad_entry: "err.bad_entry",
     // send a message again (POST /api/sessions/:id/resend)
     not_resendable: "err.not_resendable", text_masked: "err.text_masked", bad_request_id: "err.bad_request_id",
+    // the file viewer (GET /api/sessions/:id/view; bad_path above)
+    outside_project: "err.outside_project", no_such_file: "err.no_such_file",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
   function requestErrorText(code, message, params) {
@@ -1579,6 +1606,57 @@
     for (let k = i + 1; k < items.length; k++) if (!items[k].queued) return false;
     return true;
   }
+  // ---- file paths (Stage 2.4a; looksLikePath adapted from pi-pocket (MIT) web/ui.js) --------------------------------
+  /** File types common enough that `name.ext` alone is surely a file, not code like `store.state`. */
+  const FILE_TYPES = new Set("ts tsx js jsx mjs cjs json jsonc md mdx txt css scss html htm py rs go java kt rb php cs c h cc cpp hpp swift sh bash zsh fish yml yaml toml ini cfg conf env lock sql xml svg png jpg jpeg gif webp pdf vue svelte astro lua zig dart ex exs erl hs ml nix gradle csv log diff patch".split(" "));
+  /**
+   * Whether inline code names a file: `src/app.ts`, `./run.sh`, `/etc/hosts`, `app.ts:42`, `package.json`. A path with
+   * folders needs an extension of some kind; a bare name needs a common one. Never a URL (no ":" but a trailing line
+   * number), a command (no spaces), "~/..." (the project's HOME is a scratch folder the viewer cannot open) or "/".
+   */
+  function looksLikePath(text) {
+    const s = String(text ?? "");
+    if (s.length > 300) return false;
+    if (/^(?:\.{1,2}|)\/[\w@.+-]+(?:\/[\w@.+-]+)*\/?(?::\d+(?:-\d+)?)?$/.test(s) && !/^\/+$/.test(s)) return true;
+    if (/^(?:Makefile|Dockerfile|LICENSE|README|\.gitignore|\.env(?:\.\w+)?)$/.test(s)) return true;
+    const m = /^((?:[\w@.+-]+\/)*)([\w@+-][\w@.+-]*\.([A-Za-z0-9]{1,10}))(?::\d+(?:-\d+)?)?$/.exec(s);
+    return m !== null && (m[1] !== "" || FILE_TYPES.has(m[3].toLowerCase()));
+  }
+  /** A path node: data-path (what the viewer opens), a button for keys and screen readers. */
+  function markPath(node, path) {
+    node.setAttribute("data-path", path);
+    node.setAttribute("role", "button");
+    node.setAttribute("tabindex", "0");
+    node.setAttribute("title", t("viewer.open", { path }));
+  }
+  /** "src/a.ts:42-50" -> {path: "src/a.ts", line: 42}; no line suffix -> {path, line: 0}. */
+  function splitLine(text) {
+    const m = /^(.*?):(\d+)(?:-\d+)?$/.exec(String(text ?? ""));
+    return m && m[1] ? { path: m[1], line: Number(m[2]) } : { path: String(text ?? ""), line: 0 };
+  }
+  /**
+   * A path written in a viewed Markdown file, as the viewer opens it: relative to that file's folder (`base`, an
+   * absolute path), unless it is absolute already.
+   */
+  function fromBase(base, path) {
+    const p = String(path ?? "");
+    if (!base || p.startsWith("/")) return p;
+    const parts = String(base).replace(/\/+$/, "").split("/");
+    for (const part of p.split("/")) {
+      if (part === "..") { if (parts.length > 1) parts.pop(); }
+      else if (part !== "." && part !== "") parts.push(part);
+    }
+    return parts.join("/") || "/";
+  }
+  /** The folder of an absolute path ("/p/src/a.ts" -> "/p/src"). */
+  const dirOf = (p) => { const s = String(p ?? ""); const i = s.lastIndexOf("/"); return i > 0 ? s.slice(0, i) : "/"; };
+  /** The viewer's highlighter for a FileView's lang (its extension): a fence id ("ts" -> "js"), else by file name. */
+  function viewerLang(lang, path) { return hlLang(lang) || langFromPath(path); }
+  /** Whether the viewer renders the file as Markdown. */
+  const isMarkdown = (lang) => lang === "md" || lang === "markdown" || lang === "mdx";
+  /** The viewer's GET /view and /raw URLs for a path. */
+  const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
+
   // ---- earlier history (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History) ---------------------------
   // The state holds the newest 400 items of the view, which starts at the last compaction or reset. "Load earlier
   // messages" pages through the rest (GET /api/sessions/:id/history?before=<entryId>) into a list of its own above the
@@ -1623,7 +1701,7 @@
   }
 
 
-  const api = { oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };

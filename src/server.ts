@@ -25,6 +25,7 @@ import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, 
 import { exportFileName } from "./export.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
+import { rawImage, viewFile, ViewError } from "./view.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -1024,7 +1025,7 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend)(?:\/(\d{1,15}))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw)(?:\/(\d{1,15}))?$/.exec(url.pathname);
       if (!m || (m[3] !== undefined && m[2] !== "queue" && m[2] !== "entry") || (m[2] === "entry" && m[3] === undefined)) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
@@ -1060,6 +1061,29 @@ export async function serve(opts: ServeOptions) {
         }
         const name = exportFileName(title, id, true), utf8 = encodeURIComponent(exportFileName(title, id));
         return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${utf8}` } });
+      }
+      // The file viewer (Stage 2.4a, src/view.ts): GET /view?path= -> a FileView of the session's file or folder (a
+      // relative path from the session's folder, its worktree if any; confined to the project root by realpath; text
+      // display-masked); GET /raw?path= -> an image's bytes (sniffed png/jpeg/gif/webp, never SVG), which an <img> loads:
+      // like an upload's thumbnail, a request another site starts (Sec-Fetch-Site) is refused.
+      if ((m[2] === "view" || m[2] === "raw") && req.method === "GET") {
+        if (m[2] === "raw") {
+          const sfs = req.headers.get("sec-fetch-site");
+          if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
+        }
+        try {
+          const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+          const target = { fs: sandboxes.get(p).fs, root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+          const path = url.searchParams.get("path") ?? "";
+          if (m[2] === "view") return json(200, maskDeep(await viewFile(target, path)));
+          const img = await rawImage(target, path, (l) => log(`session ${id}: ${l}`));
+          if (!img) return json(404, { error: "no such image", code: "no_such_file" });
+          return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
+        } catch (e) {
+          if (e instanceof ViewError) return json(e.status, { error: e.message, code: e.code });
+          if (e instanceof SessionGone) return gone();
+          return codedError(e);
+        }
       }
       // Earlier items than the state holds (agent.ts historyItems): ?before=<entryId> (items of older entries; omitted:
       // from the newest), ?limit= (1..400, default 200). {items, hasMore}, masked and clipped like the state.

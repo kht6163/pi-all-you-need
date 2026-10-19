@@ -661,5 +661,27 @@
     "err.not_resendable": "내가 보낸 메시지만 다시 보낼 수 있어요",
     "err.text_masked": "메시지에 가려진([REDACTED]) 부분이 남아 있어요. 다시 입력하거나 지워 주세요",
     "err.bad_request_id": "잘못된 요청 ID예요",
+    // 파일 보기 (Stage 2.4a): 경로를 눌러 파일·폴더·이미지 보기
+    "viewer.open": "{path} 열기",
+    "viewer.label": "파일 보기",
+    "viewer.close": "닫기", // SHORT
+    "viewer.copyPath": "경로 복사",
+    "viewer.copied": "경로를 복사했어요",
+    "viewer.copyFailed": "복사하지 못했어요",
+    "viewer.up": "상위 폴더",
+    "viewer.loading": "불러오는 중…",
+    "viewer.failed": "열지 못했어요: {error}",
+    "viewer.binary": "바이너리 파일이라 보여 줄 수 없어요 ({size})",
+    "viewer.tooLarge": "파일이 너무 커서 보여 줄 수 없어요 ({size}). 필요한 부분을 에이전트에게 보여 달라고 하세요",
+    "viewer.emptyDir": "빈 폴더예요",
+    "viewer.emptyFile": "(빈 파일)",
+    "viewer.items": "{count, plural, other {항목 #개}}",
+    "viewer.truncated": "{count, plural, other {처음 #개만 보여요}}",
+    "viewer.maskedName": "이름에 가려진 비밀 값이 있어 여기서 열 수 없어요",
+    "viewer.source": "원문", // SHORT
+    "viewer.rendered": "미리보기", // SHORT
+    "viewer.badImage": "볼 수 있는 이미지(png, jpeg, gif, webp)가 아니에요",
+    "err.outside_project": "프로젝트 밖의 경로예요",
+    "err.no_such_file": "그런 파일이나 폴더가 없어요",
   };
 })(typeof window !== "undefined" ? window : globalThis);

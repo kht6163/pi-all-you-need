@@ -1,0 +1,116 @@
+// The file viewer (Stage 2.4a; adapted from pi-pocket (MIT) src/server/files.ts viewFile): what a session's file or
+// folder looks like in the browser. GET /api/sessions/:id/view?path= answers with one FileView, GET
+// /api/sessions/:id/raw?path= serves an image's bytes (png/jpeg/gif/webp only, sniffed; never SVG).
+// A relative path resolves against the session's folder (its worktree when it has one, Stage 2.3b, else the project
+// root); every path, relative or absolute, is confined to the PROJECT ROOT by realpath (symlinks followed), the same
+// check the file tools make (workspaceConfiner). The reads themselves go through the project's sandbox file helper
+// (fileInfo, listDir, readBinaryFile), so a symlink swapped in after the check still cannot reach outside the project.
+// No path is refused for its name (no deny rules); the text shown is display-masked (maskAll, and the route maskDeeps
+// the whole answer); image bytes, which are never masked, are refused when they hold a known secret. A folder entry
+// whose name holds a known secret is listed masked and marked `masked` (its path cannot be sent back: not openable).
+import { realpathSync } from "node:fs";
+import { join, relative } from "node:path";
+import { containsKnownSecret, maskAll } from "./mask.ts";
+import { cwdInside, workspaceConfiner } from "./sandbox.ts";
+import { b64Bytes, IMAGE_EXTS, isText, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
+
+/** The most of a file the viewer shows as text; a bigger one is `too_large` (bash can show parts of it). */
+export const VIEW_BYTES = 512 * 1024;
+/** Entries of a folder listed (the rest: truncated). */
+export const VIEW_ENTRIES = 1000;
+/** Longest `path` parameter taken. */
+export const VIEW_PATH_MAX = 4096;
+/** Images served by the raw route: the helper's whole-file read cap (fs-helper MAX_FILE_BYTES). */
+export const RAW_MAX_BYTES = UPLOAD_MAX_BYTES;
+
+/**
+ * `path`: the absolute path as the sandbox sees it (the project root's own path + the part inside it), which the viewer
+ * sends back to open an entry or the parent folder (a relative one would resolve against the worktree again);
+ * `display`: relative to the session's folder ("." for it; "../.." up from a worktree to the root's files), as the
+ * agent's tools name it.
+ * `lang`: the file's extension (lower case, "" without one): the browser picks the highlighter.
+ */
+export type FileEntry = { name: string; dir: boolean; link: boolean; masked?: true };
+export type FileView =
+  | { kind: "text"; path: string; display: string; size: number; lang: string; text: string }
+  | { kind: "image" | "binary" | "too_large"; path: string; display: string; size: number; lang: string }
+  | { kind: "dir"; path: string; display: string; size: number; lang: string; entries: FileEntry[]; truncated: boolean; parent: string | null };
+
+export class ViewError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+}
+type FsCall = { call(m: string, a: unknown[]): Promise<any> };
+/** fs: the project's helper pool; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+export type ViewTarget = { fs: FsCall; root: string; cwd?: string };
+
+const extOf = (p: string) => { const b = p.slice(p.lastIndexOf("/") + 1), i = b.lastIndexOf("."); return i > 0 ? b.slice(i + 1).toLowerCase() : ""; };
+
+/** The real path of `path` for this session, confined to the project root. Throws ViewError (400 / 403 / 404). */
+async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; rootReal: string; cwdReal: string; shown: (real: string) => string }> {
+  if (typeof path !== "string" || path.length > VIEW_PATH_MAX || path.includes("\0")) throw new ViewError(400, "bad_path", "invalid path");
+  let rootReal: string;
+  try { rootReal = realpathSync(o.root); } catch { throw new ViewError(404, "no_such_file", "the project folder is gone"); }
+  const cwdReal = cwdInside(rootReal, o.cwd);
+  // "~" is refused (tilde: false): a project's HOME is a scratch folder the file tools cannot see either
+  const { safe } = workspaceConfiner(o.root, { tilde: false, cwd: cwdReal });
+  let real: string;
+  try { real = await safe(path === "" ? "." : path); } catch (e: any) {
+    if (String(e?.message ?? "").startsWith("path outside")) throw new ViewError(403, "outside_project", "path outside the project");
+    throw new ViewError(404, "no_such_file", "no such file or folder");
+  }
+  // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
+  const shown = (r: string) => { const rel = relative(rootReal, r); return rel ? join(o.root, rel) : o.root; };
+  return { real, rootReal, cwdReal, shown };
+}
+async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: number } | undefined> {
+  const r = await o.fs.call("fileInfo", [real]);
+  if (r?.ok) return { kind: String(r.value?.kind ?? ""), size: Number(r.value?.size) || 0 };
+  if (r?.error?.code === "invalid") return { kind: "other", size: 0 }; // a FIFO, socket or device: never opened
+  return undefined;
+}
+
+/** What the viewer shows of `path` (see FileView). Raw text: the route masks the whole answer. */
+export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> {
+  const { real, rootReal, cwdReal, shown } = await locate(o, path);
+  const display = relative(cwdReal, real) || ".";
+  const st = await info(o, real);
+  if (!st) throw new ViewError(404, "no_such_file", "no such file or folder");
+  const base = { path: shown(real), display, size: st.size, lang: extOf(real) };
+  if (st.kind === "directory") {
+    const r = await o.fs.call("listDir", [real]);
+    if (!r?.ok || !Array.isArray(r.value)) throw new ViewError(404, "no_such_file", "cannot list the folder");
+    const all: FileEntry[] = r.value.map((e: any) => ({ name: String(e?.name ?? ""), dir: e?.kind === "directory", link: e?.kind === "symlink" })).filter((e: FileEntry) => e.name && e.name !== "." && e.name !== "..");
+    all.sort((a, b) => Number(b.dir) - Number(a.dir) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    // masked here, not only by the route's maskDeep: the browser must know the name it got is not the real one
+    for (const e of all) { const m = maskAll(e.name); if (m !== e.name) { e.name = m; e.masked = true; } }
+    // the parent while it is still inside the project root (null at the root)
+    const parent = real === rootReal ? null : shown(real.slice(0, real.lastIndexOf("/")) || "/");
+    return { ...base, kind: "dir", size: all.length, lang: "", entries: all.slice(0, VIEW_ENTRIES), truncated: all.length > VIEW_ENTRIES, parent };
+  }
+  if (st.kind !== "file") return { ...base, kind: "binary" };
+  // an image by its name; the raw route sniffs the bytes on every request (a .png that is not one shows as broken)
+  if (IMAGE_EXTS.has(base.lang)) return { ...base, kind: st.size > RAW_MAX_BYTES ? "too_large" : "image" };
+  if (st.size > VIEW_BYTES) return { ...base, kind: "too_large" };
+  const r = await o.fs.call("readBinaryFile", [real]); // the helper refuses FIFOs and devices (checked on its descriptor)
+  const bytes = r?.ok ? b64Bytes(r.value) : undefined;
+  if (!bytes) throw new ViewError(404, "no_such_file", "cannot read the file");
+  if (bytes.length > VIEW_BYTES) return { ...base, size: bytes.length, kind: "too_large" }; // grew since fileInfo
+  if (!isText(bytes)) return { ...base, size: bytes.length, kind: "binary" };
+  return { ...base, size: bytes.length, kind: "text", text: maskAll(new TextDecoder().decode(bytes)) };
+}
+
+/** An image's bytes for the raw route: png/jpeg/gif/webp by their magic number, never SVG; no known secret inside. */
+export async function rawImage(o: ViewTarget, path: unknown, log?: (l: string) => void): Promise<{ bytes: Uint8Array; mime: ImageMime } | undefined> {
+  const { real } = await locate(o, path);
+  const st = await info(o, real);
+  if (!st || st.kind !== "file" || st.size > RAW_MAX_BYTES) return undefined;
+  const r = await o.fs.call("readBinaryFile", [real]);
+  const bytes = r?.ok ? b64Bytes(r.value) : undefined;
+  const mime = bytes && sniffImage(bytes);
+  if (!bytes || !mime) return undefined;
+  if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) {
+    log?.(`viewer image refused: contains a known secret (${bytes.length} bytes)`);
+    return undefined;
+  }
+  return { bytes, mime };
+}

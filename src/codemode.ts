@@ -299,7 +299,28 @@ export function compactTarget(name: string, args: unknown): string {
   return s === "{}" ? "" : s.slice(0, 200);
 }
 
-export type CallRow = { id: string; name: string; target: string; status: "pending" | "running" | "ok" | "error" | "cancelled"; durationMs?: number; error?: string; output?: string };
+/**
+ * The whole path of a read / write / edit call, for the file viewer (CallRow.path: `target` is cut at 200 characters
+ * and a read's offset there is only text), with a read's offset (> 1) as `line`; undefined when the path is not whole
+ * (`args` cut inside it), empty, multi-line or longer than the viewer takes (view.ts VIEW_PATH_MAX).
+ */
+export function callPath(name: string, args: unknown): { path: string; line?: number } | undefined {
+  if (name !== "read" && name !== "write" && name !== "edit") return undefined;
+  let a: any = args;
+  if (typeof a === "string") {
+    try { a = JSON.parse(a); } catch {
+      // cut JSON: only a path whose closing quote made it in
+      const m = /"path":"((?:[^"\\]|\\.)*)"/.exec(a), o = /"offset":(\d{1,9})\s*[,}]/.exec(a);
+      try { a = m ? { path: JSON.parse(`"${m[1]}"`), offset: o ? Number(o[1]) : undefined } : undefined; } catch { a = undefined; }
+    }
+  }
+  const path = a && typeof a === "object" ? a.path : undefined;
+  if (typeof path !== "string" || !path || path.includes("\n") || path.length > 4096) return undefined;
+  const line = name === "read" ? Math.floor(Number(a.offset)) : 0;
+  return line > 1 ? { path, line } : { path };
+}
+
+export type CallRow = { id: string; name: string; target: string; path?: string; line?: number; status: "pending" | "running" | "ok" | "error" | "cancelled"; durationMs?: number; error?: string; output?: string };
 /** At most this many rows per script card: the first 50 and the last 206 (callsDropped counts the rest). */
 export const MAX_CALL_ROWS = 256;
 /** Rows kept before the gap (public/app.js CALL_ROWS_HEAD puts the "N more calls" line there). */
@@ -317,7 +338,7 @@ export function codemodeCalls(callId: string, live: any, details: any, done: boo
   if (done) {
     for (const c of Array.isArray(details?.calls) ? details.calls : []) {
       const status = c?.status === "ok" || c?.status === "error" || c?.status === "cancelled" ? c.status : "running";
-      rows.push({ id: String(c?.id), name: String(c?.name ?? ""), target: compactTarget(String(c?.name ?? ""), c?.args), status,
+      rows.push({ id: String(c?.id), name: String(c?.name ?? ""), target: compactTarget(String(c?.name ?? ""), c?.args), ...callPath(String(c?.name ?? ""), c?.args), status,
         ...(typeof c?.durationMs === "number" ? { durationMs: c.durationMs } : {}), ...(cutErr(c?.error) ? { error: cutErr(c.error) } : {}) });
     }
   } else {
@@ -325,7 +346,8 @@ export function codemodeCalls(callId: string, live: any, details: any, done: boo
       if (s?.parentCallId !== callId) continue;
       const status = s.status !== "done" ? (s.status === "running" ? "running" : "pending") : s.summary?.isError ? "error" : "ok";
       // masked before compactTarget cuts it (a secret split by the cut would no longer match)
-      rows.push({ id: rowId(s.callId), name: String(s.name ?? ""), target: compactTarget(String(s.name ?? ""), maskExecDeep(s.arguments)), status,
+      const args = maskExecDeep(s.arguments);
+      rows.push({ id: rowId(s.callId), name: String(s.name ?? ""), target: compactTarget(String(s.name ?? ""), args), ...callPath(String(s.name ?? ""), args), status,
         ...(typeof s.summary?.durationMs === "number" ? { durationMs: s.summary.durationMs } : {}), ...(cutErr(s.summary?.error) ? { error: cutErr(s.summary.error) } : {}),
         ...(s.status === "running" && s.output ? { output: String(s.output) } : {}) });
     }

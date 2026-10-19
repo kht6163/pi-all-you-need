@@ -423,6 +423,22 @@
     </div>
   </form>
 </div>
+<!-- the file viewer (Stage 2.4a): a file, folder or image of the session (GET /api/sessions/:id/view, /raw); a modal like
+     #confirm, full screen on phones; app.js fills it (openFileViewer) -->
+<div id="viewer" class="confirm viewer" hidden>
+  <div class="cf-backdrop" id="fv-backdrop"></div>
+  <div id="fv-panel" class="cf-panel fv-panel" role="dialog" aria-modal="true" aria-labelledby="fv-title" aria-describedby="fv-meta">
+    <div class="fv-head">
+      <button id="fv-up" class="icon-btn" type="button" data-i18n-aria-label="viewer.up" data-i18n-title="viewer.up"><svg class="i"><use href="#i-corner-left-up"/></svg></button>
+      <h2 id="fv-title" class="fv-title"></h2>
+      <button id="fv-mode" class="btn btn-outline fv-mode" type="button" hidden></button>
+      <button id="fv-copy" class="icon-btn" type="button" data-i18n-aria-label="viewer.copyPath" data-i18n-title="viewer.copyPath"><svg class="i"><use href="#i-copy"/></svg></button>
+      <button id="fv-close" class="icon-btn" type="button" data-i18n-aria-label="viewer.close" data-i18n-title="viewer.close"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="fv-meta" class="fv-meta" aria-live="polite"></div>
+    <div id="fv-body" class="fv-body" tabindex="0" data-i18n-aria-label="viewer.label"></div>
+  </div>
+</div>
 <!-- dictionaries before the runtime (it applies the texts as it loads), the runtime before lib.js / app.js -->
 <script src="{{I18N_KO_JS}}" defer></script>
 <script src="{{I18N_EN_JS}}" defer></script>

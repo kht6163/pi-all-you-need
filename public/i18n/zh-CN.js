@@ -648,5 +648,27 @@
     "err.not_resendable": "只能重新发送你自己的消息",
     "err.text_masked": "消息中仍有隐藏的（[REDACTED]）部分：请重新输入或删除",
     "err.bad_request_id": "无效的请求 ID",
+    // 文件查看器 (Stage 2.4a)
+    "viewer.open": "打开 {path}",
+    "viewer.label": "文件查看器",
+    "viewer.close": "关闭", // SHORT
+    "viewer.copyPath": "复制路径",
+    "viewer.copied": "已复制路径",
+    "viewer.copyFailed": "无法复制",
+    "viewer.up": "上级文件夹",
+    "viewer.loading": "加载中…",
+    "viewer.failed": "无法打开：{error}",
+    "viewer.binary": "二进制文件，不显示 ({size})",
+    "viewer.tooLarge": "文件太大，无法显示 ({size})。请让代理显示你需要的部分",
+    "viewer.emptyDir": "空文件夹",
+    "viewer.emptyFile": "(空文件)",
+    "viewer.items": "{count, plural, other {# 项}}",
+    "viewer.truncated": "{count, plural, other {仅显示前 # 项}}",
+    "viewer.maskedName": "名称中含有已隐藏的密钥值，无法在此打开",
+    "viewer.source": "源码", // SHORT
+    "viewer.rendered": "预览", // SHORT
+    "viewer.badImage": "不是可查看的图片 (png, jpeg, gif, webp)",
+    "err.outside_project": "此路径在项目之外",
+    "err.no_such_file": "没有这个文件或文件夹",
   };
 })(typeof window !== "undefined" ? window : globalThis);

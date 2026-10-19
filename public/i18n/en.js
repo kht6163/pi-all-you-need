@@ -647,5 +647,27 @@
     "err.not_resendable": "Only one of your messages can be sent again",
     "err.text_masked": "The message keeps hidden ([REDACTED]) parts: retype or remove them",
     "err.bad_request_id": "Invalid request id",
+    // file viewer (Stage 2.4a): a path opens the file, folder or image
+    "viewer.open": "Open {path}",
+    "viewer.label": "File viewer",
+    "viewer.close": "Close", // SHORT
+    "viewer.copyPath": "Copy path",
+    "viewer.copied": "Path copied",
+    "viewer.copyFailed": "Couldn't copy",
+    "viewer.up": "Parent folder",
+    "viewer.loading": "Loading…",
+    "viewer.failed": "Couldn't open it: {error}",
+    "viewer.binary": "Binary file, not shown ({size})",
+    "viewer.tooLarge": "Too large to show ({size}). Ask the agent to show the part you need",
+    "viewer.emptyDir": "Empty folder",
+    "viewer.emptyFile": "(empty file)",
+    "viewer.items": "{count, plural, one {# item} other {# items}}",
+    "viewer.truncated": "{count, plural, one {Only the first # is shown} other {Only the first # are shown}}",
+    "viewer.maskedName": "Its name holds a hidden secret value, so it cannot be opened here",
+    "viewer.source": "Source", // SHORT
+    "viewer.rendered": "Preview", // SHORT
+    "viewer.badImage": "Not a viewable image (png, jpeg, gif, webp)",
+    "err.outside_project": "This path is outside the project",
+    "err.no_such_file": "No such file or folder",
   };
 })(typeof window !== "undefined" ? window : globalThis);

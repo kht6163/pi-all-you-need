@@ -647,5 +647,27 @@
     "err.not_resendable": "再送信できるのは自分のメッセージだけです",
     "err.text_masked": "メッセージに伏せられた（[REDACTED]）部分が残っています。入力し直すか削除してください",
     "err.bad_request_id": "無効なリクエスト ID です",
+    // ファイルビューア (Stage 2.4a)
+    "viewer.open": "{path} を開く",
+    "viewer.label": "ファイルビューア",
+    "viewer.close": "閉じる", // SHORT
+    "viewer.copyPath": "パスをコピー",
+    "viewer.copied": "パスをコピーしました",
+    "viewer.copyFailed": "コピーできませんでした",
+    "viewer.up": "親フォルダ",
+    "viewer.loading": "読み込み中…",
+    "viewer.failed": "開けませんでした: {error}",
+    "viewer.binary": "バイナリファイルのため表示できません ({size})",
+    "viewer.tooLarge": "大きすぎて表示できません ({size})。必要な部分をエージェントに表示させてください",
+    "viewer.emptyDir": "空のフォルダです",
+    "viewer.emptyFile": "(空のファイル)",
+    "viewer.items": "{count, plural, other {#件}}",
+    "viewer.truncated": "{count, plural, other {最初の#件のみ表示}}",
+    "viewer.maskedName": "名前に隠された秘密の値が含まれるため、ここでは開けません",
+    "viewer.source": "ソース", // SHORT
+    "viewer.rendered": "プレビュー", // SHORT
+    "viewer.badImage": "表示できる画像 (png, jpeg, gif, webp) ではありません",
+    "err.outside_project": "プロジェクト外のパスです",
+    "err.no_such_file": "そのファイルやフォルダはありません",
   };
 })(typeof window !== "undefined" ? window : globalThis);

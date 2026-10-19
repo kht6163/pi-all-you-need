@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { acquireToolLock, codemodeCalls, compactTarget, CODE_MODES, fixCodemodeResult, lockedTool, resolveCodeMode, toolLockCount } from "../src/codemode.ts";
+import { acquireToolLock, callPath, codemodeCalls, compactTarget, CODE_MODES, fixCodemodeResult, lockedTool, resolveCodeMode, toolLockCount } from "../src/codemode.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { registerSecret } from "../src/mask.ts";
 
@@ -72,6 +72,23 @@ describe("code mode: setting and resolution", () => {
     const fixed = fixCodemodeResult({ output: [{ type: "text", text: "head\n\n[Could not save the full output: output files are not kept]" }, { type: "text", text: "[Image (image/png, 70 bytes) could not be saved: output files are not kept]" }], details: { calls: [], fullOutputPath: "/x" } });
     expect(fixed.output.map((p: any) => p.text)).toEqual(["head\n\n[Full output not kept; print less (narrow the script or use text() on a summary).]", "[Image]"]);
     expect(fixed.details).toEqual({ calls: [] });
+  });
+
+  test("callPath: the whole path of a read / write / edit call (the target may be cut), a read's offset as its line", () => {
+    const long = `src/${"d/".repeat(120)}file.ts`; // over compactTarget's 200 characters
+    expect(compactTarget("read", { path: long }).length).toBe(200);
+    expect(callPath("read", { path: long })).toEqual({ path: long });
+    expect(callPath("read", { path: "src/a.ts", offset: 42 })).toEqual({ path: "src/a.ts", line: 42 });
+    expect(callPath("read", { path: "src/a.ts", offset: 1 })).toEqual({ path: "src/a.ts" });
+    expect(callPath("edit", { path: "b.txt", offset: 9 })).toEqual({ path: "b.txt" }); // only a read has an offset
+    expect(callPath("read", '{"path":"deep/f.txt","offset":7,"limit":3}')).toEqual({ path: "deep/f.txt", line: 7 });
+    // cut JSON: a path whose closing quote made it in, else none (a cut path would open the wrong file)
+    expect(callPath("read", '{"path":"deep/f.txt","offset":12,"li...')).toEqual({ path: "deep/f.txt", line: 12 });
+    expect(callPath("write", '{"path":"deep/f.t...')).toBeUndefined();
+    for (const [n, a] of [["bash", { path: "a.ts" }], ["read", { path: "" }], ["read", { path: "a\nb" }], ["read", { path: "x".repeat(4097) }], ["read", "not json"], ["read", undefined]] as const) expect(callPath(n, a)).toBeUndefined();
+    // on a script card's rows (a done script's details.calls)
+    const r = codemodeCalls("x", undefined, { calls: [{ id: 1, name: "read", args: { path: long, offset: 5 }, status: "ok" }, { id: 2, name: "bash", args: { command: "ls" }, status: "ok" }] }, true);
+    expect(r.calls.map((c) => [c.path, c.line])).toEqual([[long, 5], [undefined, undefined]]);
   });
 });
 
@@ -432,7 +449,7 @@ describe("code mode: summarize rows", () => {
     const s = A.summarize(value({}, [call("T2"), { kind: "pi.tool-result", id: 2, model: [{ role: "toolResult", toolCallId: "T2", toolName: "codemode", content: [{ type: "text", text: "Script completed" }], details: { calls }, isError: false }] }]));
     const t = s.items.find((i: any) => i.type === "tool");
     expect([t.status, t.calls.length, t.callsDropped]).toEqual(["done", 256, 44]);
-    expect([t.calls[0], t.calls[49].id, t.calls[50].id, t.calls[255].id]).toEqual([{ id: "1", name: "read", target: "f1", status: "error", durationMs: 1, error: "boom" }, "50", "95", "300"]);
+    expect([t.calls[0], t.calls[49].id, t.calls[50].id, t.calls[255].id]).toEqual([{ id: "1", name: "read", target: "f1", path: "f1", status: "error", durationMs: 1, error: "boom" }, "50", "95", "300"]);
     // an aborted result without details: no rows
     const s2 = A.summarize(value({}, [call("T3"), { kind: "pi.tool-result", id: 2, data: { diagnostics: [{ code: "aborted" }] }, model: [{ role: "toolResult", toolCallId: "T3", toolName: "codemode", content: [], isError: true }] }]));
     expect(s2.items.find((i: any) => i.type === "tool")).toMatchObject({ status: "aborted", calls: [] });

@@ -31,7 +31,7 @@ export const ATTACH_ENTRY_KIND = "piayn.user";
 export const STORED_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 export const IMAGE_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" } as const;
 export type ImageMime = keyof typeof IMAGE_EXT;
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+export const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 
 const at = (b: Uint8Array, i: number, s: string) => { for (let k = 0; k < s.length; k++) if (b[i + k] !== s.charCodeAt(k)) return false; return true; };
 /**
@@ -123,7 +123,7 @@ export type AttachmentRef = { name: string; display: string; path: string; size:
 export type ImageContent = { type: "image"; data: string; mimeType: string };
 export type ModelImageInput = { vision: boolean; limits: ImageLimits; maxImages: number };
 type FsCall = { call(m: string, a: unknown[]): Promise<any> };
-const b64Bytes = (v: any) => (v && typeof v.__b64 === "string" ? new Uint8Array(Buffer.from(v.__b64, "base64")) : v instanceof Uint8Array ? v : undefined);
+export const b64Bytes = (v: any) => (v && typeof v.__b64 === "string" ? new Uint8Array(Buffer.from(v.__b64, "base64")) : v instanceof Uint8Array ? v : undefined);
 
 export type UploadsOptions = {
   /** The project's file helper pool and its root. */
