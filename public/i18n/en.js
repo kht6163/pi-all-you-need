@@ -606,6 +606,8 @@
     "worktree.option": "Own git worktree",
     "worktree.optionHint": "New sessions get a git worktree and branch of their own, so several can work in parallel without overwriting each other",
     "worktree.pillTitle": "Works in its own git worktree · branch {branch}",
+    "worktree.branchTitle": "Git branch {branch}",
+    "worktree.detachedTitle": "Detached HEAD · commit {sha} (no branch)",
     "worktree.removeTitle": "Remove the worktree?",
     "worktree.removeYes": "Remove", // SHORT
     "worktree.removeConfirm": "The worktree folder of “{title}” is deleted, with any uncommitted changes in it. The branch {branch} and its commits stay.",

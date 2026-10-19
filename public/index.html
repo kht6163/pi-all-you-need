@@ -149,7 +149,8 @@
       <button id="proj-chip" class="proj-chip" type="button" hidden><span class="proj-sq" aria-hidden="true"></span><span id="proj-chip-name" class="proj-chip-name"></span></button>
       <h1 class="title"><button id="title-btn" class="title-btn" type="button" data-i18n-title="menu.rename" disabled><span id="title"></span></button><input id="title-input" class="title-input" maxlength="80" data-i18n-aria-label="session.nameLabel" autocomplete="off" hidden></h1>
       <span id="archived-pill" class="pill" data-i18n="pill.archived" hidden></span>
-      <!-- the session works in its own git worktree: the branch name (Stage 2.3b) -->
+      <!-- the session folder's git branch (or detached commit), for every session in a repository (Stage 2.5b; a worktree
+           session's since Stage 2.3b) -->
       <span id="wt-pill" class="pill wt-pill" hidden><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><span id="wt-branch" class="wt-branch"></span></span>
       <!-- the session's own instructions are set: opens the editor (#ctx-dialog) -->
       <button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden></button>

@@ -947,6 +947,7 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 /* the session's git worktree (Stage 2.3b): its branch in the header, a small branch mark in its sidebar row */
 .wt-pill{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; font-family:var(--font-mono); }
 .wt-pill .i{ width:12px; height:12px; }
+.wt-pill.detached .wt-branch{ font-style:italic; } /* a commit, not a branch (detached HEAD) */
 .wt-branch{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; } /* shown on phones too (a title is not reachable by touch): cut with an ellipsis */
 .s-wt{ width:12px; height:12px; color:var(--fg-muted); }
 .s-fork{ width:12px; height:12px; flex:none; color:var(--fg-muted); }

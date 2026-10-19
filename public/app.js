@@ -439,19 +439,26 @@ function syncHeader(state) {
   syncNewTarget();
   const entry = current ? knownSessions().find((s) => s.id === current) : undefined;
   $("archived-pill").hidden = !isArchived(entry);
-  syncWorktreePill(entry);
+  if (current && state) lastState = state;
+  syncWorktreePill(entry, current ? lastState : null);
   if (!current) return;
-  if (state) lastState = state;
   const t = headerTitle(entry, state || lastState, extraTitle[current]);
   if ($("title").textContent !== t) $("title").textContent = t;
 }
-/** The header's worktree pill: the open session's branch (its list row, else what its creation or /state said). */
-function syncWorktreePill(entry) {
-  const wt = current ? (entry ? entry.worktree : sessionWorktrees[current]) : null, branch = wt && typeof wt.branch === "string" ? wt.branch : "";
+/**
+ * The header's branch pill (Stage 2.5b): the open session's git branch, or its detached commit, for every session in a
+ * repository (state.branch from /state and the SSE state, src/branch.ts); until the head is known (no state yet, or
+ * state.branchPending), a worktree session's branch (its list row, else what its creation or /state said).
+ * PiaynLib.branchPill picks the text and title.
+ */
+function syncWorktreePill(entry, state) {
+  const wt = current ? (entry ? entry.worktree : sessionWorktrees[current]) : null;
+  const b = current ? window.PiaynLib.branchPill(state, wt) : null, text = b ? b.text : "";
   const pill = $("wt-pill");
-  pill.hidden = !branch;
-  if ($("wt-branch").textContent !== branch) $("wt-branch").textContent = branch;
-  if (branch) { pill.title = t("worktree.pillTitle", { branch }); pill.setAttribute("aria-label", pill.title); }
+  pill.hidden = !b;
+  pill.classList.toggle("detached", !!(b && b.detached));
+  if ($("wt-branch").textContent !== text) $("wt-branch").textContent = text;
+  if (b) { pill.title = b.title; pill.setAttribute("aria-label", b.title); }
 }
 const fetchState = (path) => fetch(path, { credentials: "same-origin" });
 let extraTitle = {}; // own titles ("" = none) of opened sessions that are older than the list's 200 (from their state)

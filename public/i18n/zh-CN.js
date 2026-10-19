@@ -607,6 +607,8 @@
     "worktree.option": "独立 git 工作树",
     "worktree.optionHint": "新会话各自拥有独立的 git 工作树和分支，多个会话可以并行工作而不互相覆盖",
     "worktree.pillTitle": "在独立 git 工作树中工作 · 分支 {branch}",
+    "worktree.branchTitle": "git 分支 {branch}",
+    "worktree.detachedTitle": "分离的 HEAD · 提交 {sha}（无分支）",
     "worktree.removeTitle": "移除工作树？",
     "worktree.removeYes": "移除", // SHORT
     "worktree.removeConfirm": "将删除“{title}”的工作树文件夹及其中未提交的更改。分支 {branch} 及其提交会保留。",

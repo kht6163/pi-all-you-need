@@ -606,6 +606,8 @@
     "worktree.option": "専用の git ワークツリー",
     "worktree.optionHint": "新しいセッションごとに専用の git ワークツリーとブランチを作り、複数のセッションが互いに上書きせず並行して作業できます",
     "worktree.pillTitle": "専用の git ワークツリーで作業中 · ブランチ {branch}",
+    "worktree.branchTitle": "git ブランチ {branch}",
+    "worktree.detachedTitle": "デタッチされた HEAD · コミット {sha}（ブランチなし）",
     "worktree.removeTitle": "ワークツリーを削除しますか？",
     "worktree.removeYes": "削除", // SHORT
     "worktree.removeConfirm": "「{title}」のワークツリーのフォルダと、その中のコミットしていない変更が消えます。ブランチ {branch} とそのコミットは残ります。",

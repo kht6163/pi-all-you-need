@@ -176,8 +176,8 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     const rm = fn("removeWorktree");
     for (const x of ["confirmDanger({", "`/api/sessions/${s.id}/worktree`, { method: \"DELETE\" }", "patchProjLists(s.id, r.session)", "renderSessions()", 't("worktree.removed"']) expect(rm).toContain(x);
     const hdr = fn("syncHeader");
-    expect(hdr.indexOf("syncWorktreePill(entry)")).toBeLessThan(hdr.indexOf("if (!current) return;")); // hidden with no session open
-    expect(fn("syncWorktreePill")).toContain("pill.hidden = !branch");
+    expect(hdr.indexOf("syncWorktreePill(entry, current ? lastState : null)")).toBeLessThan(hdr.indexOf("if (!current) return;")); // hidden with no session open
+    expect(fn("syncWorktreePill")).toContain("pill.hidden = !b;"); // (Stage 2.5b: the branch of every session, tests/branch.test.ts)
   });
 
   test("error texts and keys in every locale", () => {

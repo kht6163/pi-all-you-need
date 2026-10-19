@@ -9,6 +9,7 @@ import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSe
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
+import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, worktreeRootOf, WorktreeError } from "./worktrees.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
@@ -328,6 +329,7 @@ export async function serve(opts: ServeOptions) {
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
   const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
+  const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
   log(`PIAYN_HOME ${paths.root}; ${projects.list().length} project(s); sandbox network ${net}`);
   /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
@@ -392,6 +394,19 @@ export async function serve(opts: ServeOptions) {
     const pid = await sessionProject(agent, conv);
     return uploadsOf(projects.resolveFor({ conversationId: conv.id, projectId: pid || null }));
   };
+  /**
+   * The session folder's git head (Stage 2.5b, src/branch.ts), kept HEAD_FRESH_MS per folder; undefined outside git and
+   * on any failure (the project unavailable, the session gone): the header then shows no branch.
+   */
+  const headFor = async (conv: any): Promise<Head | undefined> => {
+    try {
+      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+      const cwd = (await sessionWorktree(agent, conv))?.path;
+      return await heads.get(`${p.id}\0${cwd ?? ""}`, { fs: sandboxes.get(p).fs, root: p.path, cwd });
+    } catch { return undefined; }
+  };
+  /** /state's branch fields: the head, waited for at most HEAD_WAIT_MS (the SSE state brings a later one). */
+  const headState = async (conv: any) => { const r = await headWithin(headFor(conv)); return branchField(r.head, r.known); };
   let uploadsInFlight = 0;
   thinkingNow = () => agent.thinkingLevel;
   if (!opts.stub && provider.raw) { const ref = provider.modelRef(); const w = ref && ref.provider === PROVIDER_ID && thinkingWarning(ref.modelId, agent.thinkingLevel, provider.raw); if (w) log(w); }
@@ -425,23 +440,32 @@ export async function serve(opts: ServeOptions) {
   // runStart: when the current run started (runStartedAt, an async task-record read, so not in summarize): looked up
   // when pi.live run.taskId changes, again (at most once a second) while the task has no start yet; a found start
   // pushes the state again.
+  // head: the session folder's git head (headFor), read before the first state and again on view changes (cached, so a
+  // streaming run reads it at most every HEAD_FRESH_MS); a trailing read after the last change catches a checkout the
+  // cache hid; a changed head pushes the state again. Sent as branchField next to the summary. The first state waits for
+  // the head at most HEAD_WAIT_MS (a cold or busy helper pool must not hold up opening a session; until it comes the state
+  // says branchPending); a later answer pushes. headSeq: only the newest read sets the head (reads can finish out of order).
   type RunStart = { taskId: unknown; at?: number; pending: boolean; tried: number };
-  type Hub = { view: any; stopped: Set<number>; runStart?: RunStart; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  type Hub = { view: any; stopped: Set<number>; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart) => ({
     contextWindow: agent.contextWindow, stopped,
     runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
   });
   const hubs = new Map<string, Promise<Hub>>();
+  /** A hub's state for its clients: the summary and the branch. */
+  const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown) });
   async function attach(id: string, conv: any, send: (s: string) => void) {
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
         const stopped = await stoppedTasks(agent, conv);
         const view = await conv.viewState(context);
-        const h: Hub = { view, stopped, clients: new Set(), latest: "" };
+        const firstHead = headFor(conv);
+        const first = await headWithin(firstHead);
+        const h: Hub = { view, stopped, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
         const push = () => {
-          const next = JSON.stringify(summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)));
+          const next = hubState(h);
           if (next === h.latest) return;
           h.latest = next;
           for (const c of h.clients) c(next);
@@ -459,14 +483,28 @@ export async function serve(opts: ServeOptions) {
             if (h.runStart === next && at !== undefined && h.timer === undefined) push();
           });
         };
+        const setHead = (head: Head | undefined) => {
+          if (h.headKnown && sameHead(head, h.head)) return;
+          h.head = head;
+          h.headKnown = true;
+          if (h.timer === undefined) push();
+        };
+        const trackHead = () => {
+          const seq = ++h.headSeq;
+          return headFor(conv).then((head) => { if (seq === h.headSeq) setHead(head); });
+        };
+        void firstHead.then((head) => { if (h.headSeq === 0) setHead(head); });
         await trackRun();
-        h.latest = JSON.stringify(summarize(view.value, summaryOpts(stopped, view.value, h.runStart)));
+        h.latest = hubState(h);
         const unsub = view.subscribe(() => {
           h.timer ??= setTimeout(() => {
             h.timer = undefined;
             void trackRun();
+            void trackHead();
             push();
           }, 80);
+          clearTimeout(h.headTimer);
+          h.headTimer = setTimeout(() => { h.headTimer = undefined; void trackHead(); }, HEAD_FRESH_MS + 100);
         });
         h.unsubscribe = typeof unsub === "function" ? unsub : undefined;
         return h;
@@ -478,7 +516,7 @@ export async function serve(opts: ServeOptions) {
     hub.clients.add(send);
     // a fresh summary, not hub.latest: that one carries live.now from the last view change, which can be seconds old
     // during a backoff or a long tool run (the client takes live.now as the server's current time)
-    send(JSON.stringify(summarize(hub.view.value, summaryOpts(hub.stopped, hub.view.value, hub.runStart))));
+    send(hubState(hub));
     let done = false;
     return () => {
       if (done) return;
@@ -486,6 +524,7 @@ export async function serve(opts: ServeOptions) {
       hub.clients.delete(send);
       if (hub.clients.size === 0 && hubs.get(id) === p) {
         clearTimeout(hub.timer);
+        clearTimeout(hub.headTimer);
         hub.unsubscribe?.();
         hub.view.dispose?.();
         hubs.delete(id);
@@ -1205,7 +1244,7 @@ export async function serve(opts: ServeOptions) {
         const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
         view.dispose?.();
         const forkedFrom = await forkedFromInfo(agent, conv);
-        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...(forkedFrom ? { forkedFrom } : {}) });
+        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...(forkedFrom ? { forkedFrom } : {}) });
       }
       if (m[2] === "events" && req.method === "GET") {
         srv.timeout(req, 0); // SSE: no idle timeout; we ping instead

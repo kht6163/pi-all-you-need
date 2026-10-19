@@ -620,6 +620,8 @@
     "worktree.option": "전용 git 워크트리",
     "worktree.optionHint": "새 세션마다 전용 git 워크트리와 브랜치를 만들어, 여러 세션이 서로 덮어쓰지 않고 함께 작업해요",
     "worktree.pillTitle": "전용 git 워크트리에서 작업 중 · 브랜치 {branch}",
+    "worktree.branchTitle": "git 브랜치 {branch}",
+    "worktree.detachedTitle": "분리된 HEAD · 커밋 {sha} (브랜치 없음)",
     "worktree.removeTitle": "워크트리를 제거할까요?",
     "worktree.removeYes": "제거", // SHORT
     "worktree.removeConfirm": "“{title}”의 워크트리 폴더와 그 안의 커밋하지 않은 변경이 지워져요. 브랜치 {branch}와 커밋은 남아요.",
