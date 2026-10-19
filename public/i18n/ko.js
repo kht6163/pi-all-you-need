@@ -681,6 +681,11 @@
     "viewer.source": "원문", // SHORT
     "viewer.rendered": "미리보기", // SHORT
     "viewer.badImage": "볼 수 있는 이미지(png, jpeg, gif, webp)가 아니에요",
+    "mention.label": "파일 멘션",
+    "mention.loading": "파일 목록을 불러오는 중…",
+    "mention.none": "맞는 파일이 없어요",
+    "mention.failed": "파일 목록을 불러오지 못했어요",
+    "mention.truncated": "파일이 많아 목록 일부만 찾아요",
     "err.outside_project": "프로젝트 밖의 경로예요",
     "err.no_such_file": "그런 파일이나 폴더가 없어요",
   };

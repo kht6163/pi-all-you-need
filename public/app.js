@@ -7,6 +7,7 @@ const I18N = window.PiaynI18n;
 const t = I18N.t;
 const root = document.documentElement;
 let current = null, events = null, busy = false, compacting = false, sending = false;
+let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let stick = true; // the log follows new output (see syncJump: off while the reader has scrolled up)
 // the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick (fillWorking),
 // whether the log shows progress above it (progressShown)
@@ -54,6 +55,7 @@ async function api(path, opts = {}) {
 }
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
+const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
@@ -121,6 +123,7 @@ function relocalize() {
   renderConfirm(); // the open confirmation, if any
   renderCtxDialog(); // the open context dialog, if any (its typed text stays)
   renderFileViewer(); // the open file viewer, if any
+  if (mention) renderMention(fileLists.get(mention.sid)); // the @ popup's notes
   // messages shown once: re-rendered from their key / text function
   if (loginErrorKey) setLoginError(loginErrorKey);
   if (noticeMsg) notice(noticeMsg, noticeKind);
@@ -976,6 +979,8 @@ function openSession(id, title) {
   }
   if (current !== id) texts.delete(id); // restored into the composer (or replaced by text typed with no session open)
   current = id;
+  closeMention(); // another session's files
+  for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); // only the open session's list stays (a big list costs memory)
   syncHash(); // replace, not push: reloads and switches don't pile up history entries (#settings/<tab> stays while settings is open)
   for (const a of $("sessions").querySelectorAll(".session")) {
     a.classList.toggle("active", a.dataset.id === id);
@@ -1930,8 +1935,125 @@ function notice(msg, kind) {
   const shown = typeof msg === "function" ? msg() : msg || "";
   $("notice").textContent = shown; $("notice").hidden = !shown; $("notice").classList.toggle("info", kind === "info");
 }
-text.addEventListener("input", () => { autosize(); syncComposer(); });
-text.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); } };
+text.addEventListener("input", () => { autosize(); syncComposer(); updateMention(); });
+text.onkeydown = (e) => {
+  if (mentionKey(e)) return;
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); }
+};
+
+// ---- @ file mentions (Stage 2.4c): typing @ in the composer suggests the open session's files (its worktree or project
+// folder, GET /api/sessions/:id/files, src/files.ts); lib.js matches the list as people type (prepareFiles,
+// suggestFiles), so suggestions never wait on the network. ↑/↓ move, Enter/Tab pick, Esc closes (until that @ is
+// gone); a tap or click picks (a click, so a finger can scroll the list). A pick puts @path into the text (quoted with spaces); a folder keeps the popup on its
+// files. The list is fetched once per session and checked again (?since=) when a new mention starts after a few
+// seconds; only the open session's list is kept. No session open (the empty state): no popup, there is no folder yet.
+const FILES_RECHECK_MS = 5000;
+const fileLists = new Map(); // session id -> { list (prepareFiles), version, truncated, at, loading, failed } (the open session's only)
+let mentionClosedAt = null; // the start of the mention Esc closed: it stays closed while it is typed on
+function loadFileList(sid) {
+  const have = fileLists.get(sid);
+  if (have && (have.loading || Date.now() - have.at < FILES_RECHECK_MS)) return;
+  const entry = have || { list: null, version: null, truncated: false, at: 0, loading: false, failed: false };
+  entry.loading = true;
+  fileLists.set(sid, entry);
+  const since = entry.version ? `?since=${encodeURIComponent(entry.version)}` : "";
+  api(`/api/sessions/${sid}/files${since}`).then((r) => {
+    if (!r.same) Object.assign(entry, { list: prepareFiles(Array.isArray(r.files) ? r.files : []), version: r.version || null, truncated: !!r.truncated });
+    entry.failed = false;
+  }, () => { entry.failed = !entry.list; }).finally(() => {
+    entry.loading = false; entry.at = Date.now();
+    if (mention && mention.sid === sid) updateMention();
+  });
+}
+function closeMention() {
+  if (!mention && $("mention").hidden) return;
+  mention = null;
+  $("mention").hidden = true;
+  $("mention").replaceChildren();
+  text.setAttribute("aria-expanded", "false");
+  text.removeAttribute("aria-activedescendant");
+}
+/** Shows (or hides) the popup for the @path at the caret. */
+function updateMention() {
+  const m = current && text.selectionStart === text.selectionEnd ? mentionAt(text.value, text.selectionStart) : null;
+  if (!m) mentionClosedAt = null;
+  if (!m || m.start === mentionClosedAt) { closeMention(); return; }
+  const sid = current, fresh = !mention || mention.sid !== sid || mention.m.start !== m.start;
+  if (fresh) loadFileList(sid); // a new mention checks the list again (in the background)
+  const entry = fileLists.get(sid);
+  const items = entry && entry.list ? suggestFiles(entry.list, m.query) : [];
+  const same = mention && !fresh && mention.m.query === m.query && mention.items === items;
+  mention = { sid, m, items, pick: same ? Math.min(mention.pick, Math.max(0, items.length - 1)) : 0 };
+  renderMention(entry);
+}
+function renderMention(entry) {
+  const box = $("mention");
+  const rows = mention.items.map((it, i) => {
+    const o = el("div", "mn-opt");
+    o.id = `mn-${i}`;
+    o.setAttribute("role", "option");
+    o.setAttribute("aria-selected", String(i === mention.pick));
+    o.dataset.i = String(i);
+    o.append(icon(it.dir ? "folder" : "file", "mn-icon"));
+    const name = el("span", "mn-name");
+    name.append(markedText(document, it.dir ? `${it.name}/` : it.name, it.nameHits));
+    o.append(name);
+    if (it.parent) { const p = el("span", "mn-parent"); p.append(markedText(document, it.parent, it.parentHits)); o.append(p); }
+    return o;
+  });
+  const note = (key) => el("p", "mn-note", t(key));
+  if (!rows.length) rows.push(!entry || (entry.loading && !entry.list) ? note("mention.loading") : entry.failed ? note("mention.failed") : note("mention.none"));
+  else if (entry && entry.truncated) rows.push(note("mention.truncated"));
+  box.replaceChildren(...rows);
+  box.hidden = false;
+  text.setAttribute("aria-expanded", "true");
+  if (mention.items.length) {
+    text.setAttribute("aria-activedescendant", `mn-${mention.pick}`);
+    const on = box.querySelector(`#mn-${mention.pick}`);
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
+  } else text.removeAttribute("aria-activedescendant");
+}
+function pickMention(i) {
+  const it = mention && mention.items[i];
+  if (!it) return;
+  const r = insertMention(text.value, mention.m, it);
+  text.value = r.text;
+  text.focus();
+  text.setSelectionRange(r.caret, r.caret);
+  autosize(); syncComposer();
+  closeMention();
+  updateMention(); // a folder: its own files show next
+}
+/** The composer's keys while the popup shows: true when the key was the popup's. */
+function mentionKey(e) {
+  if (!mention || $("mention").hidden || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return false;
+  const n = mention.items.length;
+  if (e.key === "Escape") { e.preventDefault(); mentionClosedAt = mention.m.start; closeMention(); return true; }
+  if (!n) return false;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    mention.pick = (mention.pick + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    renderMention(fileLists.get(mention.sid));
+    return true;
+  }
+  if ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) { e.preventDefault(); pickMention(mention.pick); return true; }
+  return false;
+}
+// the caret moved without typing (a click, Home/End, PageUp/PageDown, the arrow keys the popup did not take: ↑/↓ over
+// an empty popup move to another line)
+const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+text.addEventListener("click", updateMention);
+text.addEventListener("keyup", (e) => { if (CARET_KEYS.has(e.key)) updateMention(); });
+text.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== text) closeMention(); }, 0));
+// mousedown only keeps the focus in the text field (and a phone its keyboard); the pick waits for the click, which a
+// browser does not fire after a finger scrolled the list (adapted from pi-pocket (MIT) composer.js: mousedown + click)
+$("mention").addEventListener("mousedown", (e) => e.preventDefault());
+$("mention").addEventListener("click", (e) => {
+  const o = e.target.closest && e.target.closest(".mn-opt");
+  if (o) pickMention(Number(o.dataset.i));
+});
+// focusing the composer of a session gets its list ready before the first @
+text.addEventListener("focus", () => { if (current && !fileLists.has(current)) loadFileList(current); });
 
 $("form").onsubmit = async (e) => {
   e.preventDefault();

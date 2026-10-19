@@ -26,6 +26,7 @@ import { exportFileName } from "./export.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { rawImage, viewFile, ViewError } from "./view.ts";
+import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -324,6 +325,7 @@ export async function serve(opts: ServeOptions) {
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
+  const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
   log(`PIAYN_HOME ${paths.root}; ${projects.list().length} project(s); sandbox network ${net}`);
   /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
@@ -1025,7 +1027,7 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw)(?:\/(\d{1,15}))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw|files)(?:\/(\d{1,15}))?$/.exec(url.pathname);
       if (!m || (m[3] !== undefined && m[2] !== "queue" && m[2] !== "entry") || (m[2] === "entry" && m[3] === undefined)) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
@@ -1081,6 +1083,24 @@ export async function serve(opts: ServeOptions) {
           return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
         } catch (e) {
           if (e instanceof ViewError) return json(e.status, { error: e.message, code: e.code });
+          if (e instanceof SessionGone) return gone();
+          return codedError(e);
+        }
+      }
+      // The session folder's files for @ mentions (Stage 2.4c, src/files.ts): GET /files -> {files, truncated, version,
+      // source} (git ls-files in the project's sandbox, else a capped walk; kept a few seconds per folder). ?since=<version>
+      // -> {same: true, version} while the list is unchanged. ?q= (optional): only the paths holding q (any case), a
+      // prefilter for clients that do not want the whole list; the composer ranks the whole list itself (lib.js).
+      if (m[2] === "files" && req.method === "GET") {
+        const q = url.searchParams.get("q") ?? "", since = url.searchParams.get("since");
+        if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
+        try {
+          const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+          const cwd = (await sessionWorktree(agent, conv))?.path;
+          const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: sandboxes.get(p), root: p.path, cwd });
+          if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
+          return json(200, maskDeep(filterFiles(list, q)));
+        } catch (e) {
           if (e instanceof SessionGone) return gone();
           return codedError(e);
         }

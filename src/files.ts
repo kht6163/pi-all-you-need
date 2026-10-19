@@ -1,0 +1,146 @@
+// The files of a session's folder, for @ mentions in the composer (Stage 2.4c; adapted from pi-pocket (MIT)
+// src/server/files.ts listFiles / FileLists). GET /api/sessions/:id/files answers with one FileList; the browser
+// matches it itself as people type (public/lib.js suggestFiles), so typing never waits on the network.
+// The folder is the session's (its worktree when it has one, Stage 2.3b, else the project root). In a git repository
+// the list is git's, run in the project's sandbox (project-sandbox.ts git(): no hooks, no fsmonitor, no network): the
+// tracked files and the untracked ones it does not ignore. Elsewhere (or when git fails or lists nothing) it is a
+// walk through the project's sandbox file helper (listDir), nearest folders first, with caps on files and time; the
+// walk skips hidden folders and dependency folders (a listing heuristic, not a refusal: nothing is denied by name, and
+// the git list keeps whatever git lists). piayn's own data folder (.piayn/: uploads, worktrees) is never listed.
+// A path whose text holds a known secret is left out (its masked text could not name the file); the route maskDeeps the
+// answer too. Lists are kept briefly per folder and made at most once at a time.
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { join, relative } from "node:path";
+import { maskAll } from "./mask.ts";
+import { git, type ProjectSandbox } from "./project-sandbox.ts";
+import { cwdInside } from "./sandbox.ts";
+
+/** The most files a list holds. Past it, the files nearest the folder's top are kept. */
+export const MAX_FILES = 50_000;
+/** The most files a walk outside git finds, and how long it may take (checked between folders). */
+export const WALK_FILES = 20_000;
+export const WALK_MS = 3_000;
+/** git ls-files: its time and output caps (past the bytes the list is cut, and truncated). */
+const GIT_MS = 10_000;
+const GIT_BYTES = 16 * 1024 * 1024;
+/** A list is fresh for ten times what it took to make, within these bounds: a slow walk is not repeated every keystroke. */
+const FRESH_MIN_MS = 2_000;
+const FRESH_MAX_MS = 60_000;
+/** How many folders' lists are kept. */
+const KEEP = 16;
+/** The longest ?q= taken. */
+export const FILES_QUERY_MAX = 256;
+/** Folders a walk outside git skips (besides hidden ones): dependencies and build caches. */
+const SKIP = new Set(["node_modules", "__pycache__", "bower_components", "venv", "site-packages", "target", "dist-newstyle"]);
+/** piayn's data folder inside a project (uploads, worktrees): never listed. */
+const DATA_DIR = ".piayn/";
+
+export type FileList = {
+  /** Paths relative to the session's folder, with "/" between parts. */
+  files: string[];
+  /** True when the folder has more files than the list holds (or a walk stopped at its time cap). */
+  truncated: boolean;
+  /** Changes whenever the list does (a browser that has it hears only {same: true}). */
+  version: string;
+  /** Where the list came from. */
+  source: "git" | "walk";
+};
+/** sb: the project's sandbox; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+export type FilesTarget = { sb: ProjectSandbox; root: string; cwd?: string };
+
+/** Paths worth listing: not empty, not under .piayn/, no known secret in them. */
+const keep = (p: string) => p !== "" && !p.startsWith(DATA_DIR) && maskAll(p) === p;
+
+/** The files git lists in `cwd` (a real path), or undefined when it is not a repository there (or git failed). */
+async function gitFiles(sb: ProjectSandbox, cwd: string): Promise<{ files: string[]; truncated: boolean } | undefined> {
+  let r;
+  try { r = await git(sb, cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { timeoutMs: GIT_MS, maxBytes: GIT_BYTES }); } catch { return undefined; }
+  if (r.code !== 0) return undefined;
+  const parts = r.stdout.split("\0");
+  // the last part is "" after a whole list; cut short, it is a partial path
+  parts.pop();
+  // (a conflicted file is listed once per stage)
+  const files = [...new Set(parts)].filter(keep);
+  // a folder git ignores entirely, inside a repository, is still worth a walk
+  return files.length ? { files, truncated: r.truncated } : undefined;
+}
+
+/** The files under `cwd` (a real path), nearest folders first: at most `max`, found within `ms`. */
+async function walkFiles(fs: ProjectSandbox["fs"], at: (real: string) => string, cwd: string, max: number, ms: number): Promise<{ files: string[]; truncated: boolean }> {
+  const deadline = Date.now() + ms;
+  const files: string[] = [];
+  const queue = [""];
+  for (let i = 0; i < queue.length; i++) {
+    if (files.length >= max || Date.now() > deadline) return { files, truncated: true };
+    const dir = queue[i]!;
+    let r;
+    try { r = await fs.call("listDir", [at(dir === "" ? cwd : `${cwd}/${dir}`)]); } catch { continue; }
+    if (!r?.ok || !Array.isArray(r.value)) continue;
+    const entries = r.value.map((e: any) => ({ name: String(e?.name ?? ""), kind: String(e?.kind ?? "") }))
+      .filter((e: { name: string }) => e.name && e.name !== "." && e.name !== ".." && !e.name.includes("/"));
+    entries.sort((a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      const path = dir === "" ? e.name : `${dir}/${e.name}`;
+      // linked folders are not followed (kind "symlink": listed as a file): they can lead back up
+      if (e.kind === "directory") {
+        if (!e.name.startsWith(".") && !SKIP.has(e.name) && queue.length - i <= max) queue.push(path);
+      } else if (!keep(path)) continue;
+      else if (files.length < max) files.push(path);
+      else return { files, truncated: true };
+    }
+  }
+  return { files, truncated: false };
+}
+
+/** At most `max` of `files`, the ones nearest the top first when some must go (then sorted again). */
+function nearest(files: string[], max: number): { files: string[]; truncated: boolean } {
+  if (files.length <= max) return { files, truncated: false };
+  const depth = (p: string) => { let n = 0; for (let i = p.indexOf("/"); i !== -1; i = p.indexOf("/", i + 1)) n++; return n; };
+  const kept = files.map((p) => ({ p, d: depth(p) })).sort((a, b) => a.d - b.d || (a.p < b.p ? -1 : 1)).slice(0, max).map((x) => x.p).sort();
+  return { files: kept, truncated: true };
+}
+
+/** The files of the session's folder, as FileList says. */
+export async function listFiles(o: FilesTarget, max = MAX_FILES): Promise<FileList> {
+  let rootReal: string;
+  try { rootReal = realpathSync(o.root); } catch { throw new Error("the project folder is gone"); }
+  const cwd = cwdInside(rootReal, o.cwd);
+  // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
+  const at = (real: string) => { const rel = relative(rootReal, real); return rel ? join(o.root, rel) : o.root; };
+  const listed = await gitFiles(o.sb, at(cwd));
+  let source: FileList["source"] = "git", got: { files: string[]; truncated: boolean };
+  if (listed) { const n = nearest(listed.files, max); got = { files: n.files, truncated: n.truncated || listed.truncated }; }
+  else { source = "walk"; got = await walkFiles(o.sb.fs, at, cwd, Math.min(max, WALK_FILES), WALK_MS); }
+  const version = createHash("sha1").update(got.files.join("\0")).update(got.truncated ? "+" : "").digest("base64url").slice(0, 16);
+  return { ...got, version, source };
+}
+
+/** The files of `list` whose path holds `q` (any case): the optional server-side prefilter of GET /files?q=. */
+export function filterFiles(list: FileList, q: string): FileList {
+  const needle = q.toLowerCase();
+  return needle ? { ...list, files: list.files.filter((p) => p.toLowerCase().includes(needle)) } : list;
+}
+
+type Entry = { at: number; freshFor: number; list: Promise<FileList> };
+
+/** Lists by folder (key: project id + folder), made at most once at a time per folder and kept while fresh. */
+export class FileLists {
+  private lists = new Map<string, Entry>();
+  constructor(private now: () => number = Date.now, private make: (o: FilesTarget) => Promise<FileList> = listFiles) {}
+
+  get(key: string, o: FilesTarget): Promise<FileList> {
+    const kept = this.lists.get(key), now = this.now();
+    if (kept && now - kept.at < kept.freshFor) return kept.list;
+    const entry: Entry = { at: now, freshFor: Number.POSITIVE_INFINITY, list: this.make(o) };
+    this.lists.delete(key);
+    this.lists.set(key, entry);
+    for (const k of this.lists.keys()) { if (this.lists.size <= KEEP) break; this.lists.delete(k); }
+    // fresh from when it is done, for ten times what it took; a failure is not kept
+    entry.list.then(() => {
+      entry.freshFor = Math.min(FRESH_MAX_MS, Math.max(FRESH_MIN_MS, (this.now() - now) * 10));
+      entry.at = this.now();
+    }, () => { if (this.lists.get(key) === entry) this.lists.delete(key); });
+    return entry.list;
+  }
+}

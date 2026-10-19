@@ -1842,10 +1842,165 @@
     return `${base || `session-${id}`}.md`;
   }
 
+  // ---- @ file mentions (Stage 2.4c; adapted from pi-pocket (MIT) web/files.js) ------------------------------------
+  // The session folder's file list comes once from GET /api/sessions/:id/files; matching happens here as people type, so
+  // suggestions never wait on the network. The agent gets the text as written (@src/app.ts) and reads what it names.
+  /** How many suggestions show. */
+  const MENTION_SHOWN = 50;
+  /**
+   * A list made ready for matching: `paths` has the folders first (ending in "/"; every folder that holds a file is
+   * one), then the files; `lower` the same in lower case; `bases` where each name starts; `dirs` how many folders.
+   * `last` (the previous query's matches, so each letter typed narrows them) and `memo` are kept on it by suggestFiles.
+   */
+  function prepareFiles(files) {
+    // a path with a quote or a line break cannot be written as an @mention (mentionAt reads @"a"b as @"a"): left out
+    files = files.filter((f) => !/["\n\r]/.test(f));
+    const dirs = new Set();
+    for (const file of files) for (let at = file.indexOf("/"); at !== -1; at = file.indexOf("/", at + 1)) dirs.add(file.slice(0, at + 1));
+    const paths = [...dirs, ...files];
+    const lower = paths.map((p) => p.toLowerCase());
+    const bases = new Uint32Array(paths.length);
+    for (let i = 0; i < paths.length; i++) bases[i] = lower[i].lastIndexOf("/", lower[i].length - 2) + 1;
+    return { paths, lower, bases, dirs: dirs.size, last: null, memo: null };
+  }
+  /**
+   * The `@path` being typed at the caret: { start, end, query } (start at the "@", end past the caret to the end of the
+   * word or the closing quote), or null. An @ counts at the start or after a space or an opening bracket (not in
+   * a@b.c); `@"my dir/fi` is a quoted one.
+   */
+  function mentionAt(text, caret) {
+    // only the caret's line: a mention never spans a line break (a long text costs no more per keystroke)
+    const m = /(?:^|[\s([{])@(?:"([^"\n]*)|([^\s"]*))$/.exec(text.slice(text.lastIndexOf("\n", caret - 1) + 1, caret));
+    if (!m) return null;
+    const quoted = m[1] !== undefined, query = quoted ? m[1] : m[2];
+    const rest = (quoted ? /^[^"\n]*"?/ : /^\S*/).exec(text.slice(caret))[0];
+    return { start: caret - query.length - (quoted ? 2 : 1), end: caret + rest.length, query };
+  }
+  /** How a path goes into a message: quoted when it has a space (prepareFiles leaves out paths with a quote). */
+  const mentionText = (path) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
+  /**
+   * The text after picking `item` ({path, dir}) for the mention `m` of `text`: { text, caret }. A file goes in with a
+   * space after it (none when one follows already: the caret goes past it); a folder goes in with its "/" and the caret stays inside it (before
+   * the closing quote of a quoted one), so its own files show next.
+   */
+  function insertMention(text, m, item) {
+    const written = mentionText(item.path), rest = text.slice(m.end);
+    const space = item.dir || /^\s/.test(rest) ? "" : " ";
+    const caret = m.start + written.length + (item.dir ? (written.endsWith('"') ? -1 : 0) : 1);
+    return { text: `${text.slice(0, m.start)}${written}${space}${rest}`, caret };
+  }
+  const isBreak = (c) => c === 47 || c === 95 || c === 45 || c === 46 || c === 32; // / _ - . space
+  /**
+   * How well a lower-case path (whose name starts at `base`) matches the lower-case query: -1 for no match, else higher
+   * is better. The name before the folders, whole words before parts, and a substring before scattered letters. Every
+   * match is also a match of each shorter query, which lets typing narrow the last matches instead of the whole list.
+   */
+  function mentionScore(lower, base, query) {
+    const end = lower.charCodeAt(lower.length - 1) === 47 ? lower.length - 1 : lower.length;
+    let at = lower.indexOf(query, base);
+    if (at !== -1 && at < end) {
+      if (at === base) return end - base === query.length ? 1000 : 900;
+      return isBreak(lower.charCodeAt(at - 1)) ? 800 : 700;
+    }
+    at = lower.indexOf(query);
+    if (at !== -1) return at === 0 || lower.charCodeAt(at - 1) === 47 ? 600 : isBreak(lower.charCodeAt(at - 1)) ? 550 : 500;
+    // scattered letters: forward to the earliest end, then back to the tightest start (fzf's first algorithm)
+    let next = 0, stop = 0;
+    for (; stop < lower.length && next < query.length; stop++) if (lower.charCodeAt(stop) === query.charCodeAt(next)) next++;
+    if (next < query.length) return -1;
+    let bonus = 0, start = stop - 1;
+    for (next = query.length - 1; start >= 0; start--) {
+      if (lower.charCodeAt(start) !== query.charCodeAt(next)) continue;
+      if (start === 0 || isBreak(lower.charCodeAt(start - 1))) bonus += 12;
+      if (--next < 0) break;
+    }
+    return Math.max(1, Math.min(399, 250 + bonus + (start >= base ? 100 : 0) - (stop - start - query.length) * 3));
+  }
+  /** Where the query shows in a path, for marking: the same places mentionScore found. */
+  function mentionHits(lower, base, query) {
+    const end = lower.charCodeAt(lower.length - 1) === 47 ? lower.length - 1 : lower.length;
+    let at = lower.indexOf(query, base);
+    if (at === -1 || at >= end) at = lower.indexOf(query);
+    if (at !== -1) return Array.from({ length: query.length }, (_, i) => at + i);
+    const hits = [];
+    let next = 0, stop = 0;
+    for (; stop < lower.length && next < query.length; stop++) if (lower.charCodeAt(stop) === query.charCodeAt(next)) next++;
+    for (let i = stop - 1, want = query.length - 1; i >= 0 && want >= 0; i--) if (lower.charCodeAt(i) === query.charCodeAt(want)) { hits.unshift(i); want--; }
+    return hits;
+  }
+  /** Better first: score, then shorter names (app.ts before app.test.ts), then shorter paths, then by path. */
+  function mentionBetter(list, a, as, b, bs) {
+    if (as !== bs) return as > bs;
+    const pa = list.paths[a], pb = list.paths[b];
+    const names = pa.length - list.bases[a] - (pb.length - list.bases[b]);
+    if (names !== 0) return names < 0;
+    return pa.length !== pb.length ? pa.length < pb.length : pa < pb;
+  }
+  /**
+   * Suggestions for an @ query from a prepareFiles list: [{ path, dir, name, parent, nameHits, parentHits }] (hits:
+   * offsets into name / parent to mark). An empty query, or one ending in "/", lists that folder's own entries (folders
+   * first, then by name); any other matches the whole list, best first. At most `max`.
+   */
+  function suggestFiles(list, query, max = MENTION_SHOWN) {
+    if (!list) return [];
+    const needle = String(query || "").toLowerCase();
+    if (list.memo && list.memo.needle === needle && list.memo.max === max) return list.memo.items;
+    let picked;
+    const folder = needle === "" || needle.endsWith("/");
+    if (folder) {
+      picked = [];
+      for (let i = 0; i < list.paths.length; i++) {
+        const l = list.lower[i];
+        if (l.length > needle.length && l.startsWith(needle) && list.bases[i] === needle.length) picked.push(i);
+      }
+      picked.sort((a, b) => {
+        const ad = a < list.dirs, bd = b < list.dirs;
+        return ad !== bd ? (ad ? -1 : 1) : list.lower[a] < list.lower[b] ? -1 : list.lower[a] > list.lower[b] ? 1 : 0;
+      });
+      picked.splice(max);
+    } else {
+      // each letter typed narrows the last matches
+      const from = list.last && needle.startsWith(list.last.needle) ? list.last.matches : null;
+      const matches = [], top = [], scores = [];
+      const count = from ? from.length : list.paths.length;
+      for (let k = 0; k < count; k++) {
+        const i = from ? from[k] : k;
+        const v = mentionScore(list.lower[i], list.bases[i], needle);
+        if (v < 0) continue;
+        matches.push(i);
+        if (top.length === max && !mentionBetter(list, i, v, top[max - 1], scores[max - 1])) continue;
+        let place = Math.min(top.length, max - 1);
+        while (place > 0 && mentionBetter(list, i, v, top[place - 1], scores[place - 1])) place--;
+        top.splice(place, 0, i);
+        scores.splice(place, 0, v);
+        if (top.length > max) { top.pop(); scores.pop(); }
+      }
+      list.last = { needle, matches };
+      picked = top;
+    }
+    const items = picked.map((i) => {
+      const path = list.paths[i], dir = i < list.dirs, base = list.bases[i];
+      const hits = folder ? [] : mentionHits(list.lower[i], base, needle);
+      return { path, dir, name: path.slice(base, dir ? -1 : undefined), parent: path.slice(0, base),
+        nameHits: hits.filter((h) => h >= base).map((h) => h - base), parentHits: hits.filter((h) => h < base) };
+    });
+    list.memo = { needle, max, items };
+    return items;
+  }
+  /** `text` as spans with the characters at `hits` (offsets) in <mark>: built with createElement, never HTML. */
+  function markedText(doc, text, hits) {
+    const frag = doc.createDocumentFragment(), set = new Set(hits || []);
+    let run = "", inHit = false;
+    const flush = () => { if (!run) return; if (inHit) { const m = doc.createElement("mark"); m.textContent = run; frag.appendChild(m); } else frag.appendChild(doc.createTextNode(run)); run = ""; };
+    for (let i = 0; i < text.length; i++) { const h = set.has(i); if (h !== inHit) { flush(); inHit = h; } run += text[i]; }
+    flush();
+    return frag;
+  }
 
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
-    SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };
+    SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
+    MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

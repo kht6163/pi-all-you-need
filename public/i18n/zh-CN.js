@@ -668,6 +668,11 @@
     "viewer.source": "源码", // SHORT
     "viewer.rendered": "预览", // SHORT
     "viewer.badImage": "不是可查看的图片 (png, jpeg, gif, webp)",
+    "mention.label": "提及文件",
+    "mention.loading": "正在加载文件…",
+    "mention.none": "没有匹配的文件",
+    "mention.failed": "无法加载文件列表",
+    "mention.truncated": "文件太多：只搜索了部分列表",
     "err.outside_project": "此路径在项目之外",
     "err.no_such_file": "没有这个文件或文件夹",
   };

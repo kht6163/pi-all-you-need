@@ -667,6 +667,11 @@
     "viewer.source": "ソース", // SHORT
     "viewer.rendered": "プレビュー", // SHORT
     "viewer.badImage": "表示できる画像 (png, jpeg, gif, webp) ではありません",
+    "mention.label": "ファイルのメンション",
+    "mention.loading": "ファイルを読み込み中…",
+    "mention.none": "一致するファイルがありません",
+    "mention.failed": "ファイル一覧を読み込めませんでした",
+    "mention.truncated": "ファイルが多いため、一覧の一部だけを検索します",
     "err.outside_project": "プロジェクト外のパスです",
     "err.no_such_file": "そのファイルやフォルダはありません",
   };

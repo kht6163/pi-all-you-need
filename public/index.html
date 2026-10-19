@@ -194,10 +194,12 @@
         <p id="model-msg" class="mm-note" role="status" hidden></p>
         <div class="mm-foot"><button type="button" id="model-default" class="btn btn-outline mm-default" hidden><svg class="i"><use href="#i-check"/></svg><span data-i18n="model.set_default"></span></button></div>
       </div>
+      <!-- @ file mentions: the open session's files matching the @path at the caret (rows built by app.js) -->
+      <div id="mention" class="mention-menu" role="listbox" data-i18n-aria-label="mention.label" hidden></div>
       <form id="form" class="composer">
         <!-- attachment chips of this session's draft (uploaded at once into <project>/.piayn/uploads/<id>/, sent with the next message) -->
         <ul id="attachments" class="attachments" data-i18n-aria-label="composer.attachments" hidden></ul>
-        <textarea id="text" rows="1" data-i18n-aria-label="composer.label"></textarea><!-- placeholder set by app.js -->
+        <textarea id="text" rows="1" role="combobox" data-i18n-aria-label="composer.label" aria-autocomplete="list" aria-controls="mention" aria-expanded="false"></textarea><!-- placeholder set by app.js -->
         <div class="composer-row">
           <button type="button" id="attach" class="icon-btn attach" data-i18n-aria-label="att.label" data-i18n-title="att.title"><svg class="i"><use href="#i-paperclip"/></svg></button>
           <input type="file" id="file-input" multiple hidden>

@@ -667,6 +667,11 @@
     "viewer.source": "Source", // SHORT
     "viewer.rendered": "Preview", // SHORT
     "viewer.badImage": "Not a viewable image (png, jpeg, gif, webp)",
+    "mention.label": "File mentions",
+    "mention.loading": "Loading files…",
+    "mention.none": "No matching files",
+    "mention.failed": "Couldn't load the file list",
+    "mention.truncated": "Too many files: only part of the list is searched",
     "err.outside_project": "This path is outside the project",
     "err.no_such_file": "No such file or folder",
   };
