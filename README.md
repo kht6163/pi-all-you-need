@@ -775,8 +775,8 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   (and the same prompt; the typed text stays). The chevron next to it opens the **project chooser**: every
   project (a click starts a session there; the target is checked) and **프로젝트 추가…**, which opens the folder picker.
   The top bar shows a **project chip** before the title (the open session's project, or with none open where the next
-  session goes; only the square below 600px); clicking it shows that project's group in the 프로젝트 view. Search
-  (Cmd/Ctrl+K) also matches the project name and path; in the 프로젝트 view its results are one flat list.
+  session goes; only the square below 600px); clicking it shows that project's group in the 프로젝트 view. The session
+  search also matches the project name and path; in the 프로젝트 view its results are one flat list.
 - **Folder picker** (a modal over everything, settings included; Esc, ✕, 취소 or the backdrop close it, focus returns
   to what opened it, Tab stays inside): places on the left (홈, 컴퓨터 `/`, the projects, the last 8 folders browsed in
   this browser, `piayn.pickerRecent`), on phones a full-screen sheet with the places as one scrolling row. A breadcrumb
@@ -792,8 +792,17 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   project is used as is) and starts a session there. Answers to an older browse request are dropped.
 - **Sessions**: title (from the first message; "새 세션" until there is one) and relative time in local time ("방금",
   "N분 전", "N시간 전", "어제 오후 11:20", "10월 3일", older years "2025. 12. 31."), grouped 오늘 / 어제 / 지난 7일 / 이전.
-  **Cmd+K** (macOS) / **Ctrl+K** focuses the session search (opening the drawer on mobile); Enter opens the first match,
-  Esc clears it. The relative times refresh every minute by changing only their text (focus, selection and the
+  The search box filters the list; Enter opens the first match, Esc clears it.
+- **Launcher** (**Cmd+K** on macOS / **Ctrl+K**, or the button next to the search box): one box that fuzzy-searches the
+  sessions, the projects and actions (new session, new session in a project, add a project, settings tabs, appearance,
+  keyboard shortcuts; with a session open also find, Changes, export, instructions). ↑/↓ move, Enter runs, Esc closes;
+  start with `>` for actions only, `@` for sessions, `#` for projects. Client-side only (no route).
+- **Keyboard shortcuts** (judged by the physical key, `KeyboardEvent.code`): **Alt+1…9** opens the n-th session the
+  sidebar shows, **Alt+N** a new session, **?** (outside a text field) lists the shortcuts. No Alt shortcut with AltGr,
+  nor on a Mac while typing (Option types characters there).
+- **Appearance** (설정 > 일반, saved in this browser: `piayn.font`, `piayn.width`, `piayn.density`, applied before the
+  first paint by `theme.js`): text size S/M/L (the transcript and the message box), content width normal/wide/full,
+  density comfortable/compact. The relative times refresh every minute by changing only their text (focus, selection and the
   search box are untouched). The URL `#<id>` reopens a session on reload, also one older than the list (the list
   holds the 200 most recent active sessions, up to 1000 conversations scanned; an id outside it is checked with
   `GET /api/sessions/<id>/state`). Only a **404** drops

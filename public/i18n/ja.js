@@ -105,7 +105,7 @@
     "settings.autoTitles.savedOn": "セッションのタイトルをモデルが付けるようにしました",
     "settings.autoTitles.savedOff": "セッションのタイトルは最初のメッセージから付けます",
     "settings.autoTitles.error": "セッションのタイトルの設定を保存できませんでした",
-    "settings.general.lede": "言語、テーマ、作業中の入力方法はこのブラウザーにだけ保存されます。",
+    "settings.general.lede": "言語、テーマ、表示、作業中の入力方法はこのブラウザーにだけ保存されます。",
     "settings.theme": "テーマ",
     "theme.light": "ライト", // SHORT
     "theme.dark": "ダーク", // SHORT
@@ -929,5 +929,50 @@
     "err.no_such_schedule": "その予約メッセージはありません (送信済みか取り消し済み)",
     "note.schedule_failed": "予約メッセージを送れませんでした。",
     "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
+
+    // appearance, the launcher, keyboard shortcuts (Stage 2.5u)
+    "settings.appearance": "表示",
+    "appearance.font": "文字サイズ",
+    "appearance.fontS": "小", // SHORT
+    "appearance.fontM": "中", // SHORT
+    "appearance.fontL": "大", // SHORT
+    "appearance.width": "本文の幅",
+    "appearance.widthNormal": "標準", // SHORT
+    "appearance.widthWide": "広め", // SHORT
+    "appearance.widthFull": "全幅", // SHORT
+    "appearance.density": "密度",
+    "appearance.densityComfortable": "ゆったり", // SHORT
+    "appearance.densityCompact": "詰める", // SHORT
+    "launcher.title": "セッション・プロジェクト・操作を検索",
+    "launcher.button": "セッション・プロジェクト・操作を検索 ({keys})",
+    "launcher.placeholder": "検索…",
+    "launcher.results": "結果",
+    "launcher.empty": "一致する項目はありません",
+    "launcher.move": "移動", // SHORT
+    "launcher.open": "開く", // SHORT
+    "launcher.close": "閉じる", // SHORT
+    "launcher.prefixes": "> 操作 · @ セッション · # プロジェクト",
+    "launcher.kindSession": "セッション", // SHORT
+    "launcher.kindProject": "プロジェクト", // SHORT
+    "launcher.kindAction": "操作", // SHORT
+    "launcher.settings": "設定: {tab}",
+    "launcher.archived": "アーカイブ済み",
+    "keys.title": "キーボードショートカット",
+    "keys.done": "閉じる", // SHORT
+    "keys.general": "どこでも",
+    "keys.sessions": "セッション",
+    "keys.composer": "メッセージ欄",
+    "keys.launcher": "セッション・プロジェクト・操作を検索",
+    "keys.help": "この一覧",
+    "keys.close": "開いているものを閉じる",
+    "keys.jump": "サイドバーの N 番目のセッションへ",
+    "keys.new": "新しいセッション",
+    "keys.find": "セッション内を検索",
+    "keys.send": "送信",
+    "keys.newline": "改行",
+    "keys.commands": "コマンド (欄の先頭で)",
+    "keys.mention": "ファイルやフォルダーを参照",
+    "keys.history": "空の欄で: 以前に送ったメッセージ",
+    "keys.stop": "作業中のエージェントを止める",
   };
 })(typeof window !== "undefined" ? window : globalThis);

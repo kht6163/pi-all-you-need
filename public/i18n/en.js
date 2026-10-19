@@ -105,7 +105,7 @@
     "settings.autoTitles.savedOn": "The model now writes session titles",
     "settings.autoTitles.savedOff": "Sessions are titled by their first message",
     "settings.autoTitles.error": "Couldn't save the session title setting",
-    "settings.general.lede": "Language, theme and the busy-input mode are saved in this browser only.",
+    "settings.general.lede": "Language, theme, appearance and the busy-input mode are saved in this browser only.",
     "settings.theme": "Theme",
     "theme.light": "Light", // SHORT
     "theme.dark": "Dark", // SHORT
@@ -929,5 +929,50 @@
     "err.no_such_schedule": "That scheduled message is gone (sent or cancelled)",
     "note.schedule_failed": "A scheduled message could not be sent.",
     "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
+
+    // appearance, the launcher, keyboard shortcuts (Stage 2.5u)
+    "settings.appearance": "Appearance",
+    "appearance.font": "Text size",
+    "appearance.fontS": "Small", // SHORT
+    "appearance.fontM": "Medium", // SHORT
+    "appearance.fontL": "Large", // SHORT
+    "appearance.width": "Content width",
+    "appearance.widthNormal": "Normal", // SHORT
+    "appearance.widthWide": "Wide", // SHORT
+    "appearance.widthFull": "Full", // SHORT
+    "appearance.density": "Density",
+    "appearance.densityComfortable": "Comfortable", // SHORT
+    "appearance.densityCompact": "Compact", // SHORT
+    "launcher.title": "Search sessions, projects and actions",
+    "launcher.button": "Search sessions, projects and actions ({keys})",
+    "launcher.placeholder": "Type to search…",
+    "launcher.results": "Results",
+    "launcher.empty": "Nothing matches",
+    "launcher.move": "move", // SHORT
+    "launcher.open": "open", // SHORT
+    "launcher.close": "close", // SHORT
+    "launcher.prefixes": "> actions · @ sessions · # projects",
+    "launcher.kindSession": "Session", // SHORT
+    "launcher.kindProject": "Project", // SHORT
+    "launcher.kindAction": "Action", // SHORT
+    "launcher.settings": "Settings: {tab}",
+    "launcher.archived": "Archived",
+    "keys.title": "Keyboard shortcuts",
+    "keys.done": "Close", // SHORT
+    "keys.general": "Anywhere",
+    "keys.sessions": "Sessions",
+    "keys.composer": "Message box",
+    "keys.launcher": "Search sessions, projects and actions",
+    "keys.help": "This list",
+    "keys.close": "Close what is open",
+    "keys.jump": "Go to the Nth session in the sidebar",
+    "keys.new": "New session",
+    "keys.find": "Find in session",
+    "keys.send": "Send",
+    "keys.newline": "New line",
+    "keys.commands": "Commands (at the start of the box)",
+    "keys.mention": "Mention a file or folder",
+    "keys.history": "In an empty box: what you sent before",
+    "keys.stop": "Stop the agent while it works",
   };
 })(typeof window !== "undefined" ? window : globalThis);

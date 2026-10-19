@@ -140,6 +140,23 @@ function setShowThinking(on) {
   try { localStorage.setItem("piayn.showThinking", showThinking ? "1" : "0"); } catch {}
   syncSettingsGeneral();
 }
+// ---- settings > general > appearance (Stage 2.5u): text size, content width, density as data-font / data-width /
+// data-density on <html> (app.css; no attribute = the default). theme.js applied the saved ones before the first paint;
+// a choice here is saved in this browser only (localStorage piayn.<kind>).
+const { APPEARANCE, appearanceChoice } = window.PiaynLib;
+const appearance = {}; // kind -> its choice
+for (const k of Object.keys(APPEARANCE)) {
+  appearance[k] = APPEARANCE[k][0];
+  try { appearance[k] = appearanceChoice(k, localStorage.getItem(`piayn.${k}`)); } catch {}
+}
+function setAppearance(kind, v) {
+  v = appearanceChoice(kind, v);
+  if (v === undefined) return;
+  appearance[kind] = v;
+  if (v === APPEARANCE[kind][0]) delete root.dataset[kind]; else root.dataset[kind] = v;
+  try { localStorage.setItem(`piayn.${kind}`, v); } catch {}
+  syncSettingsGeneral();
+}
 
 // ---- language: a picker in settings > general and one on the login card. PiaynI18n picked the locale at load (saved
 // choice, else navigator.languages) and filled the data-i18n texts; a switch re-renders everything app.js built itself,
@@ -177,6 +194,7 @@ function relocalize() {
   if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind);
   renderConfirm(); // the open confirmation, if any
   renderCtxDialog(); // the open context dialog, if any (its typed text stays)
+  syncLaunchBtn(); relocalizeLauncher(); // the launcher's button and, when open, its rows (its typed query stays); the "?" list
   renderFileViewer(); // the open file viewer, if any
   renderChanges(); syncChangesBtn(); // the Changes view, if open, and the header button's label
   if (mention) renderMention(fileLists.get(mention.sid)); // the @ popup's notes
@@ -221,7 +239,7 @@ let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
 function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in).
-function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeFileViewer(); closeChanges(); closeProjectMenu(false); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
+function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeLauncher(); closeKeys(); closeFileViewer(); closeChanges(); closeProjectMenu(false); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -682,22 +700,43 @@ function syncListFeed() {
 // another tab of this browser looked at a session (or the storage was cleared)
 addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen")) { seen = readSeen(store()); since = seenSince(store()) ?? since; syncRowStates(); } });
 
-// Cmd+K (macOS) / Ctrl+K elsewhere: focus the session search (opening the drawer / expanding the sidebar first).
-// In the search box: Enter opens the first match, Esc clears it and returns to the composer.
+// The session search filters the list as typed. In the search box: Enter opens the first match, Esc clears it and returns
+// to the composer. (Cmd+K / Ctrl+K opens the launcher since Stage 2.5u; see "the launcher" below.)
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-$("search-kbd").textContent = isMac ? "⌘K" : "Ctrl K";
 $("search").addEventListener("input", renderSessions);
 $("search").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); const first = $("sessions").querySelector(".session"); if (first) first.click(); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("search").value = ""; renderSessions(); if (mobile.matches) setDrawer(false); if (!mobile.matches) text.focus(); else $("menu").focus(); }
 });
+// Global shortcuts (Stage 2.5u; lib.js shortcutAction judges e.code, so the layout and Option/Alt characters do not
+// matter): Ctrl+K / ⌘K the launcher (again: closes it), Alt+1…9 the n-th session in the sidebar as it shows now (its
+// view and filter), Alt+N a new session, "?" while not typing the shortcuts list. Nothing behind the folder picker or
+// a modal (#app inert: a confirmation, a dialog, the viewer, Changes), except Ctrl+K over the shortcuts list.
 addEventListener("keydown", (e) => {
-  if ((e.key || "").toLowerCase() !== "k" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey) || $("app").hidden || page === "settings" || pk) return;
+  if ($("app").hidden || pk || e.defaultPrevented) return;
+  const act = shortcutAction(e, { mac: isMac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) });
+  if (!act) return;
+  if (act === "launcher") {
+    e.preventDefault();
+    if (ln) { closeLauncher(true); return; }
+    if (keysOpen) closeKeys();
+    if (!$("app").inert) openLauncher();
+    return;
+  }
+  if ($("app").inert) return;
   e.preventDefault();
-  openSidebar();
-  $("search").focus();
-  $("search").select();
+  if (act === "new") newSession();
+  else if (act === "help") openKeys();
+  else if (act.session) openNthSession(act.session);
 });
+/** Opens the n-th (1-based) session row the sidebar shows now, as a click on it would (none there: nothing). */
+function openNthSession(n) {
+  const a = [...$("sessions").querySelectorAll("a.session")][n - 1];
+  if (!a) return;
+  leaveSettings();
+  openSession(a.dataset.id, a.dataset.title);
+  setDrawer(false);
+}
 // back/forward or an edited URL: open the session the #hash names (an unknown one is dropped by refreshSessions), or
 // settings (#settings, #settings/<tab>; the old #provider is rewritten to #settings/providers in place)
 addEventListener("hashchange", () => {
@@ -780,7 +819,10 @@ function syncProjectChip() {
 }
 $("proj-chip").onclick = () => {
   const pid = current ? currentProjectId() : newTarget();
-  if (!pid) return;
+  if (pid) showProject(pid);
+};
+/** Shows project `pid`'s group in the sidebar's Projects view (unfolded, search cleared) with the focus on it. */
+function showProject(pid) {
   if (closedProjects.delete(pid)) saveClosed();
   $("search").value = "";
   if (sideView !== "projects") { sideView = "projects"; try { localStorage.setItem("piayn.sideView", "projects"); } catch {} syncSideView(); }
@@ -788,7 +830,7 @@ $("proj-chip").onclick = () => {
   openSidebar();
   const h = $("sessions").querySelector(`.proj-head[data-project="${CSS.escape(pid)}"]`);
   if (h) { h.scrollIntoView({ block: "start" }); h.querySelector(".proj-fold").focus({ preventScroll: true }); }
-};
+}
 
 // ---- the project chooser (the chevron next to "New session"): every project (a click starts a session there) and
 // "Add project…" (the folder picker). Arrow keys / Home / End move, Esc or Tab close it, as in the session menu.
@@ -4630,8 +4672,11 @@ function syncSettingsGeneral() {
   for (const b of $("sg-theme").querySelectorAll("[data-theme-opt]")) setRadio(b, b.dataset.themeOpt === themePref);
   for (const b of $("sg-busy").querySelectorAll("[data-busy-opt]")) setRadio(b, b.dataset.busyOpt === busyMode);
   for (const b of $("sg-think").querySelectorAll("[data-think-opt]")) setRadio(b, (b.dataset.thinkOpt === "show") === showThinking);
+  for (const k of Object.keys(APPEARANCE)) for (const b of $(`sg-${k}`).querySelectorAll(`[data-${k}-opt]`)) setRadio(b, b.getAttribute(`data-${k}-opt`) === appearance[k]);
 }
 radioGroup($("sg-theme"), (b) => setTheme(b.dataset.themeOpt));
+for (const k of Object.keys(APPEARANCE)) radioGroup($(`sg-${k}`), (b) => setAppearance(k, b.getAttribute(`data-${k}-opt`)));
+$("sg-keys").onclick = () => openKeys();
 radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
 radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));
 syncSettingsGeneral();
@@ -6294,6 +6339,197 @@ $("sp-list").addEventListener("keydown", (e) => {
   const id = r.dataset.project, was = spModel ? "model" : "color";
   spColor = null; spModel = null;
   renderSettingsProjects({ id, act: was });
+});
+
+// ---- the launcher (Stage 2.5u; after pi-pocket's launcher (MIT)): Ctrl+K / ⌘K (or the sidebar's button) opens one box
+// over everything that searches the sessions (the lists this tab has: recent, per project, archived), the projects and
+// the actions (a new session, one in each project, add a project, the settings tabs, appearance, the shortcuts list;
+// with a session open: find, Changes, export, instructions). lib.js rankLauncher ranks them (fuzzy, "> @ #" pick a
+// kind); ↑/↓ move, Enter runs, Esc / the backdrop / Ctrl+K again close it (Esc is consumed: no Esc-Esc stop, settings
+// stay). A modal like #ctx-dialog: #app inert behind it, a back-stack layer, the focus back to its opener on close.
+// Rows are built with el() (marks for the matched letters); the texts are sessions' and projects' own names.
+const { rankLauncher, markHits, isTyping, shortcutAction, SHORTCUTS, shortcutKeys } = window.PiaynLib;
+let ln = null; // { opener, items, rows: [{item, hits}], i }
+function syncLaunchBtn() {
+  const keys = isMac ? "⌘K" : "Ctrl K", label = t("launcher.button", { keys });
+  $("search-kbd").textContent = keys;
+  $("launch-btn").title = label;
+  $("launch-btn").setAttribute("aria-label", label);
+}
+syncLaunchBtn();
+/** The session row of the open session, from the lists this tab has (a stand-in when it is in none). */
+const currentRow = () => knownSessions().find((s) => s.id === current) || { id: current, title: $("title").textContent };
+function launcherItems() {
+  const items = [], ids = new Set();
+  const sessionItem = (s, archived) => {
+    if (!s || ids.has(s.id)) return;
+    ids.add(s.id);
+    const p = projectOfSession(s), label = sessionTitle(s.title);
+    items.push({ kind: "session", icon: "message", label, detail: [p ? projectLabel(p) : "", archived ? t("launcher.archived") : "", `#${s.id}`].filter(Boolean).join(" · "), keywords: p ? p.path : "", run: () => { leaveSettings(); openSession(s.id, label); setDrawer(false); } });
+  };
+  // the active list is newest first; a project's own list holds older ones; archived last
+  for (const s of sessionList) sessionItem(s, false);
+  for (const e of Object.values(projLists)) if (Array.isArray(e.rows)) for (const s of e.rows) sessionItem(s, false);
+  for (const s of archivedList) sessionItem(s, true);
+  const act = (label, icon, run, more = {}) => items.push({ kind: "action", label, icon, run, ...more });
+  const target = projectById(newTarget());
+  act(t("session.new"), "plus", () => newSession(), { detail: target ? projectLabel(target) : "", keys: "Alt N" });
+  if (current) {
+    // (opened over settings: the session shows first; openFind does nothing under settings)
+    act(t("find.open"), "search", () => { leaveSettings(); openFind(); }, { keys: "Mod F" });
+    act(t("changes.open"), "file-diff", () => { leaveSettings(); openChanges(current); }, { keywords: "diff git" });
+    act(t("menu.export"), "download", () => { leaveSettings(); exportSession(currentRow()); }, { keywords: "markdown" });
+    act(t("menu.instructions"), "file", () => { leaveSettings(); editInstructions(current); });
+  }
+  for (const p of projects) if (p.available !== false) act(t("project.newSession", { name: projectLabel(p) }), "plus", () => newSession(p.id), { detail: p.display || p.path || "" });
+  act(t("project.add"), "folder-plus", () => { leaveSettings(); openPicker("new"); });
+  // (after the launcher's own Back entry is gone: openSettings would wait for it, and the card must be shown to scroll to)
+  act(t("settings.appearance"), "monitor", () => backStack.whenIdle(() => { openSettings("general"); $("sg-look-h").scrollIntoView({ block: "nearest" }); }), { keywords: "font text size width density theme" });
+  for (const tab of SETTINGS_TABS) act(t("launcher.settings", { tab: t(`settings.${tab}`) }), "settings", () => openSettings(tab));
+  act(t("keys.title"), "keyboard", () => openKeys(), { keys: "?" });
+  for (const p of projects) items.push({ kind: "project", icon: "folder", label: projectLabel(p), detail: p.display || p.path || "", run: () => { leaveSettings(); showProject(p.id); } });
+  return items;
+}
+const LAUNCHER_KIND = { session: "launcher.kindSession", project: "launcher.kindProject", action: "launcher.kindAction" };
+function renderLauncher() {
+  if (!ln) return;
+  ln.rows = rankLauncher(ln.items, $("ln-q").value);
+  ln.i = Math.min(Math.max(ln.i, 0), Math.max(ln.rows.length - 1, 0));
+  const list = $("ln-list"), out = [];
+  ln.rows.forEach((r, i) => {
+    const li = el("li", "ln-opt");
+    li.id = `ln-opt-${i}`;
+    li.setAttribute("role", "option");
+    li.setAttribute("aria-selected", String(i === ln.i));
+    li.dataset.i = String(i);
+    const label = el("span", "ln-label");
+    for (const [text, hit] of markHits(r.item.label, r.hits)) label.append(hit ? el("mark", "", text) : document.createTextNode(text));
+    const body = el("span", "ln-text");
+    body.append(label);
+    if (r.item.detail) body.append(el("span", "ln-detail", r.item.detail));
+    li.append(icon(r.item.icon || "chevron"), body);
+    if (r.item.keys) li.append(el("kbd", "", shortcutKeys(r.item.keys, isMac).map(([k]) => k).join(" ")));
+    li.append(el("span", "ln-kind", t(LAUNCHER_KIND[r.item.kind])));
+    out.push(li);
+  });
+  if (!out.length) { const li = el("li", "ln-empty", t("launcher.empty")); li.setAttribute("role", "option"); li.setAttribute("aria-disabled", "true"); out.push(li); }
+  list.replaceChildren(...out);
+  syncLauncherActive();
+}
+function syncLauncherActive() {
+  if (!ln) return;
+  for (const li of $("ln-list").querySelectorAll(".ln-opt")) li.setAttribute("aria-selected", String(Number(li.dataset.i) === ln.i));
+  const on = ln.rows.length ? $(`ln-opt-${ln.i}`) : null;
+  if (on) { $("ln-q").setAttribute("aria-activedescendant", on.id); on.scrollIntoView({ block: "nearest" }); }
+  else $("ln-q").removeAttribute("aria-activedescendant");
+}
+function openLauncher() {
+  if (ln) return;
+  closeMenu(false);
+  closeProjectMenu(false);
+  closeModelMenu(false);
+  const a = document.activeElement;
+  if (document.body.classList.contains("drawer-open")) setDrawer(false); // (a phone: its button is in the drawer)
+  ln = { opener: a && a !== document.body ? a : null, items: launcherItems(), rows: [], i: 0 };
+  $("ln-q").value = "";
+  renderLauncher();
+  $("launcher").hidden = false;
+  backStack.open("launcher", () => closeLauncher(true));
+  $("app").inert = true;
+  $("ln-q").focus();
+}
+/** Closes it; refocus: the focus goes back to where it was opened from (not when a row runs: the row's action places it). */
+function closeLauncher(refocus) {
+  if (!ln) return;
+  const { opener } = ln;
+  ln = null;
+  backStack.close("launcher");
+  $("launcher").hidden = true;
+  $("ln-list").replaceChildren();
+  $("app").inert = false;
+  syncInert();
+  if (!refocus) return;
+  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  else if (page !== "settings" && !mobile.matches) text.focus();
+}
+function runLauncher(i) {
+  const r = ln && ln.rows[i];
+  if (!r) return;
+  closeLauncher(false);
+  r.item.run();
+}
+function relocalizeLauncher() {
+  if (ln) { ln.items = launcherItems(); renderLauncher(); }
+  if (keysOpen) renderKeys();
+}
+$("launch-btn").onclick = () => openLauncher();
+$("ln-backdrop").onclick = () => closeLauncher(true);
+$("ln-q").addEventListener("input", () => { if (ln) { ln.i = 0; renderLauncher(); $("ln-list").scrollTop = 0; } });
+$("launcher").addEventListener("keydown", (e) => {
+  if (!ln || e.isComposing || e.keyCode === 229) return;
+  const n = ln.rows.length;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLauncher(true); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (n) { ln.i = (ln.i + (e.key === "ArrowDown" ? 1 : -1) + n) % n; syncLauncherActive(); }
+  }
+  else if ((e.key === "PageDown" || e.key === "PageUp") && n) { e.preventDefault(); ln.i = Math.min(n - 1, Math.max(0, ln.i + (e.key === "PageDown" ? 8 : -8))); syncLauncherActive(); }
+  else if (e.key === "Enter") { e.preventDefault(); runLauncher(ln.i); }
+  else if (e.key === "Tab") { e.preventDefault(); $("ln-q").focus(); } // one field: the focus stays in it
+});
+// the pointer picks a row as it moves over it (not as the list opens under a resting pointer); a click runs it
+$("ln-list").addEventListener("mousemove", (e) => {
+  const li = e.target.closest(".ln-opt");
+  if (ln && li && Number(li.dataset.i) !== ln.i) { ln.i = Number(li.dataset.i); syncLauncherActive(); }
+});
+$("ln-list").addEventListener("mousedown", (e) => e.preventDefault()); // the focus stays in the box
+$("ln-list").addEventListener("click", (e) => { const li = e.target.closest(".ln-opt"); if (li) runLauncher(Number(li.dataset.i)); });
+
+// ---- the keyboard shortcuts list ("?" while not typing, the launcher, settings > general; Stage 2.5u): lib.js
+// SHORTCUTS in a modal like #confirm. Esc, the backdrop and Close close it (Esc consumed); the focus goes back.
+let keysOpen = null; // { opener } while it shows
+function renderKeys() {
+  const out = [];
+  for (const [title, rows] of SHORTCUTS) {
+    const g = el("section", "keys-group"), dl = el("dl", "keys-list");
+    g.append(el("h3", "", t(title)));
+    for (const [keys, what] of rows) {
+      const dt = el("dt");
+      for (const [k, isKey] of shortcutKeys(keys, isMac)) dt.append(isKey ? el("kbd", "", k) : el("span", "keys-sep", k));
+      dl.append(dt, el("dd", "", t(what)));
+    }
+    g.append(dl);
+    out.push(g);
+  }
+  $("keys-body").replaceChildren(...out);
+}
+function openKeys() {
+  if (keysOpen) return;
+  closeMenu(false);
+  closeProjectMenu(false);
+  const a = document.activeElement;
+  keysOpen = { opener: a && a !== document.body ? a : null };
+  renderKeys();
+  $("keys").hidden = false;
+  backStack.open("keys", closeKeys);
+  $("app").inert = true;
+  $("keys-close").focus();
+}
+function closeKeys() {
+  if (!keysOpen) return;
+  const { opener } = keysOpen;
+  keysOpen = null;
+  backStack.close("keys");
+  $("keys").hidden = true;
+  $("app").inert = false;
+  syncInert();
+  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+}
+$("keys-close").onclick = () => closeKeys();
+$("keys-backdrop").onclick = () => closeKeys();
+$("keys").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeKeys(); }
+  else if (e.key === "Tab") { e.preventDefault(); $("keys-close").focus(); } // one button
 });
 
 /** A language switch: every text built here is rebuilt in place (a running sign-in and its typed input survive). */

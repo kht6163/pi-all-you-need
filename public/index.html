@@ -77,6 +77,9 @@
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
     <symbol id="i-list-checks" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></symbol>
     <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/></symbol>
     <symbol id="i-file-diff" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6M12 13V7M9 17h6"/></symbol>
     <symbol id="i-log-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol>
   </defs>
@@ -109,7 +112,9 @@
         <button id="new-pick" class="btn btn-outline new-pick" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="project-menu" data-i18n-aria-label="project.choose" data-i18n-title="project.choose"><svg class="i"><use href="#i-chevron-down"/></svg></button>
       </div>
       <div class="search-row">
-        <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="search" type="search" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.placeholder" autocomplete="off" enterkeyhint="go"><kbd id="search-kbd">Ctrl K</kbd></label>
+        <label class="search"><svg class="i"><use href="#i-search"/></svg><input id="search" type="search" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.placeholder" autocomplete="off" enterkeyhint="go"></label>
+        <!-- the launcher (Ctrl+K / ⌘K, Stage 2.5u): sessions, projects and actions in one search box (#launcher) -->
+        <button id="launch-btn" class="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher"><svg class="i"><use href="#i-command"/></svg><kbd id="search-kbd">Ctrl K</kbd></button>
       </div>
       <!-- the list's view: Recent (day groups) | Projects (one group per project) | Archived (one flat list) -->
       <div id="side-view" class="seg side-seg" role="radiogroup" data-i18n-aria-label="sidebar.view">
@@ -399,6 +404,28 @@
                 <button type="button" class="seg-btn" role="radio" data-theme-opt="system"><svg class="i"><use href="#i-monitor"/></svg><span data-i18n="theme.system"></span></button>
               </div>
             </section>
+            <!-- appearance (Stage 2.5u): text size, content width, density; saved in this browser, applied by theme.js -->
+            <section class="card st-card" aria-labelledby="sg-look-h">
+              <h3 id="sg-look-h" class="card-title" data-i18n="settings.appearance"></h3>
+              <div class="ap-row"><span id="sg-font-h" class="ap-label" data-i18n="appearance.font"></span>
+                <div id="sg-font" class="seg st-seg" role="radiogroup" aria-labelledby="sg-font-h">
+                  <button type="button" class="seg-btn" role="radio" data-font-opt="s"><span data-i18n="appearance.fontS"></span></button>
+                  <button type="button" class="seg-btn" role="radio" data-font-opt="m"><span data-i18n="appearance.fontM"></span></button>
+                  <button type="button" class="seg-btn" role="radio" data-font-opt="l"><span data-i18n="appearance.fontL"></span></button>
+                </div></div>
+              <div class="ap-row"><span id="sg-width-h" class="ap-label" data-i18n="appearance.width"></span>
+                <div id="sg-width" class="seg st-seg" role="radiogroup" aria-labelledby="sg-width-h">
+                  <button type="button" class="seg-btn" role="radio" data-width-opt="normal"><span data-i18n="appearance.widthNormal"></span></button>
+                  <button type="button" class="seg-btn" role="radio" data-width-opt="wide"><span data-i18n="appearance.widthWide"></span></button>
+                  <button type="button" class="seg-btn" role="radio" data-width-opt="full"><span data-i18n="appearance.widthFull"></span></button>
+                </div></div>
+              <div class="ap-row"><span id="sg-density-h" class="ap-label" data-i18n="appearance.density"></span>
+                <div id="sg-density" class="seg st-seg" role="radiogroup" aria-labelledby="sg-density-h">
+                  <button type="button" class="seg-btn" role="radio" data-density-opt="comfortable"><span data-i18n="appearance.densityComfortable"></span></button>
+                  <button type="button" class="seg-btn" role="radio" data-density-opt="compact"><span data-i18n="appearance.densityCompact"></span></button>
+                </div></div>
+              <div><button id="sg-keys" class="btn btn-outline" type="button" aria-haspopup="dialog"><svg class="i"><use href="#i-keyboard"/></svg><span data-i18n="keys.title"></span></button></div>
+            </section>
             <section class="card st-card" aria-labelledby="sg-think-h">
               <h3 id="sg-think-h" class="card-title" data-i18n="settings.thinking"></h3>
               <p class="field-hint" data-i18n="settings.thinkingHint"></p>
@@ -522,6 +549,25 @@
       <button id="cx-ok" type="submit" class="btn btn-primary"></button>
     </div>
   </form>
+</div>
+<!-- the launcher (Ctrl+K / ⌘K, Stage 2.5u): one box for sessions, projects and actions; a modal like #confirm. The input
+     is a combobox over the listbox (aria-activedescendant); app.js fills the rows (renderLauncher) -->
+<div id="launcher" class="confirm launcher" hidden>
+  <div class="cf-backdrop" id="ln-backdrop"></div>
+  <div class="cf-panel ln-panel" role="dialog" aria-modal="true" data-i18n-aria-label="launcher.title">
+    <div class="ln-search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="ln-q" class="ln-q" type="search" role="combobox" aria-expanded="true" aria-controls="ln-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" enterkeyhint="go" data-i18n-placeholder="launcher.placeholder" data-i18n-aria-label="launcher.title"></div>
+    <ul id="ln-list" class="ln-list" role="listbox" data-i18n-aria-label="launcher.results"></ul>
+    <div class="ln-foot" aria-hidden="true"><span class="ln-key"><kbd>↑</kbd><kbd>↓</kbd><span data-i18n="launcher.move"></span></span><span class="ln-key"><kbd>Enter</kbd><span data-i18n="launcher.open"></span></span><span class="ln-key"><kbd>Esc</kbd><span data-i18n="launcher.close"></span></span><span data-i18n="launcher.prefixes"></span></div>
+  </div>
+</div>
+<!-- the keyboard shortcuts ("?" while not typing, Stage 2.5u): a list (lib.js SHORTCUTS) in a modal like #confirm -->
+<div id="keys" class="confirm" hidden>
+  <div class="cf-backdrop" id="keys-backdrop"></div>
+  <div class="cf-panel keys-panel" role="dialog" aria-modal="true" aria-labelledby="keys-title">
+    <h2 id="keys-title" class="cf-title" data-i18n="keys.title"></h2>
+    <div id="keys-body" class="cf-body"></div>
+    <div class="cf-actions"><button id="keys-close" type="button" class="btn btn-outline" data-i18n="keys.done"></button></div>
+  </div>
 </div>
 <!-- the file viewer (Stage 2.4a): a file, folder or image of the session (GET /api/sessions/:id/view, /raw); a modal like
      #confirm, full screen on phones; app.js fills it (openFileViewer) -->

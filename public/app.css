@@ -101,9 +101,6 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .search input{ flex:1; min-width:0; height:100%; border:0; outline:0; background:none; color:var(--fg); font:inherit; }
 .search input::placeholder{ color:var(--fg-muted); }
 .search input::-webkit-search-cancel-button{ display:none; }
-.search:focus-within kbd{ display:none; }
-/* the Cmd/Ctrl+K hint only where a keyboard is likely: hidden on phone widths and touch-only devices */
-@media (max-width: 599px), (hover: none) and (pointer: coarse){ .search kbd{ display:none; } }
 .s-empty{ padding:var(--s-4) var(--s-3); font-size:13px; color:var(--fg-muted); }
 .sessions{ flex:1; overflow-y:auto; padding:0 var(--s-2) var(--s-3); }
 .group{ font-size:12px; font-weight:600; color:var(--fg-subtle); padding:var(--s-4) var(--s-3) var(--s-1); }
@@ -1180,3 +1177,63 @@ code[data-path]:focus-visible{ outline:2px solid var(--accent); outline-offset:1
   .ch-head .icon-btn{ width:40px; height:40px; }
   .ch-row{ min-height:44px; }
 }
+
+/* ---- appearance (Stage 2.5u, settings > general; theme.js sets the attributes before the first paint). Text size
+   scales the transcript columns with zoom (every size in this file is in px, so a root font-size would not reach
+   them; the scroll container #log itself is never zoomed: its scroll positions stay in page pixels) and the message
+   box's text. Width moves --col, which every centered column uses. Density tightens the transcript and the list. */
+:root[data-font=s] .log > .col{ zoom:.9; }
+:root[data-font=l] .log > .col{ zoom:1.15; }
+/* zoom scales the column's own px max-width too: divide it back so the transcript stays as wide as the message box
+   and the width choice means one width at every text size (a % --col, full width, is not scaled by zoom) */
+:root[data-font=s]:not([data-width=full]) .log > .col{ max-width:calc(var(--col) / .9); }
+:root[data-font=l]:not([data-width=full]) .log > .col{ max-width:calc(var(--col) / 1.15); }
+:root[data-font=s] .composer textarea{ font-size:14px; }
+:root[data-font=l] .composer textarea{ font-size:18px; }
+:root[data-width=wide]{ --col:1040px; }
+:root[data-width=full]{ --col:100%; }
+:root[data-density=compact] body{ line-height:1.5; }
+:root[data-density=compact] .col{ gap:var(--s-2); padding-top:var(--s-4); }
+:root[data-density=compact] .bubble{ padding:6px 12px; border-radius:var(--r-lg); }
+:root[data-density=compact] .tool summary{ min-height:32px; }
+:root[data-density=compact] .session{ padding-top:4px; padding-bottom:4px; }
+:root[data-density=compact] .group{ padding-top:var(--s-3); }
+.ap-row{ display:flex; flex-direction:column; gap:var(--s-1); }
+.ap-label{ font-size:13px; font-weight:600; color:var(--fg); }
+
+/* ---- the launcher (Ctrl+K / ⌘K, Stage 2.5u): a box over everything, near the top like a command palette */
+.launch-btn{ flex:none; display:inline-flex; align-items:center; justify-content:center; height:36px; padding:0 var(--s-2); border-radius:var(--r-md); color:var(--fg-muted); }
+.launch-btn:hover{ background:var(--surface-2); color:var(--fg); }
+.launch-btn kbd{ margin:0; }
+.launch-btn .i{ display:none; }
+/* the Cmd/Ctrl+K hint only where a keyboard is likely: on phone widths and touch-only devices the button is an icon */
+@media (max-width: 599px), (hover: none) and (pointer: coarse){ .launch-btn kbd{ display:none; } .launch-btn .i{ display:block; } .launch-btn{ width:36px; padding:0; } }
+.launcher{ place-items:start center; padding-top:min(12vh, 96px); }
+.ln-panel{ width:min(600px, 100%); max-height:min(70vh, 560px); gap:0; padding:0; border-top-color:var(--accent); overflow:hidden; }
+.ln-search{ display:flex; align-items:center; gap:var(--s-2); padding:0 var(--s-4); border-bottom:1px solid var(--border); color:var(--fg-muted); }
+.ln-q{ flex:1; min-width:0; height:48px; border:0; outline:0; background:none; color:var(--fg); font:inherit; font-size:16px; }
+.ln-q::-webkit-search-cancel-button{ display:none; }
+.ln-list{ list-style:none; margin:0; padding:var(--s-1); overflow-y:auto; overscroll-behavior:contain; min-height:0; flex:1; }
+.ln-opt{ display:flex; align-items:center; gap:var(--s-2); min-height:40px; padding:6px var(--s-3); border-radius:var(--r-md); cursor:pointer; font-size:14px; }
+.ln-opt[aria-selected=true]{ background:var(--surface-2); }
+.ln-opt .i{ color:var(--fg-muted); }
+.ln-text{ flex:1; min-width:0; display:flex; flex-direction:column; }
+.ln-label{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ln-label mark{ background:none; color:var(--accent); font-weight:650; }
+.ln-detail{ font-size:12px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ln-kind{ flex:none; font-size:11px; color:var(--fg-subtle); }
+.ln-empty{ padding:var(--s-4) var(--s-3); font-size:13px; color:var(--fg-muted); }
+.ln-foot{ display:flex; flex-wrap:wrap; gap:var(--s-3); padding:var(--s-2) var(--s-4); border-top:1px solid var(--border); font-size:12px; color:var(--fg-subtle); }
+.ln-foot kbd{ margin:0 4px 0 0; }
+/* phone widths keep only the > @ # prefix hint: the arrow, Enter and Esc keys are for a keyboard */
+@media (max-width: 599px){ .launcher{ padding:var(--s-2); } .ln-panel{ max-height:calc(100dvh - 2 * var(--s-2)); } .ln-foot .ln-key{ display:none; } }
+
+/* ---- the keyboard shortcuts list ("?", Stage 2.5u) */
+.keys-panel{ width:min(520px, 100%); border-top-color:var(--accent); }
+.keys-group{ display:flex; flex-direction:column; gap:var(--s-1); }
+.keys-group h3{ margin:0; font-size:12px; font-weight:600; color:var(--fg-subtle); }
+.keys-list{ margin:0; display:grid; grid-template-columns:minmax(0, 10.5em) 1fr; gap:6px var(--s-4); align-items:baseline; font-size:14px; }
+.keys-list dt{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; white-space:nowrap; }
+.keys-list dt kbd{ margin:0; font-size:12px; color:var(--fg); }
+.keys-list dt .keys-sep{ font-size:12px; color:var(--fg-subtle); }
+.keys-list dd{ margin:0; color:var(--fg-muted); }

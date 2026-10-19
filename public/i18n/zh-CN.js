@@ -106,7 +106,7 @@
     "settings.autoTitles.savedOn": "现在由模型生成会话标题",
     "settings.autoTitles.savedOff": "会话标题取自第一条消息",
     "settings.autoTitles.error": "无法保存会话标题设置",
-    "settings.general.lede": "语言、主题和工作中的输入方式只保存在此浏览器中。",
+    "settings.general.lede": "语言、主题、外观和工作中的输入方式只保存在此浏览器中。",
     "settings.theme": "主题",
     "theme.light": "浅色", // SHORT
     "theme.dark": "深色", // SHORT
@@ -930,5 +930,50 @@
     "err.no_such_schedule": "该定时消息已不存在（已发送或已取消）",
     "note.schedule_failed": "定时消息未能发送。",
     "note.schedule_queue_full": "定时消息未能发送：队列已满。",
+
+    // appearance, the launcher, keyboard shortcuts (Stage 2.5u)
+    "settings.appearance": "外观",
+    "appearance.font": "文字大小",
+    "appearance.fontS": "小", // SHORT
+    "appearance.fontM": "中", // SHORT
+    "appearance.fontL": "大", // SHORT
+    "appearance.width": "内容宽度",
+    "appearance.widthNormal": "标准", // SHORT
+    "appearance.widthWide": "较宽", // SHORT
+    "appearance.widthFull": "全宽", // SHORT
+    "appearance.density": "密度",
+    "appearance.densityComfortable": "宽松", // SHORT
+    "appearance.densityCompact": "紧凑", // SHORT
+    "launcher.title": "搜索会话、项目和操作",
+    "launcher.button": "搜索会话、项目和操作 ({keys})",
+    "launcher.placeholder": "输入以搜索…",
+    "launcher.results": "结果",
+    "launcher.empty": "没有匹配项",
+    "launcher.move": "移动", // SHORT
+    "launcher.open": "打开", // SHORT
+    "launcher.close": "关闭", // SHORT
+    "launcher.prefixes": "> 操作 · @ 会话 · # 项目",
+    "launcher.kindSession": "会话", // SHORT
+    "launcher.kindProject": "项目", // SHORT
+    "launcher.kindAction": "操作", // SHORT
+    "launcher.settings": "设置：{tab}",
+    "launcher.archived": "已归档",
+    "keys.title": "键盘快捷键",
+    "keys.done": "关闭", // SHORT
+    "keys.general": "任意位置",
+    "keys.sessions": "会话",
+    "keys.composer": "消息框",
+    "keys.launcher": "搜索会话、项目和操作",
+    "keys.help": "此列表",
+    "keys.close": "关闭当前打开的内容",
+    "keys.jump": "转到侧边栏中的第 N 个会话",
+    "keys.new": "新建会话",
+    "keys.find": "在会话中查找",
+    "keys.send": "发送",
+    "keys.newline": "换行",
+    "keys.commands": "命令（在输入框开头）",
+    "keys.mention": "提及文件或文件夹",
+    "keys.history": "在空输入框中：之前发送的消息",
+    "keys.stop": "停止正在工作的代理",
   };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -3048,6 +3048,139 @@
     };
   }
 
+  // ---- appearance, global shortcuts, the Ctrl+K launcher (Stage 2.5u) ----------------------------------------------
+  /**
+   * Settings > General > Appearance: each kind's choices, the first being the default. Stored per browser
+   * (localStorage piayn.<kind>) and applied as data-<kind> on <html> by theme.js before the first paint (only a
+   * non-default choice: no attribute = the default). theme.js keeps its own copy of these lists (it runs before this
+   * file); tests/ui-launcher.test.ts checks the two agree.
+   */
+  const APPEARANCE = { font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"] };
+  /** The stored choice of appearance `kind` when it is one of its choices, else its default. */
+  function appearanceChoice(kind, stored) {
+    const opts = APPEARANCE[kind];
+    if (!opts) return undefined;
+    return opts.includes(stored) ? stored : opts[0];
+  }
+
+  /** How far a letter that does not begin a word may be from the one before it, in a match that is not contiguous. */
+  const FUZZY_GAP = 3;
+  /**
+   * How well `query` matches `text` as a subsequence (adapted from pi-pocket (MIT) web/launcher.js fuzzy): null for no
+   * match, else { score (higher is better), hits (matched indexes in text) }. A contiguous match beats a scattered one;
+   * runs, word starts and an early first letter count for more. Scattered letters must stay close (FUZZY_GAP) or begin
+   * a word, so "files" does not match "fix the login loop". Case-insensitive; spaces in the query are skipped.
+   */
+  function fuzzy(text, query) {
+    const q = String(query ?? "").toLowerCase().trim();
+    if (q === "") return { score: 0, hits: [] };
+    const hay = String(text ?? "").toLowerCase();
+    // (toLowerCase keeps the length for the texts met here; a rare letter that grows only shifts the marks)
+    const plain = hay.indexOf(q);
+    if (plain !== -1) {
+      const start = plain === 0 || /[\s/._-]/.test(hay[plain - 1]);
+      return { score: 100 + q.length * 4 - Math.min(plain, 50) + (start ? 30 : 0), hits: Array.from({ length: q.length }, (_, i) => plain + i) };
+    }
+    const hits = [];
+    let score = 0, from = 0;
+    for (const ch of q) {
+      if (/\s/.test(ch)) continue;
+      const at = hay.indexOf(ch, from);
+      if (at === -1) return null;
+      const run = hits.length > 0 && hits[hits.length - 1] === at - 1;
+      const start = at === 0 || /[\s/._-]/.test(hay[at - 1]);
+      if (hits.length > 0 && !start && at - from > FUZZY_GAP) return null;
+      score += 1 + (run ? 5 : 0) + (start ? 8 : 0) - Math.min(at - from, 10) * 0.3;
+      hits.push(at);
+      from = at + 1;
+    }
+    return { score, hits };
+  }
+  /** Launcher query prefixes: only that kind of item ("> new" actions, "@ fix" sessions, "# web" projects). */
+  const LAUNCHER_PREFIX = { ">": "action", "@": "session", "#": "project" };
+  const LAUNCHER_MAX = 50, LAUNCHER_RECENT = 8;
+  /**
+   * The launcher's rows for `query`: items are { kind: "session" | "project" | "action", label, detail?, keywords? }
+   * (anything else on them is kept). Returns [{ item, hits }] (hits: matched indexes in item.label, for the marks).
+   * An empty query keeps the given order, with only the first LAUNCHER_RECENT sessions; a query ranks by the label's
+   * match, then (at half weight, no marks) a match in the detail or keywords; ties keep the given order.
+   */
+  function rankLauncher(items, query, limit = LAUNCHER_MAX) {
+    let q = String(query ?? "").trimStart(), only = null;
+    if (LAUNCHER_PREFIX[q[0]]) { only = LAUNCHER_PREFIX[q[0]]; q = q.slice(1); }
+    q = q.trim();
+    const list = (Array.isArray(items) ? items : []).filter((x) => x && typeof x.label === "string" && (!only || x.kind === only));
+    if (!q) {
+      let sessions = 0;
+      return list.filter((x) => x.kind !== "session" || only === "session" || sessions++ < LAUNCHER_RECENT).slice(0, limit).map((item) => ({ item, hits: [] }));
+    }
+    const out = [];
+    list.forEach((item, i) => {
+      const m = fuzzy(item.label, q);
+      if (m) { out.push({ item, hits: m.hits, score: m.score, i }); return; }
+      const more = [item.detail, item.keywords].filter((x) => typeof x === "string" && x).join(" ");
+      const d = more ? fuzzy(more, q) : null;
+      if (d) out.push({ item, hits: [], score: d.score / 2, i });
+    });
+    out.sort((a, b) => b.score - a.score || a.i - b.i);
+    return out.slice(0, limit).map(({ item, hits }) => ({ item, hits }));
+  }
+  /** The label split at the matched indexes: [[text, matched]], adjacent letters of one kind joined. */
+  function markHits(label, hits) {
+    const s = String(label ?? ""), on = new Set(hits || []), out = [];
+    for (let i = 0; i < s.length; i++) {
+      const m = on.has(i), last = out[out.length - 1];
+      if (last && last[1] === m) last[0] += s[i]; else out.push([s[i], m]);
+    }
+    return out;
+  }
+  /** Whether keys typed at `node` go into text (an input, a textarea, a select, an editable element). */
+  function isTyping(node) {
+    if (!node || node.nodeType !== 1) return false;
+    const tag = String(node.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") return !/^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(node.type || "");
+    return !!node.isContentEditable;
+  }
+  /**
+   * The global shortcut a keydown is, or null: "launcher" (Ctrl+K, ⌘K on a Mac: by the letter the key types, as the
+   * browser's own Ctrl shortcuts are, so Dvorak's Ctrl+T stays a new tab; by e.code only when the key is no Latin letter,
+   * a Hangul or Cyrillic layout), { session: n } (Alt+1…9: the n-th session in the sidebar), "new"
+   * (Alt+N) - the Alt ones judged by e.code, so the layout and the Alt/Option characters do not matter - and "help"
+   * ("?" while not typing). env: { mac, typing (isTyping of the target), altGraph }. Never during IME
+   * composition; no Alt shortcut with AltGr (it types characters on many layouts) nor, on a Mac, while typing (Option
+   * types characters there). Never on auto-repeat: a held Alt+N would make a session per repeat, a held Ctrl+K would
+   * open and close the launcher.
+   */
+  function shortcutAction(e, env = {}) {
+    if (!e || e.repeat || e.isComposing || e.keyCode === 229) return null;
+    const key = String(e.key || ""), code = String(e.code || "");
+    const mod = env.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    const letter = /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
+    if (mod && !e.altKey && !e.shiftKey && (letter ? letter === "k" : code === "KeyK")) return "launcher";
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !env.altGraph && !(env.mac && env.typing)) {
+      const d = /^Digit([1-9])$/.exec(code);
+      if (d) return { session: Number(d[1]) };
+      if (code === "KeyN") return "new";
+      return null;
+    }
+    if (key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !env.typing) return "help";
+    return null;
+  }
+  /**
+   * The "?" list: [section text key, [[keys, text key]]]. Keys are space-separated chips; "Mod" is ⌘ on a Mac, Ctrl
+   * elsewhere (shortcutKeys); "…" and "/" between chips stay plain. Every row is handled in app.js.
+   */
+  const SHORTCUTS = [
+    ["keys.general", [["Mod K", "keys.launcher"], ["?", "keys.help"], ["Esc", "keys.close"]]],
+    ["keys.sessions", [["Alt 1 … Alt 9", "keys.jump"], ["Alt N", "keys.new"], ["Mod F", "keys.find"]]],
+    ["keys.composer", [["Enter", "keys.send"], ["Shift Enter", "keys.newline"], ["/", "keys.commands"], ["@", "keys.mention"], ["↑", "keys.history"], ["Esc Esc", "keys.stop"]]],
+  ];
+  /** A SHORTCUTS keys text as chips: [[text, isKey]] ("Mod" named for the platform; "…" plain). */
+  function shortcutKeys(keys, mac) {
+    return String(keys).split(" ").map((k) => (k === "…" ? [k, false] : [k === "Mod" ? (mac ? "⌘" : "Ctrl") : k, true]));
+  }
+
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, applyTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
@@ -3059,6 +3192,7 @@
     COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
     planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount,
     findNeedle, findRanges, findStep, findTarget, findWho, findCount,
-    LAYER_POP_MS, layerStack };
+    LAYER_POP_MS, layerStack,
+    APPEARANCE, appearanceChoice, fuzzy, LAUNCHER_PREFIX, LAUNCHER_MAX, LAUNCHER_RECENT, rankLauncher, markHits, isTyping, shortcutAction, SHORTCUTS, shortcutKeys };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

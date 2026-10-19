@@ -119,7 +119,7 @@
     "settings.autoTitles.savedOn": "이제 모델이 세션 제목을 지어요",
     "settings.autoTitles.savedOff": "세션 제목은 첫 메시지로 정해요",
     "settings.autoTitles.error": "세션 제목 설정을 저장하지 못했어요",
-    "settings.general.lede": "언어, 테마, 작업 중 입력 방식은 이 브라우저에만 저장돼요.",
+    "settings.general.lede": "언어, 테마, 화면, 작업 중 입력 방식은 이 브라우저에만 저장돼요.",
     "settings.theme": "테마",
     "theme.light": "라이트", // SHORT
     "theme.dark": "다크", // SHORT
@@ -943,5 +943,50 @@
     "err.no_such_schedule": "그 예약 메시지는 없어요(보냈거나 취소됨)",
     "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
     "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
+
+    // appearance, the launcher, keyboard shortcuts (Stage 2.5u)
+    "settings.appearance": "화면",
+    "appearance.font": "글자 크기",
+    "appearance.fontS": "작게", // SHORT
+    "appearance.fontM": "보통", // SHORT
+    "appearance.fontL": "크게", // SHORT
+    "appearance.width": "내용 폭",
+    "appearance.widthNormal": "보통", // SHORT
+    "appearance.widthWide": "넓게", // SHORT
+    "appearance.widthFull": "화면 전체", // SHORT
+    "appearance.density": "간격",
+    "appearance.densityComfortable": "여유 있게", // SHORT
+    "appearance.densityCompact": "촘촘하게", // SHORT
+    "launcher.title": "세션·프로젝트·동작 찾기",
+    "launcher.button": "세션·프로젝트·동작 찾기 ({keys})",
+    "launcher.placeholder": "무엇을 찾을까요?",
+    "launcher.results": "결과",
+    "launcher.empty": "맞는 항목이 없어요",
+    "launcher.move": "이동", // SHORT
+    "launcher.open": "열기", // SHORT
+    "launcher.close": "닫기", // SHORT
+    "launcher.prefixes": "> 동작 · @ 세션 · # 프로젝트",
+    "launcher.kindSession": "세션", // SHORT
+    "launcher.kindProject": "프로젝트", // SHORT
+    "launcher.kindAction": "동작", // SHORT
+    "launcher.settings": "설정: {tab}",
+    "launcher.archived": "보관됨",
+    "keys.title": "키보드 단축키",
+    "keys.done": "닫기", // SHORT
+    "keys.general": "어디서나",
+    "keys.sessions": "세션",
+    "keys.composer": "메시지 입력창",
+    "keys.launcher": "세션·프로젝트·동작 찾기",
+    "keys.help": "이 목록",
+    "keys.close": "열린 것 닫기",
+    "keys.jump": "사이드바의 N번째 세션으로",
+    "keys.new": "새 세션",
+    "keys.find": "세션에서 찾기",
+    "keys.send": "보내기",
+    "keys.newline": "줄 바꾸기",
+    "keys.commands": "명령 (입력창 맨 앞에서)",
+    "keys.mention": "파일이나 폴더 언급",
+    "keys.history": "빈 입력창에서: 전에 보낸 메시지",
+    "keys.stop": "작업 중인 에이전트 멈추기",
   };
 })(typeof window !== "undefined" ? window : globalThis);
