@@ -302,6 +302,12 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .ln.del{ background:var(--diff-del-bg); color:var(--diff-del-fg); }
 .ln.del .g{ color:var(--diff-del-fg); }
 .ln.ctx{ color:var(--fg-muted); }
+/* Stage 2.4b: old / new line numbers of a real diff, file headers of a ```diff fence */
+.ln .no{ min-width:4ch; flex:none; padding:0 0 0 var(--s-2); text-align:right; color:var(--fg-subtle); opacity:.8; user-select:none; }
+.ln.meta{ color:var(--fg-subtle); }
+.cb-diff{ overflow-x:auto; }
+.cb-diff > .diff{ padding:var(--s-2) 0; }
+.codeblock[data-fold=closed] .cb-diff{ max-height:calc(20 * 13px * 1.6 + var(--s-2)); overflow-y:hidden; -webkit-mask-image:linear-gradient(to bottom, #000 75%, transparent); mask-image:linear-gradient(to bottom, #000 75%, transparent); }
 
 .term{ margin:0; background:var(--term-bg); color:var(--term-fg); font:13px/1.55 var(--font-mono); padding:var(--s-3) var(--s-4); white-space:pre-wrap; word-break:normal; overflow-wrap:anywhere; }
 
@@ -348,6 +354,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
   .diff{ min-width:0; }
   .ln{ white-space:pre-wrap; overflow-wrap:anywhere; }
   .ln > span:last-child{ min-width:0; }
+  .ln .no{ min-width:3ch; padding-left:var(--s-1); }
 }
 
 /* ---------- thinking ---------- */

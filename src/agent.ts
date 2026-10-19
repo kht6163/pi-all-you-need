@@ -1403,7 +1403,11 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
         : "error";
       // resultEntryId: the entry holding the whole result (GET /entry/<id>: the full output of a clipped card)
       const rid = Number(entry.id);
-      if (tool) Object.assign(tool, { status, output }, entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid } : {}, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+      // diff: an edit's real diff (Stage 2.4b), as pi-durable's edit tool writes it to details.diff (`+12 text` added at
+      // new line 12, `-12 text` removed from old line 12, ` 12 text` unchanged, a `...` line for left-out lines; the
+      // client's PiaynLib.parseEditDiff reads it). Only a successful edit has one; never details.patch (the same again).
+      const diff = tool?.name === "edit" && !message.isError && typeof message.details?.diff === "string" && message.details.diff !== "" ? { diff: message.details.diff } : {};
+      if (tool) Object.assign(tool, { status, output }, diff, entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid } : {}, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
     } else if (entry.kind === "pi.compaction") {
       // the summary the model now sees in place of the older messages: shown folded under the note
       const summary = compactionSummary(entry);
@@ -1515,6 +1519,8 @@ export function windowItems(items: any[]): any[] {
 /** Longest tool output on a card (the end is kept); calls' running output in a script card. */
 export const MAX_TOOL_OUTPUT = 8000;
 export const MAX_CALL_OUTPUT = 2000;
+/** Longest edit diff on a card (the start is kept, cut at a line end; diffMore counts the lines left out). */
+export const MAX_EDIT_DIFF = 16000;
 /**
  * The per-item cuts of masked items (state and history: they are resent / paged, never the export): a long tool output
  * keeps its end and is marked truncated (with its resultEntryId the UI loads the whole of it, GET /entry/<id>); long
@@ -1524,6 +1530,13 @@ export function clipItems(items: any[]) {
   for (const item of items) {
     // (a call's output is only its running tail: codemode.ts keeps none once it is done, so there is no full one to load)
     if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string" && c.output.length > MAX_CALL_OUTPUT) { c.output = c.output.slice(-MAX_CALL_OUTPUT); c.truncated = true; }
+    // an edit's diff keeps its start, whole lines only: a line cut in half would read as a line of its own
+    if (item.type === "tool" && typeof item.diff === "string" && item.diff.length > MAX_EDIT_DIFF) {
+      const end = item.diff.lastIndexOf("\n", MAX_EDIT_DIFF);
+      // (a first line longer than the cap leaves nothing: the card falls back to the arguments' oldText/newText)
+      if (end <= 0) delete item.diff;
+      else { item.diffMore = item.diff.split("\n").length - item.diff.slice(0, end).split("\n").length; item.diff = item.diff.slice(0, end); }
+    }
     if (item.type === "tool" && typeof item.output === "string") {
       if (item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.truncated = true; }
     }

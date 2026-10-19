@@ -1019,7 +1019,7 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1268,8 +1268,8 @@ $("log").addEventListener("click", async (e) => {
   }
   const b = e.target.closest(".cb-copy");
   if (!b) return;
-  const code = b.closest(".codeblock").querySelector("pre code");
-  const ok = await copyText(code.textContent);
+  const wrap = b.closest(".codeblock");
+  const ok = await copyText(typeof wrap.__code === "string" ? wrap.__code : wrap.querySelector("pre code").textContent); // (__code: a diff fence's source)
   const label = b.querySelector("span");
   b.replaceChildren(icon(ok ? "check" : "alert"), label);
   label.textContent = t(ok ? "code.copied" : "code.copyFailed");
@@ -1298,10 +1298,11 @@ function fillTool(n, item) {
   s.title = sm.target;
   const body = n.querySelector(".tool-body") || n.appendChild(el("div", "tool-body"));
   if (item.name === "codemode") { fillScript(body, item); return; }
-  const argsSig = I18N.locale() + JSON.stringify(item.args ?? {}); // hunk headers are translated: a language switch rebuilds
+  // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result, later
+  const argsSig = I18N.locale() + JSON.stringify(item.args ?? {}) + (typeof item.diff === "string" ? `\u0000${item.diffMore ?? 0}\u0000${item.diff}` : "");
   if (body.__args !== argsSig) { // arguments are final once the call streamed in; rebuild the diff only if they changed
     body.__args = argsSig;
-    const hunks = toolHunks(item.name, item.args);
+    const hunks = toolHunks(item.name, item.args, item.diff, item.diffMore);
     const pre = body.querySelector(".term");
     const head = hunks.length ? [diffView(hunks)] : item.name === "bash" || item.name === "read" ? [] : [el("pre", "args", JSON.stringify(item.args ?? {}, null, 2))];
     body.replaceChildren(...head, ...(pre ? [pre] : []));
@@ -1416,24 +1417,7 @@ function fillCall(li, c) {
   li.replaceChildren(...kids);
   if (wasOpen && li.querySelector(".call-err")) li.querySelector(".call-err").open = true;
 }
-function diffView(hunks) {
-  const d = el("div", "diff");
-  d.setAttribute("role", "table");
-  d.setAttribute("aria-label", t("diff.label"));
-  for (const h of hunks) {
-    if (h.header) d.append(el("div", "hunk", h.header));
-    const segLines = hunkSegments(h); // write cards: highlighted by file extension (one pass per card); edits: plain
-    h.lines.forEach((l, k) => {
-      const ln = el("div", `ln ${l.t}`);
-      const body = el("span");
-      if (segLines) appendSegs(document, body, segLines[k] || []); else body.textContent = l.s;
-      ln.append(el("span", "g", l.t === "add" ? "+" : l.t === "del" ? "−" : " "), body);
-      d.append(ln);
-    });
-    if (h.more) d.append(el("div", "hunk", t("diff.more", { count: h.more })));
-  }
-  return d;
-}
+const diffView = (hunks) => diffDom(document, hunks); // (lib.js: also ```diff fences in answers)
 
 // Auto-scroll only while the reader is at the bottom; scrolling up stops it, scrolling back down resumes it. While it is
 // off, a "Jump to latest" button over the composer scrolls back to the end (and turns it on again).

@@ -97,9 +97,105 @@
   }
 
   const MAX_DIFF_LINES = 400;
-  /** Hunks for edit ({edits: [{oldText, newText}]} or a single {oldText, newText}) and write ({content}) calls. */
-  function toolHunks(name, args) {
+  /** Counts a hunk's added and removed lines (add / del). */
+  const countHunk = (h) => Object.assign(h, { add: h.lines.filter((l) => l.t === "add").length, del: h.lines.filter((l) => l.t === "del").length });
+  /**
+   * An edit's real diff (Stage 2.4b; adapted from pi-pocket (MIT) web/diff-parse.js parseEditDiff), as pi-durable's
+   * edit tool writes it to the result's details.diff (the server sends it as the tool item's `diff`): `+12 text` added
+   * at new line 12, `-12 text` removed from old line 12, ` 12 text` unchanged at old line 12 (numbers right-aligned),
+   * and a line of only `...` where unchanged lines are left out. Every change is shown, so an unchanged line's new
+   * number is its old one moved by the lines added and removed above it (`shift`, carried across gaps). Returns hunks
+   * [{header, gap, numbered: true, lines: [{t: "ctx"|"del"|"add", s, o, n}], add, del, more: 0}], a new hunk after each
+   * gap (gap: true when left-out lines come before it); [] when no line reads as the format.
+   */
+  function parseEditDiff(text) {
+    const hunks = [];
+    let hunk = null, shift = 0, gap = false;
+    for (const line of String(text ?? "").replace(/\r\n/g, "\n").split("\n")) {
+      // (s flag: `.` must also take U+2028 / U+2029, which pi-durable leaves inside a line)
+      const m = /^([+\- ])\s*(\d+) (.*)$/s.exec(line) || /^([+\- ])\s*(\d+)$/.exec(line);
+      if (!m) {
+        // a line of `...` is a gap: the next line starts a new hunk. Any other line is not part of the diff.
+        if (/^\s*\.\.\.\s*$/.test(line)) { hunk = null; gap = true; }
+        continue;
+      }
+      const at = Number(m[2]), s = m[3] ?? "";
+      let l;
+      if (m[1] === "+") { l = { t: "add", s, n: at }; shift++; }
+      else if (m[1] === "-") { l = { t: "del", s, o: at }; shift--; }
+      else l = { t: "ctx", s, o: at, n: at + shift };
+      if (!hunk) { hunk = { header: "", gap, numbered: true, lines: [], more: 0 }; hunks.push(hunk); gap = false; }
+      hunk.lines.push(l);
+    }
+    return hunks.map(countHunk);
+  }
+  /**
+   * A unified diff as a model writes it in a ```diff fence (Stage 2.4b; after pi-pocket (MIT) web/diff-parse.js
+   * parseUnified): `@@ -a,b +c,d @@` starts a numbered hunk (its header the @@ line) whose lines count down b and d;
+   * file headers (`diff --git`, `index`, `---`, `+++`, and modes / renames) and `\ No newline` are "meta" lines. Before
+   * any @@ (a bare list of +/- lines) and after a bare `@@` / `@@ context @@` nothing is numbered: no numbers are made
+   * up. `---` / `+++` inside a counted hunk are a removed `--` / added `++` line. Same hunk shape as parseEditDiff (lines may also be {t: "meta", s}).
+   */
+  function parseUnifiedDiff(text) {
+    const hunks = [];
+    let hunk = null, oldAt = 0, newAt = 0, oldLeft = 0, newLeft = 0;
+    const open = (header, numbered) => { hunk = { header, gap: false, numbered, lines: [], more: 0 }; hunks.push(hunk); };
+    const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+    for (const line of String(text ?? "").replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n")) {
+      if (hunk && hunk.numbered && (oldLeft > 0 || newLeft > 0)) {
+        // (tools that trim trailing spaces leave an unchanged empty line with no space at all)
+        if (line[0] === " " || line === "") { hunk.lines.push({ t: "ctx", s: line.slice(1), o: oldAt++, n: newAt++ }); oldLeft--; newLeft--; continue; }
+        if (line[0] === "+") { hunk.lines.push({ t: "add", s: line.slice(1), n: newAt++ }); newLeft--; continue; }
+        if (line[0] === "-") { hunk.lines.push({ t: "del", s: line.slice(1), o: oldAt++ }); oldLeft--; continue; }
+        // `\ No newline` after one side's last line: the hunk goes on (and the marker counts no line)
+        if (line[0] === "\\") { hunk.lines.push({ t: "meta", s: line }); continue; }
+      }
+      const h = HUNK.exec(line);
+      if (h) {
+        oldLeft = h[2] === undefined ? 1 : Number(h[2]); newLeft = h[4] === undefined ? 1 : Number(h[4]);
+        // a side with no lines (-4,0) names the line it comes after
+        oldAt = oldLeft === 0 ? Number(h[1]) + 1 : Number(h[1]); newAt = newLeft === 0 ? Number(h[3]) + 1 : Number(h[3]);
+        open(line, true);
+        continue;
+      }
+      // a bare `@@` or `@@ context @@` (no numbers, as apply_patch-style fences write it) starts an unnumbered hunk
+      if (/^@@(?:\s.*)?$/.test(line)) { open(line, false); continue; }
+      if (line[0] === "\\" || /^(diff |index |--- |\+\+\+ |(old|new|deleted file|new file) mode |rename (from|to) |similarity index |Binary files )/.test(line)) {
+        if (!hunk || hunk.numbered) open("", false);
+        hunk.lines.push({ t: "meta", s: line });
+        continue;
+      }
+      if (!hunk || (hunk.numbered && !(oldLeft > 0 || newLeft > 0))) open("", false);
+      hunk.lines.push(line[0] === "+" ? { t: "add", s: line.slice(1) } : line[0] === "-" ? { t: "del", s: line.slice(1) } : { t: "ctx", s: line[0] === " " ? line.slice(1) : line });
+    }
+    return hunks.map(countHunk);
+  }
+  /** Hunks cut to MAX_DIFF_LINES lines in all; `more` on the last one kept counts the rest (and `extra` more). */
+  function capHunks(hunks, extra) {
+    const out = [];
+    let left = MAX_DIFF_LINES, dropped = 0;
+    for (const h of hunks) {
+      if (left <= 0) { dropped += h.lines.length; continue; }
+      const kept = h.lines.length > left ? Object.assign({}, h, { lines: h.lines.slice(0, left) }) : h;
+      dropped += h.lines.length - kept.lines.length;
+      left -= kept.lines.length;
+      out.push(kept);
+    }
+    const more = dropped + (Number(extra) || 0);
+    if (more > 0 && out.length) out[out.length - 1] = Object.assign({}, out[out.length - 1], { more });
+    return out;
+  }
+  /**
+   * Hunks for edit ({edits: [{oldText, newText}]} or a single {oldText, newText}) and write ({content}) calls. An edit
+   * whose result carries its real diff (the tool item's diff / diffMore, Stage 2.4b) shows that, with line numbers;
+   * else (still running, failed, or stored before) the arguments' replacements.
+   */
+  function toolHunks(name, args, diff, diffMore) {
     const a = args || {};
+    if (name === "edit" && typeof diff === "string") {
+      const parsed = parseEditDiff(diff);
+      if (parsed.length) return capHunks(parsed, diffMore);
+    }
     if (name === "write" && typeof a.content === "string") {
       const lines = a.content.replace(/\n$/, "").split("\n");
       // lang: the write card's content is highlighted by file extension (hunkSegments); edit hunks get none
@@ -212,7 +308,9 @@
       const from = Number(a.offset) || 1;
       chip = a.limit !== undefined ? `L${from}–${from + Number(a.limit) - 1}` : `L${from}–`;
     }
-    const hunks = toolHunks(item.name, a);
+    // (the count is of the whole diff, also past what the card shows; the server's cut (diffMore) is not counted)
+    const hunks = item.name === "edit" && typeof item.diff === "string" && item.diff ? parseEditDiff(item.diff) : [];
+    if (!hunks.length) hunks.push(...toolHunks(item.name, a));
     const count = hunks.length ? { add: hunks.reduce((n, h) => n + h.add, 0), del: hunks.reduce((n, h) => n + h.del, 0) } : null;
     const verb = tool ? t(tool.verb) : item.name || t("tool.verb.generic");
     return { icon: tool ? tool.icon : "wrench", verb, statusIcon: st.icon, target, chip, count, badge: st.badge ? t(st.badge) : "", tone: st.tone || "" };
@@ -446,6 +544,37 @@
     return segs ? splitLines(segs) : null;
   }
 
+  /**
+   * The diff view of tool cards and ```diff fences (Stage 2.4b): a .diff of rows, a hunk's header (or ⋯ where an edit
+   * diff leaves lines out) above its lines. Each line is .ln.add / .del / .ctx / .meta with its old and new line numbers
+   * (.no, empty on the side a line is not on; only in numbered hunks), a +/− gutter and its text (highlighted for a
+   * write card: hunkSegments). Text only (textContent / appendSegs), never parsed.
+   */
+  function diffDom(doc, hunks) {
+    const el = (tag, cls, text) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const d = el("div", "diff");
+    d.setAttribute("role", "table");
+    d.setAttribute("aria-label", t("diff.label"));
+    for (const h of hunks) {
+      if (h.gap) d.appendChild(el("div", "hunk", "⋯"));
+      if (h.header) d.appendChild(el("div", "hunk", h.header));
+      const segLines = hunkSegments(h); // write cards: highlighted by file extension (one pass per card); edits: plain
+      h.lines.forEach((l, k) => {
+        const ln = el("div", `ln ${l.t}`);
+        if (h.numbered) {
+          for (const v of [l.o, l.n]) { const no = el("span", "no", v === undefined ? "" : String(v)); no.setAttribute("aria-hidden", "true"); ln.appendChild(no); }
+        }
+        const body = el("span");
+        if (segLines) appendSegs(doc, body, segLines[k] || []); else body.textContent = l.s;
+        ln.appendChild(el("span", "g", l.t === "add" ? "+" : l.t === "del" ? "−" : " "));
+        ln.appendChild(body);
+        d.appendChild(ln);
+      });
+      if (h.more) d.appendChild(el("div", "hunk", t("diff.more", { count: h.more })));
+    }
+    return d;
+  }
+
   // ---- markdown ------------------------------------------------------------------------------------------------------
   // A deliberately small renderer for model answers: paragraphs, headings, **bold**/*italic*/~~strike~~, `code`, fenced
   // code blocks (with a copy button and syntax highlighting; longer than FOLD_OVER lines folded behind a "show all N lines" button; an
@@ -658,6 +787,8 @@
   // number would change). It gets the button in its open state ("collapse"), and folds once when its fence closes. A fold the
   // user set by hand (f.user, set by the click handler) wins: carryFold keeps it through every tick and the close.
   const FOLD_OVER = 40;
+  /** Longest ```diff fence drawn as a diff view (lines); a longer one is a highlighted code block. */
+  const MAX_FENCE_DIFF = 2000;
   /**
    * Opens / closes a folded code block (wrap.__fold set by codeBlock); false for a block that does not fold. Only
    * dataset, setAttribute, textContent and expandos: testable with the fake DOM, and no layout read.
@@ -678,7 +809,8 @@
   /**
    * Code block: header with the language and a copy button (app.js handles .cb-copy clicks), then <pre><code> with
    * highlight() spans (plain text for unknown languages or above the caps; copy uses textContent = the source exactly),
-   * then a fold button for long blocks (open while the block still streams).
+   * then a fold button for long blocks (open while the block still streams). A diff fence has a .cb-diff (diffDom) in
+   * place of the <pre>, and its source as wrap.__code.
    */
   function codeBlock(doc, lang, code, streaming) {
     const wrap = doc.createElement("div"); wrap.className = "codeblock";
@@ -687,11 +819,21 @@
     const b = doc.createElement("button"); b.className = "cb-copy"; b.setAttribute("type", "button"); b.setAttribute("aria-label", t("code.copyLabel"));
     b.appendChild(icon(doc, "copy")); const lbl = doc.createElement("span"); lbl.textContent = t("code.copy"); b.appendChild(lbl);
     head.appendChild(l); head.appendChild(b);
-    const pre = doc.createElement("pre"); const c = doc.createElement("code");
-    const segs = highlight(lang, code);
-    if (segs) appendSegs(doc, c, segs); else c.textContent = code;
-    pre.appendChild(c);
-    wrap.appendChild(head); wrap.appendChild(pre);
+    // a ```diff / ```patch fence is drawn as the tool cards' diff view (Stage 2.4b), up to MAX_FENCE_DIFF lines (it is
+    // rebuilt on every tick while it streams); the source stays on wrap.__code for the copy button
+    const hunks = hlLang(lang) === "diff" && code.split("\n").length <= MAX_FENCE_DIFF ? parseUnifiedDiff(code) : [];
+    if (hunks.length) {
+      const body = doc.createElement("div"); body.className = "cb-diff";
+      body.appendChild(diffDom(doc, hunks));
+      wrap.__code = code;
+      wrap.appendChild(head); wrap.appendChild(body);
+    } else {
+      const pre = doc.createElement("pre"); const c = doc.createElement("code");
+      const segs = highlight(lang, code);
+      if (segs) appendSegs(doc, c, segs); else c.textContent = code;
+      pre.appendChild(c);
+      wrap.appendChild(head); wrap.appendChild(pre);
+    }
     const lines = code.split("\n").length;
     if (lines > FOLD_OVER) {
       const fb = doc.createElement("button"); fb.className = "cb-fold"; fb.setAttribute("type", "button");
@@ -1701,7 +1843,7 @@
   }
 
 
-  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };
