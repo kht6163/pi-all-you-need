@@ -8,6 +8,7 @@ import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/too
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
+import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecretDeep, cutTail as cutTailOf, maskAll, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn } from "./models.ts";
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
@@ -774,6 +775,37 @@ export async function stoppedTasks(agent: Agent, conv: any): Promise<Set<number>
   return new Set((Array.isArray(meta?.stoppedTasks) ? meta.stoppedTasks : []).map(Number));
 }
 
+/** Entries per page when the export reads the whole history (pi-pocket's allEntries uses the same). */
+const EXPORT_PAGE = 256;
+/**
+ * The whole session as Markdown (GET /api/sessions/:id/export, src/export.ts): summarize with opts.full (every entry,
+ * masked, no cuts), then transcriptMarkdown. The entries are the conversation's whole history (Conversation.entries,
+ * paged oldest first, as pi-pocket's allEntries), not the view's: viewState's entries start at the last head marker, so
+ * after a compaction or a reset the view no longer holds the earlier messages. The docs (live run, model, inbox) still
+ * come from the view; compaction and reset entries become inline notes. cwd: the session's folder as the caller knows
+ * it (its project's path), else the conversation's own.
+ */
+export async function exportSession(agent: Agent, conv: any, cwd?: string, now = new Date()): Promise<{ title: string; markdown: string }> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  // deleted since the route found it: SessionGone (404), as the other session actions
+  if (!meta?.createdAt || meta.deletedAt) throw new SessionGone("no such session");
+  const stopped = await stoppedTasks(agent, conv);
+  const view = await conv.viewState(context);
+  try {
+    const entries: any[] = [];
+    let cursor: unknown;
+    do {
+      const page = await conv.entries({ order: "ascending" }, EXPORT_PAGE, cursor, context);
+      entries.push(...page.items);
+      cursor = page.next;
+    } while (cursor !== undefined);
+    const s = summarize({ ...view.value, entries }, { stopped, full: true });
+    const title = maskAll(String(meta?.title ?? ""));
+    const folder = cwd ?? String(view.value?.docs?.["pi.agent"]?.cwd ?? "");
+    return { title, markdown: transcriptMarkdown({ title, cwd: folder, model: s.model, exportedAt: now, items: s.items }) };
+  } finally { view.dispose?.(); }
+}
+
 // ---- the session's context by hand (Stage 2.2d; adapted from pi-pocket (MIT) commands.ts compact / reset /
 // setInstructions): pi-durable's Conversation.compact / reset / configure({instructions}). None of them is refused while
 // the session works, as in pi-pocket: a manual compaction summarizes while the answer goes on and places its summary at
@@ -956,6 +988,8 @@ export type SummarizeOptions = {
   runStartedAt?: number;
   /** The server clock (tests pin it); Date.now by default. */
   now?: () => number;
+  /** The whole transcript (GET /export, src/export.ts): no per-item cuts and no 400-item window. Still masked. */
+  full?: boolean;
 };
 /**
  * When the run's task (pi.live run.taskId, the generation that settles its inputs) first ran: pi-durable stamps
@@ -1152,6 +1186,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   });
   if (masked.compactionFailure) masked.compactionFailure.error = masked.compactionFailure.error.slice(0, 300);
   if (masked.live?.retry) masked.live.retry.error = masked.live.retry.error.slice(0, MAX_RETRY_ERROR);
+  if (opts.full) return masked;
   for (const item of masked.items) {
     if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string") c.output = c.output.slice(-2000);
     if (item.type === "tool" && typeof item.output === "string") item.output = item.output.slice(-8000);

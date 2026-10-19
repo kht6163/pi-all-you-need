@@ -7,6 +7,7 @@ const I18N = window.PiaynI18n;
 const t = I18N.t;
 const root = document.documentElement;
 let current = null, events = null, busy = false, compacting = false, sending = false;
+let stick = true; // the log follows new output (see syncJump: off while the reader has scrolled up)
 // the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick (fillWorking),
 // whether the log shows progress above it (progressShown)
 let liveNow = null, liveSeen, liveTimer, liveActive = false, liveFor = null;
@@ -72,6 +73,17 @@ function setTheme(v) {
 }
 darkOS.addEventListener("change", syncThemeColor);
 syncThemeColor();
+// ---- settings > general > thinking: the model's reasoning blocks shown (folded, the default) or hidden altogether (a
+// root class, so a switch needs no re-render).
+let showThinking = true;
+try { showThinking = window.PiaynLib.thinkingChoice(localStorage.getItem("piayn.showThinking")); } catch {}
+root.classList.toggle("hide-thinking", !showThinking);
+function setShowThinking(on) {
+  showThinking = !!on;
+  root.classList.toggle("hide-thinking", !showThinking);
+  try { localStorage.setItem("piayn.showThinking", showThinking ? "1" : "0"); } catch {}
+  syncSettingsGeneral();
+}
 
 // ---- language: a picker in settings > general and one on the login card. PiaynI18n picked the locale at load (saved
 // choice, else navigator.languages) and filled the data-i18n texts; a switch re-renders everything app.js built itself,
@@ -667,6 +679,7 @@ $("session-menu").addEventListener("click", (e) => {
   closeMenu(b.dataset.act !== "rename"); // rename focuses its own input
   if (b.dataset.act === "rename") renameInRow(s, row);
   else if (b.dataset.act === "archive") archive(s, !s.archived);
+  else if (b.dataset.act === "export") exportSession(s);
   else if (b.dataset.act === "delete") removeSession(s);
   else if (b.dataset.act === "instructions") editInstructions(s.id);
   else if (b.dataset.act === "compact") compactDialog(s.id);
@@ -802,6 +815,23 @@ async function archive(s, archived) {
   if (archived) patchProjLists(s.id); // the per-project lists hold active sessions only
   await refreshSessions().catch(() => {}); // an archived current session stays open (the header shows the archived pill)
 }
+// Export: GET /api/sessions/:id/export (the whole transcript as Markdown, display-masked) saved as a file named after
+// the session (PiaynLib.exportFileName) through a blob link; fetched, so a failure shows as a notice instead of a page.
+async function exportSession(s) {
+  try {
+    const res = await fetch(`/api/sessions/${s.id}/export`, { credentials: "same-origin" });
+    if (res.status === 401) { showLogin(); return; }
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.error || res.statusText); }
+    const url = URL.createObjectURL(await res.blob());
+    const a = el("a");
+    a.href = url;
+    a.download = exportFileName(s.title, s.id);
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch (err) { notice(() => t("export.failed", { error: err.message })); }
+}
 let deleting = null; // the session this tab is deleting: its own `gone` event shows no notice
 async function removeSession(s) {
   if (!confirm(t(s.id === current && busy ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) }))) return;
@@ -866,8 +896,8 @@ function openSession(id, title) {
   renderAttachments(); // drafts are per session
   $("col").replaceChildren(); // a different session: start from an empty log
   liveSeen = undefined; syncLiveTimer(); // (its working row starts its own clock)
-  setView(true);
   stick = true;
+  setView(true);
   $("meter").hidden = true; // until the new session's state arrives
   $("instr-chip").hidden = true;
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
@@ -893,12 +923,12 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL } = window.PiaynLib;
+const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName } = window.PiaynLib;
 function makeItem(item) {
   if (item.type === "working") { const n = el("div", "thinking live"); fillItem(n, item); return n; }
-  const n = item.type === "tool" ? el("details") : el("div");
+  const n = item.type === "tool" || item.type === "thinking" ? el("details") : el("div");
   // user toggled the card (its own summary, not a script call's error row): keep their choice
-  if (item.type === "tool") n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });
+  if (n.tagName === "DETAILS") n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });
   fillItem(n, item);
   return n;
 }
@@ -931,13 +961,9 @@ function fillItem(n, item) {
     return;
   }
   if (item.type === "tool") return fillTool(n, item);
-  if (item.type === "assistant") {
-    n.className = `msg-assistant md${item.live ? " live" : ""}`;
-    // after a language switch: rebuild every block (code blocks carry translated copy / fold labels)
-    if (n.__locale !== I18N.locale()) { n.__locale = I18N.locale(); n.replaceChildren(); }
-    return fillMarkdown(n, item.text);
-  }
-  n.className = item.type === "thinking" ? "reasoning" : "note";
+  if (item.type === "assistant") return fillAnswer(n, item);
+  if (item.type === "thinking") return fillThinking(n, item);
+  n.className = "note";
   // server notes carry a code (+ params): shown in the UI language; text is the server's English fallback
   const noteKey = item.type === "note" && typeof item.code === "string" ? `note.${item.code}` : "";
   const shown = noteKey && I18N.has(noteKey) ? t(noteKey, item.params || {}) : item.text;
@@ -960,6 +986,43 @@ function fillItem(n, item) {
     return;
   }
   n.textContent = shown;
+}
+
+// An answer: its markdown (.md, below) and, once finished, a Copy button under it that copies its Markdown source (the
+// display-masked text the log shows).
+function fillAnswer(n, item) {
+  n.className = `msg-assistant${item.live ? " live" : ""}`;
+  const body = n.__body || (n.__body = n.appendChild(el("div", "md")));
+  // after a language switch: rebuild every block (code blocks carry translated copy / fold labels)
+  const loc = I18N.locale(), relabel = n.__locale !== loc;
+  if (relabel) { n.__locale = loc; body.replaceChildren(); }
+  fillMarkdown(body, item.text);
+  n.__text = item.text;
+  let bar = n.querySelector(":scope > .answer-actions");
+  if (item.live) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = el("div", "answer-actions");
+    const b = el("button", "ans-copy");
+    b.type = "button";
+    b.append(icon("copy"), el("span"));
+    bar.append(b);
+    n.append(bar);
+  } else if (!relabel) return;
+  const b = bar.firstChild;
+  b.title = t("answer.copy");
+  b.setAttribute("aria-label", t("answer.copy"));
+  b.querySelector("span").textContent = t("code.copy");
+}
+// Reasoning: a <details> open while it streams with nothing after it yet (PiaynLib.thinkingOpen, as item.open), folded
+// once the answer starts, unless the user toggled it. Settings > General > Thinking hides it altogether (a root class).
+function fillThinking(n, item) {
+  n.className = `reasoning${item.live ? " live" : ""}`;
+  if (!n.dataset.user) n.open = !!item.open;
+  const s = n.querySelector("summary") || n.appendChild(el("summary"));
+  const label = t(item.open ? "thinking.live" : "thinking.label");
+  if (s.textContent !== label) s.replaceChildren(icon("chevron", "chev"), el("span", "", label));
+  const body = n.querySelector(".reasoning-text") || n.appendChild(el("div", "reasoning-text"));
+  if (body.textContent !== item.text) body.textContent = item.text;
 }
 
 // Answers are rendered as markdown built from DOM nodes (PiaynLib.renderMarkdown, no HTML string parsing). While an answer
@@ -1014,6 +1077,16 @@ $("withdraw-all").onclick = () => current && withdraw("queue", null, true);
 $("col").addEventListener("click", async (e) => {
   const w = e.target.closest(".q-withdraw");
   if (w) { if (!w.disabled && current) withdraw(`queue/${w.dataset.qid}`, w, false); return; }
+  const a = e.target.closest(".ans-copy");
+  if (a) {
+    const ok = await copyText(a.closest(".msg-assistant").__text || "");
+    const label = a.querySelector("span");
+    a.replaceChildren(icon(ok ? "check" : "alert"), label);
+    label.textContent = t(ok ? "code.copied" : "code.copyFailed");
+    clearTimeout(a.__t);
+    a.__t = setTimeout(() => { a.replaceChildren(icon("copy"), label); label.textContent = t("code.copy"); }, 1500);
+    return;
+  }
   const f = e.target.closest(".cb-fold");
   if (f) {
     const w = f.closest(".codeblock"), open = w.dataset.fold !== "open";
@@ -1148,9 +1221,20 @@ function diffView(hunks) {
   return d;
 }
 
-// Auto-scroll only while the reader is at the bottom; scrolling up stops it, scrolling back down resumes it.
-let stick = true;
-$("log").addEventListener("scroll", () => { const log = $("log"); stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80; }, { passive: true });
+// Auto-scroll only while the reader is at the bottom; scrolling up stops it, scrolling back down resumes it. While it is
+// off, a "Jump to latest" button over the composer scrolls back to the end (and turns it on again).
+function syncJump() {
+  const show = !stick && root.dataset.view === "chat" && !!current;
+  if ($("jump-latest").hidden === show) $("jump-latest").hidden = !show;
+}
+$("log").addEventListener("scroll", () => { const log = $("log"); stick = atBottom(log.scrollHeight, log.scrollTop, log.clientHeight); syncJump(); }, { passive: true });
+$("jump-latest").onclick = () => {
+  const log = $("log");
+  stick = true;
+  syncJump();
+  log.scrollTo({ top: log.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  $("text").focus({ preventScroll: true });
+};
 let statusKey = "status.idle";
 /** Status word in the top bar, by dictionary key (kept, so a language switch re-renders it). */
 function setStatus(key, working) {
@@ -1178,6 +1262,7 @@ function readyModelText() {
 }
 function setView(empty) {
   root.dataset.view = empty ? "empty" : "chat";
+  syncJump();
   $("empty-sub").textContent = providerReady ? readyModelText() : anyConfigured ? blockText() : t("empty.noModel");
 }
 // Top-bar usage meter (PiaynLib.meterView): token totals (hidden below 900px), context fullness bar and %, full numbers
@@ -1228,7 +1313,8 @@ function render(state) {
   // queued items last, so splitting at the first one is exact.
   const qi = state.items.findIndex((i) => i.queued);
   const done = qi < 0 ? state.items : state.items.slice(0, qi);
-  const items = [...state.items], keys = itemKeys(state.items);
+  // a thinking item carries whether it shows open (part of its signature: it folds when the answer starts)
+  const items = state.items.map((it, i) => (it.type === "thinking" ? { ...it, open: thinkingOpen(state.items, i) } : it)), keys = itemKeys(state.items);
   compacting = !!state.compacting; // (before the working row is filled: it says "Compacting context…")
   const showWorking = working(state);
   liveActive = progressShown(done);
@@ -1247,6 +1333,7 @@ function render(state) {
   setView(items.length === 0);
   syncLiveTimer();
   if (stick) log.scrollTop = log.scrollHeight;
+  syncJump();
   busy = !!state.busy;
   // (compacting is set above) a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
   if (!busy) hideEscHint();
@@ -2773,9 +2860,11 @@ function setRadio(b, on) { b.setAttribute("aria-checked", String(on)); b.tabInde
 function syncSettingsGeneral() {
   for (const b of $("sg-theme").querySelectorAll("[data-theme-opt]")) setRadio(b, b.dataset.themeOpt === themePref);
   for (const b of $("sg-busy").querySelectorAll("[data-busy-opt]")) setRadio(b, b.dataset.busyOpt === busyMode);
+  for (const b of $("sg-think").querySelectorAll("[data-think-opt]")) setRadio(b, (b.dataset.thinkOpt === "show") === showThinking);
 }
 radioGroup($("sg-theme"), (b) => setTheme(b.dataset.themeOpt));
 radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
+radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));
 syncSettingsGeneral();
 
 // ---- the folder picker (#picker): a modal over everything (settings included; #app is inert behind it). Places (home,

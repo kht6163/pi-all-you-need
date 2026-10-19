@@ -1538,10 +1538,35 @@
   }
   /** Theme choice: "light" | "dark" | "system" from the stored value (nothing stored, or junk: dark, the default). */
   const themeChoice = (stored) => (stored === "light" || stored === "system" ? stored : "dark");
+  /** Settings > General > Thinking: shown unless "0" is stored (nothing stored, or junk: shown, the default). */
+  const thinkingChoice = (stored) => stored !== "0";
+
+  // ---- reading conveniences (Stage 2.2f) ------------------------------------------------------------------------
+  /**
+   * Whether the thinking item at items[i] is shown open: only while it streams and nothing follows it yet (its answer
+   * or a tool call has not started). Queued inputs (always last) do not count. Once the answer starts it folds.
+   */
+  function thinkingOpen(items, i) {
+    const it = items[i];
+    if (!it || it.type !== "thinking" || !it.live) return false;
+    for (let k = i + 1; k < items.length; k++) if (!items[k].queued) return false;
+    return true;
+  }
+  /** Whether the log is scrolled to (near) its end: auto-scroll stays on, the jump-to-latest button hides. */
+  const atBottom = (scrollHeight, scrollTop, clientHeight, slack = 80) => scrollHeight - scrollTop - clientHeight < slack;
+  /**
+   * The Markdown export's file name (the same rule as src/export.ts exportFileName): the title with characters no file
+   * system takes (and control characters) turned into "-", trimmed, at most 80 characters, then ".md";
+   * "session-<id>.md" for an empty (or "(untitled)") title.
+   */
+  function exportFileName(title, id) {
+    const base = rawTitle(title).replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, "-").replace(/\s+/g, " ").replace(/^[\s.-]+|[\s.-]+$/g, "").slice(0, 80).trim();
+    return `${base || `session-${id}`}.md`;
+  }
 
 
   const api = { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
-    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice,
+    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };
   root.PiaynLib = api;

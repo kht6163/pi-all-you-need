@@ -130,6 +130,17 @@
     "code.copy": "复制", // SHORT
     "code.copyLabel": "复制代码",
     "code.copied": "已复制", // SHORT
+    "menu.export": "导出为 Markdown", // SHORT
+    "export.failed": "无法导出：{error}",
+    "answer.copy": "复制回答",
+    "thinking.label": "思考", // SHORT
+    "thinking.live": "思考中…", // SHORT
+    "log.jumpLatest": "跳到最新消息",
+    "log.jumpLatestShort": "最新", // SHORT
+    "settings.thinking": "思考过程",
+    "settings.thinkingHint": "是否在对话中显示模型的思考过程。回答开始后会折叠。",
+    "settings.thinkingShow": "显示", // SHORT
+    "settings.thinkingHide": "隐藏", // SHORT
     "code.copyFailed": "复制失败", // SHORT
     "code.fold": "折叠", // SHORT
     "code.expand": "{count, plural, other {显示全部 # 行}}",

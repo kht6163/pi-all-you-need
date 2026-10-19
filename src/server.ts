@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -21,6 +21,7 @@ import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
 import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, reapProcessGroups, type SandboxFs, type SandboxNet } from "./sandbox.ts";
+import { exportFileName } from "./export.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 
@@ -962,7 +963,7 @@ export async function serve(opts: ServeOptions) {
       }
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions)(?:\/(\d{1,15}))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export)(?:\/(\d{1,15}))?$/.exec(url.pathname);
       if (!m || (m[3] !== undefined && m[2] !== "queue")) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
@@ -983,6 +984,21 @@ export async function serve(opts: ServeOptions) {
           if (e instanceof SessionGone) return gone();
           return codedError(e);
         }
+      }
+      // The whole transcript as a Markdown download (src/export.ts; every entry, not the state's 400-item window,
+      // display-masked). Like an upload's image, a request another site starts (Sec-Fetch-Site other than same-origin /
+      // none) is refused: with auth off there is no cookie to stop a foreign page's link.
+      if (m[2] === "export" && req.method === "GET") {
+        const sfs = req.headers.get("sec-fetch-site");
+        if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site export request" });
+        const p = projects.get(await sessionProject(agent, conv));
+        let title: string, markdown: string;
+        try { ({ title, markdown } = await exportSession(agent, conv, p?.path)); } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
+        const name = exportFileName(title, id, true), utf8 = encodeURIComponent(exportFileName(title, id));
+        return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${utf8}` } });
       }
       if (m[2] === "state" && req.method === "GET") {
         const stopped = await stoppedTasks(agent, conv);

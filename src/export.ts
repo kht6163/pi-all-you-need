@@ -1,0 +1,116 @@
+// A session as one Markdown file (GET /api/sessions/:id/export; adapted from pi-pocket (MIT) src/server/export.ts
+// transcriptMarkdown): every message in order, who wrote it, each tool call folded into a <details> block, so it reads
+// well on GitHub or in any Markdown viewer. Built from summarize's items with opts.full (the whole history, not the
+// 400-item window; the same notes, statuses and attachment names the UI shows), which are display-masked already; each
+// section goes through maskAll once more before it is joined. The model's thinking is left out, as are queued inputs.
+import { maskAll } from "./mask.ts";
+
+/** Tool output and written files beyond this keep their start and end. */
+export const EXPORT_MAX_OUTPUT = 4000;
+
+export type ExportInput = {
+  title: string;
+  cwd: string;
+  model?: string;
+  exportedAt: Date;
+  /** summarize(value, {full: true}).items, oldest first. */
+  items: readonly any[];
+};
+
+/** A fenced code block that no backtick run inside `text` can close early (its fence is one longer than the longest). */
+export function fence(text: string, language = ""): string {
+  let longest = 2;
+  for (const run of text.matchAll(/`+/g)) longest = Math.max(longest, run[0].length);
+  const marks = "`".repeat(longest + 1);
+  return `${marks}${language}\n${text.replace(/\n$/, "")}\n${marks}`;
+}
+
+/** Text over EXPORT_MAX_OUTPUT: its start and end with a count of what was left out between them. */
+export function clipped(text: string): string {
+  if (text.length <= EXPORT_MAX_OUTPUT) return text;
+  const half = EXPORT_MAX_OUTPUT / 2;
+  return `${text.slice(0, half)}\n… ${text.length - EXPORT_MAX_OUTPUT} characters left out …\n${text.slice(-half)}`;
+}
+
+const escHtml = (s: string) => s.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** One line naming a tool call, for its <summary>. HTML-escaped: summaries are HTML. */
+function callSummary(tool: any): string {
+  const a = tool.args && typeof tool.args === "object" ? tool.args : {};
+  const subject = [a.command, a.path, a.title, a.name].find((v) => typeof v === "string") ?? "";
+  const line = `${tool.name}${subject === "" ? "" : `: ${subject.replace(/\s+/g, " ")}`}`;
+  return escHtml(line.length > 120 ? `${line.slice(0, 119)}…` : line);
+}
+
+/** What a tool call did: its arguments as they matter to a reader, then its result (or why there is none). */
+function callBody(tool: any): string {
+  const a = tool.args && typeof tool.args === "object" ? tool.args : {};
+  const parts: string[] = [];
+  if (tool.name === "bash" && typeof a.command === "string") parts.push(fence(`$ ${a.command}`, "sh"));
+  else if (tool.name === "write" && typeof a.content === "string") parts.push(fence(clipped(a.content)));
+  else if (tool.name === "codemode" && typeof a.code === "string") parts.push(fence(clipped(a.code), "js"));
+  else if (tool.name !== "read") parts.push(fence(clipped(JSON.stringify(a, null, 2)), "json"));
+  const output = typeof tool.output === "string" ? tool.output : "";
+  const head = tool.status === "error" ? "Failed:\n\n" : tool.status === "interrupted" ? "Interrupted:\n\n" : tool.status === "aborted" ? "Stopped:\n\n" : "";
+  if (output.trim() !== "") parts.push(`${head}${fence(clipped(output))}`);
+  else if (tool.status === "pending" || tool.status === "running") parts.push("_No result: the call did not finish._");
+  else if (head) parts.push(`_${head.slice(0, -3)}._`);
+  return parts.join("\n\n");
+}
+
+/** A person's message: what they wrote and the names of the files they attached. */
+function userMarkdown(item: any): string {
+  const body = typeof item.text === "string" ? item.text.trim() : "";
+  const names = (Array.isArray(item.attachments) ? item.attachments : []).map((x: any) => String(x?.display || x?.name || "")).filter(Boolean);
+  const lines = ["**User**", "", body === "" ? "_(files only)_" : body];
+  if (names.length > 0) lines.push("", `Attached: ${names.map((n: string) => `\`${n.replace(/`/g, "'")}\``).join(", ")}`);
+  return lines.join("\n");
+}
+
+/** A server note (its English text) with what it carries: a compaction's summary folded, a reset's handoff below. */
+function noteMarkdown(item: any): string {
+  if (typeof item.summary === "string" && item.summary) return `<details><summary>${escHtml(String(item.text ?? ""))}</summary>\n\n${fence(item.summary)}\n\n</details>`;
+  if (item.code === "reset") return ["---", "_New context._", typeof item.handoff === "string" ? item.handoff : ""].filter((s) => s !== "").join("\n\n");
+  return item.code === "model_error" ? `> ${String(item.text ?? "").replace(/\n/g, "\n> ")}` : `_${String(item.text ?? "").trim()}_`;
+}
+
+export function transcriptMarkdown(input: ExportInput): string {
+  const when = input.exportedAt.toISOString().slice(0, 16).replace("T", " ");
+  const sections: string[] = [
+    `# ${input.title.replace(/\s+/g, " ").trim() || "(untitled)"}`,
+    `_Exported from piayn on ${when} UTC. Folder \`${input.cwd}\`${input.model ? `, model \`${input.model}\`` : ""}._`,
+  ];
+  // One answer is often several model responses with tool calls between them: one "Assistant" heading for all of them.
+  let speaking = false;
+  for (const item of input.items) {
+    if (item?.queued) continue; // not part of the conversation yet
+    if (item?.type === "assistant" || item?.type === "tool") {
+      const part = item.type === "assistant" ? String(item.text ?? "") : `<details><summary>${callSummary(item)}</summary>\n\n${callBody(item)}\n\n</details>`;
+      if (part.trim() === "") continue;
+      sections.push(speaking ? part : `**Assistant**\n\n${part}`);
+      speaking = true;
+      continue;
+    }
+    if (item?.type === "user") sections.push(userMarkdown(item));
+    else if (item?.type === "note") {
+      // notes about the answer (an error, a cut-off) stay under its heading
+      sections.push(noteMarkdown(item));
+      if (item.code !== "model_error" && item.code !== "aborted" && item.code !== "cut_off" && item.code !== "resumed") speaking = false;
+      continue;
+    } else continue; // thinking: left out
+    speaking = false;
+  }
+  // every section display-masked once more (the items are masked already; this also covers title and folder)
+  return `${sections.map((s) => maskAll(s)).join("\n\n")}\n`;
+}
+
+/**
+ * The download's file name: the title with characters no file system takes (and control characters) turned into
+ * "-", at most 80 characters, then ".md"; "session-<id>.md" for an empty title. ASCII-only for the header form.
+ */
+export function exportFileName(title: string, id: string, asciiOnly = false): string {
+  let base = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, "-");
+  if (asciiOnly) base = base.replace(/[^\x20-\x7e]+/g, "-");
+  base = base.replace(/\s+/g, " ").replace(/^[\s.-]+|[\s.-]+$/g, "").slice(0, 80).trim();
+  return `${base || `session-${id}`}.md`;
+}

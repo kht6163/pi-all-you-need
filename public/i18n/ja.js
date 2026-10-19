@@ -129,6 +129,17 @@
     "code.copy": "コピー", // SHORT
     "code.copyLabel": "コードをコピー",
     "code.copied": "コピー済み", // SHORT
+    "menu.export": "Markdown で書き出す", // SHORT
+    "export.failed": "書き出せませんでした: {error}",
+    "answer.copy": "回答をコピー",
+    "thinking.label": "思考", // SHORT
+    "thinking.live": "思考中…", // SHORT
+    "log.jumpLatest": "最新のメッセージへ移動",
+    "log.jumpLatestShort": "最新へ", // SHORT
+    "settings.thinking": "思考過程",
+    "settings.thinkingHint": "モデルの思考過程を会話に表示するかどうかです。回答が始まると折りたたまれます。",
+    "settings.thinkingShow": "表示", // SHORT
+    "settings.thinkingHide": "非表示", // SHORT
     "code.copyFailed": "コピー失敗", // SHORT
     "code.fold": "折りたたむ", // SHORT
     "code.expand": "{count, plural, other {全#行を表示}}",

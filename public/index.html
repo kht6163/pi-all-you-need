@@ -46,6 +46,8 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
     <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></symbol>
     <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
     <symbol id="i-shrink" viewBox="0 0 24 24"><path d="m14 10 7-7M20 10h-6V4M3 21l7-7M4 14h6v6"/></symbol>
     <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></symbol>
@@ -107,6 +109,8 @@
     <div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden>
       <button type="button" role="menuitem" data-act="rename"><svg class="i"><use href="#i-pencil"/></svg><span data-i18n="menu.rename"></span></button>
       <button type="button" role="menuitem" data-act="archive"><svg class="i"><use href="#i-archive"/></svg><span></span></button>
+      <!-- the whole transcript as a Markdown file (Stage 2.2f, GET /api/sessions/:id/export) -->
+      <button type="button" role="menuitem" data-act="export"><svg class="i"><use href="#i-download"/></svg><span data-i18n="menu.export"></span></button>
       <!-- the session's context (Stage 2.2d): compact, a new context, its instructions; each opens #ctx-dialog -->
       <div class="menu-sep" role="separator"></div>
       <button type="button" role="menuitem" data-act="instructions"><svg class="i"><use href="#i-file"/></svg><span data-i18n="menu.instructions"></span></button>
@@ -158,6 +162,8 @@
       </div>
     </section>
     <div class="composer-wrap">
+      <!-- shown while the reader has scrolled up from the end of the log (stick false): back to the newest message -->
+      <button id="jump-latest" class="jump-latest" type="button" data-i18n-aria-label="log.jumpLatest" data-i18n-title="log.jumpLatest" hidden><svg class="i"><use href="#i-arrow-down"/></svg><span data-i18n="log.jumpLatestShort"></span></button>
       <!-- shown while the agent works or something is queued; outside the form, which is a flex row below 900px -->
       <div id="queue-bar" class="queue-bar" hidden>
         <div class="seg" role="group" data-i18n-aria-label="queue.groupLabel">
@@ -315,6 +321,14 @@
                 <button type="button" class="seg-btn" role="radio" data-theme-opt="light"><svg class="i"><use href="#i-sun"/></svg><span data-i18n="theme.light"></span></button>
                 <button type="button" class="seg-btn" role="radio" data-theme-opt="dark"><svg class="i"><use href="#i-moon"/></svg><span data-i18n="theme.dark"></span></button>
                 <button type="button" class="seg-btn" role="radio" data-theme-opt="system"><svg class="i"><use href="#i-monitor"/></svg><span data-i18n="theme.system"></span></button>
+              </div>
+            </section>
+            <section class="card st-card" aria-labelledby="sg-think-h">
+              <h3 id="sg-think-h" class="card-title" data-i18n="settings.thinking"></h3>
+              <p class="field-hint" data-i18n="settings.thinkingHint"></p>
+              <div id="sg-think" class="seg st-seg" role="radiogroup" aria-labelledby="sg-think-h">
+                <button type="button" class="seg-btn" role="radio" data-think-opt="show"><span data-i18n="settings.thinkingShow"></span></button>
+                <button type="button" class="seg-btn" role="radio" data-think-opt="hide"><span data-i18n="settings.thinkingHide"></span></button>
               </div>
             </section>
             <section class="card st-card" aria-labelledby="sg-busy-h">

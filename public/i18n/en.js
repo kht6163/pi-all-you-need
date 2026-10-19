@@ -129,6 +129,17 @@
     "code.copy": "Copy", // SHORT
     "code.copyLabel": "Copy code",
     "code.copied": "Copied", // SHORT
+    "menu.export": "Export Markdown", // SHORT
+    "export.failed": "Could not export: {error}",
+    "answer.copy": "Copy answer",
+    "thinking.label": "Thinking", // SHORT
+    "thinking.live": "Thinking…", // SHORT
+    "log.jumpLatest": "Jump to the latest message",
+    "log.jumpLatestShort": "Latest", // SHORT
+    "settings.thinking": "Thinking",
+    "settings.thinkingHint": "Whether the model's reasoning shows in the conversation. It is folded once the answer starts.",
+    "settings.thinkingShow": "Show", // SHORT
+    "settings.thinkingHide": "Hide", // SHORT
     "code.copyFailed": "Copy failed", // SHORT
     "code.fold": "Collapse", // SHORT
     "code.expand": "{count, plural, one {Show all # line} other {Show all # lines}}",

@@ -143,6 +143,17 @@
     "code.copy": "복사", // SHORT
     "code.copyLabel": "코드 복사",
     "code.copied": "복사됨", // SHORT
+    "menu.export": "Markdown으로 내보내기", // SHORT
+    "export.failed": "내보내지 못했어요: {error}",
+    "answer.copy": "답변 복사",
+    "thinking.label": "생각", // SHORT
+    "thinking.live": "생각하는 중…", // SHORT
+    "log.jumpLatest": "최신 메시지로 이동",
+    "log.jumpLatestShort": "최신으로", // SHORT
+    "settings.thinking": "생각 과정",
+    "settings.thinkingHint": "모델의 생각 과정을 대화에 보일지 정해요. 답변이 시작되면 접혀요.",
+    "settings.thinkingShow": "보이기", // SHORT
+    "settings.thinkingHide": "숨기기", // SHORT
     "code.copyFailed": "복사 실패", // SHORT
     "code.fold": "접기", // SHORT
     "code.expand": "{count, plural, other {전체 #줄 보기}}",
