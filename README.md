@@ -778,7 +778,8 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   path bar (`~` inside home, else `/`) with a parent button; the pencil (or `/`, `~`, Ctrl+L, outside a text field)
   types a path, and a path that does not exist offers "<path> 만들기". The list shows the folder's subfolders
   (`GET /api/fs`; links marked, projects with their square and name): a click selects, a double click opens, a tap
-  opens on touch screens; keyboard: arrows / Home / End move, Enter opens, Space selects, Backspace goes up. Every
+  opens on touch screens; keyboard: arrows / Home / End move, Enter opens, Space selects, Backspace or Alt+↑ goes up,
+  typing letters jumps to the first folder whose name starts with them, Ctrl+Enter (⌘+Enter) presses 열기. Every
   listed folder can become a project (no path rules); one piayn cannot write to says so in its tooltip and footer.
   **숨김 폴더 표시** (remembered, `piayn.pickerHidden`) lists dot-folders; **새 폴더** creates one inside the shown
   folder (`POST /api/fs/mkdir`) and opens it. The footer shows the folder **열기** would use (the selected one, else
@@ -832,8 +833,9 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
   secret. A bare URL is linked up to 2048 characters after `https://` (the rest stays text); a `"` ends it. Code blocks have a
   copy button: `navigator.clipboard` in a secure context, else (plain http on the Tailscale IP) a hidden textarea +
   `document.execCommand("copy")`. Fenced code is **syntax-highlighted** offline (no library) by the fence language:
-  js/ts (jsx, tsx, mjs…), json, py, sh/bash/zsh, go, rust, css/scss, html/xml/svg, diff/patch, yaml, sql; anything
-  else is plain text. It is built only from `<span class="hl-…">` and text nodes with a fixed set of class names
+  js/ts (jsx, tsx, mjs…), json, py, sh/bash/zsh, go, rust, css/scss, html/xml/svg, diff/patch, yaml, sql, java,
+  kotlin, c, cpp (c++), csharp (cs), php, ruby, toml, swift, lua, dockerfile, makefile; anything else is plain text
+  (files by extension or by name: `Makefile`, `Dockerfile`, `Gemfile`…). It is built only from `<span class="hl-…">` and text nodes with a fixed set of class names
   (nothing taken from the input), in one linear pass, and skipped above 20,000 characters or 1,000 lines (the cap
   also bounds the cost of re-highlighting a block that is still streaming). Known limits: JS regex literals are not
   recognized (a `/"/` colors the rest of that line as a string), `${}` inside template strings is not parsed. Code

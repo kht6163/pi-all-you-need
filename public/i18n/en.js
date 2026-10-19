@@ -523,7 +523,7 @@
     "picker.folders": "Subfolders",
     "picker.isProject": "Already a project: {name}",
     "picker.readOnly": "Read-only for piayn: tools can read but not change files here",
-    "picker.hint": "Click selects; double-click (tap on touch) opens",
+    "picker.hint": "Click selects; double-click (tap on touch) opens. Type letters to jump to a folder; Ctrl+Enter: Open; Alt+↑: parent folder",
     "settings.projects": "Projects",
     "settings.projects.lede": "Each session works inside its project folder; tools can't see outside it.",
     "settings.projects.add": "Add project",

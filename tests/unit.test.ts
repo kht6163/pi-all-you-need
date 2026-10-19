@@ -3129,15 +3129,78 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     expect([has(css, "kw", "@media"), has(css, "num", "#fff"), has(css, "prop", "color")]).toEqual([true, true, true]);
     // every language round-trips exactly (the text nodes are the source)
     const src = 'a = "b" # c\n/* d */ `e` \'f\' 1.5 $x ${y} <p q="r"> -- s\n+ t\n- u: v';
-    for (const l of ["js", "json", "py", "sh", "go", "rust", "css", "sql", "yaml", "html", "diff"]) expect([l, joined(hl(l, src))]).toEqual([l, src]);
+    const src2 = "#x\n[a]\nk = 1\nt: d\n\t$(V) $@ --[[ c ]] [[s]] " + "'".repeat(3) + "x" + "'".repeat(3) + ' """y""" @z #include';
+    for (const l of ["js", "json", "py", "sh", "go", "rust", "css", "sql", "yaml", "html", "diff", "java", "kotlin", "c", "cpp", "csharp", "php", "ruby", "toml", "swift", "lua", "dockerfile", "makefile"]) {
+      expect([l, joined(hl(l, src))]).toEqual([l, src]);
+      expect([l, joined(hl(l, src2))]).toEqual([l, src2]);
+    }
     expect(["TS", "tsx", "golang", "zsh", "yml", "svg", "patch", "jsonc"].map(UI.hlLang)).toEqual(["js", "js", "go", "sh", "yaml", "html", "diff", "json"]);
     expect(["__proto__", "constructor", "toString", "weird", ""].map(UI.hlLang)).toEqual(["", "", "", "", ""]);
-    expect([UI.langFromPath("src/a.TS"), UI.langFromPath("Makefile"), UI.langFromPath("x.__proto__"), UI.langFromPath("a.yml")]).toEqual(["js", "", "", "yaml"]);
+    expect([UI.langFromPath("src/a.TS"), UI.langFromPath("Makefile"), UI.langFromPath("x.__proto__"), UI.langFromPath("a.yml")]).toEqual(["js", "makefile", "", "yaml"]);
     expect(hl("weird", "x")).toBe(null);
     expect(hl("js", "a".repeat(20001))).toBe(null);
     expect(hl("js", "a\n".repeat(1000))).toBe(null); // 1001 lines
     expect(hl("js", "a\n".repeat(999) + "a")).not.toBe(null);
     expect(JSON.stringify(UI.splitLines([["kw", "a\nb"], ["", "c\n"]]))).toBe('[[["kw","a"]],[["kw","b"],["","c"]],[]]');
+  });
+
+  test("highlight (Stage 2.5p): java, kotlin, c, cpp, csharp, php, ruby, toml, swift, lua, dockerfile, makefile", () => {
+    const java = hl("java", '@Override public static void main(String[] a) { int x = 0x1F; System.out.println("hi"); } // c');
+    expect([has(java, "meta", "@Override"), has(java, "kw", "public"), has(java, "type", "void"), has(java, "fn", "main"), has(java, "num", "0x1F"), has(java, "str", '"hi"'), has(java, "com", "// c")]).toEqual([true, true, true, true, true, true, true]);
+    const kt = hl("kt", 'fun main() { val s: String = """a\nb"""; println(s) }');
+    expect([has(kt, "kw", "fun"), has(kt, "kw", "val"), has(kt, "type", "String"), has(kt, "str", '"""a\nb"""'), has(kt, "fn", "println")]).toEqual([true, true, true, true, true]);
+    const c = hl("c", "#include <stdio.h>\nint main(void) { char c = 'x'; return NULL; } /* b */\n  #define X 1\nx = a # b;");
+    expect([has(c, "meta", "#include <stdio.h>"), has(c, "meta", "#define X 1"), has(c, "type", "int"), has(c, "str", "'x'"), has(c, "lit", "NULL"), has(c, "com", "/* b */"), c!.some(([k, t]) => k === "meta" && t.includes("# b"))]).toEqual([true, true, true, true, true, true, false]);
+    const cpp = hl("c++", "template<typename T> class A : public B { std::vector<int> v = nullptr; };");
+    expect([has(cpp, "kw", "template"), has(cpp, "kw", "typename"), has(cpp, "type", "vector"), has(cpp, "lit", "nullptr")]).toEqual([true, true, true, true]);
+    const cs = hl("cs", '#region x\npublic class A { string s = "x"; var y = null; }');
+    expect([has(cs, "meta", "#region x"), has(cs, "kw", "class"), has(cs, "type", "string"), has(cs, "kw", "var"), has(cs, "lit", "null")]).toEqual([true, true, true, true, true]);
+    const php = hl("php", '<?php function f($a) { ECHO "x"; return NULL; } # c\n// d');
+    expect([has(php, "kw", "function"), has(php, "var", "$a"), has(php, "kw", "ECHO"), has(php, "lit", "NULL"), has(php, "com", "# c"), has(php, "com", "// d")]).toEqual([true, true, true, true, true, true]);
+    const attr = hl("php", '#[Route("/x")]\nclass A {} # c');
+    expect([has(attr, "meta", "#["), has(attr, "fn", "Route"), has(attr, "str", '"/x"'), has(attr, "kw", "class"), has(attr, "com", "# c"), attr!.some(([k, t]) => k === "com" && t.includes("Route"))]).toEqual([true, true, true, true, true, false]);
+    const rb = hl("rb", 'def f(x) @a = nil; puts "x" end # c\nclass Foo; end');
+    expect([has(rb, "kw", "def"), has(rb, "meta", "@a"), has(rb, "lit", "nil"), has(rb, "str", '"x"'), has(rb, "com", "# c"), has(rb, "type", "Foo")]).toEqual([true, true, true, true, true, true]);
+    const toml = hl("toml", '# c\n[server]\nport = 80\n"a b" = "x"\nok = true\n[[arr]]\nv = [1, 2]\nurl = "a = b"');
+    expect([has(toml, "com", "# c"), has(toml, "meta", "[server]"), has(toml, "meta", "[[arr]]"), has(toml, "prop", "port"), has(toml, "prop", '"a b"'), has(toml, "str", '"x"'), has(toml, "lit", "true"), has(toml, "num", "80")]).toEqual([true, true, true, true, true, true, true, true]);
+    expect(toml!.filter(([k]) => k === "prop").map(([, t]) => t)).toEqual(["port", '"a b"', "ok", "v", "url"]);
+    // a multi-line array's rows are not [table] headers (depth), nor is a "[" followed by more than a comment
+    const arr = hl("toml", "m = [\n  [1, 2],\n  [3]\n]\n[t] # c\n[x] = 1");
+    expect(arr!.filter(([k]) => k === "meta").map(([, t]) => t)).toEqual(["[t]"]);
+    expect([has(arr, "num", "1"), has(arr, "num", "3"), has(arr, "com", "# c")]).toEqual([true, true, true]);
+    const sw = hl("swift", '@objc func f() -> Int { let s = """\nx\n"""; return nil } // c');
+    expect([has(sw, "meta", "@objc"), has(sw, "kw", "func"), has(sw, "type", "Int"), has(sw, "str", '"""\nx\n"""'), has(sw, "lit", "nil"), has(sw, "com", "// c")]).toEqual([true, true, true, true, true, true]);
+    const lua = hl("lua", "local function f(x) --[[ block\n]] return nil end -- c\nlocal s = [[long\nstr]]");
+    expect([has(lua, "kw", "local"), has(lua, "com", "--[[ block\n]]"), has(lua, "com", "-- c"), has(lua, "str", "[[long\nstr]]"), has(lua, "lit", "nil"), has(lua, "fn", "f")]).toEqual([true, true, true, true, true, true]);
+    const dk = hl("Dockerfile", "FROM node:20 AS build\nRUN npm run build && echo $HOME ${X}\n# c\n  copy . .");
+    expect([has(dk, "kw", "FROM"), has(dk, "kw", "RUN"), has(dk, "kw", "copy"), has(dk, "var", "$HOME"), has(dk, "var", "${X}"), has(dk, "com", "# c"), has(dk, "kw", "run")]).toEqual([true, true, true, true, true, true, false]);
+    const mk = hl("make", ".PHONY: all\nCC := gcc\nall: main.o\n\t$(CC) -o $@ $^ # c\n\techo a: b\nifeq ($(X),1)\nendif");
+    expect([has(mk, "fn", ".PHONY"), has(mk, "var", "CC"), has(mk, "fn", "all"), has(mk, "var", "$(CC)"), has(mk, "var", "$@"), has(mk, "var", "$^"), has(mk, "com", "# c"), has(mk, "kw", "ifeq"), has(mk, "fn", "echo a")]).toEqual([true, true, true, true, true, true, true, true, false]);
+    const mk2 = hl("make", "export CC := gcc\noverride X = 1\nprivate Y += 2\nexport\n\texport Z=1");
+    expect([has(mk2, "kw", "export"), has(mk2, "var", "CC"), has(mk2, "kw", "override"), has(mk2, "var", "X"), has(mk2, "kw", "private"), has(mk2, "var", "Y"), mk2!.some(([k, t]) => t.includes("export CC"))]).toEqual([true, true, true, true, true, true, false]);
+    // aliases (fence infos) and paths (write cards, the file viewer): extensions and well-known file names
+    expect(["kt", "kts", "h", "c++", "cc", "hpp", "cs", "c#", "rb", "docker", "containerfile", "make", "mk", "psql", "java", "php", "toml", "swift", "lua", "dockerfile", "makefile", "sql"].map(UI.hlLang))
+      .toEqual(["kotlin", "kotlin", "c", "cpp", "cpp", "cpp", "csharp", "csharp", "ruby", "dockerfile", "dockerfile", "makefile", "makefile", "sql", "java", "php", "toml", "swift", "lua", "dockerfile", "makefile", "sql"]);
+    expect(["a/B.java", "x.kt", "m.c", "m.h", "m.cpp", "m.hxx", "P.cs", "i.php", "r.rb", "Cargo.toml", "a.swift", "a.lua", "q.sql", "/p/Dockerfile", "Dockerfile.dev", "app.dockerfile", "Containerfile", "/p/makefile", "GNUmakefile", "rules.mk", "Gemfile", "/p/Makefile.bak", "dockerfile/x"].map(UI.langFromPath))
+      .toEqual(["java", "kotlin", "c", "c", "cpp", "cpp", "csharp", "php", "ruby", "toml", "swift", "lua", "sql", "dockerfile", "dockerfile", "dockerfile", "dockerfile", "makefile", "makefile", "makefile", "ruby", "", ""]);
+  });
+
+  test("typeAhead: letters typed within TYPE_AHEAD_MS add up; a pause starts over; case-insensitive; -1 for no match", () => {
+    const names = ["Apps", "api", "build", "Bin", "docs"];
+    let s = UI.typeAhead(null, "b", 1000, names);
+    expect(s).toEqual({ text: "b", at: 1000, index: 2 });
+    s = UI.typeAhead(s, "I", 1000 + UI.TYPE_AHEAD_MS - 1, names);
+    expect([s.text, s.index]).toEqual(["bi", 3]);
+    s = UI.typeAhead(s, "x", s.at + 10, names);
+    expect([s.text, s.index]).toEqual(["bix", -1]);
+    s = UI.typeAhead(s, "a", s.at + UI.TYPE_AHEAD_MS, names); // the pause: a new search
+    expect([s.text, s.index]).toEqual(["a", 0]);
+    s = UI.typeAhead(s, "p", s.at + 100, names);
+    s = UI.typeAhead(s, "i", s.at + 100, names);
+    expect([s.text, s.index]).toEqual(["api", 1]);
+    expect(UI.typeAhead({ text: "zz", at: 5000 }, "d", 4000, names)).toEqual({ text: "d", at: 4000, index: 4 }); // a clock that went back
+    expect(UI.typeAhead(null, "a", 0, []).index).toBe(-1);
+    expect(UI.TYPE_AHEAD_MS).toBe(800);
   });
 
   test("highlight: pathological inputs stay linear and round-trip", () => {
@@ -3148,6 +3211,12 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
       ["yaml", "a b c d e f\n".repeat(999)], ["sh", "$".repeat(20000)], ["sh", "${".repeat(10000)], ["rust", "'".repeat(20000)],
       ["css", "{".repeat(10000) + "a".repeat(10000)], ["css", "#".repeat(20000)], ["sql", "'".repeat(20000)], ["diff", "\n".repeat(999)],
       ["json", '"a"' + " ".repeat(19990) + "x"], ["json", ('"a"' + " ".repeat(100)).repeat(190)], ["js", "a".repeat(20000)], ["py", "#".repeat(20000)],
+      // Stage 2.5p languages: line-start scans (C preprocessor, toml keys / tables, makefile targets) stop at the line's end
+      ["c", "#".repeat(20000)], ["c", ("#" + "a".repeat(18) + "\n").repeat(999)], ["toml", "[".repeat(20000)], ["toml", ("[" + "a".repeat(18) + "\n").repeat(999)], ["toml", "a".repeat(19999) + "="],
+      ["toml", ("a b ".repeat(4) + "\n").repeat(999)], ["toml", "'".repeat(20000)], ["makefile", "$(".repeat(10000)], ["makefile", "${".repeat(10000)], ["makefile", "a:".repeat(10000)],
+      ["makefile", ("a b ".repeat(4) + "\n").repeat(999)], ["makefile", "\t".repeat(19999) + "a"], ["makefile", ("\t".repeat(18) + "a\n").repeat(999)], ["lua", "--[[".repeat(5000)],
+      ["lua", "[[".repeat(10000)], ["lua", "-".repeat(20000)], ["dockerfile", "$".repeat(20000)], ["php", "$".repeat(20000)], ["ruby", "@".repeat(20000)],
+      ["swift", '"""'.repeat(6666)], ["kotlin", "@".repeat(20000)], ["java", '"'.repeat(20000)],
     ];
     let total = 0;
     for (const [l, s] of cases) {

@@ -524,7 +524,7 @@
     "picker.folders": "子文件夹",
     "picker.isProject": "已是项目：{name}",
     "picker.readOnly": "piayn 无法写入此文件夹，工具只能读取",
-    "picker.hint": "单击选择，双击（触屏为轻点）进入",
+    "picker.hint": "单击选择，双击（触屏为轻点）进入。输入字母跳到对应文件夹，Ctrl+Enter 为“打开”，Alt+↑ 为上级文件夹",
     "settings.projects": "项目",
     "settings.projects.lede": "每个会话只在其项目文件夹内工作，工具无法访问文件夹之外的内容。",
     "settings.projects.add": "添加项目",

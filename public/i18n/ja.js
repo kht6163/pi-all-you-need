@@ -523,7 +523,7 @@
     "picker.folders": "サブフォルダー",
     "picker.isProject": "すでにプロジェクトです: {name}",
     "picker.readOnly": "piayn は書き込めません。ツールは読み取りだけできます",
-    "picker.hint": "クリックで選択、ダブルクリック (タッチではタップ) で開く",
+    "picker.hint": "クリックで選択、ダブルクリック (タッチではタップ) で開く。文字を入力するとそのフォルダーへ移動、Ctrl+Enter で「開く」、Alt+↑ で親フォルダー",
     "settings.projects": "プロジェクト",
     "settings.projects.lede": "各セッションはプロジェクトフォルダーの中だけで動きます。ツールはその外を見られません。",
     "settings.projects.add": "プロジェクトを追加",

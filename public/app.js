@@ -3591,7 +3591,7 @@ $("pv-models").addEventListener("change", async (e) => {
 // A sign-in runs in one inline card at a time (POST /login -> long-poll GET /login/<flow>?after=<seq> -> answers);
 // closing the card, leaving the page or the tab cancels it, which frees its callback port on the server. Typed answers
 // stay in their input only until sent: never kept in variables, texts, storage, notices or the console.
-const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
+const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
 // /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
 // model_unavailable | needs_sign_in), the default itself and whether --model pins it.
 let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
@@ -4536,6 +4536,7 @@ $("sg-restart").addEventListener("click", async () => {
 // used as is) and starts a session in it; opened from settings ("add" mode) it only adds the project.
 const PK_RECENT = "piayn.pickerRecent", PK_HIDDEN = "piayn.pickerHidden";
 let pk = null; // { mode, opener, listing, sel, asked, busy, msg: {fn, kind, create?}, pending?: {files, pasted} }
+let pkTyped = null; // the folder list's type-ahead state (typeAhead; pickerTypeAhead)
 const pkRecent = () => { try { return pushRecent(JSON.parse(localStorage.getItem(PK_RECENT) || "[]"), ""); } catch { return []; } };
 try { $("pk-hidden").checked = localStorage.getItem(PK_HIDDEN) === "1"; } catch {}
 /**
@@ -4577,6 +4578,7 @@ function closePicker(opts = {}) {
   if (!pk) return Promise.resolve();
   const o = pk.opener;
   pk = null;
+  pkTyped = null;
   let popped = Promise.resolve();
   if (!opts.fromPop && history.state && history.state.piaynPicker) {
     popped = new Promise((res) => {
@@ -4645,6 +4647,7 @@ function showListing(r, opts = {}) {
   const p = pk;
   p.listing = r;
   p.sel = null;
+  pkTyped = null; // a new folder: type-ahead starts over
   setPkMsg(null);
   try { localStorage.setItem(PK_RECENT, JSON.stringify(pushRecent(pkRecent(), r.path))); } catch {}
   if (opts.typed) { $("pk-path-form").hidden = true; $("pk-type").setAttribute("aria-expanded", "false"); }
@@ -4848,7 +4851,11 @@ $("pk-cancel").onclick = () => closePicker();
 $("pk-close").onclick = () => closePicker();
 $("pk-backdrop").onclick = () => closePicker();
 // Esc: an open path / new-folder field first, then the dialog. Consumed here: it never reaches the drawer, settings or
-// the Esc-Esc stop. Tab cycles inside the dialog. Outside a text field: "/" "~" or Ctrl+L type a path, Backspace goes up.
+// the Esc-Esc stop. Tab cycles inside the dialog. Outside a text field: "/" "~" or Ctrl+L type a path, Backspace or
+// Alt+Up goes up, Ctrl+Enter opens (the Open button: the selected folder, else the shown one), and letters jump to the
+// first subfolder whose name starts with what was typed within TYPE_AHEAD_MS (typeAhead; it moves the focus as the
+// arrows do, it does not select). After pi-pocket (MIT) web/sheets/folder.js's list keys. pkTyped (declared with pk)
+// is reset whenever a new listing shows and when the dialog closes.
 $("picker").addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;
   const a = document.activeElement, inField = a && (a.tagName === "INPUT" && a.type !== "checkbox");
@@ -4871,7 +4878,18 @@ $("picker").addEventListener("keydown", (e) => {
   if ((e.key === "l" || e.key === "L") && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); togglePathForm(true); }
   else if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $("pk-up").click(); } // the parent folder
   else if ((e.key === "/" || e.key === "~") && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); togglePathForm(true, e.key === "~" ? "~/" : "/"); }
+  else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); $("pk-open").click(); } // disabled: no-op
+  else if (e.key === "ArrowUp" && e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $("pk-up").click(); }
+  else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) pickerTypeAhead(e);
 });
+function pickerTypeAhead(e) {
+  const items = [...$("pk-list").querySelectorAll(".pk-item")];
+  if (!items.length) return;
+  e.preventDefault();
+  pkTyped = typeAhead(pkTyped, e.key, Date.now(), items.map((b) => b.querySelector(".pk-item-name").textContent));
+  const n = items[pkTyped.index];
+  if (n) { for (const x of items) x.tabIndex = x === n ? 0 : -1; n.focus(); n.scrollIntoView({ block: "nearest" }); }
+}
 
 // ---- settings > projects: every project (GET /api/projects?counts=1) with its color, name (renamed in place: Enter
 // saves, Esc cancels), path, session counts and status; a color choice (automatic or one of the eight); delete (the

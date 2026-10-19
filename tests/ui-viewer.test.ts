@@ -47,7 +47,7 @@ describe("file paths and the viewer (lib.js)", () => {
     expect(UI.fromBase("/p", "../../../x")).toBe("/x"); // never above "/" (the server confines it anyway)
     expect(UI.fromBase("", "a/b")).toBe("a/b");
     expect([UI.dirOf("/p/src/a.ts"), UI.dirOf("/a"), UI.dirOf("/p/src")]).toEqual(["/p/src", "/", "/p"]);
-    expect([UI.viewerLang("ts", "/p/a.ts"), UI.viewerLang("yml", "/p/a.yml"), UI.viewerLang("mts", "/p/a.mts"), UI.viewerLang("", "/p/Makefile"), UI.viewerLang("toString", "/p/x")]).toEqual(["js", "yaml", "js", "", ""]);
+    expect([UI.viewerLang("ts", "/p/a.ts"), UI.viewerLang("yml", "/p/a.yml"), UI.viewerLang("mts", "/p/a.mts"), UI.viewerLang("", "/p/Makefile"), UI.viewerLang("toString", "/p/x")]).toEqual(["js", "yaml", "js", "makefile", ""]);
     expect([UI.isMarkdown("md"), UI.isMarkdown("mdx"), UI.isMarkdown("txt")]).toEqual([true, true, false]);
     expect(UI.viewUrl("7", "src/a b&c.ts")).toBe("/api/sessions/7/view?path=src%2Fa%20b%26c.ts");
     expect(UI.viewUrl("7", "/p/x.png", true)).toBe("/api/sessions/7/raw?path=%2Fp%2Fx.png");

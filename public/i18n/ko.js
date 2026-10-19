@@ -537,7 +537,7 @@
     "picker.folders": "하위 폴더",
     "picker.isProject": "이미 프로젝트예요: {name}",
     "picker.readOnly": "piayn이 쓸 수 없는 폴더예요. 도구가 읽기만 할 수 있어요",
-    "picker.hint": "클릭은 선택, 더블 클릭(터치는 탭)은 열기",
+    "picker.hint": "클릭은 선택, 더블 클릭(터치는 탭)은 열기. 글자를 치면 그 폴더로 이동, Ctrl+Enter는 열기 버튼, Alt+↑는 상위 폴더",
     "settings.projects": "프로젝트",
     "settings.projects.lede": "세션은 프로젝트 폴더 안에서만 동작해요. 도구는 그 폴더 밖을 볼 수 없어요.",
     "settings.projects.add": "프로젝트 추가",

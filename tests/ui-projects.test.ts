@@ -502,3 +502,36 @@ describe("per-project default model (Stage 2.4d)", () => {
     }
   });
 });
+
+describe("folder picker keys (Stage 2.5p): Ctrl+Enter, Alt+Up, type-ahead", () => {
+  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+  const keys = app.slice(app.indexOf('$("picker").addEventListener("keydown"'), app.indexOf("// ---- settings > projects"));
+  test("outside a text field: Ctrl/Cmd+Enter clicks Open, Alt+Up clicks the parent button, a letter jumps", () => {
+    expect(keys.indexOf("if (inField) return;")).toBeGreaterThan(0);
+    const after = keys.slice(keys.indexOf("if (inField) return;"));
+    expect(after).toContain('else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); $("pk-open").click(); }');
+    expect(after).toContain('else if (e.key === "ArrowUp" && e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $("pk-up").click(); }');
+    // Space stays the list's select key; IME composition never reaches here (the handler's first line)
+    expect(after).toContain('else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) pickerTypeAhead(e);');
+    expect(keys).toMatch(/^\$\("picker"\)\.addEventListener\("keydown", \(e\) => \{\n  if \(e\.isComposing \|\| e\.keyCode === 229\) return;/);
+    // the list's own handler ignores modified keys, so Ctrl+Enter / Alt+Up bubble to the dialog's
+    const list = app.slice(app.indexOf('$("pk-list").addEventListener("keydown"'));
+    expect(list.slice(0, 200)).toContain("if (!b || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;");
+  });
+  test("pickerTypeAhead: typeAhead over the shown names, moves the focus (roving tabindex) without selecting", () => {
+    const fn = keys.slice(keys.indexOf("function pickerTypeAhead(e)"));
+    expect(fn).toContain('pkTyped = typeAhead(pkTyped, e.key, Date.now(), items.map((b) => b.querySelector(".pk-item-name").textContent));');
+    expect(fn).toContain("for (const x of items) x.tabIndex = x === n ? 0 : -1; n.focus();");
+    expect(fn.slice(0, fn.indexOf("\n}"))).not.toContain("pickerSelect");
+    expect(app).toMatch(/const \{[^}]*\btypeAhead\b[^}]*\} = window\.PiaynLib;/);
+    // a new listing (pickerGo / Backspace / Enter into a folder) and closing the dialog start the typed text over
+    const show = app.slice(app.indexOf("function showListing("), app.indexOf("function focusPickerList("));
+    const close = app.slice(app.indexOf("function closePicker("), app.indexOf("function closePicker(") + 200);
+    expect([show.includes("pkTyped = null;"), close.includes("pk = null;\n  pkTyped = null;")]).toEqual([true, true]);
+    expect(app.indexOf("let pkTyped = null;")).toBeLessThan(app.indexOf("function closePicker("));
+  });
+  test("the list's hint names the keys in every locale", () => {
+    const L = (globalThis as any).PiaynLocales;
+    for (const loc of I18N_LOCALES) expect([loc, L[loc]["picker.hint"].includes("Ctrl+Enter"), L[loc]["picker.hint"].includes("Alt+↑")]).toEqual([loc, true, true]);
+  });
+});

@@ -454,24 +454,51 @@
     css: { block: true, q: "\"'", kw: new Set(), lit: new Set(), css: true },
     sql: { line: "--", block: true, q: "'\"", ci: true, kw: words("select from where insert into values update set delete create table drop alter add column join left right inner outer full cross on as and or not is in exists like ilike between group by order having limit offset union all distinct case when then else end primary key foreign references index view returning with begin commit rollback default unique check if asc desc trigger function procedure replace temporary"), lit: words("true false null") },
     yaml: { hash: true, q: "\"'", kw: new Set(), lit: words("true false null yes no on off ~"), yaml: true },
+    // Stage 2.5p: the keyword lists below are adapted from pi-pocket (MIT) web/highlight.js. Flags: pre ("#include" at
+    // a line's start is meta), mkvar ($(VAR) / $@), lineKey ("key =" / "target:" at a line's start, toml / makefile),
+    // kwStart (keywords only as a line's first word: Dockerfile instructions), longCom (lua --[[ ]] and [[ ]]).
+    // Accepted limits: lua long brackets with "=" levels, C# verbatim / interpolated strings, kotlin / swift / ruby / php
+    // string interpolation, ruby heredocs and %w() literals are not recognized; swift block comments do not nest.
+    java: { line: "//", block: true, q: "\"'", triple: true, kw: words("abstract assert break case catch class const continue default do else enum extends final finally for goto if implements import instanceof interface native new package private protected public return static strictfp super switch synchronized this throw throws transient try volatile while record sealed permits var yield"), lit: words("true false null"), types: words("boolean byte char short int long float double void String Object Integer Long Double Boolean List Map Set"), caps: true, fn: true, at: true },
+    kotlin: { line: "//", block: true, q: "\"'", triple: true, kw: words("abstract actual annotation as break by catch class companion const constructor continue crossinline data delegate do dynamic else enum expect external final finally for fun get if import in infix init inline inner interface internal is lateinit noinline object open operator out override package private protected public reified return sealed set super suspend tailrec this throw try typealias val var vararg when where while"), lit: words("true false null"), types: words("Int Long Short Byte Double Float Boolean Char String Unit Any Nothing List Map Set Array"), caps: true, fn: true, at: true },
+    c: { line: "//", block: true, q: "\"'", pre: true, kw: words("auto break case const continue default do else enum extern for goto if inline register restrict return sizeof static struct switch typedef union volatile while _Alignas _Alignof _Atomic _Generic _Noreturn _Static_assert _Thread_local"), lit: words("true false NULL"), types: words("char double float int long short signed unsigned void bool _Bool _Complex size_t ssize_t ptrdiff_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t FILE"), fn: true },
+    cpp: { line: "//", block: true, q: "\"'", pre: true, kw: words("alignas alignof and asm auto bitand bitor break case catch class concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do dynamic_cast else enum explicit export extern for friend goto if inline mutable namespace new noexcept not operator or private protected public register reinterpret_cast requires return sizeof static static_assert static_cast struct switch template this thread_local throw try typedef typeid typename union using virtual volatile while xor override final"), lit: words("true false nullptr NULL"), types: words("bool char char8_t char16_t char32_t double float int long short signed unsigned void wchar_t size_t string vector map set unique_ptr shared_ptr std"), caps: true, fn: true },
+    csharp: { line: "//", block: true, q: "\"'", pre: true, kw: words("abstract as async await base break case catch checked class const continue default delegate do else enum event explicit extern finally fixed for foreach goto if implicit in interface internal is lock namespace new operator out override params private protected public readonly record ref return sealed sizeof stackalloc static struct switch this throw try typeof unchecked unsafe using virtual volatile while yield var get set init required"), lit: words("true false null"), types: words("bool byte sbyte char decimal double float int uint long ulong short ushort object string void dynamic nint nuint"), caps: true, fn: true },
+    php: { line: "//", hash: true, block: true, q: "\"'", multi: "\"'", ci: true, dollar: true, kw: words("abstract and array as break callable case catch class clone const continue declare default do echo else elseif empty enddeclare endfor endforeach endif endswitch endwhile enum eval exit extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield"), lit: words("true false null") , fn: true },
+    ruby: { hash: true, q: "\"'`", multi: "\"'`", kw: words("alias and begin break case class def defined do else elsif end ensure for if in module next not or redo rescue retry return self super then undef unless until when while yield require require_relative attr_reader attr_writer attr_accessor private protected public raise"), lit: words("true false nil"), caps: true, fn: true, at: true },
+    toml: { hash: true, q: "\"'", triple: true, noesc: "'", kw: new Set(), lit: words("true false inf nan"), lineKey: "=" },
+    swift: { line: "//", block: true, q: "\"", triple: true, kw: words("actor as associatedtype async await break case catch class continue convenience default defer deinit didSet do else enum extension fallthrough fileprivate final for func get guard if import in indirect infix init inout internal is lazy let mutating nonmutating open operator optional override postfix precedencegroup prefix private protocol public repeat required rethrows return self Self set some static struct subscript super switch throws throw try typealias unowned var weak where while willSet"), lit: words("true false nil"), types: words("Int Int8 Int16 Int32 Int64 UInt UInt8 UInt16 UInt32 UInt64 Double Float Bool String Character Array Dictionary Set Optional Any AnyObject Void"), caps: true, fn: true, at: true },
+    lua: { line: "--", longCom: true, q: "\"'", kw: words("and break do else elseif end for function goto if in local not or repeat return then until while"), lit: words("true false nil"), fn: true },
+    dockerfile: { hash: true, q: "\"'", ci: true, dollar: true, kwStart: true, kw: words("from run cmd label maintainer expose env add copy entrypoint volume user workdir arg onbuild stopsignal healthcheck shell"), lit: new Set() },
+    makefile: { hash: true, mkvar: true, lineKey: ":", kw: words("ifeq ifneq ifdef ifndef else endif include -include sinclude define endef export unexport override private vpath"), lit: new Set(), q: "" },
   };
-  const ALIAS = { javascript: "js", jsx: "js", mjs: "js", cjs: "js", ts: "js", typescript: "js", tsx: "js", mts: "js", cts: "js", jsonc: "json", json5: "json", python: "py", py3: "py", bash: "sh", shell: "sh", zsh: "sh", console: "sh", shellscript: "sh", golang: "go", rs: "rust", scss: "css", less: "css", yml: "yaml", htm: "html", xml: "html", svg: "html", vue: "html", patch: "diff" };
+  const ALIAS = { javascript: "js", jsx: "js", mjs: "js", cjs: "js", ts: "js", typescript: "js", tsx: "js", mts: "js", cts: "js", jsonc: "json", json5: "json", python: "py", py3: "py", bash: "sh", shell: "sh", zsh: "sh", console: "sh", shellscript: "sh", golang: "go", rs: "rust", scss: "css", less: "css", yml: "yaml", htm: "html", xml: "html", svg: "html", vue: "html", patch: "diff",
+    kt: "kotlin", kts: "kotlin", h: "c", "c++": "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", hxx: "cpp", cs: "csharp", "c#": "csharp", rb: "ruby", docker: "dockerfile", containerfile: "dockerfile", make: "makefile", mk: "makefile", mak: "makefile", gnumakefile: "makefile", psql: "sql", mysql: "sql", sqlite: "sql", postgresql: "sql", plsql: "sql" };
   /** Canonical highlighter id for a fence info string ("TS" -> "js"), or "" (no highlighting). Own keys only. */
   function hlLang(name) {
     const n = String(name || "").toLowerCase();
     const id = Object.hasOwn(ALIAS, n) ? ALIAS[n] : n;
     return Object.hasOwn(LANGS, id) || id === "html" || id === "diff" ? id : "";
   }
-  const EXT = { js: "js", jsx: "js", mjs: "js", cjs: "js", ts: "js", tsx: "js", mts: "js", cts: "js", json: "json", jsonc: "json", py: "py", sh: "sh", bash: "sh", zsh: "sh", go: "go", rs: "rust", css: "css", scss: "css", less: "css", html: "html", htm: "html", xml: "html", svg: "html", vue: "html", diff: "diff", patch: "diff", yaml: "yaml", yml: "yaml", sql: "sql" };
-  /** Highlighter id for a file path by its extension ("src/a.ts" -> "js"), or "". */
+  const EXT = { js: "js", jsx: "js", mjs: "js", cjs: "js", ts: "js", tsx: "js", mts: "js", cts: "js", json: "json", jsonc: "json", py: "py", sh: "sh", bash: "sh", zsh: "sh", go: "go", rs: "rust", css: "css", scss: "css", less: "css", html: "html", htm: "html", xml: "html", svg: "html", vue: "html", diff: "diff", patch: "diff", yaml: "yaml", yml: "yaml", sql: "sql",
+    java: "java", kt: "kotlin", kts: "kotlin", c: "c", h: "c", cpp: "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", hxx: "cpp", cs: "csharp", php: "php", rb: "ruby", rake: "ruby", gemspec: "ruby", toml: "toml", swift: "swift", lua: "lua", dockerfile: "dockerfile", mk: "makefile", mak: "makefile" };
+  // files known by their name, not an extension (pi-pocket (MIT) web/highlight.js matches dockerfile the same way)
+  const NAMED = [[/^(?:docker|container)file(?:\.[\w.-]+)?$/i, "dockerfile"], [/^(?:gnu)?makefile$/i, "makefile"], [/^(?:gemfile|rakefile|podfile|vagrantfile)$/i, "ruby"]];
+  /** Highlighter id for a file path by its extension ("src/a.ts" -> "js") or its name ("Makefile"), or "". */
   function langFromPath(path) {
-    const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(path || ""));
+    const s = String(path || ""), name = s.slice(s.lastIndexOf("/") + 1);
+    for (const [re, id] of NAMED) if (re.test(name)) return id;
+    const m = /\.([A-Za-z0-9]{1,10})$/.exec(name);
     return m && Object.hasOwn(EXT, m[1].toLowerCase()) ? EXT[m[1].toLowerCase()] : "";
   }
   const IDENT = /[A-Za-z_$][\w$]*/y, IDENT_NO$ = /[A-Za-z_]\w*/y, WORD_DASH = /[A-Za-z_][\w-]*/y, HEX = /#[\da-fA-F]{3,8}\b/y;
   const NUM = /0[xX][\da-fA-F_]+[a-zA-Z]*|0[bBoO][\d_]+[a-zA-Z]*|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?[a-zA-Z%]*/y;
   const RUST_CHAR = /'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F]{1,6}\}|.)|[^\\'\n])'/y, LIFETIME = /'[A-Za-z_]\w*/y;
   const SH_VAR = /\$(?:\{[^}\n]{0,256}\}|[A-Za-z_]\w*|[0-9@#?*!$-])/y;
+  const MK_PREFIX = /(?:export|unexport|override|private)(?=[ \t])/y; // makefile: before "VAR = x" (highlight)
+  const MK_VAR = /\$(?:\([^)\n]{0,256}\)|\{[^}\n]{0,256}\}|[^\s])/y; // $(VAR) ${VAR} $@ $< $$
+  /** Whether the indentation before position i (on its line) has a tab. */
+  const tabIndented = (code, i) => { let b = i; while (b > 0 && (code[b - 1] === " " || code[b - 1] === "\t")) { if (code[b - 1] === "\t") return true; b--; } return false; };
   const isIdStart = (c) => (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
   const isDigit = (c) => c >= "0" && c <= "9";
 
@@ -514,14 +541,41 @@
     if (id === "diff") return diffSegs(code, emit, out);
     if (id === "html") return htmlSegs(code, emit, out);
     const L = LANGS[id], n = code.length;
-    let i = 0, depth = 0, lineStart = true; // depth: css braces; lineStart: only spaces / "- " since the last newline (yaml)
+    let i = 0, depth = 0, lineStart = true; // depth: css braces / toml's open array "["s; lineStart: only spaces / "- " since the last newline (yaml, pre, lineKey, kwStart)
     const toEol = (from) => { const e = code.indexOf("\n", from); return e < 0 ? n : e; };
     while (i < n) {
       const c = code[i];
       if (c === "\n") { emit("", c); i++; lineStart = true; continue; }
       if (c === " " || c === "\t") { emit("", c); i++; continue; }
+      // a C preprocessor line / a toml [table] header (both only as a line's first token, the rest of the line at most).
+      // A toml header: outside any array value (depth 0: "  [1, 2]," inside "a = [ ... ]" is a row) with only spaces or a
+      // comment after its "]" / "]]"; anything else falls through to plain punctuation.
+      if (L.pre && c === "#" && lineStart) { const e = toEol(i); emit("meta", code.slice(i, e)); i = e; lineStart = false; continue; }
+      if (L.lineKey === "=" && c === "[" && lineStart && depth === 0) {
+        const e = toEol(i); let r = i + 1;
+        while (r < e && code[r] !== "]") r++;
+        const end = r >= e ? e : code[r + 1] === "]" ? r + 2 : r + 1;
+        if (/^[ \t]*(#|$)/.test(code.slice(end, e))) { emit("meta", code.slice(i, end)); i = end; lineStart = false; continue; }
+      }
+      // makefile: "export" / "unexport" / "override" / "private" before an assignment is a keyword; lineStart stays set so
+      // the rest of the line is scanned as a "VAR :=" / "target:" line below
+      if (L.mkvar && lineStart && !tabIndented(code, i)) { MK_PREFIX.lastIndex = i; const m = MK_PREFIX.exec(code); if (m) { emit("kw", m[0]); i += m[0].length; continue; } }
+      // "key =" (toml) / "target:" or "VAR :=" (makefile) at a line's start: one scan of this line, as yaml's keys below
+      if (L.lineKey && lineStart && /[\w.-]/.test(c) && !(L.mkvar && tabIndented(code, i))) { // a tab: a recipe line
+        let k = i;
+        while (k < n && /[\w.\-/% ]/.test(code[k])) k++;
+        const d = code[k], d1 = code[k + 1];
+        const cls = L.lineKey === "=" ? (d === "=" ? "prop" : "")
+          : d === ":" && d1 !== "=" && !(d1 === ":" && code[k + 2] === "=") ? "fn" : d === "=" || ("?+:!".includes(d || "x") && (d1 === "=" || (d1 === ":" && code[k + 2] === "="))) ? "var" : "";
+        let e = k; while (e > i && code[e - 1] === " ") e--;
+        if (cls && e > i) { emit(cls, code.slice(i, e)); emit("", code.slice(e, k)); i = k; lineStart = false; continue; }
+      }
+      // lua: --[[ block ]] comments and [[ long ]] strings (no "=" levels)
+      if (L.longCom && c === "-" && code.startsWith("--[[", i)) { const e = code.indexOf("]]", i + 4); const end = e < 0 ? n : e + 2; emit("com", code.slice(i, end)); i = end; continue; }
+      if (L.longCom && c === "[" && code[i + 1] === "[") { const e = code.indexOf("]]", i + 2); const end = e < 0 ? n : e + 2; emit("str", code.slice(i, end)); i = end; lineStart = false; continue; }
       // comments ("#" only at the start or after whitespace: "a#b" and URLs' fragments are not comments)
       if (L.line && code.startsWith(L.line, i)) { const e = toEol(i); emit("com", code.slice(i, e)); i = e; continue; }
+      if (L.hash && c === "#" && id === "php" && code[i + 1] === "[") { emit("meta", "#["); i += 2; lineStart = false; continue; } // a PHP 8 #[Attribute]
       if (L.hash && c === "#" && (i === 0 || /\s/.test(code[i - 1]) || (id === "sh" && ";|&(".includes(code[i - 1])))) { const e = toEol(i); emit("com", code.slice(i, e)); i = e; continue; }
       if (L.block && c === "/" && code[i + 1] === "*") { const e = code.indexOf("*/", i + 2); const end = e < 0 ? n : e + 2; emit("com", code.slice(i, end)); i = end; continue; }
       // strings
@@ -539,11 +593,11 @@
           }
           end = Math.min(k, n);
         }
-        const s = code.slice(i, end);
+        const s = code.slice(i, end), first = lineStart;
         lineStart = false;
         // a JSON / YAML key: the string followed by ":" (the whitespace between is peeked, not consumed: scanned at most twice)
         let j = end; while (j < n && (code[j] === " " || code[j] === "\t")) j++;
-        emit((L.key || L.yaml) && code[j] === ":" ? "prop" : "str", s); i = end; continue;
+        emit(((L.key || L.yaml) && code[j] === ":") || (first && L.lineKey === "=" && code[j] === "=") ? "prop" : "str", s); i = end; continue;
       }
       if (L.rustq && c === "'") { // 'x' / '\n' is a char, 'a a lifetime
         RUST_CHAR.lastIndex = i; let m = RUST_CHAR.exec(code);
@@ -552,6 +606,7 @@
         if (m) { emit("meta", m[0]); i += m[0].length; continue; }
         emit("", c); i++; continue;
       }
+      if (L.mkvar && c === "$") { MK_VAR.lastIndex = i; const m = MK_VAR.exec(code); if (m) { emit("var", m[0]); i += m[0].length; lineStart = false; continue; } }
       if (L.dollar && c === "$") { SH_VAR.lastIndex = i; const m = SH_VAR.exec(code); if (m) { emit("var", m[0]); i += m[0].length; lineStart = false; continue; } }
       if (L.css) {
         if (c === "{") depth++; else if (c === "}") depth = Math.max(0, depth - 1);
@@ -576,7 +631,7 @@
           if (code[k] === ":" && (k + 1 === n || code[k + 1] === " " || code[k + 1] === "\n")) { emit("prop", code.slice(i, k)); i = k; lineStart = false; continue; }
         }
         if (L.css) cls = depth > 0 ? (after === ":" || (after === " " && code[i + w.length + 1] === ":") ? "prop" : "") : "tag";
-        else if (L.kw.has(key)) cls = "kw";
+        else if (L.kw.has(key) && (!L.kwStart || lineStart)) cls = "kw";
         else if (L.lit.has(key)) cls = "lit";
         else if (L.types && L.types.has(w)) cls = "type";
         else if (L.macro && after === "!") cls = "fn";
@@ -585,6 +640,7 @@
         emit(cls, w); i += w.length; lineStart = false; continue;
       }
       if (L.yaml && c === "-" && lineStart) { emit("", c); i++; continue; } // "- key: value" keeps lineStart
+      if (L.lineKey === "=") { if (c === "[") depth++; else if (c === "]") depth = Math.max(0, depth - 1); } // toml arrays
       emit("", c); i++; lineStart = false;
     }
     return out;
@@ -1935,6 +1991,18 @@
     if (i < 0) return step < 0 ? n - 1 : 0;
     return (i + step + n) % n;
   }
+  /** How long typed letters keep adding to a type-ahead jump (ms; pi-pocket (MIT) web/sheets/folder.js uses 800). */
+  const TYPE_AHEAD_MS = 800;
+  /**
+   * Type-ahead in a list (the folder picker): `key` added to the text typed within TYPE_AHEAD_MS (prev: the last
+   * result, or null), case-insensitive; index is the first name starting with the text, -1 for none.
+   * Returns { text, at, index } (keep it as the next prev).
+   */
+  function typeAhead(prev, key, now, names) {
+    const text = (prev && now - prev.at >= 0 && now - prev.at < TYPE_AHEAD_MS ? prev.text : "") + String(key).toLowerCase();
+    const index = (names || []).findIndex((n) => String(n).toLowerCase().startsWith(text));
+    return { text, at: now, index };
+  }
   /**
    * Why a message cannot be sent, from the next model's state (/api/me provider.modelState or the session's
    * /model state), the number of configured providers and whether there is a model at all (a default whose provider was
@@ -2857,7 +2925,7 @@
   }
 
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
-    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
+    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,
