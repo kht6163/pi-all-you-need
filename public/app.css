@@ -176,6 +176,15 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .earlier-btn:hover:not(:disabled){ background:var(--surface-2); color:var(--fg); }
 .earlier-btn:disabled{ opacity:.6; cursor:default; }
 .earlier-btn .i{ width:14px; height:14px; }
+/* a fork's lineage (Stage 2.3e): "Forked from <title>" above the transcript, a link to the source */
+.col.forked{ padding-bottom:0; }
+.forked[hidden]{ display:none; }
+.forked:not([hidden]) ~ .col{ padding-top:var(--s-3); }
+.forked{ gap:0; }
+.forked-line{ align-self:center; display:inline-flex; align-items:center; gap:6px; max-width:100%; font-size:13px; color:var(--fg-muted); }
+.forked-line .i{ width:14px; height:14px; flex:none; }
+.forked-link{ color:inherit; text-decoration:underline; text-underline-offset:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.forked-link:hover{ color:var(--fg); }
 /* a column: attachment row (thumbnails / file chips) above the bubble, both right-aligned */
 .msg-user{ display:flex; flex-direction:column; align-items:flex-end; margin:var(--s-2) 0; }
 .attach-row{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--s-2); max-width:85%; margin-bottom:var(--s-1); }
@@ -766,10 +775,10 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .proj-opt-check{ color:var(--accent); }
 .proj-menu [aria-disabled=true]{ opacity:.55; cursor:not-allowed; }
 /* the "Own git worktree" option (menuitemcheckbox): a box that is ticked while on */
-.proj-menu .wt-opt .wt-box{ display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; flex:none; border:1.5px solid var(--fg-muted); border-radius:4px; }
-.proj-menu .wt-opt .wt-box .i{ width:12px; height:12px; stroke-width:3; visibility:hidden; }
-.proj-menu .wt-opt[aria-checked=true] .wt-box{ background:var(--primary); border-color:var(--primary); color:var(--primary-fg); }
-.proj-menu .wt-opt[aria-checked=true] .wt-box .i{ visibility:visible; }
+.fork-menu .wt-opt .wt-box, .proj-menu .wt-opt .wt-box{ display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; flex:none; border:1.5px solid var(--fg-muted); border-radius:4px; }
+.fork-menu .wt-opt .wt-box .i, .proj-menu .wt-opt .wt-box .i{ width:12px; height:12px; stroke-width:3; visibility:hidden; }
+.fork-menu .wt-opt[aria-checked=true] .wt-box, .proj-menu .wt-opt[aria-checked=true] .wt-box{ background:var(--primary); border-color:var(--primary); color:var(--primary-fg); }
+.fork-menu .wt-opt[aria-checked=true] .wt-box .i, .proj-menu .wt-opt[aria-checked=true] .wt-box .i{ visibility:visible; }
 .menu-sep{ height:1px; margin:4px 2px; background:var(--border); }
 /* topbar chip: the square and the name (square only below 600px) */
 .proj-chip{ display:inline-flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; max-width:32%; height:28px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); font-size:13px; color:var(--fg-muted); }
@@ -909,6 +918,7 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .wt-pill .i{ width:12px; height:12px; }
 .wt-branch{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; } /* shown on phones too (a title is not reachable by touch): cut with an ellipsis */
 .s-wt{ width:12px; height:12px; color:var(--fg-muted); }
+.s-fork{ width:12px; height:12px; flex:none; color:var(--fg-muted); }
 .instr-chip:hover, .instr-chip:focus-visible{ color:var(--fg); }
 @media (max-width: 599px){
   .sp-main{ flex-wrap:wrap; }
@@ -917,9 +927,9 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 }
 /* a finished answer's actions (Copy), under it; quiet until hovered or focused on a pointer device */
 .answer-actions{ display:flex; gap:var(--s-1); margin-top:var(--s-1); }
-.ans-copy{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; color:var(--fg-subtle); }
-.ans-copy:hover, .ans-copy:focus-visible{ background:var(--surface-2); color:var(--fg); }
-.ans-copy .i{ width:14px; height:14px; }
+.ans-copy, .ans-fork{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; color:var(--fg-subtle); }
+.ans-copy:hover, .ans-copy:focus-visible, .ans-fork:hover, .ans-fork:focus-visible{ background:var(--surface-2); color:var(--fg); }
+.ans-copy .i, .ans-fork .i{ width:14px; height:14px; }
 /* a message's time (Stage 2.3c): small and subtle, under a user bubble and in an answer's action bar */
 .msg-time{ font-size:12px; color:var(--fg-subtle); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .answer-actions .msg-time{ align-self:center; padding:0 var(--s-1); }
@@ -927,6 +937,8 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 @media (hover: hover){
   .answer-actions{ opacity:0; transition:opacity var(--dur) var(--ease); }
   .msg-assistant:hover > .answer-actions, .answer-actions:focus-within{ opacity:1; }
+  /* while its fork menu is open (focus and pointer are in the menu, outside the answer) the bar stays */
+  .answer-actions:has([aria-expanded="true"]){ opacity:1; }
   .msg-user > .msg-time{ opacity:0; transition:opacity var(--dur) var(--ease); }
   .msg-user:hover > .msg-time{ opacity:1; }
 }

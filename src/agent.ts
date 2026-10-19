@@ -39,12 +39,15 @@ export const context = BACKGROUND_CONTEXT;
 //   An older binary ignores it and runs such a session in its workspace (README "Downgrade").
 // - worktree: the session's own git worktree (Stage 2.3b, worktrees.ts) {path, branch, source}; the conversation's cwd
 //   is then its path (inside the project root). Removed (Remove worktree) or absent: the cwd is the project root.
+// - forkedFrom: the session it was forked from (Stage 2.3e, forkSession) {sessionId, entryId}: its history is that
+//   session's through entry entryId. Absent: not a fork.
 // - stoppedTasks: the generation tasks the user stopped (stopSession; the last STOPPED_KEEP), so summarize says
 //   "Stopped." only for a Stop that happened. Absent (sessions stopped before Stage 2.2a's fix): those cut-off answers
 //   read as cut_off.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 export type SessionWorktree = { path: string; branch: string; source: string };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree }>({
+export type ForkedFrom = { sessionId: string; entryId: number };
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -356,7 +359,7 @@ export function normalizeTitle(raw: unknown): string {
 // after the title was stored is masked too, so nothing leaves the server unmasked.
 // `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
 type ProjectOfFn = (m: any) => string;
-const rowOf = (of: ProjectOfFn, id: string, m: any) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m) });
+const rowOf = (of: ProjectOfFn, id: string, m: any) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m) });
 /** The session's list row (as GET /api/sessions shows it). */
 export async function sessionRow(agent: Agent, conv: any) {
   return rowOf(agent.projectOf, String(conv.id), await agent.harness.snapshot(SessionMeta, conv.id, context));
@@ -364,6 +367,11 @@ export async function sessionRow(agent: Agent, conv: any) {
 /** A session's worktree for the browser (rows, /state): the branch (masked like any repository text), or nothing. */
 export const worktreeField = (m: any): { worktree?: { branch: string } } =>
   m?.worktree && typeof m.worktree.branch === "string" ? { worktree: { branch: maskAll(m.worktree.branch) } } : {};
+/** A fork's source for the browser (rows): {sessionId, entryId}, or nothing. */
+export const forkedField = (m: any): { forkedFrom?: ForkedFrom } => {
+  const f = m?.forkedFrom;
+  return f && typeof f.sessionId === "string" && Number.isSafeInteger(f.entryId) ? { forkedFrom: { sessionId: f.sessionId, entryId: f.entryId } } : {};
+};
 /** A session of the old default project: no stored projectId, or "default" (legacy.ts). */
 export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "string" && m.projectId && m.projectId !== "default");
 /**
@@ -792,6 +800,93 @@ export async function detachWorktree(conv: any, root: string, wt: SessionWorktre
   await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: wt.branch, at: Date.now() } } }, context);
 }
 
+/**
+ * A refused fork (POST /api/sessions/:id/fork): 404 no_such_entry (not an entry of this session's history), 400
+ * not_forkable (not one of the assistant's finished answers), 404 no such session (SessionGone covers it otherwise).
+ */
+export class ForkRefused extends Error {
+  constructor(message: string, readonly code: string, readonly status: number) { super(message); }
+}
+/** An answer a fork may end with: one that called no tools (a fork ending in a call would wait for its results). */
+const isForkable = (message: any): boolean =>
+  message?.role === "assistant" && message.stopReason !== "toolUse" && !(message.content ?? []).some((p: any) => p?.type === "toolCall");
+/**
+ * The entry a fork of `conv` ends with: one of its visible entries (its own, or one it inherited as a fork; entries()
+ * is fork-aware, so another session's entry is never found), an assistant answer that called no tools. ForkRefused
+ * otherwise.
+ */
+export async function forkPoint(conv: any, entryId: number): Promise<any> {
+  if (!Number.isSafeInteger(entryId) || entryId < 1) throw new ForkRefused("invalid entryId", "bad_entry", 400);
+  const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
+  const entry = page.items?.[0];
+  if (!entry || Number(entry.id) !== entryId) throw new ForkRefused("no such message in this session", "no_such_entry", 404);
+  if (entry.kind !== "pi.assistant" || !isForkable(entry.model?.[0])) throw new ForkRefused("fork from one of the assistant's finished answers", "not_forkable", 400);
+  return entry;
+}
+/** The " (fork)" a fork's title ends with; the source's title is cut so the whole fits TITLE_MAX. */
+const FORK_SUFFIX = " (fork)";
+export const forkTitle = (title: string): string => `${maskAll(title || "(untitled)").slice(0, TITLE_MAX - FORK_SUFFIX.length)}${FORK_SUFFIX}`;
+/**
+ * Fork session `src` at its entry `entryId` (Stage 2.3e; adapted from pi-pocket (MIT) commands.ts fork): a new
+ * session of the same project whose history is the source's through that entry (pi-durable conv.fork: the entries
+ * stay the parent's, the agent document as of the entry: its model, thinking level, instructions). Its meta is new
+ * (SessionMeta forks "initial"): title "<title> (fork)", forkedFrom, the source's project (resolved: a session of the
+ * old default project has none stored), its model choice (modelSet / ownModel: else the default would replace the
+ * inherited model on the first send) and stoppedTasks (inherited stopped answers keep saying "Stopped."). Its cwd is
+ * the project root `root.path`, also when the source works in a worktree: meta.worktree and a worktree cwd go together
+ * (the pill, Remove worktree, the source's delete removing the folder), so a fork gets a worktree of its own or none
+ * (the route makes it, attachWorktree). The caller checked the project (projects.exclusive) and forkPoint.
+ */
+export async function forkSession(agent: Agent, src: any, entryId: number, root: { id: string; path: string }) {
+  const meta: any = await agent.harness.snapshot(SessionMeta, src.id, context);
+  if (!meta?.createdAt || meta.deletedAt) throw new SessionGone("no such session");
+  const now = Date.now();
+  const forked = await src.fork(entryId, {
+    ownership: { kind: "ownerless" },
+    agent: { cwd: root.path },
+    init: async (tx: any, id: any) => {
+      Object.assign(await tx.doc(SessionMeta, id), {
+        title: forkTitle(meta.title ?? ""), createdAt: now, updatedAt: now,
+        ...(root.id ? { projectId: root.id } : {}),
+        forkedFrom: { sessionId: String(src.id), entryId },
+        ...(meta.modelSet ? { modelSet: true } : {}),
+        ...(meta.ownModel ? { ownModel: structuredClone(meta.ownModel) } : {}),
+        ...(Array.isArray(meta.stoppedTasks) && meta.stoppedTasks.length ? { stoppedTasks: [...meta.stoppedTasks] } : {}),
+      });
+    },
+  }, context);
+  return forked;
+}
+/**
+ * A fork's source for /state: {sessionId, entryId, title (display-masked; "" when untitled), gone (deleted, or no
+ * longer a piayn session)}; undefined when the session is not a fork.
+ */
+export async function forkedFromInfo(agent: Agent, conv: any): Promise<(ForkedFrom & { title: string; gone: boolean }) | undefined> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  const f = forkedField(meta).forkedFrom;
+  if (!f) return undefined;
+  const src = await getSession(agent, f.sessionId).catch(() => undefined);
+  const sm: any = src ? await agent.harness.snapshot(SessionMeta, src.id, context).catch(() => undefined) : undefined;
+  return { ...f, title: sm ? maskAll(sm.title || "") : "", gone: !src };
+}
+
+/**
+ * `id` is one of the sessions `conv` was forked from (its source, the source's source, ...), deleted ones included (a
+ * delete is a tombstone: the meta stays). At most FORK_WALK_MAX steps, so a broken chain cannot loop.
+ */
+const FORK_WALK_MAX = 64;
+export async function isForkAncestor(agent: Agent, conv: any, id: string): Promise<boolean> {
+  let at = String(conv.id);
+  for (let i = 0; i < FORK_WALK_MAX; i++) {
+    const meta: any = await agent.harness.snapshot(SessionMeta, Number(at) as any, context).catch(() => undefined);
+    const f = forkedField(meta).forkedFrom;
+    if (!f || !/^\d+$/.test(f.sessionId)) return false;
+    if (f.sessionId === id) return true;
+    at = f.sessionId;
+  }
+  return false;
+}
+
 /** How many stopped generation tasks a session's meta remembers (stoppedTasks); older ones read as cut_off. */
 export const STOPPED_KEEP = 50;
 
@@ -1014,6 +1109,15 @@ export async function withdrawQueued(conv: any, id?: number): Promise<number> {
 const textOf = (content: any) => typeof content === "string" ? content
   : (content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
 /**
+ * The session whose uploads folder holds an attachment: the <id> of its stored path <prefix>/<id>/<name> (either
+ * prefix). A fork's inherited messages hold the source's files (Stage 2.3e), so the thumbnail URL names that session
+ * (GET /uploads/<name>?from=<owner>, allowed for the fork's ancestors only). Nothing for a path of another shape.
+ */
+export const uploadOwner = (a: any): { owner?: string } => {
+  const m = typeof a?.path === "string" ? /(?:^|\/)(\d{1,15})\/([^/]+)$/.exec(a.path) : null;
+  return m && m[2] === a.name ? { owner: m[1] } : {};
+};
+/**
  * A user item for the UI. A message with attachments (entry kind piayn.user) shows only what the user typed (its first
  * text part, when userText says there was one) plus the references from the entry data: the note for the model and
  * the image parts never go into state (image base64 would be resent on every change).
@@ -1025,6 +1129,7 @@ const userItem = (content: any, entry: any) => {
   const text = data.userText ? (typeof content === "string" ? content : String(first?.text ?? "")) : "";
   const attachments = (Array.isArray(data.attachments) ? data.attachments : []).slice(0, MAX_ATTACHMENTS).map((a: any) => ({
     name: String(a?.name ?? ""), display: String(a?.display ?? a?.name ?? ""), size: Number(a?.size) || 0, mime: String(a?.mime ?? ""), image: a?.image === true, sent: a?.sent === true,
+    ...uploadOwner(a),
   }));
   return { type: "user", text, attachments };
 };
@@ -1157,15 +1262,18 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
     return opts.stopped?.has(Number(by)) ? "aborted" : "cut_off";
   };
   const assistant = (message: any, isLive: boolean, why?: string, src: Stamp = stamp(undefined, message)) => {
-    for (const part of message.content ?? []) {
-      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live: isLive, ...src });
+    // forkable: the last text of a stored answer that called no tools (POST /fork refuses the others, forkPoint)
+    const parts = message.content ?? [];
+    const last = !isLive && src.entryId !== undefined && isForkable(message) ? parts.findLastIndex((p: any) => p.type === "text" && p.text) : -1;
+    parts.forEach((part: any, j: number) => {
+      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live: isLive, ...src, ...(j === last ? { forkable: true } : {}) });
       if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live: isLive, ...src });
       if (part.type === "toolCall") {
         const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "", ...src };
         tools.set(part.id, tool);
         items.push(tool);
       }
-    }
+    });
     if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}`, ...src });
     if (message.stopReason !== "aborted") return;
     if (why === "resumed") items.push({ type: "note", code: "resumed", text: "Answer was cut off by a server restart; it was requested again.", ...src });

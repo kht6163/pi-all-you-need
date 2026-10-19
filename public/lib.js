@@ -1097,11 +1097,16 @@
   }
   /** The server's stored-name rule (STORED_NAME in src/upload.ts): an ASCII slug, safe in a URL path as it is. */
   const STORED_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-  /** The thumbnail URL of a stored upload; undefined unless the id and the name pass the server's rules (a URL is never built from unchecked text). */
-  function uploadUrl(sessionId, name) {
+  /**
+   * The thumbnail URL of a stored upload; undefined unless the id and the name pass the server's rules (a URL is never
+   * built from unchecked text). `owner`: the session whose folder holds the file (state items: a fork's inherited
+   * messages hold the source's files), as ?from=<owner> when it is another session (the server allows ancestors only).
+   */
+  function uploadUrl(sessionId, name, owner) {
     const id = String(sessionId ?? "");
     if (!/^\d+$/.test(id) || typeof name !== "string" || !STORED_NAME.test(name)) return undefined;
-    return `/api/sessions/${id}/uploads/${name}`;
+    const from = typeof owner === "string" && /^\d{1,15}$/.test(owner) && owner !== id ? `?from=${owner}` : "";
+    return `/api/sessions/${id}/uploads/${name}${from}`;
   }
   /**
    * The attachments of a sent user message (state item.attachments): images as thumbnails linking to the full image
@@ -1112,7 +1117,7 @@
     row.className = "attach-row";
     for (const a of Array.isArray(atts) ? atts : []) {
       const display = String(a?.display || a?.name || "");
-      const url = a?.image ? uploadUrl(sessionId, a.name) : undefined;
+      const url = a?.image ? uploadUrl(sessionId, a.name, a.owner) : undefined;
       if (url) {
         const link = doc.createElement("a");
         link.className = a.sent ? "att-img" : "att-img unsent";
@@ -1175,6 +1180,8 @@
     // worktree_unavailable is a deny.<code> key too (not_git, not_toplevel, not_main, no_commits)
     worktree_unavailable: "err.worktree_unavailable", worktree_failed: "err.worktree_failed", worktree_remove_failed: "err.worktree_remove_failed",
     no_worktree: "err.no_worktree", session_busy: "err.session_busy", bad_worktree: "err.bad_worktree",
+    // fork from an answer (POST /api/sessions/:id/fork)
+    not_forkable: "err.not_forkable", no_such_entry: "err.no_such_entry", bad_entry: "err.bad_entry",
   };
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
   function requestErrorText(code, message, params) {

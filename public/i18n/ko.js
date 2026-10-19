@@ -629,5 +629,19 @@
     "deny.not_toplevel": "git 저장소의 최상위 폴더가 아니에요",
     "deny.not_main": ".git이 폴더가 아니에요(다른 저장소의 워크트리나 서브모듈)",
     "deny.no_commits": "저장소에 커밋이 아직 없어요",
+    // 포크(Stage 2.3e): 답변에서 갈라지는 새 세션, 계보 표시
+    "fork.action": "포크", // SHORT
+    "fork.menu": "이 답변에서 포크",
+    "fork.here": "여기서 포크",
+    "fork.worktree": "별도 git 워크트리",
+    "fork.worktreeHint": "포크가 이 세션의 파일 상태에서 시작하는 자기만의 git 워크트리와 브랜치를 가져요",
+    "fork.from": "“{title}”에서 포크함",
+    "fork.fromGone": "삭제된 세션에서 포크함",
+    "fork.rowTitle": "{title}에서 포크함",
+    "fork.failed": "포크하지 못했어요: {error}",
+    "fork.fallback": "{error}. 워크트리 없이 포크했어요. 포크는 프로젝트 폴더에서 작업해요.",
+    "err.not_forkable": "도구를 호출하지 않은 답변에서만 포크할 수 있어요",
+    "err.no_such_entry": "이 세션에 그 메시지가 없어요",
+    "err.bad_entry": "잘못된 메시지 ID예요",
   };
 })(typeof window !== "undefined" ? window : globalThis);

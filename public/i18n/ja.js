@@ -615,5 +615,19 @@
     "deny.not_toplevel": "git リポジトリの最上位フォルダではありません",
     "deny.not_main": ".git がフォルダではありません（別のリポジトリのワークツリーかサブモジュール）",
     "deny.no_commits": "リポジトリにまだコミットがありません",
+    // フォーク（Stage 2.3e）：回答から分岐する新しいセッションと、その系譜
+    "fork.action": "フォーク", // SHORT
+    "fork.menu": "この回答からフォーク",
+    "fork.here": "ここからフォーク",
+    "fork.worktree": "専用の git ワークツリー",
+    "fork.worktreeHint": "フォークはこのセッションのファイルの状態から始まる専用の git ワークツリーとブランチを持ちます",
+    "fork.from": "「{title}」からフォーク",
+    "fork.fromGone": "削除されたセッションからフォーク",
+    "fork.rowTitle": "{title} からフォーク",
+    "fork.failed": "フォークできませんでした：{error}",
+    "fork.fallback": "{error}。ワークツリーなしでフォークしました。フォークはプロジェクトフォルダで作業します。",
+    "err.not_forkable": "フォークできるのはツールを呼び出していない回答だけです",
+    "err.no_such_entry": "このセッションにそのメッセージはありません",
+    "err.bad_entry": "無効なメッセージ ID です",
   };
 })(typeof window !== "undefined" ? window : globalThis);

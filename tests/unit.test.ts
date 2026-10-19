@@ -3548,7 +3548,8 @@ describe("Feature 3: uploads", () => {
       docs: { "pi.inbox": { items: [{ id: 41, mode: "followUp", content: content("later"), entry: { kind: "piayn.user", data: { userText: 1, attachments: [att] } } }] } },
     };
     const s = summarize(v);
-    const { path: _p, ...shown } = att; // the UI gets name/display/size/mime/image/sent (the path is uploads/<id>/<name>)
+    const { path: _p, ...rest } = att; // the UI gets name/display/size/mime/image/sent and owner (the <id> of uploads/<id>/<name>), not the path
+    const shown = { ...rest, owner: "3" };
     expect(s.items).toEqual([
       { type: "user", text: "look at this", attachments: [shown] },
       { type: "user", text: "", attachments: [shown, { name: "b.csv", display: "b.csv", size: 5, mime: "", image: false, sent: false }] },
@@ -3561,6 +3562,10 @@ describe("Feature 3: uploads", () => {
   test("lib.js: formatBytes, uploadUrl, attachmentList (DOM only), uploadErrorText, pasteName, title of an attachment-only message", () => {
     expect([0, 512, 1024, 12.3 * 1024, 1.5 * 1048576].map(UI.formatBytes)).toEqual(["0 B", "512 B", "1.0 KB", "12.3 KB", "1.5 MB"]);
     expect(UI.uploadUrl("12", "a.png")).toBe("/api/sessions/12/uploads/a.png");
+    // owner (a fork's inherited message: the source's file): ?from=<owner>, only for another, well-formed id
+    expect([UI.uploadUrl("12", "a.png", "7"), UI.uploadUrl("12", "a.png", "12"), UI.uploadUrl("12", "a.png", "7&x=1"), UI.uploadUrl("12", "a.png", 7)])
+      .toEqual(["/api/sessions/12/uploads/a.png?from=7", "/api/sessions/12/uploads/a.png", "/api/sessions/12/uploads/a.png", "/api/sessions/12/uploads/a.png"]);
+    expect(ser(UI.attachmentList(fakeDoc, "12", [{ name: "a.png", display: "a.png", image: true, sent: true, owner: "7" }]))).toContain('src="/api/sessions/12/uploads/a.png?from=7"');
     for (const [id, n] of [["12", "../x"], ["12", "a b"], ["12", ".hidden"], ["x", "a.png"], ["12", undefined]]) expect(UI.uploadUrl(id, n)).toBeUndefined();
     const row = UI.attachmentList(fakeDoc, "12", [
       { name: "a.png", display: "<b>shot</b>.png", image: true, sent: true, size: 70 },
@@ -4234,7 +4239,7 @@ describe("i18n (web UI languages)", () => {
     const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
     expect(htmlKeys.length).toBeGreaterThan(50);
     for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
-    const PREFIX = /^(login|sidebar|session|search|archived|sessions|group|time|menu|rename|archive|unarchive|delete|status|foot|model|provider|theme|topbar|pill|empty|chip|chat|queue|code|tool|diff|composer|send|stop|esc|setup|att|upload|error|meter|pv|lang|prov|flow|think|err|warn|project|picker|deny|color|settings|ctx|answer|thinking|log|export|live|note|worktree)\.[\w.]+$/;
+    const PREFIX = /^(login|sidebar|session|search|archived|sessions|group|time|menu|rename|archive|unarchive|delete|status|foot|model|provider|theme|topbar|pill|empty|chip|chat|queue|code|tool|diff|composer|send|stop|esc|setup|att|upload|error|meter|pv|lang|prov|flow|think|err|warn|project|picker|deny|color|settings|ctx|answer|thinking|log|export|live|note|worktree|fork)\.[\w.]+$/;
     for (const f of ["public/app.js", "public/lib.js"]) {
       const lits = [...readFileSync(join(ROOT, f), "utf8").matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter((x) => PREFIX.test(x));
       expect(lits.length).toBeGreaterThan(20);
@@ -4323,7 +4328,7 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
     // the English fallback texts: Stop promises no retry; assistant items carry no aborted flag (the note says why)
     const s1 = summarize({ entries: [user, a(2, cut, 7)], docs: {} }, st);
     expect(s1.items.find((i: any) => i.type === "note").text).toBe("Stopped.");
-    expect(s1.items.find((i: any) => i.type === "assistant")).toEqual({ type: "assistant", text: "partial", live: false, entryId: 2 }); // entryId: Stage 2.3c
+    expect(s1.items.find((i: any) => i.type === "assistant")).toEqual({ type: "assistant", text: "partial", live: false, entryId: 2, forkable: true }); // entryId: Stage 2.3c; forkable: 2.3e
     expect(summarize({ entries: [user, a(2, cut)], docs: {} }).items.find((i: any) => i.type === "note").text).toBe("Answer was cut off; it was not retried.");
   });
 

@@ -44,6 +44,7 @@
     <symbol id="i-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></symbol>
     <symbol id="i-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9"/></symbol>
     <symbol id="i-git-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+    <symbol id="i-git-fork" viewBox="0 0 24 24"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
     <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></symbol>
     <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
@@ -123,6 +124,8 @@
       <button type="button" role="menuitem" data-act="delete" class="danger"><svg class="i"><use href="#i-trash"/></svg><span data-i18n="menu.delete"></span></button>
     </div>
     <div id="project-menu" class="menu proj-menu" role="menu" data-i18n-aria-label="project.choose" hidden></div>
+    <!-- an answer's Fork button opens it (Stage 2.3e): the "Own git worktree" option and "Fork from here"; app.js fills it -->
+    <div id="fork-menu" class="menu fork-menu" role="menu" data-i18n-aria-label="fork.menu" hidden></div>
     <!-- one shared menu for the project group headers of the Projects view (the header's ⋯ opens it) -->
     <div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden>
       <button type="button" role="menuitem" data-act="settings"><svg class="i"><use href="#i-settings"/></svg><span data-i18n="project.openSettings"></span></button>
@@ -151,7 +154,7 @@
       <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile"></span></span>
       <button id="new-top" class="icon-btn only-mobile" data-i18n-aria-label="session.new" data-i18n-title="session.new"><svg class="i"><use href="#i-plus"/></svg></button>
     </header>
-    <section id="log" class="log view-chat"><div id="earlier" class="col earlier" hidden><button id="earlier-btn" class="earlier-btn" type="button"><svg class="i"><use href="#i-arrow-up"/></svg><span></span></button><div id="hist" class="hist"></div></div><div id="col" class="col"></div></section>
+    <section id="log" class="log view-chat"><div id="forked" class="col forked" hidden></div><div id="earlier" class="col earlier" hidden><button id="earlier-btn" class="earlier-btn" type="button"><svg class="i"><use href="#i-arrow-up"/></svg><span></span></button><div id="hist" class="hist"></div></div><div id="col" class="col"></div></section>
     <section class="empty view-empty">
       <div class="empty-inner">
         <div class="logo logo-lg">π</div>

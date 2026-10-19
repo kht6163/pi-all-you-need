@@ -616,5 +616,19 @@
     "deny.not_toplevel": "不是 git 仓库的顶层文件夹",
     "deny.not_main": ".git 不是文件夹（其他仓库的工作树或子模块）",
     "deny.no_commits": "仓库还没有提交",
+    // 分叉（Stage 2.3e）：从某条回答分出的新会话及其来源
+    "fork.action": "分叉", // SHORT
+    "fork.menu": "从这条回答分叉",
+    "fork.here": "从这里分叉",
+    "fork.worktree": "独立的 git 工作树",
+    "fork.worktreeHint": "分叉会获得自己的 git 工作树和分支，从此会话的文件状态开始",
+    "fork.from": "分叉自“{title}”",
+    "fork.fromGone": "分叉自已删除的会话",
+    "fork.rowTitle": "分叉自 {title}",
+    "fork.failed": "无法分叉：{error}",
+    "fork.fallback": "{error}。已在没有工作树的情况下分叉；分叉在项目文件夹中工作。",
+    "err.not_forkable": "只能从未调用工具的回答分叉",
+    "err.no_such_entry": "此会话中没有该消息",
+    "err.bad_entry": "无效的消息 ID",
   };
 })(typeof window !== "undefined" ? window : globalThis);

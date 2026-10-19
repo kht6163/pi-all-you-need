@@ -615,5 +615,19 @@
     "deny.not_toplevel": "Not the top folder of its git repository",
     "deny.not_main": "Its .git is not a folder (a worktree or submodule of another repository)",
     "deny.no_commits": "The repository has no commits yet",
+    // fork (Stage 2.3e): a new session that branches off at an answer, and its lineage
+    "fork.action": "Fork", // SHORT
+    "fork.menu": "Fork from this answer",
+    "fork.here": "Fork from here",
+    "fork.worktree": "Own git worktree",
+    "fork.worktreeHint": "The fork gets a git worktree and branch of its own, starting from this session's files",
+    "fork.from": "Forked from “{title}”",
+    "fork.fromGone": "Forked from a deleted session",
+    "fork.rowTitle": "Forked from {title}",
+    "fork.failed": "Could not fork: {error}",
+    "fork.fallback": "{error}. Forked without a worktree; the fork works in the project folder.",
+    "err.not_forkable": "Only an answer that called no tools can be forked",
+    "err.no_such_entry": "This session has no such message",
+    "err.bad_entry": "Invalid message id",
   };
 })(typeof window !== "undefined" ? window : globalThis);

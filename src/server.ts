@@ -1,11 +1,11 @@
 // HTTP server (Bun.serve): static UI, JSON API, SSE per session. Login (token -> cookie) only with --auth token; the
 // default (--auth off) has no login and relies on the bind/peer-address rules below (loopback or Tailscale only).
-import { chmodSync, existsSync, mkdirSync, rmSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, forkPoint, forkSession, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -1011,7 +1011,11 @@ export async function serve(opts: ServeOptions) {
           // into the address bar), so a foreign page cannot embed it (with auth off there is no cookie to stop it).
           const sfs = req.headers.get("sec-fetch-site");
           if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
-          const img = await uploads.readImage(up[1], up[2]); // sniffed again: only png/jpeg/gif/webp, never SVG
+          // ?from=<id>: an inherited message of a fork shows the source's file (state items say whose: owner). Only a
+          // session this one was forked from (its project, so the same uploads), never any other session's folder.
+          const from = url.searchParams.get("from");
+          if (from !== null && from !== up[1] && !(/^\d{1,15}$/.test(from) && await isForkAncestor(agent, conv, from))) return json(404, { error: "no such image" });
+          const img = await uploads.readImage(from ?? up[1], up[2]); // sniffed again: only png/jpeg/gif/webp, never SVG
           if (!img) return json(404, { error: "no such image" });
           return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": `inline; filename="${up[2]}"` } });
         }
@@ -1020,7 +1024,7 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry)(?:\/(\d{1,15}))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork)(?:\/(\d{1,15}))?$/.exec(url.pathname);
       if (!m || (m[3] !== undefined && m[2] !== "queue" && m[2] !== "entry") || (m[2] === "entry" && m[3] === undefined)) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
@@ -1081,7 +1085,8 @@ export async function serve(opts: ServeOptions) {
         const view = await conv.viewState(context);
         const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
         view.dispose?.();
-        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }) });
+        const forkedFrom = await forkedFromInfo(agent, conv);
+        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...(forkedFrom ? { forkedFrom } : {}) });
       }
       if (m[2] === "events" && req.method === "GET") {
         srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
@@ -1245,6 +1250,71 @@ export async function serve(opts: ServeOptions) {
           log(`session ${id}: worktree removed (branch ${maskAll(wt.branch)} kept)`);
           return json(200, { ok: true, branch: maskAll(wt.branch), session: await sessionRow(agent, conv) });
         } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          return codedError(e);
+        }
+      }
+      // Fork from an answer (Stage 2.3e; agent.ts forkSession): {entryId, worktree?} -> a new session of the same project
+      // whose history is this one's through that entry, titled "<title> (fork)", meta.forkedFrom. entryId: one of this
+      // session's stored answers that called no tools (400 bad_entry, 404 no_such_entry, 400 not_forkable). The project
+      // is checked as for a new session (409 project_unavailable), inside the store's exclusive section. worktree: true
+      // -> its own git worktree made from the source's folder (its worktree when it has one, else the root), with the
+      // same lock, checks and undo as POST /api/sessions. -> 201 {id, projectId, forkedFrom, worktree?, skipped?}.
+      if (m[2] === "fork" && req.method === "POST") {
+        const { body, error } = await smallJson(1024);
+        if (error) return error;
+        const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+        if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
+        const entryId = typeof obj.entryId === "number" ? obj.entryId : NaN;
+        try {
+          await forkPoint(conv, entryId);
+          const pid = await sessionProject(agent, conv);
+          if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
+          // the worktree's source: the source session's worktree while its folder exists, else the project root
+          const srcWt = await sessionWorktree(agent, conv);
+          const fromCwd = (p: { path: string }) => {
+            let ok = false;
+            try { ok = !!srcWt && statSync(srcWt.path).isDirectory() && srcWt.path.startsWith(p.path + "/"); } catch {}
+            return ok ? srcWt!.path : p.path;
+          };
+          if (obj.worktree) {
+            srv.timeout(req, 0); // as POST /api/sessions: git and the copy may take minutes
+            const p = projects.resolveChecked(pid);
+            await checkWorktreeSupport(sandboxes.get(p), p.path);
+          }
+          type Made = Awaited<ReturnType<typeof createWorktree>>;
+          const { forked, attached } = await projects.exclusive(async () => {
+            const p = projects.resolveChecked(pid);
+            const c = await forkSession(agent, conv, entryId, p);
+            projects.touch(p.id);
+            const fid = String(c.id);
+            const attached = !obj.worktree ? undefined : withSessionLock(fid, async (): Promise<Made> => {
+              let made: Made | undefined;
+              try {
+                made = await createWorktree(sandboxes.get(p), p.path, fid, fromCwd(p));
+                await attachWorktree(c, made.worktree, made.skipped.length);
+                return made;
+              } catch (e: any) {
+                if (made) await discardWorktree(sandboxes.get(p), p.path, made.worktree).catch(() => {});
+                await deleteSessionLocked(c).catch(() => {});
+                log(`session ${fid} (fork of ${id}): no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
+                if (e instanceof WorktreeError) throw e;
+                throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+              }
+            });
+            attached?.catch(() => {}); // awaited below
+            return { forked: c, attached };
+          });
+          const fid = String(forked.id), forkedFrom = { sessionId: id, entryId };
+          if (!attached) {
+            log(`session ${fid} forked from session ${id} at entry ${entryId}`);
+            return json(201, { id: fid, projectId: pid, forkedFrom });
+          }
+          const made = await attached;
+          log(`session ${fid} forked from session ${id} at entry ${entryId}, in a worktree on branch ${maskAll(made.worktree.branch)}`);
+          return json(201, { id: fid, projectId: pid, forkedFrom, worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
+        } catch (e) {
+          if (e instanceof ForkRefused) return json(e.status, { error: e.message, code: e.code });
           if (e instanceof SessionGone) return gone();
           return codedError(e);
         }

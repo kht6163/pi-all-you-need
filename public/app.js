@@ -196,6 +196,9 @@ try { const v = JSON.parse(localStorage.getItem("piayn.closedProjects") || "[]")
 const saveClosed = () => { try { localStorage.setItem("piayn.closedProjects", JSON.stringify([...closedProjects])); } catch {} };
 const sessionProjects = {}; // session id -> project id, for sessions not (yet) in a list: just created, or an #id older than the list
 const sessionWorktrees = {}; // session id -> its worktree {branch} (POST /api/sessions, /state), for sessions not (yet) in a list
+// session id -> the session it was forked from {sessionId, entryId, title?, gone?} (Stage 2.3e: POST /fork, /state), for
+// the lineage line when the row (which carries {sessionId, entryId} only) or the source's row is not known
+const sessionForks = {};
 // "Own git worktree" (Stage 2.3b; the project chooser's checkbox, remembered): every new session (New session, a
 // project's "+", the chooser, a first message or attachment, the picker's Open) gets a git worktree and branch of its own
 // where the project can have one; elsewhere a normal session (postSession), so the option never blocks a session
@@ -334,11 +337,15 @@ function sessionRow(s, now) {
   a.dataset.title = sessionTitle(s.title);
   const p = projectOfSession(s), pname = p ? projectLabel(p) : "";
   const wt = s.worktree && s.worktree.branch ? s.worktree.branch : "";
-  a.title = `${a.dataset.title}${pname ? ` · ${pname}` : ""}${wt ? ` · ${wt}` : ""} · #${s.id}${s.updatedAt ? ` · ${fullTime(s.updatedAt)}` : ""}`;
+  // a fork names its source (its title when the source is in a list, else its #id)
+  const fk = s.forkedFrom && s.forkedFrom.sessionId ? knownSessions().find((x) => x.id === s.forkedFrom.sessionId) : undefined;
+  const forked = s.forkedFrom && s.forkedFrom.sessionId ? t("fork.rowTitle", { title: fk ? sessionTitle(fk.title) : `#${s.forkedFrom.sessionId}` }) : "";
+  a.title = `${a.dataset.title}${pname ? ` · ${pname}` : ""}${wt ? ` · ${wt}` : ""}${forked ? ` · ${forked}` : ""} · #${s.id}${s.updatedAt ? ` · ${fullTime(s.updatedAt)}` : ""}`;
   if (s.id === current) a.setAttribute("aria-current", "page");
   const line = el("span", "s-line");
   if (p) { const sq = projSq(p); sq.title = pname; line.append(sq); }
   line.append(el("span", "s-title", a.dataset.title));
+  if (forked) line.append(icon("git-fork", "s-fork")); // (the source is in the link's tooltip)
   if (wt) line.append(icon("git-branch", "s-wt")); // (the branch is in the link's tooltip)
   a.append(line, el("span", "s-time", relTime(s.updatedAt, now)));
   a.onclick = (e) => { e.preventDefault(); leaveSettings(); openSession(s.id, a.dataset.title); setDrawer(false); };
@@ -465,9 +472,10 @@ async function refreshSessions() {
     history.replaceState(null, "", location.pathname + location.search);
   }
   renderSessions();
+  syncForked(); // the lineage line follows the lists (a source deleted meanwhile: /state is asked, see syncForked)
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
+  if (!current) { $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); syncForked(); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
 }
 // Keep "N minutes ago" current: only the time texts change, so focus, selection and the search box are untouched. The list is
 // rebuilt only when a session moves to another day group (after midnight) and nothing inside it has focus.
@@ -945,6 +953,7 @@ function forgetSession(id, render = true) {
   $("title").textContent = t("session.new");
   $("col").replaceChildren();
   resetEarlier(null);
+  syncForked();
   liveSeen = undefined; syncLiveTimer();
   $("meter").hidden = true;
   $("instr-chip").hidden = true;
@@ -979,6 +988,7 @@ function openSession(id, title) {
   renderAttachments(); // drafts are per session
   $("col").replaceChildren(); // a different session: start from an empty log
   resetEarlier(id);
+  syncForked(); // (the new session's line, or none, until its state arrives)
   liveSeen = undefined; syncLiveTimer(); // (its working row starts its own clock)
   stick = true;
   setView(true);
@@ -1099,15 +1109,26 @@ function fillAnswer(n, item) {
   let bar = n.querySelector(":scope > .answer-actions");
   if (item.live) { if (bar) bar.remove(); return; }
   // the answer's time sits in its action bar, after Copy (quiet like the bar); rebuilt when the time or locale changes
-  const at = item.at || 0;
-  if (bar && bar.__at !== at) { bar.remove(); bar = null; }
+  const at = item.at || 0, forkable = !!item.forkable && typeof item.entryId === "number";
+  n.__entryId = item.entryId;
+  if (bar && (bar.__at !== at || bar.__fork !== forkable)) { bar.remove(); bar = null; }
   if (!bar) {
     bar = el("div", "answer-actions");
     bar.__at = at;
+    bar.__fork = forkable;
     const b = el("button", "ans-copy");
     b.type = "button";
     b.append(icon("copy"), el("span"));
     bar.append(b);
+    // Fork (Stage 2.3e): a stored answer that called no tools; opens #fork-menu (the worktree option, Fork from here)
+    if (forkable) {
+      const f = el("button", "ans-fork");
+      f.type = "button";
+      f.setAttribute("aria-haspopup", "menu");
+      f.setAttribute("aria-expanded", "false");
+      f.append(icon("git-fork"), el("span"));
+      bar.append(f);
+    }
     const when = timeNode(at);
     if (when) bar.append(when);
     n.append(bar);
@@ -1121,6 +1142,8 @@ function fillAnswer(n, item) {
   b.title = t("answer.copy");
   b.setAttribute("aria-label", t("answer.copy"));
   b.querySelector("span").textContent = t("code.copy");
+  const f = bar.querySelector(".ans-fork");
+  if (f) { f.title = t("fork.menu"); f.setAttribute("aria-label", t("fork.menu")); f.querySelector("span").textContent = t("fork.action"); }
 }
 // Reasoning: a <details> open while it streams with nothing after it yet (PiaynLib.thinkingOpen, as item.open), folded
 // once the answer starts, unless the user toggled it. Settings > General > Thinking hides it altogether (a root class).
@@ -1189,6 +1212,8 @@ $("log").addEventListener("click", async (e) => {
   if (full) { showFullOutput(full); return; }
   const w = e.target.closest(".q-withdraw");
   if (w) { if (!w.disabled && current) withdraw(`queue/${w.dataset.qid}`, w, false); return; }
+  const fk = e.target.closest(".ans-fork");
+  if (fk) { openForkMenu(fk, fk.closest(".msg-assistant").__entryId); return; }
   const a = e.target.closest(".ans-copy");
   if (a) {
     const ok = await copyText(a.closest(".msg-assistant").__text || "");
@@ -1531,6 +1556,149 @@ async function fillEarlierGap(liveMin) {
   syncJump();
 }
 $("earlier-btn").onclick = () => loadEarlier();
+
+// ---- fork from an answer (Stage 2.3e; adapted from pi-pocket (MIT)). An answer's Fork button opens #fork-menu: "Fork
+// from here" and the "Own git worktree" option (starts as the new-session option, ownWorktree; a click toggles it for
+// this fork only). POST /api/sessions/:id/fork makes a new session of the same project with this one's history through
+// that answer; it opens at once. Keys and closing rules as the session menu (Esc is consumed: no Esc-Esc stop).
+let forkWorktree = false;
+const forkMenuItems = () => [...$("fork-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];
+function closeForkMenu(refocus) {
+  const m = $("fork-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  const btn = m.__btn;
+  m.__btn = null;
+  removeEventListener("pointerdown", forkMenuOutside, true);
+  if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
+}
+function forkMenuOutside(e) { const m = $("fork-menu"); if (!m.contains(e.target) && !(m.__btn && m.__btn.contains(e.target))) closeForkMenu(false); }
+function openForkMenu(btn, entryId) {
+  const m = $("fork-menu");
+  if (!m.hidden && m.__btn === btn) { closeForkMenu(true); return; } // the same button again: toggle
+  closeForkMenu(false); closeMenu(false); closeProjectMenu(false);
+  if (!current || typeof entryId !== "number") return;
+  forkWorktree = ownWorktree;
+  const go = el("button");
+  go.type = "button";
+  go.setAttribute("role", "menuitem");
+  go.dataset.act = "fork";
+  go.append(icon("git-fork"), el("span", "", t("fork.here")));
+  const wt = el("button", "wt-opt");
+  wt.type = "button";
+  wt.setAttribute("role", "menuitemcheckbox");
+  wt.setAttribute("aria-checked", String(forkWorktree));
+  wt.dataset.act = "worktree";
+  wt.title = t("fork.worktreeHint");
+  const box = el("span", "wt-box");
+  box.append(icon("check"));
+  wt.append(box, el("span", "", t("fork.worktree")));
+  m.replaceChildren(go, el("div", "menu-sep"), wt);
+  m.__btn = btn; m.__sid = current; m.__entry = entryId;
+  m.hidden = false;
+  // position:fixed under the button, kept inside the viewport (opens upwards when there is no room below)
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+  let top = r.bottom + 4;
+  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  m.style.top = `${top}px`;
+  btn.setAttribute("aria-expanded", "true");
+  addEventListener("pointerdown", forkMenuOutside, true);
+  go.focus();
+}
+$("fork-menu").addEventListener("keydown", (e) => {
+  const items = forkMenuItems(), i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeForkMenu(true); }
+  else if (e.key === "Tab") { e.preventDefault(); closeForkMenu(true); }
+});
+$("fork-menu").addEventListener("click", (e) => {
+  const b = e.target.closest('[role="menuitem"], [role="menuitemcheckbox"]'), m = $("fork-menu");
+  if (!b) return;
+  if (b.dataset.act === "worktree") { forkWorktree = !forkWorktree; b.setAttribute("aria-checked", String(forkWorktree)); return; }
+  const sid = m.__sid, entryId = m.__entry;
+  closeForkMenu(false);
+  if (sid) forkFrom(sid, entryId, forkWorktree);
+});
+$("log").addEventListener("scroll", () => closeForkMenu(false), { passive: true });
+addEventListener("resize", () => closeForkMenu(false));
+/**
+ * Fork session `sid` at its answer `entryId` and open the fork. With the worktree option, a project that cannot have a
+ * worktree (400 worktree_unavailable) gets a fork without one instead, and an info notice says why (as postSession).
+ */
+async function forkFrom(sid, entryId, worktree) {
+  const body = (wt) => JSON.stringify(wt ? { entryId, worktree: true } : { entryId });
+  let r;
+  try {
+    try { r = await api(`/api/sessions/${sid}/fork`, { method: "POST", body: body(worktree) }); } catch (err) {
+      if (!worktree || err.code !== "worktree_unavailable") throw err;
+      notice(() => t("fork.fallback", { error: requestErrorText(err.code, err.message, err.params) }), "info");
+      r = await api(`/api/sessions/${sid}/fork`, { method: "POST", body: body(false) });
+    }
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    notice(() => t("fork.failed", { error: requestErrorText(err.code, err.message, err.params) }));
+    return;
+  }
+  const id = String(r.id), src = knownSessions().find((x) => x.id === sid);
+  if (r.projectId) sessionProjects[id] = r.projectId;
+  if (r.worktree) sessionWorktrees[id] = r.worktree;
+  // no title here: while the source is listed its row names it; once it is not, /state says (title, or gone)
+  if (r.forkedFrom) sessionForks[id] = { ...r.forkedFrom };
+  setDrawer(false); leaveSettings();
+  openSession(r.id, src ? `${sessionTitle(src.title)} (fork)` : undefined);
+  if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
+  refreshSessions().catch(() => {});
+  return id;
+}
+/**
+ * The lineage of a fork whose source is in no list (deleted since, or older than the lists): /state says. One request
+ * at a time per fork; a failed one is asked again on the next sync. Its answer is `asked`: final for an unlisted source.
+ */
+const lineageAsked = new Set();
+function lookupLineage(id) {
+  if (lineageAsked.has(id)) return;
+  lineageAsked.add(id);
+  api(`/api/sessions/${id}/state`).then((r) => {
+    lineageAsked.delete(id);
+    if (r && r.forkedFrom) sessionForks[id] = { ...r.forkedFrom, asked: true };
+    if (current === id) syncForked();
+  }, () => { lineageAsked.delete(id); });
+}
+/**
+ * The line above the transcript of a fork: "Forked from “<title>”", a link to the source (#<id>), or "Forked from a
+ * deleted session". From the row (or sessionForks: the fork's POST answer, /state); the title from the source's row.
+ */
+function syncForked(state) {
+  const box = $("forked"), id = current;
+  // a /state answer given while the source was listed says nothing of a later delete (the source leaving the lists)
+  if (id && state && state.forkedFrom) sessionForks[id] = { ...state.forkedFrom, asked: !knownSessions().some((x) => x.id === state.forkedFrom.sessionId) };
+  const row = id ? knownSessions().find((x) => x.id === id) : undefined;
+  const f = id ? (row && row.forkedFrom) || sessionForks[id] : null;
+  if (!f || !f.sessionId) { if (!box.hidden) { box.hidden = true; box.replaceChildren(); box.__sig = ""; } return; }
+  const cached = sessionForks[id] && sessionForks[id].sessionId === f.sessionId ? sessionForks[id] : null;
+  const src = knownSessions().find((x) => x.id === f.sessionId);
+  if (!src && !(cached && (cached.asked || cached.gone))) lookupLineage(id);
+  const gone = !src && !!(cached && cached.gone);
+  const title = src ? sessionTitle(src.title) : cached && typeof cached.title === "string" ? sessionTitle(cached.title) : `#${f.sessionId}`;
+  const sig = I18N.locale() + JSON.stringify([id, f.sessionId, title, gone]);
+  if (box.__sig === sig && !box.hidden) return;
+  box.__sig = sig;
+  const line = el("div", "forked-line");
+  line.append(icon("git-fork"));
+  if (gone) line.append(el("span", "", t("fork.fromGone")));
+  else {
+    const a = el("a", "forked-link", t("fork.from", { title }));
+    a.href = `#${f.sessionId}`;
+    line.append(a);
+  }
+  box.replaceChildren(line);
+  box.hidden = false;
+}
 function render(state) {
   const log = $("log");
   queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
@@ -1556,6 +1724,7 @@ function render(state) {
   const loc = I18N.locale() + new Date().toDateString();
   reconcile($("col"), keys, items, items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
   syncEarlier(state);
+  syncForked(state);
   syncDayTimer();
   syncHeader(state);
   setView(items.length === 0);

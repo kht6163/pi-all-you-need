@@ -238,7 +238,7 @@ describe("UI wiring (source checks)", () => {
   const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
 
   test("index.html: the earlier column (button, #hist) above #col", () => {
-    expect(html).toMatch(/<section id="log"[^>]*><div id="earlier" class="col earlier" hidden><button id="earlier-btn"[^]*?<div id="hist" class="hist"><\/div><\/div><div id="col" class="col"><\/div><\/section>/);
+    expect(html).toMatch(/<section id="log"[^>]*><div id="forked" class="col forked" hidden><\/div><div id="earlier" class="col earlier" hidden><button id="earlier-btn"[^]*?<div id="hist" class="hist"><\/div><\/div><div id="col" class="col"><\/div><\/section>/);
   });
 
   test("app.js: history is fetched by the oldest entry shown, kept in #hist, the reading position kept; full output on the card", () => {
