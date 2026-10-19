@@ -1039,7 +1039,11 @@ async function renameSession(id, t) {
     syncHeader();
   } catch (err) { notice(() => t("rename.failed", { error: requestErrorText(err.code, err.message, err.params) })); }
 }
-async function archive(s, archived) {
+// Archiving says so in an info notice whose Undo brings the session back (Stage 2.5q, like pi-pocket's setArchived);
+// the notice goes after ARCHIVE_UNDO_MS unless another one replaced it. Unarchiving (and the undo itself) shows none.
+const ARCHIVE_UNDO_MS = 6000;
+let undoTimer = null;
+async function archive(s, archived, undo = true) {
   try {
     await api(`/api/sessions/${s.id}/archive`, { method: "POST", body: JSON.stringify({ archived }) });
   } catch (err) { notice(() => t(archived ? "archive.failed" : "unarchive.failed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
@@ -1047,6 +1051,12 @@ async function archive(s, archived) {
   archivedList = archived ? [{ ...s, archived: true }, ...archivedList.filter((x) => x.id !== s.id)] : archivedList.filter((x) => x.id !== s.id);
   if (archived) patchProjLists(s.id); // the per-project lists hold active sessions only
   await refreshSessions().catch(() => {}); // an archived current session stays open (the header shows the archived pill)
+  if (archived && undo) {
+    const action = { label: () => t("archive.undo"), run: () => archive(s, false, false) };
+    notice(() => t("archive.done", { title: sessionTitle(s.title) }), "info", action);
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => { if (noticeAction === action) notice(""); }, ARCHIVE_UNDO_MS);
+  }
 }
 // Export: GET /api/sessions/:id/export (the whole transcript as Markdown, display-masked) saved as a file named after
 // the session (PiaynLib.exportFileName) through a blob link; fetched, so a failure shows as a notice instead of a page.
@@ -1067,7 +1077,13 @@ async function exportSession(s) {
 }
 let deleting = null; // the session this tab is deleting: its own `gone` event shows no notice
 async function removeSession(s) {
-  if (!confirm(t(s.id === current && busy ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) }))) return;
+  const ok = await confirmDanger({
+    title: () => t("delete.title"),
+    body: () => [["cf-warn", t(s.id === current && busy ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) })]],
+    ok: () => t("menu.delete"),
+    cancel: () => t("ctx.cancel"),
+  });
+  if (!ok) return;
   deleting = s.id;
   try { await api(`/api/sessions/${s.id}/delete`, { method: "POST" }); } catch (err) { notice(() => t("delete.failed", { error: err.message })); return; } finally { deleting = null; }
   forgetSession(s.id);
@@ -3557,9 +3573,21 @@ $("pv-models").addEventListener("change", async (e) => {
   if (rowsLocked()) { markSelected(prev); return; }
   const msg = $("pv-model-msg");
   const info = ((provider && provider.models) || []).find((m) => m.id === id);
-  if (info && info.hidden && !confirm(t("pv.hiddenConfirm", { model: modelLabel(id, provider.models) }))) {
-    markSelected(prev);
-    (rowById.get(prev) || rowById.get(id)).querySelector("input").focus();
+  if (info && info.hidden && !(await confirmDanger({
+    title: () => t("pv.hiddenTitle"),
+    body: () => [["", t("pv.hiddenConfirm", { model: modelLabel(id, provider.models) })]],
+    ok: () => t("pv.hiddenYes"),
+    cancel: () => t("ctx.cancel"),
+    plain: true, // not destructive: the primary button, not the red one
+  }))) {
+    const cur = selectedModel(); // a refresh while the dialog was open may have changed it or rebuilt the rows
+    markSelected(cur);
+    (rowById.get(cur) || rowById.get(id))?.querySelector("input")?.focus();
+    return;
+  }
+  // The dialog is not blocking like window.confirm: re-check what a background refresh may have changed meanwhile.
+  if (info && info.hidden && (rowsLocked() || !((provider && provider.models) || []).some((m) => m.id === id))) {
+    markSelected(selectedModel());
     return;
   }
   markSelected(id);
@@ -3744,7 +3772,13 @@ $("prov-check").onclick = async () => {
   } finally { b.disabled = false; label.textContent = t("prov.check"); }
 };
 async function logoutProvider(r) {
-  if (!confirm(t("prov.logout_confirm", { name: r.name }))) return;
+  const ok = await confirmDanger({
+    title: () => t("prov.logout_title", { name: r.name }),
+    body: () => [["cf-warn", t("prov.logout_confirm", { name: r.name })]],
+    ok: () => t("prov.logout"),
+    cancel: () => t("ctx.cancel"),
+  });
+  if (!ok) return;
   try {
     const res = await api(`/api/providers/${encodeURIComponent(r.id)}/logout`, { method: "POST", body: "{}" });
     const fallback = Array.isArray(res.warnings) && res.warnings.includes("env_fallback");
@@ -4502,7 +4536,14 @@ function setRestartMsg(fn, kind) {
   m.className = `pv-meta ${kind || ""}`.trim();
 }
 $("sg-restart").addEventListener("click", async () => {
-  if (restarting || !confirm(t("settings.restart.confirm"))) return;
+  if (restarting) return;
+  const ok = await confirmDanger({
+    title: () => t("settings.restart.title"),
+    body: () => [["", t("settings.restart.confirm")]],
+    ok: () => t("settings.restart.button"),
+    cancel: () => t("ctx.cancel"),
+  });
+  if (!ok || restarting) return;
   restarting = true;
   $("sg-restart").disabled = true;
   setRestartMsg(null);
@@ -6021,12 +6062,14 @@ $("instr-chip").onclick = () => { if (current) editInstructions(current); };
 // ---- the confirmation of a destructive action (#confirm): a modal over everything (#app inert behind it, like the
 // folder picker). Cancel has the focus; Esc, the backdrop and Cancel answer false, the red button true; Tab stays on
 // the two buttons. The texts are functions (a language switch re-renders them). confirmDanger(o) -> Promise<boolean>.
-let cf = null; // { o: {title, body: () => [[class, text]], ok, cancel}, resolve, opener }
+// Every confirmation goes through it (no window.confirm / alert / prompt left, Stage 2.5q).
+let cf = null; // { o: {title, body: () => [[class, text]], ok, cancel, plain?}, resolve, opener }
 function renderConfirm() {
   if (!cf) return;
   $("cf-title").textContent = cf.o.title();
   $("cf-body").replaceChildren(...cf.o.body().map(([cls, text]) => el("p", cls, text)));
   $("cf-ok").textContent = cf.o.ok();
+  $("cf-ok").className = cf.o.plain ? "btn btn-primary" : "btn sp-danger"; // plain: a confirmation of nothing destructive
   $("cf-cancel").textContent = cf.o.cancel();
 }
 function confirmDanger(o) {

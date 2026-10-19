@@ -64,6 +64,9 @@
     "rename.err.title_unscannable": "이름의 비밀 값 검사를 끝낼 수 없어요",
     "archive.failed": "보관하지 못했어요: {error}",
     "unarchive.failed": "보관을 해제하지 못했어요: {error}",
+    "archive.done": "\"{title}\" 세션을 보관했어요.",
+    "archive.undo": "실행 취소", // SHORT
+    "delete.title": "세션을 삭제할까요?",
     "delete.confirm": "\"{title}\" 세션을 삭제할까요? 목록에서 사라지고 다시 열 수 없어요. (기록은 서버 데이터 파일에 남아요)",
     "delete.confirmBusy": "\"{title}\" 세션을 삭제할까요? 목록에서 사라지고 다시 열 수 없어요. 진행 중인 작업은 중지돼요. (기록은 서버 데이터 파일에 남아요)",
     "delete.failed": "삭제하지 못했어요: {error}",
@@ -118,6 +121,7 @@
     "settings.restart": "서버 다시 시작",
     "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
     "settings.restart.button": "다시 시작",
+    "settings.restart.title": "서버를 다시 시작할까요?",
     "settings.restart.confirm": "서버를 다시 시작할까요? 작성 중인 답변은 잠깐 끊겼다가 다시 시작한 뒤 이어져요.",
     "settings.restart.waiting": "서버를 다시 시작하는 중이에요…",
     "settings.restart.timeout": "서버가 아직 돌아오지 않았어요. 잠시 뒤에 페이지를 새로 고치세요.",
@@ -347,6 +351,8 @@
     "pv.noMatch": "‘{query}’와 일치하는 모델이 없어요",
     "pv.loaded": "{count, plural, other {모델 #개를 불러왔어요}}. 기본 모델: {model}",
     "pv.hiddenConfirm": "{model}은(는) 채팅용이 아닌 모델(이미지·음성·동영상)이에요. 모든 세션의 다음 메시지가 실패할 수 있어요. 기본 모델로 할까요?",
+    "pv.hiddenTitle": "채팅용이 아닌 모델",
+    "pv.hiddenYes": "기본 모델로 설정", // SHORT
     "pv.modelChanged": "기본 모델을 {model}(으)로 바꿨어요. 다음 메시지부터 적용돼요.",
     "pv.hiddenWarn": "채팅용이 아닌 모델이라 대화가 실패할 수 있어요",
     "pv.tag.vision": "이미지", // SHORT
@@ -582,6 +588,7 @@
     "prov.api_key": "API 키", // SHORT
     "prov.sign_in": "{label}(으)로 로그인",
     "prov.logout": "로그아웃", // SHORT
+    "prov.logout_title": "{name}에서 로그아웃할까요?",
     "prov.logout_confirm": "{name}에 저장된 로그인을 지울까요? 이 프로바이더의 모델을 쓰는 세션은 다음 메시지부터 보낼 수 없어요.",
     "prov.logged_out": "{name}에서 로그아웃했어요",
     "prov.legacy": "이전 방식", // SHORT

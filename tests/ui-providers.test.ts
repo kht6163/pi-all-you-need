@@ -347,7 +347,7 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     // a send, a command or a plan approval clears the notice line but not a standing sign-in notice
     expect(app).toContain('function clearNotice() { if (noticeAction !== signInAction || !signInMarks.has(signInNoticeFor)) notice(""); }');
     expect((app.match(/^  clearNotice\(\);$/gm) ?? []).length).toBe(3);
-    expect((app.match(/notice\(""\)/g) ?? []).length).toBe(4); // its comment, clearNotice, the link's click, the last mark's going
+    expect((app.match(/notice\(""\)/g) ?? []).length).toBe(5); // its comment, clearNotice, the link's click, the last mark's going, the archive undo's timer (only its own notice, Stage 2.5q)
     expect(app).toContain("if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction);"); // a language switch keeps the link
     expect(app).toContain("if (!flowActive()) afterProviderChange();");
   });

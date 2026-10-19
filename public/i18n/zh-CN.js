@@ -51,6 +51,9 @@
     "rename.err.title_unscannable": "无法完成名称的密钥检查",
     "archive.failed": "归档失败：{error}",
     "unarchive.failed": "取消归档失败：{error}",
+    "archive.done": "已归档会话“{title}”。",
+    "archive.undo": "撤销", // SHORT
+    "delete.title": "要删除会话吗？",
     "delete.confirm": "要删除会话“{title}”吗？它将从列表中消失且无法再次打开。（记录仍保留在服务器数据文件中）",
     "delete.confirmBusy": "要删除会话“{title}”吗？它将从列表中消失且无法再次打开，正在进行的任务也会停止。（记录仍保留在服务器数据文件中）",
     "delete.failed": "删除失败：{error}",
@@ -105,6 +108,7 @@
     "settings.restart": "重启服务器",
     "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
     "settings.restart.button": "重启",
+    "settings.restart.title": "要重启服务器吗？",
     "settings.restart.confirm": "要重启服务器吗？正在生成的回答会短暂中断，并在重启后继续。",
     "settings.restart.waiting": "正在重启服务器…",
     "settings.restart.timeout": "服务器尚未恢复。请稍后刷新页面。",
@@ -334,6 +338,8 @@
     "pv.noMatch": "没有与“{query}”匹配的模型",
     "pv.loaded": "{count, plural, other {已加载 # 个模型}}。默认模型：{model}",
     "pv.hiddenConfirm": "{model} 不是聊天模型（图片、语音或视频），所有会话的下一条消息都可能失败。仍要设为默认模型吗？",
+    "pv.hiddenTitle": "不是聊天模型",
+    "pv.hiddenYes": "设为默认", // SHORT
     "pv.modelChanged": "默认模型已更改为 {model}，从下一条消息起生效。",
     "pv.hiddenWarn": "非聊天模型，对话可能失败",
     "pv.tag.vision": "图片", // SHORT
@@ -569,6 +575,7 @@
     "prov.api_key": "API 密钥",
     "prov.sign_in": "使用 {label} 登录",
     "prov.logout": "退出登录",
+    "prov.logout_title": "要退出 {name} 的登录吗？",
     "prov.logout_confirm": "要删除 {name} 已保存的登录吗？使用该提供商模型的会话在重新设置前将无法发送。",
     "prov.logged_out": "已退出 {name}",
     "prov.legacy": "旧方式",

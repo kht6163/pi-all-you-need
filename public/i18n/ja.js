@@ -50,6 +50,9 @@
     "rename.err.title_unscannable": "名前の秘密情報チェックを完了できませんでした",
     "archive.failed": "アーカイブできませんでした: {error}",
     "unarchive.failed": "復元できませんでした: {error}",
+    "archive.done": "セッション「{title}」をアーカイブしました。",
+    "archive.undo": "元に戻す", // SHORT
+    "delete.title": "セッションを削除しますか？",
     "delete.confirm": "セッション「{title}」を削除しますか？一覧から消え、再び開くことはできません。(記録はサーバーのデータファイルに残ります)",
     "delete.confirmBusy": "セッション「{title}」を削除しますか？一覧から消え、再び開くことはできません。実行中の作業は停止されます。(記録はサーバーのデータファイルに残ります)",
     "delete.failed": "削除できませんでした: {error}",
@@ -104,6 +107,7 @@
     "settings.restart": "サーバーを再起動",
     "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
     "settings.restart.button": "再起動",
+    "settings.restart.title": "サーバーを再起動しますか？",
     "settings.restart.confirm": "サーバーを再起動しますか？作成中の回答はいったん中断され、再起動後に続きます。",
     "settings.restart.waiting": "サーバーを再起動しています…",
     "settings.restart.timeout": "サーバーがまだ戻っていません。少ししてからページを再読み込みしてください。",
@@ -333,6 +337,8 @@
     "pv.noMatch": "「{query}」に一致するモデルはありません",
     "pv.loaded": "{count, plural, other {#個のモデルを読み込みました}}。デフォルトモデル: {model}",
     "pv.hiddenConfirm": "{model} はチャット用ではないモデル (画像・音声・動画) です。すべてのセッションで次のメッセージが失敗する可能性があります。デフォルトモデルにしますか？",
+    "pv.hiddenTitle": "チャット用ではないモデル",
+    "pv.hiddenYes": "デフォルトにする", // SHORT
     "pv.modelChanged": "デフォルトモデルを {model} に変更しました。次のメッセージから適用されます。",
     "pv.hiddenWarn": "チャット用ではないモデルのため、会話が失敗する可能性があります",
     "pv.tag.vision": "画像", // SHORT
@@ -568,6 +574,7 @@
     "prov.api_key": "API キー",
     "prov.sign_in": "{label} でサインイン",
     "prov.logout": "ログアウト",
+    "prov.logout_title": "{name} からログアウトしますか？",
     "prov.logout_confirm": "{name} に保存されたサインインを削除しますか？このプロバイダーのモデルを使うセッションは、再設定するまで送信できません。",
     "prov.logged_out": "{name} からログアウトしました",
     "prov.legacy": "旧方式",

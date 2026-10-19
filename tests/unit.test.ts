@@ -3087,7 +3087,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(render).toMatch(/el\("div", s\.id === current \? "s-row active" : "s-row"\)/);
     expect(render).toContain("row.dataset.id = s.id");
     expect(render).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*syncHeader\(\);/);
-    expect(app).toMatch(/if \(!confirm\(/);
+    expect(app.slice(app.indexOf("async function removeSession"), app.indexOf("async function removeWorktree"))).toContain("await confirmDanger("); // Stage 2.5q: no window.confirm
     expect(app).toContain("/delete`, { method: \"POST\" }");
     expect(app).toContain("checkSession(id, knownSessions(), fetchState)");
     const html = readFileSync(join(ROOT, "public/index.html"), "utf8");

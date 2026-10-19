@@ -50,6 +50,9 @@
     "rename.err.title_unscannable": "The name could not be checked for secrets",
     "archive.failed": "Could not archive: {error}",
     "unarchive.failed": "Could not unarchive: {error}",
+    "archive.done": "Archived \"{title}\".",
+    "archive.undo": "Undo", // SHORT
+    "delete.title": "Delete the session?",
     "delete.confirm": "Delete the session \"{title}\"? It disappears from the list and cannot be opened again. (The record stays in the server's data file.)",
     "delete.confirmBusy": "Delete the session \"{title}\"? It disappears from the list and cannot be opened again. The running task will be stopped. (The record stays in the server's data file.)",
     "delete.failed": "Could not delete: {error}",
@@ -104,6 +107,7 @@
     "settings.restart": "Restart server",
     "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
     "settings.restart.button": "Restart", // SHORT
+    "settings.restart.title": "Restart the server?",
     "settings.restart.confirm": "Restart the server? Answers being written are interrupted and continue after the restart.",
     "settings.restart.waiting": "Restarting the server…",
     "settings.restart.timeout": "The server is not back yet. Reload the page in a moment.",
@@ -333,6 +337,8 @@
     "pv.noMatch": "No models match ‘{query}’",
     "pv.loaded": "{count, plural, one {Loaded # model} other {Loaded # models}}. Default model: {model}",
     "pv.hiddenConfirm": "{model} is not a chat model (image, voice or video). The next message of every session may fail. Make it the default model?",
+    "pv.hiddenTitle": "Not a chat model",
+    "pv.hiddenYes": "Make default", // SHORT
     "pv.modelChanged": "The default model is now {model}. It applies from the next message.",
     "pv.hiddenWarn": "not a chat model, so chats may fail",
     "pv.tag.vision": "Images", // SHORT
@@ -568,6 +574,7 @@
     "prov.api_key": "API key",
     "prov.sign_in": "Sign in with {label}",
     "prov.logout": "Log out",
+    "prov.logout_title": "Log out of {name}?",
     "prov.logout_confirm": "Remove the sign-in stored for {name}? Sessions using this provider's models cannot send until it is set up again.",
     "prov.logged_out": "Logged out of {name}",
     "prov.legacy": "Legacy",
