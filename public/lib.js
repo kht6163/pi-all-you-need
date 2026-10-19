@@ -161,6 +161,41 @@
     return v < 1000 ? `${Math.round(v)}ms` : `${(v / 1000).toFixed(1)}s`;
   }
 
+  /** The working line's elapsed time: "7s", "2m 05s", "1h 02m" (whole seconds; "" for no time). */
+  function fmtElapsed(ms) {
+    const v = Number(ms);
+    if (ms === undefined || ms === null || !Number.isFinite(v)) return "";
+    const s = Math.max(0, Math.floor(v / 1000));
+    if (s < 60) return `${s}s`;
+    const p2 = (n) => String(n).padStart(2, "0");
+    if (s < 3600) return `${Math.floor(s / 60)}m ${p2(s % 60)}s`;
+    return `${Math.floor(s / 3600)}h ${p2(Math.floor(s / 60) % 60)}m`;
+  }
+  /**
+   * The working line's clock in this browser's time: the state's live block (server ms: now, startedAt?, retry.at)
+   * moved by the offset measured when it arrived (`receivedAt`, local ms), so a skewed client clock still counts right.
+   * `seenAt`: when this tab first saw the work, the start when the server sent none. null without a live block.
+   */
+  function liveClock(live, receivedAt, seenAt) {
+    if (!live || typeof live !== "object" || !Number.isFinite(live.now)) return null;
+    const off = receivedAt - live.now;
+    const start = Number.isFinite(live.startedAt) ? Math.min(receivedAt, live.startedAt + off) : seenAt;
+    const r = live.retry;
+    const retry = r && Number.isFinite(r.at) ? { at: r.at + off, attempt: Number(r.attempt) || 0, what: r.what === "compaction" ? "compaction" : "generation", error: String(r.error || "") } : undefined;
+    return { start, retry };
+  }
+  /**
+   * What the working line says at local time `now`: `key` (the state, dictionary key: retrying > compacting > working
+   * (`active`: the log shows a streaming answer or a running tool) > thinking), `wait` (seconds left of a backoff, 0 when it is over), `error` (why it retries), `elapsed` (fmtElapsed
+   * since the start, "" without one).
+   */
+  function liveLine(clock, compacting, now, active) {
+    const r = clock && clock.retry;
+    const elapsed = clock && Number.isFinite(clock.start) ? fmtElapsed(now - clock.start) : "";
+    if (r) return { key: r.what === "compaction" ? "live.retryingCompaction" : "live.retrying", wait: Math.max(0, Math.ceil((r.at - now) / 1000)), attempt: r.attempt, error: r.error, elapsed };
+    return { key: compacting ? "live.compacting" : active ? "live.working" : "chat.thinking", wait: 0, attempt: 0, error: "", elapsed };
+  }
+
   /** What a tool card's summary row shows: icons, verb, target, an optional chip, +/- counts and a status badge. */
   function toolSummary(item) {
     const a = item.args || {};
@@ -1505,7 +1540,7 @@
   const themeChoice = (stored) => (stored === "light" || stored === "system" ? stored : "dark");
 
 
-  const api = { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
+  const api = { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState };

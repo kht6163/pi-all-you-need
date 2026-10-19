@@ -138,8 +138,12 @@ describe("compact / reset / instructions over HTTP", () => {
     expect(["done", "started"]).toContain(r.j.outcome);
     if (r.j.outcome === "started") expect(typeof r.j.task).toBe("number"); // compactionFailure.taskId when it fails
     const st = await idleState(c, sid);
-    expect(st.items.some((i: any) => i.type === "note" && i.code === "compaction")).toBe(true);
+    // the note carries the summary (Stage 2.2e): what the stub summarizer wrote, without pi-durable's wrapping
+    const note = st.items.find((i: any) => i.type === "note" && i.code === "compaction");
+    expect(note.summary).toContain("stub summary: focus=the parser");
+    expect(note.summary).not.toContain("<summary>");
     expect(st.compacting).toBe(false);
+    expect(st.live).toBeUndefined(); // idle: no live block
     r = await c.post(`/api/sessions/${sid}/compact`, { instructions: "f".repeat(8001) });
     expect([r.status, r.j.code]).toEqual([413, "text_too_long"]);
     r = await c.post(`/api/sessions/${sid}/compact`, { instructions: 3 });
@@ -160,6 +164,70 @@ describe("compact / reset / instructions over HTTP", () => {
     expect(r.status).toBe(200);
     expect((await idleState(c, sid)).items.filter((i: any) => i.code === "reset").map((i: any) => i.handoff ?? null)).toEqual([null]);
     expect(s.log()).not.toContain(SECRET);
+  }, 60000);
+
+  test("live line (Stage 2.2e): /state and the event stream carry the server clock and the run's start while it works", async () => {
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_LONG:1500" })).status).toBe(202);
+    let st: any = {};
+    for (let i = 0; i < 100 && !st.live?.startedAt; i++) { st = (await c.get(`/api/sessions/${sid}/state`)).j; if (!st.live?.startedAt) await Bun.sleep(20); }
+    expect(st.busy).toBe(true);
+    expect(typeof st.live.now).toBe("number");
+    expect(st.live.startedAt).toBeLessThanOrEqual(st.live.now);
+    expect(st.live.now - st.live.startedAt).toBeLessThan(30000);
+    // the event stream's states: the same start (the hub looks it up when the run appears)
+    const ac = new AbortController();
+    const r = await fetch(`${s.base}/api/sessions/${sid}/events`, { signal: ac.signal });
+    const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+    const dec = new TextDecoder();
+    let buf = "", seen: any;
+    const until = Date.now() + 10000;
+    while (!seen && Date.now() < until) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value);
+      for (const m of buf.matchAll(/^data: (.*)$/gm)) { const x = JSON.parse(m[1]); if (x.live?.startedAt) seen = x; }
+    }
+    ac.abort();
+    expect(seen?.live.startedAt).toBe(st.live.startedAt);
+    expect((await idleState(c, sid)).live).toBeUndefined();
+  }, 60000);
+
+  test("live line: a client attaching to a running hub gets the server clock of now, not of the last view change", async () => {
+    // a first client keeps the hub (it reads on, so the stream stays attached); a tool that sleeps leaves the view
+    // unchanged for seconds
+    const states = (signal: AbortSignal, each: (x: any) => void) => (async () => {
+      const r = await fetch(`${s.base}/api/sessions/${sid}/events`, { signal });
+      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          buf += dec.decode(value, { stream: true });
+          const parts = buf.split("\n\n");
+          buf = parts.pop() ?? "";
+          for (const p of parts) { const m = /^data: (.*)$/m.exec(p); if (m) each(JSON.parse(m[1])); }
+        }
+      } catch {}
+    })();
+    const a1 = new AbortController(), a2 = new AbortController();
+    try {
+      let first: any;
+      void states(a1.signal, (x) => { first = x; });
+      for (let i = 0; i < 100 && !first; i++) await Bun.sleep(20);
+      expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_BASH:sleep 3" })).status).toBe(202);
+      for (let i = 0; i < 200 && !(first?.busy && first.items.at(-1)?.type === "tool"); i++) await Bun.sleep(20);
+      expect(first.items.at(-1)).toMatchObject({ type: "tool", status: "running" });
+      await Bun.sleep(1200);
+      const t0 = Date.now();
+      let second: any;
+      void states(a2.signal, (x) => { second ??= x; });
+      for (let i = 0; i < 100 && !second; i++) await Bun.sleep(20);
+      expect(second.busy).toBe(true);
+      expect(second.live.now).toBeGreaterThanOrEqual(t0);
+    } finally { a1.abort(); a2.abort(); }
+    await idleState(c, sid);
   }, 60000);
 
   test("a deleted session: 404 on all three", async () => {

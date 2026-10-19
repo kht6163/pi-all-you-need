@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, stoppedTasks, stopSession, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, withdrawQueued, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -400,8 +400,16 @@ export async function serve(opts: ServeOptions) {
   // concurrent first clients cannot each open a view and leak one) and disposed with its last client.
   // stopped: the session's stopped generation tasks (meta.stoppedTasks, not in the view), loaded once and kept current by
   // the abort route before it aborts, so summarize sees the Stop on the tick the aborted entry lands.
-  type Hub = { view: any; stopped: Set<number>; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
-  const summaryOpts = (stopped: ReadonlySet<number>) => ({ contextWindow: agent.contextWindow, stopped });
+  // runStart: when the current run started (runStartedAt, an async task-record read, so not in summarize): looked up
+  // when pi.live run.taskId changes, again (at most once a second) while the task has no start yet; a found start
+  // pushes the state again.
+  type RunStart = { taskId: unknown; at?: number; pending: boolean; tried: number };
+  type Hub = { view: any; stopped: Set<number>; runStart?: RunStart; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
+  const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart) => ({
+    contextWindow: agent.contextWindow, stopped,
+    runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
+  });
   const hubs = new Map<string, Promise<Hub>>();
   async function attach(id: string, conv: any, send: (s: string) => void) {
     let p = hubs.get(id);
@@ -409,14 +417,33 @@ export async function serve(opts: ServeOptions) {
       p = (async () => {
         const stopped = await stoppedTasks(agent, conv);
         const view = await conv.viewState(context);
-        const h: Hub = { view, stopped, clients: new Set(), latest: JSON.stringify(summarize(view.value, summaryOpts(stopped))) };
+        const h: Hub = { view, stopped, clients: new Set(), latest: "" };
+        const push = () => {
+          const next = JSON.stringify(summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)));
+          if (next === h.latest) return;
+          h.latest = next;
+          for (const c of h.clients) c(next);
+        };
+        const trackRun = (): Promise<void> | undefined => {
+          const task = runTaskOf(h.view.value);
+          if (task === undefined) { h.runStart = undefined; return; }
+          const rs = h.runStart;
+          if (rs && rs.taskId === task && (rs.at !== undefined || rs.pending || Date.now() - rs.tried < 1000)) return;
+          const next: RunStart = { taskId: task, pending: true, tried: Date.now() };
+          h.runStart = next;
+          return runStartedAt(agent, h.view.value).then((at) => {
+            next.pending = false;
+            next.at = at;
+            if (h.runStart === next && at !== undefined && h.timer === undefined) push();
+          });
+        };
+        await trackRun();
+        h.latest = JSON.stringify(summarize(view.value, summaryOpts(stopped, view.value, h.runStart)));
         const unsub = view.subscribe(() => {
           h.timer ??= setTimeout(() => {
             h.timer = undefined;
-            const next = JSON.stringify(summarize(h.view.value, summaryOpts(h.stopped)));
-            if (next === h.latest) return;
-            h.latest = next;
-            for (const c of h.clients) c(next);
+            void trackRun();
+            push();
           }, 80);
         });
         h.unsubscribe = typeof unsub === "function" ? unsub : undefined;
@@ -427,7 +454,9 @@ export async function serve(opts: ServeOptions) {
     }
     const hub = await p;
     hub.clients.add(send);
-    send(hub.latest);
+    // a fresh summary, not hub.latest: that one carries live.now from the last view change, which can be seconds old
+    // during a backoff or a long tool run (the client takes live.now as the server's current time)
+    send(JSON.stringify(summarize(hub.view.value, summaryOpts(hub.stopped, hub.view.value, hub.runStart))));
     let done = false;
     return () => {
       if (done) return;
@@ -958,7 +987,7 @@ export async function serve(opts: ServeOptions) {
       if (m[2] === "state" && req.method === "GET") {
         const stopped = await stoppedTasks(agent, conv);
         const view = await conv.viewState(context);
-        const s = summarize(view.value, summaryOpts(stopped));
+        const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
         view.dispose?.();
         return json(200, { ...s, projectId: await sessionProject(agent, conv) });
       }

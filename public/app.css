@@ -325,6 +325,13 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
   background-size:250% 100%; background-position:60% 0;
   -webkit-background-clip:text; background-clip:text; color:transparent; animation:sh 1.8s linear infinite; font-weight:500;
 }
+/* the working row's line: the seconds of a backoff, the elapsed time, why it retries (one line, cut with an ellipsis) */
+.thinking .live-wait{ color:var(--fg-muted); }
+.thinking .live-time{ color:var(--fg-subtle); font:12px var(--font-mono); font-variant-numeric:tabular-nums; }
+/* the elapsed time after a countdown: a separator, so the two numbers do not read as one */
+.thinking .live-wait:not([hidden]) + .live-time:not([hidden])::before{ content:"· "; }
+.thinking .live-why{ flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-subtle); font-size:13px; }
+.thinking [hidden]{ display:none; }
 @keyframes sh{ from{ background-position:100% 0; } to{ background-position:-150% 0; } }
 @media (prefers-reduced-motion: reduce){ .shimmer,.dot-busy,.tool .st{ animation:none; } .shimmer{ color:var(--fg-muted); } .cb-fold .i,.meter-fill{ transition:none; } }
 
@@ -860,6 +867,11 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .cx-foot{ display:flex; justify-content:space-between; gap:var(--s-2); font-size:12px; color:var(--fg-muted); }
 .cx-msg{ color:var(--danger); text-align:right; overflow-wrap:anywhere; }
 .cx-count.over{ color:var(--danger); }
+/* the compaction note's summary, folded under the note */
+.note details.summary{ margin-top:var(--s-1); font-style:normal; }
+.note details.summary > summary{ cursor:pointer; color:var(--fg-muted); width:fit-content; }
+.note .summary-text{ margin-top:var(--s-1); padding:var(--s-2) var(--s-3); border-left:2px solid var(--border-strong); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); max-height:50vh; overflow:auto; }
+.note .summary-text:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; }
 /* the reset note's handoff, under the note */
 .note .handoff{ margin-top:var(--s-1); padding:var(--s-2) var(--s-3); border-left:2px solid var(--border-strong); font-style:normal; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); }
 .instr-chip{ cursor:pointer; }

@@ -114,6 +114,12 @@
 
     // chat log
     "chat.thinking": "考え中…",
+    "live.working": "作業中…",
+    "live.retrying": "再試行中",
+    "live.retryingCompaction": "要約を再試行中",
+    "live.compacting": "コンテキストを要約中…",
+    "live.retryIn": "· {seconds}秒後",
+    "live.retryTitle": "{attempt}回目の試行、直前のエラー: {error}",
     "queue.metaSteer": "割り込み待ち",
     "queue.metaFollowUp": "キュー",
     "queue.metaOther": "待機中",
@@ -181,6 +187,7 @@
     "note.compaction": "以前のメッセージを要約しました",
     "note.reset": "新しいコンテキストで開始しました",
     "note.reset_handoff": "新しいコンテキストで開始しました。引き継ぎメモ:",
+    "note.compaction_summary": "要約を表示",
     "stop": "停止",
     "stop.withQueue": "停止 (待機中のメッセージも取り消されます)",
     "stop.failed": "停止に失敗: {error}",

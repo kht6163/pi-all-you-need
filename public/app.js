@@ -7,6 +7,9 @@ const I18N = window.PiaynI18n;
 const t = I18N.t;
 const root = document.documentElement;
 let current = null, events = null, busy = false, compacting = false, sending = false;
+// the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick (fillWorking),
+// whether the log shows progress above it (progressShown)
+let liveNow = null, liveSeen, liveTimer, liveActive = false, liveFor = null;
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
 // runs after the answer ends), the queued count from the last state, and the Esc-Esc stop timing.
 let busyMode = "steer", queuedCount = 0, escAt = 0, escTimer = 0;
@@ -421,7 +424,7 @@ async function refreshSessions() {
   renderSessions();
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
-  if (!current) { $("title").textContent = t("session.new"); $("col").replaceChildren(); $("meter").hidden = true; setView(true); }
+  if (!current) { $("title").textContent = t("session.new"); $("col").replaceChildren(); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
 }
 // Keep "N minutes ago" current: only the time texts change, so focus, selection and the search box are untouched. The list is
 // rebuilt only when a session moves to another day group (after midnight) and nothing inside it has focus.
@@ -829,6 +832,7 @@ function forgetSession(id, render = true) {
   renderAttachments();
   $("title").textContent = t("session.new");
   $("col").replaceChildren();
+  liveSeen = undefined; syncLiveTimer();
   $("meter").hidden = true;
   $("instr-chip").hidden = true;
   setView(true);
@@ -861,6 +865,7 @@ function openSession(id, title) {
   hideEscHint();
   renderAttachments(); // drafts are per session
   $("col").replaceChildren(); // a different session: start from an empty log
+  liveSeen = undefined; syncLiveTimer(); // (its working row starts its own clock)
   setView(true);
   stick = true;
   $("meter").hidden = true; // until the new session's state arrives
@@ -888,9 +893,9 @@ function openSession(id, title) {
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, CALL_STATUS, TOOL } = window.PiaynLib;
+const { itemKeys, reconcile, toolSummary, toolHunks, toolOpen, renderMarkdown, carryFold, setFold, hunkSegments, appendSegs, meterView, codeBlock, fmtDuration, liveClock, liveLine, CALL_STATUS, TOOL } = window.PiaynLib;
 function makeItem(item) {
-  if (item.type === "working") { const n = el("div", "thinking live"); n.setAttribute("role", "status"); fillItem(n, item); return n; }
+  if (item.type === "working") { const n = el("div", "thinking live"); fillItem(n, item); return n; }
   const n = item.type === "tool" ? el("details") : el("div");
   // user toggled the card (its own summary, not a script call's error row): keep their choice
   if (item.type === "tool") n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });
@@ -898,7 +903,7 @@ function makeItem(item) {
   return n;
 }
 function fillItem(n, item) {
-  if (item.type === "working") { n.replaceChildren(icon("sparkle"), el("span", "shimmer", t("chat.thinking"))); return; }
+  if (item.type === "working") return fillWorking(n);
   if (item.type === "user") {
     n.className = item.queued ? "msg-user queued" : "msg-user";
     // attachments (references only; thumbnails are fetched from the server) above the bubble; an attachment-only
@@ -939,6 +944,19 @@ function fillItem(n, item) {
   // a new context with a handoff note (POST /reset {handoff}): the note, then the handoff as plain text
   if (item.type === "note" && typeof item.handoff === "string" && item.handoff) {
     n.replaceChildren(el("div", "", t("note.reset_handoff")), el("div", "handoff", item.handoff));
+    return;
+  }
+  // a compaction: the note, then what the model now sees in place of the older messages, folded (plain text). The
+  // node is refilled only when the summary or the locale changes, so an opened summary stays open between states.
+  if (item.type === "note" && typeof item.summary === "string" && item.summary) {
+    const d = el("details", "summary");
+    // a scroll box: focusable, so a long summary scrolls from the keyboard
+    const body = el("div", "summary-text", item.summary);
+    body.tabIndex = 0;
+    body.setAttribute("role", "region");
+    body.setAttribute("aria-label", t("note.compaction_summary"));
+    d.append(el("summary", "", t("note.compaction_summary")), body);
+    n.replaceChildren(el("div", "", shown), d);
     return;
   }
   n.textContent = shown;
@@ -1141,14 +1159,15 @@ function setStatus(key, working) {
   $("status-dot").classList.toggle("dot-busy", !!working);
 }
 setStatus("status.idle", false);
-/** "Thinking…" shimmer while the agent works and nothing else shows progress (no streaming text, no running tool). */
-function working(state) {
-  if (!state.busy) return false;
-  const last = state.items[state.items.length - 1];
-  if (!last) return true;
-  if (last.type === "assistant" && last.live) return false;
-  if (last.type === "tool" && last.status === "running") return false;
-  return true;
+/**
+ * The working row (adapted from pi-pocket (MIT) LiveLine: at the end of the live turn while the agent works, and while
+ * a compaction runs in an idle session, a manual one): what it does, for how long.
+ */
+function working(state) { return !!state.busy || !!state.compacting; }
+/** Whether the log already shows progress (a streaming answer, a running tool): the row then says "Working…". */
+function progressShown(items) {
+  const last = items[items.length - 1];
+  return !!last && ((last.type === "assistant" && last.live) || (last.type === "tool" && last.status === "running"));
 }
 let lastModel = "";
 /** The empty state's model: the one the open session's next message uses (the chip's), else the default. */
@@ -1173,6 +1192,35 @@ function renderMeter(usage) {
   m.dataset.level = v.level;
   m.title = `${v.title}\n${t("meter.clickCompact")}`;
 }
+// The working row's line (adapted from pi-pocket (MIT) transcript.js LiveLine): what the agent does (thinking, working
+// on a streaming answer or a running tool, retrying after a provider error with the seconds left, compacting), for how
+// long, and why it retries. state.live
+// carries the server clock (liveClock: start and backoff in local time); the row ticks every second while it shows.
+// Screen readers hear the state (role=status), not the seconds counting (aria-hidden).
+function fillWorking(n) {
+  if (!n.__parts) {
+    const st = el("span", "shimmer"), wait = el("span", "live-wait"), time = el("span", "live-time"), why = el("span", "live-why");
+    st.setAttribute("role", "status");
+    wait.setAttribute("aria-hidden", "true");
+    time.setAttribute("aria-hidden", "true");
+    n.__parts = { st, wait, time, why };
+    n.replaceChildren(icon("sparkle"), st, wait, time, why);
+  }
+  const p = n.__parts, v = liveLine(liveNow, compacting, Date.now(), liveActive);
+  const put = (node, text) => { if (node.textContent !== text) node.textContent = text; node.hidden = !text; };
+  put(p.st, t(v.key));
+  put(p.wait, v.wait > 0 ? t("live.retryIn", { seconds: v.wait }) : "");
+  put(p.time, v.elapsed);
+  put(p.why, v.error);
+  const title = v.error ? t("live.retryTitle", { attempt: v.attempt, error: v.error }) : "";
+  if (p.why.title !== title) p.why.title = title;
+}
+/** Start or stop the 1 s tick with the working row (it refills only that row). */
+function syncLiveTimer() {
+  const row = $("col").querySelector('[data-key="working"]');
+  if (row && !liveTimer) liveTimer = setInterval(() => { const r = $("col").querySelector('[data-key="working"]'); if (r) fillWorking(r); else syncLiveTimer(); }, 1000);
+  else if (!row && liveTimer) { clearInterval(liveTimer); liveTimer = undefined; }
+}
 function render(state) {
   const log = $("log");
   queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
@@ -1181,15 +1229,26 @@ function render(state) {
   const qi = state.items.findIndex((i) => i.queued);
   const done = qi < 0 ? state.items : state.items.slice(0, qi);
   const items = [...state.items], keys = itemKeys(state.items);
-  if (working({ ...state, items: done })) { items.splice(done.length, 0, { type: "working" }); keys.splice(done.length, 0, "working"); }
+  compacting = !!state.compacting; // (before the working row is filled: it says "Compacting context…")
+  const showWorking = working(state);
+  liveActive = progressShown(done);
+  // the row's start: the server's (the run task's start), else when this tab first saw the row
+  if (!showWorking) liveSeen = undefined;
+  else liveSeen ??= Date.now();
+  // the clock once per arriving state: a re-render of the same state (a locale switch) keeps it, since its live.now is
+  // only the server's time when the state arrived
+  if (state !== liveFor) { liveFor = state; liveNow = liveClock(state.live, Date.now(), liveSeen); }
+  // its signature: what the row shows apart from the ticking seconds (the tick refills those)
+  if (showWorking) { items.splice(done.length, 0, { type: "working", compacting, active: liveActive, retry: state.live?.retry ?? null, startedAt: state.live?.startedAt ?? null }); keys.splice(done.length, 0, "working"); }
   // the locale is part of every signature: after a language switch each node is refilled in place (open cards stay open)
   const loc = I18N.locale();
   reconcile($("col"), keys, items, items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
   syncHeader(state);
   setView(items.length === 0);
+  syncLiveTimer();
   if (stick) log.scrollTop = log.scrollHeight;
   busy = !!state.busy;
-  compacting = !!state.compacting; // a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
+  // (compacting is set above) a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
   if (!busy) hideEscHint();
   setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting);
   renderMeter(state.usage);

@@ -951,7 +951,36 @@ export type SummarizeOptions = {
   contextWindow?: (provider: string, modelId: string) => number | undefined;
   /** The generation tasks the user stopped (stoppedTasks); without it no cut-off answer reads as "Stopped.". */
   stopped?: ReadonlySet<number>;
+  /** When the running run's task started (runStartedAt): the elapsed timer's origin. Without it the UI counts from
+   * when it first saw the run. */
+  runStartedAt?: number;
+  /** The server clock (tests pin it); Date.now by default. */
+  now?: () => number;
 };
+/**
+ * When the run's task (pi.live run.taskId, the generation that settles its inputs) first ran: pi-durable stamps
+ * startedAt on its record and keeps it through waits and recovery, so a run resumed after a restart keeps counting from
+ * its start. undefined when idle, before the task first runs, or when the record cannot be read.
+ */
+export async function runStartedAt(agent: Pick<Agent, "harness">, value: any): Promise<number | undefined> {
+  const id = value?.docs?.["pi.live"]?.run?.taskId;
+  if (id === undefined) return undefined;
+  const rec: any = await agent.harness.getTask(id, context).catch(() => undefined);
+  return typeof rec?.startedAt === "number" && Number.isFinite(rec.startedAt) ? rec.startedAt : undefined;
+}
+/** pi-durable wraps a summary in this text before it stores the compaction entry (harness/compaction.js placeSummary). */
+const SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
+const SUMMARY_SUFFIX = "\n</summary>";
+/** The summary a compaction entry carries, without pi-durable's wrapping (left as is when it is not wrapped). */
+export function compactionSummary(entry: any): string {
+  const text = textOf(entry?.model?.[0]?.content);
+  return text.startsWith(SUMMARY_PREFIX) && text.endsWith(SUMMARY_SUFFIX) ? text.slice(SUMMARY_PREFIX.length, -SUMMARY_SUFFIX.length) : text;
+}
+/** Longest compaction summary in state (items are resent on every change): the tool output's cap. */
+export const MAX_SUMMARY_SHOWN = 8000;
+/** Longest retry error in state. */
+export const MAX_RETRY_ERROR = 200;
+
 const n0 = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
 const estimate = (m: any) => { try { return m && typeof m.role === "string" ? estimateMessageTokens(m) : 0; } catch { return 0; } };
 /**
@@ -1059,7 +1088,11 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
         : entry.data?.diagnostics === undefined && /was interrupted/i.test(output) ? "interrupted"
         : "error";
       if (tool) Object.assign(tool, { status, output }, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
-    } else if (entry.kind === "pi.compaction") items.push({ type: "note", code: "compaction", text: "Older messages were summarized." });
+    } else if (entry.kind === "pi.compaction") {
+      // the summary the model now sees in place of the older messages: shown folded under the note
+      const summary = compactionSummary(entry);
+      items.push({ type: "note", code: "compaction", text: "Older messages were summarized.", ...(summary ? { summary } : {}) });
+    }
     else if (entry.kind === "pi.reset") {
       // a reset with a handoff note carries it as its user message (resetSession): shown under the note
       const handoff = message ? textOf(message.content) : "";
@@ -1097,17 +1130,33 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   // until a compaction succeeds (the UI shows each task's once). instructions: whether the session has its own (never
   // the text: state is resent on every change; GET /instructions has it).
   const failure = live.compactionFailure;
+  // live: the working line's clock and backoff, only while something runs (busy, a compaction, a backoff). `now` is the
+  // server clock for the client's offset; it is left out when idle so an idle state stays the same string (the hub only
+  // resends a changed state). retry: the provider backs off before attempt `attempt` (the generation's, else a
+  // compaction's summarization request); error masked, then cut to MAX_RETRY_ERROR.
+  const compactions: any[] = live.compactions ?? [];
+  const backoff = live.generation?.retry ? { ...live.generation.retry, attempt: live.generation.attempt, what: "generation" }
+    : (() => { const c = compactions.find((x) => x?.retry); return c ? { ...c.retry, attempt: c.attempt, what: "compaction" } : undefined; })();
+  const running = live.run !== undefined || compactions.length > 0 || backoff !== undefined;
+  const liveLine = running ? {
+    now: (opts.now ?? Date.now)(),
+    ...(live.run !== undefined && opts.runStartedAt !== undefined ? { startedAt: opts.runStartedAt } : {}),
+    ...(backoff ? { retry: { at: Number(backoff.at) || 0, attempt: (Number(backoff.attempt) || 0) + 1, what: backoff.what, error: String(backoff.error ?? "") } } : {}),
+  } : undefined;
   const masked = maskDeep({
     busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", thinking, items, usage: usageSummary(value, opts),
     compacting: (live.compactions ?? []).length > 0,
     ...(failure ? { compactionFailure: { taskId: Number(failure.taskId), reason: String(failure.reason ?? ""), error: String(failure.error ?? "") } } : {}),
     instructions: typeof value.docs?.["pi.agent"]?.instructions === "string" && value.docs["pi.agent"].instructions !== "",
+    ...(liveLine ? { live: liveLine } : {}),
   });
   if (masked.compactionFailure) masked.compactionFailure.error = masked.compactionFailure.error.slice(0, 300);
+  if (masked.live?.retry) masked.live.retry.error = masked.live.retry.error.slice(0, MAX_RETRY_ERROR);
   for (const item of masked.items) {
     if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string") c.output = c.output.slice(-2000);
     if (item.type === "tool" && typeof item.output === "string") item.output = item.output.slice(-8000);
     else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
+    else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change
     else if (item.queued && typeof item.text === "string" && item.text.length > 4000) item.text = `${item.text.slice(0, 4000)}…`;
   }

@@ -128,6 +128,12 @@
 
     // chat log
     "chat.thinking": "생각 중…",
+    "live.working": "작업 중…",
+    "live.retrying": "다시 시도하는 중",
+    "live.retryingCompaction": "요약을 다시 시도하는 중",
+    "live.compacting": "컨텍스트 요약 중…",
+    "live.retryIn": "· {seconds}초 후",
+    "live.retryTitle": "{attempt}번째 시도, 직전 오류: {error}",
     "queue.metaSteer": "끼어들기 대기",
     "queue.metaFollowUp": "대기열",
     "queue.metaOther": "대기",
@@ -195,6 +201,7 @@
     "note.compaction": "이전 메시지를 요약했어요",
     "note.reset": "새 컨텍스트로 시작했어요",
     "note.reset_handoff": "새 컨텍스트로 시작했어요. 이어받은 메모:",
+    "note.compaction_summary": "요약 보기",
     "stop": "정지",
     "stop.withQueue": "정지 (대기 중인 메시지도 취소돼요)",
     "stop.failed": "정지 실패: {error}",

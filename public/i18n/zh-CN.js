@@ -115,6 +115,12 @@
 
     // chat log
     "chat.thinking": "思考中…",
+    "live.working": "工作中…",
+    "live.retrying": "正在重试",
+    "live.retryingCompaction": "正在重试总结",
+    "live.compacting": "正在压缩上下文…",
+    "live.retryIn": "· {seconds} 秒后",
+    "live.retryTitle": "第 {attempt} 次尝试，上次错误：{error}",
     "queue.metaSteer": "等待插入",
     "queue.metaFollowUp": "排队中",
     "queue.metaOther": "等待中",
@@ -182,6 +188,7 @@
     "note.compaction": "较早的消息已被总结",
     "note.reset": "已开始新的上下文",
     "note.reset_handoff": "已开始新的上下文。交接说明：",
+    "note.compaction_summary": "查看总结",
     "stop": "停止",
     "stop.withQueue": "停止（排队中的消息也会取消）",
     "stop.failed": "停止失败：{error}",

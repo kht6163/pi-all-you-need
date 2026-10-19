@@ -114,6 +114,12 @@
 
     // chat log
     "chat.thinking": "Thinking…",
+    "live.working": "Working…",
+    "live.retrying": "Retrying",
+    "live.retryingCompaction": "Retrying the summary",
+    "live.compacting": "Compacting context…",
+    "live.retryIn": "in {seconds}s",
+    "live.retryTitle": "Attempt {attempt}, after: {error}",
     "queue.metaSteer": "Waiting to steer",
     "queue.metaFollowUp": "Queued",
     "queue.metaOther": "Waiting",
@@ -181,6 +187,7 @@
     "note.compaction": "Older messages were summarized.",
     "note.reset": "Started a fresh context.",
     "note.reset_handoff": "Started a fresh context. Handoff note:",
+    "note.compaction_summary": "Show the summary",
     "stop": "Stop",
     "stop.withQueue": "Stop (queued messages are canceled too)",
     "stop.failed": "Could not stop: {error}",
