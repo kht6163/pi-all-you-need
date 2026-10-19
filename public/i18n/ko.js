@@ -726,6 +726,11 @@
     "cmd.thinkingSet": "생각 수준: {level}",
     "cmd.notWorking": "멈출 작업이 없어요",
     "cmd.busy": "진행 중인 요청이 끝난 뒤 /{name}을 다시 실행해 주세요",
+    "cmd.kindTemplate": "템플릿",
+    "cmd.kindSkill": "스킬",
+    "cmd.skillArgs": "[할 일]",
+    "cmd.expandedTemplate": "템플릿 /{name}",
+    "cmd.expandedSkill": "스킬 {name}",
     "err.outside_project": "프로젝트 밖의 경로예요",
     "err.no_such_file": "그런 파일이나 폴더가 없어요",
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert

@@ -713,6 +713,11 @@
     "cmd.thinkingSet": "思考级别：{level}",
     "cmd.notWorking": "没有正在运行的任务",
     "cmd.busy": "请等当前请求完成后再运行 /{name}",
+    "cmd.kindTemplate": "模板",
+    "cmd.kindSkill": "技能",
+    "cmd.skillArgs": "[要做什么]",
+    "cmd.expandedTemplate": "模板 /{name}",
+    "cmd.expandedSkill": "技能 {name}",
     "err.outside_project": "此路径在项目之外",
     "err.no_such_file": "没有这个文件或文件夹",
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert

@@ -353,6 +353,7 @@ export function maskingModels<M extends object>(models: M): M {
 //   "STUB_REASONING"   -> "reasoning=<reasoning option it was called with, or off>" (checks --thinking end to end)
 //   "STUB_CWD"         -> "cwd=<the system prompt's cwd section>" (the folder the model is told it works in)
 //   "STUB_CONTEXT"     -> "context=<the system prompt's project_context section, or (none)>" (AGENTS.md / CLAUDE.md)
+//   "STUB_SKILLS"      -> "skills=<the system prompt's skills section, or (none)>" (the project's skills, prompts.ts)
 //   "STUB_INSTRUCTIONS" -> "instructions=<the system prompt's instructions section, or (none)>" (per-session instructions)
 //   "STUB_BIG:<text>"  -> "big <n>" (n = the message's length): a large message with a short answer (compaction tests)
 //   a compaction's summarization request (pi-durable's summarizer system prompt) -> "stub summary: focus=<the
@@ -414,6 +415,11 @@ function stubReply(context: any, options?: any) {
     const texts = [String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map((m: any) => `${textOfMsg(m)}\n${m.sections?.project_context ?? ""}`)];
     const found = [...texts.join("\n").matchAll(/<project_context>\n([\s\S]*?)\n<\/project_context>/g)];
     return fauxAssistantMessage(`context=${found.length ? found[found.length - 1][1] : "(none)"}`);
+  }
+  if (input.trim() === "STUB_SKILLS") { // like STUB_CONTEXT, for the skills section
+    const texts = [String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map((m: any) => `${textOfMsg(m)}\n${m.sections?.skills ?? ""}`)];
+    const found = [...texts.join("\n").matchAll(/<skills>\n([\s\S]*?)\n<\/skills>/g)];
+    return fauxAssistantMessage(`skills=${found.length ? found[found.length - 1][1] : "(none)"}`);
   }
   if (input.trim() === "STUB_INSTRUCTIONS") { // like STUB_CONTEXT, for the instructions section (pi.agent.instructions)
     const texts = [String(context.systemPrompt ?? ""), ...all.filter((m: any) => m?.role === "system").map((m: any) => `${textOfMsg(m)}\n${m.sections?.instructions ?? ""}`)];

@@ -16,6 +16,7 @@ import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts"
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import { createContextFiles } from "./context-files.ts";
+import type { CommandSources, Expanded } from "./prompts.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 
@@ -106,6 +107,8 @@ export type AgentOptions = {
   codemode?: { maxWorkers?: number; timeoutMs?: number; maxNestedCalls?: number };
   /** Tests only: extensions installed after piayn's and before code mode (fake tools scripts can call). */
   extraExtensions?: Extension[];
+  /** Prompt templates and skills (prompts.ts, Stage 2.5e): the project's skills go into the skills section. Absent: none. */
+  commands?: CommandSources;
 };
 /**
  * Thinking levels `piayn serve --thinking` accepts (pi-ai's list). "off" sends no reasoning option at all. The level a
@@ -228,6 +231,19 @@ export async function openAgent(opts: AgentOptions) {
         const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
         try { return contextFiles(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
           opts.log(`project context files for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
+          return undefined;
+        }
+      }),
+      // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
+      // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
+      // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)
+      // are outside the tools' reach: /skill:name only.
+      section("skills", (input: any) => {
+        const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
+        if (!cwd || !opts.commands) return undefined;
+        const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
+        try { return opts.commands.skillsSection(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
+          opts.log(`skills for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
           return undefined;
         }
       }),
@@ -619,7 +635,12 @@ export function checkSendable(text: string): void {
  * model and level are picked under the lock from the session's own state instead (a session with its own model keeps
  * it). Without either, the session's model and level stay as they are.
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext) {
+/**
+ * `command`: the text came from a typed prompt template or skill command (prompts.ts expandCommand, Stage 2.5e): the
+ * session is titled by what was typed, and the entry (piayn.user) keeps it, so the transcript shows the command with
+ * its expansion folded (userItem's `command`).
+ */
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded) {
   const refs = attachments?.refs ?? [];
   checkSendable(text);
   // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
@@ -652,7 +673,7 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
       if (!known && (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length >= MAX_QUEUED) return true;
       // a title the user set (rename) is never replaced by the first message
       // (an attachment-only message is titled by its file names)
-      const titleSrc = text.trim() ? text : refs.map((r) => r.display).join(", ");
+      const titleSrc = command ? command.typed : text.trim() ? text : refs.map((r) => r.display).join(", ");
       if (!m.title && !m.titleSet) m.title = maskAll(titleSrc).replace(/\s+/g, " ").trim().slice(0, TITLE_MAX);
       if (m.archivedAt) delete m.archivedAt; // a new message brings an archived session back to the list
       m.updatedAt = Date.now();
@@ -666,7 +687,8 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     const content = refs.length
       ? [...(text.trim() ? [{ type: "text", text: maskExec(text) }] : []), { type: "text", text: maskExec(attachments!.note) }, ...attachments!.images]
       : maskExec(text);
-    const entry = refs.length ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs } } } : {};
+    const cmd = command ? { command: { kind: command.kind, name: command.name, typed: maskExec(command.typed) } } : {};
+    const entry = refs.length || command ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd } } } : {};
     const sub = await conv.submit({ type: "input", content, requestId, whenBusy, ...entry }, context);
     return { id: String(sub.id) };
   });
@@ -1013,7 +1035,9 @@ export async function resendFork(agent: Agent, src: any, requestId: string): Pro
   const hit = (Array.isArray(meta?.resends) ? meta.resends : []).findLast((r: any) => r?.requestId === requestId);
   return hit ? getSession(agent, String(hit.id)) : undefined;
 }
-export type ResendPoint = { entryId: number; at?: number; text: string; attachments: { name: string; display: string }[]; owner?: string };
+/** `command`: the message was a typed template / skill (Stage 2.5e): what was typed; `text` is then its expansion. */
+export type ResendCommand = { kind: "template" | "skill"; name: string; typed: string };
+export type ResendPoint = { entryId: number; at?: number; text: string; attachments: { name: string; display: string }[]; owner?: string; command?: ResendCommand };
 const isUserEntry = (e: any) => e?.kind === "pi.user" || e?.kind === ATTACH_ENTRY_KIND;
 /**
  * The user message a resend sends again (Stage 2.3f; adapted from pi-pocket (MIT) commands.ts resend): entry
@@ -1048,7 +1072,7 @@ export async function resendPoint(conv: any, entryId: number): Promise<ResendPoi
   return {
     entryId: id, ...(prev ? { at: Number(prev.id) } : {}), text: String(item.text ?? ""),
     attachments: refs.filter((a: any) => typeof a?.name === "string").map((a: any) => ({ name: a.name, display: String(a.display ?? a.name) })),
-    ...(owner ? { owner } : {}),
+    ...(owner ? { owner } : {}), ...(item.command ? { command: item.command } : {}),
   };
 }
 /**
@@ -1057,12 +1081,18 @@ export async function resendPoint(conv: any, entryId: number): Promise<ResendPoi
  * behind its [REDACTED] parts. An edit that keeps a display-masked part (more [REDACTED] than stored) is refused
  * (text_masked), as for instructions: the literal would replace the real value. Empty with no attachments:
  * text_required. An edit sendMessage would refuse (checkSendable: InputRejected) is refused here already.
+ * A typed template / skill (point.command, Stage 2.5e): the Edit dialog shows what was typed, so that (display-masked)
+ * is unchanged too, and the stored expansion is sent again with its command; an edit is checked against what was typed
+ * (the caller expands an edited "/name ..." again).
  */
-export function resendText(point: ResendPoint, edited: unknown): { text: string; edited: boolean } {
+export function resendText(point: ResendPoint, edited: unknown): { text: string; edited: boolean; command?: ResendCommand } {
   if (edited !== undefined && typeof edited !== "string") throw new ForkRefused("text must be text", "bad_text", 400);
-  const shown = maskAll(point.text);
-  if (edited === undefined || edited.trim() === shown.trim()) return { text: point.text, edited: false };
-  if (shown !== point.text && redactions(edited) > redactions(point.text)) throw new ForkRefused("the message keeps hidden ([REDACTED]) parts", "text_masked", 400);
+  const shown = maskAll(point.text), typed = point.command?.typed;
+  const same = { text: point.text, edited: false, ...(point.command ? { command: point.command } : {}) };
+  if (edited === undefined || edited.trim() === shown.trim()) return same;
+  if (typed !== undefined && edited.trim() === maskAll(typed).trim()) return same;
+  const base = typed ?? point.text; // what the user edited
+  if (maskAll(base) !== base && redactions(edited) > redactions(base)) throw new ForkRefused("the message keeps hidden ([REDACTED]) parts", "text_masked", 400);
   if (!edited.trim() && !point.attachments.length) throw new ForkRefused("text is required", "text_required", 400);
   checkSendable(edited); // as sendMessage, before the fork exists (InputRejected: 400 input_unscannable)
   return { text: edited, edited: true };
@@ -1335,7 +1365,10 @@ const userItem = (content: any, entry: any) => {
     name: String(a?.name ?? ""), display: String(a?.display ?? a?.name ?? ""), size: Number(a?.size) || 0, mime: String(a?.mime ?? ""), image: a?.image === true, sent: a?.sent === true,
     ...uploadOwner(a),
   }));
-  return { type: "user", text, attachments };
+  // a typed template / skill command (Stage 2.5e): what was typed, shown with the text it became folded below it
+  const c = data.command;
+  const command = c && typeof c.typed === "string" && (c.kind === "template" || c.kind === "skill") ? { command: { kind: c.kind, name: String(c.name ?? ""), typed: c.typed } } : {};
+  return { type: "user", text, attachments, ...command };
 };
 
 export type SummarizeOptions = {

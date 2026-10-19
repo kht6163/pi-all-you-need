@@ -712,6 +712,11 @@
     "cmd.thinkingSet": "Thinking: {level}",
     "cmd.notWorking": "Nothing is running",
     "cmd.busy": "Wait until the request in progress finishes, then try /{name} again",
+    "cmd.kindTemplate": "template",
+    "cmd.kindSkill": "skill",
+    "cmd.skillArgs": "[what to do]",
+    "cmd.expandedTemplate": "Template /{name}",
+    "cmd.expandedSkill": "Skill {name}",
     "err.outside_project": "This path is outside the project",
     "err.no_such_file": "No such file or folder",
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert

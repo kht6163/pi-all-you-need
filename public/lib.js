@@ -2081,7 +2081,7 @@
   }
   /** What the popup filters by: the name typed after a leading "/" while the whole text is just that, else null. */
   function commandQuery(text) {
-    const m = /^\/([\w-]*)$/.exec(String(text ?? ""));
+    const m = /^\/([\w:.-]*)$/.exec(String(text ?? ""));
     return m ? m[1].toLowerCase() : null;
   }
   /**
@@ -2092,7 +2092,7 @@
   function suggestCommands(query, list = COMMANDS) {
     const q = String(query ?? "").toLowerCase(), found = [];
     for (const c of list) {
-      const name = c.name;
+      const name = lower(c.name); // (a template's name may have capitals)
       let rank = -1, hits = [];
       if (name.startsWith(q)) { rank = 0; hits = Array.from({ length: q.length }, (_, i) => i); }
       else if (q.length >= 2 && name.includes(q)) { const at = name.indexOf(q); rank = 1; hits = Array.from({ length: q.length }, (_, i) => at + i); }
@@ -2107,6 +2107,35 @@
   }
   /** The text a picked command puts into the composer: "/name", with a space after it when it takes an argument. */
   const commandText = (command) => `/${command.name}${command.args ? " " : ""}`;
+  /**
+   * The session's (or, before one exists, the project's) prompt templates and skills (GET /api/sessions/:id/commands,
+   * /api/projects/:id/commands rows, Stage 2.5e) as popup entries after the built-in ones: { name ("review",
+   * "skill:fix"), kind, description, argumentHint, server: true, args: true, session: false (a first message may be
+   * one: sending it creates the session) }. A row with a built-in's name is left out (the built-in runs); so are malformed rows. They are not
+   * parseCommand's: their text is sent, and the server expands it.
+   */
+  function serverCommands(rows, builtins = COMMANDS) {
+    const taken = new Set(builtins.map((c) => c.name));
+    const out = [];
+    for (const r of Array.isArray(rows) ? rows : []) {
+      if (!r || typeof r.name !== "string" || !/^(?:skill:)?[\w.-]+$/.test(r.name) || taken.has(r.name) || taken.has(lower(r.name))) continue;
+      if (r.kind !== "template" && r.kind !== "skill") continue;
+      taken.add(r.name);
+      out.push({ name: r.name, kind: r.kind, description: String(r.description ?? ""), argumentHint: typeof r.argumentHint === "string" ? r.argumentHint : "", source: r.source === "global" ? "global" : "project", server: true, args: true, session: false });
+    }
+    return out;
+  }
+  /** Whether the composer's text is the picked command's name typed out ("/name"): a built-in's in any case, a template's exactly. */
+  const commandTyped = (text, c) => { const v = String(text ?? "").trim(); return c.server ? v === `/${c.name}` : lower(v) === `/${c.name}`; };
+  /**
+   * A message that is a typed template or skill command (the user item's `command`, Stage 2.5e): {label, typed}:
+   * label "/name" or "skill:name", typed what was typed (the bubble shows it, the expanded text folded below). null else.
+   */
+  function commandOfItem(item) {
+    const c = item && item.command;
+    if (!c || typeof c.typed !== "string" || (c.kind !== "template" && c.kind !== "skill")) return null;
+    return { kind: c.kind, name: String(c.name || ""), typed: c.typed };
+  }
   /**
    * Models (GET /api/models rows) a "/model <query>" means: the ones whose "provider/id", id or name is the query (any
    * case), else those with every word of it in provider, id or name. The same id from several providers: `provider`'s.
@@ -2339,6 +2368,6 @@
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,
     DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
     readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
-    COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, matchModels, thinkingFor };
+    COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

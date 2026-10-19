@@ -712,6 +712,11 @@
     "cmd.thinkingSet": "思考レベル: {level}",
     "cmd.notWorking": "止める作業はありません",
     "cmd.busy": "実行中の処理が終わってから /{name} をもう一度実行してください",
+    "cmd.kindTemplate": "テンプレート",
+    "cmd.kindSkill": "スキル",
+    "cmd.skillArgs": "[やること]",
+    "cmd.expandedTemplate": "テンプレート /{name}",
+    "cmd.expandedSkill": "スキル {name}",
     "err.outside_project": "プロジェクト外のパスです",
     "err.no_such_file": "そのファイルやフォルダはありません",
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert

@@ -741,6 +741,15 @@ textarea.flow-input{ height:auto; min-height:40px; padding:var(--s-2) var(--s-3)
 .cmd-args{ flex:none; font:12px/1.4 var(--font-mono); color:var(--fg-muted); white-space:nowrap; }
 .cmd-desc{ flex:1; min-width:0; font-size:12px; line-height:1.4; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
 .cmd-off{ opacity:.55; } /* needs a session (shown by /help with none open) */
+/* a template / skill (Stage 2.5e): its name may be long; a quiet tag says which it is */
+.cmd-opt .cmd-name, .cmd-opt .cmd-args{ max-width:45%; overflow:hidden; text-overflow:ellipsis; }
+.cmd-kind{ flex:none; font-size:11px; line-height:1.4; padding:0 6px; border:1px solid var(--border); border-radius:var(--r-sm); color:var(--fg-muted); }
+/* a sent template / skill command: what was typed, the text it became folded below */
+.cmd-msg{ min-width:0; }
+.cmd-typed{ font-family:var(--font-mono); font-size:13px; overflow-wrap:anywhere; }
+.cmd-expanded{ margin-top:var(--s-1); }
+.cmd-expanded > summary{ cursor:pointer; font-size:12px; color:var(--fg-muted); white-space:normal; }
+.cmd-expanded-text{ margin-top:var(--s-1); max-height:50vh; overflow:auto; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 @media (max-width: 899px){
   .mention-menu{ width:calc(100% - 2 * var(--s-3)); max-height:min(40dvh, 320px); }
   .mn-opt{ min-height:44px; }

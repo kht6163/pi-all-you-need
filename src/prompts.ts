@@ -1,0 +1,342 @@
+// Prompt templates and skills as slash commands (Stage 2.5e), the way Pi has them (pi-coding-agent prompt-templates.js,
+// skills.js, agent-session.js _expandSkillCommand; adapted from pi-pocket (MIT) src/server/prompts.ts and skills.ts).
+//
+//   /<name> [args]        a prompt template: <folder>/.pi/prompts/<name>.md (or $PIAYN_HOME/prompts/<name>.md), its
+//                         body with the arguments filled in ($1, $@, $ARGUMENTS, ${1:-default}, ${@:2}) is the message
+//   /skill:<name> [text]  a skill: <folder>/.pi/skills/…/SKILL.md, <folder>/.agents/skills/…/SKILL.md (or
+//                         $PIAYN_HOME/skills/…): its instructions in pi's <skill> block, then the text, is the message
+//
+// <folder>: the session's folder and each folder above it up to the project root, nearest first; never above the root
+// (as context-files.ts). A session in its git worktree: up to the worktree's top only (the root's checkout is another
+// branch, and <root>/.piayn is piayn's), the root's folder of a kind (.pi/prompts, .pi/skills, .agents/skills) standing in
+// when the worktree has none of that kind (an untracked one stays usable), as context-files.ts does for AGENTS.md. The first of a name wins: templates global first, then the
+// project's (pi's order); skills the project's first, then the global ones (pi's order). Files are read on the host:
+// regular files (links followed only when their real path stays inside the project / the global folder), each at most
+// COMMAND_FILE_MAX bytes (bigger ones are left out), secrets masked (readCapped: maskAll). A parsed file is cached on its
+// real path, mtime and size, so the skills section of the system prompt is the same text between turns. No trust gate:
+// piayn is single-user and the project is the user's own.
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { readCapped } from "./context-files.ts";
+import { knownSecretCount } from "./mask.ts";
+
+/** Bytes of one template or skill file; a bigger one is left out. */
+export const COMMAND_FILE_MAX = 64 * 1024;
+/** Templates / skills found per session at most (the first ones of the search order). */
+export const COMMANDS_MAX = 200;
+/** Folders below a skills folder searched for SKILL.md. */
+const SKILL_DEPTH = 4;
+/** Entries of one folder looked at. */
+const DIR_ENTRIES_MAX = 1000;
+/** A command name: no spaces or slashes (it is typed after "/"); ':' is the skill prefix's. */
+const NAME_RE = /^[A-Za-z0-9_][\w.-]{0,63}$/;
+/** pi's length for a template's description taken from its first line. */
+const DESCRIPTION_LENGTH = 60;
+/**
+ * Characters of an expanded command at most: POST /messages takes 200 KB of typed text, and a template repeating "$@"
+ * would multiply it (64 KB of placeholders x 190 KB of arguments: gigabytes). This bound also keeps the text far below
+ * the secret scan's budget (agent.ts InputRejected). A skill adds at most its file to the typed text.
+ */
+export const EXPANDED_MAX = 200_000 + COMMAND_FILE_MAX;
+/** An expansion over EXPANDED_MAX (the server answers 413 message_too_large, as for a typed text too long). */
+export class ExpansionTooLarge extends Error {
+  readonly code = "message_too_large";
+}
+
+export type Source = "project" | "global";
+export type PromptTemplate = { name: string; description: string; argumentHint?: string; content: string; path: string; source: Source };
+/** hidden: `disable-model-invocation: true` (a /skill: command only, not in the system prompt's list). */
+export type Skill = { name: string; description: string; path: string; baseDir: string; body: string; source: Source; hidden?: true };
+export type CommandSet = { templates: PromptTemplate[]; skills: Skill[] };
+/** What a typed command became: the message text, and what to show and title the session by. */
+export type Expanded = { text: string; typed: string; kind: "template" | "skill"; name: string };
+
+const inside = (p: string, rootReal: string) => p === rootReal || p.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep);
+
+// ---- front matter: the YAML subset templates and skills use (pi parses it with `yaml`): "key: value" lines, quoted
+// strings, true / false, block scalars (| and >), plain values continued on indented lines. Nested lists / maps are
+// skipped. Text without a closing "---" line has no front matter (pi's extractFrontmatter).
+const unquote = (v: string): string => {
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+    try { return JSON.parse(v); } catch { return v.slice(1, -1); }
+  }
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
+  return v;
+};
+export function parseFrontmatter(content: string): { frontmatter: Record<string, unknown>; body: string } {
+  const text = content.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+  if (!text.startsWith("---")) return { frontmatter: {}, body: text };
+  const end = text.indexOf("\n---", 3);
+  if (end === -1) return { frontmatter: {}, body: text };
+  const lines = text.slice(4, end).split("\n");
+  const fm: Record<string, unknown> = {};
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^([A-Za-z0-9_][\w.-]*)\s*:(?:\s+(.*)|\s*)$/.exec(lines[i]!);
+    if (!m) continue; // a comment, a blank or an indented line of something skipped
+    const val = (m[2] ?? "").trim();
+    const key = m[1]!, raw = /^["']/.test(val) ? val : val.replace(/\s+#.*$/, "").trim(); // (a comment after a plain value)
+    const more: string[] = [];
+    while (i + 1 < lines.length && (/^\s/.test(lines[i + 1]!) || lines[i + 1] === "")) more.push(lines[++i]!);
+    while (more.length && !more[more.length - 1]!.trim()) more.pop();
+    const block = /^([|>])[+-]?$/.exec(raw);
+    if (block) {
+      const indent = Math.min(...more.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)![0].length));
+      const body = more.map((l) => l.slice(Number.isFinite(indent) ? indent : 0));
+      fm[key] = block[1] === "|" ? body.join("\n") : body.join("\n").replace(/([^\n])\n(?=[^\n])/g, "$1 ");
+      continue;
+    }
+    if (raw === "" && more.some((l) => /^\s*-\s/.test(l) || /^\s*[\w.-]+\s*:/.test(l))) continue; // a list or map
+    const value = [raw, ...more.map((l) => l.trim())].filter(Boolean).join(" ");
+    fm[key] = value === "true" ? true : value === "false" ? false : unquote(value);
+  }
+  return { frontmatter: fm, body: text.slice(end + 4).trim() };
+}
+
+// ---- arguments (adapted from pi-pocket (MIT) prompts.ts parseArguments / fillTemplate; pi's parseCommandArgs /
+// substituteArgs). A template without placeholders gets none of the arguments (as pi).
+/** Arguments as a shell would split them: at spaces, except inside single or double quotes. */
+export function parseArguments(text: string): string[] {
+  const args: string[] = [];
+  let cur = "", quote: string | undefined;
+  for (const ch of text) {
+    if (quote !== undefined) { if (ch === quote) quote = undefined; else cur += ch; }
+    else if (ch === '"' || ch === "'") quote = ch;
+    else if (/\s/.test(ch)) { if (cur !== "") args.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  if (cur !== "") args.push(cur);
+  return args;
+}
+const PLACEHOLDER = /\$\{(\d+|ARGUMENTS|@):-([^}]*)\}|\$\{@:(\d+)(?::(\d+))?\}|\$(ARGUMENTS|@|\d+)/g;
+/**
+ * A template's placeholders filled: $1, $2… one argument, $@ and $ARGUMENTS all, ${N:-default} / ${@:-default} with a
+ * default for a missing one, ${@:N} / ${@:N:L} the arguments from the Nth (L of them). Values are not filled again.
+ * Built part by part: past `max` characters it stops (ExpansionTooLarge) before the text exists.
+ */
+export function fillTemplate(content: string, args: readonly string[], max = EXPANDED_MAX): string {
+  const all = args.join(" ");
+  const value = (withDefault?: string, fallback?: string, from?: string, count?: string, plain?: string): string => {
+    if (withDefault !== undefined) {
+      const v = withDefault === "@" || withDefault === "ARGUMENTS" ? all : args[Number(withDefault) - 1];
+      return v ? v : (fallback ?? "");
+    }
+    if (from !== undefined) {
+      const start = Math.max(0, Number(from) - 1);
+      return (count === undefined ? args.slice(start) : args.slice(start, start + Number(count))).join(" ");
+    }
+    if (plain === "@" || plain === "ARGUMENTS") return all;
+    return args[Number(plain) - 1] ?? "";
+  };
+  const parts: string[] = [];
+  let len = 0, at = 0;
+  const add = (s: string) => {
+    len += s.length;
+    if (len > max) throw new ExpansionTooLarge(`the expanded template is over ${max} characters`);
+    parts.push(s);
+  };
+  for (const m of content.matchAll(PLACEHOLDER)) {
+    add(content.slice(at, m.index));
+    add(value(m[1], m[2], m[3], m[4], m[5]));
+    at = m.index + m[0].length;
+  }
+  add(content.slice(at));
+  return parts.join("");
+}
+/**
+ * pi's message for /skill:name (agent-session.js _expandSkillCommand): the instructions in a <skill> block, then the
+ * text. A global skill ($PIAYN_HOME/skills) has no "References are relative to" line: its folder is outside what the
+ * sandboxed tools can read, so it must be self-contained.
+ */
+export function skillMessage(skill: Pick<Skill, "name" | "path" | "baseDir" | "body"> & { source?: Source }, request: string): string {
+  const refs = skill.source === "global" ? "" : `References are relative to ${skill.baseDir}.\n\n`;
+  const block = `<skill name="${skill.name}" location="${skill.path}">\n${refs}${skill.body.trim()}\n</skill>`;
+  return request.trim() ? `${block}\n\n${request.trim()}` : block;
+}
+/**
+ * The message a typed "/name args" or "/skill:name text" becomes; undefined for any other text (sent as typed).
+ * ExpansionTooLarge past EXPANDED_MAX characters.
+ */
+export function expandCommand(text: string, set: CommandSet): Expanded | undefined {
+  const typed = text.trim();
+  const sk = /^\/skill:(\S+)(?:\s+([\s\S]*))?$/.exec(typed);
+  if (sk) {
+    const skill = set.skills.find((s) => s.name === sk[1]);
+    if (!skill) return undefined;
+    const msg = skillMessage(skill, sk[2] ?? "");
+    if (msg.length > EXPANDED_MAX) throw new ExpansionTooLarge(`the expanded skill is over ${EXPANDED_MAX} characters`);
+    return { text: msg, typed, kind: "skill", name: skill.name };
+  }
+  const tm = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(typed);
+  const tpl = tm ? set.templates.find((x) => x.name === tm[1]) : undefined;
+  return tpl ? { text: fillTemplate(tpl.content, parseArguments(tm![2] ?? "")), typed, kind: "template", name: tpl.name } : undefined;
+}
+
+const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+/**
+ * The system prompt's skills section (pi's formatSkillsForPrompt): the skills the model may load itself, by name,
+ * description and path. Only the project's: the global ones ($PIAYN_HOME/skills) are outside the project, where the
+ * tools cannot read; they run as /skill:name, which sends their text. undefined when there are none.
+ */
+export function formatSkills(skills: readonly Skill[]): string | undefined {
+  const shown = skills.filter((s) => s.source === "project" && !s.hidden);
+  if (!shown.length) return undefined;
+  return [
+    "The following skills provide specialized instructions for specific tasks.",
+    "Read a skill's file (the read tool) when the task matches its description.",
+    "When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.",
+    "",
+    "<available_skills>",
+    ...shown.flatMap((s) => ["  <skill>", `    <name>${escapeXml(s.name)}</name>`, `    <description>${escapeXml(s.description)}</description>`, `    <location>${escapeXml(s.path)}</location>`, "  </skill>"]),
+    "</available_skills>",
+  ].join("\n");
+}
+
+// ---- discovery
+type Parsed = { frontmatter: Record<string, unknown>; body: string } | undefined;
+/** A folder's entries (links resolved to file / folder), sorted; [] for a missing or unreadable one. */
+function entries(dir: string): { name: string; path: string; file: boolean; dir: boolean }[] {
+  let names: string[];
+  try { names = readdirSync(dir).sort().slice(0, DIR_ENTRIES_MAX); } catch { return []; }
+  return names.flatMap((name) => {
+    const path = join(dir, name);
+    try { const st = statSync(path); return [{ name, path, file: st.isFile(), dir: st.isDirectory() }]; } catch { return []; }
+  });
+}
+/**
+ * The folders from `cwd` up to `root`, nearest first; the root alone for a cwd outside it. With `top` (a worktree's
+ * folder inside the root, holding the cwd) up to `top` instead.
+ */
+function folders(cwd: string, root: string, top?: string): string[] {
+  let r = resolve(root);
+  let d = resolve(cwd);
+  if (!inside(d, r)) return [r];
+  if (top !== undefined && inside(resolve(top), r) && inside(d, resolve(top))) r = resolve(top);
+  const out: string[] = [];
+  for (;;) {
+    out.push(d);
+    if (d === r) return out;
+    const up = dirname(d);
+    if (up === d) return out;
+    d = up;
+  }
+}
+
+/**
+ * The template and skill finder of one server: `home` is PIAYN_HOME (its prompts/ and skills/ folders). Parsed files
+ * are cached (a bounded map) on real path, mtime, size and the known-secret count (a newly known secret masks the
+ * same file differently).
+ */
+export function createCommandSources(home?: string) {
+  const cache = new Map<string, { sig: string; parsed: Parsed }>();
+  /** The file at `path`, parsed, when it is a regular file inside `rootReal` of at most COMMAND_FILE_MAX bytes. */
+  const read = (path: string, rootReal: string): Parsed => {
+    let real: string, st: ReturnType<typeof statSync>;
+    try { real = realpathSync(path); st = statSync(real); } catch { return undefined; }
+    if (!st.isFile() || st.size > COMMAND_FILE_MAX || !inside(real, rootReal)) return undefined;
+    const sig = `${st.mtimeMs}:${st.size}:${knownSecretCount()}`;
+    const hit = cache.get(real);
+    if (hit && hit.sig === sig) return hit.parsed;
+    let parsed: Parsed;
+    try {
+      const r = readCapped(real, rootReal, COMMAND_FILE_MAX);
+      parsed = r && !r.truncated ? parseFrontmatter(r.text) : undefined;
+    } catch { parsed = undefined; }
+    if (cache.size >= 2000) cache.delete(cache.keys().next().value!);
+    cache.set(real, { sig, parsed });
+    return parsed;
+  };
+  const realOf = (p: string) => { try { return realpathSync(p); } catch { return undefined; } };
+
+  /** The .md files of a prompts folder (not its subfolders), as templates. */
+  const templatesIn = (dir: string, rootReal: string, source: Source): PromptTemplate[] => entries(dir).flatMap((e) => {
+    if (!e.file || !e.name.endsWith(".md")) return [];
+    const name = e.name.slice(0, -3);
+    const p = NAME_RE.test(name) ? read(e.path, rootReal) : undefined;
+    if (!p || !p.body.trim()) return [];
+    let description = typeof p.frontmatter.description === "string" ? p.frontmatter.description.trim() : "";
+    if (!description) {
+      const first = p.body.split("\n").find((l) => l.trim()) ?? "";
+      description = first.length > DESCRIPTION_LENGTH ? `${first.slice(0, DESCRIPTION_LENGTH)}...` : first;
+    }
+    const hint = p.frontmatter["argument-hint"];
+    return [{ name, description, ...(typeof hint === "string" && hint.trim() ? { argumentHint: hint.trim() } : {}), content: p.body, path: e.path, source }];
+  });
+
+  /** A skill file: SKILL.md (or, at a skills folder's top, any .md with a description); its name from the front matter or its folder. */
+  const skillOf = (path: string, rootReal: string, source: Source): Skill | undefined => {
+    const p = read(path, rootReal);
+    const description = typeof p?.frontmatter.description === "string" ? p.frontmatter.description.trim() : "";
+    if (!p || !description) return undefined; // pi: a skill without a description is not loaded
+    const dir = dirname(path);
+    const fmName = typeof p.frontmatter.name === "string" ? p.frontmatter.name.trim() : "";
+    const name = fmName || basename(dir);
+    if (!NAME_RE.test(name)) return undefined;
+    return { name, description, path, baseDir: dir, body: p.body, source, ...(p.frontmatter["disable-model-invocation"] === true ? { hidden: true as const } : {}) };
+  };
+  /**
+   * The skills of a skills folder, pi's rules (skills.js loadSkillsFromDir): a folder with SKILL.md is a skill (nothing
+   * below it is searched); otherwise its subfolders are (not dot folders or node_modules), and at the top also its .md
+   * files that have a description. At most SKILL_DEPTH folders deep; folders whose real path leaves `rootReal` are skipped.
+   */
+  const skillsIn = (dir: string, rootReal: string, source: Source, out: Skill[], depth = 0): void => {
+    if (depth > SKILL_DEPTH || out.length >= COMMANDS_MAX) return;
+    const real = realOf(dir);
+    if (!real || !inside(real, rootReal)) return;
+    const list = entries(dir);
+    const own = list.find((e) => e.name === "SKILL.md" && e.file);
+    if (own) { const s = skillOf(own.path, rootReal, source); if (s) out.push(s); return; }
+    for (const e of list) {
+      if (out.length >= COMMANDS_MAX) return;
+      if (e.name.startsWith(".") || e.name === "node_modules") continue;
+      if (e.dir) skillsIn(e.path, rootReal, source, out, depth + 1);
+      else if (e.file && depth === 0 && e.name.endsWith(".md")) { const s = skillOf(e.path, rootReal, source); if (s) out.push(s); }
+    }
+  };
+  const firstOfName = <T extends { name: string }>(list: T[]): T[] => {
+    const seen = new Set<string>();
+    return list.filter((x) => !seen.has(x.name) && !!seen.add(x.name)).slice(0, COMMANDS_MAX);
+  };
+
+  const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+
+  /**
+   * The templates and skills of a session working in `cwd` of the project at `root` (search order: file header);
+   * `top`: the session's worktree folder (the walk stops there; the root's folder of a kind fills in for a missing one).
+   */
+  const find = (cwd: string, root: string, top?: string): CommandSet => {
+    const rootReal = realOf(root);
+    const dirs = rootReal ? folders(cwd, root, top) : [];
+    const walkedRoot = dirs.length > 0 && dirs[dirs.length - 1] === resolve(root);
+    /** The `sub` folders of the walk; the root's when the walk stopped at a worktree with none of them. */
+    const kind = (...sub: string[]) => {
+      const list = dirs.map((d) => join(d, ...sub));
+      if (dirs.length && !walkedRoot && !list.some(isDir)) list.push(join(resolve(root), ...sub));
+      return list;
+    };
+    const globalPrompts = home ? join(home, "prompts") : undefined, globalSkills = home ? join(home, "skills") : undefined;
+    const gpReal = globalPrompts && realOf(globalPrompts), gsReal = globalSkills && realOf(globalSkills);
+    const templates = [
+      ...(gpReal ? templatesIn(globalPrompts!, gpReal, "global") : []),
+      ...kind(".pi", "prompts").flatMap((d) => templatesIn(d, rootReal!, "project")),
+    ];
+    const skills: Skill[] = [];
+    for (const d of kind(".pi", "skills")) skillsIn(d, rootReal!, "project", skills);
+    for (const d of kind(".agents", "skills")) skillsIn(d, rootReal!, "project", skills);
+    if (gsReal) skillsIn(globalSkills!, gsReal, "global", skills);
+    return { templates: firstOfName(templates), skills: firstOfName(skills) };
+  };
+  return {
+    find,
+    /** The system prompt's skills section for a session in `cwd` of the project at `root` (formatSkills; `top`: find's). */
+    skillsSection: (cwd: string, root: string, top?: string): string | undefined => formatSkills(find(cwd, root, top).skills),
+  };
+}
+export type CommandSources = ReturnType<typeof createCommandSources>;
+
+/** The GET /api/sessions/:id/commands rows: templates by name, skills as "skill:<name>" (not their text). */
+export function commandRows(set: CommandSet) {
+  return [
+    ...set.templates.map((x) => ({ name: x.name, kind: "template" as const, description: x.description, ...(x.argumentHint ? { argumentHint: x.argumentHint } : {}), source: x.source })),
+    ...set.skills.map((s) => ({ name: `skill:${s.name}`, kind: "skill" as const, description: s.description, source: s.source })),
+  ];
+}

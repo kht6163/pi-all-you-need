@@ -88,6 +88,37 @@ describe("lib.js slash commands", () => {
     expect(UI.matchModels(null, "x")).toEqual([]);
   });
 
+  test("templates and skills (Stage 2.5e): serverCommands after the built-ins, commandQuery takes skill:, names with capitals match", () => {
+    const rows = [
+      { name: "review", kind: "template", description: "Review a file", argumentHint: "<file>", source: "project" },
+      { name: "Plan.v2", kind: "template", description: "Plan", source: "global" },
+      { name: "compact", kind: "template", description: "a built-in's name: the built-in wins" },
+      { name: "skill:fix-bug", kind: "skill", description: "Fix a bug", source: "project" },
+      { name: "bad name", kind: "template" }, { name: "x", kind: "other" }, null, { name: 5 },
+      { name: "review", kind: "template", description: "a second of a name" },
+    ];
+    const list = UI.serverCommands(rows);
+    expect(list).toEqual([
+      { name: "review", kind: "template", description: "Review a file", argumentHint: "<file>", source: "project", server: true, args: true, session: false },
+      { name: "Plan.v2", kind: "template", description: "Plan", argumentHint: "", source: "global", server: true, args: true, session: false },
+      { name: "skill:fix-bug", kind: "skill", description: "Fix a bug", argumentHint: "", source: "project", server: true, args: true, session: false },
+    ]);
+    expect(UI.serverCommands(undefined)).toEqual([]);
+    expect(["/skill:", "/skill:fi", "/plan.v"].map((q) => UI.commandQuery(q))).toEqual(["skill:", "skill:fi", "plan.v"]);
+    const all = [...UI.COMMANDS, ...list];
+    expect(names(UI.suggestCommands("skill:", all))).toEqual(["skill:fix-bug"]);
+    expect(names(UI.suggestCommands("plan", all))).toEqual(["Plan.v2"]);
+    expect(names(UI.suggestCommands("rev", all))).toEqual(["review"]);
+    expect(names(UI.suggestCommands("", all))).toEqual([...names(UI.COMMANDS), "review", "Plan.v2", "skill:fix-bug"]);
+    // not parseCommand's: their text is sent (the server expands it)
+    expect(UI.parseCommand("/review a.ts")).toBe(null);
+    expect(UI.commandText(list[0])).toBe("/review ");
+    // Enter on a name typed out: a built-in's in any case, a template's exactly (else picking it again would loop)
+    expect([UI.commandTyped(" /Compact ", UI.COMMANDS[0]), UI.commandTyped("/Plan.v2", list[1]), UI.commandTyped("/plan.v2", list[1]), UI.commandTyped("/review x", list[0])]).toEqual([true, true, false, false]);
+    expect(UI.commandOfItem({ command: { kind: "skill", name: "fix", typed: "/skill:fix now" } })).toEqual({ kind: "skill", name: "fix", typed: "/skill:fix now" });
+    for (const it of [{}, { command: { kind: "x", typed: "/a" } }, { command: { kind: "template" } }, null]) expect(UI.commandOfItem(it)).toBe(null);
+  });
+
   test("thinkingFor: a level id or its label in the UI language, any case", () => {
     const levels = ["off", "low", "medium", "high"];
     expect(UI.thinkingFor(levels, "HIGH")).toBe("high");
@@ -106,7 +137,7 @@ describe("slash command texts", () => {
         expect([l, c.name, typeof d[`cmd.${c.name}`]]).toEqual([l, c.name, "string"]);
         if (c.args) expect([l, c.name, typeof d[`cmd.${c.name}.args`]]).toEqual([l, c.name, "string"]);
       }
-      for (const k of ["cmd.label", "cmd.needSession", "cmd.failed", "cmd.noModel", "cmd.modelSet", "cmd.modelFollow", "cmd.modelPinned", "cmd.noThinking", "cmd.badLevel", "cmd.thinkingSet", "cmd.notWorking", "cmd.busy"]) expect([l, k, typeof d[k]]).toEqual([l, k, "string"]);
+      for (const k of ["cmd.label", "cmd.needSession", "cmd.failed", "cmd.noModel", "cmd.modelSet", "cmd.modelFollow", "cmd.modelPinned", "cmd.noThinking", "cmd.badLevel", "cmd.thinkingSet", "cmd.notWorking", "cmd.busy", "cmd.kindTemplate", "cmd.kindSkill", "cmd.skillArgs", "cmd.expandedTemplate", "cmd.expandedSkill"]) expect([l, k, typeof d[k]]).toEqual([l, k, "string"]);
     }
   });
 });
@@ -119,6 +150,26 @@ describe("slash command wiring (source checks)", () => {
     expect(html).toContain('<div id="cmd" class="mention-menu" role="listbox" data-i18n-aria-label="cmd.label" hidden></div>');
     expect(html.indexOf('id="cmd"')).toBeGreaterThan(html.indexOf('id="mention"'));
     expect(css).toContain(".cmd-desc{");
+  });
+  test("templates and skills: fetched per session (GET /commands, kept CMD_LIST_MS), after the built-ins; a sent one shows folded", () => {
+    expect(app).toContain("if (current) return { key: `s:${current}`, url: `/api/sessions/${current}/commands` };");
+    // no session open: the project a first message would go to (its root's list); session: false, so not marked off
+    expect(app).toContain("return pid ? { key: `p:${pid}`, url: `/api/projects/${encodeURIComponent(pid)}/commands` } : null;");
+    expect(app).toContain("return [...(current ? COMMANDS : COMMANDS.filter((c) => !c.session)), ...extra];");
+    expect(app).toContain("if (q !== null) loadCommands(commandSource());");
+    // a list that arrives redraws the popup also when nothing matched before it ("/rev" before the templates came)
+    expect(app).toContain("if (now && now.key === src.key && commandQuery(text.value) !== null) updateCommands();");
+    // ↑ and Edit start from what was typed, not the expansion
+    expect(app).toContain('n.__text = cmd ? cmd.typed : item.text || "";');
+    expect(app).toContain('return [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || "");');
+    expect(app).toContain("editAndResend(current, u.__entryId, u.__text)");
+    expect(app).toContain("if (e.key === \"Enter\" && !e.shiftKey && !commandTyped(text.value, c))");
+    expect(app).toContain("if (cmd) kids.push(commandBubble(cmd, item.text));");
+    expect(css).toContain(".cmd-expanded-text{");
+    // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)
+    const submit = app.slice(app.indexOf("$(\"form\").onsubmit"));
+    expect(submit.indexOf("closeCommands();")).toBeGreaterThan(submit.indexOf("if (command) { await runCommand(command, text.value); return; }"));
+    expect(submit.indexOf("closeCommands();")).toBeLessThan(submit.indexOf("if (sending) return;"));
   });
   test("keys: the command popup before the @ popup and the history; history leaves an open popup alone", () => {
     const keys = app.slice(app.indexOf("text.onkeydown = (e) => {"));
@@ -165,7 +216,8 @@ describe("slash command wiring (source checks)", () => {
   });
   test("/help without a session lists every command, the session-only ones marked off", () => {
     expect(app).toContain("help: () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: \"\" }); },");
-    expect(app).toContain("suggestCommands(q, cmdAll ? COMMANDS : COMMANDS.filter((c) => !c.session || current))");
+    expect(app).toContain("suggestCommands(q, availableCommands())");
+    expect(app).toContain("if (cmdAll) return COMMANDS;\n  const src = commandSource()");
     const ch = app.slice(app.indexOf("function chooseCommand(c)"), app.indexOf("function commandKey(e)"));
     expect(ch).toContain('if (c.session && !current) { notice(() => t("cmd.needSession", { name: c.name }), "info"); return; }');
     expect(css).toContain(".cmd-off{");

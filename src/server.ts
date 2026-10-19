@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, MAX_HISTORY_LIMIT, withdrawQueued, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -28,6 +28,7 @@ import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
+import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 
 export type ServeOptions = {
@@ -363,7 +364,9 @@ export async function serve(opts: ServeOptions) {
   // a tool call resumed by Harness.open waits for it.
   let migrated!: () => void;
   const ready = new Promise<void>((r) => { migrated = r; });
-  const agent: Agent = await openAgent({ dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  // Prompt templates and skills (src/prompts.ts, Stage 2.5e): the session folder's and $PIAYN_HOME's prompts/ and skills/
+  const commands = createCommandSources(paths.root);
+  const agent: Agent = await openAgent({ commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
@@ -404,6 +407,31 @@ export async function serve(opts: ServeOptions) {
       const cwd = (await sessionWorktree(agent, conv))?.path;
       return await heads.get(`${p.id}\0${cwd ?? ""}`, { fs: sandboxes.get(p).fs, root: p.path, cwd });
     } catch { return undefined; }
+  };
+  /**
+   * A session's templates and skills (prompts.ts find): from its folder (its worktree or the root) up to its worktree's
+   * top or the project's root.
+   */
+  const sessionCommands = async (conv: any) => {
+    const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+    const cwd = (await sessionWorktree(agent, conv))?.path ?? p.path;
+    return commands.find(cwd, p.path, worktreeRootOf(p.path, cwd));
+  };
+  /**
+   * The text a message sends when it is a typed template or skill ("/name args", "/skill:name text"; prompts.ts),
+   * else undefined (sent as typed, also "/name" that names none, or a project that cannot be read now: the send
+   * reports a gone folder itself). ExpansionTooLarge and SessionGone are thrown.
+   */
+  const expandFor = async (conv: any, text: string): Promise<Expanded | undefined> => {
+    if (!text.trimStart().startsWith("/")) return undefined;
+    let set: Awaited<ReturnType<typeof sessionCommands>>;
+    try { set = await sessionCommands(conv); } catch (e) {
+      if (e instanceof SessionGone) throw e;
+      return undefined;
+    }
+    const expanded = expandCommand(text, set);
+    if (expanded) log(`session ${conv.id}: ${expanded.kind} ${maskAll(expanded.name)} expanded (${expanded.text.length} chars)`);
+    return expanded;
   };
   /** /state's branch fields: the head, waited for at most HEAD_WAIT_MS (the SSE state brings a later one). */
   const headState = async (conv: any) => { const r = await headWithin(headFor(conv)); return branchField(r.head, r.known); };
@@ -774,6 +802,15 @@ export async function serve(opts: ServeOptions) {
       log(`project ${added.id} added: ${added.path}`);
       return json(201, maskDeep(projects.row(added)));
     }
+    // A project's prompt templates and skills (Stage 2.5e, prompts.ts), for the slash popup before a session exists (a
+    // first message in the project): those of its root, as GET /api/sessions/:id/commands has them (display-masked).
+    const cmds = /^\/api\/projects\/([^/]+)\/commands$/.exec(p);
+    if (cmds) {
+      if (!PROJECT_ID.test(cmds[1])) return json(404, { error: "no such project", code: "no_such_project" });
+      if (method !== "GET") return json(405, { error: "method not allowed" });
+      const proj = projects.resolveChecked(cmds[1]);
+      return json(200, maskDeep({ commands: commandRows(commands.find(proj.path, proj.path)) }));
+    }
     const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
     if (act) {
       if (!PROJECT_ID.test(act[1])) return json(404, { error: "no such project", code: "no_such_project" });
@@ -1127,7 +1164,7 @@ export async function serve(opts: ServeOptions) {
       // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
       // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
       // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw|files|changes)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
+      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|entry|fork|resend|view|raw|files|changes|commands)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
       // a suffix: the queue item / entry id (digits), or what of the Changes view (diff, revert)
       const sub = m?.[3], isId = sub !== undefined && /^\d+$/.test(sub);
       if (!m || (sub !== undefined && (isId ? m[2] !== "queue" && m[2] !== "entry" : m[2] !== "changes")) || (m[2] === "entry" && !isId)) return json(404, { error: "not found" });
@@ -1202,6 +1239,18 @@ export async function serve(opts: ServeOptions) {
           const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: sandboxes.get(p), root: p.path, cwd });
           if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
           return json(200, maskDeep(filterFiles(list, q)));
+        } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          return codedError(e);
+        }
+      }
+      // Prompt templates and skills of the session's folder and $PIAYN_HOME (Stage 2.5e, src/prompts.ts), for the composer's
+      // slash popup: GET /commands -> {commands: [{name, kind: template | skill, description, argumentHint?, source:
+      // project | global}]} (a skill's name is "skill:<name>"; display-masked). Sending "/name args" or
+      // "/skill:name text" expands it (POST /messages).
+      if (m[2] === "commands" && req.method === "GET") {
+        try {
+          return json(200, maskDeep({ commands: commandRows(await sessionCommands(conv)) }));
         } catch (e) {
           if (e instanceof SessionGone) return gone();
           return codedError(e);
@@ -1322,7 +1371,8 @@ export async function serve(opts: ServeOptions) {
         const raw = await readBody(req, MAX_REQUEST_BODY);
         if (raw === undefined) return json(413, { error: "request too large", code: "message_too_large" });
         if (raw.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
-        // (so InputRejected below cannot happen over HTTP: 200 KB is far below the token-scan budget; see agent.ts)
+        // (so InputRejected below cannot happen over HTTP: 200 KB is far below the token-scan budget; see agent.ts. A
+        // typed template / skill's expansion is capped too: prompts.ts EXPANDED_MAX, 413 message_too_large)
         let body: any;
         try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON", code: "bad_json_body" }); }
         // attachments: references to files uploaded before (POST /uploads); text may be empty when there are some
@@ -1348,17 +1398,21 @@ export async function serve(opts: ServeOptions) {
           if (e instanceof SessionGone) return gone();
           throw e;
         }
+        let expanded: ReturnType<typeof expandCommand>;
         try {
           // re-checked and prepared now (exists, plain file, image sniffed again, image parts for a vision model), in
           // the session's project (409 project_unavailable when its folder cannot be used)
           // (a session in its worktree gets absolute paths: relative ones would resolve inside the worktree)
           const prepared = atts.length ? await (await uploadsFor(conv)).forMessage(id, atts, await imageInput(agent, conv, next), !!(await sessionWorktree(agent, conv))) : undefined;
-          const sent = await sendMessage(conv, body.text, requestId, agent.thinkingLevel, whenBusy, prepared, next, agent.chooseNext);
+          // a typed prompt template or skill is sent as the text it expands to (expandFor)
+          expanded = await expandFor(conv, body.text);
+          const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, whenBusy, prepared, next, agent.chooseNext, expanded);
           return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
         } catch (e) {
           if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+          if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
           if (e instanceof ProjectError) return codedError(e);
-          if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${body.text.length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
+          if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
           if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
           if (e instanceof SessionGone) return gone();
           throw e;
@@ -1539,7 +1593,9 @@ export async function serve(opts: ServeOptions) {
       // sent them); a send refused after all deletes the fork it made (undoFork). This session is not changed (only its
       // meta's resends). requestId (1-100 chars): a repeated request finds the fork made for it and sends nothing twice
       // (the send carries the same requestId; overlapping repeats are serialised) -> 200 instead of 201. Title
-      // "<title> (edit)" / "(retry)".
+      // "<title> (edit)" / "(retry)". A typed template / skill (Stage 2.5e): sent again with its command (the stored
+      // expansion) unless edited; an edited "/name ..." is expanded again in this session's folder (expandFor; 413
+      // message_too_large), so the fork shows the command too.
       // -> 201 {id, projectId, forkedFrom, edited, model?, worktree?, skipped?, images: {sent, skipped}}.
       if (m[2] === "resend" && req.method === "POST") {
         const { body, error } = await smallJson(MAX_REQUEST_BODY);
@@ -1553,7 +1609,9 @@ export async function serve(opts: ServeOptions) {
         const requestId: string | undefined = obj.requestId;
         try {
           const point = await resendPoint(conv, entryId);
-          const { text, edited } = resendText(point, obj.text);
+          const { text, edited, command } = resendText(point, obj.text);
+          const expanded: Expanded | undefined = command ? { ...command, text } : edited ? await expandFor(conv, text) : undefined;
+          if (expanded) checkSendable(expanded.text); // (as resendText for the text: before the fork exists)
           const pid = await sessionProject(agent, conv);
           if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
           // the model: the one asked for (the fork's own), else this session's next (the send gate, as POST /messages)
@@ -1586,7 +1644,7 @@ export async function serve(opts: ServeOptions) {
           // A send refused after all (the checks above make that rare): a fork this request made goes again (no empty
           // "(edit)" session left behind; the source's resends keep its id, which then finds no live session).
           try {
-            await sendMessage(forked, text, requestId, agent.thinkingLevel, "steer", prepared, own ? undefined : next, agent.chooseNext);
+            await sendMessage(forked, expanded?.text ?? text, requestId, agent.thinkingLevel, "steer", prepared, own ? undefined : next, agent.chooseNext, expanded);
           } catch (e) {
             if (!again) await undoFork(forked, pid, made);
             throw e;
@@ -1601,6 +1659,7 @@ export async function serve(opts: ServeOptions) {
         } catch (e) {
           if (e instanceof ForkRefused) return json(e.status, { error: e.message, code: e.code });
           if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+          if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
           if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
           if (e instanceof SessionGone) return gone();
           return codedError(e);

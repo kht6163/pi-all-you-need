@@ -69,7 +69,7 @@ async function api(path, opts = {}) {
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
-const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, matchModels, thinkingFor } = window.PiaynLib;
+const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor } = window.PiaynLib;
 
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
@@ -1193,6 +1193,17 @@ function makeItem(item) {
   fillItem(n, item);
   return n;
 }
+/**
+ * A typed template / skill command's bubble (Stage 2.5e): what was typed, then the text it became (what the model got)
+ * folded under "Template /name" / "Skill name".
+ */
+function commandBubble(cmd, expanded) {
+  const b = el("div", "bubble cmd-msg");
+  const d = el("details", "cmd-expanded");
+  d.append(el("summary", "", t(cmd.kind === "skill" ? "cmd.expandedSkill" : "cmd.expandedTemplate", { name: cmd.name })), el("div", "cmd-expanded-text", expanded || ""));
+  b.append(el("div", "cmd-typed", cmd.typed), d);
+  return b;
+}
 function fillItem(n, item) {
   if (item.type === "working") return fillWorking(n);
   if (item.type === "user") {
@@ -1202,11 +1213,14 @@ function fillItem(n, item) {
     const atts = Array.isArray(item.attachments) ? item.attachments : [];
     const kids = [];
     if (atts.length) kids.push(attachmentList(document, current, atts));
-    if (item.text || !atts.length) kids.push(el("div", "bubble", item.text));
+    const cmd = commandOfItem(item);
+    if (cmd) kids.push(commandBubble(cmd, item.text));
+    else if (item.text || !atts.length) kids.push(el("div", "bubble", item.text));
     const when = item.queued ? null : timeNode(item.at);
     // a stored message (Stage 2.3f): Edit (edit and send again in a new session) and Resend (its menu: this model,
     // another one) in a quiet row with the time; the new session forks just before this message
-    n.__entryId = item.entryId; n.__text = item.text || "";
+    // (__text: what ↑ recalls and Edit starts from; a template / skill: what was typed, not its expansion)
+    n.__entryId = item.entryId; n.__text = cmd ? cmd.typed : item.text || "";
     if (!item.queued && typeof item.entryId === "number") {
       const bar = el("div", "user-actions");
       const edit = el("button", "msg-edit"), again = el("button", "msg-resend");
@@ -2218,7 +2232,37 @@ text.addEventListener("focus", () => { if (current && !fileLists.has(current)) l
 // to the model, and its text leaves the box once it worked (attachments stay; it is not kept in the ↑ history: it is
 // not a message). Commands map to the features already there: the context dialogs' requests, the model menu, Stop,
 // the Changes view, export. Not while ↑/↓ shows a recalled text. Adapted from pi-pocket (MIT) composer.js / commands.js.
+// The session's prompt templates and skills (Stage 2.5e: GET /commands, lib.js serverCommands) follow the built-in ones;
+// picking one fills "/name " (they all take text), and sending it goes to the server, which expands it. With no
+// session open, the project a first message would go to (newTarget) has its own list: that message creates the session.
 let cmdClosedFor = null; // the text Esc closed the popup on: it stays closed while the text is the same
+const cmdLists = new Map(); // "s:<session id>" / "p:<project id>" -> { at, list (serverCommands), loading }
+const CMD_LIST_MS = 30000; // a list is fetched again after this (someone may be writing a template)
+/** Where the popup's templates and skills come from now: the open session's, else the new-session project's (or none). */
+function commandSource() {
+  if (current) return { key: `s:${current}`, url: `/api/sessions/${current}/commands` };
+  const pid = newTarget();
+  return pid ? { key: `p:${pid}`, url: `/api/projects/${encodeURIComponent(pid)}/commands` } : null;
+}
+/** Fetches the templates and skills of `src` unless a fresh list is here; the popup is redrawn when they arrive. */
+function loadCommands(src) {
+  if (!src) return;
+  const had = cmdLists.get(src.key);
+  if (had && (had.loading || Date.now() - had.at < CMD_LIST_MS)) return;
+  cmdLists.set(src.key, { at: Date.now(), list: had ? had.list : [], loading: true });
+  api(src.url).then((r) => {
+    cmdLists.set(src.key, { at: Date.now(), list: serverCommands(r && r.commands), loading: false });
+    // (also when "/rev" matched no built-in and the popup is closed: the list may have it)
+    const now = commandSource();
+    if (now && now.key === src.key && commandQuery(text.value) !== null) updateCommands();
+  }, () => { cmdLists.set(src.key, { at: Date.now(), list: had ? had.list : [], loading: false }); });
+}
+/** The commands the popup offers now: the built-in ones (those needing a session only with one), then the templates and skills. */
+function availableCommands() {
+  if (cmdAll) return COMMANDS;
+  const src = commandSource(), extra = (src && (cmdLists.get(src.key) || {}).list) || [];
+  return [...(current ? COMMANDS : COMMANDS.filter((c) => !c.session)), ...extra];
+}
 let cmdAll = false; // /help with no session open: the popup lists every command, those needing a session marked off
 function closeCommands() {
   if (!cmdPop && $("cmd").hidden) return;
@@ -2233,7 +2277,8 @@ function updateCommands() {
   const q = browsing || text.selectionStart !== text.selectionEnd ? null : commandQuery(text.value);
   if (q === null || text.value !== cmdClosedFor) cmdClosedFor = null;
   if (q === null || current) cmdAll = false;
-  const items = q === null || cmdClosedFor !== null ? [] : suggestCommands(q, cmdAll ? COMMANDS : COMMANDS.filter((c) => !c.session || current));
+  if (q !== null) loadCommands(commandSource());
+  const items = q === null || cmdClosedFor !== null ? [] : suggestCommands(q, availableCommands());
   if (!items.length) { closeCommands(); return false; }
   cmdPop = { q, items, pick: cmdPop && cmdPop.q === q ? Math.min(cmdPop.pick, items.length - 1) : 0 };
   closeMention();
@@ -2253,8 +2298,16 @@ function renderCommands() {
     const name = el("span", "cmd-name");
     name.append(markedText(document, `/${c.name}`, c.hits.map((h) => h + 1)));
     o.append(name);
-    if (c.args) o.append(el("span", "cmd-args", t(`cmd.${c.name}.args`)));
-    o.append(el("span", "cmd-desc", t(`cmd.${c.name}`)));
+    if (c.server) {
+      // a template / skill: its own hint and description (the file's), and what it is
+      const hint = c.argumentHint || (c.kind === "skill" ? t("cmd.skillArgs") : "");
+      if (hint) o.append(el("span", "cmd-args", hint));
+      o.append(el("span", "cmd-kind", t(c.kind === "skill" ? "cmd.kindSkill" : "cmd.kindTemplate")));
+      if (c.description) o.append(el("span", "cmd-desc", c.description));
+    } else {
+      if (c.args) o.append(el("span", "cmd-args", t(`cmd.${c.name}.args`)));
+      o.append(el("span", "cmd-desc", t(`cmd.${c.name}`)));
+    }
     return o;
   }));
   box.hidden = false;
@@ -2292,7 +2345,7 @@ function commandKey(e) {
   }
   if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); fillCommand(c); return true; }
   // Enter picks, unless the picked name is typed out already: then it is sent as typed (and runs)
-  if (e.key === "Enter" && !e.shiftKey && text.value.trim().toLowerCase() !== `/${c.name}`) { e.preventDefault(); chooseCommand(c); return true; }
+  if (e.key === "Enter" && !e.shiftKey && !commandTyped(text.value, c)) { e.preventDefault(); chooseCommand(c); return true; }
   return false;
 }
 // mousedown keeps the focus (and a phone its keyboard); the pick waits for the click, as in the @ popup
@@ -2408,6 +2461,7 @@ $("form").onsubmit = async (e) => {
   // Before the sending check: /stop works while a message is on its way, the others say why they wait (runCommand).
   const command = parseCommand(text.value);
   if (command) { await runCommand(command, text.value); return; }
+  closeCommands(); // a template / skill typed out ("/review"): it is a message, sent as typed (the server expands it)
   if (sending) return;
   if (!providerReady) {
     await refreshMe().catch(() => {}); // another tab or device may have configured it since
