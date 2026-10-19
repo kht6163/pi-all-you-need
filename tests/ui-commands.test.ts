@@ -205,6 +205,8 @@ describe("slash command wiring (source checks)", () => {
     const clr = app.slice(app.indexOf("function clearCommandText("), app.indexOf('$("form").onsubmit'));
     expect(clr.indexOf("if (current !== sid) {")).toBeGreaterThan(0);
     expect(clr.indexOf("if (current !== sid) {")).toBeLessThan(clr.indexOf('text.value = "";'));
+    // and the popup closes with it (a template list arriving while the command ran may have reopened it on "/name")
+    expect(clr.indexOf("closeCommands();")).toBeGreaterThan(clr.indexOf('text.value = "";'));
     expect(app).toContain("instructions: (arg, sid) => editInstructions(sid),");
   });
   test("while a message is being sent: commands are parsed first, /stop runs, the others say why they wait", () => {

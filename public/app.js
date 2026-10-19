@@ -2449,6 +2449,7 @@ function clearCommandText(sid, typed) {
   }
   if (text.value !== typed) return; // replaced meanwhile (/help, typing)
   text.value = "";
+  closeCommands(); // (the session's template list may have arrived while it ran and opened the popup on "/name" again)
   autosize(); syncComposer();
   browsing = null;
   if (draftFor === sid) { clearTimeout(draftTimer); draftFor = undefined; }
