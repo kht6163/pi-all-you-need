@@ -419,6 +419,8 @@ export async function serve(opts: ServeOptions) {
   for (const label of takeShortSecretWarnings()) log(`warning: ${label} is shorter than ${MIN_SECRET_LENGTH} characters; it is not masked or refused by exact match (use a longer secret)`);
   for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
   agent.harness.resume();
+  // The sidebar's row status (Stage 2.5c, src/activity.ts): one observer of the task graph for every session.
+  agent.activity.follow(await agent.harness.taskGraph(context));
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
 
   const serveStatic = loadStatic(paths.public);
@@ -536,8 +538,12 @@ export async function serve(opts: ServeOptions) {
   // Open SSE streams with the credential that opened them; re-validated every 5 s and at once on logout / token change.
   // close(ev) ends a stream with `event: <ev>`: "logout" (the default: the UI shows the login form) or "gone" (the
   // session was deleted: the UI drops it). Other features that end streams for their own reason pass their own event.
-  type Stream = { valid: () => boolean; close: (ev?: string) => void; sessionId?: string };
+  // notify(data) sends `event: sessions` (Stage 2.5c): a session started or finished working (activity.ts); every open
+  // stream carries it, so the sidebar of a tab with any session open follows every session, and a tab with none open
+  // keeps GET /api/sessions/events (sessions events only; no sessionId) open instead.
+  type Stream = { valid: () => boolean; close: (ev?: string) => void; sessionId?: string; notify?: (data: string) => void };
   const streams = new Set<Stream>();
+  agent.activity.onChange((e) => { const d = JSON.stringify(e); for (const st of streams) st.notify?.(d); });
   const revalidate = () => { for (const st of [...streams]) if (!st.valid()) st.close(); };
   // Every open stream of a deleted session ends with `event: gone`; closing its last client disposes the hub (detach).
   // goneIds: sessions deleted while this process runs. A stream whose getSession passed just before the delete but that
@@ -981,11 +987,42 @@ export async function serve(opts: ServeOptions) {
       }
       // ?archived=1: archived sessions only; anything else: active only. ?project=<id>: that project's only. Deleted
       // sessions are never listed. Every row carries projectId (the legacy project for sessions of the old default project; "" when
-      // a session belongs to no project).
+      // a session belongs to no project). busy: true while a session works, endedAt: when its last run ended (this
+      // process's clock; activity.ts); now: the server's clock, which the browser's seen marks compare against.
       if (url.pathname === "/api/sessions" && req.method === "GET") {
         const pid = url.searchParams.get("project");
         if (pid !== null && (!PROJECT_ID.test(pid) || !projects.get(pid))) return json(404, { error: "no such project", code: "no_such_project" });
-        return json(200, { sessions: await listSessions(agent, { archived: url.searchParams.get("archived") === "1", ...(pid !== null ? { projectId: pid } : {}) }) });
+        return json(200, { sessions: await listSessions(agent, { archived: url.searchParams.get("archived") === "1", ...(pid !== null ? { projectId: pid } : {}) }), now: Date.now() });
+      }
+      // The list's own feed (Stage 2.5c): only `event: sessions` (first the current activity, then each change), for a
+      // tab with no session open (no session stream carries them then). Ends with `event: logout` as the session streams.
+      if (url.pathname === "/api/sessions/events" && req.method === "GET") {
+        srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
+        const enc = new TextEncoder();
+        let cleanup: (() => void) | undefined;
+        const stream = new ReadableStream({
+          start(controller) {
+            let closed = false;
+            let ping: ReturnType<typeof setInterval> | undefined;
+            const entry: Stream = { valid: isValid, close: (ev) => close(ev), notify: (d) => { try { controller.enqueue(enc.encode(`event: sessions\ndata: ${d}\n\n`)); } catch { close(); } } };
+            const close = (ev = "logout") => {
+              if (closed) return;
+              closed = true;
+              clearInterval(ping);
+              streams.delete(entry);
+              try { controller.enqueue(enc.encode(`event: ${ev}\ndata: {}\n\n`)); } catch {}
+              try { controller.close(); } catch {}
+            };
+            cleanup = close;
+            req.signal.addEventListener("abort", () => close(), { once: true });
+            streams.add(entry);
+            entry.notify!(JSON.stringify(agent.activity.snapshot()));
+            ping = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch { close(); } }, 15_000);
+            if (req.signal.aborted) close();
+          },
+          cancel() { cleanup?.(); },
+        });
+        return new Response(stream, { headers: { ...SECURITY_HEADERS, "content-type": "text/event-stream; charset=utf-8", "cache-control": "private, no-store, no-transform", "x-accel-buffering": "no" } });
       }
       // {projectId, worktree?} (projectId required: there is no default project; anything but a non-empty string is 400
       // project_required, an unknown id 404 no_such_project). The project's folder is checked first (409
@@ -1255,7 +1292,7 @@ export async function serve(opts: ServeOptions) {
             let closed = false;
             let detach: (() => void) | undefined;
             let ping: ReturnType<typeof setInterval> | undefined;
-            const entry: Stream = { valid: isValid, sessionId: id, close: (ev) => close(ev) };
+            const entry: Stream = { valid: isValid, sessionId: id, close: (ev) => close(ev), notify: (d) => { try { controller.enqueue(enc.encode(`event: sessions\ndata: ${d}\n\n`)); } catch { close(); } } };
             const close = (ev = "logout") => {
               if (closed) return;
               closed = true;
@@ -1273,6 +1310,7 @@ export async function serve(opts: ServeOptions) {
             const d = await attach(id, conv, send);
             if (closed) { d(); return; } // the client went away while the view was opening
             detach = d;
+            entry.notify!(JSON.stringify(agent.activity.snapshot())); // what the list may have missed while this stream was down
             ping = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch { close(); } }, 15_000);
             if (req.signal.aborted) close();
           },
@@ -1612,6 +1650,7 @@ export async function serve(opts: ServeOptions) {
     log(`${sig}: shutting down`);
     clearInterval(pruneTimer);
     clearInterval(revalidateTimer);
+    agent.activity.close();
     offAuth();
     authWatch?.close();
     flows.close();

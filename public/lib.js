@@ -2155,11 +2155,113 @@
     return { text, title, detached };
   }
 
+  // ---- Sidebar row status, tab title and favicon (Stage 2.5c; the seen marks are adapted from pi-pocket (MIT) web/seen.js)
+  // The server's list rows carry busy (while a session works) and endedAt (when its last run ended, the server's clock,
+  // kept by the running process only); `sessions` SSE events patch them. A session is unread when its run ended after
+  // this browser last looked at it: piayn.seen.<id> holds the endedAt it saw, piayn.seenSince the server's clock when
+  // this browser first asked (runs that ended before count as seen). Every mark is a server time, so no clock offset is
+  // needed. Storage may refuse (private mode, quota): every access is guarded, and without it nothing is ever unread.
+  const SEEN_PREFIX = "piayn.seen.", SEEN_SINCE = "piayn.seenSince";
+  /** The seen marks: { id: endedAt }. */
+  function readSeen(storage) {
+    const seen = {};
+    try {
+      if (!storage || typeof storage.key !== "function") return seen;
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        const at = typeof k === "string" && k.startsWith(SEEN_PREFIX) ? Number(storage.getItem(k)) : 0;
+        if (at > 0) seen[k.slice(SEEN_PREFIX.length)] = at;
+      }
+    } catch {}
+    return seen;
+  }
+  /** Since when runs count (the server's clock): the stored value, else `now` stored as it (once per browser); null when
+   * neither is known (storage refused and no `now`): then nothing is unread. */
+  function seenSince(storage, now) {
+    try {
+      const v = Number(storage && storage.getItem(SEEN_SINCE));
+      if (v > 0) return v;
+      if (typeof now === "number" && now > 0) { storage.setItem(SEEN_SINCE, String(now)); return now; }
+    } catch {}
+    return typeof now === "number" && now > 0 ? now : null;
+  }
+  /** Mark a session's finished run seen (`at`: its endedAt): kept in `seen` and stored. Only a later mark counts (another
+   * tab may have stored one already). Returns whether the mark moved. */
+  function markSeen(storage, seen, id, at) {
+    if (!id || typeof at !== "number" || !(at > 0)) return false;
+    let stored = 0;
+    try { stored = Number(storage && storage.getItem(SEEN_PREFIX + id)) || 0; } catch {}
+    const next = Math.max(stored, at);
+    const moved = next > (seen[id] || 0);
+    seen[id] = next;
+    if (next > stored) { try { storage.setItem(SEEN_PREFIX + id, String(next)); } catch {} }
+    return moved;
+  }
+  /** Remove the marks of sessions not in `keepIds` (deleted ones); returns how many went. */
+  function pruneSeen(storage, keepIds) {
+    try {
+      if (!storage || typeof storage.key !== "function") return 0;
+      const keep = new Set([...(keepIds || [])].filter(Boolean).map(String));
+      const stale = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (typeof k === "string" && k.startsWith(SEEN_PREFIX) && !keep.has(k.slice(SEEN_PREFIX.length))) stale.push(k);
+      }
+      for (const k of stale) storage.removeItem(k);
+      return stale.length;
+    } catch { return 0; }
+  }
+  /** A row's status: "busy" while it works, "unread" for a run that ended since it was last seen, else "". */
+  function rowStatus(row, seen, since) {
+    if (!row) return "";
+    if (row.busy) return "busy";
+    const at = row.endedAt;
+    return since !== null && since !== undefined && typeof at === "number" && at > Math.max(since, (seen && seen[row.id]) || 0) ? "unread" : "";
+  }
+  /**
+   * Apply a `sessions` event ({busy: [ids], ended: {id: endedAt}}) to list rows (the same session may sit in more than one
+   * list): busy set or dropped, endedAt raised. Returns { changed, unknown }: whether a row changed, and the working
+   * ids no row holds (a session started elsewhere: the list is fetched again).
+   */
+  function applyActivity(rows, ev) {
+    const busy = new Set(ev && Array.isArray(ev.busy) ? ev.busy.map(String) : []);
+    const ended = (ev && ev.ended && typeof ev.ended === "object") ? ev.ended : {};
+    const seenIds = new Set();
+    let changed = false;
+    for (const r of rows || []) {
+      if (!r || !r.id) continue;
+      seenIds.add(r.id);
+      if (busy.has(r.id) !== !!r.busy) { if (busy.has(r.id)) r.busy = true; else delete r.busy; changed = true; }
+      const at = ended[r.id];
+      if (typeof at === "number" && !(r.endedAt >= at)) { r.endedAt = at; changed = true; }
+    }
+    return { changed, unknown: [...busy].filter((id) => !seenIds.has(id)) };
+  }
+  /** How many listed sessions work and how many are unread (each session once). */
+  function activityCounts(rows, seen, since) {
+    const by = new Map();
+    for (const r of rows || []) if (r && r.id && !by.has(r.id)) by.set(r.id, r);
+    let working = 0, unread = 0;
+    for (const r of by.values()) { const s = rowStatus(r, seen, since); if (s === "busy") working++; else if (s === "unread") unread++; }
+    return { working, unread };
+  }
+  /** The tab's title: "(N) " for unread sessions, "● " while any works, then the open session's title (else piayn). */
+  function tabTitle(title, counts) {
+    const c = counts || {};
+    return `${c.unread > 0 ? `(${c.unread}) ` : ""}${c.working > 0 ? "● " : ""}${title || "piayn"}`;
+  }
+  /** The favicon: a dot for an unread answer (before working), another while a session works. */
+  function faviconFor(counts) {
+    const c = counts || {};
+    return c.unread > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
+  }
+
   const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, isArchived, itemKeys, reconcile, lineDiff, toolHunks, toolSummary, toolOpen, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
     errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
     PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
     SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
     MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,
-    DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill };
+    DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
+    readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -771,6 +771,12 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .s-line{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
 .s-line .s-title{ flex:1; min-width:0; }
 .s-line + .s-time{ padding-left:18px; }
+/* row status (Stage 2.5c): a spinning ring while the session works, a dot for an answer not seen yet; nothing when idle */
+.s-state{ flex:none; display:none; width:8px; height:8px; border-radius:50%; }
+.s-state.busy{ display:block; width:10px; height:10px; border:2px solid var(--accent); border-right-color:transparent; animation:spin 1s linear infinite; }
+.s-state.unread{ display:block; background:var(--accent); }
+.s-row[data-state=unread] .s-title{ font-weight:600; }
+@media (prefers-reduced-motion: reduce){ .s-state.busy{ animation:none; border-right-color:var(--accent); } }
 /* Projects view: one header per project (rows stay direct children of #sessions; a folded group renders none) */
 .proj-head{ display:flex; align-items:center; gap:2px; margin-top:var(--s-3); padding:0 0 0 var(--s-3); min-height:32px; border-radius:var(--r-md); }
 .proj-head:first-child{ margin-top:var(--s-2); }

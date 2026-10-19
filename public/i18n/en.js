@@ -24,6 +24,8 @@
     "sessions.label": "Session list",
     "sessions.noMatch": "No matching sessions",
     "sessions.noArchived": "No archived sessions",
+    "sessions.working": "Working",
+    "sessions.unread": "New answer",
     "group.today": "Today",
     "group.yesterday": "Yesterday",
     "group.week": "Previous 7 days",

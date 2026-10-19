@@ -16,6 +16,7 @@ import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts"
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import { createContextFiles } from "./context-files.ts";
+import { SessionActivity, type RowStatus } from "./activity.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 
 export const context = BACKGROUND_CONTEXT;
@@ -315,6 +316,9 @@ export async function openAgent(opts: AgentOptions) {
     thinkingLevel, contextWindow, models, images,
     /** The unmasked live registry (provider directory, sign-in flows); requests go through `models`. */
     registry: base, credentials: store,
+    /** Which sessions work and when each last finished (activity.ts): list rows' busy / endedAt. The server follows the
+     * task graph (activity.follow); until then every row is idle. */
+    activity: new SessionActivity(),
   };
 }
 
@@ -393,11 +397,14 @@ export function normalizeTitle(raw: unknown): string {
 // One list row. The title is display-masked again on the way out (cheap at <= 80 characters): a login token registered
 // after the title was stored is masked too, so nothing leaves the server unmasked.
 // `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
+// `status` adds busy / endedAt (Stage 2.5c, Agent.activity): only while it works, once a run ended in this process.
 type ProjectOfFn = (m: any) => string;
-const rowOf = (of: ProjectOfFn, id: string, m: any) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m) });
+type StatusFn = (id: string) => RowStatus;
+const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...status?.(id) });
+const statusOf = (agent?: Partial<Pick<Agent, "activity">>): StatusFn | undefined => { const a = agent?.activity; return a ? (id) => a.field(id) : undefined; };
 /** The session's list row (as GET /api/sessions shows it). */
 export async function sessionRow(agent: Agent, conv: any) {
-  return rowOf(agent.projectOf, String(conv.id), await agent.harness.snapshot(SessionMeta, conv.id, context));
+  return rowOf(agent.projectOf, String(conv.id), await agent.harness.snapshot(SessionMeta, conv.id, context), statusOf(agent));
 }
 /** A session's worktree for the browser (rows, /state): the branch (masked like any repository text), or nothing. */
 export const worktreeField = (m: any): { worktree?: { branch: string } } =>
@@ -425,6 +432,7 @@ const LIST_MAX = 200, SCAN_MAX = 1000;
 export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string } = {}) {
   const out = [];
   let cursor: any, scanned = 0;
+  const status = statusOf(agent);
   const cap = opts.projectId !== undefined ? Infinity : SCAN_MAX;
   while (out.length < LIST_MAX && scanned < cap) {
     const c0 = cursor;
@@ -436,7 +444,7 @@ export async function listSessions(agent: Agent, opts: { archived?: boolean; pro
       // not created through piayn (getSession 404s these), deleted, or in the other list
       if (!meta?.createdAt || meta.deletedAt || !!meta.archivedAt !== !!opts.archived) continue;
       if (opts.projectId !== undefined && agent.projectOf(meta) !== opts.projectId) continue;
-      out.push(rowOf(agent.projectOf, String(c.id), meta));
+      out.push(rowOf(agent.projectOf, String(c.id), meta, status));
     }
     if (!page.next) break;
     cursor = page.next;
@@ -767,13 +775,13 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
 // Meta change of one live session under its lock; SessionGone if it was deleted meanwhile. Returns the row after it.
 // The meta document is not part of the conversation view (pi-durable mounts only its own documents, view.js), so
 // these changes fire no SSE update: the UI updates its own list, other tabs on their next list refresh.
-async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn = (m) => projectOf(m)) {
+async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn = (m) => projectOf(m), status?: StatusFn) {
   return withSessionLock(String(conv.id), async () => {
     return conv.commit(async (tx: any) => {
       const m = await tx.doc(SessionMeta, conv.id);
       if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
       change(m);
-      return rowOf(of, String(conv.id), m); // plain values read from the draft after the change
+      return rowOf(of, String(conv.id), m, status); // plain values read from the draft after the change
     }, context);
   });
 }
@@ -783,17 +791,17 @@ async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn =
  * summarize: a cut must never split a secret so that it no longer matches) and marked user-set. updatedAt is not
  * touched: renaming must not reorder the list.
  */
-export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent, "projectOf">) {
+export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>) {
   const t = normalizeTitle(raw);
-  return changeMeta(conv, (m) => { m.title = maskAll(t).slice(0, TITLE_MAX); m.titleSet = true; }, agent?.projectOf);
+  return changeMeta(conv, (m) => { m.title = maskAll(t).slice(0, TITLE_MAX); m.titleSet = true; }, agent?.projectOf, statusOf(agent));
 }
 
 /**
  * Archive / unarchive: only organizes the list (updatedAt untouched). A running session is NOT stopped: it keeps going
  * and stays visible via #id.
  */
-export async function archiveSession(conv: any, archived: boolean, agent?: Pick<Agent, "projectOf">) {
-  return changeMeta(conv, (m) => { if (archived) m.archivedAt = Date.now(); else delete m.archivedAt; }, agent?.projectOf);
+export async function archiveSession(conv: any, archived: boolean, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>) {
+  return changeMeta(conv, (m) => { if (archived) m.archivedAt = Date.now(); else delete m.archivedAt; }, agent?.projectOf, statusOf(agent));
 }
 
 /**

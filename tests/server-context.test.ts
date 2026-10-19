@@ -219,7 +219,7 @@ describe("compact / reset / instructions over HTTP", () => {
           buf += dec.decode(value, { stream: true });
           const parts = buf.split("\n\n");
           buf = parts.pop() ?? "";
-          for (const p of parts) { const m = /^data: (.*)$/m.exec(p); if (m) each(JSON.parse(m[1])); }
+          for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) each(JSON.parse(m[1])); } // (named events: not states)
         }
       } catch {}
     })();

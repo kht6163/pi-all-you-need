@@ -25,6 +25,8 @@
     "sessions.label": "会话列表",
     "sessions.noMatch": "没有匹配的会话",
     "sessions.noArchived": "没有已归档的会话",
+    "sessions.working": "工作中",
+    "sessions.unread": "新回答",
     "group.today": "今天",
     "group.yesterday": "昨天",
     "group.week": "过去 7 天",

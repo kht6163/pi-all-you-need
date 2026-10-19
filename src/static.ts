@@ -49,6 +49,11 @@ export function loadStatic(publicDir: string) {
   const iconAsset = { body: icon, etag: `"${createHash("sha256").update(icon).digest("hex").slice(0, 16)}"`, type: "image/svg+xml", cache: "public, max-age=86400" };
   assets.set("/favicon.svg", iconAsset);
   assets.set("/favicon.ico", iconAsset); // browsers probe /favicon.ico; an SVG body is accepted
+  // the tab's status icons (Stage 2.5c, public/lib.js faviconFor): a dot while a session works, another for an unread answer
+  for (const name of ["favicon-busy.svg", "favicon-unread.svg"]) {
+    const body = readFileSync(join(publicDir, name));
+    assets.set(`/${name}`, { body, etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`, type: "image/svg+xml", cache: "public, max-age=86400" });
+  }
 
   return function serveStatic(req: Request, pathname: string): Response | undefined {
     const a = assets.get(pathname);

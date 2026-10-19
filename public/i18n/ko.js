@@ -38,6 +38,8 @@
     "sessions.label": "세션 목록",
     "sessions.noMatch": "일치하는 세션이 없어요",
     "sessions.noArchived": "보관된 세션이 없어요",
+    "sessions.working": "작업 중",
+    "sessions.unread": "새 답변",
     "group.today": "오늘",
     "group.yesterday": "어제",
     "group.week": "지난 7일",

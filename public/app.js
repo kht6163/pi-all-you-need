@@ -176,7 +176,7 @@ let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
 function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in).
-function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeFileViewer(); closeChanges(); closeProjectMenu(false); $("app").hidden = true; $("login").hidden = false; $("token").focus(); }
+function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeFileViewer(); closeChanges(); closeProjectMenu(false); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -306,6 +306,7 @@ function projSq(p, cls) {
 let renaming = null;
 function renderSessions() {
   if (renaming) return;
+  seeOpen(); // the open session's last answer is seen before its row is drawn (Stage 2.5c)
   closeMenu(false); // its row is about to be replaced
   const nav = $("sessions"), now = Date.now(), archived = sideView === "archived", q = $("search").value.trim();
   const base = archived ? archivedList : sessionList;
@@ -366,6 +367,11 @@ function sessionRow(s, now) {
   line.append(el("span", "s-title", a.dataset.title));
   if (forked) line.append(icon("git-fork", "s-fork")); // (the source is in the link's tooltip)
   if (wt) line.append(icon("git-branch", "s-wt")); // (the branch is in the link's tooltip)
+  // the status mark (Stage 2.5c): a spinner while it works, a dot for an answer not seen yet (syncRowStates updates it)
+  const st = rowStatus(s, seen, since), mark = el("span", "s-state");
+  fillState(mark, st);
+  if (st) row.dataset.state = st;
+  line.append(mark);
   a.append(line, el("span", "s-time", relTime(s.updatedAt, now)));
   a.onclick = (e) => { e.preventDefault(); leaveSettings(); openSession(s.id, a.dataset.title); setDrawer(false); };
   const more = el("button", "s-more");
@@ -441,9 +447,11 @@ function syncHeader(state) {
   $("archived-pill").hidden = !isArchived(entry);
   if (current && state) lastState = state;
   syncWorktreePill(entry, current ? lastState : null);
+  if (!current) syncTab(); // the tab's title: piayn with no session open, else the header's (below)
   if (!current) return;
   const t = headerTitle(entry, state || lastState, extraTitle[current]);
   if ($("title").textContent !== t) $("title").textContent = t;
+  syncTab();
 }
 /**
  * The header's branch pill (Stage 2.5b): the open session's git branch, or its detached commit, for every session in a
@@ -479,7 +487,9 @@ async function sessionUsable(id) {
 }
 async function refreshSessions() {
   const pl = loadProjects().catch(() => {}); // in parallel; the list renders with whatever projects are known
-  ({ sessions: sessionList } = await api("/api/sessions"));
+  const listed = await api("/api/sessions");
+  sessionList = listed.sessions;
+  if (since === null && typeof listed.now === "number") since = seenSince(store(), listed.now); // (rows render with it)
   if (sessionListFull(sessionList)) projListGen++; else projLists = {}; // see ensureProjectList
   await pl;
   // The archived list is loaded while it is shown, and also when the open session is in neither list (e.g. a reload on
@@ -508,6 +518,7 @@ async function refreshSessions() {
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = sessionList[0]; if (!current && first) openSession(first.id, sessionTitle(first.title));
   if (!current) { showNewDraft(); $("title").textContent = t("session.new"); $("col").replaceChildren(); resetEarlier(null); syncForked(); liveSeen = undefined; syncLiveTimer(); $("meter").hidden = true; setView(true); }
+  if (!current) syncListFeed(); // none open (or the open one was missing): the list's own feed (an open one: openSession)
 }
 // Keep "N minutes ago" current: only the time texts change, so focus, selection and the search box are untouched. The list is
 // rebuilt only when a session moves to another day group (after midnight) and nothing inside it has focus.
@@ -528,6 +539,86 @@ function refreshTimes() {
   if (page === "settings" && settingsTab === "providers" && provider && !pvBusy) renderPvMeta(); // "fetched N minutes ago"
 }
 setInterval(refreshTimes, 60000);
+
+// ---- Row status, tab title and favicon (Stage 2.5c). The list rows carry busy / endedAt (src/activity.ts); every open
+// session stream's `sessions` events patch them in place (no list rebuild: an open row menu or rename stays), and the
+// open session's own state patches its row first. The seen marks (PiaynLib.readSeen / markSeen, localStorage) say which
+// finished runs this browser has looked at: the open session is seen while the tab is visible, so a run that ends while
+// the tab is hidden (or in another session) leaves a dot on its row, "(N)" in the tab title and a dot on the favicon.
+const { readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor } = window.PiaynLib;
+let seen = readSeen(store()), since = seenSince(store()); // since: null until the server's clock is known (first list)
+let seenPruned = false;
+const unknownBusy = new Set(); // working sessions no list held: fetched once each (a subagent never shows up)
+let unknownTimer = 0;
+/** The open session's row seen (its last run ended while the tab shows it). */
+function seeOpen() {
+  if (!current || document.hidden || page === "settings") return false; // (settings covers the session)
+  let moved = false;
+  for (const r of knownSessions()) if (r.id === current && typeof r.endedAt === "number") moved = markSeen(store(), seen, current, r.endedAt) || moved;
+  return moved;
+}
+/** Each row's status mark, the tab title and the favicon, from the rows as they are now (in place). */
+function syncRowStates() {
+  seeOpen();
+  const byId = new Map();
+  for (const r of knownSessions()) if (!byId.has(r.id)) byId.set(r.id, r);
+  for (const row of $("sessions").querySelectorAll(".s-row")) {
+    const st = rowStatus(byId.get(row.dataset.id), seen, since), mark = row.querySelector(".s-state");
+    if ((row.dataset.state || "") === st || !mark) continue;
+    if (st) row.dataset.state = st; else delete row.dataset.state;
+    fillState(mark, st);
+  }
+  syncTab();
+}
+function fillState(mark, st) {
+  mark.className = st ? `s-state ${st}` : "s-state";
+  const label = st === "busy" ? t("sessions.working") : st === "unread" ? t("sessions.unread") : "";
+  mark.title = label;
+  if (label) { mark.setAttribute("role", "img"); mark.setAttribute("aria-label", label); }
+  else { mark.removeAttribute("role"); mark.removeAttribute("aria-label"); }
+}
+/** The tab title ("(N) ● title") and the favicon's dot. */
+function syncTab() {
+  const counts = activityCounts(knownSessions(), seen, since);
+  const title = tabTitle(current ? $("title").textContent : "", counts);
+  if (document.title !== title) document.title = title;
+  const href = faviconFor(counts), link = $("favicon");
+  if (link && link.getAttribute("href") !== href) link.setAttribute("href", href);
+}
+/** A `sessions` event: rows patched; a working session no list holds brings the list again (once per id). */
+function onActivity(ev) {
+  const r = applyActivity(knownSessions(), ev);
+  if (since === null && ev && typeof ev.now === "number") since = seenSince(store(), ev.now);
+  const fresh = r.unknown.filter((id) => !unknownBusy.has(id));
+  for (const id of fresh) unknownBusy.add(id);
+  if (fresh.length && !unknownTimer) unknownTimer = setTimeout(() => { unknownTimer = 0; refreshSessions().catch(() => {}); }, 300);
+  syncRowStates();
+}
+/** The open session's live state: its row works exactly while the state says so (before the `sessions` event lands). */
+function syncOwnRow(state) {
+  const b = working(state);
+  let changed = false;
+  for (const r of knownSessions()) if (r.id === current && !!r.busy !== b) { if (b) r.busy = true; else delete r.busy; changed = true; }
+  if (changed) syncRowStates();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });
+// With no session open, no session stream carries the `sessions` events: the list's own feed does (GET
+// /api/sessions/events). It is open exactly while the app shows and no session stream exists (syncListFeed after each change).
+let listEvents = null;
+function syncListFeed() {
+  if (events || $("app").hidden) { if (listEvents) { listEvents.close(); listEvents = null; } return; }
+  if (listEvents && listEvents.readyState !== EventSource.CLOSED) return;
+  if (listEvents) listEvents.close();
+  listEvents = new EventSource("/api/sessions/events");
+  listEvents.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} });
+  listEvents.addEventListener("logout", () => { if (listEvents) listEvents.close(); listEvents = null; showLogin(); });
+  listEvents.onerror = async () => {
+    const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
+    if (r && r.status === 401) showLogin();
+  };
+}
+// another tab of this browser looked at a session (or the storage was cleared)
+addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen")) { seen = readSeen(store()); since = seenSince(store()) ?? since; syncRowStates(); } });
 
 // Cmd+K (macOS) / Ctrl+K elsewhere: focus the session search (opening the drawer / expanding the sidebar first).
 // In the search box: Enter opens the first match, Esc clears it and returns to the composer.
@@ -1003,6 +1094,7 @@ function forgetSession(id, render = true) {
   syncChangesBtn();
   setView(true);
   renderSessions();
+  syncListFeed(); // its stream carried the list's events
 }
 
 function openSession(id, title) {
@@ -1036,6 +1128,7 @@ function openSession(id, title) {
     const row = a.closest(".s-row");
     if (row) row.classList.toggle("active", a.dataset.id === id);
   }
+  syncRowStates(); // opening a session sees its last answer
   if (events) events.close();
   lastState = null;
   queuedCount = 0; // the new session's state brings its own queue
@@ -1055,6 +1148,8 @@ function openSession(id, title) {
   if (opened && desktop()) text.focus();
   events = new EventSource(`/api/sessions/${id}/events`);
   events.onmessage = (ev) => render(JSON.parse(ev.data));
+  events.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }); // every session's busy / ended
+  syncListFeed(); // (closes the list's own feed: this stream carries its events)
   events.addEventListener("logout", () => { events.close(); showLogin(); }); // server closed the stream: logged out or token rotated
   // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
   // Without this, EventSource would keep retrying against a 404.
@@ -1063,6 +1158,7 @@ function openSession(id, title) {
     if (events) events.close();
     events = null;
     if (id) { forgetSession(id); if (id !== deleting) notice(() => t("session.deleted")); } // (not for this tab's own delete)
+    else syncListFeed();
     refreshSessions().catch(() => {});
   });
   events.onerror = async () => {
@@ -1931,6 +2027,7 @@ function render(state) {
   syncLiveTimer();
   if (stick) log.scrollTop = log.scrollHeight;
   syncJump();
+  syncOwnRow(state); // the sidebar row, tab title and favicon (Stage 2.5c)
   syncChangesAfter(state);
   busy = !!state.busy;
   // (compacting is set above) a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
@@ -2209,6 +2306,7 @@ async function pruneStaleDrafts() {
   if (sideView !== "archived") { try { ({ sessions: archived } = await api("/api/sessions?archived=1")); } catch { return; } }
   if (!Array.isArray(archived) || sessionListFull(archived)) return;
   pruneDrafts(store(), [...sessionList, ...archived].map((s) => s.id).concat(current, shownFor, draftFor, [...texts.keys()]));
+  if (!seenPruned) { seenPruned = true; pruneSeen(store(), [...sessionList, ...archived].map((s) => s.id).concat(current)); } // (row status marks too)
 }
 /** The open session's sent texts in the log, oldest first (queued ones are not sent yet). */
 function sessionSent() {
@@ -2470,6 +2568,7 @@ function hideSettings() {
   syncInert();
   $("pv-start").hidden = true; // only right after the first setup, never on a later visit
   closeFlow(); // leaving the page cancels a running sign-in (frees its callback port on the server)
+  syncRowStates(); // the session shows again: a run that ended under settings is seen now (seeOpen)
   // focus back where settings was opened from (the gear, the footer model, a link); on phones the gear sits in the
   // closed drawer (inert), so the menu button that opens the drawer gets it
   const o = settingsOpener;

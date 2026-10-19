@@ -1,0 +1,107 @@
+// Which sessions are working, and when each last finished (Stage 2.5c): the sidebar's row status (a spinner while a
+// session works, a dot for an answer that ended since this browser last looked) and the tab title / favicon. One
+// observer of pi-durable's task graph (harness.taskGraph: every live task of the store, with its conversation) for the
+// whole server: a session works while one of its non-background tasks lives (its run, a manual compaction, their tool
+// calls); conversations owned by a task (subagents) are not sessions and are left out. When a session leaves that set,
+// the server's clock is its endedAt (adapted from pi-pocket (MIT) src/server/app.ts #endedAt): kept in this process
+// only, like pocket's, so a restart forgets it (the browser's seen marks then simply have nothing new to compare).
+// No per-row reads: GET /api/sessions stays one meta snapshot per row. Ids and times only; no text leaves here.
+
+/** The parts of TaskGraph (pi-durable harness/task-graph.d.ts) read here. */
+type GraphNode = { conversationId: unknown; background?: boolean; conversations?: readonly unknown[] };
+type Graph = { tasks?: Readonly<Record<string, GraphNode>> } | undefined;
+/** A disposable read-only Chord state (harness.taskGraph): the hub drives conv.viewState the same way. */
+type GraphState = { value: Graph; subscribe(fn: () => void): (() => void) | unknown; dispose?(): void };
+
+/** How many sessions' endedAt are kept (oldest dropped first). */
+export const ENDED_KEEP = 1000;
+/** How many endedAt a stream's first `sessions` event carries (the most recent; the list rows carry their own). */
+export const ENDED_FIRST = 200;
+/** Pushes are coalesced: a run's tool round changes the graph many times, its busy set rarely. */
+export const PUSH_DELAY_MS = 100;
+
+/** The row fields of one session: busy only while it works, endedAt once a run ended in this process. */
+export type RowStatus = { busy?: true; endedAt?: number };
+/** What a `sessions` event says: every working session, the endedAt of those that ended since the last one (all
+ * recent ones in a stream's first event), and the server's clock. */
+export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number };
+
+/** The sessions a task graph shows working: conversations with a live non-background task that no task owns. */
+export function busyConversations(graph: Graph): Set<string> {
+  const busy = new Set<string>(), owned = new Set<string>();
+  for (const n of Object.values(graph?.tasks ?? {})) {
+    for (const c of n?.conversations ?? []) owned.add(String(c));
+    if (n && !n.background && n.conversationId !== undefined) busy.add(String(n.conversationId));
+  }
+  for (const c of owned) busy.delete(c);
+  return busy;
+}
+
+export class SessionActivity {
+  private busy = new Set<string>();
+  private ended = new Map<string, number>();
+  private pending: Record<string, number> = {};
+  private listeners = new Set<(e: ActivityEvent) => void>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private state: GraphState | undefined;
+  private unsubscribe: (() => void) | undefined;
+  constructor(private now: () => number = Date.now) {}
+
+  /** Follow a task graph state (harness.taskGraph(context)); its current value counts at once (runs resumed at start). */
+  follow(state: GraphState) {
+    this.state = state;
+    this.update(state.value);
+    const off = state.subscribe(() => this.update(state.value));
+    this.unsubscribe = typeof off === "function" ? (off as () => void) : undefined;
+  }
+  /** Stop following (shutdown). */
+  close() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.unsubscribe?.();
+    this.state?.dispose?.();
+    this.state = undefined;
+    this.listeners.clear();
+  }
+
+  /** A new graph value: sessions that left the busy set ended now; a changed set is pushed (coalesced). */
+  update(graph: Graph) {
+    const next = busyConversations(graph);
+    let changed = next.size !== this.busy.size;
+    const at = this.now();
+    for (const id of this.busy) {
+      if (next.has(id)) continue;
+      changed = true;
+      this.ended.delete(id); // re-inserted last: the Map's order is the drop order
+      this.ended.set(id, at);
+      this.pending[id] = at;
+    }
+    for (const id of next) if (!this.busy.has(id)) changed = true;
+    while (this.ended.size > ENDED_KEEP) this.ended.delete(this.ended.keys().next().value!);
+    this.busy = next;
+    if (changed && this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS);
+    else if (changed) this.pending = {};
+  }
+
+  /** One session's row fields. */
+  field(id: string): RowStatus {
+    const at = this.ended.get(id);
+    return { ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}) };
+  }
+  /** A stream's first event: every working session and the most recent endedAt. */
+  snapshot(): ActivityEvent {
+    const recent = [...this.ended].slice(-ENDED_FIRST);
+    return { busy: [...this.busy], ended: Object.fromEntries(recent), now: this.now() };
+  }
+  /** Called with each change (busy set, ended sessions); returns the unsubscribe. */
+  onChange(fn: (e: ActivityEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  }
+  private flush() {
+    this.timer = undefined;
+    const e: ActivityEvent = { busy: [...this.busy], ended: this.pending, now: this.now() };
+    this.pending = {};
+    for (const fn of this.listeners) { try { fn(e); } catch {} }
+  }
+}
