@@ -1075,10 +1075,12 @@ bun test tests/unit-            # the unit-*.test.ts files (one area each; no mo
                                 # Provider page tests use a local fake CLIProxyAPI and a dummy key; with
                                 # CLIPROXY_SAMPLES_DIR=<dir with models-plain.json + models-pi.json> the mapping also
                                 # runs on lists saved from a real CLIProxyAPI
-bun test tests/credentials.test.ts tests/registry.test.ts tests/login-flow.test.ts tests/server-providers.test.ts
+bun test tests/credentials.test.ts tests/registry.test.ts tests/login-flow.test.ts tests/server-providers-
                                 # built-in providers: credential store, registry + masking hooks, sign-in flows with stub
                                 # providers (PIAYN_STUB_PROVIDERS=1: stub-key, stub-oauth, stub-device, stub-port,
-                                # stub-refresh-fail), the HTTP routes and import-pi-auth
+                                # stub-refresh-fail), then over HTTP: server-providers-signin (routes, flows, per-session
+                                # models, the send gate, an expired sign-in), -pins (--model / --thinking), -settings
+                                # (provider.json default model, code mode, favorites), -import (import-pi-auth)
 bun test tests/codemode.test.ts # code mode with the stub model (STUB_CODE:<js> makes a codemode call): mode resolution, the
                                 # tools offered per mode (configure only on a change; never while a script runs), inner
                                 # calls in each session's project, secret refusal / masking of inner calls (and no
@@ -1092,16 +1094,17 @@ bun test tests/ui-projects.test.ts   # project UI helpers of lib.js (the color h
                                 # wiring of the view switch, chooser, chip, folder picker and settings > projects
                                 # (a 401 or Back closes the picker, a project name can be reset, per-project lists
                                 # while the active list is full)
-bun test tests/projects.test.ts tests/server-projects.test.ts
+bun test tests/projects.test.ts tests/server-projects-
                                 # projects: path normalization, no path rules (/, home, $PIAYN_HOME, .ssh, nesting),
                                 # projects.json (600, atomic, corrupt file kept), resolveFor, browse / mkdir; then over
-                                # HTTP with PIAYN_STUB=1: the routes and codes, pwd / HOME / umask per project, "~"
-                                # refused, a tool in project A cannot read B (but a $HOME project lists .ssh), uploads per project,
-                                # remove rules, a deleted project folder, project_required, the old default project's
-                                # sessions becoming a normal project (no projectId / "default", idempotent second start,
-                                # none -> nothing, missing folder -> unavailable, recorded cwd, delete with its sessions,
-                                # corrupt projects.json), counts / remove / ?project= past 1000 conversations, and the
-                                # shared helper budget
+                                # HTTP with PIAYN_STUB=1: server-projects-http (the routes and codes, pwd / HOME / umask
+                                # per project, "~" refused, a tool in project A cannot read B, uploads per project, remove
+                                # rules, a deleted project folder, project_required, the shared helper budget), -remove
+                                # (delete with its sessions), -legacy (the old default project's sessions becoming a
+                                # normal project: no projectId / "default", idempotent second start, none -> nothing,
+                                # missing folder -> unavailable; the ~/.piayn layout, where a $HOME project lists .ssh),
+                                # -legacy-edge (recorded cwd, corrupt projects.json, counts / remove / ?project= past
+                                # 1000 conversations)
 bun test tests/e2e.test.ts      # the browser end-to-end smoke: headless Chrome over CDP runs app.js against a stub server
                                 # (first project from the folder picker, a session, a message and its stub answer, Esc and
                                 # Back closing overlays, ko -> en in settings, then a copy of public/ with a fragment in
@@ -1127,7 +1130,10 @@ Test files share `tests/helpers/` (checked by `tests/helpers.test.ts`): `env.ts`
 `PIAYN_TEST_NET` / `PIAYN_TEST_PORT` / `PIAYN_BWRAP`, and ambient provider credentials; `tmpHome(prefix)` a temp root
 removed after the file; `TAG` for marker processes), `server.ts` (`startServer({ home, env, args, host, port, bin,
 seedProject })` runs `bin/piayn.ts serve` with `PIAYN_STUB=1` on a free loopback port and picks another one when the
-server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` is never swapped; `freePort()`), and
+server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` is never swapped; `freePort()`;
+`piaynCli(args, env, cwd)` runs `bin/piayn.ts` to completion), `http.ts` (`client(base)`: JSON get / post with Origin and
+every response body kept for leak checks; `waitReply`, `runTools` / `sh` / `tool`: poll a session's state every 20 ms
+up to a cap), `legacy.ts` (`seedLegacy`: the old default project's sessions in a fresh home), and
 `source.ts` (`appSource()`, `libSource()`, `cssSource()`, `htmlSource()`, `publicSource(name)`: the text the server
 serves, fragments included; `loadLib()` runs `lib.js` and its `lib.d` fragments and returns `PiaynLib`, so no test
 requires `public/lib.js` itself; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks;

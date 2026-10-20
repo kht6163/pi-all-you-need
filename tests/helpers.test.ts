@@ -4,14 +4,16 @@
 // spawnServe's port retry and the parallel run's setup (Stage 3.0c: package.json "test", tests/timings.json, no test
 // file picking its own server port); loadLib and the fragment-aware readers (Stage 3.0h: no test file runs or reads
 // public/lib.js / app.js / app.css by its own path, which would leave the fragments out); missingFrom (Stage 3.0k: the
-// ordered-subsequence check for append-only lists). Run:
+// ordered-subsequence check for append-only lists); the HTTP client, waitReply / runTools and piaynCli (Stage 3.0q).
+// Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, spawnServe, startServer } from "./helpers/server.ts";
+import { freePort, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
+import { client, waitReply } from "./helpers/http.ts";
 import { appSource, between, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
@@ -256,5 +258,53 @@ describe("browser (Stage 3.0g)", () => {
     expect(snapWrapped(w("google-chrome", "#!/bin/bash\nexec -a \"$0\" \"$HERE/chrome\" \"$@\"\n"))).toBe(false); // Chrome's own wrapper
     expect(snapWrapped(w("chromium", "\x7fELF..."))).toBe(false);
     expect(snapWrapped(join(dir, "missing"))).toBe(false);
+  });
+});
+
+describe("HTTP client and CLI (Stage 3.0q)", () => {
+  test("client: JSON or {} per body, every body kept, POST with Origin + JSON by default; waitReply gives up after its cap", async () => {
+    const seen: string[] = [];
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      seen.push(`${req.method} ${req.headers.get("origin")} ${req.headers.get("content-type")} ${req.headers.get("x-extra")}`);
+      const u = new URL(req.url);
+      if (u.pathname === "/text") return new Response("plain", { status: 418 });
+      if (u.pathname.endsWith("/state")) return Response.json({ busy: false, items: [{ type: "assistant", text: "not yet" }] });
+      return Response.json({ echo: req.method === "POST" ? await req.json() : null });
+    } });
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const c = client(base, { "x-extra": "1" });
+      expect(await c.get("/text")).toEqual({ status: 418, j: {} });
+      expect(await c.post("/x", { a: 1 })).toEqual({ status: 200, j: { echo: { a: 1 } } });
+      expect(seen).toEqual(["GET null null 1", `POST ${base} application/json 1`]);
+      expect(c.bodies).toEqual(["plain", '{"echo":{"a":1}}']);
+      const t0 = Date.now();
+      expect(await waitReply(c, "7", "done", 100).catch((e) => String(e))).toContain("no reply containing done");
+      expect(Date.now() - t0).toBeLessThan(2000);
+    } finally { srv.stop(true); }
+  });
+
+  test("piaynCli: bin/piayn.ts with env over process.env (undefined unsets), cwd, its exit code and output", () => {
+    const r = piaynCli(["nope"]);
+    expect(r.code).toBe(2);
+    expect(r.out).toContain('unknown command "nope"');
+    const base = join(tmp, "cli");
+    const ambient = join(base, "ambient-home"), fakeHome = join(base, "fake-home"), cwd = join(base, "cwd");
+    for (const d of [fakeHome, cwd]) mkdirSync(d, { recursive: true });
+    const saved = process.env.PIAYN_HOME;
+    process.env.PIAYN_HOME = ambient; // inherited unless the env argument unsets it
+    try {
+      // HOME from env wins over process.env's; PIAYN_HOME: undefined drops the inherited one, so ~/.piayn is fakeHome's
+      const t = piaynCli(["token"], { HOME: fakeHome, PIAYN_HOME: undefined });
+      expect(t.code).toBe(0);
+      expect(existsSync(join(fakeHome, ".piayn", "data", "auth.json"))).toBe(true);
+      expect(existsSync(ambient)).toBe(false);
+      // a relative --home resolves against cwd
+      expect(piaynCli(["token", "--home", "rel"], { HOME: fakeHome }, cwd).code).toBe(0);
+      expect(existsSync(join(cwd, "rel", "data", "auth.json"))).toBe(true);
+      expect(existsSync(ambient)).toBe(false);
+    } finally {
+      if (saved === undefined) delete process.env.PIAYN_HOME; else process.env.PIAYN_HOME = saved;
+    }
   });
 });

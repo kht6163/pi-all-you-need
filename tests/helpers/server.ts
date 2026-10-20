@@ -125,3 +125,14 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
     return { p, port, base: `http://127.0.0.1:${port}`, out: () => out };
   }
 }
+
+/**
+ * Runs `bin/piayn.ts <args>` to completion (Stage 3.0q): `env` over process.env (undefined unsets; PIAYN_STUB is not
+ * added), in `cwd`. Returns the exit code and stdout + stderr.
+ */
+export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) e[k] = v;
+  const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
+  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+}
