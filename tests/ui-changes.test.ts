@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -111,7 +111,7 @@ describe("the Changes view (index.html, app.js, app.css)", () => {
     expect(open).toContain("syncChangesBtn(); refreshChangeCount(id);");
     const keys = app.slice(app.indexOf('$("changes").addEventListener("keydown"'));
     expect(keys.slice(0, 900)).toContain('if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeChanges(); }');
-    expect(app).toContain("renderChanges(); syncChangesBtn(); // the Changes view, if open");
+    expect(hookFns(app, "relocalize")).toContain("() => { renderChanges(); syncChangesBtn(); }"); // the Changes view, if open
   });
   test("app.js: the badge refreshes when an idle state holds a newer tool call; Revert asks first, then POSTs; #confirm and #viewer keep #app inert over it", () => {
     expect(app).toContain("  syncChangesAfter(state);\n  busy = !!state.busy;");

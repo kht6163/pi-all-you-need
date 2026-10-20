@@ -97,6 +97,7 @@ highlight
 highlightFile
 historyList
 hlLang
+hookRegistry
 hunkSegments
 icon
 insertMention

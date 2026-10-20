@@ -53,3 +53,16 @@ export function between(src: string, start: string, end = "\n}\n"): string {
   if (j < 0) throw new Error(`between: no ${JSON.stringify(end.slice(0, 60))} after ${JSON.stringify(start.slice(0, 60))}`);
   return src.slice(i, j);
 }
+
+/**
+ * The top-level `App.on("<hook>", <fn>, <order>);` registrations in app.js's served text (Stage 3.0i hooks), in the order
+ * they run (ascending order, equal ones in source order): [{ fn: its source text, order }]. A registration must be one
+ * line at column 0 (tests/hooks.test.ts checks that every App.on( is one of these).
+ */
+export const HOOK_LINE = /^App\.on\("(\w+)", (.+?), (\d+)\);(?: \/\/.*)?$/gm;
+export function hooks(src: string, hook: string): { fn: string; order: number }[] {
+  const out = [...src.matchAll(HOOK_LINE)].filter((m) => m[1] === hook).map((m) => ({ fn: m[2], order: Number(m[3]) }));
+  return out.sort((a, b) => a.order - b.order);
+}
+/** The handlers' source texts of `hook`, as they run. */
+export const hookFns = (src: string, hook: string) => hooks(src, hook).map((h) => h.fn);

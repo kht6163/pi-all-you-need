@@ -3136,6 +3136,36 @@
   }
   Object.assign(api, { LAYER_POP_MS, layerStack });
 
+  // ---- UI hooks (Stage 3.0i): app.js's hub functions (render, openSession, relocalize) emit a named hook and every
+  // feature registers its part next to its own code (App.on in app.js), so two features never edit the hub's lines.
+  // The handlers run by their order number, not by where they were registered (a fragment in public/app.d loads after
+  // app.js): ascending, equal orders in registration order. A handler that throws stops the rest, as one function's
+  // body did. Unknown names throw (a typo would otherwise never run).
+  function hookRegistry(names) {
+    const lists = new Map(names.map((n) => [n, []])); // name -> [{ fn, order }] sorted
+    const list = (name) => {
+      const l = lists.get(name);
+      if (!l) throw new Error(`unknown hook: ${name}`);
+      return l;
+    };
+    return {
+      /** Adds `fn` to the hook `name` at `order` (after the handlers with an order up to it). */
+      on(name, fn, order = 50) {
+        if (typeof fn !== "function") throw new TypeError(`hook ${name}: not a function`);
+        if (!Number.isFinite(order)) throw new TypeError(`hook ${name}: order must be a number`);
+        const l = list(name);
+        let i = l.length;
+        while (i > 0 && l[i - 1].order > order) i--;
+        l.splice(i, 0, { fn, order });
+      },
+      /** Runs the handlers of `name` with `args`, in order; one added meanwhile runs from the next emit on. */
+      emit(name, ...args) { for (const h of list(name).slice()) h.fn(...args); },
+      /** The orders of `name`'s handlers, as they run (tests). */
+      orders: (name) => list(name).map((h) => h.order),
+    };
+  }
+  Object.assign(api, { hookRegistry });
+
   // ---- appearance, global shortcuts, the Ctrl+K launcher (Stage 2.5u) ----------------------------------------------
   /**
    * Settings > General > Appearance: each kind's choices, the first being the default. Stored per browser

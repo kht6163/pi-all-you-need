@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -137,7 +137,7 @@ describe("@ mentions in the page (source checks)", () => {
     expect(app).toContain('text.addEventListener("keyup", (e) => { if (CARET_KEYS.has(e.key)) updateMention(); });');
     expect(fnBody(app, "openSession")).toContain("closeMention();");
     expect(fnBody(app, "openSession")).toContain("if (sid !== id) fileLists.delete(sid)");
-    expect(fnBody(app, "relocalize")).toContain("renderMention(");
+    expect(hookFns(app, "relocalize")).toContain("() => { if (mention) renderMention(fileLists.get(mention.sid)); }");
     // rows built with createElement (markedText), never HTML
     expect(fnBody(app, "renderMention")).not.toContain("innerHTML");
   });

@@ -17,6 +17,11 @@ const backStack = window.PiaynLib.layerStack({
 });
 // popstate comes before hashchange: the layers above the entry landed on are closed before the route is read
 addEventListener("popstate", () => backStack.onPop());
+// Hooks (Stage 3.0i; lib.js hookRegistry): the hub functions emit, the features register next to their own code with
+// App.on(name, fn, order) at the top level (public/app.d fragments too; boot starts after them). Orders run ascending,
+// so where a registration sits in the file does not matter. Today's orders are listed in docs and pinned by
+// tests/hooks.test.ts. "relocalize" (): a language switch rebuilds every text built here (relocalize).
+const App = window.PiaynLib.hookRegistry(["relocalize"]);
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
@@ -169,41 +174,11 @@ function syncLangPickers() {
 }
 for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change", () => I18N.setLocale(sel.value));
 syncLangPickers();
+/** A language switch: every part registers its rebuild on the "relocalize" hook (orders 10-270, below each part). */
 function relocalize() {
-  syncLangPickers();
-  syncSideView();
-  closeProjectMenu(false); // rebuilt with the new texts when opened again
-  setStatus(statusKey, busy);
-  hideEscHint();
-  if (lastMe) applyMe(lastMe);
-  renderSessions(); // also syncs the header title of an open session
-  if (!current) $("title").textContent = t("session.new");
-  for (const list of drafts.values()) for (const a of list) a.li = null; // chips are rebuilt (their texts)
-  renderAttachments();
-  if (current && lastState) render(lastState); // every item refilled in place (see render)
-  syncComposer();
-  if (provider) { // also while hidden: its attributes (placeholder, titles) are read by screen readers and tooltips
-    const shown = pvErrorMsg; // what the page shows now (renderProvider would replace a request error with lastError's)
-    pvSig = ""; renderProvider(); // group labels and tags live in the rows
-    if (!pvBusy) showPvError(shown);
-  }
-  relocalizeProviders(); // providers list, sign-in card, model chip and menu (see the providers section near the end)
-  if (pk) { renderPlaces(); renderPicker(); } // the folder picker, when open
-  if (page === "settings" && settingsTab === "projects") renderSettingsProjects();
-  if (spMsg) setSpMsg(spMsg.fn, spMsg.kind);
-  if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind);
-  renderAbout(); // its labels
-  renderConfirm(); // the open confirmation, if any
-  renderCtxDialog(); // the open context dialog, if any (its typed text stays)
-  syncLaunchBtn(); relocalizeLauncher(); // the launcher's button and, when open, its rows (its typed query stays); the "?" list
-  renderFileViewer(); // the open file viewer, if any
-  renderChanges(); syncChangesBtn(); // the Changes view, if open, and the header button's label
-  if (mention) renderMention(fileLists.get(mention.sid)); // the @ popup's notes
-  if (cmdPop) renderCommands(); // the / popup's descriptions
-  // messages shown once: re-rendered from their key / text function
-  if (loginErrorKey) setLoginError(loginErrorKey);
-  if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction);
+  App.emit("relocalize");
 }
+App.on("relocalize", syncLangPickers, 10);
 I18N.onChange(relocalize);
 
 // ---- sidebar: a drawer below 900px (menu button + scrim; Esc closes), collapsible on desktop
@@ -238,6 +213,7 @@ addEventListener("keydown", (e) => {
 
 let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
 function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
+App.on("relocalize", () => { if (loginErrorKey) setLoginError(loginErrorKey); }, 260); // shown once: re-rendered from its key
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in).
 function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeLauncher(); closeKeys(); closeFileViewer(); closeChanges(); closeProjectMenu(false); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
@@ -407,6 +383,7 @@ function renderSessions() {
   nav.replaceChildren(...out);
   syncHeader();
 }
+App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
 /**
  * One session row. A wrapper per row: the ⋯ button cannot sit inside the <a> (a button inside a link is invalid
  * interactive content). It carries data-id, so refreshTimes finds its row and time text. The project's color square
@@ -518,6 +495,7 @@ function syncHeader(state) {
   if ($("title").textContent !== t) $("title").textContent = t;
   syncTab();
 }
+App.on("relocalize", () => { if (!current) $("title").textContent = t("session.new"); }, 80);
 /**
  * The header's branch pill (Stage 2.5b): the open session's git branch, or its detached commit, for every session in a
  * repository (state.branch from /state and the SSE state, src/branch.ts); until the head is known (no state yet, or
@@ -792,6 +770,7 @@ function syncNewTarget() {
 
 // ---- sidebar views (Recent | Projects | Archived): a radio group; arrows switch at once (cheap, nothing is saved)
 function syncSideView() { for (const b of $("side-view").querySelectorAll("[data-side]")) setRadio(b, b.dataset.side === sideView); }
+App.on("relocalize", syncSideView, 20);
 async function setSideView(v) {
   if (v === sideView) return;
   sideView = v;
@@ -845,6 +824,7 @@ function closeProjectMenu(refocus) {
   removeEventListener("pointerdown", projectMenuOutside, true);
   if (refocus) $("new-pick").focus();
 }
+App.on("relocalize", () => closeProjectMenu(false), 30); // rebuilt with the new texts when opened again
 function projectMenuOutside(e) { if (!$("project-menu").contains(e.target) && !$("new-pick").contains(e.target)) closeProjectMenu(false); }
 function openProjectMenu() {
   const m = $("project-menu"), btn = $("new-pick");
@@ -1891,6 +1871,7 @@ function setStatus(key, working) {
   $("status").textContent = t(key);
   $("status-dot").classList.toggle("dot-busy", !!working);
 }
+App.on("relocalize", () => setStatus(statusKey, busy), 40);
 setStatus("status.idle", false);
 /**
  * The working row (adapted from pi-pocket (MIT) LiveLine: at the end of the live turn while the agent works, and while
@@ -2535,6 +2516,7 @@ function render(state) {
   $("title").title = current ? `#${current}${state.model && state.model !== lastModel ? ` · ${t("session.lastModel", { model: state.model })}` : ""}` : "";
   syncComposer();
 }
+App.on("relocalize", () => { if (current && lastState) render(lastState); }, 100); // every item refilled in place (see render)
 
 // ---- composer: autosizing textarea; Enter sends, Shift+Enter is a new line (IME composition never sends)
 const text = $("text");
@@ -2560,6 +2542,7 @@ function syncComposer() {
   $("paste-hint").hidden = !hasPastes(text.value, pastesOf(current)); // Stage 2.5n
   text.placeholder = !providerReady ? blocked : busy ? t(busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
 }
+App.on("relocalize", syncComposer, 110);
 // steer / follow-up: Enter sends in the selected mode (no extra key chord: Tab is focus navigation, Alt/Ctrl+Enter
 // collide with IMEs and OS shortcuts). Remembered across reloads; the default "steer" is the old behavior.
 function setBusyMode(m) {
@@ -2588,6 +2571,7 @@ function notice(msg, kind, action) {
     $("notice").append(" ", b);
   }
 }
+App.on("relocalize", () => { if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction); }, 270); // shown once: re-rendered from its text function
 // (browsing ends before the popups are updated: a recalled "/name" being edited offers commands again)
 text.addEventListener("input", () => { autosize(); syncComposer(); browsing = null; updateMention(); scheduleDraft(); });
 text.onkeydown = (e) => {
@@ -2670,6 +2654,7 @@ function renderMention(entry) {
     if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
   } else text.removeAttribute("aria-activedescendant");
 }
+App.on("relocalize", () => { if (mention) renderMention(fileLists.get(mention.sid)); }, 240); // the @ popup's notes
 function pickMention(i) {
   const it = mention && mention.items[i];
   if (!it) return;
@@ -2804,6 +2789,7 @@ function renderCommands() {
   const on = box.querySelector(`#cm-${cmdPop.pick}`);
   if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
 }
+App.on("relocalize", () => { if (cmdPop) renderCommands(); }, 250); // the / popup's descriptions
 /** Puts "/name" (and a space for its argument) into the box. */
 function fillCommand(c) {
   text.value = commandText(c);
@@ -3154,6 +3140,7 @@ function renderAttachments() {
   ul.replaceChildren(...list.map(chipFor));
   syncComposer();
 }
+App.on("relocalize", () => { for (const list of drafts.values()) for (const a of list) a.li = null; renderAttachments(); }, 90); // chips are rebuilt (their texts)
 const touched = (sid) => { if (sid === current) renderAttachments(); };
 // One shared promise: files added before the first session exists all go into the one it creates.
 function ensureSession(title, ask) {
@@ -3280,6 +3267,7 @@ $("stop").onclick = stop;
 // IME composition (Esc cancels the composition there) or key auto-repeat; the Esc that closes the drawer or clears
 // the search box is consumed by those handlers (defaultPrevented / stopPropagation) and does not count. Idle: nothing.
 function hideEscHint() { escAt = 0; clearTimeout(escTimer); $("esc-hint").hidden = true; }
+App.on("relocalize", hideEscHint, 50);
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
   if ($("app").hidden || !busy || !current || page === "settings" || pk || document.body.classList.contains("drawer-open")) return;
@@ -3450,6 +3438,7 @@ function applyMe(me) {
     if (anyConfigured) loadModels().then(renderChip).catch(() => {}); // model names for the chip (cached 30 s)
   }
 }
+App.on("relocalize", () => { if (lastMe) applyMe(lastMe); }, 60);
 async function refreshMe() {
   const r = await fetch("/api/me", { credentials: "same-origin" });
   if (r.status === 401) { showLogin(); return; }
@@ -3535,6 +3524,9 @@ function renderProvider() {
   applyFilter();
   syncPvButtons();
 }
+// also while hidden: its attributes (placeholder, titles) are read by screen readers and tooltips. shown: what the page
+// shows now (renderProvider would replace a request error with lastError's); group labels and tags live in the rows.
+App.on("relocalize", () => { if (!provider) return; const shown = pvErrorMsg; pvSig = ""; renderProvider(); if (!pvBusy) showPvError(shown); }, 120);
 /**
  * Rows locked while a request runs or the model is pinned: aria-disabled, not the disabled property, so the focused
  * row keeps keyboard focus (a disabled radio drops it to <body>). The change handler refuses locked rows.
@@ -4700,6 +4692,7 @@ function renderAbout() {
   msg.hidden = !aboutFailed;
   msg.textContent = aboutFailed ? t("about.loadFailed") : "";
 }
+App.on("relocalize", renderAbout, 180); // its labels
 async function loadAbout() {
   if (aboutInfo || aboutLoading) return;
   aboutLoading = true;
@@ -4759,6 +4752,7 @@ function setRestartMsg(fn, kind) {
   m.textContent = fn ? fn() : "";
   m.className = `pv-meta ${kind || ""}`.trim();
 }
+App.on("relocalize", () => { if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind); }, 170);
 $("sg-restart").addEventListener("click", async () => {
   if (restarting) return;
   const ok = await confirmDanger({
@@ -4976,6 +4970,7 @@ function renderPicker() {
   if (focusPath) { const n = items.find((b) => b.dataset.path === focusPath); if (n) n.focus(); }
   syncPickerFoot();
 }
+App.on("relocalize", () => { if (pk) { renderPlaces(); renderPicker(); } }, 140); // the folder picker, when open
 /** The footer: the folder Open would use (the selected one, else the shown one), why it cannot, the Open button. */
 function pickerTarget() { return pk && (pk.sel || pk.listing); }
 function syncPickerFoot() {
@@ -5153,6 +5148,7 @@ function setSpMsg(fn, kind) {
   m.textContent = fn ? fn() : "";
   m.className = `pv-meta ${kind || ""}`.trim();
 }
+App.on("relocalize", () => { if (spMsg) setSpMsg(spMsg.fn, spMsg.kind); }, 160);
 async function loadSettingsProjects() {
   if (spEdit) return; // never under an open rename
   if (spRows) renderSettingsProjects();
@@ -5344,6 +5340,7 @@ function renderSettingsProjects(focus) {
     if (n) n.focus();
   }
 }
+App.on("relocalize", () => { if (page === "settings" && settingsTab === "projects") renderSettingsProjects(); }, 150);
 function patchProject(row) {
   for (const list of [spRows, projects]) { if (!list) continue; const i = list.findIndex((x) => x.id === row.id); if (i >= 0) list[i] = { ...list[i], ...row }; }
   renderSessions();
@@ -5550,6 +5547,7 @@ function renderFileViewer() {
   $("fv-meta").textContent = fv.error ? "" : !v ? t("viewer.loading") : v.kind === "dir" ? t("viewer.items", { count: v.size }) : formatBytes(v.size);
   $("fv-body").replaceChildren(...(fv.error ? [el("p", "fv-error", fv.error())] : v ? fileViewBody(v) : []));
 }
+App.on("relocalize", renderFileViewer, 220); // the open file viewer, if any
 $("fv-close").onclick = () => closeFileViewer();
 $("fv-backdrop").onclick = () => closeFileViewer();
 $("fv-up").onclick = () => { const v = fv && fv.view; if (v) openFileViewer(v.kind === "dir" ? v.parent : dirOf(v.path)); };
@@ -5829,6 +5827,7 @@ function renderChanges() {
     : st.error ? [el("p", "fv-error", st.error())] : changeListBody(st);
   $("ch-body").replaceChildren(...body);
 }
+App.on("relocalize", () => { renderChanges(); syncChangesBtn(); }, 230); // the Changes view, if open, and the header button's label
 $("changes-btn").onclick = () => openChanges();
 $("ch-close").onclick = () => closeChanges();
 $("ch-backdrop").onclick = () => closeChanges();
@@ -6102,6 +6101,7 @@ function renderCtxDialog() {
   syncCtxCount();
   if (cx.msg) $("cx-msg").textContent = cx.msg();
 }
+App.on("relocalize", renderCtxDialog, 200); // the open context dialog, if any (its typed text stays)
 function syncCtxCount() {
   if (!cx) return;
   const n = $("cx-text").value.trim().length, max = cx.o.max;
@@ -6287,6 +6287,7 @@ function renderConfirm() {
   $("cf-ok").className = cf.o.plain ? "btn btn-primary" : "btn sp-danger"; // plain: a confirmation of nothing destructive
   $("cf-cancel").textContent = cf.o.cancel();
 }
+App.on("relocalize", renderConfirm, 190); // the open confirmation, if any
 function confirmDanger(o) {
   closeConfirm(false);
   closeMenu(false);
@@ -6488,6 +6489,7 @@ function relocalizeLauncher() {
   if (ln) { ln.items = launcherItems(); renderLauncher(); }
   if (keysOpen) renderKeys();
 }
+App.on("relocalize", () => { syncLaunchBtn(); relocalizeLauncher(); }, 210); // the button and, when open, the rows (the typed query stays); the "?" list
 $("launch-btn").onclick = () => openLauncher();
 $("ln-backdrop").onclick = () => closeLauncher(true);
 $("ln-q").addEventListener("input", () => { if (ln) { ln.i = 0; renderLauncher(); $("ln-list").scrollTop = 0; } });
@@ -6568,6 +6570,7 @@ function relocalizeProviders() {
   if (flow) renderFlow(flow);
   if (!$("model-menu").hidden) { renderModelMenu(); if (modelMsg) setModelMsg(modelMsg.fn, modelMsg.kind); }
 }
+App.on("relocalize", relocalizeProviders, 130); // providers list, sign-in card, model chip and menu
 
 // Boot, queued as a microtask: it starts once this whole script has run. src/static.ts serves this file with the
 // public/app.d/*.js fragments appended, so their top-level code (declarations, registrations) always comes first

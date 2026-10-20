@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -52,7 +52,7 @@ describe("the session's context in the UI", () => {
     expect(keys.slice(0, 900)).toContain('[...$("cx-list").querySelectorAll("button"), $("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"))');
     const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
     expect(login.indexOf("closeCtxDialog()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
-    expect(fnBody(app, "relocalize")).toContain("renderCtxDialog()");
+    expect(hookFns(app, "relocalize")).toContain("renderCtxDialog");
     // the caps the dialog counts against are the server's
     expect(app).toContain(`const CX_MAX = { instructions: ${MAX_INSTRUCTIONS}, compact: ${MAX_INSTRUCTIONS}, reset: ${MAX_HANDOFF} };`);
     expect(fnBody(app, "syncCtxCount")).toContain('$("cx-ok").disabled = cx.busy || n > max');

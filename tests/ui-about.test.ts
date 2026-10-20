@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { listChanges } from "../src/provider.ts";
-import { appSource, between, cssSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, between, cssSource, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -61,7 +61,7 @@ describe("Stage 2.5v: Settings > General > About", () => {
     expect(render).toContain("aboutRows(aboutInfo)");
     expect(render).toContain("dd.textContent = value;"); // text only, never markup
     expect(render).not.toContain("innerHTML");
-    expect(between(app, "function relocalize(")).toContain("renderAbout();");
+    expect(hookFns(app, "relocalize")).toContain("renderAbout");
     expect(css).toContain(".about-list{");
     const was = I18N.locale();
     try {

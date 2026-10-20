@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -300,7 +300,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     // a 401 closes it before the login form; a language switch re-renders it
     const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
     expect(login.indexOf("closeConfirm(false)")).toBeLessThan(login.indexOf('$("login").hidden = false'));
-    expect(fnBody(app, "relocalize")).toContain("renderConfirm()");
+    expect(hookFns(app, "relocalize")).toContain("renderConfirm");
     // settings > projects uses the same flow; the inline confirm is gone
     expect(app).toContain('else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; spModel = null; deleteProject(p, "settings"); }');
     expect(app).not.toContain("spConfirm");
