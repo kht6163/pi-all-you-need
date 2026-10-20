@@ -4,7 +4,7 @@
 // before a command or a send, where the pastes are dropped or moved, the folded bubble). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -153,9 +153,10 @@ describe("i18n and app.js wiring", () => {
     expect(submit.indexOf("keepPastes(sid")).toBeGreaterThan(submit.indexOf("/messages`"));
     const clr = fnBody(app, "clearCommandText");
     expect(clr.split("setPastes(sid, {});").length - 1).toBe(2);
+    // forgetSession (Stage 3.0p): a "sessionForget" handler, which runs for any session, before the open one's close
+    expect(hookFns(app, "sessionForget")).toContain("(id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }"); // the open one's text stays
     const fs = fnBody(app, "forgetSession");
-    expect(fs).toContain("if (current === id) setPastes(null, pastesOf(id));\n  setPastes(id, {});"); // the open one's text stays
-    expect(fs.indexOf("setPastes(id, {});")).toBeLessThan(fs.indexOf("if (current !== id)"));
+    expect(fs.indexOf('App.emit("sessionForget", id);')).toBeLessThan(fs.indexOf("if (current !== id)"));
     expect(app).toContain('writeDraft(store(), checked, "");\n    setPastes(null, pastesOf(checked)); setPastes(checked, {});'); // a #id gone missing
     expect(fnBody(app, "openSession")).toContain("setPastes(id, pastesOf(null)); setPastes(null, {});");
   });

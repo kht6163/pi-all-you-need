@@ -30,7 +30,11 @@ addEventListener("popstate", () => backStack.onPop());
 //   project header's menu each time they open (fillMenu): menu.item({ act, icon, label | text, run, ... }), menu.sep()
 // - "submit" ({ value, full }): the composer's send, before the message path, through App.first: the first handler that
 //   returns a truthy value (a promise, or true) took the text and the rest, the message too, do not run (slash commands)
-const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit"]);
+// Stage 3.0p: the session's end and the login form:
+// - "sessionForget" (id): forgetSession, a session deleted (any, open or not): what each feature keeps for it goes
+// - "sessionClose" (id): forgetSession, after "sessionForget", only when it was the open one: the page shows no session
+// - "overlaysClose" (): showLogin, before the login form shows: every open dialog, sheet and popup closes
+const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit", "sessionForget", "sessionClose", "overlaysClose"]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
 // fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
@@ -96,6 +100,8 @@ function keepPastes(sid, value) {
   const have = pastesOf(sid), kept = keptPastes(have, value);
   if (kept !== have) setPastes(sid, kept);
 }
+// a forgotten session's pastes; the open one's go with its text, which stays in the composer as the no-session draft
+App.on("sessionForget", (id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }, 40);
 const MAX_ATTACH = 10;
 // Settings (#settings/<tab>; see the settings section near the end). page: "chat" or "settings" (the dialog over the
 // app), independent of data-view (SSE renders flip that one). providerReady: /api/me says a provider is configured (optimistic until it
@@ -229,8 +235,9 @@ let loginErrorKey = ""; // a dictionary key, so a language switch re-renders it
 function setLoginError(key) { loginErrorKey = key; $("login-error").textContent = key ? t(key) : ""; }
 App.on("relocalize", () => { if (loginErrorKey) setLoginError(loginErrorKey); }, 260); // shown once: re-rendered from its key
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
-// or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in).
-function showLogin() { if (events) events.close(); closePicker(); closeConfirm(false); closeCtxDialog(); closeLauncher(); closeKeys(); closeFileViewer(); closeChanges(); closeProjectMenu(false); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
+// or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in). Each overlay
+// registers its close next to its own code (App.on("overlaysClose", ...), Stage 3.0p).
+function showLogin() { if (events) events.close(); App.emit("overlaysClose"); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -413,6 +420,7 @@ function renderSessions() {
   syncHeader();
 }
 App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
+App.on("sessionClose", renderSessions, 180);
 /**
  * One session row. A wrapper per row: the ⋯ button cannot sit inside the <a> (a button inside a link is invalid
  * interactive content). It carries data-id, so refreshTimes finds its row and time text. The project's color square
@@ -526,6 +534,7 @@ function syncHeader(state) {
 }
 App.on("state", syncHeader, 40);
 App.on("relocalize", () => { if (!current) $("title").textContent = t("session.new"); }, 80);
+App.on("sessionClose", () => { $("title").textContent = t("session.new"); }, 70);
 /**
  * The header's branch pill (Stage 2.5b): the open session's git branch, or its detached commit, for every session in a
  * repository (state.branch from /state and the SSE state, src/branch.ts); until the head is known (no state yet, or
@@ -710,6 +719,7 @@ function syncListFeed() {
     if (r && r.status === 401) showLogin();
   };
 }
+App.on("sessionClose", syncListFeed, 190); // its stream carried the list's events
 // another tab of this browser looked at a session (or the storage was cleared)
 addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen")) { seen = readSeen(store()); since = seenSince(store()) ?? since; syncRowStates(); } });
 
@@ -867,6 +877,7 @@ function closeProjectMenu(refocus) {
   removeEventListener("pointerdown", projectMenuOutside, true);
   if (refocus) $("new-pick").focus();
 }
+App.on("overlaysClose", () => closeProjectMenu(false), 80);
 App.on("relocalize", () => closeProjectMenu(false), 30); // rebuilt with the new texts when opened again
 function projectMenuOutside(e) { if (!$("project-menu").contains(e.target) && !$("new-pick").contains(e.target)) closeProjectMenu(false); }
 function openProjectMenu() {
@@ -1249,45 +1260,17 @@ App.on("sessionMenu", (menu, s) => menu.item({ act: "worktree", icon: "git-branc
 /**
  * Drop a deleted session everywhere in this tab; if it is the open one, close it (the next refresh opens another).
  * render false: the caller re-renders the list once (a project delete forgets many sessions).
+ * Stage 3.0p: each feature registers its part next to its own code: App.on("sessionForget", fn(id), order) drops what
+ * it keeps for the session (any session), App.on("sessionClose", fn(id), order) resets what showed it (the open one).
  */
 function forgetSession(id, render = true) {
-  sessionList = sessionList.filter((x) => x.id !== id);
-  archivedList = archivedList.filter((x) => x.id !== id);
-  patchProjLists(id);
-  delete extraTitle[id];
-  for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } // its uploads (files stay in the project folder)
-  drafts.delete(id);
-  texts.delete(id);
-  if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; }
-  writeDraft(store(), id, ""); // its stored draft goes with it
-  // and its pastes (Stage 2.5n); the open one's go with its text, which stays in the composer as the no-session draft
-  if (current === id) setPastes(null, pastesOf(id));
-  setPastes(id, {});
+  App.emit("sessionForget", id);
   if (current !== id) { if (render) renderSessions(); return; }
-  if (events) events.close();
-  events = null; current = null; lastState = null;
-  shownFor = null; // what was typed there stays in the composer, now the new-session one
-  syncHash(); // no #id left (#settings/<tab> stays while settings is open: a delete from settings > projects)
-  busy = false; compacting = false; queuedCount = 0;
-  hideEscHint();
-  setStatus("status.idle", false);
-  renderAttachments();
-  $("title").textContent = t("session.new");
-  $("col").replaceChildren();
-  resetEarlier(null);
-  syncForked();
-  liveSeen = undefined; syncLiveTimer();
-  $("meter").hidden = true;
-  $("instr-chip").hidden = true;
-  $("goal-chip").hidden = true;
-  $("sched-chip").hidden = true;
-  changeCounts.delete(id);
-  if (ch && ch.sid === id) closeChanges();
-  syncChangesBtn();
-  setView(true);
-  renderSessions();
-  syncListFeed(); // its stream carried the list's events
+  App.emit("sessionClose", id);
 }
+App.on("sessionForget", (id) => { sessionList = sessionList.filter((x) => x.id !== id); archivedList = archivedList.filter((x) => x.id !== id); patchProjLists(id); delete extraTitle[id]; }, 10);
+App.on("sessionClose", () => { if (events) events.close(); events = null; current = null; lastState = null; shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
+App.on("sessionClose", () => { busy = false; compacting = false; queuedCount = 0; }, 30);
 
 function openSession(id, title) {
   id = String(id);
@@ -1349,7 +1332,9 @@ function markOpenRow(id) {
 App.on("sessionOpen", markOpenRow, 60);
 App.on("sessionOpen", () => { if (events) events.close(); lastState = null; queuedCount = 0; }, 80); // (the new session's state brings its own queue)
 App.on("sessionOpen", () => $("col").replaceChildren(), 110); // a different session: start from an empty log
+App.on("sessionClose", () => $("col").replaceChildren(), 80);
 App.on("sessionOpen", () => { stick = true; setView(true); }, 150);
+App.on("sessionClose", () => setView(true), 170);
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
@@ -1942,6 +1927,7 @@ function setStatus(key, working) {
   $("status-dot").classList.toggle("dot-busy", !!working);
 }
 App.on("relocalize", () => setStatus(statusKey, busy), 40);
+App.on("sessionClose", () => setStatus("status.idle", false), 50);
 setStatus("status.idle", false);
 /**
  * The working row (adapted from pi-pocket (MIT) LiveLine: at the end of the live turn while the agent works, and while
@@ -1979,6 +1965,7 @@ function renderMeter(usage) {
 }
 App.on("state", (state) => renderMeter(state.usage), 120);
 App.on("sessionOpen", () => { $("meter").hidden = true; }, 160); // until the new session's state arrives
+App.on("sessionClose", () => { $("meter").hidden = true; }, 120);
 // The working row's line (adapted from pi-pocket (MIT) transcript.js LiveLine): what the agent does (thinking, working
 // on a streaming answer or a running tool, retrying after a provider error with the seconds left, compacting), for how
 // long, and why it retries. state.live
@@ -2015,6 +2002,7 @@ function syncLiveTimer() {
 }
 App.on("state", syncLiveTimer, 60);
 App.on("sessionOpen", () => { liveSeen = undefined; syncLiveTimer(); }, 140); // (its working row starts its own clock)
+App.on("sessionClose", () => { liveSeen = undefined; syncLiveTimer(); }, 110);
 /** Re-render the last state just after the next local midnight, so message times move to "yesterday" (see render). */
 function syncDayTimer() {
   clearTimeout(dayTimer);
@@ -2040,6 +2028,7 @@ function resetEarlier(sid) {
   $("earlier").hidden = true;
 }
 App.on("sessionOpen", resetEarlier, 120);
+App.on("sessionClose", () => resetEarlier(null), 90);
 function syncEarlier(state) {
   const live = state ? state.items : [];
   const liveMin = oldestEntryId(live);
@@ -2550,6 +2539,7 @@ function syncForked(state) {
 }
 App.on("state", syncForked, 20);
 App.on("sessionOpen", () => syncForked(), 130); // (the new session's line, or none, until its state arrives)
+App.on("sessionClose", () => syncForked(), 100);
 function render(state) {
   queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
   // The "thinking" row goes before the queued bubbles (they wait for the work it stands for). summarize always puts
@@ -3132,6 +3122,7 @@ function flushDraft() {
   writeDraft(store(), sid, sid === current ? composerDraft() : texts.get(sid) || "");
 }
 addEventListener("pagehide", flushDraft);
+App.on("sessionForget", (id) => { texts.delete(id); if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; } writeDraft(store(), id, ""); }, 30); // its text, parked or stored, goes with it
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });
 /** The no-session view: put the stored "new" draft back into an empty composer (once per load, so a cleared one stays). */
 function showNewDraft() {
@@ -3235,6 +3226,8 @@ function renderAttachments() {
   syncComposer();
 }
 App.on("sessionOpen", renderAttachments, 100); // drafts are per session
+App.on("sessionClose", renderAttachments, 60);
+App.on("sessionForget", (id) => { for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } drafts.delete(id); }, 20); // its uploads (files stay in the project folder)
 App.on("relocalize", () => { for (const list of drafts.values()) for (const a of list) a.li = null; renderAttachments(); }, 90); // chips are rebuilt (their texts)
 const touched = (sid) => { if (sid === current) renderAttachments(); };
 // One shared promise: files added before the first session exists all go into the one it creates.
@@ -3369,6 +3362,7 @@ $("stop").onclick = stop;
 // the search box is consumed by those handlers (defaultPrevented / stopPropagation) and does not count. Idle: nothing.
 function hideEscHint() { escAt = 0; clearTimeout(escTimer); $("esc-hint").hidden = true; }
 App.on("sessionOpen", hideEscHint, 90);
+App.on("sessionClose", hideEscHint, 40);
 App.on("relocalize", hideEscHint, 50);
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
@@ -3454,6 +3448,7 @@ function syncHash() {
   });
 }
 App.on("sessionOpen", syncHash, 50); // replace, not push: reloads and switches don't pile up history entries (#settings/<tab> stays while settings is open)
+App.on("sessionClose", syncHash, 20); // no #id left (#settings/<tab> stays while settings is open: a delete from settings > projects)
 function openSettings(tab) {
   if (page === "settings") { selectTab(tab, true); return; }
   // our own go(-n) under way (a layer closed just before): pushed now, the landing would leave the settings entry
@@ -4950,6 +4945,7 @@ function closePicker() {
   else if (!mobile.matches) text.focus();
   return popped;
 }
+App.on("overlaysClose", closePicker, 10); // (showLogin: every overlay closes before the login form shows)
 function setPkMsg(fn, kind, create) {
   if (!pk) return;
   pk.msg = fn ? { fn, kind, create } : null;
@@ -5598,6 +5594,7 @@ function closeFileViewer() {
   syncInert();
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
+App.on("overlaysClose", closeFileViewer, 60);
 /** The FileView's body: built again on every render (a language switch, the Markdown toggle). */
 function fileViewBody(v) {
   if (v.kind === "dir") {
@@ -5756,6 +5753,7 @@ function refreshChangeCount(sid) {
   });
 }
 App.on("sessionOpen", (id) => { if (ch && ch.sid !== id) closeChanges(); changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); }, 40); // another session's changes; the badge: this one's changed files
+App.on("sessionClose", (id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }, 160);
 function openChanges(sid = current) {
   if (!sid) return;
   closeMenu(false);
@@ -5805,6 +5803,7 @@ function closeChanges() {
   syncInert();
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
+App.on("overlaysClose", closeChanges, 70);
 /** One file's diff: a row of the list (noChange rows open the file viewer instead). */
 async function openChangeFile(row) {
   const st = ch;
@@ -6062,6 +6061,7 @@ function syncGoal(state) {
 }
 App.on("state", syncGoal, 140);
 App.on("sessionOpen", () => { $("goal-chip").hidden = true; }, 180);
+App.on("sessionClose", () => { $("goal-chip").hidden = true; }, 140);
 /** Set (`{command}`) or drop (`{clear: true}`) session `sid`'s goal; a notice says so. Throws the request's error. */
 async function postGoal(sid, body) {
   const r = await api(`/api/sessions/${sid}/goal`, { method: "POST", body: JSON.stringify(body) });
@@ -6125,6 +6125,7 @@ function syncSchedules(state) {
 }
 App.on("state", syncSchedules, 150);
 App.on("sessionOpen", () => { $("sched-chip").hidden = true; }, 190);
+App.on("sessionClose", () => { $("sched-chip").hidden = true; }, 150);
 /** One row of the list: when (and how it repeats), the message, Cancel. */
 function scheduleRow(sid, s) {
   const li = el("li");
@@ -6220,6 +6221,7 @@ function renderCtxDialog() {
 }
 App.on("state", (state) => { $("instr-chip").hidden = !state.instructions; }, 130);
 App.on("sessionOpen", () => { $("instr-chip").hidden = true; }, 170);
+App.on("sessionClose", () => { $("instr-chip").hidden = true; }, 130);
 App.on("relocalize", renderCtxDialog, 200); // the open context dialog, if any (its typed text stays)
 function syncCtxCount() {
   if (!cx) return;
@@ -6255,6 +6257,7 @@ function closeCtxDialog() {
   syncInert();
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
+App.on("overlaysClose", closeCtxDialog, 30);
 $("cx-text").addEventListener("input", syncCtxCount);
 $("cx-cancel").onclick = () => closeCtxDialog();
 $("cx-backdrop").onclick = () => { if (cx && !cx.busy) closeCtxDialog(); };
@@ -6437,6 +6440,7 @@ function closeConfirm(answer) {
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
   resolve(answer);
 }
+App.on("overlaysClose", () => closeConfirm(false), 20);
 $("cf-cancel").onclick = () => closeConfirm(false);
 $("cf-backdrop").onclick = () => closeConfirm(false);
 $("cf-ok").onclick = () => closeConfirm(true);
@@ -6607,6 +6611,7 @@ function closeLauncher(refocus) {
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
   else if (page !== "settings" && !mobile.matches) text.focus();
 }
+App.on("overlaysClose", () => closeLauncher(), 40);
 function runLauncher(i) {
   const r = ln && ln.rows[i];
   if (!r) return;
@@ -6682,6 +6687,7 @@ function closeKeys() {
   syncInert();
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
+App.on("overlaysClose", closeKeys, 50);
 $("keys-close").onclick = () => closeKeys();
 $("keys-backdrop").onclick = () => closeKeys();
 $("keys").addEventListener("keydown", (e) => {

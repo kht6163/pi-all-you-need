@@ -3,7 +3,7 @@
 // and read, the ↑/↓ key before Enter sends, the desktop focus on open). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { appSource, fnBody, loadLib } from "./helpers/source.ts";
+import { appSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
@@ -153,7 +153,7 @@ describe("composer drafts / history / focus in the page (source checks)", () => 
     expect(open.indexOf("flushDraft()")).toBeLessThan(open.indexOf("readDraft(store(), id)"));
     expect(open).toContain("texts.get(id) ?? readDraft(store(), id)");
     expect(open).toContain("if (opened && desktop()) text.focus();");
-    expect(fnBody(app, "forgetSession")).toContain('writeDraft(store(), id, "")');
+    expect(hookFns(app, "sessionForget")).toContain('(id) => { texts.delete(id); if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; } writeDraft(store(), id, ""); }'); // forgetSession (Stage 3.0p)
     // a recalled history text is never stored or parked as the draft
     expect(fnBody(app, "flushDraft")).toContain("sid === current ? composerDraft()");
     expect(open.indexOf("text.value = browsing.draft")).toBeLessThan(open.indexOf("flushDraft()"));

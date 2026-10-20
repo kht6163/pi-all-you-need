@@ -260,7 +260,7 @@ describe("Stage 2.5u: app.js wiring", () => {
     // the open session's actions leave settings first (openFind does nothing under settings)
     for (const s of ["{ leaveSettings(); openFind(); }", "{ leaveSettings(); openChanges(current); }", "{ leaveSettings(); exportSession(currentRow()); }", "{ leaveSettings(); editInstructions(current); }"]) expect(items).toContain(s);
     // the login screen closes both; a language switch re-renders them
-    expect(between(app, "function showLogin() {", "\n")).toContain("closeLauncher(); closeKeys();");
+    expect(missingFrom(hookFns(app, "overlaysClose"), ["() => closeLauncher()", "closeKeys"])).toEqual([]); // (Stage 3.0p: showLogin emits it)
     expect(app).toContain("syncLaunchBtn(); relocalizeLauncher();");
   });
   test("the shortcuts list: a modal with a back-stack layer; Esc consumed; built from SHORTCUTS", () => {

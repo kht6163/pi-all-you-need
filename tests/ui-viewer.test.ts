@@ -112,8 +112,7 @@ describe("the file viewer in the page (source checks)", () => {
     expect(fnBody(app, "closeFileViewer")).toContain("syncInert()");
     const keys = app.slice(app.indexOf('$("viewer").addEventListener("keydown"'));
     expect(keys.slice(0, 300)).toMatch(/e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeFileViewer\(\); \}/);
-    const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
-    expect(login.indexOf("closeFileViewer()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
+    expect(hookFns(app, "overlaysClose")).toContain("closeFileViewer"); // showLogin (Stage 3.0p)
     expect(hookFns(app, "relocalize")).toContain("renderFileViewer");
     // the body: highlight / Markdown / the raw image route / folder entries carry absolute paths
     const body = fnBody(app, "fileViewBody");

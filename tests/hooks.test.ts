@@ -2,7 +2,8 @@
 // top-level App.on(...) next to its feature, whose run order (by order number) is pinned here: the order the hub
 // functions called them in before the hooks. The lists are checked as ordered subsequences, so a later feature that
 // registers a handler (at a free number between the ones it must follow and precede) does not touch this file: its own
-// test checks its registration (hookFns from tests/helpers/source.ts).
+// test checks its registration (hookFns from tests/helpers/source.ts). Stage 3.0o added the lists' hooks (launcher, the
+// menus, submit), Stage 3.0p the session's end (sessionForget, sessionClose) and the login form's overlaysClose.
 import { describe, expect, test } from "bun:test";
 import { HOOK_LINE, appSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom } from "./helpers/source.ts";
 
@@ -214,14 +215,66 @@ describe("app.js registrations", () => {
     expect(fnBody(app, "submitCommand")).toContain("return command ? runCommand(command, value) : false;");
   });
 
+  test("sessionForget / sessionClose (Stage 3.0p): forgetSession only emits; the handlers run in the old body's order", () => {
+    // the session's data goes for any session; the rest only when it was the open one (render false: the caller renders)
+    expect(fnBody(app, "forgetSession").split("\n").slice(1).join("\n")).toBe('  App.emit("sessionForget", id);\n  if (current !== id) { if (render) renderSessions(); return; }\n  App.emit("sessionClose", id);');
+    expect(missingFrom(hookFns(app, "sessionForget"), [
+      "(id) => { sessionList = sessionList.filter((x) => x.id !== id); archivedList = archivedList.filter((x) => x.id !== id); patchProjLists(id); delete extraTitle[id]; }",
+      "(id) => { for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } drafts.delete(id); }",
+      '(id) => { texts.delete(id); if (draftFor === id) { clearTimeout(draftTimer); draftFor = undefined; } writeDraft(store(), id, ""); }',
+      "(id) => { if (current === id) setPastes(null, pastesOf(id)); setPastes(id, {}); }",
+    ])).toEqual([]);
+    expect(missingFrom(hookFns(app, "sessionClose"), [
+      "() => { if (events) events.close(); events = null; current = null; lastState = null; shownFor = null; }",
+      "syncHash",
+      "() => { busy = false; compacting = false; queuedCount = 0; }",
+      "hideEscHint",
+      '() => setStatus("status.idle", false)',
+      "renderAttachments",
+      '() => { $("title").textContent = t("session.new"); }',
+      '() => $("col").replaceChildren()',
+      "() => resetEarlier(null)",
+      "() => syncForked()",
+      "() => { liveSeen = undefined; syncLiveTimer(); }",
+      '() => { $("meter").hidden = true; }',
+      '() => { $("instr-chip").hidden = true; }',
+      '() => { $("goal-chip").hidden = true; }',
+      '() => { $("sched-chip").hidden = true; }',
+      "(id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }",
+      "() => setView(true)",
+      "renderSessions",
+      "syncListFeed",
+    ])).toEqual([]);
+    // current is cleared first (syncHash, renderSessions and syncListFeed read it); the list's feed opens last
+    expect(hooks(app, "sessionClose")[0]!.fn).toContain("current = null;");
+    expect(hookFns(app, "sessionClose").at(-1)).toBe("syncListFeed");
+  });
+
+  test("overlaysClose (Stage 3.0p): showLogin closes the session stream, emits, then shows the login form; the old order", () => {
+    const login = between(app, "function showLogin() {", "\n");
+    expect(login).toBe('function showLogin() { if (events) events.close(); App.emit("overlaysClose"); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }');
+    expect(missingFrom(hookFns(app, "overlaysClose"), [
+      "closePicker",
+      "() => closeConfirm(false)",
+      "closeCtxDialog",
+      "() => closeLauncher()",
+      "closeKeys",
+      "closeFileViewer",
+      "closeChanges",
+      "() => closeProjectMenu(false)",
+    ])).toEqual([]);
+  });
+
   test("a handler named by itself takes the hook's arguments as its own: only one whose parameters match them", () => {
     // state handlers get (state), sessionOpen ones (id), relocalize ones nothing, launcher ones (L), the menus' (menu, s)
-    // / (menu, p), submit ones ({ value, full }): a named function must take that (or a prefix of it) or none. Every
+    // / (menu, p), submit ones ({ value, full }), sessionForget / sessionClose ones (id), overlaysClose ones nothing: a
+    // named function must take that (or a prefix of it) or none. Every
     // declared hook is listed, so a new one gets its parameters here too.
     const params = (name: string) => /^\(([^)]*)\)/.exec(fnBody(app, name).replace(/^(async )?function \w+/, ""))![1];
     const ok: Record<string, string[]> = {
       state: ["", "state"], sessionOpen: ["", "id", "sid"], relocalize: [""], launcher: ["", "L"],
       sessionMenu: ["", "menu", "menu, s"], headMenu: ["", "menu", "menu, p"], submit: ["", "{ value }", "{ value, full }"],
+      sessionForget: ["", "id", "sid"], sessionClose: ["", "id", "sid"], overlaysClose: [""],
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());

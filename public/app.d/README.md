@@ -21,7 +21,11 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
 - To take part in what app.js's hub functions do, register on their hooks (Stage 3.0i) instead of editing them:
   `App.on("state", fn, order)` (`render(state)`, after the log is reconciled: `fn(state)`), `App.on("sessionOpen", fn,
   order)` (`openSession`, once the composer holds the new session's text: `fn(id)`), `App.on("relocalize", fn, order)` (a
-  language switch: `fn()`). One line at column 0 each; the order is a number not yet taken in that hook, placed between
+  language switch: `fn()`), and since Stage 3.0p `App.on("sessionForget", fn, order)` (`forgetSession`, a session
+  deleted, open or not: drop what the feature keeps for it, `fn(id)`), `App.on("sessionClose", fn, order)` (right after,
+  only when it was the open one: reset what showed it; `current` is already `null`, `fn(id)`) and
+  `App.on("overlaysClose", fn, order)` (`showLogin`, before the login form shows: close the feature's dialog, sheet or
+  popup, `fn()`; Back and Esc close a layer through `backStack`, not through this hook). One line at column 0 each; the order is a number not yet taken in that hook, placed between
   the handlers it must follow and precede (`tests/hooks.test.ts` pins today's order; the feature's own test checks its
   registration with `hookFns`).
 - An entry in one of the app's lists is a registration on its hook too (Stage 3.0o), one line at column 0 next to the

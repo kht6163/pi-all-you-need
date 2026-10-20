@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, publicSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -195,14 +195,12 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     // rename / archive / delete keep the loaded per-project lists in step
     expect(fnBody(app, "renameSession")).toContain("patchProjLists(id, session)");
     expect(fnBody(app, "archive")).toContain("patchProjLists(s.id)");
-    expect(fnBody(app, "forgetSession")).toContain("patchProjLists(id)");
+    expect(hookFns(app, "sessionForget").join("\n")).toContain("patchProjLists(id);"); // forgetSession (Stage 3.0p)
   });
 
   test("a 401 closes the picker (and the project menu) before the login form shows; Back closes only the picker", () => {
-    const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
-    expect(login.indexOf("closePicker()")).toBeGreaterThan(-1);
-    expect(login.indexOf("closePicker()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
-    expect(login).toContain("closeProjectMenu(false)");
+    // (showLogin emits "overlaysClose" before it shows the form, Stage 3.0p)
+    expect(missingFrom(hookFns(app, "overlaysClose"), ["closePicker", "() => closeProjectMenu(false)"])).toEqual([]);
     // a layer of the back stack (Stage 2.5t, tests/ui-back.test.ts): Back closes it; closing it takes its entry off
     expect(fnBody(app, "openPicker")).toContain('backStack.open("picker", () => closePicker());');
     const close = fnBody(app, "closePicker");
@@ -298,15 +296,14 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(fnBody(app, "closeConfirm")).toContain("syncInert()");
     expect(app).toMatch(/\$\("confirm"\)\.addEventListener\("keydown", \(e\) => \{\n  if \(e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeConfirm\(false\); \}/);
     // a 401 closes it before the login form; a language switch re-renders it
-    const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
-    expect(login.indexOf("closeConfirm(false)")).toBeLessThan(login.indexOf('$("login").hidden = false'));
+    expect(hookFns(app, "overlaysClose")).toContain("() => closeConfirm(false)"); // showLogin (Stage 3.0p)
     expect(hookFns(app, "relocalize")).toContain("renderConfirm");
     // settings > projects uses the same flow; the inline confirm is gone
     expect(app).toContain('else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; spModel = null; deleteProject(p, "settings"); }');
     expect(app).not.toContain("spConfirm");
     expect(app).not.toContain("sp-confirm");
     // forgetting the open session keeps #settings/<tab> while settings is open
-    expect(fnBody(app, "forgetSession")).toContain("syncHash()");
+    expect(hookFns(app, "sessionClose")).toContain("syncHash");
   });
 
   test("error texts and the new keys in every locale", () => {

@@ -6,8 +6,9 @@
 // page and run in order (each starts from where the previous left it). Then a second server serves a copy of public/
 // with one fragment in each of app.d / lib.d / css.d (Stage 3.0h, PIAYN_PUBLIC_DIR): they load, and boot runs after the
 // app.d fragment; the app.d one also registers a launcher entry, a session and a project header menu item (and a
-// hidden one the keys skip) and a submit handler (Stage 3.0o hooks), which show and run. Skipped when there is no Chrome
-// (CHROME_BIN).
+// hidden one the keys skip) and a submit handler (Stage 3.0o hooks), which show and run; deleting the open session runs
+// its sessionForget / sessionClose handlers and resets the page, and the login form runs its overlaysClose one after the
+// launcher closed (Stage 3.0p). Skipped when there is no Chrome (CHROME_BIN).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -48,7 +49,12 @@ if (!CHROME) {
       + 'App.on("sessionMenu", (menu, s) => menu.item({ act: "e2e", icon: "plus", text: "e2e menu item", run: (s) => e2eRan.push(`menu:${s.id}`) }), 145);\n'
       + 'App.on("headMenu", (menu, p) => menu.item({ act: "e2e", icon: "plus", text: "e2e head item", run: (p) => e2eRan.push(`head:${p.id}`) }), 25);\n'
       + 'App.on("headMenu", (menu) => menu.item({ act: "e2e-hidden", icon: "plus", text: "e2e hidden item", hidden: true, run: () => e2eRan.push("hidden") }), 5);\n'
-      + 'App.on("submit", ({ value }) => value.startsWith("!") && e2eRan.push(`submit:${value}`) > 0, 50);\n',
+      + 'App.on("submit", ({ value }) => value.startsWith("!") && e2eRan.push(`submit:${value}`) > 0, 50);\n'
+      // (Stage 3.0p: the session's end and the login form; current is already null in sessionClose's later handlers,
+      // the launcher already closed at overlaysClose's 45)
+      + 'App.on("sessionForget", (id) => e2eRan.push(`forget:${id}`), 45);\n'
+      + 'App.on("sessionClose", (id) => e2eRan.push(`close:${id}:${current}`), 185);\n'
+      + 'App.on("overlaysClose", () => e2eRan.push(`overlays:${document.getElementById("launcher").hidden}`), 45);\n',
     "css.d/zz-e2e.css": ':root{--e2e-fragment:"css.d"}\n',
   };
 
@@ -292,6 +298,32 @@ if (!CHROME) {
     await submit("hello fragment");
     await page.until(`document.getElementById("col").textContent.includes("stub reply: hello fragment")`, "the stub answer");
     expect(await ran()).toEqual([`menu:${fsid}`, "launcher", `head:${TEST_PROJECT}`, "submit:!e2e"]);
+  }, T);
+
+  test("session end and login (Stage 3.0p): deleting the open session forgets it and closes it (the fragment's handlers run); the login form closes the overlays first", async () => {
+    const ran = () => page.eval(`window.e2eFragment.ran.slice()`) as Promise<string[]>;
+    const fsid = await page.eval(`location.hash.slice(1)`) as string;
+    expect(fsid).toMatch(/^\d+$/);
+    expect(await page.eval(`document.getElementById("col").children.length > 0`)).toBe(true); // the previous step's message
+    await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
+    await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the session menu");
+    await page.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
+    await page.until(`!document.getElementById("confirm").hidden`, "the delete confirmation");
+    await page.eval(`document.getElementById("cf-ok").click()`);
+    const empty = await page.eval(`PiaynI18n.t("session.new")`);
+    await page.until(`location.hash === "" && document.getElementById("title").textContent === ${JSON.stringify(empty)} && !document.getElementById("col").children.length`, "no session shown");
+    expect(await page.eval(`[document.getElementById("meter").hidden, document.querySelector("#sessions .s-row.active"), document.documentElement.dataset.view]`)).toEqual([true, null, "empty"]);
+    // (forgotten twice when the stream's `gone` beats the delete's answer: it closes the session, the answer's call only
+    // forgets it again)
+    const ends = (await ran()).filter((r) => r.startsWith("forget:") || r.startsWith("close:"));
+    expect(ends.slice(0, 2)).toEqual([`forget:${fsid}`, `close:${fsid}:null`]);
+    expect(ends.slice(2).every((r) => r === `forget:${fsid}`)).toBe(true);
+    // the login form (every 401 lands in showLogin): the open launcher is closed before the fragment's handler runs
+    await page.eval(`document.getElementById("launch-btn").click()`);
+    await page.until(`!document.getElementById("launcher").hidden`, "the launcher");
+    await page.eval(`showLogin()`);
+    await page.until(`!document.getElementById("login").hidden && document.getElementById("app").hidden`, "the login form");
+    expect([(await ran()).at(-1), await page.eval(`document.getElementById("launcher").hidden`)]).toEqual(["overlays:true", true]);
   }, T);
 
   test("no console errors", () => {

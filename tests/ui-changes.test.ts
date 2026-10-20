@@ -104,7 +104,8 @@ describe("the Changes view (index.html, app.js, app.css)", () => {
     expect(app).toContain('$("changes-btn").onclick = () => openChanges();');
     const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(hc).toContain("closeChanges();");
-    expect(app).toMatch(/function showLogin\(\) \{[^\n]*closeChanges\(\);/);
+    expect(hookFns(app, "overlaysClose")).toContain("closeChanges"); // showLogin (Stage 3.0p)
+    expect(hookFns(app, "sessionClose")).toContain("(id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }"); // the open session deleted
     expect(hookFns(app, "sessionOpen")).toContain("(id) => { if (ch && ch.sid !== id) closeChanges(); changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); }");
     const keys = app.slice(app.indexOf('$("changes").addEventListener("keydown"'));
     expect(keys.slice(0, 900)).toContain('if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeChanges(); }');
