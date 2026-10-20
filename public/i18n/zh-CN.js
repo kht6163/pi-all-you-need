@@ -1,144 +1,112 @@
 // piayn UI dictionary: zh-CN (Simplified Chinese).
 // Same keys as ko.js (the source; its header documents the format: {name} placeholders, ICU-lite plurals
-// {count, plural, other {# x}} (Chinese only needs "other"), plain text only, SHORT keys). Keep every key and placeholder.
+// {count, plural, other {# x}} (Chinese only needs "other"), plain text only, SHORT keys). Keep every key and placeholder,
+// in the same "// ---- <feature>" sections as ko.js (same order, same keys in each).
 // Terms: "token" (LLM unit) is kept in English on purpose, as Chinese LLM tools commonly do; "image" is always 图片.
 "use strict";
 (function (root) {
   (root.PiaynLocales = root.PiaynLocales || {})["zh-CN"] = {
-    "lang.name": "简体中文",
-    "lang.label": "语言",
+    // ---- appearance
+    // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
+    "settings.appearance": "外观",
+    "appearance.font": "文字大小",
+    "appearance.fontS": "小", // SHORT
+    "appearance.fontM": "中", // SHORT
+    "appearance.fontL": "大", // SHORT
+    "appearance.width": "内容宽度",
+    "appearance.widthNormal": "标准", // SHORT
+    "appearance.widthWide": "较宽", // SHORT
+    "appearance.widthFull": "全宽", // SHORT
+    "appearance.density": "密度",
+    "appearance.densityComfortable": "宽松", // SHORT
+    "appearance.densityCompact": "紧凑", // SHORT
 
-    // login
-    "login.tokenPlaceholder": "登录令牌 (piayn token)",
-    "login.tokenLabel": "登录令牌",
-    "login.submit": "登录", // SHORT
-    "login.failed": "登录失败",
-    "login.invalidToken": "令牌无效",
-    "login.tooMany": "尝试次数过多，请 1 分钟后再试",
+    // ---- attachments
+    "att.label": "附加文件",
+    "att.title": "附加文件（也可粘贴或拖放）",
+    "att.titleNoVision": "附加文件（此模型无法查看图片，只会发送路径）",
+    "att.reading": "准备中…",
+    "att.uploading": "上传中 {percent}%",
+    "att.retry": "重试",
+    "att.retryLabel": "重试：{name}",
+    "att.remove": "移除附件（文件仍保留在工作目录中）",
+    "att.removeLabel": "移除附件：{name}",
+    "att.noProvider": "尚未设置提供商，无法添加附件",
+    "att.sessionFailed": "无法创建会话：{error}",
+    "att.loginRequired": "需要登录",
+    "att.notSent": "{name} · 图片未发送给模型",
+    "upload.err.too_large": "文件过大（最大 10MB）",
+    "upload.err.secret": "包含服务器密钥，已被拒绝",
+    "upload.err.unscannable": "无法完成密钥扫描，已被拒绝",
+    "upload.err.too_many": "此会话的附件过多（最多 200 个）",
+    "upload.err.too_many_attachments": "每条消息最多可附加 10 个文件",
+    "upload.err.busy": "上传请求过多，请稍后再试",
+    "upload.err.not_found": "找不到附件（已被删除或更改）",
+    "upload.err.not_plain": "uploads 文件夹不是普通文件夹",
+    "upload.err.bad_data": "无法读取文件",
+    "upload.err.bad_attachment": "附件信息无效",
+    "upload.err.exists": "同名文件过多",
+    "upload.err.network": "网络错误，上传失败",
+    "upload.err.fs": "无法在服务器上保存文件（请查看服务器日志）",
+    "upload.failed": "上传失败（{detail}）",
+    "error.unknown": "未知错误",
 
-    // sidebar, session list
-    "sidebar.label": "会话",
-    "sidebar.close": "关闭侧边栏",
-    "session.new": "新建会话",
-    "session.nameLabel": "会话名称",
-    "search.placeholder": "搜索会话",
-    "sessions.label": "会话列表",
-    "sessions.noMatch": "没有匹配的会话",
-    "sessions.noArchived": "没有已归档的会话",
-    "sessions.working": "工作中",
-    "sessions.unread": "新回答",
-    "group.today": "今天",
-    "group.yesterday": "昨天",
-    "group.week": "过去 7 天",
-    "group.older": "更早",
-    "group.archived": "已归档会话",
-    "time.justNow": "刚刚", // SHORT
-    "time.yesterdayAt": "昨天 {time}",
-    "menu.label": "会话菜单",
-    "menu.rowLabel": "{title} 菜单",
-    "menu.rename": "重命名",
-    "menu.archive": "归档", // SHORT
-    "menu.unarchive": "取消归档", // SHORT
-    "menu.delete": "删除", // SHORT
-    "menu.instructions": "指令",
-    "menu.compact": "压缩上下文",
-    "menu.reset": "新上下文",
-    "session.checkFailed": "无法检查会话 #{id} 的状态（{error}），正在尝试重新连接。",
-    "archived.loadFailed": "无法加载已归档会话：{error}",
-    "rename.failed": "重命名失败：{error}",
-    "rename.err.title_required": "请输入名称",
-    "rename.err.title_too_long": "名称过长（最多 {max} 个字符）",
-    "rename.err.title_unscannable": "无法完成名称的密钥检查",
-    "archive.failed": "归档失败：{error}",
-    "unarchive.failed": "取消归档失败：{error}",
-    "archive.done": "已归档会话“{title}”。",
-    "archive.undo": "撤销", // SHORT
-    "delete.title": "要删除会话吗？",
-    "delete.confirm": "要删除会话“{title}”吗？它将从列表中消失且无法再次打开。（记录仍保留在服务器数据文件中）",
-    "delete.confirmBusy": "要删除会话“{title}”吗？它将从列表中消失且无法再次打开，正在进行的任务也会停止。（记录仍保留在服务器数据文件中）",
-    "delete.failed": "删除失败：{error}",
-    "session.deleted": "此会话已被删除。",
+    // ---- changes
+    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
+    "changes.open": "更改", // SHORT
+    "changes.openCount": "{count, plural, other {更改: # 个已更改的文件}}",
+    "changes.title": "更改",
+    "changes.close": "关闭", // SHORT
+    "changes.refresh": "刷新",
+    "changes.back": "返回列表",
+    "changes.filter": "显示",
+    "changes.all": "全部", // SHORT
+    "changes.piOnly": "仅 π", // SHORT
+    "changes.piOnlyTitle": "仅显示本会话中代理写入或编辑的文件",
+    "changes.loading": "正在加载…",
+    "changes.failed": "无法加载更改: {error}",
+    "changes.count": "{count, plural, =0 {没有未提交的更改} other {# 处未提交的更改}}",
+    "changes.countPi": "{count, plural, =0 {代理没有编辑文件} other {代理编辑的 # 个文件}}",
+    "changes.none": "没有未提交的更改",
+    "changes.nonePi": "代理在本会话中没有编辑任何文件",
+    "changes.notGit": "不是 git 仓库: 只列出代理编辑的文件",
+    "changes.noCommits": "还没有提交: 所有文件都是新的",
+    "changes.more": "{count, plural, other {另有 # 个已更改的文件未列出}}",
+    "changes.byPi": "本会话中由代理编辑",
+    "changes.noChange": "没有未提交的更改",
+    "changes.masked": "路径中含有隐藏的密钥值，无法在此打开",
+    "changes.otherSession": "打开此会话后才能查看该文件",
+    "changes.status.M": "已修改",
+    "changes.status.A": "已添加",
+    "changes.status.D": "已删除",
+    "changes.status.R": "已重命名",
+    "changes.status.new": "新文件 (未跟踪)",
+    "changes.renamedFrom": "来自 {path}",
+    "changes.diffFailed": "无法加载 diff: {error}",
+    "changes.binary": "二进制文件: 没有文本 diff",
+    "changes.noDiff": "没有文本更改",
+    "changes.truncated": "diff 太长: 只显示开头部分",
+    "changes.openFile": "打开文件", // SHORT
+    "changes.revert": "还原", // SHORT
+    "changes.revertTitle": "还原 {path}?",
+    "changes.revertBody": "将撤销未提交的更改: 文件恢复为最后一次提交时的状态。",
+    "changes.revertBodyNew": "这是最后一次提交之后新建的文件: 文件将被删除。",
+    "changes.revertNote": "会在对话记录中用备注告知代理。此操作无法撤销。",
+    "changes.revertYes": "还原", // SHORT
+    "changes.revertCancel": "取消", // SHORT
+    "changes.reverted": "已还原 {path}",
+    "changes.revertedDeleted": "已还原 {path}: 新文件已删除",
+    "changes.revertFailed": "无法还原: {error}",
+    "note.file_reverted": "已将 {path} 还原为最后一次提交时的状态。",
+    "note.file_reverted_deleted": "已还原 {path}: 它是最后一次提交之后新建的，已删除。",
+    "err.no_such_change": "该文件已没有未提交的更改",
+    "err.not_revertible": "此文件无法在此还原 ({reason}): 请使用 git",
+    "err.git_failed": "git 失败，请重试",
+    "deny.renamed": "文件已重命名",
+    "deny.conflict": "存在合并冲突",
+    "deny.folder": "这是嵌套的仓库",
 
-    // sidebar footer, top bar
-    "status.idle": "空闲", // SHORT
-    "status.working": "运行中", // SHORT
-    "status.reconnecting": "重新连接中…", // SHORT
-    "status.compacting": "压缩中…",
-    "model.unset": "未设置模型",
-    "model.none": "无",
-    "settings.open": "设置",
-    "logout": "退出登录",
-    "topbar.menu": "菜单",
-
-    // settings dialog (the gear in the sidebar footer)
-    "settings.title": "设置",
-    "settings.close": "关闭设置",
-    "settings.tabs": "设置分类",
-    "settings.providers": "提供商", // SHORT
-    "settings.models": "模型", // SHORT
-    "settings.general": "通用", // SHORT
-    "settings.models.lede": "新会话以及跟随默认值的会话所用的模型。要为某个会话单独选模型，请使用输入框中的模型标签。",
-    "settings.models.default": "默认模型",
-    "settings.models.none": "尚未选择默认模型",
-    "settings.models.thinking": "默认推理级别",
-    "settings.models.thinkingHint": "仅对支持推理的模型生效",
-    "settings.models.noThinking": "此模型没有可选的推理级别",
-    "settings.models.thinkingSaved": "已将默认推理级别改为{level}",
-    "settings.codeMode": "代码模式",
-    "settings.codeMode.off": "关闭",
-    "settings.codeMode.on": "开启 (与原有工具并用)",
-    "settings.codeMode.only": "仅代码模式",
-    "settings.codeMode.auto": "跟随模型设置",
-    "settings.codeMode.hint.off": "模型逐个调用 read、write、edit 和 bash。",
-    "settings.codeMode.hint.on": "模型还可以编写一段简短的 JavaScript 脚本，一步调用多个工具。工具仍在项目沙箱中运行，并经过同样的密钥检查。",
-    "settings.codeMode.hint.only": "模型只获得脚本工具，所有工具调用都经由脚本。最适合为此调优的模型 (Codex 系列)。此模式下模型无法查看图片文件。",
-    "settings.codeMode.hint.auto": "按各模型自身的提示：提供方标记为仅代码模式的模型使用“仅代码模式”，标记为代码模式的模型使用“开启”，其余关闭。CLIProxyAPI 将所有模型标记为仅代码模式。",
-    "settings.codeMode.modelHint": "此模型的提供方建议仅使用代码模式",
-    "settings.codeMode.modelHintOn": "此模型的提供方建议使用代码模式",
-    "settings.codeMode.saved": "已更改代码模式：{mode}",
-    "settings.codeMode.error": "无法保存代码模式设置",
-    "settings.codeMode.pinned": "已由服务器选项 (--code-mode) 固定",
-    "settings.codeMode.cacheNote": "更改从各会话的下一条消息起生效，并会让该会话的提示缓存重新开始。",
-    "settings.autoTitles": "会话标题",
-    "settings.autoTitles.off": "第一条消息",
-    "settings.autoTitles.on": "由模型生成",
-    "settings.autoTitles.hint": "选择“由模型生成”后，第一条消息较长的会话会在第一次回答后向该会话的模型请求一次简短标题（3–6 个词，使用消息的语言）。这会向该模型多发一个小请求。你自己设置的标题不会被替换。",
-    "settings.autoTitles.savedOn": "现在由模型生成会话标题",
-    "settings.autoTitles.savedOff": "会话标题取自第一条消息",
-    "settings.autoTitles.error": "无法保存会话标题设置",
-    "settings.general.lede": "语言、主题、外观和工作中的输入方式只保存在此浏览器中。",
-    "settings.theme": "主题",
-    "theme.light": "浅色", // SHORT
-    "theme.dark": "深色", // SHORT
-    "theme.system": "跟随系统", // SHORT
-    "settings.busyHint": "代理工作时按 Enter 发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
-    "settings.restart": "重启服务器",
-    "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
-    "settings.about": "关于",
-    "about.version": "版本",
-    "about.commit": "提交",
-    "about.bun": "Bun",
-    "about.noCommit": "（不是 git 检出）",
-    "about.loadFailed": "无法加载版本信息",
-    "settings.restart.button": "重启",
-    "settings.restart.title": "要重启服务器吗？",
-    "settings.restart.confirm": "要重启服务器吗？正在生成的回答会短暂中断，并在重启后继续。",
-    "settings.restart.waiting": "正在重启服务器…",
-    "settings.restart.timeout": "服务器尚未恢复。请稍后刷新页面。",
-    "settings.restart.error": "无法重启：{error}",
-    "pill.archived": "已归档", // SHORT
-    "pill.instructions": "指令",
-    "session.lastModel": "此会话最后使用的模型：{model}",
-
-    // empty state
-    "empty.title": "要做点什么？",
-    "empty.noModel": "尚未设置模型",
-    "empty.setupCta": "设置提供商",
-    "chip.summarize": "总结一下这个仓库的结构",
-    "chip.fixTests": "找出失败的测试并修复",
-    "chip.readmeInstall": "在 README 中添加安装说明",
-    "chip.reviewCommits": "审查最近提交的改动",
-
+    // ---- chat
     // chat log
     "chat.thinking": "思考中…",
     "live.working": "工作中…",
@@ -219,97 +187,7 @@
     "diff.label": "改动内容",
     "diff.more": "… {count, plural, other {还有 # 行}}",
 
-    // composer
-    "composer.placeholder": "输入消息",
-    "composer.label": "消息",
-    "composer.attachments": "附件",
-    "composer.hint": "Enter 发送 · Shift+Enter 换行",
-    "composer.busySteer": "运行中 · 发送后将在下一步生效",
-    "composer.busyFollowUp": "运行中 · 发送后将在完成后执行",
-    "composer.pasteHint": "粘贴的长文本会以全文替换 [Pasted #…] 占位符后发送",
-    "composer.pasteNotKept": "浏览器空间不足，粘贴的文本在刷新后会丢失",
-    "chat.showMore": "展开",
-    "chat.showLess": "收起",
-    "send": "发送",
-    "send.waitUpload": "上传完成后才能发送",
-    "send.fixFailed": "请移除或重试失败的附件",
-    "send.noProvider": "尚未设置提供商，无法发送",
-    "send.kept": "{message}（已输入的内容会保留）",
-    "send.failed": "发送失败：{error}（已输入的内容和附件会保留）",
-    "send.imagesSkipped": "此模型不支持图片，只发送了文件路径",
-    "send.modelUnavailable": "CLIProxyAPI 不提供所选模型（{model}）",
-    "send.blockReason": "请先设置提供商",
-    "send.err.message_too_large": "消息过长，请分段发送",
-    "send.err.text_required": "没有可发送的内容",
-    "send.err.bad_json_body": "服务器无法读取请求",
-    "send.err.input_unscannable": "消息过大，无法完成密钥检查，请分段发送",
-    "send.err.queue_full": "队列已满（最多 {max} 条），请等待或撤回部分消息",
-
-    // notes the server adds to the chat
-    "note.model_error": "模型错误：{message}",
-    "note.aborted": "已停止",
-    "note.resumed": "服务器重启导致回答中断，已重新请求回答",
-    "note.cut_off": "回答中断，未重试",
-    "note.compaction": "较早的消息已被总结",
-    "note.reset": "已开始新的上下文",
-    "note.reset_handoff": "已开始新的上下文。交接说明：",
-    "note.compaction_summary": "查看总结",
-    "stop": "停止",
-    "stop.withQueue": "停止（排队中的消息也会取消）",
-    "stop.failed": "停止失败：{error}",
-    "queue.groupLabel": "运行中发送时",
-    "queue.steer": "插入", // SHORT
-    "queue.steerTitle": "立即在当前任务中途（下一次工具执行后）送达",
-    "queue.followUp": "排队", // SHORT
-    "queue.followUpTitle": "在当前任务结束后依次执行",
-    "queue.cancelAll": "全部取消", // SHORT
-    "queue.count": "{count, plural, other {# 条排队中}}",
-    "esc.hint": "再按一次 Esc 停止",
-    "esc.hintQueue": "{count, plural, other {再按一次 Esc 停止（排队中的 # 条消息也会取消）}}",
-    "setup.bar": "尚未设置提供商，无法发送消息。",
-    "setup.link": "去设置", // SHORT
-
-    // attachments
-    "att.label": "附加文件",
-    "att.title": "附加文件（也可粘贴或拖放）",
-    "att.titleNoVision": "附加文件（此模型无法查看图片，只会发送路径）",
-    "att.reading": "准备中…",
-    "att.uploading": "上传中 {percent}%",
-    "att.retry": "重试",
-    "att.retryLabel": "重试：{name}",
-    "att.remove": "移除附件（文件仍保留在工作目录中）",
-    "att.removeLabel": "移除附件：{name}",
-    "att.noProvider": "尚未设置提供商，无法添加附件",
-    "att.sessionFailed": "无法创建会话：{error}",
-    "att.loginRequired": "需要登录",
-    "att.notSent": "{name} · 图片未发送给模型",
-    "upload.err.too_large": "文件过大（最大 10MB）",
-    "upload.err.secret": "包含服务器密钥，已被拒绝",
-    "upload.err.unscannable": "无法完成密钥扫描，已被拒绝",
-    "upload.err.too_many": "此会话的附件过多（最多 200 个）",
-    "upload.err.too_many_attachments": "每条消息最多可附加 10 个文件",
-    "upload.err.busy": "上传请求过多，请稍后再试",
-    "upload.err.not_found": "找不到附件（已被删除或更改）",
-    "upload.err.not_plain": "uploads 文件夹不是普通文件夹",
-    "upload.err.bad_data": "无法读取文件",
-    "upload.err.bad_attachment": "附件信息无效",
-    "upload.err.exists": "同名文件过多",
-    "upload.err.network": "网络错误，上传失败",
-    "upload.err.fs": "无法在服务器上保存文件（请查看服务器日志）",
-    "upload.failed": "上传失败（{detail}）",
-    "error.unknown": "未知错误",
-
-    // usage meter (top bar)
-    "meter.text": "输入 {input} · 输出 {output}",
-    "meter.cache": "缓存 {tokens}",
-    "meter.ctx": "上下文 {used} / {window} token（{pct}）· 以最后一次响应为准，之后的消息为估算",
-    "meter.ctxUnknown": "上下文约 {used} token（模型上下文大小未知）",
-    "meter.compact": "自动摘要：从 {tokens} token 起",
-    "meter.detail": "输入 {input} · 输出 {output} · 缓存读取 {cacheRead} · 缓存写入 {cacheWrite}",
-    "meter.cost": "费用 {cost}（按 models.json 单价计算）",
-    "meter.cacheHit": "缓存命中 {pct}（缓存读取 / 全部输入 token）",
-    "meter.clickCompact": "点击可立即压缩上下文",
-
+    // ---- cliproxy
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "填写 CLIProxyAPI 地址和 API 密钥后，即可加载所有可用模型。",
     "pv.urlLabel": "CLIProxyAPI 地址",
@@ -391,30 +269,225 @@
     "pv.err.network": "无法连接到 piayn 服务器",
     "pv.err.generic": "无法加载模型列表（{code}）",
 
-    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
-    "err.login_busy": "另一个登录正在进行中。请先完成或取消它",
-    "err.unknown_provider": "未知的提供商",
-    "err.login_unsupported": "此提供商不支持这种登录方式",
-    "err.flow_gone": "此登录已结束。请重新开始",
-    "err.prompt_gone": "该步骤已回答过",
-    "err.empty_answer": "请输入一个值",
-    "err.bad_answer": "输入格式不正确（不能包含空格或控制字符，且有长度限制）",
-    "err.bad_field": "输入的设置值不正确",
-    "err.login_failed": "登录失败",
-    "err.login_cancelled": "已取消登录",
-    "err.login_timeout": "登录超时",
-    "err.oauth_port_in_use": "服务器的登录回调端口被占用。请关闭其他登录后重试",
-    "err.env_managed": "由服务器环境变量或本地凭据设置，无法在此退出登录",
-    "err.not_stored": "此提供商没有已保存的登录",
-    "err.credentials_corrupt": "无法读取 credentials.json（请查看服务器日志）",
-    "err.credentials_fs": "无法保存凭据（请查看服务器日志）",
-    "err.unknown_model": "该模型不可用。请重新加载列表",
-    "err.provider_unconfigured": "该模型的提供商尚未设置",
-    "err.needs_sign_in": "登录已过期。请在“提供商”中重新登录",
-    "err.model_pinned": "模型已通过 --model 固定",
-    "err.bad_thinking": "不支持的推理级别",
-    "err.model_unavailable": "所选模型不可用",
-    "err.fs": "无法保存设置（请查看服务器日志）",
+    // ---- composer
+    "composer.placeholder": "输入消息",
+    "composer.label": "消息",
+    "composer.attachments": "附件",
+    "composer.hint": "Enter 发送 · Shift+Enter 换行",
+    "composer.busySteer": "运行中 · 发送后将在下一步生效",
+    "composer.busyFollowUp": "运行中 · 发送后将在完成后执行",
+    "composer.pasteHint": "粘贴的长文本会以全文替换 [Pasted #…] 占位符后发送",
+    "composer.pasteNotKept": "浏览器空间不足，粘贴的文本在刷新后会丢失",
+    "chat.showMore": "展开",
+    "chat.showLess": "收起",
+    "send": "发送",
+    "send.waitUpload": "上传完成后才能发送",
+    "send.fixFailed": "请移除或重试失败的附件",
+    "send.noProvider": "尚未设置提供商，无法发送",
+    "send.kept": "{message}（已输入的内容会保留）",
+    "send.failed": "发送失败：{error}（已输入的内容和附件会保留）",
+    "send.imagesSkipped": "此模型不支持图片，只发送了文件路径",
+    "send.modelUnavailable": "CLIProxyAPI 不提供所选模型（{model}）",
+    "send.blockReason": "请先设置提供商",
+    "send.err.message_too_large": "消息过长，请分段发送",
+    "send.err.text_required": "没有可发送的内容",
+    "send.err.bad_json_body": "服务器无法读取请求",
+    "send.err.input_unscannable": "消息过大，无法完成密钥检查，请分段发送",
+    "send.err.queue_full": "队列已满（最多 {max} 条），请等待或撤回部分消息",
+
+    // ---- empty
+    // empty state
+    "empty.title": "要做点什么？",
+    "empty.noModel": "尚未设置模型",
+    "empty.setupCta": "设置提供商",
+    "chip.summarize": "总结一下这个仓库的结构",
+    "chip.fixTests": "找出失败的测试并修复",
+    "chip.readmeInstall": "在 README 中添加安装说明",
+    "chip.reviewCommits": "审查最近提交的改动",
+
+    // ---- find
+    // 会话内查找 (Stage 2.5i): #find, Ctrl+F / ⌘F, 会话菜单, GET /api/sessions/:id/search
+    "find.open": "在会话中查找",
+    "find.label": "在此会话中查找",
+    "find.placeholder": "在消息、命令、文件中查找…",
+    "find.prev": "上一个匹配 (Enter)",
+    "find.next": "下一个匹配 (Shift+Enter)",
+    "find.close": "关闭查找 (Esc)",
+    "find.searching": "正在查找…", // SHORT
+    "find.none": "无匹配", // SHORT
+    "find.count": "{index}/{total}", // SHORT
+    "find.total": "{count, plural, other {# 个匹配}}", // SHORT
+    "find.newest": "可在最新的 {count} 个之间跳转",
+    "find.failed": "无法查找：{error}",
+    "find.badQuery": "请输入 1 到 {max} 个字符进行查找",
+    "find.notShown": "不在已加载的历史中", // SHORT
+    "find.you": "你",
+    "find.pi": "π",
+    "find.thinking": "思考",
+    "find.note": "提示",
+    "find.tool": "工具",
+
+    // ---- fork
+    // 分叉（Stage 2.3e）：从某条回答分出的新会话及其来源
+    "fork.action": "分叉", // SHORT
+    "fork.menu": "从这条回答分叉",
+    "fork.here": "从这里分叉",
+    "fork.worktree": "独立的 git 工作树",
+    "fork.worktreeHint": "分叉会获得自己的 git 工作树和分支，从此会话的文件状态开始",
+    "fork.from": "分叉自“{title}”",
+    "fork.fromGone": "分叉自已删除的会话",
+    "fork.rowTitle": "分叉自 {title}",
+    "fork.failed": "无法分叉：{error}",
+    "fork.fallback": "{error}。已在没有工作树的情况下分叉；分叉在项目文件夹中工作。",
+    "err.not_forkable": "只能从未调用工具的回答分叉",
+    "err.no_such_entry": "此会话中没有该消息",
+    "err.bad_entry": "无效的消息 ID",
+
+    // ---- goals
+    // 完成条件 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 完成条件提示
+    "menu.goal": "完成条件…",
+    "cmd.until": "持续工作，直到检查命令（如 bun test）通过（最多检查 5 次）",
+    "cmd.until.args": "[命令]",
+    "goal.chip": "完成条件：{command}", // SHORT
+    "goal.chipTries": "完成条件（{tries}/{max}）：{command}", // SHORT
+    "goal.chipChecking": "正在检查：{command}", // SHORT
+    "goal.chipTitle": "完成条件 {command}：每次回答后运行，失败时智能体继续工作（已检查 {tries}/{max} 次）。点击可修改或取消。",
+    "goal.title": "完成条件 — {title}",
+    "goal.lead": "智能体每次回答后，都会在会话的文件夹（沙箱内）运行此命令。退出码为 0 即完成；否则智能体会收到输出的末尾并继续工作，最多检查 5 次。",
+    "goal.leadDrop": "留空即可取消完成条件。停止也会取消。",
+    "goal.leadStop": "停止会取消完成条件。",
+    "goal.label": "检查命令",
+    "goal.placeholder": "bun test",
+    "goal.save": "设置", // SHORT
+    "goal.set": "智能体会持续工作，直到 {command} 通过",
+    "goal.dropped": "已取消完成条件",
+    "err.bad_goal": "请输入需要通过的命令，例如 bun test",
+    "err.goal_secret": "命令中包含机密值",
+    "err.goal_masked": "命令中仍有被隐藏的部分（[REDACTED]）；请重新输入实际值或删除这些部分后再保存",
+    "note.goal_set": "完成条件：持续工作，直到 {command} 通过（最多检查 {max, plural, other {# 次}}）。",
+    "note.goal_dropped": "已取消完成条件 {command}。",
+    "note.goal_met": "{command} 已通过（第 {tries}/{max} 次检查）：完成条件已满足。",
+    "note.goal_gave_up": "{command} 检查 {max, plural, other {# 次}}后仍然失败：已停止检查。",
+    "note.goal_failed": "{command} 失败（退出码 {code}，第 {tries}/{max} 次检查）；智能体继续工作。",
+    "note.goal_cut_off": "{command} 的检查被服务器重启中断（第 {tries}/{max} 次）；下次回答后会再次运行。",
+    "note.goal_output": "查看输出", // SHORT
+
+    // ---- language
+    "lang.name": "简体中文",
+    "lang.label": "语言",
+
+    // ---- launcher
+    // the launcher (Stage 2.5u): Ctrl+K / ⌘K, #launcher
+    "launcher.title": "搜索会话、项目和操作",
+    "launcher.button": "搜索会话、项目和操作 ({keys})",
+    "launcher.placeholder": "输入以搜索…",
+    "launcher.results": "结果",
+    "launcher.empty": "没有匹配项",
+    "launcher.move": "移动", // SHORT
+    "launcher.open": "打开", // SHORT
+    "launcher.close": "关闭", // SHORT
+    "launcher.prefixes": "> 操作 · @ 会话 · # 项目",
+    "launcher.kindSession": "会话", // SHORT
+    "launcher.kindProject": "项目", // SHORT
+    "launcher.kindAction": "操作", // SHORT
+    "launcher.settings": "设置：{tab}",
+    "launcher.archived": "已归档",
+
+    // ---- login
+    "login.tokenPlaceholder": "登录令牌 (piayn token)",
+    "login.tokenLabel": "登录令牌",
+    "login.submit": "登录", // SHORT
+    "login.failed": "登录失败",
+    "login.invalidToken": "令牌无效",
+    "login.tooMany": "尝试次数过多，请 1 分钟后再试",
+
+    // ---- meter
+    // usage meter (top bar)
+    "meter.text": "输入 {input} · 输出 {output}",
+    "meter.cache": "缓存 {tokens}",
+    "meter.ctx": "上下文 {used} / {window} token（{pct}）· 以最后一次响应为准，之后的消息为估算",
+    "meter.ctxUnknown": "上下文约 {used} token（模型上下文大小未知）",
+    "meter.compact": "自动摘要：从 {tokens} token 起",
+    "meter.detail": "输入 {input} · 输出 {output} · 缓存读取 {cacheRead} · 缓存写入 {cacheWrite}",
+    "meter.cost": "费用 {cost}（按 models.json 单价计算）",
+    "meter.cacheHit": "缓存命中 {pct}（缓存读取 / 全部输入 token）",
+    "meter.clickCompact": "点击可立即压缩上下文",
+
+    // ---- model-picker
+    // model picker (composer chip)
+    "model.chip_title": "此会话的模型",
+    "model.chip_label": "此会话的模型：{model}",
+    "model.search": "搜索模型",
+    "model.follow_default": "跟随默认 ({model})",
+    "model.following": "默认",
+    "model.follow_project": "跟随项目默认 ({model})",
+    "model.following_project": "项目默认",
+    "model.set_default": "设为默认",
+    "model.default_saved": "默认模型已改为 {model}",
+    "model.thinking": "推理",
+    "model.empty": "尚未设置任何提供商",
+    "model.no_match": "没有与“{query}”匹配的模型",
+    "model.pinned": "已通过 --model 固定为 {model}",
+    "model.manage": "管理提供商",
+    "model.load_failed": "无法加载模型列表：{error}",
+    "model.change_failed": "无法更改模型：{error}",
+    "model.choose": "没有默认模型。请选择要使用的模型。",
+    "model.choose_link": "选择模型",
+    "model.sign_in_link": "重新登录",
+    "model.list_label": "模型",
+    "model.favorites": "收藏",
+    "model.star": "将 {model} 加入收藏",
+    "model.unstar": "将 {model} 移出收藏",
+    "model.favorite_failed": "无法保存收藏：{error}",
+
+    // ---- notes
+    // notes the server adds to the chat
+    "note.model_error": "模型错误：{message}",
+    "note.aborted": "已停止",
+    "note.resumed": "服务器重启导致回答中断，已重新请求回答",
+    "note.cut_off": "回答中断，未重试",
+    "note.compaction": "较早的消息已被总结",
+    "note.reset": "已开始新的上下文",
+    "note.reset_handoff": "已开始新的上下文。交接说明：",
+    "note.compaction_summary": "查看总结",
+    "stop": "停止",
+    "stop.withQueue": "停止（排队中的消息也会取消）",
+    "stop.failed": "停止失败：{error}",
+    "queue.groupLabel": "运行中发送时",
+    "queue.steer": "插入", // SHORT
+    "queue.steerTitle": "立即在当前任务中途（下一次工具执行后）送达",
+    "queue.followUp": "排队", // SHORT
+    "queue.followUpTitle": "在当前任务结束后依次执行",
+    "queue.cancelAll": "全部取消", // SHORT
+    "queue.count": "{count, plural, other {# 条排队中}}",
+    "esc.hint": "再按一次 Esc 停止",
+    "esc.hintQueue": "{count, plural, other {再按一次 Esc 停止（排队中的 # 条消息也会取消）}}",
+    "setup.bar": "尚未设置提供商，无法发送消息。",
+    "setup.link": "去设置", // SHORT
+
+    // ---- plan
+    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
+    "menu.planOn": "开启计划模式",
+    "menu.planOff": "关闭计划模式",
+    "cmd.plan": "计划模式：先制定计划，不做任何更改",
+    "cmd.plan.args": "[on | off]",
+    "cmd.planArgs": "/plan 后面只能写 on 或 off",
+    "plan.chip": "计划", // SHORT
+    "plan.chipTitle": "计划模式：智能体只阅读并提出计划；批准之前不会更改任何内容",
+    "plan.on": "计划模式：智能体阅读并提出计划；批准之前不会更改任何内容。",
+    "plan.ready": "计划已就绪。批准后计划模式会关闭，智能体将按计划执行。",
+    "plan.turnOff": "关闭", // SHORT
+    "plan.keep": "继续计划", // SHORT
+    "plan.approve": "批准计划", // SHORT
+    "plan.keepHint": "请发送你对计划的意见；计划模式保持开启",
+    "plan.turnedOn": "计划模式已开启",
+    "plan.turnedOff": "计划模式已关闭",
+    "plan.failed": "无法切换计划模式：{error}",
+    "plan.approveFailed": "无法批准计划：{error}",
+    "err.plan_off": "计划模式未开启",
+    "err.not_supervised": "服务器不是通过 piayn serve --supervise 启动的，无法在此重启",
+
+    // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "找不到项目",
     "err.project_exists": "该文件夹已是项目",
@@ -479,6 +552,8 @@
     "deny.project_missing": "找不到文件夹",
     "deny.project_replaced": "文件夹已被替换为指向别处的链接",
     "deny.project_removed": "项目已从列表中移除",
+
+    // ---- projects
     // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
     "sidebar.view": "会话视图",
     "sidebar.recent": "最近",
@@ -573,6 +648,33 @@
     "warn.default_set": "已将默认模型设为 {model}",
     "warn.env_fallback": "改用环境变量中的密钥",
 
+    // ---- provider-errors
+    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
+    "err.login_busy": "另一个登录正在进行中。请先完成或取消它",
+    "err.unknown_provider": "未知的提供商",
+    "err.login_unsupported": "此提供商不支持这种登录方式",
+    "err.flow_gone": "此登录已结束。请重新开始",
+    "err.prompt_gone": "该步骤已回答过",
+    "err.empty_answer": "请输入一个值",
+    "err.bad_answer": "输入格式不正确（不能包含空格或控制字符，且有长度限制）",
+    "err.bad_field": "输入的设置值不正确",
+    "err.login_failed": "登录失败",
+    "err.login_cancelled": "已取消登录",
+    "err.login_timeout": "登录超时",
+    "err.oauth_port_in_use": "服务器的登录回调端口被占用。请关闭其他登录后重试",
+    "err.env_managed": "由服务器环境变量或本地凭据设置，无法在此退出登录",
+    "err.not_stored": "此提供商没有已保存的登录",
+    "err.credentials_corrupt": "无法读取 credentials.json（请查看服务器日志）",
+    "err.credentials_fs": "无法保存凭据（请查看服务器日志）",
+    "err.unknown_model": "该模型不可用。请重新加载列表",
+    "err.provider_unconfigured": "该模型的提供商尚未设置",
+    "err.needs_sign_in": "登录已过期。请在“提供商”中重新登录",
+    "err.model_pinned": "模型已通过 --model 固定",
+    "err.bad_thinking": "不支持的推理级别",
+    "err.model_unavailable": "所选模型不可用",
+    "err.fs": "无法保存设置（请查看服务器日志）",
+
+    // ---- providers
     // settings > providers: built-in providers, sign-in, the CLIProxyAPI card
     "prov.lede": "添加 API 密钥或用订阅账号登录后即可使用该提供商的模型。CLIProxyAPI 是由你自己填写地址的自定义提供商。",
     "prov.search": "搜索提供商",
@@ -610,99 +712,7 @@
     "prov.load_failed": "无法加载提供商列表：{error}",
     "prov.action_failed": "失败：{error}",
 
-    // sign-in card (inside a provider row)
-    "flow.title": "登录 {name}",
-    "flow.open_page": "打开登录页面",
-    "flow.device_code": "请在 {uri} 输入此代码",
-    "flow.copy_code": "复制代码",
-    "flow.paste_hint": "如果在其他设备上登录，请把最后地址栏中的 URL（或代码）粘贴到这里",
-    "flow.recommended": "远程访问时推荐",
-    "flow.submit": "提交",
-    "flow.cancel": "取消",
-    "flow.close": "关闭",
-    "flow.retry": "重新开始",
-    "flow.details": "详情",
-    "flow.done": "已登录",
-    "flow.waiting": "等待中…",
-    "flow.answered": "已填写",
-    "flow.secret_hint": "此值仅保存在服务器上，不会再次显示",
-
-    // model picker (composer chip)
-    "model.chip_title": "此会话的模型",
-    "model.chip_label": "此会话的模型：{model}",
-    "model.search": "搜索模型",
-    "model.follow_default": "跟随默认 ({model})",
-    "model.following": "默认",
-    "model.follow_project": "跟随项目默认 ({model})",
-    "model.following_project": "项目默认",
-    "model.set_default": "设为默认",
-    "model.default_saved": "默认模型已改为 {model}",
-    "model.thinking": "推理",
-    "model.empty": "尚未设置任何提供商",
-    "model.no_match": "没有与“{query}”匹配的模型",
-    "model.pinned": "已通过 --model 固定为 {model}",
-    "model.manage": "管理提供商",
-    "model.load_failed": "无法加载模型列表：{error}",
-    "model.change_failed": "无法更改模型：{error}",
-    "model.choose": "没有默认模型。请选择要使用的模型。",
-    "model.choose_link": "选择模型",
-    "model.sign_in_link": "重新登录",
-    "model.list_label": "模型",
-    "model.favorites": "收藏",
-    "model.star": "将 {model} 加入收藏",
-    "model.unstar": "将 {model} 移出收藏",
-    "model.favorite_failed": "无法保存收藏：{error}",
-
-    // thinking levels
-    "think.off": "关闭",
-    "think.minimal": "最少",
-    "think.low": "低",
-    "think.medium": "中",
-    "think.high": "高",
-    "think.xhigh": "很高",
-    "think.max": "最高",
-
-    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
-    "menu.removeWorktree": "移除工作树", // SHORT
-    "worktree.option": "独立 git 工作树",
-    "worktree.optionHint": "新会话各自拥有独立的 git 工作树和分支，多个会话可以并行工作而不互相覆盖",
-    "worktree.pillTitle": "在独立 git 工作树中工作 · 分支 {branch}",
-    "worktree.branchTitle": "git 分支 {branch}",
-    "worktree.detachedTitle": "分离的 HEAD · 提交 {sha}（无分支）",
-    "worktree.removeTitle": "移除工作树？",
-    "worktree.removeYes": "移除", // SHORT
-    "worktree.removeConfirm": "将删除“{title}”的工作树文件夹及其中未提交的更改。分支 {branch} 及其提交会保留。",
-    "worktree.removed": "已移除工作树，分支 {branch} 保留",
-    "worktree.removeFailed": "无法移除工作树：{error}",
-    "worktree.fallback": "{error}。已改为在项目文件夹中启动普通会话。",
-    "worktree.skipped": "{count, plural, other {# 个新文件}}太大，未复制到工作树",
-    "note.worktree_created": "在分支 {branch} 的独立 git 工作树中工作。",
-    "note.worktree_created_skipped": "在分支 {branch} 的独立 git 工作树中工作。{count, plural, other {# 个新文件}}太大，未复制。",
-    "note.worktree_removed": "已移除工作树，分支 {branch} 保留，会话重新在项目文件夹中工作。",
-    "err.worktree_unavailable": "此项目无法创建工作树：{reason}",
-    "err.worktree_failed": "无法创建工作树",
-    "err.worktree_remove_failed": "无法移除工作树",
-    "err.no_worktree": "此会话没有工作树",
-    "err.session_busy": "会话正在工作，请先停止",
-    "err.bad_worktree": "工作树选项无效",
-    "deny.not_git": "不是 git 仓库",
-    "deny.not_toplevel": "不是 git 仓库的顶层文件夹",
-    "deny.not_main": ".git 不是文件夹（其他仓库的工作树或子模块）",
-    "deny.no_commits": "仓库还没有提交",
-    // 分叉（Stage 2.3e）：从某条回答分出的新会话及其来源
-    "fork.action": "分叉", // SHORT
-    "fork.menu": "从这条回答分叉",
-    "fork.here": "从这里分叉",
-    "fork.worktree": "独立的 git 工作树",
-    "fork.worktreeHint": "分叉会获得自己的 git 工作树和分支，从此会话的文件状态开始",
-    "fork.from": "分叉自“{title}”",
-    "fork.fromGone": "分叉自已删除的会话",
-    "fork.rowTitle": "分叉自 {title}",
-    "fork.failed": "无法分叉：{error}",
-    "fork.fallback": "{error}。已在没有工作树的情况下分叉；分叉在项目文件夹中工作。",
-    "err.not_forkable": "只能从未调用工具的回答分叉",
-    "err.no_such_entry": "此会话中没有该消息",
-    "err.bad_entry": "无效的消息 ID",
+    // ---- resend
     // 重新发送 (Stage 2.3f)：在新会话中重新发送用户消息（编辑、换模型），从错误处重试
     "resend.edit": "编辑并重新发送",
     "resend.editTitle": "编辑并重新发送",
@@ -721,6 +731,215 @@
     "err.not_resendable": "只能重新发送你自己的消息",
     "err.text_masked": "消息中仍有隐藏的（[REDACTED]）部分：请重新输入或删除",
     "err.bad_request_id": "无效的请求 ID",
+
+    // ---- schedules
+    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
+    "menu.schedules": "定时消息…",
+    "cmd.schedule": "稍后或定期发送消息，例如 in 30m check the build",
+    "cmd.schedule.args": "[时间 消息]",
+    "sched.mark": "定时", // SHORT
+    "sched.chip": "定时 {count}", // SHORT
+    "sched.chipTitle": "有 {count} 条定时消息在等待。点击查看或取消。",
+    "sched.title": "定时消息 — {title}",
+    "sched.lead": "到时间后，消息会作为此会话的下一条消息发送（代理工作时进入队列）。即使关闭浏览器或服务器重启也会发送。",
+    "sched.help": "先用英文写时间：in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30，或 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00。时间按你的时区计算。",
+    "sched.none": "没有定时消息。",
+    "sched.label": "新建：时间，然后是消息",
+    "sched.placeholder": "in 30m check the build",
+    "sched.add": "定时", // SHORT
+    "sched.cancel": "删除", // SHORT
+    "sched.cancelOne": "取消定时消息：{text}",
+    "sched.cancelled": "已取消定时消息",
+    "sched.added": "已定时于 {next}",
+    "sched.addedRepeat": "已定时：{repeat}；首次 {next}",
+    "sched.whenOnce": "{next}",
+    "sched.whenRepeat": "{repeat} · 下次 {next}",
+    "sched.everyMinutes": "每 {count} 分钟",
+    "sched.everyHours": "每 {count} 小时",
+    "sched.everyDays": "每 {count} 天",
+    "sched.daily": "每天 {at}",
+    "sched.weekdays": "工作日 {at}",
+    "sched.weekends": "周末 {at}",
+    "sched.days": "{days} {at}",
+    "err.bad_schedule": "先写时间，再写消息：in 30m check the build",
+    "err.bad_zone": "服务器不认识浏览器的时区",
+    "err.bad_when": "先写时间：in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
+    "err.when_too_often": "重复间隔不能短于 {min} 分钟",
+    "err.when_too_far": "最多只能提前一年定时",
+    "err.when_passed": "今天的 {at} 已经过了",
+    "err.when_ambiguous": "请按间隔（every 2 days）或按时刻（every day 8:00）重复，不能同时使用",
+    "err.schedule_text_required": "请在时间后写上要发给代理的消息",
+    "err.too_many_schedules": "每个会话最多 {max} 条定时消息",
+    "err.no_such_schedule": "该定时消息已不存在（已发送或已取消）",
+    "note.schedule_failed": "定时消息未能发送。",
+    "note.schedule_queue_full": "定时消息未能发送：队列已满。",
+
+    // ---- sessions
+    // sidebar, session list
+    "sidebar.label": "会话",
+    "sidebar.close": "关闭侧边栏",
+    "session.new": "新建会话",
+    "session.nameLabel": "会话名称",
+    "search.placeholder": "搜索会话",
+    "sessions.label": "会话列表",
+    "sessions.noMatch": "没有匹配的会话",
+    "sessions.noArchived": "没有已归档的会话",
+    "sessions.working": "工作中",
+    "sessions.unread": "新回答",
+    "group.today": "今天",
+    "group.yesterday": "昨天",
+    "group.week": "过去 7 天",
+    "group.older": "更早",
+    "group.archived": "已归档会话",
+    "time.justNow": "刚刚", // SHORT
+    "time.yesterdayAt": "昨天 {time}",
+    "menu.label": "会话菜单",
+    "menu.rowLabel": "{title} 菜单",
+    "menu.rename": "重命名",
+    "menu.archive": "归档", // SHORT
+    "menu.unarchive": "取消归档", // SHORT
+    "menu.delete": "删除", // SHORT
+    "menu.instructions": "指令",
+    "menu.compact": "压缩上下文",
+    "menu.reset": "新上下文",
+    "session.checkFailed": "无法检查会话 #{id} 的状态（{error}），正在尝试重新连接。",
+    "archived.loadFailed": "无法加载已归档会话：{error}",
+    "rename.failed": "重命名失败：{error}",
+    "rename.err.title_required": "请输入名称",
+    "rename.err.title_too_long": "名称过长（最多 {max} 个字符）",
+    "rename.err.title_unscannable": "无法完成名称的密钥检查",
+    "archive.failed": "归档失败：{error}",
+    "unarchive.failed": "取消归档失败：{error}",
+    "archive.done": "已归档会话“{title}”。",
+    "archive.undo": "撤销", // SHORT
+    "delete.title": "要删除会话吗？",
+    "delete.confirm": "要删除会话“{title}”吗？它将从列表中消失且无法再次打开。（记录仍保留在服务器数据文件中）",
+    "delete.confirmBusy": "要删除会话“{title}”吗？它将从列表中消失且无法再次打开，正在进行的任务也会停止。（记录仍保留在服务器数据文件中）",
+    "delete.failed": "删除失败：{error}",
+    "session.deleted": "此会话已被删除。",
+
+    // ---- settings
+    // settings dialog (the gear in the sidebar footer)
+    "settings.title": "设置",
+    "settings.close": "关闭设置",
+    "settings.tabs": "设置分类",
+    "settings.providers": "提供商", // SHORT
+    "settings.models": "模型", // SHORT
+    "settings.general": "通用", // SHORT
+    "settings.models.lede": "新会话以及跟随默认值的会话所用的模型。要为某个会话单独选模型，请使用输入框中的模型标签。",
+    "settings.models.default": "默认模型",
+    "settings.models.none": "尚未选择默认模型",
+    "settings.models.thinking": "默认推理级别",
+    "settings.models.thinkingHint": "仅对支持推理的模型生效",
+    "settings.models.noThinking": "此模型没有可选的推理级别",
+    "settings.models.thinkingSaved": "已将默认推理级别改为{level}",
+    "settings.codeMode": "代码模式",
+    "settings.codeMode.off": "关闭",
+    "settings.codeMode.on": "开启 (与原有工具并用)",
+    "settings.codeMode.only": "仅代码模式",
+    "settings.codeMode.auto": "跟随模型设置",
+    "settings.codeMode.hint.off": "模型逐个调用 read、write、edit 和 bash。",
+    "settings.codeMode.hint.on": "模型还可以编写一段简短的 JavaScript 脚本，一步调用多个工具。工具仍在项目沙箱中运行，并经过同样的密钥检查。",
+    "settings.codeMode.hint.only": "模型只获得脚本工具，所有工具调用都经由脚本。最适合为此调优的模型 (Codex 系列)。此模式下模型无法查看图片文件。",
+    "settings.codeMode.hint.auto": "按各模型自身的提示：提供方标记为仅代码模式的模型使用“仅代码模式”，标记为代码模式的模型使用“开启”，其余关闭。CLIProxyAPI 将所有模型标记为仅代码模式。",
+    "settings.codeMode.modelHint": "此模型的提供方建议仅使用代码模式",
+    "settings.codeMode.modelHintOn": "此模型的提供方建议使用代码模式",
+    "settings.codeMode.saved": "已更改代码模式：{mode}",
+    "settings.codeMode.error": "无法保存代码模式设置",
+    "settings.codeMode.pinned": "已由服务器选项 (--code-mode) 固定",
+    "settings.codeMode.cacheNote": "更改从各会话的下一条消息起生效，并会让该会话的提示缓存重新开始。",
+    "settings.autoTitles": "会话标题",
+    "settings.autoTitles.off": "第一条消息",
+    "settings.autoTitles.on": "由模型生成",
+    "settings.autoTitles.hint": "选择“由模型生成”后，第一条消息较长的会话会在第一次回答后向该会话的模型请求一次简短标题（3–6 个词，使用消息的语言）。这会向该模型多发一个小请求。你自己设置的标题不会被替换。",
+    "settings.autoTitles.savedOn": "现在由模型生成会话标题",
+    "settings.autoTitles.savedOff": "会话标题取自第一条消息",
+    "settings.autoTitles.error": "无法保存会话标题设置",
+    "settings.general.lede": "语言、主题、外观和工作中的输入方式只保存在此浏览器中。",
+    "settings.theme": "主题",
+    "theme.light": "浅色", // SHORT
+    "theme.dark": "深色", // SHORT
+    "theme.system": "跟随系统", // SHORT
+    "settings.busyHint": "代理工作时按 Enter 发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
+    "settings.restart": "重启服务器",
+    "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
+    "settings.about": "关于",
+    "about.version": "版本",
+    "about.commit": "提交",
+    "about.bun": "Bun",
+    "about.noCommit": "（不是 git 检出）",
+    "about.loadFailed": "无法加载版本信息",
+    "settings.restart.button": "重启",
+    "settings.restart.title": "要重启服务器吗？",
+    "settings.restart.confirm": "要重启服务器吗？正在生成的回答会短暂中断，并在重启后继续。",
+    "settings.restart.waiting": "正在重启服务器…",
+    "settings.restart.timeout": "服务器尚未恢复。请稍后刷新页面。",
+    "settings.restart.error": "无法重启：{error}",
+    "pill.archived": "已归档", // SHORT
+    "pill.instructions": "指令",
+    "session.lastModel": "此会话最后使用的模型：{model}",
+
+    // ---- shortcuts
+    // keyboard shortcuts (Stage 2.5u): the ? list
+    "keys.title": "键盘快捷键",
+    "keys.done": "关闭", // SHORT
+    "keys.general": "任意位置",
+    "keys.sessions": "会话",
+    "keys.composer": "消息框",
+    "keys.launcher": "搜索会话、项目和操作",
+    "keys.help": "此列表",
+    "keys.close": "关闭当前打开的内容",
+    "keys.jump": "转到侧边栏中的第 N 个会话",
+    "keys.new": "新建会话",
+    "keys.find": "在会话中查找",
+    "keys.send": "发送",
+    "keys.newline": "换行",
+    "keys.commands": "命令（在输入框开头）",
+    "keys.mention": "提及文件或文件夹",
+    "keys.history": "在空输入框中：之前发送的消息",
+    "keys.stop": "停止正在工作的代理",
+
+    // ---- sign-in
+    // sign-in card (inside a provider row)
+    "flow.title": "登录 {name}",
+    "flow.open_page": "打开登录页面",
+    "flow.device_code": "请在 {uri} 输入此代码",
+    "flow.copy_code": "复制代码",
+    "flow.paste_hint": "如果在其他设备上登录，请把最后地址栏中的 URL（或代码）粘贴到这里",
+    "flow.recommended": "远程访问时推荐",
+    "flow.submit": "提交",
+    "flow.cancel": "取消",
+    "flow.close": "关闭",
+    "flow.retry": "重新开始",
+    "flow.details": "详情",
+    "flow.done": "已登录",
+    "flow.waiting": "等待中…",
+    "flow.answered": "已填写",
+    "flow.secret_hint": "此值仅保存在服务器上，不会再次显示",
+
+    // ---- thinking
+    // thinking levels
+    "think.off": "关闭",
+    "think.minimal": "最少",
+    "think.low": "低",
+    "think.medium": "中",
+    "think.high": "高",
+    "think.xhigh": "很高",
+    "think.max": "最高",
+
+    // ---- topbar
+    // sidebar footer, top bar
+    "status.idle": "空闲", // SHORT
+    "status.working": "运行中", // SHORT
+    "status.reconnecting": "重新连接中…", // SHORT
+    "status.compacting": "压缩中…",
+    "model.unset": "未设置模型",
+    "model.none": "无",
+    "settings.open": "设置",
+    "logout": "退出登录",
+    "topbar.menu": "菜单",
+
+    // ---- viewer
     // 文件查看器 (Stage 2.4a)
     "viewer.open": "打开 {path}",
     "viewer.label": "文件查看器",
@@ -778,210 +997,34 @@
     "cmd.expandedSkill": "技能 {name}",
     "err.outside_project": "此路径在项目之外",
     "err.no_such_file": "没有这个文件或文件夹",
-    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
-    "changes.open": "更改", // SHORT
-    "changes.openCount": "{count, plural, other {更改: # 个已更改的文件}}",
-    "changes.title": "更改",
-    "changes.close": "关闭", // SHORT
-    "changes.refresh": "刷新",
-    "changes.back": "返回列表",
-    "changes.filter": "显示",
-    "changes.all": "全部", // SHORT
-    "changes.piOnly": "仅 π", // SHORT
-    "changes.piOnlyTitle": "仅显示本会话中代理写入或编辑的文件",
-    "changes.loading": "正在加载…",
-    "changes.failed": "无法加载更改: {error}",
-    "changes.count": "{count, plural, =0 {没有未提交的更改} other {# 处未提交的更改}}",
-    "changes.countPi": "{count, plural, =0 {代理没有编辑文件} other {代理编辑的 # 个文件}}",
-    "changes.none": "没有未提交的更改",
-    "changes.nonePi": "代理在本会话中没有编辑任何文件",
-    "changes.notGit": "不是 git 仓库: 只列出代理编辑的文件",
-    "changes.noCommits": "还没有提交: 所有文件都是新的",
-    "changes.more": "{count, plural, other {另有 # 个已更改的文件未列出}}",
-    "changes.byPi": "本会话中由代理编辑",
-    "changes.noChange": "没有未提交的更改",
-    "changes.masked": "路径中含有隐藏的密钥值，无法在此打开",
-    "changes.otherSession": "打开此会话后才能查看该文件",
-    "changes.status.M": "已修改",
-    "changes.status.A": "已添加",
-    "changes.status.D": "已删除",
-    "changes.status.R": "已重命名",
-    "changes.status.new": "新文件 (未跟踪)",
-    "changes.renamedFrom": "来自 {path}",
-    "changes.diffFailed": "无法加载 diff: {error}",
-    "changes.binary": "二进制文件: 没有文本 diff",
-    "changes.noDiff": "没有文本更改",
-    "changes.truncated": "diff 太长: 只显示开头部分",
-    "changes.openFile": "打开文件", // SHORT
-    "changes.revert": "还原", // SHORT
-    "changes.revertTitle": "还原 {path}?",
-    "changes.revertBody": "将撤销未提交的更改: 文件恢复为最后一次提交时的状态。",
-    "changes.revertBodyNew": "这是最后一次提交之后新建的文件: 文件将被删除。",
-    "changes.revertNote": "会在对话记录中用备注告知代理。此操作无法撤销。",
-    "changes.revertYes": "还原", // SHORT
-    "changes.revertCancel": "取消", // SHORT
-    "changes.reverted": "已还原 {path}",
-    "changes.revertedDeleted": "已还原 {path}: 新文件已删除",
-    "changes.revertFailed": "无法还原: {error}",
-    "note.file_reverted": "已将 {path} 还原为最后一次提交时的状态。",
-    "note.file_reverted_deleted": "已还原 {path}: 它是最后一次提交之后新建的，已删除。",
-    "err.no_such_change": "该文件已没有未提交的更改",
-    "err.not_revertible": "此文件无法在此还原 ({reason}): 请使用 git",
-    "err.git_failed": "git 失败，请重试",
-    "deny.renamed": "文件已重命名",
-    "deny.conflict": "存在合并冲突",
-    "deny.folder": "这是嵌套的仓库",
-    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
-    "menu.planOn": "开启计划模式",
-    "menu.planOff": "关闭计划模式",
-    "cmd.plan": "计划模式：先制定计划，不做任何更改",
-    "cmd.plan.args": "[on | off]",
-    "cmd.planArgs": "/plan 后面只能写 on 或 off",
-    "plan.chip": "计划", // SHORT
-    "plan.chipTitle": "计划模式：智能体只阅读并提出计划；批准之前不会更改任何内容",
-    "plan.on": "计划模式：智能体阅读并提出计划；批准之前不会更改任何内容。",
-    "plan.ready": "计划已就绪。批准后计划模式会关闭，智能体将按计划执行。",
-    "plan.turnOff": "关闭", // SHORT
-    "plan.keep": "继续计划", // SHORT
-    "plan.approve": "批准计划", // SHORT
-    "plan.keepHint": "请发送你对计划的意见；计划模式保持开启",
-    "plan.turnedOn": "计划模式已开启",
-    "plan.turnedOff": "计划模式已关闭",
-    "plan.failed": "无法切换计划模式：{error}",
-    "plan.approveFailed": "无法批准计划：{error}",
-    "err.plan_off": "计划模式未开启",
-    "err.not_supervised": "服务器不是通过 piayn serve --supervise 启动的，无法在此重启",
-    // 会话内查找 (Stage 2.5i): #find, Ctrl+F / ⌘F, 会话菜单, GET /api/sessions/:id/search
-    "find.open": "在会话中查找",
-    "find.label": "在此会话中查找",
-    "find.placeholder": "在消息、命令、文件中查找…",
-    "find.prev": "上一个匹配 (Enter)",
-    "find.next": "下一个匹配 (Shift+Enter)",
-    "find.close": "关闭查找 (Esc)",
-    "find.searching": "正在查找…", // SHORT
-    "find.none": "无匹配", // SHORT
-    "find.count": "{index}/{total}", // SHORT
-    "find.total": "{count, plural, other {# 个匹配}}", // SHORT
-    "find.newest": "可在最新的 {count} 个之间跳转",
-    "find.failed": "无法查找：{error}",
-    "find.badQuery": "请输入 1 到 {max} 个字符进行查找",
-    "find.notShown": "不在已加载的历史中", // SHORT
-    "find.you": "你",
-    "find.pi": "π",
-    "find.thinking": "思考",
-    "find.note": "提示",
-    "find.tool": "工具",
-    // 完成条件 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 完成条件提示
-    "menu.goal": "完成条件…",
-    "cmd.until": "持续工作，直到检查命令（如 bun test）通过（最多检查 5 次）",
-    "cmd.until.args": "[命令]",
-    "goal.chip": "完成条件：{command}", // SHORT
-    "goal.chipTries": "完成条件（{tries}/{max}）：{command}", // SHORT
-    "goal.chipChecking": "正在检查：{command}", // SHORT
-    "goal.chipTitle": "完成条件 {command}：每次回答后运行，失败时智能体继续工作（已检查 {tries}/{max} 次）。点击可修改或取消。",
-    "goal.title": "完成条件 — {title}",
-    "goal.lead": "智能体每次回答后，都会在会话的文件夹（沙箱内）运行此命令。退出码为 0 即完成；否则智能体会收到输出的末尾并继续工作，最多检查 5 次。",
-    "goal.leadDrop": "留空即可取消完成条件。停止也会取消。",
-    "goal.leadStop": "停止会取消完成条件。",
-    "goal.label": "检查命令",
-    "goal.placeholder": "bun test",
-    "goal.save": "设置", // SHORT
-    "goal.set": "智能体会持续工作，直到 {command} 通过",
-    "goal.dropped": "已取消完成条件",
-    "err.bad_goal": "请输入需要通过的命令，例如 bun test",
-    "err.goal_secret": "命令中包含机密值",
-    "err.goal_masked": "命令中仍有被隐藏的部分（[REDACTED]）；请重新输入实际值或删除这些部分后再保存",
-    "note.goal_set": "完成条件：持续工作，直到 {command} 通过（最多检查 {max, plural, other {# 次}}）。",
-    "note.goal_dropped": "已取消完成条件 {command}。",
-    "note.goal_met": "{command} 已通过（第 {tries}/{max} 次检查）：完成条件已满足。",
-    "note.goal_gave_up": "{command} 检查 {max, plural, other {# 次}}后仍然失败：已停止检查。",
-    "note.goal_failed": "{command} 失败（退出码 {code}，第 {tries}/{max} 次检查）；智能体继续工作。",
-    "note.goal_cut_off": "{command} 的检查被服务器重启中断（第 {tries}/{max} 次）；下次回答后会再次运行。",
-    "note.goal_output": "查看输出", // SHORT
-    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
-    "menu.schedules": "定时消息…",
-    "cmd.schedule": "稍后或定期发送消息，例如 in 30m check the build",
-    "cmd.schedule.args": "[时间 消息]",
-    "sched.mark": "定时", // SHORT
-    "sched.chip": "定时 {count}", // SHORT
-    "sched.chipTitle": "有 {count} 条定时消息在等待。点击查看或取消。",
-    "sched.title": "定时消息 — {title}",
-    "sched.lead": "到时间后，消息会作为此会话的下一条消息发送（代理工作时进入队列）。即使关闭浏览器或服务器重启也会发送。",
-    "sched.help": "先用英文写时间：in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30，或 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00。时间按你的时区计算。",
-    "sched.none": "没有定时消息。",
-    "sched.label": "新建：时间，然后是消息",
-    "sched.placeholder": "in 30m check the build",
-    "sched.add": "定时", // SHORT
-    "sched.cancel": "删除", // SHORT
-    "sched.cancelOne": "取消定时消息：{text}",
-    "sched.cancelled": "已取消定时消息",
-    "sched.added": "已定时于 {next}",
-    "sched.addedRepeat": "已定时：{repeat}；首次 {next}",
-    "sched.whenOnce": "{next}",
-    "sched.whenRepeat": "{repeat} · 下次 {next}",
-    "sched.everyMinutes": "每 {count} 分钟",
-    "sched.everyHours": "每 {count} 小时",
-    "sched.everyDays": "每 {count} 天",
-    "sched.daily": "每天 {at}",
-    "sched.weekdays": "工作日 {at}",
-    "sched.weekends": "周末 {at}",
-    "sched.days": "{days} {at}",
-    "err.bad_schedule": "先写时间，再写消息：in 30m check the build",
-    "err.bad_zone": "服务器不认识浏览器的时区",
-    "err.bad_when": "先写时间：in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
-    "err.when_too_often": "重复间隔不能短于 {min} 分钟",
-    "err.when_too_far": "最多只能提前一年定时",
-    "err.when_passed": "今天的 {at} 已经过了",
-    "err.when_ambiguous": "请按间隔（every 2 days）或按时刻（every day 8:00）重复，不能同时使用",
-    "err.schedule_text_required": "请在时间后写上要发给代理的消息",
-    "err.too_many_schedules": "每个会话最多 {max} 条定时消息",
-    "err.no_such_schedule": "该定时消息已不存在（已发送或已取消）",
-    "note.schedule_failed": "定时消息未能发送。",
-    "note.schedule_queue_full": "定时消息未能发送：队列已满。",
 
-    // appearance, the launcher, keyboard shortcuts (Stage 2.5u)
-    "settings.appearance": "外观",
-    "appearance.font": "文字大小",
-    "appearance.fontS": "小", // SHORT
-    "appearance.fontM": "中", // SHORT
-    "appearance.fontL": "大", // SHORT
-    "appearance.width": "内容宽度",
-    "appearance.widthNormal": "标准", // SHORT
-    "appearance.widthWide": "较宽", // SHORT
-    "appearance.widthFull": "全宽", // SHORT
-    "appearance.density": "密度",
-    "appearance.densityComfortable": "宽松", // SHORT
-    "appearance.densityCompact": "紧凑", // SHORT
-    "launcher.title": "搜索会话、项目和操作",
-    "launcher.button": "搜索会话、项目和操作 ({keys})",
-    "launcher.placeholder": "输入以搜索…",
-    "launcher.results": "结果",
-    "launcher.empty": "没有匹配项",
-    "launcher.move": "移动", // SHORT
-    "launcher.open": "打开", // SHORT
-    "launcher.close": "关闭", // SHORT
-    "launcher.prefixes": "> 操作 · @ 会话 · # 项目",
-    "launcher.kindSession": "会话", // SHORT
-    "launcher.kindProject": "项目", // SHORT
-    "launcher.kindAction": "操作", // SHORT
-    "launcher.settings": "设置：{tab}",
-    "launcher.archived": "已归档",
-    "keys.title": "键盘快捷键",
-    "keys.done": "关闭", // SHORT
-    "keys.general": "任意位置",
-    "keys.sessions": "会话",
-    "keys.composer": "消息框",
-    "keys.launcher": "搜索会话、项目和操作",
-    "keys.help": "此列表",
-    "keys.close": "关闭当前打开的内容",
-    "keys.jump": "转到侧边栏中的第 N 个会话",
-    "keys.new": "新建会话",
-    "keys.find": "在会话中查找",
-    "keys.send": "发送",
-    "keys.newline": "换行",
-    "keys.commands": "命令（在输入框开头）",
-    "keys.mention": "提及文件或文件夹",
-    "keys.history": "在空输入框中：之前发送的消息",
-    "keys.stop": "停止正在工作的代理",
+    // ---- worktrees
+    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
+    "menu.removeWorktree": "移除工作树", // SHORT
+    "worktree.option": "独立 git 工作树",
+    "worktree.optionHint": "新会话各自拥有独立的 git 工作树和分支，多个会话可以并行工作而不互相覆盖",
+    "worktree.pillTitle": "在独立 git 工作树中工作 · 分支 {branch}",
+    "worktree.branchTitle": "git 分支 {branch}",
+    "worktree.detachedTitle": "分离的 HEAD · 提交 {sha}（无分支）",
+    "worktree.removeTitle": "移除工作树？",
+    "worktree.removeYes": "移除", // SHORT
+    "worktree.removeConfirm": "将删除“{title}”的工作树文件夹及其中未提交的更改。分支 {branch} 及其提交会保留。",
+    "worktree.removed": "已移除工作树，分支 {branch} 保留",
+    "worktree.removeFailed": "无法移除工作树：{error}",
+    "worktree.fallback": "{error}。已改为在项目文件夹中启动普通会话。",
+    "worktree.skipped": "{count, plural, other {# 个新文件}}太大，未复制到工作树",
+    "note.worktree_created": "在分支 {branch} 的独立 git 工作树中工作。",
+    "note.worktree_created_skipped": "在分支 {branch} 的独立 git 工作树中工作。{count, plural, other {# 个新文件}}太大，未复制。",
+    "note.worktree_removed": "已移除工作树，分支 {branch} 保留，会话重新在项目文件夹中工作。",
+    "err.worktree_unavailable": "此项目无法创建工作树：{reason}",
+    "err.worktree_failed": "无法创建工作树",
+    "err.worktree_remove_failed": "无法移除工作树",
+    "err.no_worktree": "此会话没有工作树",
+    "err.session_busy": "会话正在工作，请先停止",
+    "err.bad_worktree": "工作树选项无效",
+    "deny.not_git": "不是 git 仓库",
+    "deny.not_toplevel": "不是 git 仓库的顶层文件夹",
+    "deny.not_main": ".git 不是文件夹（其他仓库的工作树或子模块）",
+    "deny.no_commits": "仓库还没有提交",
   };
 })(typeof window !== "undefined" ? window : globalThis);

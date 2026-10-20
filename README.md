@@ -928,10 +928,15 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
 ### Adding or translating a language
 
 The dictionaries are `public/i18n/<locale>.js`; `public/i18n/ko.js` is the source and documents the format at its top:
-one flat object of `"namespace.name": "text"`, `{name}` placeholders (keep each one, same name), ICU-lite plurals
-`{count, plural, one {# file} other {# files}}` (`#` is the formatted count; `other` is required; the categories are
-`Intl.PluralRules`' for the locale), plain text only (never HTML), keys marked `SHORT` must stay short for phones, and
-`lang.name` is the language's own name. A missing key falls back to Korean, then to the key itself.
+one flat object of `"namespace.name": "text"` in `// ---- <feature>` sections, `{name}` placeholders (keep
+each one, same name), ICU-lite plurals `{count, plural, one {# file} other {# files}}` (`#` is the formatted count;
+`other` is required; the categories are `Intl.PluralRules`' for the locale), plain text only (never HTML), keys marked
+`SHORT` must stay short for phones, and `lang.name` is the language's own name. A missing key falls back to Korean,
+then to the key itself.
+
+New keys go in their feature's section in all four files. A new feature adds its own `// ---- <feature>` section
+(lowercase, `a-z0-9-`) at its alphabetical place, never at the end of the file: two features built at once then touch
+different lines.
 
 To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
 
@@ -941,8 +946,8 @@ To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
    `<script src="{{I18N_FR_JS}}" defer></script>` before `{{I18N_JS}}` in `public/index.html` (the placeholder is the
    path upper-cased with every other character as `_`: `i18n/zh-CN.js` → `{{I18N_ZH_CN_JS}}`).
 3. Run `bun test tests/unit-ui-lib.test.ts`: the tests load every locale of `I18N_LOCALES`, check that the two lists agree,
-   that the new dictionary has exactly ko's keys (same order) with the same placeholders and an `other` form in every
-   plural, and that `index.html` loads it in order.
+   that the new dictionary has exactly ko's keys (as a set), the same sections with the same keys, no key written twice,
+   the same placeholders and an `other` form in every plural, and that `index.html` loads it in order.
 
 ## HTTP
 

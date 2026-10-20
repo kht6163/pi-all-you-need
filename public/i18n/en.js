@@ -1,143 +1,111 @@
 // piayn UI dictionary: en. English.
 // Same keys as ko.js (the source; its header documents the format: {name} placeholders, ICU-lite plurals
-// {count, plural, one {# x} other {# xs}}, plain text only, SHORT keys). Keep every key and placeholder.
+// {count, plural, one {# x} other {# xs}}, plain text only, SHORT keys). Keep every key and placeholder,
+// in the same "// ---- <feature>" sections as ko.js (same order, same keys in each).
 "use strict";
 (function (root) {
   (root.PiaynLocales = root.PiaynLocales || {})["en"] = {
-    "lang.name": "English",
-    "lang.label": "Language",
+    // ---- appearance
+    // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
+    "settings.appearance": "Appearance",
+    "appearance.font": "Text size",
+    "appearance.fontS": "Small", // SHORT
+    "appearance.fontM": "Medium", // SHORT
+    "appearance.fontL": "Large", // SHORT
+    "appearance.width": "Content width",
+    "appearance.widthNormal": "Normal", // SHORT
+    "appearance.widthWide": "Wide", // SHORT
+    "appearance.widthFull": "Full", // SHORT
+    "appearance.density": "Density",
+    "appearance.densityComfortable": "Comfortable", // SHORT
+    "appearance.densityCompact": "Compact", // SHORT
 
-    // login
-    "login.tokenPlaceholder": "Login token (piayn token)",
-    "login.tokenLabel": "Login token",
-    "login.submit": "Sign in", // SHORT
-    "login.failed": "Could not sign in",
-    "login.invalidToken": "The token is not valid",
-    "login.tooMany": "Too many attempts. Try again in a minute",
+    // ---- attachments
+    "att.label": "Attach files",
+    "att.title": "Attach files (pasting and drag-and-drop work too)",
+    "att.titleNoVision": "Attach files (this model cannot see images; only their paths are sent)",
+    "att.reading": "Preparing…",
+    "att.uploading": "Uploading {percent}%",
+    "att.retry": "Retry",
+    "att.retryLabel": "Retry: {name}",
+    "att.remove": "Remove attachment (the file stays in the project folder)",
+    "att.removeLabel": "Remove attachment: {name}",
+    "att.noProvider": "No provider is set up, so files cannot be attached",
+    "att.sessionFailed": "Could not create a session: {error}",
+    "att.loginRequired": "Sign-in required",
+    "att.notSent": "{name} · the image was not sent to the model",
+    "upload.err.too_large": "The file is too large (max 10 MB)",
+    "upload.err.secret": "Refused: it contains a server secret",
+    "upload.err.unscannable": "Refused: the secret scan could not finish",
+    "upload.err.too_many": "This session has too many attachments (max 200)",
+    "upload.err.too_many_attachments": "At most 10 attachments per message",
+    "upload.err.busy": "Too many uploads at once. Try again shortly",
+    "upload.err.not_found": "Attachment not found (deleted or changed)",
+    "upload.err.not_plain": "The uploads folder is not a regular folder",
+    "upload.err.bad_data": "Could not read the file",
+    "upload.err.bad_attachment": "The attachment data is not valid",
+    "upload.err.exists": "Too many files with the same name",
+    "upload.err.network": "Upload failed: network error",
+    "upload.err.fs": "Could not save the file on the server (see the server log)",
+    "upload.failed": "Upload failed ({detail})",
+    "error.unknown": "unknown error",
 
-    // sidebar, session list
-    "sidebar.label": "Sessions",
-    "sidebar.close": "Close sidebar",
-    "session.new": "New session",
-    "session.nameLabel": "Session name",
-    "search.placeholder": "Search sessions",
-    "sessions.label": "Session list",
-    "sessions.noMatch": "No matching sessions",
-    "sessions.noArchived": "No archived sessions",
-    "sessions.working": "Working",
-    "sessions.unread": "New answer",
-    "group.today": "Today",
-    "group.yesterday": "Yesterday",
-    "group.week": "Previous 7 days",
-    "group.older": "Older",
-    "group.archived": "Archived sessions",
-    "time.justNow": "Just now", // SHORT
-    "time.yesterdayAt": "Yesterday {time}",
-    "menu.label": "Session menu",
-    "menu.rowLabel": "{title} menu",
-    "menu.rename": "Rename",
-    "menu.archive": "Archive", // SHORT
-    "menu.unarchive": "Unarchive", // SHORT
-    "menu.delete": "Delete", // SHORT
-    "menu.instructions": "Instructions",
-    "menu.compact": "Compact context",
-    "menu.reset": "New context",
-    "session.checkFailed": "Could not check session #{id} ({error}). Trying to reconnect.",
-    "archived.loadFailed": "Could not load archived sessions: {error}",
-    "rename.failed": "Could not rename: {error}",
-    "rename.err.title_required": "Enter a name",
-    "rename.err.title_too_long": "The name is too long (max {max} characters)",
-    "rename.err.title_unscannable": "The name could not be checked for secrets",
-    "archive.failed": "Could not archive: {error}",
-    "unarchive.failed": "Could not unarchive: {error}",
-    "archive.done": "Archived \"{title}\".",
-    "archive.undo": "Undo", // SHORT
-    "delete.title": "Delete the session?",
-    "delete.confirm": "Delete the session \"{title}\"? It disappears from the list and cannot be opened again. (The record stays in the server's data file.)",
-    "delete.confirmBusy": "Delete the session \"{title}\"? It disappears from the list and cannot be opened again. The running task will be stopped. (The record stays in the server's data file.)",
-    "delete.failed": "Could not delete: {error}",
-    "session.deleted": "This session was deleted.",
+    // ---- changes
+    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
+    "changes.open": "Changes", // SHORT
+    "changes.openCount": "{count, plural, one {Changes: # changed file} other {Changes: # changed files}}",
+    "changes.title": "Changes",
+    "changes.close": "Close", // SHORT
+    "changes.refresh": "Refresh",
+    "changes.back": "Back to the list",
+    "changes.filter": "Show",
+    "changes.all": "All", // SHORT
+    "changes.piOnly": "π only", // SHORT
+    "changes.piOnlyTitle": "Only the files the agent wrote or edited in this session",
+    "changes.loading": "Loading…",
+    "changes.failed": "Couldn't load the changes: {error}",
+    "changes.count": "{count, plural, =0 {No uncommitted changes} one {# uncommitted change} other {# uncommitted changes}}",
+    "changes.countPi": "{count, plural, =0 {No files edited by the agent} one {# file edited by the agent} other {# files edited by the agent}}",
+    "changes.none": "No uncommitted changes",
+    "changes.nonePi": "The agent has not edited any file in this session",
+    "changes.notGit": "Not a git repository: only the files the agent edited are listed",
+    "changes.noCommits": "No commit yet: every file is new",
+    "changes.more": "{count, plural, one {# more changed file is not listed} other {# more changed files are not listed}}",
+    "changes.byPi": "Edited by the agent in this session",
+    "changes.noChange": "no uncommitted change",
+    "changes.masked": "Its path holds a hidden secret value, so it cannot be opened here",
+    "changes.otherSession": "Open this session to view the file",
+    "changes.status.M": "Modified",
+    "changes.status.A": "Added",
+    "changes.status.D": "Deleted",
+    "changes.status.R": "Renamed",
+    "changes.status.new": "New (untracked)",
+    "changes.renamedFrom": "from {path}",
+    "changes.diffFailed": "Couldn't load the diff: {error}",
+    "changes.binary": "Binary file: no text diff",
+    "changes.noDiff": "No text changes",
+    "changes.truncated": "The diff is too long: only its start is shown",
+    "changes.openFile": "Open file", // SHORT
+    "changes.revert": "Revert", // SHORT
+    "changes.revertTitle": "Revert {path}?",
+    "changes.revertBody": "Its uncommitted changes are undone: the file goes back to how the last commit has it.",
+    "changes.revertBodyNew": "It is new since the last commit: the file is deleted.",
+    "changes.revertNote": "The agent is told with a note in the transcript. This can't be undone.",
+    "changes.revertYes": "Revert", // SHORT
+    "changes.revertCancel": "Cancel", // SHORT
+    "changes.reverted": "Reverted {path}",
+    "changes.revertedDeleted": "Reverted {path}: the new file was deleted",
+    "changes.revertFailed": "Couldn't revert it: {error}",
+    "note.file_reverted": "Reverted {path} to the last commit.",
+    "note.file_reverted_deleted": "Reverted {path}: it was new since the last commit and is deleted.",
+    "err.no_such_change": "That file has no uncommitted changes anymore",
+    "err.not_revertible": "This file can't be reverted here ({reason}): use git",
+    "err.git_failed": "git failed. Try again",
+    "deny.renamed": "it was renamed",
+    "deny.conflict": "it has a merge conflict",
+    "deny.folder": "it is a nested repository",
 
-    // sidebar footer, top bar
-    "status.idle": "Idle", // SHORT
-    "status.working": "Working", // SHORT
-    "status.reconnecting": "Reconnecting…", // SHORT
-    "status.compacting": "Compacting…",
-    "model.unset": "No model set",
-    "model.none": "none",
-    "settings.open": "Settings",
-    "logout": "Sign out",
-    "topbar.menu": "Menu",
-
-    // settings dialog (the gear in the sidebar footer)
-    "settings.title": "Settings",
-    "settings.close": "Close settings",
-    "settings.tabs": "Settings sections",
-    "settings.providers": "Providers", // SHORT
-    "settings.models": "Models", // SHORT
-    "settings.general": "General", // SHORT
-    "settings.models.lede": "The model new sessions and sessions following the default use. Pick a different model for one session with the model chip in the composer.",
-    "settings.models.default": "Default model",
-    "settings.models.none": "No default model chosen",
-    "settings.models.thinking": "Default thinking level",
-    "settings.models.thinkingHint": "Used only by models that support thinking",
-    "settings.models.noThinking": "This model has no thinking levels to choose from",
-    "settings.models.thinkingSaved": "Default thinking level set to {level}",
-    "settings.codeMode": "Code mode",
-    "settings.codeMode.off": "Off",
-    "settings.codeMode.on": "On (alongside the tools)",
-    "settings.codeMode.only": "Only code mode",
-    "settings.codeMode.auto": "Follow the model",
-    "settings.codeMode.hint.off": "The model calls read, write, edit and bash one at a time.",
-    "settings.codeMode.hint.on": "The model may also write a short JavaScript script that calls several tools in one step. Tools still run in the project sandbox with the same secret checks.",
-    "settings.codeMode.hint.only": "The model gets only the script tool; every tool call goes through a script. Works best with models tuned for it (Codex-style). The model can't look at image files in this mode.",
-    "settings.codeMode.hint.auto": "Uses each model's own hint: \"only\" when its provider marks it code-mode-only, \"on\" when it marks it code-mode, otherwise off. CLIProxyAPI marks every model code-mode-only.",
-    "settings.codeMode.modelHint": "This model's provider suggests code mode only",
-    "settings.codeMode.modelHintOn": "This model's provider suggests code mode",
-    "settings.codeMode.saved": "Code mode set to {mode}",
-    "settings.codeMode.error": "Couldn't save the code mode setting",
-    "settings.codeMode.pinned": "Set by the server (--code-mode)",
-    "settings.codeMode.cacheNote": "Changing it applies from each session's next message and restarts the provider's prompt cache for that session.",
-    "settings.autoTitles": "Session titles",
-    "settings.autoTitles.off": "First message",
-    "settings.autoTitles.on": "Written by the model",
-    "settings.autoTitles.hint": "With “Written by the model”, a session whose first message is long gets a short title (3–6 words, in the message's language) from its own model, asked once after the first answer. That's one small extra request to that model. A title you set yourself is never replaced.",
-    "settings.autoTitles.savedOn": "The model now writes session titles",
-    "settings.autoTitles.savedOff": "Sessions are titled by their first message",
-    "settings.autoTitles.error": "Couldn't save the session title setting",
-    "settings.general.lede": "Language, theme, appearance and the busy-input mode are saved in this browser only.",
-    "settings.theme": "Theme",
-    "theme.light": "Light", // SHORT
-    "theme.dark": "Dark", // SHORT
-    "theme.system": "System", // SHORT
-    "settings.busyHint": "How a message sent with Enter while the agent works is delivered. Same setting as the toggle above the composer.",
-    "settings.restart": "Restart server",
-    "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
-    "settings.about": "About",
-    "about.version": "Version",
-    "about.commit": "Commit",
-    "about.bun": "Bun",
-    "about.noCommit": "(not a git checkout)",
-    "about.loadFailed": "Could not load the version",
-    "settings.restart.button": "Restart", // SHORT
-    "settings.restart.title": "Restart the server?",
-    "settings.restart.confirm": "Restart the server? Answers being written are interrupted and continue after the restart.",
-    "settings.restart.waiting": "Restarting the server…",
-    "settings.restart.timeout": "The server is not back yet. Reload the page in a moment.",
-    "settings.restart.error": "Couldn't restart: {error}",
-    "pill.archived": "Archived", // SHORT
-    "pill.instructions": "Instructions",
-    "session.lastModel": "Last model of this session: {model}",
-
-    // empty state
-    "empty.title": "What shall we do?",
-    "empty.noModel": "No model is set up",
-    "empty.setupCta": "Set up a provider",
-    "chip.summarize": "Summarize the structure of this repository",
-    "chip.fixTests": "Find the failing tests and fix them",
-    "chip.readmeInstall": "Add installation steps to the README",
-    "chip.reviewCommits": "Review the changes in the recent commits",
-
+    // ---- chat
     // chat log
     "chat.thinking": "Thinking…",
     "live.working": "Working…",
@@ -218,97 +186,7 @@
     "diff.label": "Changes",
     "diff.more": "… {count, plural, one {# more line} other {# more lines}}",
 
-    // composer
-    "composer.placeholder": "Type a message",
-    "composer.label": "Message",
-    "composer.attachments": "Attachments",
-    "composer.hint": "Enter to send · Shift+Enter for a new line",
-    "composer.busySteer": "Working · a message now goes into the next step",
-    "composer.busyFollowUp": "Working · a message now runs when this one ends",
-    "composer.pasteHint": "Pasted text goes out in full where its [Pasted #…] placeholder is",
-    "composer.pasteNotKept": "This browser has no room to keep the pasted text after a reload",
-    "chat.showMore": "Show more",
-    "chat.showLess": "Show less",
-    "send": "Send",
-    "send.waitUpload": "You can send once the uploads finish",
-    "send.fixFailed": "Remove or retry the failed attachments",
-    "send.noProvider": "No provider is set up, so messages cannot be sent",
-    "send.kept": "{message} (what you typed is kept)",
-    "send.failed": "Sending failed: {error} (your text and attachments are kept)",
-    "send.imagesSkipped": "This model does not take images, so only the file paths were sent",
-    "send.modelUnavailable": "CLIProxyAPI does not offer the selected model ({model})",
-    "send.blockReason": "Set up a provider first",
-    "send.err.message_too_large": "The message is too long; send it in parts",
-    "send.err.text_required": "There is nothing to send",
-    "send.err.bad_json_body": "The server could not read the request",
-    "send.err.input_unscannable": "The message is too large to check for secrets; send it in parts",
-    "send.err.queue_full": "The queue is full (max {max}); wait or withdraw some",
-
-    // notes the server adds to the chat
-    "note.model_error": "Model error: {message}",
-    "note.aborted": "Stopped.",
-    "note.resumed": "Answer was cut off by a server restart; it was requested again.",
-    "note.cut_off": "Answer was cut off; it was not retried.",
-    "note.compaction": "Older messages were summarized.",
-    "note.reset": "Started a fresh context.",
-    "note.reset_handoff": "Started a fresh context. Handoff note:",
-    "note.compaction_summary": "Show the summary",
-    "stop": "Stop",
-    "stop.withQueue": "Stop (queued messages are canceled too)",
-    "stop.failed": "Could not stop: {error}",
-    "queue.groupLabel": "When sending while it works",
-    "queue.steer": "Steer", // SHORT
-    "queue.steerTitle": "Delivered right away, in the middle of the current task (after the next tool run)",
-    "queue.followUp": "Queue", // SHORT
-    "queue.followUpTitle": "Runs in order after the current task ends",
-    "queue.cancelAll": "Cancel all", // SHORT
-    "queue.count": "{count, plural, one {# queued} other {# queued}}",
-    "esc.hint": "Press Esc again to stop",
-    "esc.hintQueue": "{count, plural, one {Press Esc again to stop (the queued message is canceled too)} other {Press Esc again to stop (the # queued messages are canceled too)}}",
-    "setup.bar": "No provider is set up, so messages cannot be sent.",
-    "setup.link": "Set up", // SHORT
-
-    // attachments
-    "att.label": "Attach files",
-    "att.title": "Attach files (pasting and drag-and-drop work too)",
-    "att.titleNoVision": "Attach files (this model cannot see images; only their paths are sent)",
-    "att.reading": "Preparing…",
-    "att.uploading": "Uploading {percent}%",
-    "att.retry": "Retry",
-    "att.retryLabel": "Retry: {name}",
-    "att.remove": "Remove attachment (the file stays in the project folder)",
-    "att.removeLabel": "Remove attachment: {name}",
-    "att.noProvider": "No provider is set up, so files cannot be attached",
-    "att.sessionFailed": "Could not create a session: {error}",
-    "att.loginRequired": "Sign-in required",
-    "att.notSent": "{name} · the image was not sent to the model",
-    "upload.err.too_large": "The file is too large (max 10 MB)",
-    "upload.err.secret": "Refused: it contains a server secret",
-    "upload.err.unscannable": "Refused: the secret scan could not finish",
-    "upload.err.too_many": "This session has too many attachments (max 200)",
-    "upload.err.too_many_attachments": "At most 10 attachments per message",
-    "upload.err.busy": "Too many uploads at once. Try again shortly",
-    "upload.err.not_found": "Attachment not found (deleted or changed)",
-    "upload.err.not_plain": "The uploads folder is not a regular folder",
-    "upload.err.bad_data": "Could not read the file",
-    "upload.err.bad_attachment": "The attachment data is not valid",
-    "upload.err.exists": "Too many files with the same name",
-    "upload.err.network": "Upload failed: network error",
-    "upload.err.fs": "Could not save the file on the server (see the server log)",
-    "upload.failed": "Upload failed ({detail})",
-    "error.unknown": "unknown error",
-
-    // usage meter (top bar)
-    "meter.text": "In {input} · Out {output}",
-    "meter.cache": "Cache {tokens}",
-    "meter.ctx": "Context {used} / {window} tokens ({pct}) · as of the last response; later messages are estimated",
-    "meter.ctxUnknown": "Context about {used} tokens (the model's context size is unknown)",
-    "meter.compact": "Auto-summary from {tokens} tokens",
-    "meter.detail": "Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}",
-    "meter.cost": "Cost {cost} (models.json prices)",
-    "meter.cacheHit": "Cache hit {pct} (cache reads / all input tokens)",
-    "meter.clickCompact": "Click to compact the context now",
-
+    // ---- cliproxy
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "Enter the CLIProxyAPI address and API key to load every model you can use.",
     "pv.urlLabel": "CLIProxyAPI address",
@@ -390,30 +268,225 @@
     "pv.err.network": "Could not connect to the piayn server",
     "pv.err.generic": "Could not load the model list ({code})",
 
-    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
-    "err.login_busy": "Another sign-in is in progress. Finish or cancel it first",
-    "err.unknown_provider": "Unknown provider",
-    "err.login_unsupported": "This provider does not support that sign-in method",
-    "err.flow_gone": "This sign-in has ended. Start again",
-    "err.prompt_gone": "That step was already answered",
-    "err.empty_answer": "Enter a value",
-    "err.bad_answer": "The value is not valid (no spaces or control characters; too long)",
-    "err.bad_field": "A setting you entered is not valid",
-    "err.login_failed": "Sign-in failed",
-    "err.login_cancelled": "Sign-in cancelled",
-    "err.login_timeout": "Sign-in timed out",
-    "err.oauth_port_in_use": "The server's sign-in callback port is in use. Close other sign-ins and retry",
-    "err.env_managed": "Set by a server environment variable or local credentials; cannot log out here",
-    "err.not_stored": "Nothing is stored for this provider",
-    "err.credentials_corrupt": "credentials.json cannot be read (see server log)",
-    "err.credentials_fs": "Could not save credentials (see server log)",
-    "err.unknown_model": "That model is not available. Reload the list",
-    "err.provider_unconfigured": "This model's provider is not set up",
-    "err.needs_sign_in": "Sign-in expired. Sign in again under Providers",
-    "err.model_pinned": "The model is pinned with --model",
-    "err.bad_thinking": "Unsupported thinking level",
-    "err.model_unavailable": "The selected model is not available",
-    "err.fs": "Could not save the settings (see the server log)",
+    // ---- composer
+    "composer.placeholder": "Type a message",
+    "composer.label": "Message",
+    "composer.attachments": "Attachments",
+    "composer.hint": "Enter to send · Shift+Enter for a new line",
+    "composer.busySteer": "Working · a message now goes into the next step",
+    "composer.busyFollowUp": "Working · a message now runs when this one ends",
+    "composer.pasteHint": "Pasted text goes out in full where its [Pasted #…] placeholder is",
+    "composer.pasteNotKept": "This browser has no room to keep the pasted text after a reload",
+    "chat.showMore": "Show more",
+    "chat.showLess": "Show less",
+    "send": "Send",
+    "send.waitUpload": "You can send once the uploads finish",
+    "send.fixFailed": "Remove or retry the failed attachments",
+    "send.noProvider": "No provider is set up, so messages cannot be sent",
+    "send.kept": "{message} (what you typed is kept)",
+    "send.failed": "Sending failed: {error} (your text and attachments are kept)",
+    "send.imagesSkipped": "This model does not take images, so only the file paths were sent",
+    "send.modelUnavailable": "CLIProxyAPI does not offer the selected model ({model})",
+    "send.blockReason": "Set up a provider first",
+    "send.err.message_too_large": "The message is too long; send it in parts",
+    "send.err.text_required": "There is nothing to send",
+    "send.err.bad_json_body": "The server could not read the request",
+    "send.err.input_unscannable": "The message is too large to check for secrets; send it in parts",
+    "send.err.queue_full": "The queue is full (max {max}); wait or withdraw some",
+
+    // ---- empty
+    // empty state
+    "empty.title": "What shall we do?",
+    "empty.noModel": "No model is set up",
+    "empty.setupCta": "Set up a provider",
+    "chip.summarize": "Summarize the structure of this repository",
+    "chip.fixTests": "Find the failing tests and fix them",
+    "chip.readmeInstall": "Add installation steps to the README",
+    "chip.reviewCommits": "Review the changes in the recent commits",
+
+    // ---- find
+    // find in session (Stage 2.5i): #find, Ctrl+F / ⌘F, the session menu, GET /api/sessions/:id/search
+    "find.open": "Find in session",
+    "find.label": "Find in this session",
+    "find.placeholder": "Find in messages, commands, files…",
+    "find.prev": "Older match (Enter)",
+    "find.next": "Newer match (Shift+Enter)",
+    "find.close": "Close find (Esc)",
+    "find.searching": "Searching…", // SHORT
+    "find.none": "No matches", // SHORT
+    "find.count": "{index} of {total}", // SHORT
+    "find.total": "{count, plural, one {# match} other {# matches}}", // SHORT
+    "find.newest": "The newest {count} can be stepped through",
+    "find.failed": "Couldn't search: {error}",
+    "find.badQuery": "Type 1 to {max} characters to find",
+    "find.notShown": "Not in the loaded history", // SHORT
+    "find.you": "You",
+    "find.pi": "π",
+    "find.thinking": "Thinking",
+    "find.note": "Note",
+    "find.tool": "Tool",
+
+    // ---- fork
+    // fork (Stage 2.3e): a new session that branches off at an answer, and its lineage
+    "fork.action": "Fork", // SHORT
+    "fork.menu": "Fork from this answer",
+    "fork.here": "Fork from here",
+    "fork.worktree": "Own git worktree",
+    "fork.worktreeHint": "The fork gets a git worktree and branch of its own, starting from this session's files",
+    "fork.from": "Forked from “{title}”",
+    "fork.fromGone": "Forked from a deleted session",
+    "fork.rowTitle": "Forked from {title}",
+    "fork.failed": "Could not fork: {error}",
+    "fork.fallback": "{error}. Forked without a worktree; the fork works in the project folder.",
+    "err.not_forkable": "Only an answer that called no tools can be forked",
+    "err.no_such_entry": "This session has no such message",
+    "err.bad_entry": "Invalid message id",
+
+    // ---- goals
+    // "done when" goals (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, the goal notes
+    "menu.goal": "Done when…",
+    "cmd.until": "Keep going until a check command passes, such as bun test (5 checks at most)",
+    "cmd.until.args": "[command]",
+    "goal.chip": "Until: {command}", // SHORT
+    "goal.chipTries": "Until ({tries}/{max}): {command}", // SHORT
+    "goal.chipChecking": "Checking: {command}", // SHORT
+    "goal.chipTitle": "Done when {command} passes: it runs after each answer, and while it fails the agent keeps going ({tries} of {max} checks used). Click to change or drop it.",
+    "goal.title": "Done when — {title}",
+    "goal.lead": "After each of the agent's answers, this command runs in the session's folder (in the sandbox). Exit code 0: done. Otherwise the agent gets the end of its output and keeps going, 5 checks at most.",
+    "goal.leadDrop": "Leave it empty to drop the goal. Stop drops it too.",
+    "goal.leadStop": "Stop drops the goal.",
+    "goal.label": "Check command",
+    "goal.placeholder": "bun test",
+    "goal.save": "Set goal", // SHORT
+    "goal.set": "The agent keeps going until {command} passes",
+    "goal.dropped": "Goal dropped",
+    "err.bad_goal": "Say which command has to pass, such as bun test",
+    "err.goal_secret": "The command holds a secret value",
+    "err.goal_masked": "Hidden parts ([REDACTED]) are still in the command; type the real values again or remove them, then save",
+    "note.goal_set": "Goal: keep going until {command} passes ({max, plural, one {# check} other {# checks}} at most).",
+    "note.goal_dropped": "Dropped the goal {command}.",
+    "note.goal_met": "{command} passes (check {tries} of {max}): the goal is met.",
+    "note.goal_gave_up": "{command} still fails after {max, plural, one {# check} other {# checks}}: stopped checking.",
+    "note.goal_failed": "{command} failed (exit code {code}, check {tries} of {max}); the agent keeps going.",
+    "note.goal_cut_off": "{command} was cut off by a server restart (check {tries} of {max}); it runs again after the next answer.",
+    "note.goal_output": "Show the output", // SHORT
+
+    // ---- language
+    "lang.name": "English",
+    "lang.label": "Language",
+
+    // ---- launcher
+    // the launcher (Stage 2.5u): Ctrl+K / ⌘K, #launcher
+    "launcher.title": "Search sessions, projects and actions",
+    "launcher.button": "Search sessions, projects and actions ({keys})",
+    "launcher.placeholder": "Type to search…",
+    "launcher.results": "Results",
+    "launcher.empty": "Nothing matches",
+    "launcher.move": "move", // SHORT
+    "launcher.open": "open", // SHORT
+    "launcher.close": "close", // SHORT
+    "launcher.prefixes": "> actions · @ sessions · # projects",
+    "launcher.kindSession": "Session", // SHORT
+    "launcher.kindProject": "Project", // SHORT
+    "launcher.kindAction": "Action", // SHORT
+    "launcher.settings": "Settings: {tab}",
+    "launcher.archived": "Archived",
+
+    // ---- login
+    "login.tokenPlaceholder": "Login token (piayn token)",
+    "login.tokenLabel": "Login token",
+    "login.submit": "Sign in", // SHORT
+    "login.failed": "Could not sign in",
+    "login.invalidToken": "The token is not valid",
+    "login.tooMany": "Too many attempts. Try again in a minute",
+
+    // ---- meter
+    // usage meter (top bar)
+    "meter.text": "In {input} · Out {output}",
+    "meter.cache": "Cache {tokens}",
+    "meter.ctx": "Context {used} / {window} tokens ({pct}) · as of the last response; later messages are estimated",
+    "meter.ctxUnknown": "Context about {used} tokens (the model's context size is unknown)",
+    "meter.compact": "Auto-summary from {tokens} tokens",
+    "meter.detail": "Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}",
+    "meter.cost": "Cost {cost} (models.json prices)",
+    "meter.cacheHit": "Cache hit {pct} (cache reads / all input tokens)",
+    "meter.clickCompact": "Click to compact the context now",
+
+    // ---- model-picker
+    // model picker (composer chip)
+    "model.chip_title": "This session's model",
+    "model.chip_label": "This session's model: {model}",
+    "model.search": "Search models",
+    "model.follow_default": "Follow default ({model})",
+    "model.following": "Default",
+    "model.follow_project": "Follow project default ({model})",
+    "model.following_project": "Project default",
+    "model.set_default": "Make default",
+    "model.default_saved": "Default model changed to {model}",
+    "model.thinking": "Thinking",
+    "model.empty": "No provider is set up",
+    "model.no_match": "No model matches “{query}”",
+    "model.pinned": "Pinned to {model} with --model",
+    "model.manage": "Manage providers",
+    "model.load_failed": "Could not load the models: {error}",
+    "model.change_failed": "Could not change the model: {error}",
+    "model.choose": "No default model. Choose a model to use.",
+    "model.choose_link": "Choose model",
+    "model.sign_in_link": "Sign in",
+    "model.list_label": "Models",
+    "model.favorites": "Favorites",
+    "model.star": "Add {model} to favorites",
+    "model.unstar": "Remove {model} from favorites",
+    "model.favorite_failed": "Could not save the favorite: {error}",
+
+    // ---- notes
+    // notes the server adds to the chat
+    "note.model_error": "Model error: {message}",
+    "note.aborted": "Stopped.",
+    "note.resumed": "Answer was cut off by a server restart; it was requested again.",
+    "note.cut_off": "Answer was cut off; it was not retried.",
+    "note.compaction": "Older messages were summarized.",
+    "note.reset": "Started a fresh context.",
+    "note.reset_handoff": "Started a fresh context. Handoff note:",
+    "note.compaction_summary": "Show the summary",
+    "stop": "Stop",
+    "stop.withQueue": "Stop (queued messages are canceled too)",
+    "stop.failed": "Could not stop: {error}",
+    "queue.groupLabel": "When sending while it works",
+    "queue.steer": "Steer", // SHORT
+    "queue.steerTitle": "Delivered right away, in the middle of the current task (after the next tool run)",
+    "queue.followUp": "Queue", // SHORT
+    "queue.followUpTitle": "Runs in order after the current task ends",
+    "queue.cancelAll": "Cancel all", // SHORT
+    "queue.count": "{count, plural, one {# queued} other {# queued}}",
+    "esc.hint": "Press Esc again to stop",
+    "esc.hintQueue": "{count, plural, one {Press Esc again to stop (the queued message is canceled too)} other {Press Esc again to stop (the # queued messages are canceled too)}}",
+    "setup.bar": "No provider is set up, so messages cannot be sent.",
+    "setup.link": "Set up", // SHORT
+
+    // ---- plan
+    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
+    "menu.planOn": "Turn plan mode on",
+    "menu.planOff": "Turn plan mode off",
+    "cmd.plan": "Plan mode: plan first, change nothing",
+    "cmd.plan.args": "[on | off]",
+    "cmd.planArgs": "/plan takes only on or off",
+    "plan.chip": "Plan", // SHORT
+    "plan.chipTitle": "Plan mode: the agent reads and proposes a plan; nothing changes until you approve it",
+    "plan.on": "Plan mode: the agent reads and proposes a plan; nothing changes until you approve it.",
+    "plan.ready": "The plan is ready. Approving turns plan mode off and the agent carries the plan out.",
+    "plan.turnOff": "Turn off", // SHORT
+    "plan.keep": "Keep planning", // SHORT
+    "plan.approve": "Approve plan", // SHORT
+    "plan.keepHint": "Send your feedback on the plan; plan mode stays on",
+    "plan.turnedOn": "Plan mode is on",
+    "plan.turnedOff": "Plan mode is off",
+    "plan.failed": "Couldn't change plan mode: {error}",
+    "plan.approveFailed": "Couldn't approve the plan: {error}",
+    "err.plan_off": "Plan mode is not on",
+    "err.not_supervised": "The server was not started with piayn serve --supervise, so it can't restart from here",
+
+    // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "Project not found",
     "err.project_exists": "That folder is already a project",
@@ -478,6 +551,8 @@
     "deny.project_missing": "Folder not found",
     "deny.project_replaced": "The folder was replaced by a link to somewhere else",
     "deny.project_removed": "The project was removed from the list",
+
+    // ---- projects
     // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
     "sidebar.view": "Session view",
     "sidebar.recent": "Recent",
@@ -572,6 +647,33 @@
     "warn.default_set": "Default model set to {model}",
     "warn.env_fallback": "The environment variable key is used instead",
 
+    // ---- provider-errors
+    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
+    "err.login_busy": "Another sign-in is in progress. Finish or cancel it first",
+    "err.unknown_provider": "Unknown provider",
+    "err.login_unsupported": "This provider does not support that sign-in method",
+    "err.flow_gone": "This sign-in has ended. Start again",
+    "err.prompt_gone": "That step was already answered",
+    "err.empty_answer": "Enter a value",
+    "err.bad_answer": "The value is not valid (no spaces or control characters; too long)",
+    "err.bad_field": "A setting you entered is not valid",
+    "err.login_failed": "Sign-in failed",
+    "err.login_cancelled": "Sign-in cancelled",
+    "err.login_timeout": "Sign-in timed out",
+    "err.oauth_port_in_use": "The server's sign-in callback port is in use. Close other sign-ins and retry",
+    "err.env_managed": "Set by a server environment variable or local credentials; cannot log out here",
+    "err.not_stored": "Nothing is stored for this provider",
+    "err.credentials_corrupt": "credentials.json cannot be read (see server log)",
+    "err.credentials_fs": "Could not save credentials (see server log)",
+    "err.unknown_model": "That model is not available. Reload the list",
+    "err.provider_unconfigured": "This model's provider is not set up",
+    "err.needs_sign_in": "Sign-in expired. Sign in again under Providers",
+    "err.model_pinned": "The model is pinned with --model",
+    "err.bad_thinking": "Unsupported thinking level",
+    "err.model_unavailable": "The selected model is not available",
+    "err.fs": "Could not save the settings (see the server log)",
+
+    // ---- providers
     // settings > providers: built-in providers, sign-in, the CLIProxyAPI card
     "prov.lede": "Add an API key or sign in with a subscription to use a provider's models. CLIProxyAPI is the custom provider you point at an address yourself.",
     "prov.search": "Search providers",
@@ -609,99 +711,7 @@
     "prov.load_failed": "Could not load the providers: {error}",
     "prov.action_failed": "Failed: {error}",
 
-    // sign-in card (inside a provider row)
-    "flow.title": "Sign in to {name}",
-    "flow.open_page": "Open the sign-in page",
-    "flow.device_code": "Enter this code at {uri}",
-    "flow.copy_code": "Copy code",
-    "flow.paste_hint": "Signed in on another device? Paste the final address-bar URL (or the code) here",
-    "flow.recommended": "Recommended when remote",
-    "flow.submit": "Submit",
-    "flow.cancel": "Cancel",
-    "flow.close": "Close",
-    "flow.retry": "Start again",
-    "flow.details": "Details",
-    "flow.done": "Signed in",
-    "flow.waiting": "Waiting…",
-    "flow.answered": "Answered",
-    "flow.secret_hint": "Stored only on the server and never shown again",
-
-    // model picker (composer chip)
-    "model.chip_title": "This session's model",
-    "model.chip_label": "This session's model: {model}",
-    "model.search": "Search models",
-    "model.follow_default": "Follow default ({model})",
-    "model.following": "Default",
-    "model.follow_project": "Follow project default ({model})",
-    "model.following_project": "Project default",
-    "model.set_default": "Make default",
-    "model.default_saved": "Default model changed to {model}",
-    "model.thinking": "Thinking",
-    "model.empty": "No provider is set up",
-    "model.no_match": "No model matches “{query}”",
-    "model.pinned": "Pinned to {model} with --model",
-    "model.manage": "Manage providers",
-    "model.load_failed": "Could not load the models: {error}",
-    "model.change_failed": "Could not change the model: {error}",
-    "model.choose": "No default model. Choose a model to use.",
-    "model.choose_link": "Choose model",
-    "model.sign_in_link": "Sign in",
-    "model.list_label": "Models",
-    "model.favorites": "Favorites",
-    "model.star": "Add {model} to favorites",
-    "model.unstar": "Remove {model} from favorites",
-    "model.favorite_failed": "Could not save the favorite: {error}",
-
-    // thinking levels
-    "think.off": "Off",
-    "think.minimal": "Minimal",
-    "think.low": "Low",
-    "think.medium": "Medium",
-    "think.high": "High",
-    "think.xhigh": "Extra high",
-    "think.max": "Max",
-
-    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
-    "menu.removeWorktree": "Remove worktree", // SHORT
-    "worktree.option": "Own git worktree",
-    "worktree.optionHint": "New sessions get a git worktree and branch of their own, so several can work in parallel without overwriting each other",
-    "worktree.pillTitle": "Works in its own git worktree · branch {branch}",
-    "worktree.branchTitle": "Git branch {branch}",
-    "worktree.detachedTitle": "Detached HEAD · commit {sha} (no branch)",
-    "worktree.removeTitle": "Remove the worktree?",
-    "worktree.removeYes": "Remove", // SHORT
-    "worktree.removeConfirm": "The worktree folder of “{title}” is deleted, with any uncommitted changes in it. The branch {branch} and its commits stay.",
-    "worktree.removed": "Worktree removed; the branch {branch} stays",
-    "worktree.removeFailed": "Could not remove the worktree: {error}",
-    "worktree.fallback": "{error}. Started a normal session in the project folder instead.",
-    "worktree.skipped": "{count, plural, one {# new file was} other {# new files were}} too big to copy into the worktree",
-    "note.worktree_created": "Working in its own git worktree on branch {branch}.",
-    "note.worktree_created_skipped": "Working in its own git worktree on branch {branch}. {count, plural, one {# new file was} other {# new files were}} too big to copy.",
-    "note.worktree_removed": "Removed the worktree; the branch {branch} stays, and the session works in the project folder again.",
-    "err.worktree_unavailable": "This project can't have a worktree: {reason}",
-    "err.worktree_failed": "Could not make the worktree",
-    "err.worktree_remove_failed": "Could not remove the worktree",
-    "err.no_worktree": "This session has no worktree",
-    "err.session_busy": "The session is working: stop it first",
-    "err.bad_worktree": "Invalid worktree option",
-    "deny.not_git": "Not a git repository",
-    "deny.not_toplevel": "Not the top folder of its git repository",
-    "deny.not_main": "Its .git is not a folder (a worktree or submodule of another repository)",
-    "deny.no_commits": "The repository has no commits yet",
-    // fork (Stage 2.3e): a new session that branches off at an answer, and its lineage
-    "fork.action": "Fork", // SHORT
-    "fork.menu": "Fork from this answer",
-    "fork.here": "Fork from here",
-    "fork.worktree": "Own git worktree",
-    "fork.worktreeHint": "The fork gets a git worktree and branch of its own, starting from this session's files",
-    "fork.from": "Forked from “{title}”",
-    "fork.fromGone": "Forked from a deleted session",
-    "fork.rowTitle": "Forked from {title}",
-    "fork.failed": "Could not fork: {error}",
-    "fork.fallback": "{error}. Forked without a worktree; the fork works in the project folder.",
-    "err.not_forkable": "Only an answer that called no tools can be forked",
-    "err.no_such_entry": "This session has no such message",
-    "err.bad_entry": "Invalid message id",
+    // ---- resend
     // resend (Stage 2.3f): a user message sent again in a new session, edited or to another model; Retry on errors
     "resend.edit": "Edit and send again",
     "resend.editTitle": "Edit and send again",
@@ -720,6 +730,215 @@
     "err.not_resendable": "Only one of your messages can be sent again",
     "err.text_masked": "The message keeps hidden ([REDACTED]) parts: retype or remove them",
     "err.bad_request_id": "Invalid request id",
+
+    // ---- schedules
+    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
+    "menu.schedules": "Scheduled messages…",
+    "cmd.schedule": "Send a message later or on repeat, such as in 30m check the build",
+    "cmd.schedule.args": "[when message]",
+    "sched.mark": "Scheduled", // SHORT
+    "sched.chip": "{count} scheduled", // SHORT
+    "sched.chipTitle": "{count, plural, one {# scheduled message waits} other {# scheduled messages wait}}. Click to see or cancel them.",
+    "sched.title": "Scheduled messages — {title}",
+    "sched.lead": "At its time, the message goes to this session as your next message (queued while the agent works), also with the browser closed and after a server restart.",
+    "sched.help": "Say when first: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, or every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00. Times are in your time zone.",
+    "sched.none": "Nothing is scheduled.",
+    "sched.label": "New: when, then the message",
+    "sched.placeholder": "in 30m check the build",
+    "sched.add": "Schedule", // SHORT
+    "sched.cancel": "Delete", // SHORT
+    "sched.cancelOne": "Cancel the scheduled message: {text}",
+    "sched.cancelled": "Scheduled message cancelled",
+    "sched.added": "Scheduled for {next}",
+    "sched.addedRepeat": "Scheduled {repeat}; first on {next}",
+    "sched.whenOnce": "{next}",
+    "sched.whenRepeat": "{repeat} · next {next}",
+    "sched.everyMinutes": "every {count, plural, one {# minute} other {# minutes}}",
+    "sched.everyHours": "every {count, plural, one {# hour} other {# hours}}",
+    "sched.everyDays": "every {count, plural, one {# day} other {# days}}",
+    "sched.daily": "every day at {at}",
+    "sched.weekdays": "weekdays at {at}",
+    "sched.weekends": "weekends at {at}",
+    "sched.days": "{days} at {at}",
+    "err.bad_schedule": "Say when, then the message: in 30m check the build",
+    "err.bad_zone": "Your browser's time zone is not known to the server",
+    "err.bad_when": "Say when first: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
+    "err.when_too_often": "A schedule can repeat at most every {min} minutes",
+    "err.when_too_far": "A message can be scheduled up to a year ahead",
+    "err.when_passed": "{at} today has passed",
+    "err.when_ambiguous": "Repeat after a time (every 2 days) or at a clock time (every day 8:00), not both",
+    "err.schedule_text_required": "Say what the agent should get, after when",
+    "err.too_many_schedules": "A session can have {max} scheduled messages at most",
+    "err.no_such_schedule": "That scheduled message is gone (sent or cancelled)",
+    "note.schedule_failed": "A scheduled message could not be sent.",
+    "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
+
+    // ---- sessions
+    // sidebar, session list
+    "sidebar.label": "Sessions",
+    "sidebar.close": "Close sidebar",
+    "session.new": "New session",
+    "session.nameLabel": "Session name",
+    "search.placeholder": "Search sessions",
+    "sessions.label": "Session list",
+    "sessions.noMatch": "No matching sessions",
+    "sessions.noArchived": "No archived sessions",
+    "sessions.working": "Working",
+    "sessions.unread": "New answer",
+    "group.today": "Today",
+    "group.yesterday": "Yesterday",
+    "group.week": "Previous 7 days",
+    "group.older": "Older",
+    "group.archived": "Archived sessions",
+    "time.justNow": "Just now", // SHORT
+    "time.yesterdayAt": "Yesterday {time}",
+    "menu.label": "Session menu",
+    "menu.rowLabel": "{title} menu",
+    "menu.rename": "Rename",
+    "menu.archive": "Archive", // SHORT
+    "menu.unarchive": "Unarchive", // SHORT
+    "menu.delete": "Delete", // SHORT
+    "menu.instructions": "Instructions",
+    "menu.compact": "Compact context",
+    "menu.reset": "New context",
+    "session.checkFailed": "Could not check session #{id} ({error}). Trying to reconnect.",
+    "archived.loadFailed": "Could not load archived sessions: {error}",
+    "rename.failed": "Could not rename: {error}",
+    "rename.err.title_required": "Enter a name",
+    "rename.err.title_too_long": "The name is too long (max {max} characters)",
+    "rename.err.title_unscannable": "The name could not be checked for secrets",
+    "archive.failed": "Could not archive: {error}",
+    "unarchive.failed": "Could not unarchive: {error}",
+    "archive.done": "Archived \"{title}\".",
+    "archive.undo": "Undo", // SHORT
+    "delete.title": "Delete the session?",
+    "delete.confirm": "Delete the session \"{title}\"? It disappears from the list and cannot be opened again. (The record stays in the server's data file.)",
+    "delete.confirmBusy": "Delete the session \"{title}\"? It disappears from the list and cannot be opened again. The running task will be stopped. (The record stays in the server's data file.)",
+    "delete.failed": "Could not delete: {error}",
+    "session.deleted": "This session was deleted.",
+
+    // ---- settings
+    // settings dialog (the gear in the sidebar footer)
+    "settings.title": "Settings",
+    "settings.close": "Close settings",
+    "settings.tabs": "Settings sections",
+    "settings.providers": "Providers", // SHORT
+    "settings.models": "Models", // SHORT
+    "settings.general": "General", // SHORT
+    "settings.models.lede": "The model new sessions and sessions following the default use. Pick a different model for one session with the model chip in the composer.",
+    "settings.models.default": "Default model",
+    "settings.models.none": "No default model chosen",
+    "settings.models.thinking": "Default thinking level",
+    "settings.models.thinkingHint": "Used only by models that support thinking",
+    "settings.models.noThinking": "This model has no thinking levels to choose from",
+    "settings.models.thinkingSaved": "Default thinking level set to {level}",
+    "settings.codeMode": "Code mode",
+    "settings.codeMode.off": "Off",
+    "settings.codeMode.on": "On (alongside the tools)",
+    "settings.codeMode.only": "Only code mode",
+    "settings.codeMode.auto": "Follow the model",
+    "settings.codeMode.hint.off": "The model calls read, write, edit and bash one at a time.",
+    "settings.codeMode.hint.on": "The model may also write a short JavaScript script that calls several tools in one step. Tools still run in the project sandbox with the same secret checks.",
+    "settings.codeMode.hint.only": "The model gets only the script tool; every tool call goes through a script. Works best with models tuned for it (Codex-style). The model can't look at image files in this mode.",
+    "settings.codeMode.hint.auto": "Uses each model's own hint: \"only\" when its provider marks it code-mode-only, \"on\" when it marks it code-mode, otherwise off. CLIProxyAPI marks every model code-mode-only.",
+    "settings.codeMode.modelHint": "This model's provider suggests code mode only",
+    "settings.codeMode.modelHintOn": "This model's provider suggests code mode",
+    "settings.codeMode.saved": "Code mode set to {mode}",
+    "settings.codeMode.error": "Couldn't save the code mode setting",
+    "settings.codeMode.pinned": "Set by the server (--code-mode)",
+    "settings.codeMode.cacheNote": "Changing it applies from each session's next message and restarts the provider's prompt cache for that session.",
+    "settings.autoTitles": "Session titles",
+    "settings.autoTitles.off": "First message",
+    "settings.autoTitles.on": "Written by the model",
+    "settings.autoTitles.hint": "With “Written by the model”, a session whose first message is long gets a short title (3–6 words, in the message's language) from its own model, asked once after the first answer. That's one small extra request to that model. A title you set yourself is never replaced.",
+    "settings.autoTitles.savedOn": "The model now writes session titles",
+    "settings.autoTitles.savedOff": "Sessions are titled by their first message",
+    "settings.autoTitles.error": "Couldn't save the session title setting",
+    "settings.general.lede": "Language, theme, appearance and the busy-input mode are saved in this browser only.",
+    "settings.theme": "Theme",
+    "theme.light": "Light", // SHORT
+    "theme.dark": "Dark", // SHORT
+    "theme.system": "System", // SHORT
+    "settings.busyHint": "How a message sent with Enter while the agent works is delivered. Same setting as the toggle above the composer.",
+    "settings.restart": "Restart server",
+    "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
+    "settings.about": "About",
+    "about.version": "Version",
+    "about.commit": "Commit",
+    "about.bun": "Bun",
+    "about.noCommit": "(not a git checkout)",
+    "about.loadFailed": "Could not load the version",
+    "settings.restart.button": "Restart", // SHORT
+    "settings.restart.title": "Restart the server?",
+    "settings.restart.confirm": "Restart the server? Answers being written are interrupted and continue after the restart.",
+    "settings.restart.waiting": "Restarting the server…",
+    "settings.restart.timeout": "The server is not back yet. Reload the page in a moment.",
+    "settings.restart.error": "Couldn't restart: {error}",
+    "pill.archived": "Archived", // SHORT
+    "pill.instructions": "Instructions",
+    "session.lastModel": "Last model of this session: {model}",
+
+    // ---- shortcuts
+    // keyboard shortcuts (Stage 2.5u): the ? list
+    "keys.title": "Keyboard shortcuts",
+    "keys.done": "Close", // SHORT
+    "keys.general": "Anywhere",
+    "keys.sessions": "Sessions",
+    "keys.composer": "Message box",
+    "keys.launcher": "Search sessions, projects and actions",
+    "keys.help": "This list",
+    "keys.close": "Close what is open",
+    "keys.jump": "Go to the Nth session in the sidebar",
+    "keys.new": "New session",
+    "keys.find": "Find in session",
+    "keys.send": "Send",
+    "keys.newline": "New line",
+    "keys.commands": "Commands (at the start of the box)",
+    "keys.mention": "Mention a file or folder",
+    "keys.history": "In an empty box: what you sent before",
+    "keys.stop": "Stop the agent while it works",
+
+    // ---- sign-in
+    // sign-in card (inside a provider row)
+    "flow.title": "Sign in to {name}",
+    "flow.open_page": "Open the sign-in page",
+    "flow.device_code": "Enter this code at {uri}",
+    "flow.copy_code": "Copy code",
+    "flow.paste_hint": "Signed in on another device? Paste the final address-bar URL (or the code) here",
+    "flow.recommended": "Recommended when remote",
+    "flow.submit": "Submit",
+    "flow.cancel": "Cancel",
+    "flow.close": "Close",
+    "flow.retry": "Start again",
+    "flow.details": "Details",
+    "flow.done": "Signed in",
+    "flow.waiting": "Waiting…",
+    "flow.answered": "Answered",
+    "flow.secret_hint": "Stored only on the server and never shown again",
+
+    // ---- thinking
+    // thinking levels
+    "think.off": "Off",
+    "think.minimal": "Minimal",
+    "think.low": "Low",
+    "think.medium": "Medium",
+    "think.high": "High",
+    "think.xhigh": "Extra high",
+    "think.max": "Max",
+
+    // ---- topbar
+    // sidebar footer, top bar
+    "status.idle": "Idle", // SHORT
+    "status.working": "Working", // SHORT
+    "status.reconnecting": "Reconnecting…", // SHORT
+    "status.compacting": "Compacting…",
+    "model.unset": "No model set",
+    "model.none": "none",
+    "settings.open": "Settings",
+    "logout": "Sign out",
+    "topbar.menu": "Menu",
+
+    // ---- viewer
     // file viewer (Stage 2.4a): a path opens the file, folder or image
     "viewer.open": "Open {path}",
     "viewer.label": "File viewer",
@@ -777,210 +996,34 @@
     "cmd.expandedSkill": "Skill {name}",
     "err.outside_project": "This path is outside the project",
     "err.no_such_file": "No such file or folder",
-    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
-    "changes.open": "Changes", // SHORT
-    "changes.openCount": "{count, plural, one {Changes: # changed file} other {Changes: # changed files}}",
-    "changes.title": "Changes",
-    "changes.close": "Close", // SHORT
-    "changes.refresh": "Refresh",
-    "changes.back": "Back to the list",
-    "changes.filter": "Show",
-    "changes.all": "All", // SHORT
-    "changes.piOnly": "π only", // SHORT
-    "changes.piOnlyTitle": "Only the files the agent wrote or edited in this session",
-    "changes.loading": "Loading…",
-    "changes.failed": "Couldn't load the changes: {error}",
-    "changes.count": "{count, plural, =0 {No uncommitted changes} one {# uncommitted change} other {# uncommitted changes}}",
-    "changes.countPi": "{count, plural, =0 {No files edited by the agent} one {# file edited by the agent} other {# files edited by the agent}}",
-    "changes.none": "No uncommitted changes",
-    "changes.nonePi": "The agent has not edited any file in this session",
-    "changes.notGit": "Not a git repository: only the files the agent edited are listed",
-    "changes.noCommits": "No commit yet: every file is new",
-    "changes.more": "{count, plural, one {# more changed file is not listed} other {# more changed files are not listed}}",
-    "changes.byPi": "Edited by the agent in this session",
-    "changes.noChange": "no uncommitted change",
-    "changes.masked": "Its path holds a hidden secret value, so it cannot be opened here",
-    "changes.otherSession": "Open this session to view the file",
-    "changes.status.M": "Modified",
-    "changes.status.A": "Added",
-    "changes.status.D": "Deleted",
-    "changes.status.R": "Renamed",
-    "changes.status.new": "New (untracked)",
-    "changes.renamedFrom": "from {path}",
-    "changes.diffFailed": "Couldn't load the diff: {error}",
-    "changes.binary": "Binary file: no text diff",
-    "changes.noDiff": "No text changes",
-    "changes.truncated": "The diff is too long: only its start is shown",
-    "changes.openFile": "Open file", // SHORT
-    "changes.revert": "Revert", // SHORT
-    "changes.revertTitle": "Revert {path}?",
-    "changes.revertBody": "Its uncommitted changes are undone: the file goes back to how the last commit has it.",
-    "changes.revertBodyNew": "It is new since the last commit: the file is deleted.",
-    "changes.revertNote": "The agent is told with a note in the transcript. This can't be undone.",
-    "changes.revertYes": "Revert", // SHORT
-    "changes.revertCancel": "Cancel", // SHORT
-    "changes.reverted": "Reverted {path}",
-    "changes.revertedDeleted": "Reverted {path}: the new file was deleted",
-    "changes.revertFailed": "Couldn't revert it: {error}",
-    "note.file_reverted": "Reverted {path} to the last commit.",
-    "note.file_reverted_deleted": "Reverted {path}: it was new since the last commit and is deleted.",
-    "err.no_such_change": "That file has no uncommitted changes anymore",
-    "err.not_revertible": "This file can't be reverted here ({reason}): use git",
-    "err.git_failed": "git failed. Try again",
-    "deny.renamed": "it was renamed",
-    "deny.conflict": "it has a merge conflict",
-    "deny.folder": "it is a nested repository",
-    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
-    "menu.planOn": "Turn plan mode on",
-    "menu.planOff": "Turn plan mode off",
-    "cmd.plan": "Plan mode: plan first, change nothing",
-    "cmd.plan.args": "[on | off]",
-    "cmd.planArgs": "/plan takes only on or off",
-    "plan.chip": "Plan", // SHORT
-    "plan.chipTitle": "Plan mode: the agent reads and proposes a plan; nothing changes until you approve it",
-    "plan.on": "Plan mode: the agent reads and proposes a plan; nothing changes until you approve it.",
-    "plan.ready": "The plan is ready. Approving turns plan mode off and the agent carries the plan out.",
-    "plan.turnOff": "Turn off", // SHORT
-    "plan.keep": "Keep planning", // SHORT
-    "plan.approve": "Approve plan", // SHORT
-    "plan.keepHint": "Send your feedback on the plan; plan mode stays on",
-    "plan.turnedOn": "Plan mode is on",
-    "plan.turnedOff": "Plan mode is off",
-    "plan.failed": "Couldn't change plan mode: {error}",
-    "plan.approveFailed": "Couldn't approve the plan: {error}",
-    "err.plan_off": "Plan mode is not on",
-    "err.not_supervised": "The server was not started with piayn serve --supervise, so it can't restart from here",
-    // find in session (Stage 2.5i): #find, Ctrl+F / ⌘F, the session menu, GET /api/sessions/:id/search
-    "find.open": "Find in session",
-    "find.label": "Find in this session",
-    "find.placeholder": "Find in messages, commands, files…",
-    "find.prev": "Older match (Enter)",
-    "find.next": "Newer match (Shift+Enter)",
-    "find.close": "Close find (Esc)",
-    "find.searching": "Searching…", // SHORT
-    "find.none": "No matches", // SHORT
-    "find.count": "{index} of {total}", // SHORT
-    "find.total": "{count, plural, one {# match} other {# matches}}", // SHORT
-    "find.newest": "The newest {count} can be stepped through",
-    "find.failed": "Couldn't search: {error}",
-    "find.badQuery": "Type 1 to {max} characters to find",
-    "find.notShown": "Not in the loaded history", // SHORT
-    "find.you": "You",
-    "find.pi": "π",
-    "find.thinking": "Thinking",
-    "find.note": "Note",
-    "find.tool": "Tool",
-    // "done when" goals (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, the goal notes
-    "menu.goal": "Done when…",
-    "cmd.until": "Keep going until a check command passes, such as bun test (5 checks at most)",
-    "cmd.until.args": "[command]",
-    "goal.chip": "Until: {command}", // SHORT
-    "goal.chipTries": "Until ({tries}/{max}): {command}", // SHORT
-    "goal.chipChecking": "Checking: {command}", // SHORT
-    "goal.chipTitle": "Done when {command} passes: it runs after each answer, and while it fails the agent keeps going ({tries} of {max} checks used). Click to change or drop it.",
-    "goal.title": "Done when — {title}",
-    "goal.lead": "After each of the agent's answers, this command runs in the session's folder (in the sandbox). Exit code 0: done. Otherwise the agent gets the end of its output and keeps going, 5 checks at most.",
-    "goal.leadDrop": "Leave it empty to drop the goal. Stop drops it too.",
-    "goal.leadStop": "Stop drops the goal.",
-    "goal.label": "Check command",
-    "goal.placeholder": "bun test",
-    "goal.save": "Set goal", // SHORT
-    "goal.set": "The agent keeps going until {command} passes",
-    "goal.dropped": "Goal dropped",
-    "err.bad_goal": "Say which command has to pass, such as bun test",
-    "err.goal_secret": "The command holds a secret value",
-    "err.goal_masked": "Hidden parts ([REDACTED]) are still in the command; type the real values again or remove them, then save",
-    "note.goal_set": "Goal: keep going until {command} passes ({max, plural, one {# check} other {# checks}} at most).",
-    "note.goal_dropped": "Dropped the goal {command}.",
-    "note.goal_met": "{command} passes (check {tries} of {max}): the goal is met.",
-    "note.goal_gave_up": "{command} still fails after {max, plural, one {# check} other {# checks}}: stopped checking.",
-    "note.goal_failed": "{command} failed (exit code {code}, check {tries} of {max}); the agent keeps going.",
-    "note.goal_cut_off": "{command} was cut off by a server restart (check {tries} of {max}); it runs again after the next answer.",
-    "note.goal_output": "Show the output", // SHORT
-    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
-    "menu.schedules": "Scheduled messages…",
-    "cmd.schedule": "Send a message later or on repeat, such as in 30m check the build",
-    "cmd.schedule.args": "[when message]",
-    "sched.mark": "Scheduled", // SHORT
-    "sched.chip": "{count} scheduled", // SHORT
-    "sched.chipTitle": "{count, plural, one {# scheduled message waits} other {# scheduled messages wait}}. Click to see or cancel them.",
-    "sched.title": "Scheduled messages — {title}",
-    "sched.lead": "At its time, the message goes to this session as your next message (queued while the agent works), also with the browser closed and after a server restart.",
-    "sched.help": "Say when first: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, or every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00. Times are in your time zone.",
-    "sched.none": "Nothing is scheduled.",
-    "sched.label": "New: when, then the message",
-    "sched.placeholder": "in 30m check the build",
-    "sched.add": "Schedule", // SHORT
-    "sched.cancel": "Delete", // SHORT
-    "sched.cancelOne": "Cancel the scheduled message: {text}",
-    "sched.cancelled": "Scheduled message cancelled",
-    "sched.added": "Scheduled for {next}",
-    "sched.addedRepeat": "Scheduled {repeat}; first on {next}",
-    "sched.whenOnce": "{next}",
-    "sched.whenRepeat": "{repeat} · next {next}",
-    "sched.everyMinutes": "every {count, plural, one {# minute} other {# minutes}}",
-    "sched.everyHours": "every {count, plural, one {# hour} other {# hours}}",
-    "sched.everyDays": "every {count, plural, one {# day} other {# days}}",
-    "sched.daily": "every day at {at}",
-    "sched.weekdays": "weekdays at {at}",
-    "sched.weekends": "weekends at {at}",
-    "sched.days": "{days} at {at}",
-    "err.bad_schedule": "Say when, then the message: in 30m check the build",
-    "err.bad_zone": "Your browser's time zone is not known to the server",
-    "err.bad_when": "Say when first: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
-    "err.when_too_often": "A schedule can repeat at most every {min} minutes",
-    "err.when_too_far": "A message can be scheduled up to a year ahead",
-    "err.when_passed": "{at} today has passed",
-    "err.when_ambiguous": "Repeat after a time (every 2 days) or at a clock time (every day 8:00), not both",
-    "err.schedule_text_required": "Say what the agent should get, after when",
-    "err.too_many_schedules": "A session can have {max} scheduled messages at most",
-    "err.no_such_schedule": "That scheduled message is gone (sent or cancelled)",
-    "note.schedule_failed": "A scheduled message could not be sent.",
-    "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
 
-    // appearance, the launcher, keyboard shortcuts (Stage 2.5u)
-    "settings.appearance": "Appearance",
-    "appearance.font": "Text size",
-    "appearance.fontS": "Small", // SHORT
-    "appearance.fontM": "Medium", // SHORT
-    "appearance.fontL": "Large", // SHORT
-    "appearance.width": "Content width",
-    "appearance.widthNormal": "Normal", // SHORT
-    "appearance.widthWide": "Wide", // SHORT
-    "appearance.widthFull": "Full", // SHORT
-    "appearance.density": "Density",
-    "appearance.densityComfortable": "Comfortable", // SHORT
-    "appearance.densityCompact": "Compact", // SHORT
-    "launcher.title": "Search sessions, projects and actions",
-    "launcher.button": "Search sessions, projects and actions ({keys})",
-    "launcher.placeholder": "Type to search…",
-    "launcher.results": "Results",
-    "launcher.empty": "Nothing matches",
-    "launcher.move": "move", // SHORT
-    "launcher.open": "open", // SHORT
-    "launcher.close": "close", // SHORT
-    "launcher.prefixes": "> actions · @ sessions · # projects",
-    "launcher.kindSession": "Session", // SHORT
-    "launcher.kindProject": "Project", // SHORT
-    "launcher.kindAction": "Action", // SHORT
-    "launcher.settings": "Settings: {tab}",
-    "launcher.archived": "Archived",
-    "keys.title": "Keyboard shortcuts",
-    "keys.done": "Close", // SHORT
-    "keys.general": "Anywhere",
-    "keys.sessions": "Sessions",
-    "keys.composer": "Message box",
-    "keys.launcher": "Search sessions, projects and actions",
-    "keys.help": "This list",
-    "keys.close": "Close what is open",
-    "keys.jump": "Go to the Nth session in the sidebar",
-    "keys.new": "New session",
-    "keys.find": "Find in session",
-    "keys.send": "Send",
-    "keys.newline": "New line",
-    "keys.commands": "Commands (at the start of the box)",
-    "keys.mention": "Mention a file or folder",
-    "keys.history": "In an empty box: what you sent before",
-    "keys.stop": "Stop the agent while it works",
+    // ---- worktrees
+    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
+    "menu.removeWorktree": "Remove worktree", // SHORT
+    "worktree.option": "Own git worktree",
+    "worktree.optionHint": "New sessions get a git worktree and branch of their own, so several can work in parallel without overwriting each other",
+    "worktree.pillTitle": "Works in its own git worktree · branch {branch}",
+    "worktree.branchTitle": "Git branch {branch}",
+    "worktree.detachedTitle": "Detached HEAD · commit {sha} (no branch)",
+    "worktree.removeTitle": "Remove the worktree?",
+    "worktree.removeYes": "Remove", // SHORT
+    "worktree.removeConfirm": "The worktree folder of “{title}” is deleted, with any uncommitted changes in it. The branch {branch} and its commits stay.",
+    "worktree.removed": "Worktree removed; the branch {branch} stays",
+    "worktree.removeFailed": "Could not remove the worktree: {error}",
+    "worktree.fallback": "{error}. Started a normal session in the project folder instead.",
+    "worktree.skipped": "{count, plural, one {# new file was} other {# new files were}} too big to copy into the worktree",
+    "note.worktree_created": "Working in its own git worktree on branch {branch}.",
+    "note.worktree_created_skipped": "Working in its own git worktree on branch {branch}. {count, plural, one {# new file was} other {# new files were}} too big to copy.",
+    "note.worktree_removed": "Removed the worktree; the branch {branch} stays, and the session works in the project folder again.",
+    "err.worktree_unavailable": "This project can't have a worktree: {reason}",
+    "err.worktree_failed": "Could not make the worktree",
+    "err.worktree_remove_failed": "Could not remove the worktree",
+    "err.no_worktree": "This session has no worktree",
+    "err.session_busy": "The session is working: stop it first",
+    "err.bad_worktree": "Invalid worktree option",
+    "deny.not_git": "Not a git repository",
+    "deny.not_toplevel": "Not the top folder of its git repository",
+    "deny.not_main": "Its .git is not a folder (a worktree or submodule of another repository)",
+    "deny.no_commits": "The repository has no commits yet",
   };
 })(typeof window !== "undefined" ? window : globalThis);

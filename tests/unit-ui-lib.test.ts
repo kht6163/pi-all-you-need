@@ -610,12 +610,13 @@ describe("i18n (web UI languages)", () => {
     expect(I18N.locale()).toBe("ko"); // the source locale under bun (no navigator.languages, no localStorage)
   });
 
-  test("parity: every locale has exactly ko's keys (same order), string values, the same placeholders and valid plurals", () => {
+  test("parity: every locale has exactly ko's keys (as a set), string values, the same placeholders and valid plurals", () => {
     const keys = Object.keys(KO);
     expect(keys.length).toBeGreaterThan(200);
     for (const l of I18N_LOCALES) {
       const d = dicts[l];
-      expect(Object.keys(d)).toEqual(keys);
+      // order-free (sections keep the files aligned; see the next test): a failure names the key, not the whole list
+      expect([l, keys.filter((k) => !Object.hasOwn(d, k)), Object.keys(d).filter((k) => !Object.hasOwn(KO, k))]).toEqual([l, [], []]);
       for (const k of keys) {
         expect(typeof d[k]).toBe("string");
         expect([l, k, [...placeholders(d[k])].sort()]).toEqual([l, k, [...placeholders(KO[k])].sort()]);
@@ -628,6 +629,34 @@ describe("i18n (web UI languages)", () => {
     }
     // en is a real translation: no Hangul left in it (ja / zh-CN hold English placeholders until translated)
     for (const k of keys) if (k !== "lang.name") expect([k, /[가-힣]/.test(dicts.en[k])]).toEqual([k, false]);
+  });
+
+  test("source: no key written twice in a file; the same '// ---- <feature>' sections (sorted) with the same keys in every locale", () => {
+    /** A dictionary file's sections, in file order: [name, keys]. Read as text: a repeated key parses (the later wins). */
+    const sectionsOf = (src: string) => {
+      const out: [string, string[]][] = [];
+      for (const m of src.matchAll(/^ *(?:\/\/ ---- (.*)|"([^"]+)":)/gm)) {
+        if (m[1] !== undefined) out.push([m[1], []]);
+        else if (out.length) out.at(-1)![1].push(m[2]);
+        else out.push(["(before the first section)", [m[2]]]);
+      }
+      return out;
+    };
+    const sections = (l: string) => sectionsOf(publicSource(`i18n/${l}.js`));
+    // the reader itself: keys before any section and repeated keys are kept, so the checks below see them
+    expect(sectionsOf(`    "a.b": "0",\n    // ---- x\n    "x.y": "1", // SHORT\n    "x.y": "2",\n`)).toEqual([["(before the first section)", ["a.b"]], ["x", ["x.y", "x.y"]]]);
+    const ko = sections("ko");
+    const names = ko.map(([n]) => n);
+    expect(names.length).toBeGreaterThan(20);
+    for (const n of names) expect([n, /^[a-z][a-z0-9-]*$/.test(n)]).toEqual([n, true]);
+    expect(names).toEqual([...new Set(names)].sort()); // unique, in byte order: a new feature's section has one place
+    for (const l of I18N_LOCALES) {
+      const s = sections(l), all = s.flatMap(([, ks]) => ks);
+      expect([l, all.filter((k, i) => all.indexOf(k) !== i)]).toEqual([l, []]);
+      expect([l, all.length]).toEqual([l, Object.keys(dicts[l]).length]); // every key line was seen
+      expect([l, s.map(([n]) => n)]).toEqual([l, names]);
+      s.forEach(([n, ks], i) => expect([l, n, [...ks].sort()]).toEqual([l, n, [...ko[i][1]].sort()]));
+    }
   });
 
   test("t(): placeholders, numbers per locale, ICU-lite plurals, fallback (locale -> ko -> key)", () => {
@@ -724,9 +753,11 @@ describe("i18n (web UI languages)", () => {
     const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
     expect(htmlKeys.length).toBeGreaterThan(50);
     for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
-    const PREFIX = /^(login|sidebar|session|search|archived|sessions|group|time|menu|rename|archive|unarchive|delete|status|foot|model|provider|theme|topbar|pill|empty|chip|chat|queue|code|tool|diff|composer|send|stop|esc|setup|att|upload|error|meter|pv|lang|prov|flow|think|err|warn|project|picker|deny|color|settings|ctx|answer|thinking|log|export|live|note|worktree|fork|viewer|changes|cmd|plan|goal|sched)\.[\w.]+$/;
+    // a dotted literal whose first segment is a dictionary namespace (derived from ko's keys: a new namespace is covered)
+    const NAMESPACES = new Set(Object.keys(KO).map((k) => k.split(".")[0]));
+    const isKey = (x: string) => /^[a-z]\w*\.[\w.]+$/.test(x) && NAMESPACES.has(x.split(".")[0]);
     for (const f of ["public/app.js", "public/lib.js"]) {
-      const lits = [...readFileSync(join(ROOT, f), "utf8").matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter((x) => PREFIX.test(x));
+      const lits = [...readFileSync(join(ROOT, f), "utf8").matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter(isKey);
       expect(lits.length).toBeGreaterThan(20);
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }

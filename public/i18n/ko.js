@@ -2,7 +2,9 @@
 // keys; a key missing there falls back to this file, and a key missing here shows as the key itself.
 //
 // FORMAT (for translators)
-// - One flat object of "namespace.name": "text" pairs. Keep the keys and their order; translate only the values.
+// - One flat object of "namespace.name": "text" pairs in "// ---- <feature>" sections. Keep every key in its section;
+//   translate only the values. Every locale has the same sections in the same order (by name) and, in each, the same
+//   keys (keep ko's order within a section; the tests compare them as sets).
 // - Placeholders: {name} is replaced at run time (numbers are formatted for the locale: 1234 -> "1,234"). Keep every
 //   placeholder of the Korean value, with the same name; you may move it within the sentence. Unknown names stay as
 //   written, so a typo shows up as a literal "{nmae}".
@@ -14,144 +16,118 @@
 // - "lang.name" is the language's own name in its own script (shown in the language picker) — never translated.
 // - Keys marked SHORT below are buttons, badges or status words that must fit narrow phone widths: keep them to about
 //   12 characters (6 CJK characters). pv.help.p1 must keep its {path} placeholder (the code element goes there).
-// - Tests (tests/unit-ui-lib.test.ts) check that every locale has exactly these keys and the same placeholders per key.
+//
+// ADDING KEYS (for developers)
+// - A new feature adds its own "// ---- <feature>" section (a lowercase name: a-z, 0-9, "-") at its alphabetical place
+//   (byte order), in all four files, with the same keys. Never append at the end of the file; add to another section
+//   only when you change that feature. A key appears once per file.
+// - Tests (tests/unit-ui-lib.test.ts) check that every locale has exactly these keys (as a set), the same sections with
+//   the same keys in each, no key written twice in a file (a repeated key would parse; the later value would win), the
+//   same placeholders per key, and that every key the UI names exists.
 "use strict";
 (function (root) {
   (root.PiaynLocales = root.PiaynLocales || {}).ko = {
-    "lang.name": "한국어",
-    "lang.label": "언어",
+    // ---- appearance
+    // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
+    "settings.appearance": "화면",
+    "appearance.font": "글자 크기",
+    "appearance.fontS": "작게", // SHORT
+    "appearance.fontM": "보통", // SHORT
+    "appearance.fontL": "크게", // SHORT
+    "appearance.width": "내용 폭",
+    "appearance.widthNormal": "보통", // SHORT
+    "appearance.widthWide": "넓게", // SHORT
+    "appearance.widthFull": "화면 전체", // SHORT
+    "appearance.density": "간격",
+    "appearance.densityComfortable": "여유 있게", // SHORT
+    "appearance.densityCompact": "촘촘하게", // SHORT
 
-    // login
-    "login.tokenPlaceholder": "로그인 토큰 (piayn token)",
-    "login.tokenLabel": "로그인 토큰",
-    "login.submit": "로그인", // SHORT
-    "login.failed": "로그인하지 못했어요",
-    "login.invalidToken": "토큰이 올바르지 않아요",
-    "login.tooMany": "시도가 너무 많아요. 1분 뒤에 다시 시도하세요",
+    // ---- attachments
+    "att.label": "파일 첨부",
+    "att.title": "파일 첨부 (붙여넣기·끌어다 놓기도 돼요)",
+    "att.titleNoVision": "파일 첨부 (이 모델은 이미지를 볼 수 없어 경로만 전달돼요)",
+    "att.reading": "준비 중…",
+    "att.uploading": "업로드 중 {percent}%",
+    "att.retry": "다시 시도",
+    "att.retryLabel": "다시 시도: {name}",
+    "att.remove": "첨부 빼기 (파일은 작업 폴더에 남아요)",
+    "att.removeLabel": "첨부 빼기: {name}",
+    "att.noProvider": "프로바이더가 설정되지 않아 첨부할 수 없어요",
+    "att.sessionFailed": "세션을 만들지 못했어요: {error}",
+    "att.loginRequired": "로그인이 필요해요",
+    "att.notSent": "{name} · 이미지가 모델에 전달되지 않았어요",
+    "upload.err.too_large": "파일이 너무 커요 (최대 10MB)",
+    "upload.err.secret": "서버의 비밀 값이 들어 있어 거부됐어요",
+    "upload.err.unscannable": "비밀 값 검사를 끝낼 수 없어 거부됐어요",
+    "upload.err.too_many": "이 세션의 첨부 파일이 너무 많아요 (최대 200개)",
+    "upload.err.too_many_attachments": "한 메시지에 최대 10개까지 첨부할 수 있어요",
+    "upload.err.busy": "업로드가 몰려 있어요. 잠시 후 다시 시도하세요",
+    "upload.err.not_found": "첨부 파일을 찾을 수 없어요 (삭제되었거나 바뀌었어요)",
+    "upload.err.not_plain": "uploads 폴더가 일반 폴더가 아니에요",
+    "upload.err.bad_data": "파일을 읽지 못했어요",
+    "upload.err.bad_attachment": "첨부 정보가 올바르지 않아요",
+    "upload.err.exists": "같은 이름의 파일이 너무 많아요",
+    "upload.err.network": "네트워크 오류로 업로드하지 못했어요",
+    "upload.err.fs": "서버에 파일을 저장하지 못했어요 (서버 로그 확인)",
+    "upload.failed": "업로드 실패 ({detail})",
+    "error.unknown": "알 수 없는 오류",
 
-    // sidebar, session list
-    "sidebar.label": "세션",
-    "sidebar.close": "사이드바 닫기",
-    "session.new": "새 세션",
-    "session.nameLabel": "세션 이름",
-    "search.placeholder": "세션 검색",
-    "sessions.label": "세션 목록",
-    "sessions.noMatch": "일치하는 세션이 없어요",
-    "sessions.noArchived": "보관된 세션이 없어요",
-    "sessions.working": "작업 중",
-    "sessions.unread": "새 답변",
-    "group.today": "오늘",
-    "group.yesterday": "어제",
-    "group.week": "지난 7일",
-    "group.older": "이전",
-    "group.archived": "보관된 세션",
-    "time.justNow": "방금", // SHORT
-    "time.yesterdayAt": "어제 {time}",
-    "menu.label": "세션 메뉴",
-    "menu.rowLabel": "{title} 메뉴",
-    "menu.rename": "이름 바꾸기",
-    "menu.archive": "보관", // SHORT
-    "menu.unarchive": "보관 해제", // SHORT
-    "menu.delete": "삭제", // SHORT
-    "menu.instructions": "지시사항",
-    "menu.compact": "컨텍스트 요약",
-    "menu.reset": "새 컨텍스트",
-    "session.checkFailed": "세션 #{id} 상태를 확인하지 못했어요 ({error}). 다시 연결을 시도합니다.",
-    "archived.loadFailed": "보관된 세션을 불러오지 못했어요: {error}",
-    "rename.failed": "이름을 바꾸지 못했어요: {error}",
-    "rename.err.title_required": "이름을 입력하세요",
-    "rename.err.title_too_long": "이름이 너무 길어요 (최대 {max}자)",
-    "rename.err.title_unscannable": "이름의 비밀 값 검사를 끝낼 수 없어요",
-    "archive.failed": "보관하지 못했어요: {error}",
-    "unarchive.failed": "보관을 해제하지 못했어요: {error}",
-    "archive.done": "\"{title}\" 세션을 보관했어요.",
-    "archive.undo": "실행 취소", // SHORT
-    "delete.title": "세션을 삭제할까요?",
-    "delete.confirm": "\"{title}\" 세션을 삭제할까요? 목록에서 사라지고 다시 열 수 없어요. (기록은 서버 데이터 파일에 남아요)",
-    "delete.confirmBusy": "\"{title}\" 세션을 삭제할까요? 목록에서 사라지고 다시 열 수 없어요. 진행 중인 작업은 중지돼요. (기록은 서버 데이터 파일에 남아요)",
-    "delete.failed": "삭제하지 못했어요: {error}",
-    "session.deleted": "이 세션은 삭제되었어요.",
+    // ---- changes
+    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
+    "changes.open": "변경 사항", // SHORT
+    "changes.openCount": "{count, plural, other {변경 사항: 바뀐 파일 #개}}",
+    "changes.title": "변경 사항",
+    "changes.close": "닫기", // SHORT
+    "changes.refresh": "새로고침",
+    "changes.back": "목록으로",
+    "changes.filter": "보기",
+    "changes.all": "전체", // SHORT
+    "changes.piOnly": "π만", // SHORT
+    "changes.piOnlyTitle": "이 세션에서 에이전트가 쓰거나 편집한 파일만",
+    "changes.loading": "불러오는 중…",
+    "changes.failed": "변경 사항을 불러오지 못했어요: {error}",
+    "changes.count": "{count, plural, =0 {커밋하지 않은 변경이 없어요} other {커밋하지 않은 변경 #개}}",
+    "changes.countPi": "{count, plural, =0 {에이전트가 편집한 파일이 없어요} other {에이전트가 편집한 파일 #개}}",
+    "changes.none": "커밋하지 않은 변경이 없어요",
+    "changes.nonePi": "이 세션에서 에이전트가 편집한 파일이 없어요",
+    "changes.notGit": "git 저장소가 아니에요. 에이전트가 편집한 파일만 보여요",
+    "changes.noCommits": "아직 커밋이 없어요. 모든 파일이 새 파일이에요",
+    "changes.more": "{count, plural, other {바뀐 파일 #개는 목록에 없어요}}",
+    "changes.byPi": "이 세션에서 에이전트가 편집함",
+    "changes.noChange": "커밋하지 않은 변경 없음",
+    "changes.masked": "경로에 숨긴 비밀 값이 있어서 여기서 열 수 없어요",
+    "changes.otherSession": "이 세션을 열어야 파일을 볼 수 있어요",
+    "changes.status.M": "수정됨",
+    "changes.status.A": "추가됨",
+    "changes.status.D": "삭제됨",
+    "changes.status.R": "이름 바뀜",
+    "changes.status.new": "새 파일(추적 안 됨)",
+    "changes.renamedFrom": "{path}에서",
+    "changes.diffFailed": "diff를 불러오지 못했어요: {error}",
+    "changes.binary": "바이너리 파일이라 텍스트 diff가 없어요",
+    "changes.noDiff": "텍스트 변경이 없어요",
+    "changes.truncated": "diff가 너무 길어서 앞부분만 보여요",
+    "changes.openFile": "파일 열기", // SHORT
+    "changes.revert": "되돌리기", // SHORT
+    "changes.revertTitle": "{path}를 되돌릴까요?",
+    "changes.revertBody": "커밋하지 않은 변경을 취소해요. 파일이 마지막 커밋 상태로 돌아가요.",
+    "changes.revertBodyNew": "마지막 커밋 뒤에 새로 생긴 파일이라 삭제돼요.",
+    "changes.revertNote": "에이전트에게는 대화 기록의 메모로 알려요. 되돌린 뒤에는 취소할 수 없어요.",
+    "changes.revertYes": "되돌리기", // SHORT
+    "changes.revertCancel": "취소", // SHORT
+    "changes.reverted": "{path}를 되돌렸어요",
+    "changes.revertedDeleted": "{path}를 되돌렸어요. 새 파일은 삭제했어요",
+    "changes.revertFailed": "되돌리지 못했어요: {error}",
+    "note.file_reverted": "{path}를 마지막 커밋 상태로 되돌렸어요.",
+    "note.file_reverted_deleted": "{path}를 되돌렸어요. 마지막 커밋 뒤에 새로 생긴 파일이라 삭제했어요.",
+    "err.no_such_change": "그 파일에는 이제 커밋하지 않은 변경이 없어요",
+    "err.not_revertible": "이 파일은 여기서 되돌릴 수 없어요({reason}). git을 쓰세요",
+    "err.git_failed": "git이 실패했어요. 다시 시도하세요",
+    "deny.renamed": "이름이 바뀐 파일이에요",
+    "deny.conflict": "병합 충돌이 있어요",
+    "deny.folder": "중첩된 저장소예요",
 
-    // sidebar footer, top bar
-    "status.idle": "대기", // SHORT
-    "status.working": "작업 중", // SHORT
-    "status.reconnecting": "재연결 중…", // SHORT
-    "status.compacting": "요약 중…",
-    "model.unset": "모델 미설정",
-    "model.none": "없음",
-    "settings.open": "설정",
-    "logout": "로그아웃",
-    "topbar.menu": "메뉴",
-
-    // settings dialog (the gear in the sidebar footer)
-    "settings.title": "설정",
-    "settings.close": "설정 닫기",
-    "settings.tabs": "설정 항목",
-    "settings.providers": "프로바이더", // SHORT
-    "settings.models": "모델", // SHORT
-    "settings.general": "일반", // SHORT
-    "settings.models.lede": "새 세션과 기본값을 따르는 세션이 쓰는 모델이에요. 세션마다 다른 모델은 입력창의 모델 칩에서 고를 수 있어요.",
-    "settings.models.default": "기본 모델",
-    "settings.models.none": "기본 모델이 정해지지 않았어요",
-    "settings.models.thinking": "기본 추론 수준",
-    "settings.models.thinkingHint": "추론을 지원하는 모델에서만 쓰여요",
-    "settings.models.noThinking": "이 모델은 추론 수준을 고를 수 없어요",
-    "settings.models.thinkingSaved": "기본 추론 수준을 {level}(으)로 바꿨어요",
-    "settings.codeMode": "코드 모드",
-    "settings.codeMode.off": "끄기",
-    "settings.codeMode.on": "켜기 (기존 도구와 함께)",
-    "settings.codeMode.only": "코드 모드만",
-    "settings.codeMode.auto": "모델 설정 따르기",
-    "settings.codeMode.hint.off": "모델이 read, write, edit, bash를 하나씩 호출해요.",
-    "settings.codeMode.hint.on": "모델이 여러 도구를 한 번에 호출하는 짧은 JavaScript 스크립트도 쓸 수 있어요. 도구는 그대로 프로젝트 샌드박스에서 같은 비밀값 검사를 거쳐 실행돼요.",
-    "settings.codeMode.hint.only": "모델에는 스크립트 도구만 주어지고 모든 도구 호출이 스크립트를 거쳐요. 이 방식에 맞춰진 모델(Codex 계열)에 가장 잘 맞아요. 이 모드에서는 모델이 이미지 파일을 볼 수 없어요.",
-    "settings.codeMode.hint.auto": "모델별 힌트를 따라요: 제공자가 코드 모드 전용으로 표시한 모델은 \"코드 모드만\", 코드 모드로 표시한 모델은 \"켜기\", 나머지는 끄기. CLIProxyAPI는 모든 모델을 코드 모드 전용으로 표시해요.",
-    "settings.codeMode.modelHint": "이 모델의 제공자는 코드 모드 전용을 권장해요",
-    "settings.codeMode.modelHintOn": "이 모델의 제공자는 코드 모드를 권장해요",
-    "settings.codeMode.saved": "코드 모드를 바꿨어요: {mode}",
-    "settings.codeMode.error": "코드 모드 설정을 저장하지 못했어요",
-    "settings.codeMode.pinned": "서버 옵션(--code-mode)으로 고정돼 있어요",
-    "settings.codeMode.cacheNote": "변경은 각 세션의 다음 메시지부터 적용되고, 그 세션의 프롬프트 캐시가 새로 시작돼요.",
-    "settings.autoTitles": "세션 제목",
-    "settings.autoTitles.off": "첫 메시지",
-    "settings.autoTitles.on": "모델이 짓기",
-    "settings.autoTitles.hint": "‘모델이 짓기’를 켜면, 첫 메시지가 긴 세션은 첫 답변 뒤에 그 세션의 모델에게 짧은 제목(3–6 단어, 메시지의 언어로)을 한 번 물어봐요. 그 모델로 작은 요청이 하나 더 나가요. 직접 바꾼 제목은 바꾸지 않아요.",
-    "settings.autoTitles.savedOn": "이제 모델이 세션 제목을 지어요",
-    "settings.autoTitles.savedOff": "세션 제목은 첫 메시지로 정해요",
-    "settings.autoTitles.error": "세션 제목 설정을 저장하지 못했어요",
-    "settings.general.lede": "언어, 테마, 화면, 작업 중 입력 방식은 이 브라우저에만 저장돼요.",
-    "settings.theme": "테마",
-    "theme.light": "라이트", // SHORT
-    "theme.dark": "다크", // SHORT
-    "theme.system": "시스템", // SHORT
-    "settings.busyHint": "에이전트가 일하는 동안 Enter로 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
-    "settings.restart": "서버 다시 시작",
-    "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
-    "settings.about": "정보",
-    "about.version": "버전",
-    "about.commit": "커밋",
-    "about.bun": "Bun",
-    "about.noCommit": "(git 체크아웃이 아님)",
-    "about.loadFailed": "버전을 불러오지 못했어요",
-    "settings.restart.button": "다시 시작",
-    "settings.restart.title": "서버를 다시 시작할까요?",
-    "settings.restart.confirm": "서버를 다시 시작할까요? 작성 중인 답변은 잠깐 끊겼다가 다시 시작한 뒤 이어져요.",
-    "settings.restart.waiting": "서버를 다시 시작하는 중이에요…",
-    "settings.restart.timeout": "서버가 아직 돌아오지 않았어요. 잠시 뒤에 페이지를 새로 고치세요.",
-    "settings.restart.error": "다시 시작하지 못했어요: {error}",
-    "pill.archived": "보관됨", // SHORT
-    "pill.instructions": "지시사항",
-    "session.lastModel": "이 세션의 마지막 모델: {model}",
-
-    // empty state
-    "empty.title": "무엇을 할까?",
-    "empty.noModel": "모델이 설정되지 않았어요",
-    "empty.setupCta": "프로바이더 설정하기",
-    "chip.summarize": "이 저장소 구조 요약해줘",
-    "chip.fixTests": "실패하는 테스트 찾아서 고쳐줘",
-    "chip.readmeInstall": "README에 설치 방법 추가",
-    "chip.reviewCommits": "최근 커밋 변경점 리뷰",
-
+    // ---- chat
     // chat log
     "chat.thinking": "생각 중…",
     "live.working": "작업 중…",
@@ -232,97 +208,7 @@
     "diff.label": "변경 내용",
     "diff.more": "… {count, plural, other {#줄 더}}",
 
-    // composer
-    "composer.placeholder": "메시지를 입력하세요",
-    "composer.label": "메시지",
-    "composer.attachments": "첨부 파일",
-    "composer.hint": "Enter 전송 · Shift+Enter 줄바꿈",
-    "composer.busySteer": "작업 중 · 보내면 다음 단계에 반영돼요",
-    "composer.busyFollowUp": "작업 중 · 보내면 끝난 뒤 실행돼요",
-    "composer.pasteHint": "붙여 넣은 긴 글은 [Pasted #…] 자리에 원문 그대로 들어가 전송돼요",
-    "composer.pasteNotKept": "이 브라우저에 공간이 없어 붙여 넣은 글은 새로고침하면 사라져요",
-    "chat.showMore": "더 보기",
-    "chat.showLess": "접기",
-    "send": "전송",
-    "send.waitUpload": "업로드가 끝나면 보낼 수 있어요",
-    "send.fixFailed": "실패한 첨부를 빼거나 다시 시도하세요",
-    "send.noProvider": "프로바이더가 설정되지 않아 보낼 수 없어요",
-    "send.kept": "{message} (입력한 내용은 그대로 있어요)",
-    "send.failed": "전송 실패: {error} (입력한 내용과 첨부 파일은 그대로 있어요)",
-    "send.imagesSkipped": "이 모델은 이미지를 지원하지 않아 파일 경로만 전달했어요",
-    "send.modelUnavailable": "선택한 모델({model})을 CLIProxyAPI가 제공하지 않아요",
-    "send.blockReason": "프로바이더를 먼저 설정하세요",
-    "send.err.message_too_large": "메시지가 너무 길어요. 나눠서 보내세요",
-    "send.err.text_required": "보낼 내용이 없어요",
-    "send.err.bad_json_body": "서버가 요청을 읽지 못했어요",
-    "send.err.input_unscannable": "메시지가 너무 커서 비밀 값 검사를 끝낼 수 없어요. 나눠서 보내세요",
-    "send.err.queue_full": "대기열이 가득 찼어요 (최대 {max}개). 기다리거나 일부를 취소하세요",
-
-    // notes the server adds to the chat
-    "note.model_error": "모델 오류: {message}",
-    "note.aborted": "중지했어요",
-    "note.resumed": "서버가 다시 시작되어 답변이 끊겼어요. 답변을 다시 요청했어요",
-    "note.cut_off": "답변이 중간에 끊겼어요. 다시 시도하지 않았어요",
-    "note.compaction": "이전 메시지를 요약했어요",
-    "note.reset": "새 컨텍스트로 시작했어요",
-    "note.reset_handoff": "새 컨텍스트로 시작했어요. 이어받은 메모:",
-    "note.compaction_summary": "요약 보기",
-    "stop": "정지",
-    "stop.withQueue": "정지 (대기 중인 메시지도 취소돼요)",
-    "stop.failed": "정지 실패: {error}",
-    "queue.groupLabel": "작업 중에 보낼 때",
-    "queue.steer": "끼어들기", // SHORT
-    "queue.steerTitle": "지금 작업 중간(다음 도구 실행 뒤)에 바로 전달해요",
-    "queue.followUp": "대기열", // SHORT
-    "queue.followUpTitle": "지금 작업이 끝난 뒤 차례대로 실행해요",
-    "queue.cancelAll": "모두 취소", // SHORT
-    "queue.count": "{count, plural, other {대기 중 #개}}",
-    "esc.hint": "Esc를 한 번 더 누르면 정지",
-    "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개도 취소돼요)}}",
-    "setup.bar": "프로바이더가 설정되지 않아 메시지를 보낼 수 없어요.",
-    "setup.link": "설정하기", // SHORT
-
-    // attachments
-    "att.label": "파일 첨부",
-    "att.title": "파일 첨부 (붙여넣기·끌어다 놓기도 돼요)",
-    "att.titleNoVision": "파일 첨부 (이 모델은 이미지를 볼 수 없어 경로만 전달돼요)",
-    "att.reading": "준비 중…",
-    "att.uploading": "업로드 중 {percent}%",
-    "att.retry": "다시 시도",
-    "att.retryLabel": "다시 시도: {name}",
-    "att.remove": "첨부 빼기 (파일은 작업 폴더에 남아요)",
-    "att.removeLabel": "첨부 빼기: {name}",
-    "att.noProvider": "프로바이더가 설정되지 않아 첨부할 수 없어요",
-    "att.sessionFailed": "세션을 만들지 못했어요: {error}",
-    "att.loginRequired": "로그인이 필요해요",
-    "att.notSent": "{name} · 이미지가 모델에 전달되지 않았어요",
-    "upload.err.too_large": "파일이 너무 커요 (최대 10MB)",
-    "upload.err.secret": "서버의 비밀 값이 들어 있어 거부됐어요",
-    "upload.err.unscannable": "비밀 값 검사를 끝낼 수 없어 거부됐어요",
-    "upload.err.too_many": "이 세션의 첨부 파일이 너무 많아요 (최대 200개)",
-    "upload.err.too_many_attachments": "한 메시지에 최대 10개까지 첨부할 수 있어요",
-    "upload.err.busy": "업로드가 몰려 있어요. 잠시 후 다시 시도하세요",
-    "upload.err.not_found": "첨부 파일을 찾을 수 없어요 (삭제되었거나 바뀌었어요)",
-    "upload.err.not_plain": "uploads 폴더가 일반 폴더가 아니에요",
-    "upload.err.bad_data": "파일을 읽지 못했어요",
-    "upload.err.bad_attachment": "첨부 정보가 올바르지 않아요",
-    "upload.err.exists": "같은 이름의 파일이 너무 많아요",
-    "upload.err.network": "네트워크 오류로 업로드하지 못했어요",
-    "upload.err.fs": "서버에 파일을 저장하지 못했어요 (서버 로그 확인)",
-    "upload.failed": "업로드 실패 ({detail})",
-    "error.unknown": "알 수 없는 오류",
-
-    // usage meter (top bar)
-    "meter.text": "입력 {input} · 출력 {output}",
-    "meter.cache": "캐시 {tokens}",
-    "meter.ctx": "컨텍스트 {used} / {window} 토큰 ({pct}) · 마지막 응답 기준, 이후 메시지는 추정",
-    "meter.ctxUnknown": "컨텍스트 약 {used} 토큰 (모델 컨텍스트 크기를 모름)",
-    "meter.compact": "자동 요약: {tokens} 토큰부터",
-    "meter.detail": "입력 {input} · 출력 {output} · 캐시 읽기 {cacheRead} · 캐시 쓰기 {cacheWrite}",
-    "meter.cost": "비용 {cost} (models.json 단가 기준)",
-    "meter.cacheHit": "캐시 적중 {pct} (전체 입력 토큰 중 캐시 읽기)",
-    "meter.clickCompact": "클릭하면 컨텍스트를 지금 요약할 수 있어요",
-
+    // ---- cliproxy
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "CLIProxyAPI 주소와 API 키를 넣으면 쓸 수 있는 모델을 모두 불러와요.",
     "pv.urlLabel": "CLIProxyAPI 주소",
@@ -404,30 +290,225 @@
     "pv.err.network": "piayn 서버에 연결하지 못했어요",
     "pv.err.generic": "모델 목록을 불러오지 못했어요 ({code})",
 
-    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
-    "err.login_busy": "다른 로그인이 진행 중이에요. 끝내거나 취소한 뒤 다시 시도하세요",
-    "err.unknown_provider": "알 수 없는 프로바이더예요",
-    "err.login_unsupported": "이 프로바이더는 이 방식의 로그인을 지원하지 않아요",
-    "err.flow_gone": "로그인 세션이 끝났어요. 다시 시작하세요",
-    "err.prompt_gone": "이미 답한 단계예요",
-    "err.empty_answer": "값을 입력하세요",
-    "err.bad_answer": "입력 형식이 올바르지 않아요 (공백·제어문자 불가, 길이 제한)",
-    "err.bad_field": "입력한 설정값이 올바르지 않아요",
-    "err.login_failed": "로그인하지 못했어요",
-    "err.login_cancelled": "로그인을 취소했어요",
-    "err.login_timeout": "시간이 지나 로그인이 끝났어요",
-    "err.oauth_port_in_use": "서버의 로그인 콜백 포트가 사용 중이에요. 다른 로그인 창을 닫고 다시 시도하세요",
-    "err.env_managed": "서버 환경변수/로컬 자격증명으로 설정돼 있어 여기서 로그아웃할 수 없어요",
-    "err.not_stored": "저장된 로그인이 없어요",
-    "err.credentials_corrupt": "credentials.json을 읽을 수 없어요 (서버 로그 확인)",
-    "err.credentials_fs": "자격증명을 저장하지 못했어요 (서버 로그 확인)",
-    "err.unknown_model": "사용할 수 없는 모델이에요. 목록을 새로고침하세요",
-    "err.provider_unconfigured": "이 모델의 프로바이더가 설정되지 않았어요",
-    "err.needs_sign_in": "로그인이 만료됐어요. 프로바이더에서 다시 로그인하세요",
-    "err.model_pinned": "--model로 모델이 고정돼 있어요",
-    "err.bad_thinking": "지원하지 않는 추론 단계예요",
-    "err.model_unavailable": "선택한 모델을 쓸 수 없어요",
-    "err.fs": "설정을 저장하지 못했어요 (서버 로그를 확인하세요)",
+    // ---- composer
+    "composer.placeholder": "메시지를 입력하세요",
+    "composer.label": "메시지",
+    "composer.attachments": "첨부 파일",
+    "composer.hint": "Enter 전송 · Shift+Enter 줄바꿈",
+    "composer.busySteer": "작업 중 · 보내면 다음 단계에 반영돼요",
+    "composer.busyFollowUp": "작업 중 · 보내면 끝난 뒤 실행돼요",
+    "composer.pasteHint": "붙여 넣은 긴 글은 [Pasted #…] 자리에 원문 그대로 들어가 전송돼요",
+    "composer.pasteNotKept": "이 브라우저에 공간이 없어 붙여 넣은 글은 새로고침하면 사라져요",
+    "chat.showMore": "더 보기",
+    "chat.showLess": "접기",
+    "send": "전송",
+    "send.waitUpload": "업로드가 끝나면 보낼 수 있어요",
+    "send.fixFailed": "실패한 첨부를 빼거나 다시 시도하세요",
+    "send.noProvider": "프로바이더가 설정되지 않아 보낼 수 없어요",
+    "send.kept": "{message} (입력한 내용은 그대로 있어요)",
+    "send.failed": "전송 실패: {error} (입력한 내용과 첨부 파일은 그대로 있어요)",
+    "send.imagesSkipped": "이 모델은 이미지를 지원하지 않아 파일 경로만 전달했어요",
+    "send.modelUnavailable": "선택한 모델({model})을 CLIProxyAPI가 제공하지 않아요",
+    "send.blockReason": "프로바이더를 먼저 설정하세요",
+    "send.err.message_too_large": "메시지가 너무 길어요. 나눠서 보내세요",
+    "send.err.text_required": "보낼 내용이 없어요",
+    "send.err.bad_json_body": "서버가 요청을 읽지 못했어요",
+    "send.err.input_unscannable": "메시지가 너무 커서 비밀 값 검사를 끝낼 수 없어요. 나눠서 보내세요",
+    "send.err.queue_full": "대기열이 가득 찼어요 (최대 {max}개). 기다리거나 일부를 취소하세요",
+
+    // ---- empty
+    // empty state
+    "empty.title": "무엇을 할까?",
+    "empty.noModel": "모델이 설정되지 않았어요",
+    "empty.setupCta": "프로바이더 설정하기",
+    "chip.summarize": "이 저장소 구조 요약해줘",
+    "chip.fixTests": "실패하는 테스트 찾아서 고쳐줘",
+    "chip.readmeInstall": "README에 설치 방법 추가",
+    "chip.reviewCommits": "최근 커밋 변경점 리뷰",
+
+    // ---- find
+    // 세션 내 찾기 (Stage 2.5i): #find, Ctrl+F / ⌘F, 세션 메뉴, GET /api/sessions/:id/search
+    "find.open": "세션에서 찾기",
+    "find.label": "이 세션에서 찾기",
+    "find.placeholder": "메시지, 명령, 파일에서 찾기…",
+    "find.prev": "이전 결과 (Enter)",
+    "find.next": "다음 결과 (Shift+Enter)",
+    "find.close": "찾기 닫기 (Esc)",
+    "find.searching": "찾는 중…", // SHORT
+    "find.none": "결과 없음", // SHORT
+    "find.count": "{index}/{total}", // SHORT
+    "find.total": "{count, plural, other {#개 찾음}}", // SHORT
+    "find.newest": "최근 {count}개까지 이동할 수 있어요",
+    "find.failed": "찾지 못했어요: {error}",
+    "find.badQuery": "찾을 말을 1~{max}자로 입력해 주세요",
+    "find.notShown": "불러온 기록에 없어요", // SHORT
+    "find.you": "나",
+    "find.pi": "π",
+    "find.thinking": "생각",
+    "find.note": "알림",
+    "find.tool": "도구",
+
+    // ---- fork
+    // 포크(Stage 2.3e): 답변에서 갈라지는 새 세션, 계보 표시
+    "fork.action": "포크", // SHORT
+    "fork.menu": "이 답변에서 포크",
+    "fork.here": "여기서 포크",
+    "fork.worktree": "별도 git 워크트리",
+    "fork.worktreeHint": "포크가 이 세션의 파일 상태에서 시작하는 자기만의 git 워크트리와 브랜치를 가져요",
+    "fork.from": "“{title}”에서 포크함",
+    "fork.fromGone": "삭제된 세션에서 포크함",
+    "fork.rowTitle": "{title}에서 포크함",
+    "fork.failed": "포크하지 못했어요: {error}",
+    "fork.fallback": "{error}. 워크트리 없이 포크했어요. 포크는 프로젝트 폴더에서 작업해요.",
+    "err.not_forkable": "도구를 호출하지 않은 답변에서만 포크할 수 있어요",
+    "err.no_such_entry": "이 세션에 그 메시지가 없어요",
+    "err.bad_entry": "잘못된 메시지 ID예요",
+
+    // ---- goals
+    // 완료 조건 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 완료 조건 알림
+    "menu.goal": "완료 조건…",
+    "cmd.until": "bun test 같은 검사 명령이 통과할 때까지 계속해요 (최대 5번 검사)",
+    "cmd.until.args": "[명령]",
+    "goal.chip": "완료 조건: {command}", // SHORT
+    "goal.chipTries": "완료 조건 ({tries}/{max}): {command}", // SHORT
+    "goal.chipChecking": "검사 중: {command}", // SHORT
+    "goal.chipTitle": "완료 조건 {command}: 답할 때마다 실행하고, 실패하는 동안 에이전트가 계속 작업해요 ({max}번 중 {tries}번 검사함). 눌러서 바꾸거나 없애요.",
+    "goal.title": "완료 조건 — {title}",
+    "goal.lead": "에이전트가 답할 때마다 이 명령을 세션 폴더에서(샌드박스 안에서) 실행해요. 종료 코드가 0이면 끝이에요. 아니면 에이전트가 출력의 끝부분을 받아 계속 작업해요. 검사는 최대 5번이에요.",
+    "goal.leadDrop": "비워 두면 완료 조건을 없애요. 중지해도 없어져요.",
+    "goal.leadStop": "중지하면 완료 조건이 없어져요.",
+    "goal.label": "검사 명령",
+    "goal.placeholder": "bun test",
+    "goal.save": "설정", // SHORT
+    "goal.set": "완료 조건을 정했어요. 이 명령이 통과할 때까지 에이전트가 계속 작업해요: {command}",
+    "goal.dropped": "완료 조건을 없앴어요",
+    "err.bad_goal": "통과해야 할 명령을 입력해 주세요 (예: bun test)",
+    "err.goal_secret": "명령에 비밀 값이 들어 있어요",
+    "err.goal_masked": "명령에 가려진 부분([REDACTED])이 남아 있어요. 실제 값을 다시 입력하거나 그 부분을 지운 뒤 저장하세요",
+    "note.goal_set": "완료 조건을 정했어요: {command} (통과할 때까지 계속, 최대 {max, plural, other {#번}} 검사).",
+    "note.goal_dropped": "완료 조건을 없앴어요: {command}.",
+    "note.goal_met": "{command} 통과 ({max}번 중 {tries}번째 검사): 완료 조건을 채웠어요.",
+    "note.goal_gave_up": "{max, plural, other {#번}} 검사해도 실패해서 검사를 멈췄어요: {command}.",
+    "note.goal_failed": "{command} 실패 (종료 코드 {code}, {max}번 중 {tries}번째 검사): 에이전트가 계속 작업해요.",
+    "note.goal_cut_off": "서버 재시작으로 {command} 검사가 끊겼어요 ({max}번 중 {tries}번째). 다음 답 뒤에 다시 실행해요.",
+    "note.goal_output": "출력 보기", // SHORT
+
+    // ---- language
+    "lang.name": "한국어",
+    "lang.label": "언어",
+
+    // ---- launcher
+    // the launcher (Stage 2.5u): Ctrl+K / ⌘K, #launcher
+    "launcher.title": "세션·프로젝트·동작 찾기",
+    "launcher.button": "세션·프로젝트·동작 찾기 ({keys})",
+    "launcher.placeholder": "무엇을 찾을까요?",
+    "launcher.results": "결과",
+    "launcher.empty": "맞는 항목이 없어요",
+    "launcher.move": "이동", // SHORT
+    "launcher.open": "열기", // SHORT
+    "launcher.close": "닫기", // SHORT
+    "launcher.prefixes": "> 동작 · @ 세션 · # 프로젝트",
+    "launcher.kindSession": "세션", // SHORT
+    "launcher.kindProject": "프로젝트", // SHORT
+    "launcher.kindAction": "동작", // SHORT
+    "launcher.settings": "설정: {tab}",
+    "launcher.archived": "보관됨",
+
+    // ---- login
+    "login.tokenPlaceholder": "로그인 토큰 (piayn token)",
+    "login.tokenLabel": "로그인 토큰",
+    "login.submit": "로그인", // SHORT
+    "login.failed": "로그인하지 못했어요",
+    "login.invalidToken": "토큰이 올바르지 않아요",
+    "login.tooMany": "시도가 너무 많아요. 1분 뒤에 다시 시도하세요",
+
+    // ---- meter
+    // usage meter (top bar)
+    "meter.text": "입력 {input} · 출력 {output}",
+    "meter.cache": "캐시 {tokens}",
+    "meter.ctx": "컨텍스트 {used} / {window} 토큰 ({pct}) · 마지막 응답 기준, 이후 메시지는 추정",
+    "meter.ctxUnknown": "컨텍스트 약 {used} 토큰 (모델 컨텍스트 크기를 모름)",
+    "meter.compact": "자동 요약: {tokens} 토큰부터",
+    "meter.detail": "입력 {input} · 출력 {output} · 캐시 읽기 {cacheRead} · 캐시 쓰기 {cacheWrite}",
+    "meter.cost": "비용 {cost} (models.json 단가 기준)",
+    "meter.cacheHit": "캐시 적중 {pct} (전체 입력 토큰 중 캐시 읽기)",
+    "meter.clickCompact": "클릭하면 컨텍스트를 지금 요약할 수 있어요",
+
+    // ---- model-picker
+    // model picker (composer chip)
+    "model.chip_title": "이 세션의 모델",
+    "model.chip_label": "이 세션의 모델: {model}",
+    "model.search": "모델 검색",
+    "model.follow_default": "기본값 따르기 ({model})",
+    "model.following": "기본값", // SHORT
+    "model.follow_project": "프로젝트 기본값 따르기 ({model})",
+    "model.following_project": "프로젝트 기본값",
+    "model.set_default": "기본 모델로 지정",
+    "model.default_saved": "기본 모델을 {model}(으)로 바꿨어요",
+    "model.thinking": "추론", // SHORT
+    "model.empty": "설정된 프로바이더가 없어요",
+    "model.no_match": "‘{query}’와 일치하는 모델이 없어요",
+    "model.pinned": "--model로 {model}에 고정돼 있어요",
+    "model.manage": "프로바이더 관리",
+    "model.load_failed": "모델 목록을 불러오지 못했어요: {error}",
+    "model.change_failed": "모델을 바꾸지 못했어요: {error}",
+    "model.choose": "기본 모델이 없어요. 쓸 모델을 고르세요.",
+    "model.choose_link": "모델 고르기", // SHORT
+    "model.sign_in_link": "다시 로그인", // SHORT
+    "model.list_label": "모델",
+    "model.favorites": "즐겨찾기",
+    "model.star": "{model}을(를) 즐겨찾기에 추가",
+    "model.unstar": "{model}을(를) 즐겨찾기에서 빼기",
+    "model.favorite_failed": "즐겨찾기를 저장하지 못했어요: {error}",
+
+    // ---- notes
+    // notes the server adds to the chat
+    "note.model_error": "모델 오류: {message}",
+    "note.aborted": "중지했어요",
+    "note.resumed": "서버가 다시 시작되어 답변이 끊겼어요. 답변을 다시 요청했어요",
+    "note.cut_off": "답변이 중간에 끊겼어요. 다시 시도하지 않았어요",
+    "note.compaction": "이전 메시지를 요약했어요",
+    "note.reset": "새 컨텍스트로 시작했어요",
+    "note.reset_handoff": "새 컨텍스트로 시작했어요. 이어받은 메모:",
+    "note.compaction_summary": "요약 보기",
+    "stop": "정지",
+    "stop.withQueue": "정지 (대기 중인 메시지도 취소돼요)",
+    "stop.failed": "정지 실패: {error}",
+    "queue.groupLabel": "작업 중에 보낼 때",
+    "queue.steer": "끼어들기", // SHORT
+    "queue.steerTitle": "지금 작업 중간(다음 도구 실행 뒤)에 바로 전달해요",
+    "queue.followUp": "대기열", // SHORT
+    "queue.followUpTitle": "지금 작업이 끝난 뒤 차례대로 실행해요",
+    "queue.cancelAll": "모두 취소", // SHORT
+    "queue.count": "{count, plural, other {대기 중 #개}}",
+    "esc.hint": "Esc를 한 번 더 누르면 정지",
+    "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개도 취소돼요)}}",
+    "setup.bar": "프로바이더가 설정되지 않아 메시지를 보낼 수 없어요.",
+    "setup.link": "설정하기", // SHORT
+
+    // ---- plan
+    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
+    "menu.planOn": "플랜 모드 켜기",
+    "menu.planOff": "플랜 모드 끄기",
+    "cmd.plan": "플랜 모드: 계획만 세우고 아무것도 바꾸지 않아요",
+    "cmd.plan.args": "[on | off]",
+    "cmd.planArgs": "/plan 뒤에는 on이나 off만 쓸 수 있어요",
+    "plan.chip": "플랜", // SHORT
+    "plan.chipTitle": "플랜 모드: 에이전트가 읽고 계획만 세워요. 승인하기 전에는 아무것도 바꾸지 않아요",
+    "plan.on": "플랜 모드: 에이전트가 읽고 계획을 제안해요. 승인하기 전에는 아무것도 바뀌지 않아요.",
+    "plan.ready": "계획이 준비됐어요. 승인하면 플랜 모드가 꺼지고 에이전트가 계획대로 진행해요.",
+    "plan.turnOff": "끄기", // SHORT
+    "plan.keep": "계속 계획하기", // SHORT
+    "plan.approve": "계획 승인", // SHORT
+    "plan.keepHint": "계획에 대한 의견을 보내 주세요. 플랜 모드는 그대로예요",
+    "plan.turnedOn": "플랜 모드를 켰어요",
+    "plan.turnedOff": "플랜 모드를 껐어요",
+    "plan.failed": "플랜 모드를 바꾸지 못했어요: {error}",
+    "plan.approveFailed": "계획을 승인하지 못했어요: {error}",
+    "err.plan_off": "플랜 모드가 켜져 있지 않아요",
+    "err.not_supervised": "서버가 piayn serve --supervise로 실행되지 않아 여기서 다시 시작할 수 없어요",
+
+    // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "프로젝트를 찾을 수 없어요",
     "err.project_exists": "이미 등록된 프로젝트예요",
@@ -492,6 +573,8 @@
     "deny.project_missing": "폴더를 찾을 수 없어요",
     "deny.project_replaced": "폴더가 다른 곳을 가리키는 링크로 바뀌었어요",
     "deny.project_removed": "프로젝트가 목록에서 제거됐어요",
+
+    // ---- projects
     // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
     "sidebar.view": "세션 보기",
     "sidebar.recent": "최근",
@@ -586,6 +669,33 @@
     "warn.default_set": "기본 모델을 {model}(으)로 정했어요",
     "warn.env_fallback": "환경변수 키가 대신 쓰여요",
 
+    // ---- provider-errors
+    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
+    "err.login_busy": "다른 로그인이 진행 중이에요. 끝내거나 취소한 뒤 다시 시도하세요",
+    "err.unknown_provider": "알 수 없는 프로바이더예요",
+    "err.login_unsupported": "이 프로바이더는 이 방식의 로그인을 지원하지 않아요",
+    "err.flow_gone": "로그인 세션이 끝났어요. 다시 시작하세요",
+    "err.prompt_gone": "이미 답한 단계예요",
+    "err.empty_answer": "값을 입력하세요",
+    "err.bad_answer": "입력 형식이 올바르지 않아요 (공백·제어문자 불가, 길이 제한)",
+    "err.bad_field": "입력한 설정값이 올바르지 않아요",
+    "err.login_failed": "로그인하지 못했어요",
+    "err.login_cancelled": "로그인을 취소했어요",
+    "err.login_timeout": "시간이 지나 로그인이 끝났어요",
+    "err.oauth_port_in_use": "서버의 로그인 콜백 포트가 사용 중이에요. 다른 로그인 창을 닫고 다시 시도하세요",
+    "err.env_managed": "서버 환경변수/로컬 자격증명으로 설정돼 있어 여기서 로그아웃할 수 없어요",
+    "err.not_stored": "저장된 로그인이 없어요",
+    "err.credentials_corrupt": "credentials.json을 읽을 수 없어요 (서버 로그 확인)",
+    "err.credentials_fs": "자격증명을 저장하지 못했어요 (서버 로그 확인)",
+    "err.unknown_model": "사용할 수 없는 모델이에요. 목록을 새로고침하세요",
+    "err.provider_unconfigured": "이 모델의 프로바이더가 설정되지 않았어요",
+    "err.needs_sign_in": "로그인이 만료됐어요. 프로바이더에서 다시 로그인하세요",
+    "err.model_pinned": "--model로 모델이 고정돼 있어요",
+    "err.bad_thinking": "지원하지 않는 추론 단계예요",
+    "err.model_unavailable": "선택한 모델을 쓸 수 없어요",
+    "err.fs": "설정을 저장하지 못했어요 (서버 로그를 확인하세요)",
+
+    // ---- providers
     // settings > providers: built-in providers, sign-in, the CLIProxyAPI card
     "prov.lede": "API 키를 넣거나 구독 계정으로 로그인하면 그 프로바이더의 모델을 쓸 수 있어요. CLIProxyAPI는 직접 주소를 넣는 사용자 지정 프로바이더예요.",
     "prov.search": "프로바이더 검색",
@@ -623,99 +733,7 @@
     "prov.load_failed": "프로바이더 목록을 불러오지 못했어요: {error}",
     "prov.action_failed": "실패했어요: {error}",
 
-    // sign-in card (inside a provider row)
-    "flow.title": "{name} 로그인",
-    "flow.open_page": "로그인 페이지 열기",
-    "flow.device_code": "이 코드를 {uri}에 입력하세요",
-    "flow.copy_code": "코드 복사", // SHORT
-    "flow.paste_hint": "다른 기기에서 로그인했다면, 마지막 주소창의 URL(또는 코드)을 여기에 붙여넣으세요",
-    "flow.recommended": "원격 접속에 권장",
-    "flow.submit": "확인", // SHORT
-    "flow.cancel": "취소", // SHORT
-    "flow.close": "닫기", // SHORT
-    "flow.retry": "다시 시작", // SHORT
-    "flow.details": "자세히", // SHORT
-    "flow.done": "로그인했어요",
-    "flow.waiting": "기다리는 중…",
-    "flow.answered": "입력함", // SHORT
-    "flow.secret_hint": "이 값은 서버에만 저장되고 다시 표시되지 않아요",
-
-    // model picker (composer chip)
-    "model.chip_title": "이 세션의 모델",
-    "model.chip_label": "이 세션의 모델: {model}",
-    "model.search": "모델 검색",
-    "model.follow_default": "기본값 따르기 ({model})",
-    "model.following": "기본값", // SHORT
-    "model.follow_project": "프로젝트 기본값 따르기 ({model})",
-    "model.following_project": "프로젝트 기본값",
-    "model.set_default": "기본 모델로 지정",
-    "model.default_saved": "기본 모델을 {model}(으)로 바꿨어요",
-    "model.thinking": "추론", // SHORT
-    "model.empty": "설정된 프로바이더가 없어요",
-    "model.no_match": "‘{query}’와 일치하는 모델이 없어요",
-    "model.pinned": "--model로 {model}에 고정돼 있어요",
-    "model.manage": "프로바이더 관리",
-    "model.load_failed": "모델 목록을 불러오지 못했어요: {error}",
-    "model.change_failed": "모델을 바꾸지 못했어요: {error}",
-    "model.choose": "기본 모델이 없어요. 쓸 모델을 고르세요.",
-    "model.choose_link": "모델 고르기", // SHORT
-    "model.sign_in_link": "다시 로그인", // SHORT
-    "model.list_label": "모델",
-    "model.favorites": "즐겨찾기",
-    "model.star": "{model}을(를) 즐겨찾기에 추가",
-    "model.unstar": "{model}을(를) 즐겨찾기에서 빼기",
-    "model.favorite_failed": "즐겨찾기를 저장하지 못했어요: {error}",
-
-    // thinking levels
-    "think.off": "끔", // SHORT
-    "think.minimal": "최소", // SHORT
-    "think.low": "낮음", // SHORT
-    "think.medium": "보통", // SHORT
-    "think.high": "높음", // SHORT
-    "think.xhigh": "매우 높음", // SHORT
-    "think.max": "최대", // SHORT
-
-    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
-    "menu.removeWorktree": "워크트리 제거", // SHORT
-    "worktree.option": "전용 git 워크트리",
-    "worktree.optionHint": "새 세션마다 전용 git 워크트리와 브랜치를 만들어, 여러 세션이 서로 덮어쓰지 않고 함께 작업해요",
-    "worktree.pillTitle": "전용 git 워크트리에서 작업 중 · 브랜치 {branch}",
-    "worktree.branchTitle": "git 브랜치 {branch}",
-    "worktree.detachedTitle": "분리된 HEAD · 커밋 {sha} (브랜치 없음)",
-    "worktree.removeTitle": "워크트리를 제거할까요?",
-    "worktree.removeYes": "제거", // SHORT
-    "worktree.removeConfirm": "“{title}”의 워크트리 폴더와 그 안의 커밋하지 않은 변경이 지워져요. 브랜치 {branch}와 커밋은 남아요.",
-    "worktree.removed": "워크트리를 제거했어요. 브랜치 {branch}는 남아 있어요",
-    "worktree.removeFailed": "워크트리를 제거하지 못했어요: {error}",
-    "worktree.fallback": "{error}. 대신 프로젝트 폴더에서 일반 세션으로 시작했어요.",
-    "worktree.skipped": "{count, plural, other {새 파일 #개}}는 너무 커서 워크트리에 복사하지 않았어요",
-    "note.worktree_created": "브랜치 {branch}의 전용 git 워크트리에서 작업해요.",
-    "note.worktree_created_skipped": "브랜치 {branch}의 전용 git 워크트리에서 작업해요. {count, plural, other {새 파일 #개}}는 너무 커서 복사하지 않았어요.",
-    "note.worktree_removed": "워크트리를 제거했어요. 브랜치 {branch}는 남고, 세션은 다시 프로젝트 폴더에서 작업해요.",
-    "err.worktree_unavailable": "이 프로젝트에는 워크트리를 만들 수 없어요: {reason}",
-    "err.worktree_failed": "워크트리를 만들지 못했어요",
-    "err.worktree_remove_failed": "워크트리를 제거하지 못했어요",
-    "err.no_worktree": "이 세션에는 워크트리가 없어요",
-    "err.session_busy": "세션이 작업 중이에요. 먼저 멈추세요",
-    "err.bad_worktree": "워크트리 옵션이 올바르지 않아요",
-    "deny.not_git": "git 저장소가 아니에요",
-    "deny.not_toplevel": "git 저장소의 최상위 폴더가 아니에요",
-    "deny.not_main": ".git이 폴더가 아니에요(다른 저장소의 워크트리나 서브모듈)",
-    "deny.no_commits": "저장소에 커밋이 아직 없어요",
-    // 포크(Stage 2.3e): 답변에서 갈라지는 새 세션, 계보 표시
-    "fork.action": "포크", // SHORT
-    "fork.menu": "이 답변에서 포크",
-    "fork.here": "여기서 포크",
-    "fork.worktree": "별도 git 워크트리",
-    "fork.worktreeHint": "포크가 이 세션의 파일 상태에서 시작하는 자기만의 git 워크트리와 브랜치를 가져요",
-    "fork.from": "“{title}”에서 포크함",
-    "fork.fromGone": "삭제된 세션에서 포크함",
-    "fork.rowTitle": "{title}에서 포크함",
-    "fork.failed": "포크하지 못했어요: {error}",
-    "fork.fallback": "{error}. 워크트리 없이 포크했어요. 포크는 프로젝트 폴더에서 작업해요.",
-    "err.not_forkable": "도구를 호출하지 않은 답변에서만 포크할 수 있어요",
-    "err.no_such_entry": "이 세션에 그 메시지가 없어요",
-    "err.bad_entry": "잘못된 메시지 ID예요",
+    // ---- resend
     // 재전송 (Stage 2.3f): 사용자 메시지를 새 세션에서 다시 보내기 (편집, 다른 모델), 오류에서 다시 시도
     "resend.edit": "편집해서 다시 보내기",
     "resend.editTitle": "편집해서 다시 보내기",
@@ -734,6 +752,215 @@
     "err.not_resendable": "내가 보낸 메시지만 다시 보낼 수 있어요",
     "err.text_masked": "메시지에 가려진([REDACTED]) 부분이 남아 있어요. 다시 입력하거나 지워 주세요",
     "err.bad_request_id": "잘못된 요청 ID예요",
+
+    // ---- schedules
+    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
+    "menu.schedules": "예약 메시지…",
+    "cmd.schedule": "메시지를 나중에 또는 반복해서 보내요. 예: in 30m check the build",
+    "cmd.schedule.args": "[언제 메시지]",
+    "sched.mark": "예약됨", // SHORT
+    "sched.chip": "예약 {count}", // SHORT
+    "sched.chipTitle": "예약 메시지 {count}개가 기다리고 있어요. 눌러서 보거나 취소하세요.",
+    "sched.title": "예약 메시지 — {title}",
+    "sched.lead": "정한 시각에 이 세션의 다음 메시지로 보내요(에이전트가 작업 중이면 대기열에 넣어요). 브라우저를 닫아도, 서버가 다시 시작돼도 보내요.",
+    "sched.help": "시각을 먼저 영어로 쓰세요: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, 또는 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00. 시각은 내 시간대 기준이에요.",
+    "sched.none": "예약된 메시지가 없어요.",
+    "sched.label": "새 예약: 시각, 그다음 메시지",
+    "sched.placeholder": "in 30m check the build",
+    "sched.add": "예약", // SHORT
+    "sched.cancel": "삭제", // SHORT
+    "sched.cancelOne": "예약 메시지 취소: {text}",
+    "sched.cancelled": "예약 메시지를 취소했어요",
+    "sched.added": "{next}에 보내도록 예약했어요",
+    "sched.addedRepeat": "{repeat} 보내도록 예약했어요. 처음은 {next}",
+    "sched.whenOnce": "{next}",
+    "sched.whenRepeat": "{repeat} · 다음 {next}",
+    "sched.everyMinutes": "{count}분마다",
+    "sched.everyHours": "{count}시간마다",
+    "sched.everyDays": "{count}일마다",
+    "sched.daily": "매일 {at}",
+    "sched.weekdays": "평일 {at}",
+    "sched.weekends": "주말 {at}",
+    "sched.days": "{days} {at}",
+    "err.bad_schedule": "시각, 그다음 메시지를 쓰세요: in 30m check the build",
+    "err.bad_zone": "서버가 브라우저의 시간대를 몰라요",
+    "err.bad_when": "시각을 먼저 쓰세요: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
+    "err.when_too_often": "반복은 {min}분보다 자주 할 수 없어요",
+    "err.when_too_far": "1년 뒤까지만 예약할 수 있어요",
+    "err.when_passed": "오늘 {at}은 이미 지났어요",
+    "err.when_ambiguous": "간격(every 2 days)이나 시각(every day 8:00) 중 하나로만 반복하세요",
+    "err.schedule_text_required": "시각 뒤에 에이전트에게 보낼 메시지를 쓰세요",
+    "err.too_many_schedules": "세션 하나에 예약 메시지는 최대 {max}개예요",
+    "err.no_such_schedule": "그 예약 메시지는 없어요(보냈거나 취소됨)",
+    "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
+    "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
+
+    // ---- sessions
+    // sidebar, session list
+    "sidebar.label": "세션",
+    "sidebar.close": "사이드바 닫기",
+    "session.new": "새 세션",
+    "session.nameLabel": "세션 이름",
+    "search.placeholder": "세션 검색",
+    "sessions.label": "세션 목록",
+    "sessions.noMatch": "일치하는 세션이 없어요",
+    "sessions.noArchived": "보관된 세션이 없어요",
+    "sessions.working": "작업 중",
+    "sessions.unread": "새 답변",
+    "group.today": "오늘",
+    "group.yesterday": "어제",
+    "group.week": "지난 7일",
+    "group.older": "이전",
+    "group.archived": "보관된 세션",
+    "time.justNow": "방금", // SHORT
+    "time.yesterdayAt": "어제 {time}",
+    "menu.label": "세션 메뉴",
+    "menu.rowLabel": "{title} 메뉴",
+    "menu.rename": "이름 바꾸기",
+    "menu.archive": "보관", // SHORT
+    "menu.unarchive": "보관 해제", // SHORT
+    "menu.delete": "삭제", // SHORT
+    "menu.instructions": "지시사항",
+    "menu.compact": "컨텍스트 요약",
+    "menu.reset": "새 컨텍스트",
+    "session.checkFailed": "세션 #{id} 상태를 확인하지 못했어요 ({error}). 다시 연결을 시도합니다.",
+    "archived.loadFailed": "보관된 세션을 불러오지 못했어요: {error}",
+    "rename.failed": "이름을 바꾸지 못했어요: {error}",
+    "rename.err.title_required": "이름을 입력하세요",
+    "rename.err.title_too_long": "이름이 너무 길어요 (최대 {max}자)",
+    "rename.err.title_unscannable": "이름의 비밀 값 검사를 끝낼 수 없어요",
+    "archive.failed": "보관하지 못했어요: {error}",
+    "unarchive.failed": "보관을 해제하지 못했어요: {error}",
+    "archive.done": "\"{title}\" 세션을 보관했어요.",
+    "archive.undo": "실행 취소", // SHORT
+    "delete.title": "세션을 삭제할까요?",
+    "delete.confirm": "\"{title}\" 세션을 삭제할까요? 목록에서 사라지고 다시 열 수 없어요. (기록은 서버 데이터 파일에 남아요)",
+    "delete.confirmBusy": "\"{title}\" 세션을 삭제할까요? 목록에서 사라지고 다시 열 수 없어요. 진행 중인 작업은 중지돼요. (기록은 서버 데이터 파일에 남아요)",
+    "delete.failed": "삭제하지 못했어요: {error}",
+    "session.deleted": "이 세션은 삭제되었어요.",
+
+    // ---- settings
+    // settings dialog (the gear in the sidebar footer)
+    "settings.title": "설정",
+    "settings.close": "설정 닫기",
+    "settings.tabs": "설정 항목",
+    "settings.providers": "프로바이더", // SHORT
+    "settings.models": "모델", // SHORT
+    "settings.general": "일반", // SHORT
+    "settings.models.lede": "새 세션과 기본값을 따르는 세션이 쓰는 모델이에요. 세션마다 다른 모델은 입력창의 모델 칩에서 고를 수 있어요.",
+    "settings.models.default": "기본 모델",
+    "settings.models.none": "기본 모델이 정해지지 않았어요",
+    "settings.models.thinking": "기본 추론 수준",
+    "settings.models.thinkingHint": "추론을 지원하는 모델에서만 쓰여요",
+    "settings.models.noThinking": "이 모델은 추론 수준을 고를 수 없어요",
+    "settings.models.thinkingSaved": "기본 추론 수준을 {level}(으)로 바꿨어요",
+    "settings.codeMode": "코드 모드",
+    "settings.codeMode.off": "끄기",
+    "settings.codeMode.on": "켜기 (기존 도구와 함께)",
+    "settings.codeMode.only": "코드 모드만",
+    "settings.codeMode.auto": "모델 설정 따르기",
+    "settings.codeMode.hint.off": "모델이 read, write, edit, bash를 하나씩 호출해요.",
+    "settings.codeMode.hint.on": "모델이 여러 도구를 한 번에 호출하는 짧은 JavaScript 스크립트도 쓸 수 있어요. 도구는 그대로 프로젝트 샌드박스에서 같은 비밀값 검사를 거쳐 실행돼요.",
+    "settings.codeMode.hint.only": "모델에는 스크립트 도구만 주어지고 모든 도구 호출이 스크립트를 거쳐요. 이 방식에 맞춰진 모델(Codex 계열)에 가장 잘 맞아요. 이 모드에서는 모델이 이미지 파일을 볼 수 없어요.",
+    "settings.codeMode.hint.auto": "모델별 힌트를 따라요: 제공자가 코드 모드 전용으로 표시한 모델은 \"코드 모드만\", 코드 모드로 표시한 모델은 \"켜기\", 나머지는 끄기. CLIProxyAPI는 모든 모델을 코드 모드 전용으로 표시해요.",
+    "settings.codeMode.modelHint": "이 모델의 제공자는 코드 모드 전용을 권장해요",
+    "settings.codeMode.modelHintOn": "이 모델의 제공자는 코드 모드를 권장해요",
+    "settings.codeMode.saved": "코드 모드를 바꿨어요: {mode}",
+    "settings.codeMode.error": "코드 모드 설정을 저장하지 못했어요",
+    "settings.codeMode.pinned": "서버 옵션(--code-mode)으로 고정돼 있어요",
+    "settings.codeMode.cacheNote": "변경은 각 세션의 다음 메시지부터 적용되고, 그 세션의 프롬프트 캐시가 새로 시작돼요.",
+    "settings.autoTitles": "세션 제목",
+    "settings.autoTitles.off": "첫 메시지",
+    "settings.autoTitles.on": "모델이 짓기",
+    "settings.autoTitles.hint": "‘모델이 짓기’를 켜면, 첫 메시지가 긴 세션은 첫 답변 뒤에 그 세션의 모델에게 짧은 제목(3–6 단어, 메시지의 언어로)을 한 번 물어봐요. 그 모델로 작은 요청이 하나 더 나가요. 직접 바꾼 제목은 바꾸지 않아요.",
+    "settings.autoTitles.savedOn": "이제 모델이 세션 제목을 지어요",
+    "settings.autoTitles.savedOff": "세션 제목은 첫 메시지로 정해요",
+    "settings.autoTitles.error": "세션 제목 설정을 저장하지 못했어요",
+    "settings.general.lede": "언어, 테마, 화면, 작업 중 입력 방식은 이 브라우저에만 저장돼요.",
+    "settings.theme": "테마",
+    "theme.light": "라이트", // SHORT
+    "theme.dark": "다크", // SHORT
+    "theme.system": "시스템", // SHORT
+    "settings.busyHint": "에이전트가 일하는 동안 Enter로 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
+    "settings.restart": "서버 다시 시작",
+    "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
+    "settings.about": "정보",
+    "about.version": "버전",
+    "about.commit": "커밋",
+    "about.bun": "Bun",
+    "about.noCommit": "(git 체크아웃이 아님)",
+    "about.loadFailed": "버전을 불러오지 못했어요",
+    "settings.restart.button": "다시 시작",
+    "settings.restart.title": "서버를 다시 시작할까요?",
+    "settings.restart.confirm": "서버를 다시 시작할까요? 작성 중인 답변은 잠깐 끊겼다가 다시 시작한 뒤 이어져요.",
+    "settings.restart.waiting": "서버를 다시 시작하는 중이에요…",
+    "settings.restart.timeout": "서버가 아직 돌아오지 않았어요. 잠시 뒤에 페이지를 새로 고치세요.",
+    "settings.restart.error": "다시 시작하지 못했어요: {error}",
+    "pill.archived": "보관됨", // SHORT
+    "pill.instructions": "지시사항",
+    "session.lastModel": "이 세션의 마지막 모델: {model}",
+
+    // ---- shortcuts
+    // keyboard shortcuts (Stage 2.5u): the ? list
+    "keys.title": "키보드 단축키",
+    "keys.done": "닫기", // SHORT
+    "keys.general": "어디서나",
+    "keys.sessions": "세션",
+    "keys.composer": "메시지 입력창",
+    "keys.launcher": "세션·프로젝트·동작 찾기",
+    "keys.help": "이 목록",
+    "keys.close": "열린 것 닫기",
+    "keys.jump": "사이드바의 N번째 세션으로",
+    "keys.new": "새 세션",
+    "keys.find": "세션에서 찾기",
+    "keys.send": "보내기",
+    "keys.newline": "줄 바꾸기",
+    "keys.commands": "명령 (입력창 맨 앞에서)",
+    "keys.mention": "파일이나 폴더 언급",
+    "keys.history": "빈 입력창에서: 전에 보낸 메시지",
+    "keys.stop": "작업 중인 에이전트 멈추기",
+
+    // ---- sign-in
+    // sign-in card (inside a provider row)
+    "flow.title": "{name} 로그인",
+    "flow.open_page": "로그인 페이지 열기",
+    "flow.device_code": "이 코드를 {uri}에 입력하세요",
+    "flow.copy_code": "코드 복사", // SHORT
+    "flow.paste_hint": "다른 기기에서 로그인했다면, 마지막 주소창의 URL(또는 코드)을 여기에 붙여넣으세요",
+    "flow.recommended": "원격 접속에 권장",
+    "flow.submit": "확인", // SHORT
+    "flow.cancel": "취소", // SHORT
+    "flow.close": "닫기", // SHORT
+    "flow.retry": "다시 시작", // SHORT
+    "flow.details": "자세히", // SHORT
+    "flow.done": "로그인했어요",
+    "flow.waiting": "기다리는 중…",
+    "flow.answered": "입력함", // SHORT
+    "flow.secret_hint": "이 값은 서버에만 저장되고 다시 표시되지 않아요",
+
+    // ---- thinking
+    // thinking levels
+    "think.off": "끔", // SHORT
+    "think.minimal": "최소", // SHORT
+    "think.low": "낮음", // SHORT
+    "think.medium": "보통", // SHORT
+    "think.high": "높음", // SHORT
+    "think.xhigh": "매우 높음", // SHORT
+    "think.max": "최대", // SHORT
+
+    // ---- topbar
+    // sidebar footer, top bar
+    "status.idle": "대기", // SHORT
+    "status.working": "작업 중", // SHORT
+    "status.reconnecting": "재연결 중…", // SHORT
+    "status.compacting": "요약 중…",
+    "model.unset": "모델 미설정",
+    "model.none": "없음",
+    "settings.open": "설정",
+    "logout": "로그아웃",
+    "topbar.menu": "메뉴",
+
+    // ---- viewer
     // 파일 보기 (Stage 2.4a): 경로를 눌러 파일·폴더·이미지 보기
     "viewer.open": "{path} 열기",
     "viewer.label": "파일 보기",
@@ -791,210 +1018,34 @@
     "cmd.expandedSkill": "스킬 {name}",
     "err.outside_project": "프로젝트 밖의 경로예요",
     "err.no_such_file": "그런 파일이나 폴더가 없어요",
-    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
-    "changes.open": "변경 사항", // SHORT
-    "changes.openCount": "{count, plural, other {변경 사항: 바뀐 파일 #개}}",
-    "changes.title": "변경 사항",
-    "changes.close": "닫기", // SHORT
-    "changes.refresh": "새로고침",
-    "changes.back": "목록으로",
-    "changes.filter": "보기",
-    "changes.all": "전체", // SHORT
-    "changes.piOnly": "π만", // SHORT
-    "changes.piOnlyTitle": "이 세션에서 에이전트가 쓰거나 편집한 파일만",
-    "changes.loading": "불러오는 중…",
-    "changes.failed": "변경 사항을 불러오지 못했어요: {error}",
-    "changes.count": "{count, plural, =0 {커밋하지 않은 변경이 없어요} other {커밋하지 않은 변경 #개}}",
-    "changes.countPi": "{count, plural, =0 {에이전트가 편집한 파일이 없어요} other {에이전트가 편집한 파일 #개}}",
-    "changes.none": "커밋하지 않은 변경이 없어요",
-    "changes.nonePi": "이 세션에서 에이전트가 편집한 파일이 없어요",
-    "changes.notGit": "git 저장소가 아니에요. 에이전트가 편집한 파일만 보여요",
-    "changes.noCommits": "아직 커밋이 없어요. 모든 파일이 새 파일이에요",
-    "changes.more": "{count, plural, other {바뀐 파일 #개는 목록에 없어요}}",
-    "changes.byPi": "이 세션에서 에이전트가 편집함",
-    "changes.noChange": "커밋하지 않은 변경 없음",
-    "changes.masked": "경로에 숨긴 비밀 값이 있어서 여기서 열 수 없어요",
-    "changes.otherSession": "이 세션을 열어야 파일을 볼 수 있어요",
-    "changes.status.M": "수정됨",
-    "changes.status.A": "추가됨",
-    "changes.status.D": "삭제됨",
-    "changes.status.R": "이름 바뀜",
-    "changes.status.new": "새 파일(추적 안 됨)",
-    "changes.renamedFrom": "{path}에서",
-    "changes.diffFailed": "diff를 불러오지 못했어요: {error}",
-    "changes.binary": "바이너리 파일이라 텍스트 diff가 없어요",
-    "changes.noDiff": "텍스트 변경이 없어요",
-    "changes.truncated": "diff가 너무 길어서 앞부분만 보여요",
-    "changes.openFile": "파일 열기", // SHORT
-    "changes.revert": "되돌리기", // SHORT
-    "changes.revertTitle": "{path}를 되돌릴까요?",
-    "changes.revertBody": "커밋하지 않은 변경을 취소해요. 파일이 마지막 커밋 상태로 돌아가요.",
-    "changes.revertBodyNew": "마지막 커밋 뒤에 새로 생긴 파일이라 삭제돼요.",
-    "changes.revertNote": "에이전트에게는 대화 기록의 메모로 알려요. 되돌린 뒤에는 취소할 수 없어요.",
-    "changes.revertYes": "되돌리기", // SHORT
-    "changes.revertCancel": "취소", // SHORT
-    "changes.reverted": "{path}를 되돌렸어요",
-    "changes.revertedDeleted": "{path}를 되돌렸어요. 새 파일은 삭제했어요",
-    "changes.revertFailed": "되돌리지 못했어요: {error}",
-    "note.file_reverted": "{path}를 마지막 커밋 상태로 되돌렸어요.",
-    "note.file_reverted_deleted": "{path}를 되돌렸어요. 마지막 커밋 뒤에 새로 생긴 파일이라 삭제했어요.",
-    "err.no_such_change": "그 파일에는 이제 커밋하지 않은 변경이 없어요",
-    "err.not_revertible": "이 파일은 여기서 되돌릴 수 없어요({reason}). git을 쓰세요",
-    "err.git_failed": "git이 실패했어요. 다시 시도하세요",
-    "deny.renamed": "이름이 바뀐 파일이에요",
-    "deny.conflict": "병합 충돌이 있어요",
-    "deny.folder": "중첩된 저장소예요",
-    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
-    "menu.planOn": "플랜 모드 켜기",
-    "menu.planOff": "플랜 모드 끄기",
-    "cmd.plan": "플랜 모드: 계획만 세우고 아무것도 바꾸지 않아요",
-    "cmd.plan.args": "[on | off]",
-    "cmd.planArgs": "/plan 뒤에는 on이나 off만 쓸 수 있어요",
-    "plan.chip": "플랜", // SHORT
-    "plan.chipTitle": "플랜 모드: 에이전트가 읽고 계획만 세워요. 승인하기 전에는 아무것도 바꾸지 않아요",
-    "plan.on": "플랜 모드: 에이전트가 읽고 계획을 제안해요. 승인하기 전에는 아무것도 바뀌지 않아요.",
-    "plan.ready": "계획이 준비됐어요. 승인하면 플랜 모드가 꺼지고 에이전트가 계획대로 진행해요.",
-    "plan.turnOff": "끄기", // SHORT
-    "plan.keep": "계속 계획하기", // SHORT
-    "plan.approve": "계획 승인", // SHORT
-    "plan.keepHint": "계획에 대한 의견을 보내 주세요. 플랜 모드는 그대로예요",
-    "plan.turnedOn": "플랜 모드를 켰어요",
-    "plan.turnedOff": "플랜 모드를 껐어요",
-    "plan.failed": "플랜 모드를 바꾸지 못했어요: {error}",
-    "plan.approveFailed": "계획을 승인하지 못했어요: {error}",
-    "err.plan_off": "플랜 모드가 켜져 있지 않아요",
-    "err.not_supervised": "서버가 piayn serve --supervise로 실행되지 않아 여기서 다시 시작할 수 없어요",
-    // 세션 내 찾기 (Stage 2.5i): #find, Ctrl+F / ⌘F, 세션 메뉴, GET /api/sessions/:id/search
-    "find.open": "세션에서 찾기",
-    "find.label": "이 세션에서 찾기",
-    "find.placeholder": "메시지, 명령, 파일에서 찾기…",
-    "find.prev": "이전 결과 (Enter)",
-    "find.next": "다음 결과 (Shift+Enter)",
-    "find.close": "찾기 닫기 (Esc)",
-    "find.searching": "찾는 중…", // SHORT
-    "find.none": "결과 없음", // SHORT
-    "find.count": "{index}/{total}", // SHORT
-    "find.total": "{count, plural, other {#개 찾음}}", // SHORT
-    "find.newest": "최근 {count}개까지 이동할 수 있어요",
-    "find.failed": "찾지 못했어요: {error}",
-    "find.badQuery": "찾을 말을 1~{max}자로 입력해 주세요",
-    "find.notShown": "불러온 기록에 없어요", // SHORT
-    "find.you": "나",
-    "find.pi": "π",
-    "find.thinking": "생각",
-    "find.note": "알림",
-    "find.tool": "도구",
-    // 완료 조건 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 완료 조건 알림
-    "menu.goal": "완료 조건…",
-    "cmd.until": "bun test 같은 검사 명령이 통과할 때까지 계속해요 (최대 5번 검사)",
-    "cmd.until.args": "[명령]",
-    "goal.chip": "완료 조건: {command}", // SHORT
-    "goal.chipTries": "완료 조건 ({tries}/{max}): {command}", // SHORT
-    "goal.chipChecking": "검사 중: {command}", // SHORT
-    "goal.chipTitle": "완료 조건 {command}: 답할 때마다 실행하고, 실패하는 동안 에이전트가 계속 작업해요 ({max}번 중 {tries}번 검사함). 눌러서 바꾸거나 없애요.",
-    "goal.title": "완료 조건 — {title}",
-    "goal.lead": "에이전트가 답할 때마다 이 명령을 세션 폴더에서(샌드박스 안에서) 실행해요. 종료 코드가 0이면 끝이에요. 아니면 에이전트가 출력의 끝부분을 받아 계속 작업해요. 검사는 최대 5번이에요.",
-    "goal.leadDrop": "비워 두면 완료 조건을 없애요. 중지해도 없어져요.",
-    "goal.leadStop": "중지하면 완료 조건이 없어져요.",
-    "goal.label": "검사 명령",
-    "goal.placeholder": "bun test",
-    "goal.save": "설정", // SHORT
-    "goal.set": "완료 조건을 정했어요. 이 명령이 통과할 때까지 에이전트가 계속 작업해요: {command}",
-    "goal.dropped": "완료 조건을 없앴어요",
-    "err.bad_goal": "통과해야 할 명령을 입력해 주세요 (예: bun test)",
-    "err.goal_secret": "명령에 비밀 값이 들어 있어요",
-    "err.goal_masked": "명령에 가려진 부분([REDACTED])이 남아 있어요. 실제 값을 다시 입력하거나 그 부분을 지운 뒤 저장하세요",
-    "note.goal_set": "완료 조건을 정했어요: {command} (통과할 때까지 계속, 최대 {max, plural, other {#번}} 검사).",
-    "note.goal_dropped": "완료 조건을 없앴어요: {command}.",
-    "note.goal_met": "{command} 통과 ({max}번 중 {tries}번째 검사): 완료 조건을 채웠어요.",
-    "note.goal_gave_up": "{max, plural, other {#번}} 검사해도 실패해서 검사를 멈췄어요: {command}.",
-    "note.goal_failed": "{command} 실패 (종료 코드 {code}, {max}번 중 {tries}번째 검사): 에이전트가 계속 작업해요.",
-    "note.goal_cut_off": "서버 재시작으로 {command} 검사가 끊겼어요 ({max}번 중 {tries}번째). 다음 답 뒤에 다시 실행해요.",
-    "note.goal_output": "출력 보기", // SHORT
-    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
-    "menu.schedules": "예약 메시지…",
-    "cmd.schedule": "메시지를 나중에 또는 반복해서 보내요. 예: in 30m check the build",
-    "cmd.schedule.args": "[언제 메시지]",
-    "sched.mark": "예약됨", // SHORT
-    "sched.chip": "예약 {count}", // SHORT
-    "sched.chipTitle": "예약 메시지 {count}개가 기다리고 있어요. 눌러서 보거나 취소하세요.",
-    "sched.title": "예약 메시지 — {title}",
-    "sched.lead": "정한 시각에 이 세션의 다음 메시지로 보내요(에이전트가 작업 중이면 대기열에 넣어요). 브라우저를 닫아도, 서버가 다시 시작돼도 보내요.",
-    "sched.help": "시각을 먼저 영어로 쓰세요: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, 또는 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00. 시각은 내 시간대 기준이에요.",
-    "sched.none": "예약된 메시지가 없어요.",
-    "sched.label": "새 예약: 시각, 그다음 메시지",
-    "sched.placeholder": "in 30m check the build",
-    "sched.add": "예약", // SHORT
-    "sched.cancel": "삭제", // SHORT
-    "sched.cancelOne": "예약 메시지 취소: {text}",
-    "sched.cancelled": "예약 메시지를 취소했어요",
-    "sched.added": "{next}에 보내도록 예약했어요",
-    "sched.addedRepeat": "{repeat} 보내도록 예약했어요. 처음은 {next}",
-    "sched.whenOnce": "{next}",
-    "sched.whenRepeat": "{repeat} · 다음 {next}",
-    "sched.everyMinutes": "{count}분마다",
-    "sched.everyHours": "{count}시간마다",
-    "sched.everyDays": "{count}일마다",
-    "sched.daily": "매일 {at}",
-    "sched.weekdays": "평일 {at}",
-    "sched.weekends": "주말 {at}",
-    "sched.days": "{days} {at}",
-    "err.bad_schedule": "시각, 그다음 메시지를 쓰세요: in 30m check the build",
-    "err.bad_zone": "서버가 브라우저의 시간대를 몰라요",
-    "err.bad_when": "시각을 먼저 쓰세요: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
-    "err.when_too_often": "반복은 {min}분보다 자주 할 수 없어요",
-    "err.when_too_far": "1년 뒤까지만 예약할 수 있어요",
-    "err.when_passed": "오늘 {at}은 이미 지났어요",
-    "err.when_ambiguous": "간격(every 2 days)이나 시각(every day 8:00) 중 하나로만 반복하세요",
-    "err.schedule_text_required": "시각 뒤에 에이전트에게 보낼 메시지를 쓰세요",
-    "err.too_many_schedules": "세션 하나에 예약 메시지는 최대 {max}개예요",
-    "err.no_such_schedule": "그 예약 메시지는 없어요(보냈거나 취소됨)",
-    "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
-    "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
 
-    // appearance, the launcher, keyboard shortcuts (Stage 2.5u)
-    "settings.appearance": "화면",
-    "appearance.font": "글자 크기",
-    "appearance.fontS": "작게", // SHORT
-    "appearance.fontM": "보통", // SHORT
-    "appearance.fontL": "크게", // SHORT
-    "appearance.width": "내용 폭",
-    "appearance.widthNormal": "보통", // SHORT
-    "appearance.widthWide": "넓게", // SHORT
-    "appearance.widthFull": "화면 전체", // SHORT
-    "appearance.density": "간격",
-    "appearance.densityComfortable": "여유 있게", // SHORT
-    "appearance.densityCompact": "촘촘하게", // SHORT
-    "launcher.title": "세션·프로젝트·동작 찾기",
-    "launcher.button": "세션·프로젝트·동작 찾기 ({keys})",
-    "launcher.placeholder": "무엇을 찾을까요?",
-    "launcher.results": "결과",
-    "launcher.empty": "맞는 항목이 없어요",
-    "launcher.move": "이동", // SHORT
-    "launcher.open": "열기", // SHORT
-    "launcher.close": "닫기", // SHORT
-    "launcher.prefixes": "> 동작 · @ 세션 · # 프로젝트",
-    "launcher.kindSession": "세션", // SHORT
-    "launcher.kindProject": "프로젝트", // SHORT
-    "launcher.kindAction": "동작", // SHORT
-    "launcher.settings": "설정: {tab}",
-    "launcher.archived": "보관됨",
-    "keys.title": "키보드 단축키",
-    "keys.done": "닫기", // SHORT
-    "keys.general": "어디서나",
-    "keys.sessions": "세션",
-    "keys.composer": "메시지 입력창",
-    "keys.launcher": "세션·프로젝트·동작 찾기",
-    "keys.help": "이 목록",
-    "keys.close": "열린 것 닫기",
-    "keys.jump": "사이드바의 N번째 세션으로",
-    "keys.new": "새 세션",
-    "keys.find": "세션에서 찾기",
-    "keys.send": "보내기",
-    "keys.newline": "줄 바꾸기",
-    "keys.commands": "명령 (입력창 맨 앞에서)",
-    "keys.mention": "파일이나 폴더 언급",
-    "keys.history": "빈 입력창에서: 전에 보낸 메시지",
-    "keys.stop": "작업 중인 에이전트 멈추기",
+    // ---- worktrees
+    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
+    "menu.removeWorktree": "워크트리 제거", // SHORT
+    "worktree.option": "전용 git 워크트리",
+    "worktree.optionHint": "새 세션마다 전용 git 워크트리와 브랜치를 만들어, 여러 세션이 서로 덮어쓰지 않고 함께 작업해요",
+    "worktree.pillTitle": "전용 git 워크트리에서 작업 중 · 브랜치 {branch}",
+    "worktree.branchTitle": "git 브랜치 {branch}",
+    "worktree.detachedTitle": "분리된 HEAD · 커밋 {sha} (브랜치 없음)",
+    "worktree.removeTitle": "워크트리를 제거할까요?",
+    "worktree.removeYes": "제거", // SHORT
+    "worktree.removeConfirm": "“{title}”의 워크트리 폴더와 그 안의 커밋하지 않은 변경이 지워져요. 브랜치 {branch}와 커밋은 남아요.",
+    "worktree.removed": "워크트리를 제거했어요. 브랜치 {branch}는 남아 있어요",
+    "worktree.removeFailed": "워크트리를 제거하지 못했어요: {error}",
+    "worktree.fallback": "{error}. 대신 프로젝트 폴더에서 일반 세션으로 시작했어요.",
+    "worktree.skipped": "{count, plural, other {새 파일 #개}}는 너무 커서 워크트리에 복사하지 않았어요",
+    "note.worktree_created": "브랜치 {branch}의 전용 git 워크트리에서 작업해요.",
+    "note.worktree_created_skipped": "브랜치 {branch}의 전용 git 워크트리에서 작업해요. {count, plural, other {새 파일 #개}}는 너무 커서 복사하지 않았어요.",
+    "note.worktree_removed": "워크트리를 제거했어요. 브랜치 {branch}는 남고, 세션은 다시 프로젝트 폴더에서 작업해요.",
+    "err.worktree_unavailable": "이 프로젝트에는 워크트리를 만들 수 없어요: {reason}",
+    "err.worktree_failed": "워크트리를 만들지 못했어요",
+    "err.worktree_remove_failed": "워크트리를 제거하지 못했어요",
+    "err.no_worktree": "이 세션에는 워크트리가 없어요",
+    "err.session_busy": "세션이 작업 중이에요. 먼저 멈추세요",
+    "err.bad_worktree": "워크트리 옵션이 올바르지 않아요",
+    "deny.not_git": "git 저장소가 아니에요",
+    "deny.not_toplevel": "git 저장소의 최상위 폴더가 아니에요",
+    "deny.not_main": ".git이 폴더가 아니에요(다른 저장소의 워크트리나 서브모듈)",
+    "deny.no_commits": "저장소에 커밋이 아직 없어요",
   };
 })(typeof window !== "undefined" ? window : globalThis);

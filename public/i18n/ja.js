@@ -1,143 +1,111 @@
 // piayn UI dictionary: ja (Japanese).
 // Same keys as ko.js (the source; its header documents the format: {name} placeholders, ICU-lite plurals
-// {count, plural, one {# x} other {# xs}}, plain text only, SHORT keys). Keep every key and placeholder.
+// {count, plural, one {# x} other {# xs}}, plain text only, SHORT keys). Keep every key and placeholder,
+// in the same "// ---- <feature>" sections as ko.js (same order, same keys in each).
 "use strict";
 (function (root) {
   (root.PiaynLocales = root.PiaynLocales || {})["ja"] = {
-    "lang.name": "日本語",
-    "lang.label": "言語",
+    // ---- appearance
+    // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
+    "settings.appearance": "表示",
+    "appearance.font": "文字サイズ",
+    "appearance.fontS": "小", // SHORT
+    "appearance.fontM": "中", // SHORT
+    "appearance.fontL": "大", // SHORT
+    "appearance.width": "本文の幅",
+    "appearance.widthNormal": "標準", // SHORT
+    "appearance.widthWide": "広め", // SHORT
+    "appearance.widthFull": "全幅", // SHORT
+    "appearance.density": "密度",
+    "appearance.densityComfortable": "ゆったり", // SHORT
+    "appearance.densityCompact": "詰める", // SHORT
 
-    // login
-    "login.tokenPlaceholder": "ログイントークン (piayn token)",
-    "login.tokenLabel": "ログイントークン",
-    "login.submit": "ログイン", // SHORT
-    "login.failed": "ログインできませんでした",
-    "login.invalidToken": "トークンが正しくありません",
-    "login.tooMany": "試行回数が多すぎます。1分後にもう一度お試しください",
+    // ---- attachments
+    "att.label": "ファイルを添付",
+    "att.title": "ファイルを添付 (貼り付け・ドラッグ&ドロップも可)",
+    "att.titleNoVision": "ファイルを添付 (このモデルは画像を見られないため、パスのみ渡されます)",
+    "att.reading": "準備中…",
+    "att.uploading": "アップロード中 {percent}%",
+    "att.retry": "再試行",
+    "att.retryLabel": "再試行: {name}",
+    "att.remove": "添付を外す (ファイルは作業フォルダに残ります)",
+    "att.removeLabel": "添付を外す: {name}",
+    "att.noProvider": "プロバイダーが設定されていないため添付できません",
+    "att.sessionFailed": "セッションを作成できませんでした: {error}",
+    "att.loginRequired": "ログインが必要です",
+    "att.notSent": "{name} · 画像はモデルに渡されませんでした",
+    "upload.err.too_large": "ファイルが大きすぎます (最大 10MB)",
+    "upload.err.secret": "サーバーの秘密情報が含まれているため拒否されました",
+    "upload.err.unscannable": "秘密情報の検査を完了できなかったため拒否されました",
+    "upload.err.too_many": "このセッションの添付ファイルが多すぎます (最大 200 個)",
+    "upload.err.too_many_attachments": "1 つのメッセージに添付できるのは最大 10 個です",
+    "upload.err.busy": "アップロードが混み合っています。しばらくしてから再試行してください",
+    "upload.err.not_found": "添付ファイルが見つかりません (削除または変更されました)",
+    "upload.err.not_plain": "uploads フォルダが通常のフォルダではありません",
+    "upload.err.bad_data": "ファイルを読み取れませんでした",
+    "upload.err.bad_attachment": "添付情報が正しくありません",
+    "upload.err.exists": "同じ名前のファイルが多すぎます",
+    "upload.err.network": "ネットワークエラーでアップロードできませんでした",
+    "upload.err.fs": "サーバーにファイルを保存できませんでした (サーバーログを確認してください)",
+    "upload.failed": "アップロード失敗 ({detail})",
+    "error.unknown": "不明なエラー",
 
-    // sidebar, session list
-    "sidebar.label": "セッション",
-    "sidebar.close": "サイドバーを閉じる",
-    "session.new": "新しいセッション",
-    "session.nameLabel": "セッション名",
-    "search.placeholder": "セッションを検索",
-    "sessions.label": "セッション一覧",
-    "sessions.noMatch": "一致するセッションはありません",
-    "sessions.noArchived": "アーカイブ済みのセッションはありません",
-    "sessions.working": "作業中",
-    "sessions.unread": "新しい回答",
-    "group.today": "今日",
-    "group.yesterday": "昨日",
-    "group.week": "過去7日間",
-    "group.older": "それ以前",
-    "group.archived": "アーカイブ済み",
-    "time.justNow": "たった今", // SHORT
-    "time.yesterdayAt": "昨日 {time}",
-    "menu.label": "セッションメニュー",
-    "menu.rowLabel": "{title} のメニュー",
-    "menu.rename": "名前を変更",
-    "menu.archive": "アーカイブ", // SHORT
-    "menu.unarchive": "復元", // SHORT
-    "menu.delete": "削除", // SHORT
-    "menu.instructions": "指示",
-    "menu.compact": "コンテキストを要約",
-    "menu.reset": "新しいコンテキスト",
-    "session.checkFailed": "セッション #{id} の状態を確認できませんでした ({error})。再接続を試みます。",
-    "archived.loadFailed": "アーカイブ済みのセッションを読み込めませんでした: {error}",
-    "rename.failed": "名前を変更できませんでした: {error}",
-    "rename.err.title_required": "名前を入力してください",
-    "rename.err.title_too_long": "名前が長すぎます (最大 {max} 文字)",
-    "rename.err.title_unscannable": "名前の秘密情報チェックを完了できませんでした",
-    "archive.failed": "アーカイブできませんでした: {error}",
-    "unarchive.failed": "復元できませんでした: {error}",
-    "archive.done": "セッション「{title}」をアーカイブしました。",
-    "archive.undo": "元に戻す", // SHORT
-    "delete.title": "セッションを削除しますか？",
-    "delete.confirm": "セッション「{title}」を削除しますか？一覧から消え、再び開くことはできません。(記録はサーバーのデータファイルに残ります)",
-    "delete.confirmBusy": "セッション「{title}」を削除しますか？一覧から消え、再び開くことはできません。実行中の作業は停止されます。(記録はサーバーのデータファイルに残ります)",
-    "delete.failed": "削除できませんでした: {error}",
-    "session.deleted": "このセッションは削除されました。",
+    // ---- changes
+    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
+    "changes.open": "変更", // SHORT
+    "changes.openCount": "{count, plural, other {変更: 変更されたファイル # 件}}",
+    "changes.title": "変更",
+    "changes.close": "閉じる", // SHORT
+    "changes.refresh": "更新",
+    "changes.back": "一覧に戻る",
+    "changes.filter": "表示",
+    "changes.all": "すべて", // SHORT
+    "changes.piOnly": "π のみ", // SHORT
+    "changes.piOnlyTitle": "このセッションでエージェントが書き込み・編集したファイルのみ",
+    "changes.loading": "読み込み中…",
+    "changes.failed": "変更を読み込めませんでした: {error}",
+    "changes.count": "{count, plural, =0 {未コミットの変更はありません} other {未コミットの変更 # 件}}",
+    "changes.countPi": "{count, plural, =0 {エージェントが編集したファイルはありません} other {エージェントが編集したファイル # 件}}",
+    "changes.none": "未コミットの変更はありません",
+    "changes.nonePi": "このセッションでエージェントが編集したファイルはありません",
+    "changes.notGit": "git リポジトリではありません。エージェントが編集したファイルだけを表示します",
+    "changes.noCommits": "まだコミットがありません。すべてのファイルが新規です",
+    "changes.more": "{count, plural, other {ほかに # 件の変更ファイルは一覧にありません}}",
+    "changes.byPi": "このセッションでエージェントが編集",
+    "changes.noChange": "未コミットの変更なし",
+    "changes.masked": "パスに隠された秘密の値が含まれるため、ここでは開けません",
+    "changes.otherSession": "このセッションを開くとファイルを表示できます",
+    "changes.status.M": "変更",
+    "changes.status.A": "追加",
+    "changes.status.D": "削除",
+    "changes.status.R": "名前変更",
+    "changes.status.new": "新規 (未追跡)",
+    "changes.renamedFrom": "{path} から",
+    "changes.diffFailed": "diff を読み込めませんでした: {error}",
+    "changes.binary": "バイナリファイルのためテキスト diff はありません",
+    "changes.noDiff": "テキストの変更はありません",
+    "changes.truncated": "diff が長すぎるため先頭だけを表示しています",
+    "changes.openFile": "ファイルを開く", // SHORT
+    "changes.revert": "元に戻す", // SHORT
+    "changes.revertTitle": "{path} を元に戻しますか?",
+    "changes.revertBody": "未コミットの変更を取り消し、ファイルを最後のコミットの状態に戻します。",
+    "changes.revertBodyNew": "最後のコミット以降に作られたファイルなので削除されます。",
+    "changes.revertNote": "エージェントにはトランスクリプトのメモで伝えます。この操作は取り消せません。",
+    "changes.revertYes": "元に戻す", // SHORT
+    "changes.revertCancel": "キャンセル", // SHORT
+    "changes.reverted": "{path} を元に戻しました",
+    "changes.revertedDeleted": "{path} を元に戻しました。新しいファイルは削除しました",
+    "changes.revertFailed": "元に戻せませんでした: {error}",
+    "note.file_reverted": "{path} を最後のコミットの状態に戻しました。",
+    "note.file_reverted_deleted": "{path} を元に戻しました。最後のコミット以降に作られたファイルなので削除しました。",
+    "err.no_such_change": "そのファイルにはもう未コミットの変更がありません",
+    "err.not_revertible": "このファイルはここでは元に戻せません ({reason})。git を使ってください",
+    "err.git_failed": "git が失敗しました。もう一度試してください",
+    "deny.renamed": "名前が変更されています",
+    "deny.conflict": "マージの競合があります",
+    "deny.folder": "入れ子のリポジトリです",
 
-    // sidebar footer, top bar
-    "status.idle": "待機中", // SHORT
-    "status.working": "作業中", // SHORT
-    "status.reconnecting": "再接続中…", // SHORT
-    "status.compacting": "要約中…",
-    "model.unset": "モデル未設定",
-    "model.none": "なし",
-    "settings.open": "設定",
-    "logout": "ログアウト",
-    "topbar.menu": "メニュー",
-
-    // settings dialog (the gear in the sidebar footer)
-    "settings.title": "設定",
-    "settings.close": "設定を閉じる",
-    "settings.tabs": "設定の項目",
-    "settings.providers": "プロバイダー", // SHORT
-    "settings.models": "モデル", // SHORT
-    "settings.general": "一般", // SHORT
-    "settings.models.lede": "新しいセッションと、デフォルトに従うセッションが使うモデルです。セッションごとに別のモデルを使うには、入力欄のモデルチップで選びます。",
-    "settings.models.default": "デフォルトモデル",
-    "settings.models.none": "デフォルトモデルが決まっていません",
-    "settings.models.thinking": "デフォルトの推論レベル",
-    "settings.models.thinkingHint": "推論に対応したモデルでのみ使われます",
-    "settings.models.noThinking": "このモデルでは推論レベルを選べません",
-    "settings.models.thinkingSaved": "デフォルトの推論レベルを{level}に変更しました",
-    "settings.codeMode": "コードモード",
-    "settings.codeMode.off": "オフ",
-    "settings.codeMode.on": "オン (通常のツールと併用)",
-    "settings.codeMode.only": "コードモードのみ",
-    "settings.codeMode.auto": "モデルの指定に従う",
-    "settings.codeMode.hint.off": "モデルは read、write、edit、bash を1つずつ呼び出します。",
-    "settings.codeMode.hint.on": "モデルは、複数のツールを一度に呼び出す短い JavaScript スクリプトも書けます。ツールはこれまでどおりプロジェクトのサンドボックスで、同じ秘密値チェックを経て実行されます。",
-    "settings.codeMode.hint.only": "モデルにはスクリプトツールだけが渡され、すべてのツール呼び出しがスクリプトを経由します。この方式向けに調整されたモデル (Codex 系) に最適です。このモードではモデルは画像ファイルを見られません。",
-    "settings.codeMode.hint.auto": "モデルごとのヒントに従います: プロバイダーがコードモード専用と示したモデルは「コードモードのみ」、コードモードと示したモデルは「オン」、それ以外はオフ。CLIProxyAPI はすべてのモデルをコードモード専用と示します。",
-    "settings.codeMode.modelHint": "このモデルのプロバイダーはコードモードのみを推奨しています",
-    "settings.codeMode.modelHintOn": "このモデルのプロバイダーはコードモードを推奨しています",
-    "settings.codeMode.saved": "コードモードを変更しました: {mode}",
-    "settings.codeMode.error": "コードモードの設定を保存できませんでした",
-    "settings.codeMode.pinned": "サーバーのオプション (--code-mode) で固定されています",
-    "settings.codeMode.cacheNote": "変更は各セッションの次のメッセージから適用され、そのセッションのプロンプトキャッシュは最初からになります。",
-    "settings.autoTitles": "セッションのタイトル",
-    "settings.autoTitles.off": "最初のメッセージ",
-    "settings.autoTitles.on": "モデルが付ける",
-    "settings.autoTitles.hint": "「モデルが付ける」にすると、最初のメッセージが長いセッションでは、最初の回答のあとにそのセッションのモデルへ短いタイトル（3〜6語、メッセージの言語で）を一度だけ尋ねます。そのモデルへの小さなリクエストが一つ増えます。自分で付けたタイトルは置き換えません。",
-    "settings.autoTitles.savedOn": "セッションのタイトルをモデルが付けるようにしました",
-    "settings.autoTitles.savedOff": "セッションのタイトルは最初のメッセージから付けます",
-    "settings.autoTitles.error": "セッションのタイトルの設定を保存できませんでした",
-    "settings.general.lede": "言語、テーマ、表示、作業中の入力方法はこのブラウザーにだけ保存されます。",
-    "settings.theme": "テーマ",
-    "theme.light": "ライト", // SHORT
-    "theme.dark": "ダーク", // SHORT
-    "theme.system": "システム", // SHORT
-    "settings.busyHint": "エージェントの作業中に Enter で送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
-    "settings.restart": "サーバーを再起動",
-    "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
-    "settings.about": "このアプリについて",
-    "about.version": "バージョン",
-    "about.commit": "コミット",
-    "about.bun": "Bun",
-    "about.noCommit": "(git チェックアウトではありません)",
-    "about.loadFailed": "バージョンを読み込めませんでした",
-    "settings.restart.button": "再起動",
-    "settings.restart.title": "サーバーを再起動しますか？",
-    "settings.restart.confirm": "サーバーを再起動しますか？作成中の回答はいったん中断され、再起動後に続きます。",
-    "settings.restart.waiting": "サーバーを再起動しています…",
-    "settings.restart.timeout": "サーバーがまだ戻っていません。少ししてからページを再読み込みしてください。",
-    "settings.restart.error": "再起動できませんでした: {error}",
-    "pill.archived": "アーカイブ済", // SHORT
-    "pill.instructions": "指示",
-    "session.lastModel": "このセッションの最後のモデル: {model}",
-
-    // empty state
-    "empty.title": "何をしましょうか？",
-    "empty.noModel": "モデルが設定されていません",
-    "empty.setupCta": "プロバイダーを設定",
-    "chip.summarize": "このリポジトリの構成を要約して",
-    "chip.fixTests": "失敗しているテストを見つけて直して",
-    "chip.readmeInstall": "README にインストール手順を追加",
-    "chip.reviewCommits": "最近のコミットの変更点をレビュー",
-
+    // ---- chat
     // chat log
     "chat.thinking": "考え中…",
     "live.working": "作業中…",
@@ -218,97 +186,7 @@
     "diff.label": "変更内容",
     "diff.more": "… {count, plural, other {あと#行}}",
 
-    // composer
-    "composer.placeholder": "メッセージを入力",
-    "composer.label": "メッセージ",
-    "composer.attachments": "添付ファイル",
-    "composer.hint": "Enter で送信 · Shift+Enter で改行",
-    "composer.busySteer": "作業中 · 送信すると次のステップに反映されます",
-    "composer.busyFollowUp": "作業中 · 送信すると完了後に実行されます",
-    "composer.pasteHint": "貼り付けた長いテキストは [Pasted #…] の位置に全文が入って送信されます",
-    "composer.pasteNotKept": "ブラウザーに空きがないため、貼り付けたテキストは再読み込みで消えます",
-    "chat.showMore": "もっと見る",
-    "chat.showLess": "折りたたむ",
-    "send": "送信",
-    "send.waitUpload": "アップロードが終わると送信できます",
-    "send.fixFailed": "失敗した添付を外すか、再試行してください",
-    "send.noProvider": "プロバイダーが設定されていないため送信できません",
-    "send.kept": "{message} (入力内容はそのまま残っています)",
-    "send.failed": "送信失敗: {error} (入力内容と添付ファイルはそのまま残っています)",
-    "send.imagesSkipped": "このモデルは画像に対応していないため、ファイルパスのみ渡しました",
-    "send.modelUnavailable": "選択したモデル ({model}) は CLIProxyAPI で提供されていません",
-    "send.blockReason": "先にプロバイダーを設定してください",
-    "send.err.message_too_large": "メッセージが長すぎます。分けて送信してください",
-    "send.err.text_required": "送信する内容がありません",
-    "send.err.bad_json_body": "サーバーがリクエストを読み取れませんでした",
-    "send.err.input_unscannable": "メッセージが大きすぎて秘密情報をチェックできません。分けて送信してください",
-    "send.err.queue_full": "キューがいっぱいです (最大 {max} 件)。待つか、いくつか取り消してください",
-
-    // notes the server adds to the chat
-    "note.model_error": "モデルエラー: {message}",
-    "note.aborted": "停止しました",
-    "note.resumed": "サーバーの再起動で回答が途切れました。回答を再度リクエストしました",
-    "note.cut_off": "回答が途中で途切れました。再試行はしていません",
-    "note.compaction": "以前のメッセージを要約しました",
-    "note.reset": "新しいコンテキストで開始しました",
-    "note.reset_handoff": "新しいコンテキストで開始しました。引き継ぎメモ:",
-    "note.compaction_summary": "要約を表示",
-    "stop": "停止",
-    "stop.withQueue": "停止 (待機中のメッセージも取り消されます)",
-    "stop.failed": "停止に失敗: {error}",
-    "queue.groupLabel": "作業中に送信するとき",
-    "queue.steer": "割り込み", // SHORT
-    "queue.steerTitle": "現在の作業の途中 (次のツール実行の後) にすぐ渡します",
-    "queue.followUp": "キュー", // SHORT
-    "queue.followUpTitle": "現在の作業が終わった後、順番に実行します",
-    "queue.cancelAll": "すべて取消", // SHORT
-    "queue.count": "{count, plural, other {待機中 #件}}",
-    "esc.hint": "もう一度 Esc を押すと停止",
-    "esc.hintQueue": "{count, plural, other {もう一度 Esc を押すと停止 (待機中のメッセージ#件も取り消されます)}}",
-    "setup.bar": "プロバイダーが設定されていないため、メッセージを送信できません。",
-    "setup.link": "設定する", // SHORT
-
-    // attachments
-    "att.label": "ファイルを添付",
-    "att.title": "ファイルを添付 (貼り付け・ドラッグ&ドロップも可)",
-    "att.titleNoVision": "ファイルを添付 (このモデルは画像を見られないため、パスのみ渡されます)",
-    "att.reading": "準備中…",
-    "att.uploading": "アップロード中 {percent}%",
-    "att.retry": "再試行",
-    "att.retryLabel": "再試行: {name}",
-    "att.remove": "添付を外す (ファイルは作業フォルダに残ります)",
-    "att.removeLabel": "添付を外す: {name}",
-    "att.noProvider": "プロバイダーが設定されていないため添付できません",
-    "att.sessionFailed": "セッションを作成できませんでした: {error}",
-    "att.loginRequired": "ログインが必要です",
-    "att.notSent": "{name} · 画像はモデルに渡されませんでした",
-    "upload.err.too_large": "ファイルが大きすぎます (最大 10MB)",
-    "upload.err.secret": "サーバーの秘密情報が含まれているため拒否されました",
-    "upload.err.unscannable": "秘密情報の検査を完了できなかったため拒否されました",
-    "upload.err.too_many": "このセッションの添付ファイルが多すぎます (最大 200 個)",
-    "upload.err.too_many_attachments": "1 つのメッセージに添付できるのは最大 10 個です",
-    "upload.err.busy": "アップロードが混み合っています。しばらくしてから再試行してください",
-    "upload.err.not_found": "添付ファイルが見つかりません (削除または変更されました)",
-    "upload.err.not_plain": "uploads フォルダが通常のフォルダではありません",
-    "upload.err.bad_data": "ファイルを読み取れませんでした",
-    "upload.err.bad_attachment": "添付情報が正しくありません",
-    "upload.err.exists": "同じ名前のファイルが多すぎます",
-    "upload.err.network": "ネットワークエラーでアップロードできませんでした",
-    "upload.err.fs": "サーバーにファイルを保存できませんでした (サーバーログを確認してください)",
-    "upload.failed": "アップロード失敗 ({detail})",
-    "error.unknown": "不明なエラー",
-
-    // usage meter (top bar)
-    "meter.text": "入力 {input} · 出力 {output}",
-    "meter.cache": "キャッシュ {tokens}",
-    "meter.ctx": "コンテキスト {used} / {window} トークン ({pct}) · 最後の応答時点、以降のメッセージは推定",
-    "meter.ctxUnknown": "コンテキスト 約 {used} トークン (モデルのコンテキストサイズは不明)",
-    "meter.compact": "自動要約: {tokens} トークンから",
-    "meter.detail": "入力 {input} · 出力 {output} · キャッシュ読み取り {cacheRead} · キャッシュ書き込み {cacheWrite}",
-    "meter.cost": "コスト {cost} (models.json の単価に基づく)",
-    "meter.cacheHit": "キャッシュヒット {pct}（全入力トークン中のキャッシュ読み取り）",
-    "meter.clickCompact": "クリックすると今すぐコンテキストを要約できます",
-
+    // ---- cliproxy
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "CLIProxyAPI のアドレスと API キーを入力すると、使えるモデルをすべて読み込みます。",
     "pv.urlLabel": "CLIProxyAPI のアドレス",
@@ -390,30 +268,225 @@
     "pv.err.network": "piayn サーバーに接続できませんでした",
     "pv.err.generic": "モデル一覧を読み込めませんでした ({code})",
 
-    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
-    "err.login_busy": "別のサインインが進行中です。完了するかキャンセルしてから再試行してください",
-    "err.unknown_provider": "不明なプロバイダーです",
-    "err.login_unsupported": "このプロバイダーはこの方法でのサインインに対応していません",
-    "err.flow_gone": "このサインインは終了しました。最初からやり直してください",
-    "err.prompt_gone": "この手順にはすでに回答済みです",
-    "err.empty_answer": "値を入力してください",
-    "err.bad_answer": "入力の形式が正しくありません（空白・制御文字は不可、長さ制限あり）",
-    "err.bad_field": "入力した設定値が正しくありません",
-    "err.login_failed": "サインインできませんでした",
-    "err.login_cancelled": "サインインをキャンセルしました",
-    "err.login_timeout": "時間切れでサインインが終了しました",
-    "err.oauth_port_in_use": "サーバーのサインイン用コールバックポートが使用中です。ほかのサインインを閉じて再試行してください",
-    "err.env_managed": "サーバーの環境変数またはローカル認証情報で設定されているため、ここではログアウトできません",
-    "err.not_stored": "このプロバイダーの保存済みサインインはありません",
-    "err.credentials_corrupt": "credentials.json を読み込めません（サーバーログを確認）",
-    "err.credentials_fs": "認証情報を保存できませんでした（サーバーログを確認）",
-    "err.unknown_model": "使用できないモデルです。一覧を再読み込みしてください",
-    "err.provider_unconfigured": "このモデルのプロバイダーが設定されていません",
-    "err.needs_sign_in": "サインインの有効期限が切れました。プロバイダーから再度サインインしてください",
-    "err.model_pinned": "--model でモデルが固定されています",
-    "err.bad_thinking": "対応していない推論レベルです",
-    "err.model_unavailable": "選択したモデルは使用できません",
-    "err.fs": "設定を保存できませんでした (サーバーログを確認してください)",
+    // ---- composer
+    "composer.placeholder": "メッセージを入力",
+    "composer.label": "メッセージ",
+    "composer.attachments": "添付ファイル",
+    "composer.hint": "Enter で送信 · Shift+Enter で改行",
+    "composer.busySteer": "作業中 · 送信すると次のステップに反映されます",
+    "composer.busyFollowUp": "作業中 · 送信すると完了後に実行されます",
+    "composer.pasteHint": "貼り付けた長いテキストは [Pasted #…] の位置に全文が入って送信されます",
+    "composer.pasteNotKept": "ブラウザーに空きがないため、貼り付けたテキストは再読み込みで消えます",
+    "chat.showMore": "もっと見る",
+    "chat.showLess": "折りたたむ",
+    "send": "送信",
+    "send.waitUpload": "アップロードが終わると送信できます",
+    "send.fixFailed": "失敗した添付を外すか、再試行してください",
+    "send.noProvider": "プロバイダーが設定されていないため送信できません",
+    "send.kept": "{message} (入力内容はそのまま残っています)",
+    "send.failed": "送信失敗: {error} (入力内容と添付ファイルはそのまま残っています)",
+    "send.imagesSkipped": "このモデルは画像に対応していないため、ファイルパスのみ渡しました",
+    "send.modelUnavailable": "選択したモデル ({model}) は CLIProxyAPI で提供されていません",
+    "send.blockReason": "先にプロバイダーを設定してください",
+    "send.err.message_too_large": "メッセージが長すぎます。分けて送信してください",
+    "send.err.text_required": "送信する内容がありません",
+    "send.err.bad_json_body": "サーバーがリクエストを読み取れませんでした",
+    "send.err.input_unscannable": "メッセージが大きすぎて秘密情報をチェックできません。分けて送信してください",
+    "send.err.queue_full": "キューがいっぱいです (最大 {max} 件)。待つか、いくつか取り消してください",
+
+    // ---- empty
+    // empty state
+    "empty.title": "何をしましょうか？",
+    "empty.noModel": "モデルが設定されていません",
+    "empty.setupCta": "プロバイダーを設定",
+    "chip.summarize": "このリポジトリの構成を要約して",
+    "chip.fixTests": "失敗しているテストを見つけて直して",
+    "chip.readmeInstall": "README にインストール手順を追加",
+    "chip.reviewCommits": "最近のコミットの変更点をレビュー",
+
+    // ---- find
+    // セッション内検索 (Stage 2.5i): #find, Ctrl+F / ⌘F, セッションメニュー, GET /api/sessions/:id/search
+    "find.open": "セッション内を検索",
+    "find.label": "このセッション内を検索",
+    "find.placeholder": "メッセージ、コマンド、ファイルを検索…",
+    "find.prev": "前の一致 (Enter)",
+    "find.next": "次の一致 (Shift+Enter)",
+    "find.close": "検索を閉じる (Esc)",
+    "find.searching": "検索中…", // SHORT
+    "find.none": "一致なし", // SHORT
+    "find.count": "{index}/{total}", // SHORT
+    "find.total": "{count, plural, other {#件}}", // SHORT
+    "find.newest": "最新の {count} 件まで移動できます",
+    "find.failed": "検索できませんでした: {error}",
+    "find.badQuery": "検索語は 1〜{max} 文字で入力してください",
+    "find.notShown": "読み込んだ履歴にありません", // SHORT
+    "find.you": "あなた",
+    "find.pi": "π",
+    "find.thinking": "思考",
+    "find.note": "お知らせ",
+    "find.tool": "ツール",
+
+    // ---- fork
+    // フォーク（Stage 2.3e）：回答から分岐する新しいセッションと、その系譜
+    "fork.action": "フォーク", // SHORT
+    "fork.menu": "この回答からフォーク",
+    "fork.here": "ここからフォーク",
+    "fork.worktree": "専用の git ワークツリー",
+    "fork.worktreeHint": "フォークはこのセッションのファイルの状態から始まる専用の git ワークツリーとブランチを持ちます",
+    "fork.from": "「{title}」からフォーク",
+    "fork.fromGone": "削除されたセッションからフォーク",
+    "fork.rowTitle": "{title} からフォーク",
+    "fork.failed": "フォークできませんでした：{error}",
+    "fork.fallback": "{error}。ワークツリーなしでフォークしました。フォークはプロジェクトフォルダで作業します。",
+    "err.not_forkable": "フォークできるのはツールを呼び出していない回答だけです",
+    "err.no_such_entry": "このセッションにそのメッセージはありません",
+    "err.bad_entry": "無効なメッセージ ID です",
+
+    // ---- goals
+    // 完了条件 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 完了条件のお知らせ
+    "menu.goal": "完了条件…",
+    "cmd.until": "bun test などのチェックコマンドが通るまで続けます (最大 5 回)",
+    "cmd.until.args": "[コマンド]",
+    "goal.chip": "完了条件: {command}", // SHORT
+    "goal.chipTries": "完了条件 ({tries}/{max}): {command}", // SHORT
+    "goal.chipChecking": "チェック中: {command}", // SHORT
+    "goal.chipTitle": "完了条件 {command}: 回答のたびに実行し、失敗している間はエージェントが作業を続けます ({max} 回中 {tries} 回チェック済み)。クリックで変更・解除します。",
+    "goal.title": "完了条件 — {title}",
+    "goal.lead": "エージェントが回答するたびに、このコマンドをセッションのフォルダ (サンドボックス内) で実行します。終了コード 0 なら完了です。それ以外は出力の末尾がエージェントに渡され、作業を続けます。チェックは最大 5 回です。",
+    "goal.leadDrop": "空にすると完了条件を解除します。停止しても解除されます。",
+    "goal.leadStop": "停止すると完了条件は解除されます。",
+    "goal.label": "チェックコマンド",
+    "goal.placeholder": "bun test",
+    "goal.save": "設定", // SHORT
+    "goal.set": "{command} が通るまでエージェントが作業を続けます",
+    "goal.dropped": "完了条件を解除しました",
+    "err.bad_goal": "通るべきコマンドを入力してください (例: bun test)",
+    "err.goal_secret": "コマンドに秘密の値が含まれています",
+    "err.goal_masked": "コマンドに隠された部分 ([REDACTED]) が残っています。実際の値を入力し直すか、その部分を削除してから保存してください",
+    "note.goal_set": "完了条件: {command} が通るまで続けます (最大 {max, plural, other {# 回}} チェック)。",
+    "note.goal_dropped": "完了条件 {command} を解除しました。",
+    "note.goal_met": "{command} が通りました ({max} 回中 {tries} 回目): 完了条件を満たしました。",
+    "note.goal_gave_up": "{command} は {max, plural, other {# 回}}チェックしても失敗しました: チェックを止めました。",
+    "note.goal_failed": "{command} が失敗しました (終了コード {code}、{max} 回中 {tries} 回目)。エージェントは作業を続けます。",
+    "note.goal_cut_off": "サーバーの再起動で {command} のチェックが中断されました ({max} 回中 {tries} 回目)。次の回答の後にもう一度実行します。",
+    "note.goal_output": "出力を表示", // SHORT
+
+    // ---- language
+    "lang.name": "日本語",
+    "lang.label": "言語",
+
+    // ---- launcher
+    // the launcher (Stage 2.5u): Ctrl+K / ⌘K, #launcher
+    "launcher.title": "セッション・プロジェクト・操作を検索",
+    "launcher.button": "セッション・プロジェクト・操作を検索 ({keys})",
+    "launcher.placeholder": "検索…",
+    "launcher.results": "結果",
+    "launcher.empty": "一致する項目はありません",
+    "launcher.move": "移動", // SHORT
+    "launcher.open": "開く", // SHORT
+    "launcher.close": "閉じる", // SHORT
+    "launcher.prefixes": "> 操作 · @ セッション · # プロジェクト",
+    "launcher.kindSession": "セッション", // SHORT
+    "launcher.kindProject": "プロジェクト", // SHORT
+    "launcher.kindAction": "操作", // SHORT
+    "launcher.settings": "設定: {tab}",
+    "launcher.archived": "アーカイブ済み",
+
+    // ---- login
+    "login.tokenPlaceholder": "ログイントークン (piayn token)",
+    "login.tokenLabel": "ログイントークン",
+    "login.submit": "ログイン", // SHORT
+    "login.failed": "ログインできませんでした",
+    "login.invalidToken": "トークンが正しくありません",
+    "login.tooMany": "試行回数が多すぎます。1分後にもう一度お試しください",
+
+    // ---- meter
+    // usage meter (top bar)
+    "meter.text": "入力 {input} · 出力 {output}",
+    "meter.cache": "キャッシュ {tokens}",
+    "meter.ctx": "コンテキスト {used} / {window} トークン ({pct}) · 最後の応答時点、以降のメッセージは推定",
+    "meter.ctxUnknown": "コンテキスト 約 {used} トークン (モデルのコンテキストサイズは不明)",
+    "meter.compact": "自動要約: {tokens} トークンから",
+    "meter.detail": "入力 {input} · 出力 {output} · キャッシュ読み取り {cacheRead} · キャッシュ書き込み {cacheWrite}",
+    "meter.cost": "コスト {cost} (models.json の単価に基づく)",
+    "meter.cacheHit": "キャッシュヒット {pct}（全入力トークン中のキャッシュ読み取り）",
+    "meter.clickCompact": "クリックすると今すぐコンテキストを要約できます",
+
+    // ---- model-picker
+    // model picker (composer chip)
+    "model.chip_title": "このセッションのモデル",
+    "model.chip_label": "このセッションのモデル: {model}",
+    "model.search": "モデルを検索",
+    "model.follow_default": "デフォルトに従う ({model})",
+    "model.following": "デフォルト",
+    "model.follow_project": "プロジェクトのデフォルトに従う ({model})",
+    "model.following_project": "プロジェクトのデフォルト",
+    "model.set_default": "デフォルトにする",
+    "model.default_saved": "デフォルトモデルを {model} に変更しました",
+    "model.thinking": "推論",
+    "model.empty": "設定済みのプロバイダーがありません",
+    "model.no_match": "「{query}」に一致するモデルはありません",
+    "model.pinned": "--model で {model} に固定されています",
+    "model.manage": "プロバイダーを管理",
+    "model.load_failed": "モデル一覧を読み込めませんでした: {error}",
+    "model.change_failed": "モデルを変更できませんでした: {error}",
+    "model.choose": "デフォルトモデルがありません。使うモデルを選んでください。",
+    "model.choose_link": "モデルを選ぶ",
+    "model.sign_in_link": "再サインイン",
+    "model.list_label": "モデル",
+    "model.favorites": "お気に入り",
+    "model.star": "{model} をお気に入りに追加",
+    "model.unstar": "{model} をお気に入りから外す",
+    "model.favorite_failed": "お気に入りを保存できませんでした: {error}",
+
+    // ---- notes
+    // notes the server adds to the chat
+    "note.model_error": "モデルエラー: {message}",
+    "note.aborted": "停止しました",
+    "note.resumed": "サーバーの再起動で回答が途切れました。回答を再度リクエストしました",
+    "note.cut_off": "回答が途中で途切れました。再試行はしていません",
+    "note.compaction": "以前のメッセージを要約しました",
+    "note.reset": "新しいコンテキストで開始しました",
+    "note.reset_handoff": "新しいコンテキストで開始しました。引き継ぎメモ:",
+    "note.compaction_summary": "要約を表示",
+    "stop": "停止",
+    "stop.withQueue": "停止 (待機中のメッセージも取り消されます)",
+    "stop.failed": "停止に失敗: {error}",
+    "queue.groupLabel": "作業中に送信するとき",
+    "queue.steer": "割り込み", // SHORT
+    "queue.steerTitle": "現在の作業の途中 (次のツール実行の後) にすぐ渡します",
+    "queue.followUp": "キュー", // SHORT
+    "queue.followUpTitle": "現在の作業が終わった後、順番に実行します",
+    "queue.cancelAll": "すべて取消", // SHORT
+    "queue.count": "{count, plural, other {待機中 #件}}",
+    "esc.hint": "もう一度 Esc を押すと停止",
+    "esc.hintQueue": "{count, plural, other {もう一度 Esc を押すと停止 (待機中のメッセージ#件も取り消されます)}}",
+    "setup.bar": "プロバイダーが設定されていないため、メッセージを送信できません。",
+    "setup.link": "設定する", // SHORT
+
+    // ---- plan
+    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
+    "menu.planOn": "プランモードをオン",
+    "menu.planOff": "プランモードをオフ",
+    "cmd.plan": "プランモード: 計画だけ立て、何も変更しません",
+    "cmd.plan.args": "[on | off]",
+    "cmd.planArgs": "/plan の後には on か off だけを指定できます",
+    "plan.chip": "プラン", // SHORT
+    "plan.chipTitle": "プランモード: エージェントは読んで計画を提案します。承認するまで何も変更しません",
+    "plan.on": "プランモード: エージェントは読んで計画を提案します。承認するまで何も変わりません。",
+    "plan.ready": "計画ができました。承認するとプランモードがオフになり、エージェントが計画を実行します。",
+    "plan.turnOff": "オフにする", // SHORT
+    "plan.keep": "計画を続ける", // SHORT
+    "plan.approve": "計画を承認", // SHORT
+    "plan.keepHint": "計画へのフィードバックを送ってください。プランモードはそのままです",
+    "plan.turnedOn": "プランモードをオンにしました",
+    "plan.turnedOff": "プランモードをオフにしました",
+    "plan.failed": "プランモードを切り替えられませんでした: {error}",
+    "plan.approveFailed": "計画を承認できませんでした: {error}",
+    "err.plan_off": "プランモードはオンになっていません",
+    "err.not_supervised": "サーバーが piayn serve --supervise で起動されていないため、ここからは再起動できません",
+
+    // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "プロジェクトが見つかりません",
     "err.project_exists": "このフォルダーはすでにプロジェクトです",
@@ -478,6 +551,8 @@
     "deny.project_missing": "フォルダーが見つかりません",
     "deny.project_replaced": "フォルダーが別の場所へのリンクに置き換えられました",
     "deny.project_removed": "プロジェクトは一覧から削除されました",
+
+    // ---- projects
     // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
     "sidebar.view": "セッションの表示",
     "sidebar.recent": "最近",
@@ -572,6 +647,33 @@
     "warn.default_set": "デフォルトモデルを {model} に設定しました",
     "warn.env_fallback": "代わりに環境変数のキーが使われます",
 
+    // ---- provider-errors
+    // providers, sign-in and models: error codes of /api/providers*, /api/models*, /api/sessions/:id/model and sends
+    "err.login_busy": "別のサインインが進行中です。完了するかキャンセルしてから再試行してください",
+    "err.unknown_provider": "不明なプロバイダーです",
+    "err.login_unsupported": "このプロバイダーはこの方法でのサインインに対応していません",
+    "err.flow_gone": "このサインインは終了しました。最初からやり直してください",
+    "err.prompt_gone": "この手順にはすでに回答済みです",
+    "err.empty_answer": "値を入力してください",
+    "err.bad_answer": "入力の形式が正しくありません（空白・制御文字は不可、長さ制限あり）",
+    "err.bad_field": "入力した設定値が正しくありません",
+    "err.login_failed": "サインインできませんでした",
+    "err.login_cancelled": "サインインをキャンセルしました",
+    "err.login_timeout": "時間切れでサインインが終了しました",
+    "err.oauth_port_in_use": "サーバーのサインイン用コールバックポートが使用中です。ほかのサインインを閉じて再試行してください",
+    "err.env_managed": "サーバーの環境変数またはローカル認証情報で設定されているため、ここではログアウトできません",
+    "err.not_stored": "このプロバイダーの保存済みサインインはありません",
+    "err.credentials_corrupt": "credentials.json を読み込めません（サーバーログを確認）",
+    "err.credentials_fs": "認証情報を保存できませんでした（サーバーログを確認）",
+    "err.unknown_model": "使用できないモデルです。一覧を再読み込みしてください",
+    "err.provider_unconfigured": "このモデルのプロバイダーが設定されていません",
+    "err.needs_sign_in": "サインインの有効期限が切れました。プロバイダーから再度サインインしてください",
+    "err.model_pinned": "--model でモデルが固定されています",
+    "err.bad_thinking": "対応していない推論レベルです",
+    "err.model_unavailable": "選択したモデルは使用できません",
+    "err.fs": "設定を保存できませんでした (サーバーログを確認してください)",
+
+    // ---- providers
     // settings > providers: built-in providers, sign-in, the CLIProxyAPI card
     "prov.lede": "API キーを追加するかサブスクリプションでサインインすると、そのプロバイダーのモデルを使えます。CLIProxyAPI はアドレスを自分で指定するカスタムプロバイダーです。",
     "prov.search": "プロバイダーを検索",
@@ -609,99 +711,7 @@
     "prov.load_failed": "プロバイダー一覧を読み込めませんでした: {error}",
     "prov.action_failed": "失敗しました: {error}",
 
-    // sign-in card (inside a provider row)
-    "flow.title": "{name} にサインイン",
-    "flow.open_page": "サインインページを開く",
-    "flow.device_code": "このコードを {uri} で入力してください",
-    "flow.copy_code": "コードをコピー",
-    "flow.paste_hint": "別の端末でサインインした場合は、最後のアドレスバーの URL (またはコード) をここに貼り付けてください",
-    "flow.recommended": "リモート接続に推奨",
-    "flow.submit": "送信",
-    "flow.cancel": "キャンセル",
-    "flow.close": "閉じる",
-    "flow.retry": "やり直す",
-    "flow.details": "詳細",
-    "flow.done": "サインインしました",
-    "flow.waiting": "待機中…",
-    "flow.answered": "入力済み",
-    "flow.secret_hint": "この値はサーバーにだけ保存され、再表示されません",
-
-    // model picker (composer chip)
-    "model.chip_title": "このセッションのモデル",
-    "model.chip_label": "このセッションのモデル: {model}",
-    "model.search": "モデルを検索",
-    "model.follow_default": "デフォルトに従う ({model})",
-    "model.following": "デフォルト",
-    "model.follow_project": "プロジェクトのデフォルトに従う ({model})",
-    "model.following_project": "プロジェクトのデフォルト",
-    "model.set_default": "デフォルトにする",
-    "model.default_saved": "デフォルトモデルを {model} に変更しました",
-    "model.thinking": "推論",
-    "model.empty": "設定済みのプロバイダーがありません",
-    "model.no_match": "「{query}」に一致するモデルはありません",
-    "model.pinned": "--model で {model} に固定されています",
-    "model.manage": "プロバイダーを管理",
-    "model.load_failed": "モデル一覧を読み込めませんでした: {error}",
-    "model.change_failed": "モデルを変更できませんでした: {error}",
-    "model.choose": "デフォルトモデルがありません。使うモデルを選んでください。",
-    "model.choose_link": "モデルを選ぶ",
-    "model.sign_in_link": "再サインイン",
-    "model.list_label": "モデル",
-    "model.favorites": "お気に入り",
-    "model.star": "{model} をお気に入りに追加",
-    "model.unstar": "{model} をお気に入りから外す",
-    "model.favorite_failed": "お気に入りを保存できませんでした: {error}",
-
-    // thinking levels
-    "think.off": "オフ",
-    "think.minimal": "最小",
-    "think.low": "低",
-    "think.medium": "中",
-    "think.high": "高",
-    "think.xhigh": "非常に高い",
-    "think.max": "最大",
-
-    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
-    "menu.removeWorktree": "ワークツリーを削除", // SHORT
-    "worktree.option": "専用の git ワークツリー",
-    "worktree.optionHint": "新しいセッションごとに専用の git ワークツリーとブランチを作り、複数のセッションが互いに上書きせず並行して作業できます",
-    "worktree.pillTitle": "専用の git ワークツリーで作業中 · ブランチ {branch}",
-    "worktree.branchTitle": "git ブランチ {branch}",
-    "worktree.detachedTitle": "デタッチされた HEAD · コミット {sha}（ブランチなし）",
-    "worktree.removeTitle": "ワークツリーを削除しますか？",
-    "worktree.removeYes": "削除", // SHORT
-    "worktree.removeConfirm": "「{title}」のワークツリーのフォルダと、その中のコミットしていない変更が消えます。ブランチ {branch} とそのコミットは残ります。",
-    "worktree.removed": "ワークツリーを削除しました。ブランチ {branch} は残っています",
-    "worktree.removeFailed": "ワークツリーを削除できませんでした: {error}",
-    "worktree.fallback": "{error}。代わりにプロジェクトフォルダーで通常のセッションを開始しました。",
-    "worktree.skipped": "{count, plural, other {新しいファイル # 件}}は大きすぎるため、ワークツリーにコピーしませんでした",
-    "note.worktree_created": "ブランチ {branch} の専用 git ワークツリーで作業します。",
-    "note.worktree_created_skipped": "ブランチ {branch} の専用 git ワークツリーで作業します。{count, plural, other {新しいファイル # 件}}は大きすぎるためコピーしませんでした。",
-    "note.worktree_removed": "ワークツリーを削除しました。ブランチ {branch} は残り、セッションは再びプロジェクトフォルダで作業します。",
-    "err.worktree_unavailable": "このプロジェクトにはワークツリーを作れません: {reason}",
-    "err.worktree_failed": "ワークツリーを作成できませんでした",
-    "err.worktree_remove_failed": "ワークツリーを削除できませんでした",
-    "err.no_worktree": "このセッションにはワークツリーがありません",
-    "err.session_busy": "セッションが作業中です。先に停止してください",
-    "err.bad_worktree": "ワークツリーの指定が正しくありません",
-    "deny.not_git": "git リポジトリではありません",
-    "deny.not_toplevel": "git リポジトリの最上位フォルダではありません",
-    "deny.not_main": ".git がフォルダではありません（別のリポジトリのワークツリーかサブモジュール）",
-    "deny.no_commits": "リポジトリにまだコミットがありません",
-    // フォーク（Stage 2.3e）：回答から分岐する新しいセッションと、その系譜
-    "fork.action": "フォーク", // SHORT
-    "fork.menu": "この回答からフォーク",
-    "fork.here": "ここからフォーク",
-    "fork.worktree": "専用の git ワークツリー",
-    "fork.worktreeHint": "フォークはこのセッションのファイルの状態から始まる専用の git ワークツリーとブランチを持ちます",
-    "fork.from": "「{title}」からフォーク",
-    "fork.fromGone": "削除されたセッションからフォーク",
-    "fork.rowTitle": "{title} からフォーク",
-    "fork.failed": "フォークできませんでした：{error}",
-    "fork.fallback": "{error}。ワークツリーなしでフォークしました。フォークはプロジェクトフォルダで作業します。",
-    "err.not_forkable": "フォークできるのはツールを呼び出していない回答だけです",
-    "err.no_such_entry": "このセッションにそのメッセージはありません",
-    "err.bad_entry": "無効なメッセージ ID です",
+    // ---- resend
     // 再送信 (Stage 2.3f): ユーザーのメッセージを新しいセッションで再送信（編集、別のモデル）、エラーから再試行
     "resend.edit": "編集して再送信",
     "resend.editTitle": "編集して再送信",
@@ -720,6 +730,215 @@
     "err.not_resendable": "再送信できるのは自分のメッセージだけです",
     "err.text_masked": "メッセージに伏せられた（[REDACTED]）部分が残っています。入力し直すか削除してください",
     "err.bad_request_id": "無効なリクエスト ID です",
+
+    // ---- schedules
+    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
+    "menu.schedules": "予約メッセージ…",
+    "cmd.schedule": "メッセージを後で、または繰り返し送ります。例: in 30m check the build",
+    "cmd.schedule.args": "[いつ メッセージ]",
+    "sched.mark": "予約", // SHORT
+    "sched.chip": "予約 {count}", // SHORT
+    "sched.chipTitle": "予約メッセージが {count} 件待っています。クリックで表示・取り消し。",
+    "sched.title": "予約メッセージ — {title}",
+    "sched.lead": "指定した時刻に、このセッションの次のメッセージとして送ります (エージェントの作業中はキューに入ります)。ブラウザを閉じていても、サーバーが再起動しても送ります。",
+    "sched.help": "時刻を先に英語で書きます: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, または every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00。時刻はあなたのタイムゾーンです。",
+    "sched.none": "予約はありません。",
+    "sched.label": "新規: 時刻、続けてメッセージ",
+    "sched.placeholder": "in 30m check the build",
+    "sched.add": "予約", // SHORT
+    "sched.cancel": "削除", // SHORT
+    "sched.cancelOne": "予約メッセージを取り消す: {text}",
+    "sched.cancelled": "予約メッセージを取り消しました",
+    "sched.added": "{next} に予約しました",
+    "sched.addedRepeat": "{repeat} で予約しました。初回は {next}",
+    "sched.whenOnce": "{next}",
+    "sched.whenRepeat": "{repeat} · 次回 {next}",
+    "sched.everyMinutes": "{count} 分ごと",
+    "sched.everyHours": "{count} 時間ごと",
+    "sched.everyDays": "{count} 日ごと",
+    "sched.daily": "毎日 {at}",
+    "sched.weekdays": "平日 {at}",
+    "sched.weekends": "週末 {at}",
+    "sched.days": "{days} {at}",
+    "err.bad_schedule": "時刻、続けてメッセージを書いてください: in 30m check the build",
+    "err.bad_zone": "ブラウザのタイムゾーンをサーバーが認識できません",
+    "err.bad_when": "時刻を先に書いてください: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
+    "err.when_too_often": "繰り返しは {min} 分より短くできません",
+    "err.when_too_far": "予約できるのは 1 年先までです",
+    "err.when_passed": "今日の {at} は過ぎています",
+    "err.when_ambiguous": "間隔 (every 2 days) か時刻 (every day 8:00) のどちらかで繰り返してください",
+    "err.schedule_text_required": "時刻の後にエージェントへのメッセージを書いてください",
+    "err.too_many_schedules": "1 つのセッションの予約は最大 {max} 件です",
+    "err.no_such_schedule": "その予約メッセージはありません (送信済みか取り消し済み)",
+    "note.schedule_failed": "予約メッセージを送れませんでした。",
+    "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
+
+    // ---- sessions
+    // sidebar, session list
+    "sidebar.label": "セッション",
+    "sidebar.close": "サイドバーを閉じる",
+    "session.new": "新しいセッション",
+    "session.nameLabel": "セッション名",
+    "search.placeholder": "セッションを検索",
+    "sessions.label": "セッション一覧",
+    "sessions.noMatch": "一致するセッションはありません",
+    "sessions.noArchived": "アーカイブ済みのセッションはありません",
+    "sessions.working": "作業中",
+    "sessions.unread": "新しい回答",
+    "group.today": "今日",
+    "group.yesterday": "昨日",
+    "group.week": "過去7日間",
+    "group.older": "それ以前",
+    "group.archived": "アーカイブ済み",
+    "time.justNow": "たった今", // SHORT
+    "time.yesterdayAt": "昨日 {time}",
+    "menu.label": "セッションメニュー",
+    "menu.rowLabel": "{title} のメニュー",
+    "menu.rename": "名前を変更",
+    "menu.archive": "アーカイブ", // SHORT
+    "menu.unarchive": "復元", // SHORT
+    "menu.delete": "削除", // SHORT
+    "menu.instructions": "指示",
+    "menu.compact": "コンテキストを要約",
+    "menu.reset": "新しいコンテキスト",
+    "session.checkFailed": "セッション #{id} の状態を確認できませんでした ({error})。再接続を試みます。",
+    "archived.loadFailed": "アーカイブ済みのセッションを読み込めませんでした: {error}",
+    "rename.failed": "名前を変更できませんでした: {error}",
+    "rename.err.title_required": "名前を入力してください",
+    "rename.err.title_too_long": "名前が長すぎます (最大 {max} 文字)",
+    "rename.err.title_unscannable": "名前の秘密情報チェックを完了できませんでした",
+    "archive.failed": "アーカイブできませんでした: {error}",
+    "unarchive.failed": "復元できませんでした: {error}",
+    "archive.done": "セッション「{title}」をアーカイブしました。",
+    "archive.undo": "元に戻す", // SHORT
+    "delete.title": "セッションを削除しますか？",
+    "delete.confirm": "セッション「{title}」を削除しますか？一覧から消え、再び開くことはできません。(記録はサーバーのデータファイルに残ります)",
+    "delete.confirmBusy": "セッション「{title}」を削除しますか？一覧から消え、再び開くことはできません。実行中の作業は停止されます。(記録はサーバーのデータファイルに残ります)",
+    "delete.failed": "削除できませんでした: {error}",
+    "session.deleted": "このセッションは削除されました。",
+
+    // ---- settings
+    // settings dialog (the gear in the sidebar footer)
+    "settings.title": "設定",
+    "settings.close": "設定を閉じる",
+    "settings.tabs": "設定の項目",
+    "settings.providers": "プロバイダー", // SHORT
+    "settings.models": "モデル", // SHORT
+    "settings.general": "一般", // SHORT
+    "settings.models.lede": "新しいセッションと、デフォルトに従うセッションが使うモデルです。セッションごとに別のモデルを使うには、入力欄のモデルチップで選びます。",
+    "settings.models.default": "デフォルトモデル",
+    "settings.models.none": "デフォルトモデルが決まっていません",
+    "settings.models.thinking": "デフォルトの推論レベル",
+    "settings.models.thinkingHint": "推論に対応したモデルでのみ使われます",
+    "settings.models.noThinking": "このモデルでは推論レベルを選べません",
+    "settings.models.thinkingSaved": "デフォルトの推論レベルを{level}に変更しました",
+    "settings.codeMode": "コードモード",
+    "settings.codeMode.off": "オフ",
+    "settings.codeMode.on": "オン (通常のツールと併用)",
+    "settings.codeMode.only": "コードモードのみ",
+    "settings.codeMode.auto": "モデルの指定に従う",
+    "settings.codeMode.hint.off": "モデルは read、write、edit、bash を1つずつ呼び出します。",
+    "settings.codeMode.hint.on": "モデルは、複数のツールを一度に呼び出す短い JavaScript スクリプトも書けます。ツールはこれまでどおりプロジェクトのサンドボックスで、同じ秘密値チェックを経て実行されます。",
+    "settings.codeMode.hint.only": "モデルにはスクリプトツールだけが渡され、すべてのツール呼び出しがスクリプトを経由します。この方式向けに調整されたモデル (Codex 系) に最適です。このモードではモデルは画像ファイルを見られません。",
+    "settings.codeMode.hint.auto": "モデルごとのヒントに従います: プロバイダーがコードモード専用と示したモデルは「コードモードのみ」、コードモードと示したモデルは「オン」、それ以外はオフ。CLIProxyAPI はすべてのモデルをコードモード専用と示します。",
+    "settings.codeMode.modelHint": "このモデルのプロバイダーはコードモードのみを推奨しています",
+    "settings.codeMode.modelHintOn": "このモデルのプロバイダーはコードモードを推奨しています",
+    "settings.codeMode.saved": "コードモードを変更しました: {mode}",
+    "settings.codeMode.error": "コードモードの設定を保存できませんでした",
+    "settings.codeMode.pinned": "サーバーのオプション (--code-mode) で固定されています",
+    "settings.codeMode.cacheNote": "変更は各セッションの次のメッセージから適用され、そのセッションのプロンプトキャッシュは最初からになります。",
+    "settings.autoTitles": "セッションのタイトル",
+    "settings.autoTitles.off": "最初のメッセージ",
+    "settings.autoTitles.on": "モデルが付ける",
+    "settings.autoTitles.hint": "「モデルが付ける」にすると、最初のメッセージが長いセッションでは、最初の回答のあとにそのセッションのモデルへ短いタイトル（3〜6語、メッセージの言語で）を一度だけ尋ねます。そのモデルへの小さなリクエストが一つ増えます。自分で付けたタイトルは置き換えません。",
+    "settings.autoTitles.savedOn": "セッションのタイトルをモデルが付けるようにしました",
+    "settings.autoTitles.savedOff": "セッションのタイトルは最初のメッセージから付けます",
+    "settings.autoTitles.error": "セッションのタイトルの設定を保存できませんでした",
+    "settings.general.lede": "言語、テーマ、表示、作業中の入力方法はこのブラウザーにだけ保存されます。",
+    "settings.theme": "テーマ",
+    "theme.light": "ライト", // SHORT
+    "theme.dark": "ダーク", // SHORT
+    "theme.system": "システム", // SHORT
+    "settings.busyHint": "エージェントの作業中に Enter で送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
+    "settings.restart": "サーバーを再起動",
+    "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
+    "settings.about": "このアプリについて",
+    "about.version": "バージョン",
+    "about.commit": "コミット",
+    "about.bun": "Bun",
+    "about.noCommit": "(git チェックアウトではありません)",
+    "about.loadFailed": "バージョンを読み込めませんでした",
+    "settings.restart.button": "再起動",
+    "settings.restart.title": "サーバーを再起動しますか？",
+    "settings.restart.confirm": "サーバーを再起動しますか？作成中の回答はいったん中断され、再起動後に続きます。",
+    "settings.restart.waiting": "サーバーを再起動しています…",
+    "settings.restart.timeout": "サーバーがまだ戻っていません。少ししてからページを再読み込みしてください。",
+    "settings.restart.error": "再起動できませんでした: {error}",
+    "pill.archived": "アーカイブ済", // SHORT
+    "pill.instructions": "指示",
+    "session.lastModel": "このセッションの最後のモデル: {model}",
+
+    // ---- shortcuts
+    // keyboard shortcuts (Stage 2.5u): the ? list
+    "keys.title": "キーボードショートカット",
+    "keys.done": "閉じる", // SHORT
+    "keys.general": "どこでも",
+    "keys.sessions": "セッション",
+    "keys.composer": "メッセージ欄",
+    "keys.launcher": "セッション・プロジェクト・操作を検索",
+    "keys.help": "この一覧",
+    "keys.close": "開いているものを閉じる",
+    "keys.jump": "サイドバーの N 番目のセッションへ",
+    "keys.new": "新しいセッション",
+    "keys.find": "セッション内を検索",
+    "keys.send": "送信",
+    "keys.newline": "改行",
+    "keys.commands": "コマンド (欄の先頭で)",
+    "keys.mention": "ファイルやフォルダーを参照",
+    "keys.history": "空の欄で: 以前に送ったメッセージ",
+    "keys.stop": "作業中のエージェントを止める",
+
+    // ---- sign-in
+    // sign-in card (inside a provider row)
+    "flow.title": "{name} にサインイン",
+    "flow.open_page": "サインインページを開く",
+    "flow.device_code": "このコードを {uri} で入力してください",
+    "flow.copy_code": "コードをコピー",
+    "flow.paste_hint": "別の端末でサインインした場合は、最後のアドレスバーの URL (またはコード) をここに貼り付けてください",
+    "flow.recommended": "リモート接続に推奨",
+    "flow.submit": "送信",
+    "flow.cancel": "キャンセル",
+    "flow.close": "閉じる",
+    "flow.retry": "やり直す",
+    "flow.details": "詳細",
+    "flow.done": "サインインしました",
+    "flow.waiting": "待機中…",
+    "flow.answered": "入力済み",
+    "flow.secret_hint": "この値はサーバーにだけ保存され、再表示されません",
+
+    // ---- thinking
+    // thinking levels
+    "think.off": "オフ",
+    "think.minimal": "最小",
+    "think.low": "低",
+    "think.medium": "中",
+    "think.high": "高",
+    "think.xhigh": "非常に高い",
+    "think.max": "最大",
+
+    // ---- topbar
+    // sidebar footer, top bar
+    "status.idle": "待機中", // SHORT
+    "status.working": "作業中", // SHORT
+    "status.reconnecting": "再接続中…", // SHORT
+    "status.compacting": "要約中…",
+    "model.unset": "モデル未設定",
+    "model.none": "なし",
+    "settings.open": "設定",
+    "logout": "ログアウト",
+    "topbar.menu": "メニュー",
+
+    // ---- viewer
     // ファイルビューア (Stage 2.4a)
     "viewer.open": "{path} を開く",
     "viewer.label": "ファイルビューア",
@@ -777,210 +996,34 @@
     "cmd.expandedSkill": "スキル {name}",
     "err.outside_project": "プロジェクト外のパスです",
     "err.no_such_file": "そのファイルやフォルダはありません",
-    // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
-    "changes.open": "変更", // SHORT
-    "changes.openCount": "{count, plural, other {変更: 変更されたファイル # 件}}",
-    "changes.title": "変更",
-    "changes.close": "閉じる", // SHORT
-    "changes.refresh": "更新",
-    "changes.back": "一覧に戻る",
-    "changes.filter": "表示",
-    "changes.all": "すべて", // SHORT
-    "changes.piOnly": "π のみ", // SHORT
-    "changes.piOnlyTitle": "このセッションでエージェントが書き込み・編集したファイルのみ",
-    "changes.loading": "読み込み中…",
-    "changes.failed": "変更を読み込めませんでした: {error}",
-    "changes.count": "{count, plural, =0 {未コミットの変更はありません} other {未コミットの変更 # 件}}",
-    "changes.countPi": "{count, plural, =0 {エージェントが編集したファイルはありません} other {エージェントが編集したファイル # 件}}",
-    "changes.none": "未コミットの変更はありません",
-    "changes.nonePi": "このセッションでエージェントが編集したファイルはありません",
-    "changes.notGit": "git リポジトリではありません。エージェントが編集したファイルだけを表示します",
-    "changes.noCommits": "まだコミットがありません。すべてのファイルが新規です",
-    "changes.more": "{count, plural, other {ほかに # 件の変更ファイルは一覧にありません}}",
-    "changes.byPi": "このセッションでエージェントが編集",
-    "changes.noChange": "未コミットの変更なし",
-    "changes.masked": "パスに隠された秘密の値が含まれるため、ここでは開けません",
-    "changes.otherSession": "このセッションを開くとファイルを表示できます",
-    "changes.status.M": "変更",
-    "changes.status.A": "追加",
-    "changes.status.D": "削除",
-    "changes.status.R": "名前変更",
-    "changes.status.new": "新規 (未追跡)",
-    "changes.renamedFrom": "{path} から",
-    "changes.diffFailed": "diff を読み込めませんでした: {error}",
-    "changes.binary": "バイナリファイルのためテキスト diff はありません",
-    "changes.noDiff": "テキストの変更はありません",
-    "changes.truncated": "diff が長すぎるため先頭だけを表示しています",
-    "changes.openFile": "ファイルを開く", // SHORT
-    "changes.revert": "元に戻す", // SHORT
-    "changes.revertTitle": "{path} を元に戻しますか?",
-    "changes.revertBody": "未コミットの変更を取り消し、ファイルを最後のコミットの状態に戻します。",
-    "changes.revertBodyNew": "最後のコミット以降に作られたファイルなので削除されます。",
-    "changes.revertNote": "エージェントにはトランスクリプトのメモで伝えます。この操作は取り消せません。",
-    "changes.revertYes": "元に戻す", // SHORT
-    "changes.revertCancel": "キャンセル", // SHORT
-    "changes.reverted": "{path} を元に戻しました",
-    "changes.revertedDeleted": "{path} を元に戻しました。新しいファイルは削除しました",
-    "changes.revertFailed": "元に戻せませんでした: {error}",
-    "note.file_reverted": "{path} を最後のコミットの状態に戻しました。",
-    "note.file_reverted_deleted": "{path} を元に戻しました。最後のコミット以降に作られたファイルなので削除しました。",
-    "err.no_such_change": "そのファイルにはもう未コミットの変更がありません",
-    "err.not_revertible": "このファイルはここでは元に戻せません ({reason})。git を使ってください",
-    "err.git_failed": "git が失敗しました。もう一度試してください",
-    "deny.renamed": "名前が変更されています",
-    "deny.conflict": "マージの競合があります",
-    "deny.folder": "入れ子のリポジトリです",
-    // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
-    "menu.planOn": "プランモードをオン",
-    "menu.planOff": "プランモードをオフ",
-    "cmd.plan": "プランモード: 計画だけ立て、何も変更しません",
-    "cmd.plan.args": "[on | off]",
-    "cmd.planArgs": "/plan の後には on か off だけを指定できます",
-    "plan.chip": "プラン", // SHORT
-    "plan.chipTitle": "プランモード: エージェントは読んで計画を提案します。承認するまで何も変更しません",
-    "plan.on": "プランモード: エージェントは読んで計画を提案します。承認するまで何も変わりません。",
-    "plan.ready": "計画ができました。承認するとプランモードがオフになり、エージェントが計画を実行します。",
-    "plan.turnOff": "オフにする", // SHORT
-    "plan.keep": "計画を続ける", // SHORT
-    "plan.approve": "計画を承認", // SHORT
-    "plan.keepHint": "計画へのフィードバックを送ってください。プランモードはそのままです",
-    "plan.turnedOn": "プランモードをオンにしました",
-    "plan.turnedOff": "プランモードをオフにしました",
-    "plan.failed": "プランモードを切り替えられませんでした: {error}",
-    "plan.approveFailed": "計画を承認できませんでした: {error}",
-    "err.plan_off": "プランモードはオンになっていません",
-    "err.not_supervised": "サーバーが piayn serve --supervise で起動されていないため、ここからは再起動できません",
-    // セッション内検索 (Stage 2.5i): #find, Ctrl+F / ⌘F, セッションメニュー, GET /api/sessions/:id/search
-    "find.open": "セッション内を検索",
-    "find.label": "このセッション内を検索",
-    "find.placeholder": "メッセージ、コマンド、ファイルを検索…",
-    "find.prev": "前の一致 (Enter)",
-    "find.next": "次の一致 (Shift+Enter)",
-    "find.close": "検索を閉じる (Esc)",
-    "find.searching": "検索中…", // SHORT
-    "find.none": "一致なし", // SHORT
-    "find.count": "{index}/{total}", // SHORT
-    "find.total": "{count, plural, other {#件}}", // SHORT
-    "find.newest": "最新の {count} 件まで移動できます",
-    "find.failed": "検索できませんでした: {error}",
-    "find.badQuery": "検索語は 1〜{max} 文字で入力してください",
-    "find.notShown": "読み込んだ履歴にありません", // SHORT
-    "find.you": "あなた",
-    "find.pi": "π",
-    "find.thinking": "思考",
-    "find.note": "お知らせ",
-    "find.tool": "ツール",
-    // 完了条件 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 完了条件のお知らせ
-    "menu.goal": "完了条件…",
-    "cmd.until": "bun test などのチェックコマンドが通るまで続けます (最大 5 回)",
-    "cmd.until.args": "[コマンド]",
-    "goal.chip": "完了条件: {command}", // SHORT
-    "goal.chipTries": "完了条件 ({tries}/{max}): {command}", // SHORT
-    "goal.chipChecking": "チェック中: {command}", // SHORT
-    "goal.chipTitle": "完了条件 {command}: 回答のたびに実行し、失敗している間はエージェントが作業を続けます ({max} 回中 {tries} 回チェック済み)。クリックで変更・解除します。",
-    "goal.title": "完了条件 — {title}",
-    "goal.lead": "エージェントが回答するたびに、このコマンドをセッションのフォルダ (サンドボックス内) で実行します。終了コード 0 なら完了です。それ以外は出力の末尾がエージェントに渡され、作業を続けます。チェックは最大 5 回です。",
-    "goal.leadDrop": "空にすると完了条件を解除します。停止しても解除されます。",
-    "goal.leadStop": "停止すると完了条件は解除されます。",
-    "goal.label": "チェックコマンド",
-    "goal.placeholder": "bun test",
-    "goal.save": "設定", // SHORT
-    "goal.set": "{command} が通るまでエージェントが作業を続けます",
-    "goal.dropped": "完了条件を解除しました",
-    "err.bad_goal": "通るべきコマンドを入力してください (例: bun test)",
-    "err.goal_secret": "コマンドに秘密の値が含まれています",
-    "err.goal_masked": "コマンドに隠された部分 ([REDACTED]) が残っています。実際の値を入力し直すか、その部分を削除してから保存してください",
-    "note.goal_set": "完了条件: {command} が通るまで続けます (最大 {max, plural, other {# 回}} チェック)。",
-    "note.goal_dropped": "完了条件 {command} を解除しました。",
-    "note.goal_met": "{command} が通りました ({max} 回中 {tries} 回目): 完了条件を満たしました。",
-    "note.goal_gave_up": "{command} は {max, plural, other {# 回}}チェックしても失敗しました: チェックを止めました。",
-    "note.goal_failed": "{command} が失敗しました (終了コード {code}、{max} 回中 {tries} 回目)。エージェントは作業を続けます。",
-    "note.goal_cut_off": "サーバーの再起動で {command} のチェックが中断されました ({max} 回中 {tries} 回目)。次の回答の後にもう一度実行します。",
-    "note.goal_output": "出力を表示", // SHORT
-    // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
-    "menu.schedules": "予約メッセージ…",
-    "cmd.schedule": "メッセージを後で、または繰り返し送ります。例: in 30m check the build",
-    "cmd.schedule.args": "[いつ メッセージ]",
-    "sched.mark": "予約", // SHORT
-    "sched.chip": "予約 {count}", // SHORT
-    "sched.chipTitle": "予約メッセージが {count} 件待っています。クリックで表示・取り消し。",
-    "sched.title": "予約メッセージ — {title}",
-    "sched.lead": "指定した時刻に、このセッションの次のメッセージとして送ります (エージェントの作業中はキューに入ります)。ブラウザを閉じていても、サーバーが再起動しても送ります。",
-    "sched.help": "時刻を先に英語で書きます: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, または every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00。時刻はあなたのタイムゾーンです。",
-    "sched.none": "予約はありません。",
-    "sched.label": "新規: 時刻、続けてメッセージ",
-    "sched.placeholder": "in 30m check the build",
-    "sched.add": "予約", // SHORT
-    "sched.cancel": "削除", // SHORT
-    "sched.cancelOne": "予約メッセージを取り消す: {text}",
-    "sched.cancelled": "予約メッセージを取り消しました",
-    "sched.added": "{next} に予約しました",
-    "sched.addedRepeat": "{repeat} で予約しました。初回は {next}",
-    "sched.whenOnce": "{next}",
-    "sched.whenRepeat": "{repeat} · 次回 {next}",
-    "sched.everyMinutes": "{count} 分ごと",
-    "sched.everyHours": "{count} 時間ごと",
-    "sched.everyDays": "{count} 日ごと",
-    "sched.daily": "毎日 {at}",
-    "sched.weekdays": "平日 {at}",
-    "sched.weekends": "週末 {at}",
-    "sched.days": "{days} {at}",
-    "err.bad_schedule": "時刻、続けてメッセージを書いてください: in 30m check the build",
-    "err.bad_zone": "ブラウザのタイムゾーンをサーバーが認識できません",
-    "err.bad_when": "時刻を先に書いてください: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
-    "err.when_too_often": "繰り返しは {min} 分より短くできません",
-    "err.when_too_far": "予約できるのは 1 年先までです",
-    "err.when_passed": "今日の {at} は過ぎています",
-    "err.when_ambiguous": "間隔 (every 2 days) か時刻 (every day 8:00) のどちらかで繰り返してください",
-    "err.schedule_text_required": "時刻の後にエージェントへのメッセージを書いてください",
-    "err.too_many_schedules": "1 つのセッションの予約は最大 {max} 件です",
-    "err.no_such_schedule": "その予約メッセージはありません (送信済みか取り消し済み)",
-    "note.schedule_failed": "予約メッセージを送れませんでした。",
-    "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
 
-    // appearance, the launcher, keyboard shortcuts (Stage 2.5u)
-    "settings.appearance": "表示",
-    "appearance.font": "文字サイズ",
-    "appearance.fontS": "小", // SHORT
-    "appearance.fontM": "中", // SHORT
-    "appearance.fontL": "大", // SHORT
-    "appearance.width": "本文の幅",
-    "appearance.widthNormal": "標準", // SHORT
-    "appearance.widthWide": "広め", // SHORT
-    "appearance.widthFull": "全幅", // SHORT
-    "appearance.density": "密度",
-    "appearance.densityComfortable": "ゆったり", // SHORT
-    "appearance.densityCompact": "詰める", // SHORT
-    "launcher.title": "セッション・プロジェクト・操作を検索",
-    "launcher.button": "セッション・プロジェクト・操作を検索 ({keys})",
-    "launcher.placeholder": "検索…",
-    "launcher.results": "結果",
-    "launcher.empty": "一致する項目はありません",
-    "launcher.move": "移動", // SHORT
-    "launcher.open": "開く", // SHORT
-    "launcher.close": "閉じる", // SHORT
-    "launcher.prefixes": "> 操作 · @ セッション · # プロジェクト",
-    "launcher.kindSession": "セッション", // SHORT
-    "launcher.kindProject": "プロジェクト", // SHORT
-    "launcher.kindAction": "操作", // SHORT
-    "launcher.settings": "設定: {tab}",
-    "launcher.archived": "アーカイブ済み",
-    "keys.title": "キーボードショートカット",
-    "keys.done": "閉じる", // SHORT
-    "keys.general": "どこでも",
-    "keys.sessions": "セッション",
-    "keys.composer": "メッセージ欄",
-    "keys.launcher": "セッション・プロジェクト・操作を検索",
-    "keys.help": "この一覧",
-    "keys.close": "開いているものを閉じる",
-    "keys.jump": "サイドバーの N 番目のセッションへ",
-    "keys.new": "新しいセッション",
-    "keys.find": "セッション内を検索",
-    "keys.send": "送信",
-    "keys.newline": "改行",
-    "keys.commands": "コマンド (欄の先頭で)",
-    "keys.mention": "ファイルやフォルダーを参照",
-    "keys.history": "空の欄で: 以前に送ったメッセージ",
-    "keys.stop": "作業中のエージェントを止める",
+    // ---- worktrees
+    // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
+    "menu.removeWorktree": "ワークツリーを削除", // SHORT
+    "worktree.option": "専用の git ワークツリー",
+    "worktree.optionHint": "新しいセッションごとに専用の git ワークツリーとブランチを作り、複数のセッションが互いに上書きせず並行して作業できます",
+    "worktree.pillTitle": "専用の git ワークツリーで作業中 · ブランチ {branch}",
+    "worktree.branchTitle": "git ブランチ {branch}",
+    "worktree.detachedTitle": "デタッチされた HEAD · コミット {sha}（ブランチなし）",
+    "worktree.removeTitle": "ワークツリーを削除しますか？",
+    "worktree.removeYes": "削除", // SHORT
+    "worktree.removeConfirm": "「{title}」のワークツリーのフォルダと、その中のコミットしていない変更が消えます。ブランチ {branch} とそのコミットは残ります。",
+    "worktree.removed": "ワークツリーを削除しました。ブランチ {branch} は残っています",
+    "worktree.removeFailed": "ワークツリーを削除できませんでした: {error}",
+    "worktree.fallback": "{error}。代わりにプロジェクトフォルダーで通常のセッションを開始しました。",
+    "worktree.skipped": "{count, plural, other {新しいファイル # 件}}は大きすぎるため、ワークツリーにコピーしませんでした",
+    "note.worktree_created": "ブランチ {branch} の専用 git ワークツリーで作業します。",
+    "note.worktree_created_skipped": "ブランチ {branch} の専用 git ワークツリーで作業します。{count, plural, other {新しいファイル # 件}}は大きすぎるためコピーしませんでした。",
+    "note.worktree_removed": "ワークツリーを削除しました。ブランチ {branch} は残り、セッションは再びプロジェクトフォルダで作業します。",
+    "err.worktree_unavailable": "このプロジェクトにはワークツリーを作れません: {reason}",
+    "err.worktree_failed": "ワークツリーを作成できませんでした",
+    "err.worktree_remove_failed": "ワークツリーを削除できませんでした",
+    "err.no_worktree": "このセッションにはワークツリーがありません",
+    "err.session_busy": "セッションが作業中です。先に停止してください",
+    "err.bad_worktree": "ワークツリーの指定が正しくありません",
+    "deny.not_git": "git リポジトリではありません",
+    "deny.not_toplevel": "git リポジトリの最上位フォルダではありません",
+    "deny.not_main": ".git がフォルダではありません（別のリポジトリのワークツリーかサブモジュール）",
+    "deny.no_commits": "リポジトリにまだコミットがありません",
   };
 })(typeof window !== "undefined" ? window : globalThis);
