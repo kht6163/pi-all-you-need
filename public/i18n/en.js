@@ -1168,6 +1168,59 @@
     "err.outside_project": "This path is outside the project",
     "err.no_such_file": "No such file or folder",
 
+    // ---- webhooks
+    // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session
+    // (GET / POST / DELETE /api/webhooks); the "webhooks" switch in Settings > Extensions
+    "settings.webhooks": "Webhooks", // SHORT
+    "settings.webhooks.lede": "Addresses other services (GitHub, a deploy, a monitor) post to. Each post becomes a message to the session you choose, with your instructions; what came is marked as data.",
+    "hook.off": "Webhooks are off in Settings > Extensions: every address answers 404 until you turn them on. You can make webhooks meanwhile.",
+    "hook.addTitle": "New webhook",
+    "hook.name": "Name",
+    "hook.namePlaceholder": "e.g. GitHub pushes",
+    "hook.target": "Session",
+    "hook.kind": "Kind",
+    "hook.kindGithub": "GitHub (signed)",
+    "hook.kindGeneric": "Generic (secret in the address)",
+    "hook.instructions": "Instructions",
+    "hook.instructionsPlaceholder": "e.g. If a CI run failed, find out why and tell me",
+    "hook.addHint": "Empty: the agent says in a line what happened. Posts reach only this server's own address (no public address is made).",
+    "hook.add": "Create", // SHORT
+    "hook.added": "Created. The address shows only this once.",
+    "hook.noSessions": "No sessions",
+    "hook.none": "No webhooks yet.",
+    "hook.loading": "Loading…",
+    "hook.loadFailed": "Could not load the webhooks.",
+    "hook.saveFailed": "Could not save. Try again.",
+    "hook.session": "Session: {title}",
+    "hook.sessionGone": "Its session is gone",
+    "hook.posts": "{count, plural, one {# post} other {# posts}}, last {when}",
+    "hook.noPosts": "No posts yet",
+    "hook.madeTitle": "Copy this now",
+    "hook.madeHint": "It is not shown again. If you lose it, rotate the secret.",
+    "hook.url": "Address",
+    "hook.secret": "Secret",
+    "hook.githubHint": "In the GitHub repository's Settings > Webhooks > Add webhook, put the address in Payload URL and the secret in Secret. Content type application/json is best.",
+    "hook.copy": "Copy", // SHORT
+    "hook.copied": "Copied.",
+    "hook.copyFailed": "Could not copy. Copy it from the box.",
+    "hook.done": "Done", // SHORT
+    "hook.rotate": "Rotate secret", // SHORT
+    "hook.rotateTitle": "Rotate the secret?",
+    "hook.rotateBody": "{name}: the current secret (and a generic webhook's address) stops working at once. The service needs the new one.",
+    "hook.rotated": "New secret made. It shows only this once.",
+    "hook.delete": "Delete", // SHORT
+    "hook.deleteTitle": "Delete this webhook?",
+    "hook.deleted": "Deleted.",
+    "hook.cancel": "Cancel", // SHORT
+    "ext.webhooks.title": "Webhooks",
+    "ext.webhooks.desc": "Posts from other services to the addresses made in Settings > Webhooks become messages to a session. Off: every address answers 404.",
+    "err.bad_webhook": "The webhook is not valid.",
+    "err.bad_webhook_name": "Give the webhook a name (up to {max} characters).",
+    "err.webhook_too_long": "Instructions are {max} characters at most.",
+    "err.no_such_webhook": "That webhook is gone.",
+    "err.too_many_webhooks": "You can have {max} webhooks at most. Delete one first.",
+    "err.webhook_no_session": "That session is gone.",
+
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
     "menu.removeWorktree": "Remove worktree", // SHORT

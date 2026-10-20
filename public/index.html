@@ -269,6 +269,7 @@
           <button id="st-tab-projects" class="st-tab" type="button" role="tab" data-tab="projects" aria-controls="st-projects" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-folder"/></svg><span data-i18n="settings.projects"></span></button>
           <button id="st-tab-extensions" class="st-tab" type="button" role="tab" data-tab="extensions" aria-controls="st-extensions" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-puzzle"/></svg><span data-i18n="settings.extensions"></span></button>
           <button id="st-tab-memory" class="st-tab" type="button" role="tab" data-tab="memory" aria-controls="st-memory" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-lightbulb"/></svg><span data-i18n="settings.memory"></span></button>
+          <button id="st-tab-webhooks" class="st-tab" type="button" role="tab" data-tab="webhooks" aria-controls="st-webhooks" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-link"/></svg><span data-i18n="settings.webhooks"></span></button>
           <button id="st-tab-general" class="st-tab" type="button" role="tab" data-tab="general" aria-controls="st-general" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-settings"/></svg><span data-i18n="settings.general"></span></button>
         </div>
         <section id="st-providers" class="st-pane provider" role="tabpanel" aria-labelledby="st-tab-providers" tabindex="-1">
@@ -395,6 +396,31 @@
               <div class="sme-actions"><button id="sme-add-ok" type="submit" class="btn btn-sm btn-primary" data-i18n="mem.add"></button></div>
             </form>
             <p id="sme-msg" class="pv-meta" role="status" hidden></p>
+          </div>
+        </section>
+        <!-- Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session (GET / POST / DELETE
+             /api/webhooks[/<id>[/rotate]]); a new address / secret shows once in #swh-made; built by app.d/webhooks.js -->
+        <section id="st-webhooks" class="st-pane" role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden>
+          <div class="pv-col">
+            <p class="pv-lede" data-i18n="settings.webhooks.lede"></p>
+            <p id="swh-off" class="pv-banner" data-i18n="hook.off" hidden></p>
+            <div id="swh-made" class="card st-card swh-made" hidden></div>
+            <ul id="swh-list" class="swh-list" data-i18n-aria-label="settings.webhooks"></ul>
+            <form id="swh-add" class="card st-card swh-add">
+              <h3 class="card-title" data-i18n="hook.addTitle"></h3>
+              <label class="field"><span class="field-label" data-i18n="hook.name"></span>
+                <input id="swh-name" class="input" type="text" maxlength="60" autocomplete="off" data-i18n-placeholder="hook.namePlaceholder"></label>
+              <label class="field"><span class="field-label" data-i18n="hook.target"></span>
+                <select id="swh-session" class="input"></select></label>
+              <label class="field"><span class="field-label" data-i18n="hook.kind"></span>
+                <select id="swh-kind" class="input"><option value="github" data-i18n="hook.kindGithub"></option><option value="generic" data-i18n="hook.kindGeneric"></option></select></label>
+              <label class="field"><span class="field-label" data-i18n="hook.instructions"></span>
+                <textarea id="swh-instr" class="input swh-instr" rows="3" maxlength="2000" data-i18n-placeholder="hook.instructionsPlaceholder"></textarea></label>
+              <p class="field-hint" data-i18n="hook.addHint"></p>
+              <p id="swh-full" class="field-hint" hidden></p>
+              <div class="swh-actions"><button id="swh-add-ok" type="submit" class="btn btn-sm btn-primary" data-i18n="hook.add"></button></div>
+            </form>
+            <p id="swh-msg" class="pv-meta" role="status" hidden></p>
           </div>
         </section>
         <section id="st-general" class="st-pane" role="tabpanel" aria-labelledby="st-tab-general" tabindex="-1" hidden>

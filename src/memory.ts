@@ -34,6 +34,7 @@ import { join } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
+import { unfence as unfenceTag } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll } from "./mask.ts";
 import { PROJECT_ID } from "./projects.ts";
@@ -274,8 +275,8 @@ export class MemoryStore {
   }
 }
 
-/** Takes the fence's own tags out of a note (`</memory>`, `< /memory>` cannot end the section early). */
-const unfence = (text: string) => text.replace(/<(\s*\/?\s*memory)/gi, "‹$1");
+/** Takes the fence's own tags out of a note (`</memory>`, `< /memory>` cannot end the section early; src/fence.ts, Stage 3.2g). */
+const unfence = (text: string) => unfenceTag(text, "memory");
 /**
  * The section's text for a session's approved notes (oldest first); none: undefined (no section). pi-durable wraps it
  * as `<memory>\n…\n</memory>`. The notes are the owner's approved background, not the user's words: the head says so.

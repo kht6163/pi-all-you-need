@@ -32,3 +32,24 @@ describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
     console.log(`1.9 1 MiB prose, 64-char steps: ${out.join("; ")}`);
   }, 60000);
 });
+
+describe("Stage 3.2g (fence linearity, src/fence.ts)", () => {
+  test("unfence and a webhook's payloadText stay linear: '<' + 1e6 blanks / invisible characters in well under 100 ms", async () => {
+    const { unfence } = await import("../src/fence.ts");
+    const { payloadText } = await import("../src/webhooks.ts");
+    const inputs = ["<" + " ".repeat(1e6), "<" + "​".repeat(1e6), "< /" + " ".repeat(1e6), ("<" + " ".repeat(100)).repeat(10_000)];
+    const out: string[] = [];
+    for (const s of inputs) {
+      let t = performance.now();
+      unfence(s, "webhook-payload");
+      const a = performance.now() - t;
+      t = performance.now();
+      payloadText({ raw: s });
+      const b = performance.now() - t;
+      out.push(`${a.toFixed(1)}/${b.toFixed(1)}ms`);
+      expect(a).toBeLessThan(100);
+      expect(b).toBeLessThan(100);
+    }
+    console.log(`3.2g unfence/payloadText on 1e6-char runs: ${out.join(", ")}`);
+  });
+});

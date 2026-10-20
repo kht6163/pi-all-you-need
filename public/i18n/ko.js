@@ -1190,6 +1190,59 @@
     "err.outside_project": "프로젝트 밖의 경로예요",
     "err.no_such_file": "그런 파일이나 폴더가 없어요",
 
+    // ---- webhooks
+    // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session
+    // (GET / POST / DELETE /api/webhooks); the "webhooks" switch in Settings > Extensions
+    "settings.webhooks": "웹훅", // SHORT
+    "settings.webhooks.lede": "다른 서비스(GitHub, 배포, 모니터)가 보내는 주소예요. 받은 내용은 지시와 함께 고른 세션에 메시지로 들어가요. 받은 내용은 데이터로 표시돼요.",
+    "hook.off": "설정 > 확장에서 웹훅이 꺼져 있어요. 켜기 전까지 모든 주소가 404로 답해요. 웹훅은 미리 만들어 둘 수 있어요.",
+    "hook.addTitle": "새 웹훅",
+    "hook.name": "이름",
+    "hook.namePlaceholder": "예: GitHub 푸시",
+    "hook.target": "보낼 세션",
+    "hook.kind": "종류",
+    "hook.kindGithub": "GitHub (서명)",
+    "hook.kindGeneric": "일반 (주소에 비밀값)",
+    "hook.instructions": "지시",
+    "hook.instructionsPlaceholder": "예: 실패한 CI가 있으면 원인을 찾아서 알려 줘",
+    "hook.addHint": "비워 두면 무슨 일인지 한 줄로 말하라는 기본 지시가 들어가요. 이 서버 자신의 주소로만 받아요(공개 주소는 만들지 않아요).",
+    "hook.add": "만들기", // SHORT
+    "hook.added": "만들었어요. 주소는 지금 한 번만 보여요.",
+    "hook.noSessions": "세션이 없어요",
+    "hook.none": "아직 웹훅이 없어요.",
+    "hook.loading": "불러오는 중…",
+    "hook.loadFailed": "웹훅을 불러오지 못했어요.",
+    "hook.saveFailed": "저장하지 못했어요. 다시 시도하세요.",
+    "hook.session": "세션: {title}",
+    "hook.sessionGone": "세션이 없어졌어요",
+    "hook.posts": "{count}번 받음, 마지막 {when}",
+    "hook.noPosts": "아직 받은 적 없음",
+    "hook.madeTitle": "지금 복사하세요",
+    "hook.madeHint": "이 값은 다시 보여 주지 않아요. 잃어버리면 비밀값을 새로 만드세요.",
+    "hook.url": "주소",
+    "hook.secret": "비밀값",
+    "hook.githubHint": "GitHub 저장소의 Settings > Webhooks > Add webhook에서 Payload URL에 주소를, Secret에 비밀값을 넣으세요. Content type은 application/json을 권해요.",
+    "hook.copy": "복사", // SHORT
+    "hook.copied": "복사했어요.",
+    "hook.copyFailed": "복사하지 못했어요. 상자에서 직접 복사하세요.",
+    "hook.done": "완료", // SHORT
+    "hook.rotate": "비밀값 새로 만들기", // SHORT
+    "hook.rotateTitle": "비밀값을 새로 만들까요?",
+    "hook.rotateBody": "{name}: 지금 비밀값(과 일반 웹훅의 주소)은 바로 쓸 수 없게 돼요. 서비스에 새 값을 넣어야 해요.",
+    "hook.rotated": "새 비밀값을 만들었어요. 지금 한 번만 보여요.",
+    "hook.delete": "삭제", // SHORT
+    "hook.deleteTitle": "이 웹훅을 삭제할까요?",
+    "hook.deleted": "삭제했어요.",
+    "hook.cancel": "취소", // SHORT
+    "ext.webhooks.title": "웹훅",
+    "ext.webhooks.desc": "설정 > 웹훅에서 만든 주소로 다른 서비스가 보낸 내용을 세션에 메시지로 넣어요. 꺼져 있으면 모든 주소가 404로 답해요.",
+    "err.bad_webhook": "웹훅 내용이 올바르지 않아요.",
+    "err.bad_webhook_name": "웹훅 이름을 쓰세요({max}자까지).",
+    "err.webhook_too_long": "지시는 {max}자까지예요.",
+    "err.no_such_webhook": "그 웹훅은 이제 없어요.",
+    "err.too_many_webhooks": "웹훅은 {max}개까지 만들 수 있어요. 먼저 하나를 삭제하세요.",
+    "err.webhook_no_session": "그 세션은 이제 없어요.",
+
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
     "menu.removeWorktree": "워크트리 제거", // SHORT

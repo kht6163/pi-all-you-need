@@ -46,6 +46,7 @@ import { registerScheduleRoutes } from "./features/schedules.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes } from "./features/shell.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
+import { registerWebhookRoutes } from "./features/webhooks.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { CHECK_MAX_BYTES } from "./goals.ts";
@@ -857,6 +858,8 @@ export async function serve(opts: ServeOptions) {
   registerSettingsRoutes({ route, json, codedError, provider });
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
+  // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
+  const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches
@@ -1499,6 +1502,10 @@ export async function serve(opts: ServeOptions) {
       // 2. Auth off: the socket peer address (never a header) must be loopback or Tailscale -> 403.
       const ip = srv.requestIP(req)?.address ?? "?";
       if (authMode === "off" && !addrClass(ip)) return json(403, { error: "remote address not allowed (auth off: loopback or Tailscale peers only)" });
+      // 2b. Webhooks (Stage 3.2g, src/features/webhooks.ts): every /hook/ path goes to its handler here, behind the Host and
+      //     peer checks and ahead of the browser-oriented ones (Origin, 413 / 415, login), which another service's post
+      //     cannot pass. It has its own: the switch, a pre-check before any body is read (404 for anything unknown), a 1 MiB cap.
+      if (url.pathname.startsWith("/hook/")) return webhooks.handle(req, url);
       // 3. An Origin header, when present (GET and SSE too), must be ours; state-changing requests (anything but
       //    GET/HEAD/OPTIONS, and any Upgrade such as WebSocket) must carry one -> 403. No Referer fallback: a client
       //    that sends no Origin (curl without -H Origin) cannot change state.

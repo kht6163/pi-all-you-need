@@ -1,0 +1,184 @@
+"use strict";
+// ---- Settings > Webhooks (Stage 3.2g; adapted from pi-pocket (MIT) web/sheets/hooks.js, src/features/webhooks.ts) ----
+// Addresses other services post to; each post becomes a message to one session (the hook's instructions, then the post
+// fenced as data). The list (name, kind, session, posts, the address without a generic hook's secret; Rotate secret,
+// Delete) and the form (name, session, kind GitHub or generic, instructions). After a create or a rotate the #swh-made
+// card shows the address (and a GitHub hook's secret) once, with Copy buttons, until Done. The session picker names
+// each session as the cards do (webhookSessionName) and groups them by project (<optgroup>, projectLabel). Rotate and Delete ask first
+// (confirmDanger). While a change is in flight the buttons are disabled; a failed one says why. The "webhooks" switch
+// (Settings > Extensions) is off by default: the tab says so, and the hooks can be made meanwhile.
+const { webhookView, webhookSecret, webhookAddress, webhookSessionName, webhookMeta } = window.PiaynLib;
+let whData = null, whSessions = [], whProjects = [], whBusy = false, whMade = null, whMsg = null, whLoadFailed = false, whSeq = 0;
+function setWhMsg(fn, kind) {
+  whMsg = fn ? { fn, kind } : null;
+  const m = $("swh-msg");
+  m.hidden = !fn;
+  m.textContent = fn ? fn() : "";
+  m.className = `pv-meta ${kind || ""}`.trim();
+}
+const whFailed = (err) => () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("hook.saveFailed"));
+/** A row of buttons: [act, i18n key, class, run]. */
+function whButtons(list) {
+  const row = el("div", "swh-actions");
+  for (const [act, key, cls, run] of list) {
+    const b = el("button", `btn btn-sm ${cls}`, t(key));
+    b.type = "button";
+    b.dataset.whAct = act;
+    b.disabled = whBusy;
+    b.onclick = () => { if (!whBusy) void run(b); };
+    row.appendChild(b);
+  }
+  return row;
+}
+/** One copyable value: its label, the value in a read-only box, a Copy button. */
+function whCopyRow(labelKey, value, act) {
+  const wrap = el("div", "field swh-copy");
+  const id = `swh-copy-${act}`;
+  const lab = el("label", "field-label", t(labelKey));
+  lab.htmlFor = id;
+  const box = el("input", "input swh-value");
+  box.id = id;
+  box.readOnly = true;
+  box.value = value;
+  box.spellcheck = false;
+  box.onfocus = () => box.select();
+  const row = el("div", "swh-copy-row");
+  const b = el("button", "btn btn-sm btn-outline", t("hook.copy"));
+  b.type = "button";
+  b.dataset.whAct = act;
+  b.onclick = async () => {
+    const ok = await copyText(value);
+    setWhMsg(() => t(ok ? "hook.copied" : "hook.copyFailed"), ok ? "ok" : "error");
+  };
+  row.append(box, b);
+  wrap.append(lab, row);
+  return wrap;
+}
+function renderWhMade() {
+  const box = $("swh-made");
+  box.hidden = !whMade;
+  if (!whMade) { box.replaceChildren(); return; }
+  const kids = [el("h3", "card-title", t("hook.madeTitle")), el("p", "field-hint", t("hook.madeHint"))];
+  kids.push(whCopyRow("hook.url", whMade.url, "copy-url"));
+  if (whMade.secret) {
+    kids.push(whCopyRow("hook.secret", whMade.secret, "copy-secret"));
+    kids.push(el("p", "field-hint", t("hook.githubHint")));
+  }
+  kids.push(whButtons([["done", "hook.done", "btn-primary", () => { whMade = null; renderWebhooks(); $("swh-name").focus(); }]]));
+  box.replaceChildren(...kids);
+}
+/** One hook's card: its name, what it is, its address, its instructions, its buttons. */
+function whCard(h) {
+  const card = el("li", "card st-card swh-hook");
+  card.dataset.hook = h.id;
+  card.appendChild(el("h3", "card-title swh-name", h.name));
+  const when = h.lastAt ? I18N.dateTime(new Date(h.lastAt), { dateStyle: "medium", timeStyle: "short" }) : "";
+  card.appendChild(el("p", "field-hint swh-meta", webhookMeta(h, when)));
+  card.appendChild(el("code", "swh-addr", webhookAddress(location.origin, h)));
+  if (h.instructions) card.appendChild(el("p", "swh-instr-text", h.instructions));
+  card.appendChild(whButtons([
+    ["rotate", "hook.rotate", "btn-outline", () => whRotate(h)],
+    ["delete", "hook.delete", "btn-outline sp-danger", () => whDelete(h)],
+  ]));
+  return card;
+}
+function renderWebhooks() {
+  $("swh-off").hidden = !(whData && !whData.enabled);
+  renderWhMade();
+  const list = $("swh-list");
+  if (!whData) list.replaceChildren(el("li", "field-hint", t(whLoadFailed ? "hook.loadFailed" : "hook.loading")));
+  else if (!whData.hooks.length) list.replaceChildren(el("li", "field-hint swh-empty", t("hook.none")));
+  else list.replaceChildren(...whData.hooks.map(whCard));
+  const sel = $("swh-session"), keep = sel.value;
+  // one <optgroup> per project, in the projects' order; a session whose project is not known (yet): on its own, first
+  const opt = (s) => { const o = el("option", "", webhookSessionName(s.title, s.id)); o.value = s.id; return o; };
+  const known = new Set(whProjects.map((p) => p.id));
+  const opts = whSessions.filter((s) => !known.has(s.projectId)).map(opt);
+  for (const p of whProjects) {
+    const mine = whSessions.filter((s) => s.projectId === p.id);
+    if (!mine.length) continue;
+    const g = el("optgroup", "");
+    g.label = projectLabel(p);
+    g.append(...mine.map(opt));
+    opts.push(g);
+  }
+  if (!opts.length) { const o = el("option", "", t("hook.noSessions")); o.value = ""; opts.push(o); }
+  sel.replaceChildren(...opts);
+  sel.value = whSessions.some((s) => s.id === keep) ? keep : whSessions.some((s) => s.id === current) ? current : (whSessions[0] || { id: "" }).id;
+  const full = !!whData && whData.hooks.length >= whData.limits.hooks;
+  $("swh-name").maxLength = whData ? whData.limits.name : 60;
+  $("swh-instr").maxLength = whData ? whData.limits.instructions : 2000;
+  $("swh-add-ok").disabled = whBusy || !whSessions.length || full;
+  $("swh-full").hidden = !full;
+  if (full) $("swh-full").textContent = t("err.too_many_webhooks", { max: whData.limits.hooks });
+  setWhMsg(whMsg && whMsg.fn, whMsg && whMsg.kind);
+}
+async function loadWebhooks() {
+  // not under a change, nor while the form holds typing (a catch-up on focus must not lose it; the list still loads)
+  if (whBusy) return;
+  const seq = ++whSeq;
+  try {
+    const [r, s, p] = await Promise.all([api("/api/webhooks"), api("/api/sessions"), api("/api/projects").catch(() => ({}))]);
+    if (seq !== whSeq) return;
+    whData = webhookView(r);
+    whSessions = (Array.isArray(s.sessions) ? s.sessions : []).filter((x) => x && typeof x.id === "string")
+      .map((x) => ({ id: x.id, title: typeof x.title === "string" ? x.title : "", projectId: typeof x.projectId === "string" ? x.projectId : "" }));
+    whProjects = (Array.isArray(p.projects) ? p.projects : []).filter((x) => x && typeof x.id === "string");
+    whLoadFailed = false;
+  } catch (err) { if (err.message === "unauthorized" || seq !== whSeq) return; whLoadFailed = true; whData = null; }
+  renderWebhooks();
+}
+App.settingsPane("webhooks", { load: loadWebhooks });
+/** One change, then the answer's list; `done`: the line it leaves. Returns the answer (undefined: it failed). */
+async function whChange(path, method, body, done) {
+  whBusy = true;
+  whSeq++;
+  renderWebhooks();
+  let r;
+  try {
+    r = await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+    whData = webhookView(r);
+    setWhMsg(done, "ok");
+  } catch (err) {
+    r = undefined;
+    if (!(err.message === "unauthorized" && !err.code)) setWhMsg(whFailed(err), "error");
+  }
+  whBusy = false;
+  renderWebhooks();
+  return r;
+}
+async function whRotate(h) {
+  const yes = await confirmDanger({ title: () => t("hook.rotateTitle"), body: () => [["", t("hook.rotateBody", { name: h.name })]], ok: () => t("hook.rotate"), cancel: () => t("hook.cancel") });
+  if (!yes) return;
+  const r = await whChange(`/api/webhooks/${encodeURIComponent(h.id)}/rotate`, "POST", null, () => t("hook.rotated"));
+  if (r) { whMade = webhookSecret(r, location.origin); renderWebhooks(); }
+  const b = $("swh-made").querySelector('[data-wh-act="copy-url"]') || $("swh-list").querySelector(`[data-hook="${h.id}"] button`);
+  if (b) b.focus();
+}
+async function whDelete(h) {
+  const yes = await confirmDanger({ title: () => t("hook.deleteTitle"), body: () => [["", h.name]], ok: () => t("hook.delete"), cancel: () => t("hook.cancel") });
+  if (!yes) return;
+  const r = await whChange(`/api/webhooks/${encodeURIComponent(h.id)}`, "DELETE", null, () => t("hook.deleted"));
+  if (r && whMade && whMade.id === h.id) { whMade = null; renderWebhooks(); }
+  const b = $("swh-list").querySelector(".swh-hook button");
+  (b || $("swh-name")).focus();
+}
+$("swh-add").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (whBusy) return;
+  const name = $("swh-name").value;
+  if (!name.trim()) { setWhMsg(() => t("err.bad_webhook_name", { max: whData ? whData.limits.name : 60 }), "error"); $("swh-name").focus(); return; }
+  const r = await whChange("/api/webhooks", "POST", { name, session: $("swh-session").value, kind: $("swh-kind").value, instructions: $("swh-instr").value }, () => t("hook.added"));
+  if (r) {
+    whMade = webhookSecret(r, location.origin);
+    $("swh-name").value = "";
+    $("swh-instr").value = "";
+    renderWebhooks();
+    const b = $("swh-made").querySelector('[data-wh-act="copy-url"]');
+    if (b) b.focus();
+  } else $("swh-name").focus();
+});
+$("swh-instr").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); $("swh-add").requestSubmit(); }
+});
+App.on("relocalize", () => { if (page === "settings" && settingsTab === "webhooks") renderWebhooks(); }, 188);

@@ -1168,6 +1168,59 @@
     "err.outside_project": "プロジェクト外のパスです",
     "err.no_such_file": "そのファイルやフォルダはありません",
 
+    // ---- webhooks
+    // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session
+    // (GET / POST / DELETE /api/webhooks); the "webhooks" switch in Settings > Extensions
+    "settings.webhooks": "Webhook", // SHORT
+    "settings.webhooks.lede": "ほかのサービス(GitHub、デプロイ、監視)が送る先のアドレスです。届いた内容は指示と一緒に選んだセッションへのメッセージになり、データとして示されます。",
+    "hook.off": "設定 > 拡張で Webhook がオフです。オンにするまで、どのアドレスも 404 を返します。Webhook は先に作っておけます。",
+    "hook.addTitle": "新しい Webhook",
+    "hook.name": "名前",
+    "hook.namePlaceholder": "例: GitHub のプッシュ",
+    "hook.target": "セッション",
+    "hook.kind": "種類",
+    "hook.kindGithub": "GitHub(署名付き)",
+    "hook.kindGeneric": "汎用(アドレスにシークレット)",
+    "hook.instructions": "指示",
+    "hook.instructionsPlaceholder": "例: CI が失敗していたら原因を調べて教えて",
+    "hook.addHint": "空なら、何が起きたかを一行で伝える標準の指示になります。このサーバー自身のアドレスにしか届きません(公開アドレスは作りません)。",
+    "hook.add": "作成", // SHORT
+    "hook.added": "作成しました。アドレスは今回だけ表示されます。",
+    "hook.noSessions": "セッションがありません",
+    "hook.none": "Webhook はまだありません。",
+    "hook.loading": "読み込み中…",
+    "hook.loadFailed": "Webhook を読み込めませんでした。",
+    "hook.saveFailed": "保存できませんでした。もう一度お試しください。",
+    "hook.session": "セッション: {title}",
+    "hook.sessionGone": "セッションがなくなりました",
+    "hook.posts": "{count} 件受信、最後 {when}",
+    "hook.noPosts": "まだ受信なし",
+    "hook.madeTitle": "今コピーしてください",
+    "hook.madeHint": "再表示はされません。なくしたらシークレットを作り直してください。",
+    "hook.url": "アドレス",
+    "hook.secret": "シークレット",
+    "hook.githubHint": "GitHub リポジトリの Settings > Webhooks > Add webhook で、Payload URL にアドレス、Secret にシークレットを入れてください。Content type は application/json がおすすめです。",
+    "hook.copy": "コピー", // SHORT
+    "hook.copied": "コピーしました。",
+    "hook.copyFailed": "コピーできませんでした。ボックスから直接コピーしてください。",
+    "hook.done": "完了", // SHORT
+    "hook.rotate": "シークレット再作成", // SHORT
+    "hook.rotateTitle": "シークレットを作り直しますか?",
+    "hook.rotateBody": "{name}: 今のシークレット(と汎用 Webhook のアドレス)はすぐに使えなくなります。サービスに新しい値を入れてください。",
+    "hook.rotated": "新しいシークレットを作りました。今回だけ表示されます。",
+    "hook.delete": "削除", // SHORT
+    "hook.deleteTitle": "この Webhook を削除しますか?",
+    "hook.deleted": "削除しました。",
+    "hook.cancel": "キャンセル", // SHORT
+    "ext.webhooks.title": "Webhook",
+    "ext.webhooks.desc": "設定 > Webhook で作ったアドレスにほかのサービスが送った内容を、セッションへのメッセージにします。オフなら、どのアドレスも 404 を返します。",
+    "err.bad_webhook": "Webhook の内容が正しくありません。",
+    "err.bad_webhook_name": "Webhook の名前を入力してください({max} 文字まで)。",
+    "err.webhook_too_long": "指示は {max} 文字までです。",
+    "err.no_such_webhook": "その Webhook はもうありません。",
+    "err.too_many_webhooks": "Webhook は {max} 個までです。先に一つ削除してください。",
+    "err.webhook_no_session": "そのセッションはもうありません。",
+
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
     "menu.removeWorktree": "ワークツリーを削除", // SHORT

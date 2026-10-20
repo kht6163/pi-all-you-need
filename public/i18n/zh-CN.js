@@ -1169,6 +1169,59 @@
     "err.outside_project": "此路径在项目之外",
     "err.no_such_file": "没有这个文件或文件夹",
 
+    // ---- webhooks
+    // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session
+    // (GET / POST / DELETE /api/webhooks); the "webhooks" switch in Settings > Extensions
+    "settings.webhooks": "Webhook", // SHORT
+    "settings.webhooks.lede": "其他服务(GitHub、部署、监控)发送请求的地址。每次收到的内容会连同你的指示作为消息发到所选会话,并标记为数据。",
+    "hook.off": "设置 > 扩展中 Webhook 已关闭:开启前所有地址都返回 404。你可以先创建 Webhook。",
+    "hook.addTitle": "新建 Webhook",
+    "hook.name": "名称",
+    "hook.namePlaceholder": "例如:GitHub 推送",
+    "hook.target": "会话",
+    "hook.kind": "类型",
+    "hook.kindGithub": "GitHub(签名)",
+    "hook.kindGeneric": "通用(地址中含密钥)",
+    "hook.instructions": "指示",
+    "hook.instructionsPlaceholder": "例如:如果 CI 失败,找出原因并告诉我",
+    "hook.addHint": "留空时,代理会用一行说明发生了什么。只能通过本服务器自己的地址接收(不会创建公开地址)。",
+    "hook.add": "创建", // SHORT
+    "hook.added": "已创建。地址只显示这一次。",
+    "hook.noSessions": "没有会话",
+    "hook.none": "还没有 Webhook。",
+    "hook.loading": "正在加载…",
+    "hook.loadFailed": "无法加载 Webhook。",
+    "hook.saveFailed": "无法保存,请重试。",
+    "hook.session": "会话:{title}",
+    "hook.sessionGone": "其会话已不存在",
+    "hook.posts": "已收到 {count} 次,最近 {when}",
+    "hook.noPosts": "尚未收到",
+    "hook.madeTitle": "请立即复制",
+    "hook.madeHint": "之后不会再显示。如果丢失,请重新生成密钥。",
+    "hook.url": "地址",
+    "hook.secret": "密钥",
+    "hook.githubHint": "在 GitHub 仓库的 Settings > Webhooks > Add webhook 中,把地址填入 Payload URL,把密钥填入 Secret。Content type 建议选 application/json。",
+    "hook.copy": "复制", // SHORT
+    "hook.copied": "已复制。",
+    "hook.copyFailed": "无法复制,请从文本框中复制。",
+    "hook.done": "完成", // SHORT
+    "hook.rotate": "重新生成密钥", // SHORT
+    "hook.rotateTitle": "重新生成密钥?",
+    "hook.rotateBody": "{name}:当前密钥(以及通用 Webhook 的地址)将立即失效。需要在服务中填入新值。",
+    "hook.rotated": "已生成新密钥。只显示这一次。",
+    "hook.delete": "删除", // SHORT
+    "hook.deleteTitle": "删除这个 Webhook?",
+    "hook.deleted": "已删除。",
+    "hook.cancel": "取消", // SHORT
+    "ext.webhooks.title": "Webhook",
+    "ext.webhooks.desc": "其他服务发到设置 > Webhook 中所建地址的内容,会作为消息发到会话。关闭时所有地址都返回 404。",
+    "err.bad_webhook": "Webhook 内容无效。",
+    "err.bad_webhook_name": "请为 Webhook 命名(最多 {max} 个字符)。",
+    "err.webhook_too_long": "指示最多 {max} 个字符。",
+    "err.no_such_webhook": "该 Webhook 已不存在。",
+    "err.too_many_webhooks": "最多只能有 {max} 个 Webhook,请先删除一个。",
+    "err.webhook_no_session": "该会话已不存在。",
+
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
     "menu.removeWorktree": "移除工作树", // SHORT

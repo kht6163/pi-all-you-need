@@ -1,0 +1,15 @@
+/* Settings > Webhooks (Stage 3.2g, public/app.d/webhooks.js): the card that shows a new address / secret once, the
+   hooks (one card each, stacked like the other tabs' cards), the form. Addresses and long names wrap at phone width;
+   the buttons wrap under the text. */
+.swh-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.swh-hook, .swh-made, .swh-add{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.swh-made{ border-left:3px solid var(--accent); }
+.swh-hook > .card-title, .swh-made > .card-title, .swh-add > .card-title{ margin:0; overflow-wrap:anywhere; }
+.swh-meta, .swh-empty, .swh-made > .field-hint{ margin:0; overflow-wrap:anywhere; }
+.swh-addr{ display:block; font-family:var(--font-mono); font-size:.85em; overflow-wrap:anywhere; word-break:break-all; color:var(--fg-muted); }
+.swh-instr-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.swh-actions{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.swh-copy-row{ display:flex; gap:var(--s-2); align-items:center; min-width:0; }
+.swh-value{ flex:1 1 auto; min-width:0; font-family:var(--font-mono); font-size:.85em; }
+.swh-copy-row > .btn{ flex:none; }
+.swh-instr{ width:100%; min-height:4.5em; resize:vertical; font:inherit; }

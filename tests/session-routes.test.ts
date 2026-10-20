@@ -161,3 +161,28 @@ describe("global routes by path (Stage 3.0v)", () => {
     expect((await call("POST", "/api/settings/titles", { auth: true, body: '{"on":true}' })).j).toEqual({ ok: true, autoTitles: true });
   });
 });
+
+// Stage 3.2g (D93): every /hook/ path is answered by src/features/webhooks.ts from ONE branch of fetch(), after the Host
+// and peer-address checks and ahead of Origin (403), 413, 415 and auth (401): another service's post carries no Origin,
+// no JSON content type and no login. Pinned in token mode: a post with none of them gets through to its hook (202), a
+// wrong one is 404 (never 403 / 413 / 415 / 401), and the same request to an /api path still meets every check.
+describe("webhook posts ahead of the browser checks (Stage 3.2g)", () => {
+  test("/hook/ in token mode: no Origin, no JSON, no token -> the hook's own answer; /api still 403 / 415 / 401", async () => {
+    expect((await call("POST", "/api/extensions", { auth: true, body: '{"id":"webhooks","on":true}' })).status).toBe(200);
+    const made = await call("POST", "/api/webhooks", { auth: true, body: JSON.stringify({ name: "front", session: sid, kind: "generic", instructions: "front check" }) });
+    expect(made.status).toBe(201);
+    const post = async (path: string, headers: Record<string, string>, body = '{"x":1}') => (await fetch(s.base + path, { method: "POST", headers, body })).status;
+    // a service's post: no Origin, a form content type, no token
+    expect(await post(made.j.path, { "content-type": "application/x-www-form-urlencoded" }, "payload=%7B%7D")).toBe(202);
+    // a wrong secret, a foreign Origin, a declared length past the global cap, GET: the hook's 404, not the front's answers
+    const wrong = `/hook/${made.j.hook.id}/${"B".repeat(32)}`;
+    expect([await post(wrong, { "content-type": "text/plain" }), await post(wrong, { origin: "http://evil.example", "content-type": "application/json" }),
+      await post(wrong, { "content-type": "text/plain" }, "x".repeat(MiB + 1)), (await fetch(s.base + made.j.path)).status]).toEqual([404, 404, 404, 404]);
+    // the same requests to an /api path: Origin required (403), then 415, then 401
+    expect([await post("/api/webhooks", { "content-type": "text/plain" }), await post("/api/webhooks", { origin: s.base, "content-type": "text/plain" }),
+      await post("/api/webhooks", { origin: s.base, "content-type": "application/json" })]).toEqual([403, 415, 401]);
+    // switched off: the right address is 404 too
+    expect((await call("POST", "/api/extensions", { auth: true, body: '{"id":"webhooks","on":false}' })).status).toBe(200);
+    expect(await post(made.j.path, { "content-type": "application/json" })).toBe(404);
+  });
+});
