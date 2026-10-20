@@ -960,6 +960,32 @@
     "pill.instructions": "指示",
     "session.lastModel": "このセッションの最後のモデル: {model}",
 
+    // ---- shell
+    // "!cmd" from the composer (Stage 3.1c): the running bar, the composer hint, the command card, errors
+    "shell.running": "実行中",
+    "shell.runningLocal": "実行中（自分だけに表示）",
+    "shell.stop": "停止", // SHORT
+    "shell.stopTitle": "コマンドを停止",
+    "shell.stopFailed": "コマンドを停止できませんでした: {error}",
+    "shell.hintContext": "このセッションのフォルダで実行します。エージェントも出力を見ます（!! で始めるとエージェントに渡しません）",
+    "shell.hintLocal": "このセッションのフォルダで実行します。出力は自分だけが見て、エージェントには渡しません",
+    "shell.empty": "実行するコマンドを入力してください（例: !git status）",
+    "shell.busy": "メッセージの送信が終わるまでお待ちください",
+    "shell.runFailed": "コマンドを実行できませんでした: {error}",
+    "shell.waitRunning": "コマンドを実行中です。終わるまで待つか、先に停止してください",
+    "shell.exit": "終了コード {code}", // SHORT
+    "shell.timeout": "タイムアウト", // SHORT
+    "shell.stopped": "停止済み", // SHORT
+    "shell.killed": "強制終了", // SHORT
+    "shell.failed": "実行できず", // SHORT
+    "shell.local": "エージェント対象外", // SHORT
+    "shell.localTitle": "!! で実行: エージェントはこのコマンドと出力を見ません",
+    "shell.noOutput": "（出力なし）",
+    "shell.copy": "出力をコピー",
+    "shell.truncated": "出力の末尾だけを残しました",
+    "err.bad_shell": "実行するコマンドを入力してください（例: !git status）",
+    "err.shell_secret": "コマンドに秘密の値が含まれています。環境変数かファイルで渡してください",
+    "err.shell_running": "このセッションではすでにコマンドを実行中です。先に停止してください",
     // ---- shortcuts
     // keyboard shortcuts (Stage 2.5u): the ? list
     "keys.title": "キーボードショートカット",

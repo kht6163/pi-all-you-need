@@ -65,7 +65,12 @@ describe("server feature modules (Stage 3.0m)", () => {
     // every hub contributor comes after branch (the hub puts its own branch right after the summary)
     for (const r of [registerPlanRoutes, registerGoalRoutes, registerScheduleRoutes]) { registered(r); for (const [k, order, hub] of stateCalls) expect([k, hub && order > 30]).toEqual([k, true]); }
     for (const gone of ["pushPlan", "pushGoal", "pushSchedules", "h.plan", "h.goal", "h.schedules"]) expect([gone, server.includes(gone)]).toEqual([gone, false]);
-    for (const call of ["...await sessionState.load(conv)", "registerState: sessionState.register, refreshState"]) expect([call, server.split(call).length - 1]).toEqual([call, call.startsWith("...") ? 1 : 3]);
+    // (one state assembly; the register and refreshState go only to session feature modules: plan, goal, schedules,
+    // shell, ...; a module without state, like the files tree, gets neither)
+    expect(server.split("...await sessionState.load(conv)").length - 1).toBe(1);
+    const given = server.split("\n").filter((l) => l.includes("registerState: sessionState.register, refreshState"));
+    expect(given.length).toBeGreaterThanOrEqual(4);
+    for (const l of given) expect([l.trim(), /^\s*register\w+Routes\(\{ sessionRoute,/.test(l)]).toEqual([l.trim(), true]);
     // refreshState refuses a key that is not a hub contributor before it looks at the hubs: a misspelled key throws in
     // every route test, not only when a stream of that session is open
     const at = server.indexOf("const refreshState: RefreshStateFn");

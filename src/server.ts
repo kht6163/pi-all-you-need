@@ -42,6 +42,8 @@ import { registerGoalRoutes } from "./features/goals.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerBranchRoutes } from "./features/branches.ts";
+import { registerShellRoutes } from "./features/shell.ts";
+import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
 
@@ -1099,6 +1101,7 @@ export async function serve(opts: ServeOptions) {
       if (e instanceof ProjectError) return codedError(e);
       if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
       if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
+      if (e instanceof SendRefused) return json(e.status, { error: e.message, code: e.code });
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1381,6 +1384,7 @@ export async function serve(opts: ServeOptions) {
   registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState: sessionState.register, refreshState });
   registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
+  registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
   // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
   sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {

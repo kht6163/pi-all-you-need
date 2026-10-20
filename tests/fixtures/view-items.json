@@ -1046,6 +1046,76 @@
      "kind": "pi.reset"
     },
     {
+     "id": 61,
+     "kind": "piayn.shell",
+     "data": {
+      "command": "git status",
+      "context": true,
+      "status": "done",
+      "code": 0,
+      "ms": 120,
+      "output": "On branch main\n",
+      "at": 1760000040000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user ran a shell command in the session's folder (typed as \"!\" in the composer; it took 0.1 s):\n\n```sh\ngit status\n```\n\nExit code 0.\n\nIts output (stdout and stderr):\n\n```\nOn branch main\n```"
+        }
+       ],
+       "timestamp": 1760000040000
+      }
+     ]
+    },
+    {
+     "id": 62,
+     "kind": "piayn.shell",
+     "data": {
+      "command": "sleep 99",
+      "context": false,
+      "status": "timeout",
+      "code": null,
+      "ms": 600000,
+      "output": "partial\n",
+      "truncated": true,
+      "at": 1760000041000
+     }
+    },
+    {
+     "id": 63,
+     "kind": "piayn.shell",
+     "data": {
+      "command": "ls",
+      "context": false,
+      "status": "failed",
+      "code": null,
+      "ms": 3,
+      "output": "",
+      "error": "not a folder in the project: x",
+      "at": 1760000042000
+     }
+    },
+    {
+     "id": 64,
+     "kind": "piayn.shell",
+     "data": {
+      "command": "odd",
+      "status": "bogus",
+      "code": "7",
+      "output": 5
+     }
+    },
+    {
+     "id": 65,
+     "kind": "piayn.shell",
+     "data": {
+      "command": 7
+     }
+    },
+    {
      "id": 56,
      "kind": "pi.unknown-kind",
      "model": [
@@ -1858,6 +1928,51 @@
     "code": "reset",
     "text": "Started a fresh context.",
     "entryId": 55
+   },
+   {
+    "type": "shell",
+    "command": "git status",
+    "context": true,
+    "status": "done",
+    "code": 0,
+    "ms": 120,
+    "output": "On branch main\n",
+    "entryId": 61,
+    "at": 1760000040000
+   },
+   {
+    "type": "shell",
+    "command": "sleep 99",
+    "context": false,
+    "status": "timeout",
+    "code": null,
+    "ms": 600000,
+    "output": "partial\n",
+    "truncated": true,
+    "entryId": 62,
+    "at": 1760000041000
+   },
+   {
+    "type": "shell",
+    "command": "ls",
+    "context": false,
+    "status": "failed",
+    "code": null,
+    "ms": 3,
+    "output": "",
+    "error": "not a folder in the project: x",
+    "entryId": 63,
+    "at": 1760000042000
+   },
+   {
+    "type": "shell",
+    "command": "odd",
+    "context": false,
+    "status": "done",
+    "code": null,
+    "ms": 0,
+    "output": "",
+    "entryId": 64
    },
    {
     "type": "tool",

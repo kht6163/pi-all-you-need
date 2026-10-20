@@ -960,6 +960,32 @@
     "pill.instructions": "Instructions",
     "session.lastModel": "Last model of this session: {model}",
 
+    // ---- shell
+    // "!cmd" from the composer (Stage 3.1c): the running bar, the composer hint, the command card, errors
+    "shell.running": "Running",
+    "shell.runningLocal": "Running (only you see it)",
+    "shell.stop": "Stop", // SHORT
+    "shell.stopTitle": "Stop the command",
+    "shell.stopFailed": "Could not stop the command: {error}",
+    "shell.hintContext": "Runs in this session's folder; the agent sees the output (start with !! to keep it out)",
+    "shell.hintLocal": "Runs in this session's folder; only you see the output, not the agent",
+    "shell.empty": "Say which command to run, such as !git status",
+    "shell.busy": "Wait until the message is sent",
+    "shell.runFailed": "Could not run the command: {error}",
+    "shell.waitRunning": "A command is running: wait for it or stop it first",
+    "shell.exit": "exit {code}", // SHORT
+    "shell.timeout": "timed out", // SHORT
+    "shell.stopped": "stopped", // SHORT
+    "shell.killed": "killed", // SHORT
+    "shell.failed": "could not run", // SHORT
+    "shell.local": "not for the agent", // SHORT
+    "shell.localTitle": "Run with !!: the agent does not see this command or its output",
+    "shell.noOutput": "(no output)",
+    "shell.copy": "Copy the output",
+    "shell.truncated": "Only the end of the output was kept",
+    "err.bad_shell": "Say which command to run, such as !git status",
+    "err.shell_secret": "The command holds a secret value: put it in an environment variable or a file instead",
+    "err.shell_running": "A command already runs in this session: stop it first",
     // ---- shortcuts
     // keyboard shortcuts (Stage 2.5u): the ? list
     "keys.title": "Keyboard shortcuts",

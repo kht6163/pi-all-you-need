@@ -25,6 +25,7 @@ import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
+import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 
 /**
@@ -517,7 +518,20 @@ export async function openAgent(opts: AgentOptions) {
     const meta: any = conv ? await harnessRef.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
     if (!conv || !meta?.createdAt || meta.deletedAt) return "gone";
     try {
-      await sendMessage(conv, item.text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, { id: item.id });
+      for (;;) {
+        try { await sendMessage(conv, item.text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, { id: item.id }); break; }
+        catch (e) {
+          // a "!" command runs in the session (Stage 3.1c, registerSendGate): the message waits for it, as it waits for
+          // a running answer (bounded by the command's timeout; a closing harness ends the wait)
+          if (!(e instanceof SendRefused) || !e.until || signal?.aborted) throw e;
+          await new Promise<void>((resolve) => {
+            const done = () => { signal?.removeEventListener("abort", done); resolve(); };
+            signal?.addEventListener("abort", done, { once: true });
+            e.until!.then(done, done);
+          });
+          if (signal?.aborted) throw e;
+        }
+      }
       opts.log(`session ${cid} scheduled message ${item.id} sent (${scheduleKind(item)})`);
       return "sent";
     } catch (e: any) {
@@ -748,6 +762,41 @@ export function withSessionLock<T>(id: string, fn: () => Promise<T>): Promise<T>
   locks.set(id, tail);
   tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
   return run;
+}
+
+/**
+ * A send refused by a send gate (registerSendGate): {error, code} with `status` over HTTP. `until` settles when the
+ * reason is gone (a scheduled message waits for it instead of failing: sendScheduled).
+ */
+export class SendRefused extends Error {
+  constructor(message: string, readonly code: string, readonly status = 409, readonly until?: Promise<unknown>) { super(message); }
+}
+/**
+ * Send gates (Stage 3.1c): work other than an answer that keeps a session's folder busy (a "!" command,
+ * src/features/shell.ts). sendMessage asks every gate under the session lock, before anything is stored, so a gate's
+ * owner that takes the same lock to start its work (withSessionLock) never overlaps a run a send starts. Every path
+ * that starts a run goes through sendMessage (POST /messages, plan approval, scheduled messages); a goal's next message
+ * continues a run that is still live (onYield), so it never starts one. Module-level, keyed by the conversation id,
+ * like the session locks. Returns the unregister function.
+ */
+const sendGates = new Set<(conversationId: string) => SendRefused | undefined>();
+export function registerSendGate(gate: (conversationId: string) => SendRefused | undefined): () => void {
+  sendGates.add(gate);
+  return () => { sendGates.delete(gate); };
+}
+function checkSendGates(conversationId: string): void {
+  for (const gate of sendGates) { const r = gate(conversationId); if (r) throw r; }
+}
+/**
+ * Session-deleted hooks (Stage 3.1c): run by deleteSessionLocked once the tombstone is committed (new requests already
+ * 404), before the session is aborted, so work of its own (a "!" command) ends before the server removes its worktree
+ * folder. Every delete path goes through deleteSessionLocked (the session route, a project's delete, a new session
+ * whose worktree failed). A hook's failure is ignored. Returns the unregister function.
+ */
+const deleteHooks = new Set<(conversationId: string) => Promise<void>>();
+export function onSessionDeleted(hook: (conversationId: string) => Promise<void>): () => void {
+  deleteHooks.add(hook);
+  return () => { deleteHooks.delete(hook); };
 }
 
 /** The server's title rule (public/lib.js normalizeTitle is the same, for the UI): throws TitleInvalid. */
@@ -998,6 +1047,7 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
   checkSendable(text);
   // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
   return withSessionLock(String(conv.id), async () => {
+    checkSendGates(String(conv.id)); // (SendRefused: a "!" command runs in the session, Stage 3.1c)
     // The server's thinking level and default model (saved default / --model) apply to every session that follows the
     // default, also ones created under an earlier setting: from this message on (a message steered into a running
     // answer: from the next request). A session with its own model (meta.modelSet, read here under the lock) keeps it.
@@ -1326,6 +1376,7 @@ export async function deleteSessionLocked(conv: any): Promise<void> {
     const sched = await tx.doc(ScheduleDoc, conv.id);
     for (const k of Object.keys(sched.items)) delete sched.items[k];
   }, context);
+  for (const hook of deleteHooks) await hook(String(conv.id)).catch(() => {});
   // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
   // old default project): those are the user's files in the project (the agent may have used them elsewhere); the README says so.
   await conv.abort(context);
@@ -1488,6 +1539,38 @@ export async function noteBranch(conv: any, o: { from: string; to: string; creat
   const at = Date.now();
   const data = { from: o.from, to: o.to, created: o.created, ...(o.by !== undefined ? { by: o.by } : {}), at };
   await conv.submit({ type: "write", entry: { kind: BRANCH_ENTRY_KIND, data, model: [{ role: "user", content: [{ type: "text", text }], timestamp: at }] } }, context);
+}
+
+// A command the user ran from the composer (Stage 3.1c, src/shell.ts): its card (item type "shell"). With "!" its
+// model message tells the agent; "!!" has none (display-only), so its time is the data's own.
+entryViews.register(SHELL_ENTRY_KIND, {
+  view: (entry, { items, message }) => {
+    const d = entry.data;
+    if (!d || typeof d.command !== "string") return;
+    const status: ShellStatus = SHELL_STATUSES.includes(d.status) ? d.status : "done";
+    items.push({
+      type: "shell", command: d.command, context: d.context === true, status, code: typeof d.code === "number" ? d.code : null,
+      ms: Number(d.ms) || 0, output: typeof d.output === "string" ? d.output : "", ...(d.truncated ? { truncated: true } : {}),
+      ...(typeof d.error === "string" && d.error ? { error: d.error } : {}), ...stamp(entry, message ?? d),
+    });
+  },
+});
+/** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`. */
+export async function noteShell(conv: any, d: ShellData, timeoutMs?: number): Promise<void> {
+  const model = d.context ? { model: [{ role: "user", content: [{ type: "text", text: shellMessage(d, timeoutMs) }], timestamp: d.at }] } : {};
+  await conv.submit({ type: "write", entry: { kind: SHELL_ENTRY_KIND, data: d, ...model } }, context);
+}
+/**
+ * The whole stored output of one command entry (GET /api/sessions/:id/shell/<entryId>), display-masked; undefined for
+ * an id that is not one of this conversation's command entries.
+ */
+export async function shellEntryOutput(conv: any, entryId: number): Promise<{ entryId: number; text: string; truncated: boolean } | undefined> {
+  if (!Number.isSafeInteger(entryId) || entryId < 1) return undefined;
+  const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
+  const entry = page.items?.[0];
+  if (!entry || Number(entry.id) !== entryId || entry.kind !== SHELL_ENTRY_KIND || typeof entry.data?.output !== "string") return undefined;
+  const { text, truncated } = maskAllClipped(entry.data.output);
+  return { entryId, text, truncated: truncated || entry.data.truncated === true };
 }
 
 /**
@@ -1753,6 +1836,7 @@ export function searchText(item: any): string {
     return [...SEARCH_ARGS.map((k) => s(a[k])), s(item.output)].filter(Boolean).join("\n");
   }
   if (item?.type === "note") return [s(item.summary), s(item.handoff)].filter(Boolean).join("\n");
+  if (item?.type === "shell") return [s(item.command), s(item.output)].filter(Boolean).join("\n"); // (Stage 3.1c)
   return "";
 }
 export type SearchMatch = { entryId: number; type: string; n: number; snippet: string; from: number; len: number; at?: number; name?: string };
@@ -2365,6 +2449,9 @@ export function clipItems(items: any[]) {
     if (item.type === "tool" && typeof item.output === "string") {
       if (item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.truncated = true; }
     }
+    // a command's card (Stage 3.1c) the same way, marked clipped (its own truncated: run() kept only the end); GET
+    // /shell/<entryId> has all that was kept
+    else if (item.type === "shell" && typeof item.output === "string" && item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.clipped = true; }
     else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
     else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change

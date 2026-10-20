@@ -1,0 +1,388 @@
+// "!cmd" from the composer (Stage 3.1c, src/shell.ts + src/features/shell.ts + agent.ts noteShell / the "shell" entry
+// view): the command check, the stored output and the agent's message (unit), then over HTTP in a real project sandbox:
+// output and exit code, the folder it runs in, masking (output, a secret in the command refused, the log), "!" in the
+// agent's next request and "!!" not (the stub's STUB_NOTES lists the "[note] " messages it got), the run's byte cap
+// (the state clipped, the whole kept output on GET /shell/<entryId>), the timeout, Stop, refusals (bad bodies, the
+// agent busy, a command already running, also two at once), Stop by the command's id, messages refused while a command
+// runs (the send gate; a scheduled message waits for it, in process), a deleted session's command killed, a worktree
+// session's folder, the running state on /state and the SSE stream, and after a restart: the cards still there, in the
+// history, the export, find in session and a fork. Run: bun test tests/shell.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import * as A from "../src/agent.ts";
+import { summarize } from "../src/agent.ts";
+import { longestKnownSecret, registerSecret } from "../src/mask.ts";
+import { bwrapAvailable } from "../src/sandbox.ts";
+import { scheduleRequest } from "../src/schedules.ts";
+import { MAX_SHELL_COMMAND, SHELL_CONTEXT_CHARS, SHELL_MAX_BYTES, ShellRefused, shellCommand, shellMessage, shellOutput, stripAnsi, tailLines, type ShellData } from "../src/shell.ts";
+import { registerShellRoutes } from "../src/features/shell.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-shell-");
+const SECRET = "shell-secret-value-0123456789abcdef";
+registerSecret(SECRET, "test");
+
+describe("src/shell.ts", () => {
+  test("shellCommand: trimmed; empty, not a string, NUL, too long, a known secret refused", () => {
+    expect(shellCommand("  git status \n")).toBe("git status");
+    const code = (raw: unknown) => { try { shellCommand(raw); return "ok"; } catch (e) { return e instanceof ShellRefused ? `${e.status} ${e.code}` : String(e); } };
+    expect([code(""), code(" \n"), code(5), code(undefined), code("a\0b"), code("x".repeat(MAX_SHELL_COMMAND + 1)), code(`curl -H ${SECRET} x`)])
+      .toEqual(["400 bad_shell", "400 bad_shell", "400 bad_shell", "400 bad_shell", "400 bad_shell", "413 text_too_long", "400 shell_secret"]);
+    expect(code("x".repeat(MAX_SHELL_COMMAND))).toBe("ok");
+  });
+
+  test("shellOutput masks; a kept end starts at its first whole line; tailLines keeps whole lines", () => {
+    expect(shellOutput(`a ${SECRET} b\n`, false)).toBe("a [REDACTED] b\n");
+    // the end run() kept may start inside a secret: that first part line goes
+    expect(shellOutput(`${SECRET.slice(9)}\nnext\n`, true)).toBe("next\n");
+    // a kept end with no line break: only as much as the longest known secret goes (not all of it)
+    const long = "y".repeat(500);
+    expect(longestKnownSecret()).toBeGreaterThanOrEqual(SECRET.length);
+    expect(shellOutput(long, true)).toBe("y".repeat(500 - longestKnownSecret()));
+    expect(shellOutput("short", true)).toBe("");
+    expect(tailLines("short", 10)).toEqual({ text: "short", clipped: false });
+    expect(tailLines("line one\nline two\nthree", 12)).toEqual({ text: "three", clipped: true });
+  });
+
+  test("terminal escapes are stripped (colors, titles, links), also one inside a secret before masking", () => {
+    expect(stripAnsi("\x1b[01;34mdir\x1b[0m a\x1b]0;title\x07b \x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\ c\x1bM.")).toBe("dir ab link c.");
+    expect(shellOutput(`\x1b[32mok\x1b[0m ${SECRET.slice(0, 10)}\x1b[1m${SECRET.slice(10)}\n`, false)).toBe("ok [REDACTED]\n");
+  });
+
+  test("shellMessage: a [note] with the command and output fenced, how it ended", () => {
+    const d: ShellData = { command: "echo ```x", context: true, status: "done", code: 3, ms: 1234, output: "out ``` put\n", at: 1 };
+    const m = shellMessage(d);
+    expect(m.startsWith("[note] The user ran a shell command in the session's folder")).toBe(true);
+    expect(m).toContain("took 1.2 s");
+    expect(m).toContain("````sh\necho ```x\n````"); // (a fence one longer than the longest backtick run)
+    expect(m).toContain("Exit code 3.");
+    expect(m).toContain("Its output (stdout and stderr):\n\n````\nout ``` put\n````");
+    expect(shellMessage({ ...d, output: "" })).toContain("It printed nothing.");
+    // nothing of a too long output kept: not "printed nothing"
+    const lost = shellMessage({ ...d, output: "", truncated: true });
+    expect([lost.includes("too long to keep"), lost.includes("printed nothing")]).toEqual([true, false]);
+    expect(shellMessage({ ...d, status: "timeout", code: null }, 90_000)).toContain("It did not finish within 90 s and was stopped.");
+    expect(shellMessage({ ...d, status: "stopped", code: null })).toContain("The user stopped it before it finished.");
+    expect(shellMessage({ ...d, status: "killed", code: null })).toContain("It was killed before it finished");
+    const failed = shellMessage({ ...d, status: "failed", code: null, error: "not a folder in the project" });
+    expect(failed).toContain("It could not run: not a folder in the project");
+    expect(failed).not.toContain("output");
+    // the agent gets the end, at most SHELL_CONTEXT_CHARS
+    const long = shellMessage({ ...d, output: `${"x".repeat(100)}\n`.repeat(400) });
+    expect(long).toContain("The end of its output");
+    expect(long.length).toBeLessThan(SHELL_CONTEXT_CHARS + 600);
+  });
+
+  test("the entry view: a shell item (masked by summarize); display-only without a model message", () => {
+    const st = summarize({ entries: [
+      { id: 1, kind: "piayn.shell", data: { command: "ls", context: false, status: "done", code: 0, ms: 5, output: `x ${SECRET}`, at: 1_760_000_000_000 } },
+      { id: 2, kind: "piayn.shell", data: { command: 7 } },
+    ] }, { full: true });
+    expect(st.items).toEqual([{ type: "shell", command: "ls", context: false, status: "done", code: 0, ms: 5, output: "x [REDACTED]", entryId: 1, at: 1_760_000_000_000 }]);
+  });
+});
+
+describe("src/features/shell.ts", () => {
+  test("registers the shell verb (stop or an entry id after it) and the hub state field shell at order 64", () => {
+    const verbs: any[] = [], states: any[] = [];
+    const unused = () => { throw new Error("not called while registering"); };
+    registerShellRoutes({ sessionRoute: (v: any, opts: any) => verbs.push([v, opts.sub?.source]), registerState: (k: any, o: any) => states.push([k, o.order, !!o.hub]), json: unused, log: unused, refreshState: unused } as any);
+    expect(verbs).toEqual([["shell", "^(?:stop|\\d{1,15})$"]]);
+    expect(states).toEqual([["shell", 64, true]]);
+  });
+});
+
+describe("the send gate (agent.ts registerSendGate) with a scheduled message", () => {
+  test("sendMessage refuses while a gate holds (SendRefused); a scheduled message waits for it, then goes out", async () => {
+    const dir = join(tmp, "gate");
+    mkdirSync(dir, { recursive: true });
+    let offset = 0;
+    const agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, now: () => Date.now() + offset, scheduleTickMs: 25 });
+    agent.harness.resume();
+    let release!: () => void;
+    const until = new Promise<void>((r) => { release = r; });
+    let held = true, conv: any, off = () => {};
+    const st = async () => { const v = await conv.viewState(A.context); const x = summarize(v.value); v.dispose?.(); return x; };
+    const scheduled = (x: any) => x.items.filter((i: any) => i.type === "user" && i.scheduled);
+    try {
+      conv = await A.createSession(agent, dir);
+      const cid = String(conv.id);
+      off = A.registerSendGate((id) => held && id === cid ? new A.SendRefused("a command runs", "shell_running", 409, until) : undefined);
+      const e: any = await A.sendMessage(conv, "hello", undefined, undefined, "steer", undefined, undefined, agent.chooseNext).catch((x) => x);
+      expect([e instanceof A.SendRefused, e.code, e.status]).toEqual([true, "shell_running", 409]);
+      await A.addSchedule(agent, conv, scheduleRequest({ when: "in 10m later on", zone: "UTC" }, Date.now()));
+      offset = 11 * 60_000;
+      await Bun.sleep(300);
+      const waiting = await st();
+      expect([scheduled(waiting).length, waiting.busy ?? false, (await A.sessionSchedules(agent, conv)).schedules?.length]).toEqual([0, false, 1]);
+      held = false;
+      release();
+      const end = Date.now() + 10_000;
+      for (;;) {
+        const x = await st();
+        if (!x.busy && scheduled(x).length === 1 && x.items.some((i: any) => i.type === "assistant")) break;
+        if (Date.now() > end) throw new Error("the scheduled message did not go out");
+        await Bun.sleep(20);
+      }
+      expect(await A.sessionSchedules(agent, conv)).toEqual({});
+    } finally {
+      off();
+      await agent.harness.close(A.context).catch(() => {});
+      await agent.codemode.close().catch(() => {});
+    }
+  }, 30000);
+});
+
+describe("!cmd over HTTP (the project's sandbox)", () => {
+  const home = join(tmp, "home");
+  const P = join(tmp, "proj");
+  mkdirSync(P, { recursive: true });
+  const SERVER_ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_SHELL_TIMEOUT_MS: "4000" };
+  let s: Srv, c: Client, sid = "", pid = "";
+  beforeAll(async () => {
+    s = await startServer({ home, env: SERVER_ENV });
+    c = client(s.base);
+    const p = await c.post("/api/projects", { path: P });
+    pid = p.j.project?.id ?? p.j.id;
+    sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+  }, 40000);
+  afterAll(async () => { await s?.stop(); });
+
+  async function until<T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 30000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await probe();
+      if (ok(v)) return v;
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(v).slice(-400)}`);
+      await Bun.sleep(20);
+    }
+  }
+  const state = async (id = sid) => (await c.get(`/api/sessions/${id}/state`)).j;
+  const shells = (st: any) => (st.items ?? []).filter((i: any) => i.type === "shell");
+  /** Runs one command and waits for its card (the session's n-th): that card. */
+  async function run(command: string, context = true) {
+    const before = shells(await state()).length;
+    const r = await c.post(`/api/sessions/${sid}/shell`, { command, context });
+    expect([r.status, r.j.ok, r.j.run?.context]).toEqual([202, true, context]);
+    const st = await until(`the card of ${command}`, state, (st: any) => shells(st).length > before && !st.shell);
+    return shells(st).at(-1);
+  }
+
+  test("output, exit code, the folder; display-only (!!) and in context (!)", async () => {
+    let it = await run("echo out; echo err >&2; pwd; exit 3");
+    expect(it).toMatchObject({ type: "shell", command: "echo out; echo err >&2; pwd; exit 3", context: true, status: "done", code: 3, output: `out\nerr\n${P}\n` });
+    expect(it.ms).toBeGreaterThanOrEqual(0);
+    expect(typeof it.entryId).toBe("number");
+    it = await run("true", false);
+    expect(it).toMatchObject({ context: false, status: "done", code: 0, output: "" });
+    expect(s.log()).toContain(`session ${sid} command started (4 characters, not in context)`);
+    expect(s.log()).toContain(`session ${sid} command exited with code 0`);
+  }, 40000);
+
+  test('"!" reaches the agent\'s next request, "!!" does not', async () => {
+    await run("echo included-marker");
+    await run("echo excluded-marker", false);
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_NOTES" })).status).toBe(202);
+    const st = await until("the stub's answer", state, (st: any) => !st.busy && (st.items ?? []).some((i: any) => i.type === "assistant" && i.text.startsWith("notes=")));
+    const notes = st.items.filter((i: any) => i.type === "assistant" && i.text.startsWith("notes=")).at(-1).text;
+    expect(notes).toContain("included-marker");
+    expect(notes).toContain("```sh\necho included-marker\n```");
+    expect(notes).not.toContain("excluded-marker");
+    // (the earlier "!" commands are there too: exit code 3, the folder)
+    expect(notes).toContain("Exit code 3.");
+  }, 40000);
+
+  test("masking: the output, the stream state, the log; a secret in the command refused", async () => {
+    writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
+    const it = await run("cat secret.txt");
+    expect(it.output).toBe("token [REDACTED]\n");
+    const r = await c.post(`/api/sessions/${sid}/shell`, { command: `echo ${SECRET}` });
+    expect([r.status, r.j.code]).toEqual([400, "shell_secret"]);
+    expect(JSON.stringify(await state())).not.toContain(SECRET);
+    expect(s.log()).not.toContain(SECRET);
+    expect(s.log()).not.toContain("cat secret.txt"); // the command is never logged
+  }, 40000);
+
+  test("bad requests: bodies, a sub path, a method; a missing entry", async () => {
+    for (const [body, status, code] of [[{}, 400, "bad_shell"], [{ command: "" }, 400, "bad_shell"], [{ command: 5 }, 400, "bad_shell"], [[], 400, "bad_shell"],
+      [{ command: "ls", context: "yes" }, 400, "bad_shell"], [{ command: "x".repeat(MAX_SHELL_COMMAND + 1) }, 413, "text_too_long"]] as const) {
+      const r = await c.post(`/api/sessions/${sid}/shell`, body);
+      expect([JSON.stringify(body).slice(0, 30), r.status, r.j.code]).toEqual([JSON.stringify(body).slice(0, 30), status, code]);
+    }
+    expect((await c.get(`/api/sessions/${sid}/shell`)).status).toBe(405);
+    expect((await c.get(`/api/sessions/${sid}/shell/999999`)).status).toBe(404);
+    expect((await c.post(`/api/sessions/${sid}/shell/12`, { command: "ls" })).status).toBe(405);
+    expect((await c.get(`/api/sessions/${sid}/shell/x`)).status).toBe(404);
+    // no Origin: refused like every state-changing request
+    expect((await c.call(`/api/sessions/${sid}/shell`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command: "ls" }) })).status).toBe(403);
+    // Stop with nothing running
+    expect((await c.post(`/api/sessions/${sid}/shell/stop`, {})).j).toEqual({ ok: true, stopped: false });
+  }, 20000);
+
+  test("the byte cap: the end kept; the state clipped, the whole kept output on GET /shell/<entryId>", async () => {
+    const it = await run("head -c 200000 /dev/zero | tr '\\0' 'a'; echo; seq 1 3000; echo END");
+    expect([it.status, it.code, it.truncated, it.clipped]).toEqual(["done", 0, true, true]);
+    expect(it.output.length).toBe(8000);
+    expect(it.output.endsWith("2999\n3000\nEND\n")).toBe(true);
+    const full = await c.get(`/api/sessions/${sid}/shell/${it.entryId}`);
+    expect([full.status, full.j.entryId, full.j.truncated]).toEqual([200, it.entryId, true]);
+    expect(full.j.text.length).toBeGreaterThan(8000);
+    expect(full.j.text.length).toBeLessThanOrEqual(SHELL_MAX_BYTES);
+    expect(full.j.text.startsWith("a")).toBe(false); // (from the first whole line on)
+    expect(full.j.text.endsWith("3000\nEND\n")).toBe(true);
+  }, 40000);
+
+  test("the timeout kills it; Stop kills it at once; the running state on /state and the stream", async () => {
+    let it = await run("sleep 30");
+    expect([it.status, it.code]).toEqual(["timeout", null]);
+    expect(it.ms).toBeGreaterThanOrEqual(3500);
+    expect(it.ms).toBeLessThan(15000);
+    // an open stream sees the running command come and go
+    const seen: any[] = [];
+    const ac = new AbortController();
+    const reading = (async () => {
+      try {
+        const r = await fetch(`${s.base}/api/sessions/${sid}/events`, { signal: ac.signal });
+        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          buf += dec.decode(value, { stream: true });
+          const parts = buf.split("\n\n");
+          buf = parts.pop() ?? "";
+          for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) seen.push(JSON.parse(m[1])); }
+        }
+      } catch {}
+    })();
+    await until("the stream's first state", () => seen.length, (n) => n > 0);
+    const before = shells(await state()).length;
+    expect((await c.post(`/api/sessions/${sid}/shell`, { command: "touch stop-started; sleep 30" })).status).toBe(202);
+    await until("the command to run", () => existsSync(join(P, "stop-started")), Boolean);
+    const st = await state();
+    expect(st.shell?.running).toMatchObject({ command: "touch stop-started; sleep 30", context: true });
+    await until("the stream's running command", () => seen.at(-1)?.shell?.running?.command, Boolean);
+    // one at a time
+    const again = await c.post(`/api/sessions/${sid}/shell`, { command: "ls" });
+    expect([again.status, again.j.code]).toEqual([409, "shell_running"]);
+    const t0 = Date.now();
+    expect((await c.post(`/api/sessions/${sid}/shell/stop`, {})).j).toEqual({ ok: true, stopped: true });
+    const done = await until("the stopped card", state, (st: any) => shells(st).length > before && !st.shell);
+    expect(Date.now() - t0).toBeLessThan(3000);
+    it = shells(done).at(-1);
+    expect([it.status, it.code]).toEqual(["stopped", null]);
+    await until("the stream's running command gone", () => seen.at(-1), (v: any) => v && !("shell" in v));
+    ac.abort();
+    await reading;
+  }, 60000);
+
+  test("refused while the agent works (session_busy)", async () => {
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_BASH:touch busy-started; sleep 3" })).status).toBe(202);
+    await until("the agent's bash to run", () => existsSync(join(P, "busy-started")), Boolean);
+    const r = await c.post(`/api/sessions/${sid}/shell`, { command: "ls" });
+    expect([r.status, r.j.code]).toEqual([409, "session_busy"]);
+    await until("the session to settle", state, (st: any) => !st.busy);
+  }, 40000);
+
+  test("one at a time under concurrency; messages refused while it runs; Stop by the command's id", async () => {
+    const before = shells(await state()).length;
+    const both = await Promise.all([0, 1].map(() => c.post(`/api/sessions/${sid}/shell`, { command: "touch race-started; sleep 30" })));
+    expect(both.map((r) => r.status).sort()).toEqual([202, 409]);
+    const ran = both.find((r) => r.status === 202)!, refused = both.find((r) => r.status === 409)!;
+    expect(refused.j.code).toBe("shell_running");
+    await until("the command to run", () => existsSync(join(P, "race-started")), Boolean);
+    expect((await state()).shell?.running?.id).toBe(ran.j.run.id);
+    // the agent never starts while it runs (another tab, curl): 409 shell_running, nothing queued
+    const m = await c.post(`/api/sessions/${sid}/messages`, { text: "hello while it runs" });
+    expect([m.status, m.j.code]).toEqual([409, "shell_running"]);
+    // a Stop meant for another (an earlier) command leaves this one running
+    expect((await c.post(`/api/sessions/${sid}/shell/stop`, { id: "an-earlier-one" })).j).toEqual({ ok: true, stopped: false });
+    expect((await c.post(`/api/sessions/${sid}/shell/stop`, { id: 5 })).status).toBe(400);
+    expect((await state()).shell?.running?.id).toBe(ran.j.run.id);
+    expect((await c.post(`/api/sessions/${sid}/shell/stop`, { id: ran.j.run.id })).j).toEqual({ ok: true, stopped: true });
+    const done = await until("the stopped card", state, (st: any) => shells(st).length > before && !st.shell);
+    expect(shells(done).length).toBe(before + 1); // (the refused one never ran)
+    expect(shells(done).at(-1).status).toBe("stopped");
+    expect(done.items.some((i: any) => i.type === "user" && i.text === "hello while it runs")).toBe(false);
+  }, 40000);
+
+  /** Processes whose command line holds `marker` (the sandbox's bwrap, bash and the command itself). */
+  const procs = (marker: string) => {
+    let n = 0;
+    for (const d of readdirSync("/proc")) {
+      if (!/^\d+$/.test(d)) continue;
+      try { if (readFileSync(`/proc/${d}/cmdline`, "utf8").replaceAll("\0", " ").includes(marker)) n++; } catch {}
+    }
+    return n;
+  };
+  test("deleting a session kills its running command before its folder goes", async () => {
+    const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const marker = `sleep 29.${process.pid % 1000}`;
+    expect((await c.post(`/api/sessions/${id}/shell`, { command: marker })).status).toBe(202);
+    await until("its process", () => procs(marker), (n) => n > 0);
+    const t0 = Date.now();
+    expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    await until("its process gone", () => procs(marker), (n) => n === 0, 3000); // (the delete answers once it has ended)
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(s.log()).toContain(`session ${id} command stopped (session deleted)`);
+    expect((await c.post(`/api/sessions/${id}/shell/stop`, {})).status).toBe(404);
+  }, 40000);
+
+  test.skipIf(!Bun.which("git") || !bwrapAvailable())("a session in its own worktree runs commands there", async () => {
+    const R = join(tmp, "repo");
+    mkdirSync(R, { recursive: true });
+    const git = (...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd: R, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+    };
+    git("init", "-q");
+    writeFileSync(join(R, "a.txt"), "one\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    const pr = (await c.post("/api/projects", { path: R })).j;
+    const w = await c.post("/api/sessions", { projectId: pr.project?.id ?? pr.id, worktree: true });
+    expect(w.status).toBe(201);
+    const wid = String(w.j.id);
+    expect((await c.post(`/api/sessions/${wid}/shell`, { command: "pwd; cat a.txt" })).status).toBe(202);
+    const st = await until("the card", () => state(wid), (x: any) => shells(x).length === 1 && !x.shell);
+    expect(shells(st)[0]).toMatchObject({ status: "done", code: 0, output: `${join(R, ".piayn", "worktrees", wid)}\none\n` });
+  }, 40000);
+
+  test("after a restart: the cards, the history, the export, find in session, a fork", async () => {
+    await s.stop();
+    s = await startServer({ home, env: SERVER_ENV });
+    c = client(s.base);
+    const st = await state();
+    const cards = shells(st);
+    expect(cards.map((i: any) => i.command).slice(0, 2)).toEqual(["echo out; echo err >&2; pwd; exit 3", "true"]);
+    const hist = await c.get(`/api/sessions/${sid}/history`);
+    expect(shells(hist.j).length).toBe(cards.length);
+    const res = await fetch(`${s.base}/api/sessions/${sid}/export`);
+    const md = await res.text();
+    expect(res.status).toBe(200);
+    expect(md).toContain("**User ran a command** _(the agent sees its output; exit code 3)_");
+    expect(md).toContain("**User ran a command** _(not shown to the agent; exit code 0)_");
+    expect(md).toContain("```sh\n$ cat secret.txt\n```");
+    expect(md).not.toContain(SECRET);
+    const found = await c.get(`/api/sessions/${sid}/search?q=excluded-marker`);
+    expect(found.j.matches.map((m: any) => m.type)).toEqual(["shell"]);
+    // a fork at the STUB_NOTES answer keeps the cards before it
+    const answer = st.items.find((i: any) => i.type === "assistant" && i.text.startsWith("notes=") && i.forkable);
+    const f = await c.post(`/api/sessions/${sid}/fork`, { entryId: answer.entryId });
+    expect(f.status).toBe(201);
+    const fst = await state(String(f.j.id));
+    expect(shells(fst).map((i: any) => i.command)).toEqual(cards.filter((i: any) => i.entryId < answer.entryId).map((i: any) => i.command));
+    expect(shells(fst).length).toBe(4);
+  }, 60000);
+
+  test("a deleted session: 404", async () => {
+    const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    expect((await c.post(`/api/sessions/${id}/shell`, { command: "true" })).status).toBe(404);
+  }, 20000);
+});

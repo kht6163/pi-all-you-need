@@ -414,9 +414,9 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     expect(app).toContain('const showSignIn = (p) => notice(() => t("prov.expired_notice", { name: p.name }), undefined, signInAction);');
     expect(app).toContain("const next = signInNext(signInMarks, c);");
     expect(app).toContain('if (noticeAction === signInAction) { if (next) showSignIn(next); else notice(""); }');
-    // a send, a command or a plan approval clears the notice line but not a standing sign-in notice
+    // a send, a command, a plan approval or a "!" command (Stage 3.1c) clears the notice line but not a standing sign-in notice
     expect(app).toContain('function clearNotice() { if (noticeAction !== signInAction || !signInMarks.has(signInNoticeFor)) notice(""); }');
-    expect((app.match(/^  clearNotice\(\);$/gm) ?? []).length).toBe(3);
+    expect((app.match(/^  clearNotice\(\);$/gm) ?? []).length).toBe(4);
     expect((app.match(/notice\(""\)/g) ?? []).length).toBe(5); // its comment, clearNotice, the link's click, the last mark's going, the archive undo's timer (only its own notice, Stage 2.5q)
     expect(app).toContain("if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction);"); // a language switch keeps the link
     expect(app).toContain("if (!flowActive()) afterProviderChange();");

@@ -1,0 +1,106 @@
+// Commands people run themselves from the composer (Stage 3.1c), as in pi's terminal app and pi-pocket (adapted from
+// pi-pocket (MIT) src/server/shell.ts and web/composer.js): "!cmd" runs in the session's folder and the agent sees the
+// command and (the end of) its output from its next request on; "!!cmd" runs the same way but only the people here see
+// it. The command runs in the project's bwrap sandbox (project-sandbox.ts run(), `bash -c`, the project's network as
+// the agent's own bash has it, the session's worktree when it has one), one at a time per session, never while the
+// agent works. Its outcome is a transcript entry (SHELL_ENTRY_KIND), so it survives a reload, the history, the export
+// and a fork; with "!" the entry carries the model message (shellMessage) the next request sees.
+// This file: the command check, the output's tail, the entry data and the model message (no I/O). The route, the
+// running state and the run itself: src/features/shell.ts; the entry's view: src/agent.ts.
+import { fence } from "./export.ts";
+import { checkSecrets, longestKnownSecret, maskExec } from "./mask.ts";
+
+/** The transcript entry kind of a command's outcome (a durable contract: never renamed). */
+export const SHELL_ENTRY_KIND = "piayn.shell";
+/** Longest command (characters, after trimming): pi-pocket's MAX_COMMAND. */
+export const MAX_SHELL_COMMAND = 4000;
+/** How long a command may run before its sandbox is killed (PIAYN_SHELL_TIMEOUT_MS overrides it, for tests). */
+export const SHELL_TIMEOUT_MS = 10 * 60_000;
+/** Bytes of output kept by run() (its end: results and errors are usually there; stderr goes into stdout). */
+export const SHELL_MAX_BYTES = 64 * 1024;
+/** Characters of the (masked) output the agent gets in its message (the end). */
+export const SHELL_CONTEXT_CHARS = 16_000;
+
+export type ShellStatus = "done" | "timeout" | "stopped" | "killed" | "failed";
+export const SHELL_STATUSES: readonly ShellStatus[] = ["done", "timeout", "stopped", "killed", "failed"];
+
+/** A refused command: status and code for the JSON answer. */
+export class ShellRefused extends Error {
+  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+}
+
+/** What follows the "!" / "!!": trimmed; empty, too long, NUL, unscannable or holding a known secret is refused. */
+export function shellCommand(raw: unknown): string {
+  if (typeof raw !== "string" || raw.trim() === "") throw new ShellRefused("say which command to run, such as !git status", "bad_shell", 400);
+  const t = raw.trim();
+  if (t.length > MAX_SHELL_COMMAND) throw new ShellRefused(`commands are limited to ${MAX_SHELL_COMMAND} characters`, "text_too_long", 413, { max: MAX_SHELL_COMMAND });
+  if (t.includes("\0")) throw new ShellRefused("the command holds a NUL character", "bad_shell", 400);
+  // the command runs as typed but is stored and shown masked: a known secret in it would run one thing and record another
+  const s = checkSecrets(t);
+  if (s === "unscannable") throw new ShellRefused("the command cannot be scanned for secrets", "input_unscannable", 400);
+  if (s === "secret") throw new ShellRefused("the command holds a secret value", "shell_secret", 400);
+  return t;
+}
+
+/**
+ * Terminal escape sequences (colors, cursor moves, titles: CSI, OSC and two-character ESC sequences), which a command
+ * that forces color prints (`ls --color=always`, FORCE_COLOR). pi-pocket strips CSI the same way (src/server/shell.ts
+ * ANSI); OSC and the short forms too here, so a sequence inside a secret cannot hide it from the exact match.
+ */
+const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]/g;
+export const stripAnsi = (text: string): string => text.replace(ANSI, "");
+
+/**
+ * The output as stored: without terminal escapes, exec-masked (known secret values), then, when run() kept only its end
+ * (truncated), from the first whole line on: the cut may have split a secret, whose rest no exact match can recognize
+ * any more. A kept end with no line break at all (minified JSON, a progress bar drawn with \r) loses only as many
+ * characters as the longest known secret has, so a split one's rest is gone and the rest of the output stays.
+ */
+export function shellOutput(raw: string, truncated: boolean): string {
+  let t = maskExec(stripAnsi(raw));
+  if (truncated) { const nl = t.indexOf("\n"); t = nl >= 0 ? t.slice(nl + 1) : t.slice(Math.min(t.length, longestKnownSecret())); }
+  return t;
+}
+
+/** A command's outcome as stored in its entry (`command` and `output` exec-masked). */
+export type ShellData = {
+  command: string; context: boolean; status: ShellStatus; code: number | null; ms: number; output: string;
+  /** Only the end of what it printed is kept. */
+  truncated?: boolean;
+  /** Why it could not run (status "failed"), exec-masked. */
+  error?: string;
+  at: number;
+};
+
+/** The end of `text` within `max` characters, from a line start (whole lines read better than a cut one). */
+export function tailLines(text: string, max: number): { text: string; clipped: boolean } {
+  if (text.length <= max) return { text, clipped: false };
+  const t = text.slice(-max), nl = t.indexOf("\n");
+  return { text: nl >= 0 && nl < t.length - 1 ? t.slice(nl + 1) : t, clipped: true };
+}
+
+const seconds = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
+
+/**
+ * The agent's message for a "!" command (a user message of its own, placed where the command ran): a "[note] " line
+ * like the server's other notes (agent.ts noteRevert), the command and its output each in a fence no backtick run in
+ * them can close (export.ts fence), and how it ended. The output's end, at most SHELL_CONTEXT_CHARS.
+ */
+export function shellMessage(d: ShellData, timeoutMs = SHELL_TIMEOUT_MS): string {
+  const { text: out, clipped } = tailLines(d.output.replace(/\s+$/, ""), SHELL_CONTEXT_CHARS);
+  const how = d.status === "timeout" ? `It did not finish within ${Math.round(timeoutMs / 1000)} s and was stopped.`
+    : d.status === "stopped" ? "The user stopped it before it finished."
+    : d.status === "killed" ? "It was killed before it finished (its project's sandbox stopped)."
+    : d.status === "failed" ? `It could not run: ${d.error ?? "unknown error"}`
+    : `Exit code ${d.code ?? "?"}.`;
+  const parts = [
+    `[note] The user ran a shell command in the session's folder (typed as "!" in the composer; it took ${seconds(d.ms)}):`,
+    fence(d.command, "sh"),
+    how,
+  ];
+  if (d.status !== "failed") {
+    parts.push(out.trim() !== "" ? `${clipped || d.truncated ? "The end of its output" : "Its output"} (stdout and stderr):\n\n${fence(out)}`
+      : d.truncated ? "Its output was too long to keep, and none of its end could be kept." : "It printed nothing.");
+  }
+  return parts.join("\n\n");
+}

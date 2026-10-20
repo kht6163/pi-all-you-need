@@ -1,7 +1,7 @@
 // Browser end-to-end smoke (Stage 3.0g): the one test that runs public/app.js in a real browser. Headless Chrome over
 // CDP (tests/helpers/browser.ts) against a stub server (PIAYN_STUB=1) with an empty home: the first project is made in
-// the folder picker, a message gets the stub answer, the language switches ko -> en in settings, a switch of
-// Settings > Extensions goes off and on (Stage 3.1a), the session menu
+// the folder picker, a message gets the stub answer, a "!" command shows its card (Stage 3.1c), the language switches
+// ko -> en in settings, a switch of Settings > Extensions goes off and on (Stage 3.1a), the session menu
 // closes on Esc and an overlay on the browser's Back, New session clicked before the project and session lists arrive
 // waits for them (Stage 3.0l), the branch pill of a session in git opens the branch picker and a pick switches the
 // folder (Stage 3.1e), and nothing reaches the console as an error. The steps share one
@@ -141,6 +141,35 @@ if (!CHROME) {
     await page.until(`document.getElementById("col").textContent.includes("stub reply: hello e2e")`, "the stub answer");
     await page.until(`document.getElementById("stop").hidden`, "the turn over");
     expect(await page.eval(`document.getElementById("text").value`)).toBe("");
+  }, T);
+
+  test("!cmd (Stage 3.1c): runs in the session's folder, its card shows the output and exit code, the box empties", async () => {
+    await page.eval(`(() => { const x = document.getElementById("text"); x.value = "!echo e2e-shell; exit 4"; x.dispatchEvent(new Event("input")); })()`);
+    await page.until(`!document.getElementById("shell-hint").hidden`, "the composer's command hint");
+    await page.eval(`document.getElementById("form").requestSubmit()`);
+    await page.until(`(document.querySelector("#col details.shell .term") || {}).textContent === "e2e-shell\\n"`, "the command's card");
+    expect(await page.eval(`[document.querySelector("#col details.shell").dataset.status, document.querySelector("#col details.shell .shell-bang").textContent, document.getElementById("text").value, document.getElementById("shell-hint").hidden]`))
+      .toEqual(["error", "!", "", true]);
+    expect(await page.eval(`document.querySelector("#col details.shell .badge").textContent`)).toBe(await page.eval(`PiaynI18n.t("shell.exit", { code: 4 })`));
+    // ↑ brings the command back (after the session's own messages), and its hint with it (no input event)
+    expect(await page.eval(`(() => {
+      const x = document.getElementById("text"), hints = [];
+      for (let i = 0; i < 5 && !x.value.startsWith("!"); i++) {
+        for (const type of ["keydown", "keyup"]) x.dispatchEvent(new KeyboardEvent(type, { key: "ArrowUp", bubbles: true, cancelable: true }));
+        hints.push(document.getElementById("shell-hint").hidden);
+      }
+      return [x.value, hints.slice(0, -1).every(Boolean), hints.at(-1)];
+    })()`)).toEqual(["!echo e2e-shell; exit 4", true, false]);
+    await page.eval(`(() => { const x = document.getElementById("text"); x.value = ""; x.dispatchEvent(new Event("input")); })()`);
+    // a clipped card: Copy and "Show full output" are the card's own (no other #log handler: no notice, no page error)
+    await page.eval(`(() => { const x = document.getElementById("text"); x.value = "!!seq 1 3000"; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
+    await page.until(`(() => { const c = [...document.querySelectorAll("#col details.shell")].at(-1); return c && c.querySelector(".shell-full") && c.querySelector(".term").textContent.endsWith("3000\\n"); })()`, "the clipped card");
+    await page.eval(`[...document.querySelectorAll("#col details.shell")].at(-1).querySelector(".shell-copy").click()`);
+    await page.until(`[...document.querySelectorAll("#col details.shell")].at(-1).querySelector(".shell-copy span").textContent !== PiaynI18n.t("code.copy")`, "Copy's answer");
+    await page.eval(`[...document.querySelectorAll("#col details.shell")].at(-1).querySelector(".shell-full").click()`);
+    await page.until(`(() => { const c = [...document.querySelectorAll("#col details.shell")].at(-1); return !c.querySelector(".shell-full") && c.querySelector(".term").textContent.startsWith("1\\n2\\n"); })()`, "the whole output");
+    expect(await page.eval(`document.getElementById("notice").hidden`)).toBe(true);
+    expect(page.errors).toEqual([]);
   }, T);
 
   test("session menu: Esc closes it, then the browser's Back closes it without leaving the session", async () => {

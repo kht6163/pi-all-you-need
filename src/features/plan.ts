@@ -2,7 +2,7 @@
  * Plan mode's session route (Stage 2.5f, src/plan.ts; moved out of src/server.ts in Stage 3.0m, unchanged).
  * POST /api/sessions/<id>/plan, registered by registerPlanRoutes with src/server.ts sessionRoute.
  */
-import { QueueFull, SessionGone, sendMessage, sessionPlan, sessionWorking, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
+import { QueueFull, SendRefused, SessionGone, sendMessage, sessionPlan, sessionWorking, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
 import { PLAN_APPROVED } from "../plan.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -65,6 +65,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       return json(202, { ok: true, approved: true, ...sent });
     } catch (e) {
       if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
+      if (e instanceof SendRefused) return json(e.status, { error: e.message, code: e.code }); // (a "!" command runs: Stage 3.1c)
       if (e instanceof SessionGone) return gone();
       throw e;
     }

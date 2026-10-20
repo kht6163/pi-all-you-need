@@ -1,0 +1,32 @@
+/* "!cmd" (Stage 3.1c, public/app.d/shell.js): the running bar above the composer, the composer's hint, the command card */
+.shell-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg-muted); min-width:0; }
+.shell-bar[hidden]{ display:none; }
+.shell-bar .shell-spin{ width:15px; height:15px; color:var(--accent); flex:none; animation:spin 1s linear infinite; }
+.shell-bar-label{ flex:none; }
+.shell-bar-cmd{ font:13px/1.4 var(--font-mono); color:var(--fg); min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.shell-bar-time{ font:12px/1 var(--font-mono); color:var(--fg-subtle); flex:none; }
+.shell-bar .shell-stop{ flex:none; display:inline-flex; align-items:center; gap:6px; }
+.shell-bar .shell-stop .i{ width:13px; height:13px; }
+.shell-hint{ margin:2px 0 0; font-size:12px; color:var(--fg-muted); }
+.shell-hint[hidden]{ display:none; }
+.tool.shell .shell-bang{ font:600 13px/1 var(--font-mono); color:var(--accent); flex:none; }
+.tool.shell .shell-ms{ font-size:12px; color:var(--fg-subtle); flex:none; }
+.tool.shell .shell-local{ font-family:inherit; }
+.tool.shell[data-status=done] .ti{ color:var(--fg-muted); }
+.tool.shell[data-status=error] .ti{ color:var(--danger); }
+.tool.shell[data-status=interrupted] .ti{ color:var(--warning); }
+.shell-actions{ display:flex; align-items:center; justify-content:flex-end; gap:var(--s-2); padding:2px var(--s-2); background:var(--surface); border-bottom:1px solid var(--border); position:sticky; top:0; z-index:1; }
+/* Copy and the whole output: the looks of .ans-copy / .tool-full (app.css), under classes app.js's #log handler does not act on */
+.tool.shell .shell-copy{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; color:var(--fg-subtle); }
+.tool.shell .shell-copy:hover, .tool.shell .shell-copy:focus-visible{ background:var(--surface-2); color:var(--fg); }
+.tool.shell .shell-copy .i{ width:14px; height:14px; }
+.tool.shell .shell-full{ display:block; width:100%; margin:0; padding:var(--s-2) var(--s-4); border:0; border-bottom:1px solid var(--border); background:var(--surface-2); color:var(--accent); font-size:13px; text-align:left; cursor:pointer; }
+.tool.shell .shell-full:hover:not(:disabled){ text-decoration:underline; }
+.tool.shell .shell-full:disabled{ opacity:.6; cursor:default; }
+.shell-actions .msg-time{ font-size:12px; color:var(--fg-subtle); }
+.shell-cut{ margin-right:auto; font-size:12px; color:var(--fg-muted); }
+.tool.shell .term{ overflow-x:auto; }
+@media (max-width: 600px){
+  .tool.shell .shell-ms, .tool.shell .shell-local{ display:none; }
+  .shell-bar{ font-size:12px; }
+}

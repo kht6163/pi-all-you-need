@@ -77,6 +77,19 @@ function noteMarkdown(item: any): string {
   return item.code === "model_error" ? `> ${String(item.text ?? "").replace(/\n/g, "\n> ")}` : `_${String(item.text ?? "").trim()}_`;
 }
 
+/**
+ * A command the user ran from the composer (Stage 3.1c, item type "shell"): who ran it and whether the agent saw it, the
+ * command, how it ended, then its output folded.
+ */
+function shellMarkdown(item: any): string {
+  const how = item.status === "timeout" ? "timed out" : item.status === "stopped" ? "stopped" : item.status === "killed" ? "killed"
+    : item.status === "failed" ? `could not run${typeof item.error === "string" && item.error ? `: ${item.error}` : ""}` : `exit code ${item.code ?? "?"}`;
+  const lines = [`**User ran a command** _(${item.context ? "the agent sees its output" : "not shown to the agent"}; ${how})_`, "", fence(`$ ${String(item.command ?? "")}`, "sh")];
+  const output = typeof item.output === "string" ? item.output : "";
+  if (output.trim() !== "") lines.push("", `<details><summary>Output${item.truncated ? " (its end)" : ""}</summary>\n\n${fence(clipped(output))}\n\n</details>`);
+  return lines.join("\n");
+}
+
 export function transcriptMarkdown(input: ExportInput): string {
   const when = input.exportedAt.toISOString().slice(0, 16).replace("T", " ");
   const sections: string[] = [
@@ -95,6 +108,7 @@ export function transcriptMarkdown(input: ExportInput): string {
       continue;
     }
     if (item?.type === "user") sections.push(userMarkdown(item));
+    else if (item?.type === "shell") sections.push(shellMarkdown(item));
     else if (item?.type === "note") {
       // notes about the answer (an error, a cut-off) stay under its heading
       sections.push(noteMarkdown(item));

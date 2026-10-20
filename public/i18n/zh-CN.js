@@ -961,6 +961,32 @@
     "pill.instructions": "指令",
     "session.lastModel": "此会话最后使用的模型：{model}",
 
+    // ---- shell
+    // "!cmd" from the composer (Stage 3.1c): the running bar, the composer hint, the command card, errors
+    "shell.running": "正在运行",
+    "shell.runningLocal": "正在运行（仅你可见）",
+    "shell.stop": "停止", // SHORT
+    "shell.stopTitle": "停止命令",
+    "shell.stopFailed": "无法停止命令：{error}",
+    "shell.hintContext": "在此会话的文件夹中运行；智能体也会看到输出（以 !! 开头则不发给智能体）",
+    "shell.hintLocal": "在此会话的文件夹中运行；输出仅你可见，智能体看不到",
+    "shell.empty": "请写出要运行的命令，例如 !git status",
+    "shell.busy": "请等消息发送完成",
+    "shell.runFailed": "无法运行命令：{error}",
+    "shell.waitRunning": "有命令正在运行：请等它结束或先停止它",
+    "shell.exit": "退出码 {code}", // SHORT
+    "shell.timeout": "已超时", // SHORT
+    "shell.stopped": "已停止", // SHORT
+    "shell.killed": "已被终止", // SHORT
+    "shell.failed": "无法运行", // SHORT
+    "shell.local": "不发给智能体", // SHORT
+    "shell.localTitle": "用 !! 运行：智能体看不到此命令及其输出",
+    "shell.noOutput": "（无输出）",
+    "shell.copy": "复制输出",
+    "shell.truncated": "只保留了输出的末尾部分",
+    "err.bad_shell": "请写出要运行的命令，例如 !git status",
+    "err.shell_secret": "命令中含有密钥值：请改用环境变量或文件传入",
+    "err.shell_running": "此会话中已有命令在运行：请先停止它",
     // ---- shortcuts
     // keyboard shortcuts (Stage 2.5u): the ? list
     "keys.title": "键盘快捷键",

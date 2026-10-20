@@ -982,6 +982,32 @@
     "pill.instructions": "지시사항",
     "session.lastModel": "이 세션의 마지막 모델: {model}",
 
+    // ---- shell
+    // "!cmd" from the composer (Stage 3.1c): the running bar, the composer hint, the command card, errors
+    "shell.running": "실행 중",
+    "shell.runningLocal": "실행 중 (나만 봄)",
+    "shell.stop": "중지", // SHORT
+    "shell.stopTitle": "명령 중지",
+    "shell.stopFailed": "명령을 중지하지 못했어요: {error}",
+    "shell.hintContext": "이 세션의 폴더에서 실행해요. 에이전트도 출력을 봐요 (!!로 시작하면 에이전트에게 보내지 않아요)",
+    "shell.hintLocal": "이 세션의 폴더에서 실행해요. 출력은 나만 보고 에이전트는 보지 않아요",
+    "shell.empty": "실행할 명령을 적어 주세요. 예: !git status",
+    "shell.busy": "메시지가 전송될 때까지 기다려 주세요",
+    "shell.runFailed": "명령을 실행하지 못했어요: {error}",
+    "shell.waitRunning": "명령이 실행 중이에요. 끝날 때까지 기다리거나 먼저 중지해 주세요",
+    "shell.exit": "종료 코드 {code}", // SHORT
+    "shell.timeout": "시간 초과", // SHORT
+    "shell.stopped": "중지됨", // SHORT
+    "shell.killed": "강제 종료됨", // SHORT
+    "shell.failed": "실행 못 함", // SHORT
+    "shell.local": "에이전트 제외", // SHORT
+    "shell.localTitle": "!!로 실행: 에이전트는 이 명령과 출력을 보지 않아요",
+    "shell.noOutput": "(출력 없음)",
+    "shell.copy": "출력 복사",
+    "shell.truncated": "출력의 끝부분만 남겼어요",
+    "err.bad_shell": "실행할 명령을 적어 주세요. 예: !git status",
+    "err.shell_secret": "명령에 비밀 값이 들어 있어요. 환경 변수나 파일로 넘겨 주세요",
+    "err.shell_running": "이 세션에서 이미 명령이 실행 중이에요. 먼저 중지해 주세요",
     // ---- shortcuts
     // keyboard shortcuts (Stage 2.5u): the ? list
     "keys.title": "키보드 단축키",
