@@ -16,8 +16,9 @@
  *   read or made (mask.ts registerSecret), so it never shows in a log, an SSE event, a tool's output or the prompt; the
  *   browser sees one only in the answer to a create or a rotate. An unreadable file is logged (masked) and read as no
  *   hooks; the next change replaces it.
- * - No GitHub outsider filter (pi-pocket's `screen`): piayn has no gh credentials to ask who can write to a repository.
- *   The payload is fenced as data instead, and the hook's owner chooses which events GitHub sends (D93).
+ * - No GitHub outsider filter (pi-pocket's `screen`): a post is not checked against GitHub (who wrote it, whether they can
+ *   write to the repository); the payload is fenced as data instead, and the hook's owner chooses which events GitHub
+ *   sends (D93). (PR watch, Stage 3.3j, does ask GitHub, with the server's read-only gh: src/pr-watch.ts, D101.)
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";

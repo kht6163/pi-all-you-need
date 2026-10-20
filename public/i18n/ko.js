@@ -683,6 +683,85 @@
     "err.plan_off": "플랜 모드가 켜져 있지 않아요",
     "err.not_supervised": "서버가 piayn serve --supervise로 실행되지 않아 여기서 다시 시작할 수 없어요",
 
+    // ---- pr-watch
+    // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
+    // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
+    "prw.chip": "PR #{number}", // SHORT
+    "prw.chipTitle": "PR 감시 · PR #{number}: {status} · {checks}",
+    "prw.title": "PR 감시", // SHORT
+    "prw.menu": "PR 감시…",
+    "prw.close": "닫기", // SHORT
+    "prw.off": "PR 감시가 꺼져 있어요. 설정 > 확장 기능에서 켜 주세요.",
+    "prw.openExtensions": "확장 기능 열기", // SHORT
+    "prw.loading": "불러오는 중…",
+    "prw.loadFailed": "PR 감시를 불러오지 못했어요.",
+    "prw.lede": "이 세션의 GitHub 풀 리퀘스트를 지켜봐요. 열려 있는 동안 실패한 체크, 충돌, 새 리뷰 댓글을 에이전트가 쉬고 있을 때만 알려 줘요(메시지는 최대 {max}개).",
+    "prw.prLabel": "풀 리퀘스트",
+    "prw.prPlaceholder": "번호나 주소(비우면 이 브랜치의 PR)",
+    "prw.start": "감시", // SHORT
+    "prw.stop": "감시 중지", // SHORT
+    "prw.dismiss": "지우기", // SHORT
+    "prw.stopTitle": "PR #{number} 감시를 멈출까요?",
+    "prw.stopBody": "에이전트는 GitHub에서 이 PR 소식을 더는 듣지 않아요.",
+    "prw.cancel": "취소", // SHORT
+    "prw.pr": "PR #{number} · {repo}",
+    "prw.status.watching": "감시 중",
+    "prw.status.merged": "머지됨: 감시가 끝났어요",
+    "prw.status.closed": "닫힘: 감시가 끝났어요",
+    "prw.status.gave-up": "끝남: 보낼 수 있는 메시지보다 알릴 것이 많았어요",
+    "prw.status.expired": "끝남: 2주 동안 새 소식이 없었어요",
+    "prw.status.failed": "끝남: 계속 실패했어요",
+    "prw.checks.pending": "체크 실행 중",
+    "prw.checks.passed": "체크 통과",
+    "prw.checks.failed": "체크 실패",
+    "prw.checks.none": "체크 없음",
+    "prw.checks.unknown": "아직 보지 않았어요",
+    "prw.sent": "메시지 {max}개 중 {sent}개 보냄",
+    "prw.branch": "브랜치 {branch}",
+    "prw.byAgent": "에이전트가 시작했어요",
+    "prw.unchecked": "저장소 소유자의 댓글만 반영해요: 이 컴퓨터의 gh 계정이 기준 저장소에 푸시할 수 없어요.",
+    "prw.ignored": "{count, plural, other {저장소에 쓸 수 없는 사람의 댓글 #개는 뺐어요}}",
+    "prw.note": "최근: {note}",
+    "prw.started": "PR #{number} 감시를 시작했어요",
+    "prw.stopped": "PR #{number} 감시를 멈췄어요",
+    "prw.dismissed": "지웠어요",
+    "prw.none": "이 세션에서 감시하는 PR이 없어요.",
+    "prw.cmdUsage": "/watch 뒤에는 PR 번호나 주소, 또는 stop을 써요",
+    "prw.openPr": "GitHub에서 열기",
+    "prw.card": "PR 감시 · PR #{number}",
+    "prw.cardFailed": "{count, plural, other {체크 #개 실패}}",
+    "prw.cardConflict": "충돌", // SHORT
+    "prw.cardRemarks": "{count, plural, other {댓글 #개}}",
+    "prw.cardMore": "다음 메시지에 {count}개 더 와요",
+    "prw.cardCut": "여기서 잘렸어요. 에이전트는 메시지 전체를 받았어요.",
+    "cmd.watch": "이 세션의 GitHub 풀 리퀘스트를 감시해요",
+    "cmd.watch.args": "[번호 | 주소 | stop]",
+    "ext.pr-watch.title": "PR 감시",
+    "ext.pr-watch.desc": "세션이 이 컴퓨터에 로그인된 gh로(읽기 전용) 자기 GitHub 풀 리퀘스트를 지켜봐요. 실패한 체크, 충돌, 리뷰 댓글을 에이전트에게 알려 줘요. 꺼져 있으면 감시는 기다리고 GitHub에 묻지 않아요.",
+    "note.prw_started": "GitHub의 PR #{number} 감시를 시작했어요.",
+    "note.prw_merged": "PR #{number}: 머지됐어요. 감시가 끝났어요.",
+    "note.prw_closed": "PR #{number}: 닫혔어요. 감시가 끝났어요.",
+    "note.prw_expired": "PR #{number}: 2주 동안 새 소식이 없었어요. 감시가 끝났어요.",
+    "note.prw_gave_up": "PR #{number}: 감시가 보낼 수 있는 것보다 알릴 것이 많았어요. 끝났어요.",
+    "note.prw_failed": "PR #{number}: 감시가 한 시간 동안 계속 실패했어요. 끝났어요.",
+    "note.prw_stopped": "PR #{number} 감시를 멈췄어요.",
+    "err.prw_off": "PR 감시가 꺼져 있어요. 설정 > 확장 기능에서 켜 주세요.",
+    "err.prw_subagent": "이 세션은 다른 세션을 위해 일해요(서브에이전트나 팀원). 그 세션이 PR을 감시할 수 있어요.",
+    "err.prw_bad_pr": "PR 번호, owner/name#12, 또는 github.com 주소를 써 주세요.",
+    "err.prw_not_session_repo": "그 PR은 이 세션의 저장소에 있지 않아요.",
+    "err.prw_no_remote": "이 세션의 폴더에 github.com 리모트(origin 또는 upstream)가 없어요.",
+    "err.prw_no_pr": "열린 PR을 찾지 못했어요. 먼저 PR을 열거나 번호를 써 주세요.",
+    "err.prw_ambiguous": "이 브랜치에 열린 PR이 둘 이상이에요. 번호를 써 주세요.",
+    "err.prw_not_open": "그 PR은 이미 열려 있지 않아요(머지됐거나 닫혔어요).",
+    "err.prw_already": "이 세션은 이미 PR #{number}을 감시 중이에요. 먼저 멈춰 주세요.",
+    "err.prw_no_access": "이 컴퓨터의 gh 계정이 그 PR의 저장소에 푸시할 수 없어서 감시할 수 없어요.",
+    "err.prw_too_many": "서버는 PR을 최대 {max}개까지 감시해요.",
+    "err.prw_gh_missing": "서버에 gh가 설치되어 있지 않아요.",
+    "err.prw_gh_signed_out": "서버 프로세스의 gh가 로그아웃되어 있어요(gh auth login).",
+    "err.prw_gh_busy": "GitHub가 바쁘거나 시간당 gh 호출 한도를 다 썼어요. 나중에 다시 해 주세요.",
+    "err.prw_gh_failed": "GitHub에 물어보지 못했어요. 나중에 다시 해 주세요.",
+    "err.prw_unavailable": "PR 감시가 아직 준비되지 않았어요. 잠시 뒤에 다시 해 주세요.",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "프로젝트를 찾을 수 없어요",

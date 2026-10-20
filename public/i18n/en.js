@@ -661,6 +661,85 @@
     "err.plan_off": "Plan mode is not on",
     "err.not_supervised": "The server was not started with piayn serve --supervise, so it can't restart from here",
 
+    // ---- pr-watch
+    // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
+    // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
+    "prw.chip": "PR #{number}", // SHORT
+    "prw.chipTitle": "PR watch · PR #{number}: {status} · {checks}",
+    "prw.title": "PR watch", // SHORT
+    "prw.menu": "Watch a PR…",
+    "prw.close": "Close", // SHORT
+    "prw.off": "PR watch is off. Turn it on in Settings > Extensions.",
+    "prw.openExtensions": "Open Extensions", // SHORT
+    "prw.loading": "Loading…",
+    "prw.loadFailed": "Could not load the PR watch.",
+    "prw.lede": "Watch this session's pull request on GitHub. While it is open, the agent hears about failed checks, conflicts and new review comments, only while it is idle (at most {max} messages).",
+    "prw.prLabel": "Pull request",
+    "prw.prPlaceholder": "Number or address (empty: this branch's PR)",
+    "prw.start": "Watch", // SHORT
+    "prw.stop": "Stop watching", // SHORT
+    "prw.dismiss": "Dismiss", // SHORT
+    "prw.stopTitle": "Stop watching PR #{number}?",
+    "prw.stopBody": "The agent hears nothing more about it from GitHub.",
+    "prw.cancel": "Cancel", // SHORT
+    "prw.pr": "PR #{number} · {repo}",
+    "prw.status.watching": "Watching",
+    "prw.status.merged": "Merged: the watch ended",
+    "prw.status.closed": "Closed: the watch ended",
+    "prw.status.gave-up": "Ended: more to tell than its messages",
+    "prw.status.expired": "Ended: nothing new for two weeks",
+    "prw.status.failed": "Ended: it kept failing",
+    "prw.checks.pending": "Checks running",
+    "prw.checks.passed": "Checks passed",
+    "prw.checks.failed": "Checks failed",
+    "prw.checks.none": "No checks",
+    "prw.checks.unknown": "Not looked at yet",
+    "prw.sent": "{sent} of {max} messages sent",
+    "prw.branch": "Branch {branch}",
+    "prw.byAgent": "Started by the agent",
+    "prw.unchecked": "Only the repository owner's comments count: this machine's gh account cannot push to the base repository.",
+    "prw.ignored": "{count, plural, one {# comment} other {# comments}} from people who cannot write to the repository left out",
+    "prw.note": "Last: {note}",
+    "prw.started": "Watching PR #{number}",
+    "prw.stopped": "Stopped watching PR #{number}",
+    "prw.dismissed": "Cleared",
+    "prw.none": "No PR is watched in this session.",
+    "prw.cmdUsage": "/watch takes a PR's number or address, or stop",
+    "prw.openPr": "Open on GitHub",
+    "prw.card": "PR watch · PR #{number}",
+    "prw.cardFailed": "{count, plural, one {# check failed} other {# checks failed}}",
+    "prw.cardConflict": "Conflict", // SHORT
+    "prw.cardRemarks": "{count, plural, one {# comment} other {# comments}}",
+    "prw.cardMore": "{count} more come in the next message",
+    "prw.cardCut": "Cut here: the agent got the whole message.",
+    "cmd.watch": "Watch this session's pull request on GitHub",
+    "cmd.watch.args": "[number | address | stop]",
+    "ext.pr-watch.title": "PR watch",
+    "ext.pr-watch.desc": "Sessions can watch their pull request on GitHub with this machine's signed-in gh (read-only). The agent hears about failed checks, conflicts and review comments. Off: watches wait and GitHub is not asked.",
+    "note.prw_started": "Watching PR #{number} on GitHub.",
+    "note.prw_merged": "PR #{number} was merged. The watch ended.",
+    "note.prw_closed": "PR #{number} was closed. The watch ended.",
+    "note.prw_expired": "PR #{number}: nothing new for two weeks. The watch ended.",
+    "note.prw_gave_up": "PR #{number}: more to tell than the watch may send. It ended.",
+    "note.prw_failed": "PR #{number}: the watch kept failing for an hour. It ended.",
+    "note.prw_stopped": "Stopped watching PR #{number}.",
+    "err.prw_off": "PR watch is off. Turn it on in Settings > Extensions.",
+    "err.prw_subagent": "This session works for another session (a subagent or a team member). That session can watch the PR.",
+    "err.prw_bad_pr": "Give the PR's number, owner/name#12, or its github.com address.",
+    "err.prw_not_session_repo": "That PR is not in this session's repository.",
+    "err.prw_no_remote": "This session's folder has no github.com remote (origin or upstream).",
+    "err.prw_no_pr": "No open PR found. Open one first, or give its number.",
+    "err.prw_ambiguous": "This branch has more than one open PR. Give its number.",
+    "err.prw_not_open": "That PR is not open any more (merged or closed).",
+    "err.prw_already": "This session watches PR #{number} already. Stop that first.",
+    "err.prw_no_access": "This machine's gh account can't push to that PR's repositories, so it can't be watched.",
+    "err.prw_too_many": "The server watches {max} PRs at most.",
+    "err.prw_gh_missing": "gh is not installed for the server.",
+    "err.prw_gh_signed_out": "gh is signed out for the server process (gh auth login).",
+    "err.prw_gh_busy": "GitHub is busy, or the hourly gh call budget is used up. Try again later.",
+    "err.prw_gh_failed": "GitHub could not be asked. Try again later.",
+    "err.prw_unavailable": "PR watch is not ready yet. Try again in a moment.",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "Project not found",

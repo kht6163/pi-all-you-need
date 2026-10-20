@@ -661,6 +661,85 @@
     "err.plan_off": "プランモードはオンになっていません",
     "err.not_supervised": "サーバーが piayn serve --supervise で起動されていないため、ここからは再起動できません",
 
+    // ---- pr-watch
+    // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
+    // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
+    "prw.chip": "PR #{number}", // SHORT
+    "prw.chipTitle": "PR 監視 · PR #{number}: {status} · {checks}",
+    "prw.title": "PR 監視", // SHORT
+    "prw.menu": "PR を監視…",
+    "prw.close": "閉じる", // SHORT
+    "prw.off": "PR 監視はオフです。設定 > 拡張機能でオンにしてください。",
+    "prw.openExtensions": "拡張機能を開く", // SHORT
+    "prw.loading": "読み込み中…",
+    "prw.loadFailed": "PR 監視を読み込めませんでした。",
+    "prw.lede": "このセッションの GitHub プルリクエストを見守ります。開いている間、失敗したチェック、コンフリクト、新しいレビューコメントを、エージェントが待機中のときだけ伝えます(メッセージは最大 {max} 件)。",
+    "prw.prLabel": "プルリクエスト",
+    "prw.prPlaceholder": "番号またはアドレス(空欄: このブランチの PR)",
+    "prw.start": "監視", // SHORT
+    "prw.stop": "監視を停止", // SHORT
+    "prw.dismiss": "消去", // SHORT
+    "prw.stopTitle": "PR #{number} の監視を止めますか?",
+    "prw.stopBody": "エージェントには GitHub からこの PR の知らせが届かなくなります。",
+    "prw.cancel": "キャンセル", // SHORT
+    "prw.pr": "PR #{number} · {repo}",
+    "prw.status.watching": "監視中",
+    "prw.status.merged": "マージ済み: 監視は終わりました",
+    "prw.status.closed": "クローズ: 監視は終わりました",
+    "prw.status.gave-up": "終了: 送れるメッセージより伝えることが多すぎました",
+    "prw.status.expired": "終了: 2 週間新しい知らせがありませんでした",
+    "prw.status.failed": "終了: 失敗が続きました",
+    "prw.checks.pending": "チェック実行中",
+    "prw.checks.passed": "チェック成功",
+    "prw.checks.failed": "チェック失敗",
+    "prw.checks.none": "チェックなし",
+    "prw.checks.unknown": "まだ見ていません",
+    "prw.sent": "メッセージ {max} 件中 {sent} 件送信",
+    "prw.branch": "ブランチ {branch}",
+    "prw.byAgent": "エージェントが開始しました",
+    "prw.unchecked": "リポジトリ所有者のコメントだけが対象です: このマシンの gh アカウントはベースリポジトリにプッシュできません。",
+    "prw.ignored": "{count, plural, other {リポジトリに書き込めない人のコメント # 件を除きました}}",
+    "prw.note": "最新: {note}",
+    "prw.started": "PR #{number} を監視しています",
+    "prw.stopped": "PR #{number} の監視を止めました",
+    "prw.dismissed": "消去しました",
+    "prw.none": "このセッションで監視している PR はありません。",
+    "prw.cmdUsage": "/watch には PR の番号かアドレス、または stop を指定します",
+    "prw.openPr": "GitHub で開く",
+    "prw.card": "PR 監視 · PR #{number}",
+    "prw.cardFailed": "{count, plural, other {チェック # 件失敗}}",
+    "prw.cardConflict": "コンフリクト", // SHORT
+    "prw.cardRemarks": "{count, plural, other {コメント # 件}}",
+    "prw.cardMore": "次のメッセージでさらに {count} 件",
+    "prw.cardCut": "ここで省略しています。エージェントはメッセージ全体を受け取りました。",
+    "cmd.watch": "このセッションの GitHub プルリクエストを監視します",
+    "cmd.watch.args": "[番号 | アドレス | stop]",
+    "ext.pr-watch.title": "PR 監視",
+    "ext.pr-watch.desc": "セッションが、このマシンでサインイン済みの gh(読み取り専用)で自分の GitHub プルリクエストを見守ります。失敗したチェック、コンフリクト、レビューコメントをエージェントに伝えます。オフなら監視は待機し、GitHub には問い合わせません。",
+    "note.prw_started": "GitHub の PR #{number} を監視しています。",
+    "note.prw_merged": "PR #{number} はマージされました。監視は終わりました。",
+    "note.prw_closed": "PR #{number} はクローズされました。監視は終わりました。",
+    "note.prw_expired": "PR #{number}: 2 週間新しい知らせがありませんでした。監視は終わりました。",
+    "note.prw_gave_up": "PR #{number}: 監視が送れる以上に伝えることがありました。終了しました。",
+    "note.prw_failed": "PR #{number}: 監視が 1 時間失敗し続けました。終了しました。",
+    "note.prw_stopped": "PR #{number} の監視を止めました。",
+    "err.prw_off": "PR 監視はオフです。設定 > 拡張機能でオンにしてください。",
+    "err.prw_subagent": "このセッションは別のセッションのために動いています(サブエージェントやチームメンバー)。そのセッションなら PR を監視できます。",
+    "err.prw_bad_pr": "PR の番号、owner/name#12、または github.com のアドレスを指定してください。",
+    "err.prw_not_session_repo": "その PR はこのセッションのリポジトリにありません。",
+    "err.prw_no_remote": "このセッションのフォルダーに github.com のリモート(origin または upstream)がありません。",
+    "err.prw_no_pr": "開いている PR が見つかりません。先に PR を開くか、番号を指定してください。",
+    "err.prw_ambiguous": "このブランチには開いている PR が複数あります。番号を指定してください。",
+    "err.prw_not_open": "その PR はもう開いていません(マージ済みまたはクローズ)。",
+    "err.prw_already": "このセッションはすでに PR #{number} を監視しています。先に止めてください。",
+    "err.prw_no_access": "このマシンの gh アカウントはその PR のリポジトリにプッシュできないため、監視できません。",
+    "err.prw_too_many": "サーバーが監視できる PR は最大 {max} 件です。",
+    "err.prw_gh_missing": "サーバーに gh がインストールされていません。",
+    "err.prw_gh_signed_out": "サーバープロセスの gh がサインアウトしています(gh auth login)。",
+    "err.prw_gh_busy": "GitHub が混み合っているか、1 時間あたりの gh 呼び出し上限に達しました。後でもう一度お試しください。",
+    "err.prw_gh_failed": "GitHub に問い合わせできませんでした。後でもう一度お試しください。",
+    "err.prw_unavailable": "PR 監視はまだ準備できていません。少ししてからもう一度お試しください。",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "プロジェクトが見つかりません",

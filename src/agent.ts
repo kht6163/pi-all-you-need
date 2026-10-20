@@ -30,6 +30,8 @@ import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PRE
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, type SessionLink } from "./links.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
+import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
+import type { Gh } from "./github.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 
 /**
@@ -123,6 +125,12 @@ export type AgentOptions = {
   onSubagents?: (parentId: string) => void;
   /** PiP's tools and tasks (Stage 3.3h, src/pip.ts; the server: on, then src/features/pip.ts attaches its part). */
   pip?: boolean;
+  /**
+   * PR watch (Stage 3.3j, src/pr-watch.ts): the host's read-only gh (src/github.ts createGhRunner; tests: a fake) and
+   * shorter waits (tests). Absent (tests of a bare agent): no watch_pr tool and no watch task. The server attaches the
+   * session folder's remotes and its state pushes (Agent.prWatch.attach, src/features/pr-watch.ts).
+   */
+  prWatch?: { gh: Gh; timing?: Partial<PrWatchTiming> };
   /** Tests without envFor: the folder every conversation runs in when it has no cwd of its own. */
   workspace?: string;
   /**
@@ -634,6 +642,28 @@ export async function openAgent(opts: AgentOptions) {
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
+  // ---- PR watch (Stage 3.3j, pr-watch.ts; adapted from pi-pocket (MIT) watches.ts) ----
+  // A session watches one PR of its own repository: a background task looks with the host's read-only gh (github.ts)
+  // and sends one follow-up (entry kind piayn.pr-watch-report) when something needs the agent, never while the session
+  // works (sessionOccupied: an answer, queued messages, a "!" command). The watch_pr tool is in an extension of its own
+  // (installed while the "pr-watch" switch is on), the task in another, always installed. No prompt section.
+  const sendPrReport = async (cid: string, text: string, requestId: string, entry: { kind: string; data: Record<string, unknown> }, signal?: AbortSignal): Promise<SendResult> => {
+    const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
+    const meta: any = conv ? await harnessRef.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
+    if (!conv || !meta?.createdAt || meta.deletedAt) return "gone";
+    try { await sendMessage(conv, text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, undefined, entry); return "sent"; }
+    catch (e: any) {
+      if (e instanceof SessionGone) return "gone";
+      if (e instanceof SendRefused || e instanceof QueueFull) return "busy"; // (a "!" command, a full queue: looked at again soon)
+      if (signal?.aborted) throw e;
+      return { failed: e instanceof InputRejected ? "input_unscannable" : maskAll(String(e?.message ?? e)).slice(0, 200) };
+    }
+  };
+  const prWatch = opts.prWatch ? createPrWatch({
+    gh: opts.prWatch.gh, meta: SessionMeta, harness: () => harnessRef, log: opts.log, enabled: () => ext.isEnabled(PR_WATCH_EXTENSION),
+    working: async (cid) => { const c = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined); return c ? sessionOccupied(c) : true; },
+    send: sendPrReport, now: () => (opts.now ?? Date.now)(), timing: opts.prWatch.timing,
+  }) : undefined;
   // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
   // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
   prompt.register("schedules", {
@@ -747,9 +777,14 @@ export async function openAgent(opts: AgentOptions) {
   // PiP's tools and its tasks (Stage 3.3h): always installed; only PiP's conversation selects the tools (its agent's
   // extensions: [pip.toolExtension]), so no other session gets them, whatever the "pip" switch says
   if (pip) { registry.install(pip.taskExtension); registry.install(pip.toolExtension); }
+  /** PR watch's tool follows its switch the same way (Stage 3.3j); its task stays installed (a watch waits while off). */
+  if (prWatch) registry.install(prWatch.taskExtension);
+  const syncPrWatchTool = () => { if (!prWatch) return; if (ext.isEnabled(PR_WATCH_EXTENSION)) registry.install(prWatch.toolExtension); else registry.uninstall(prWatch.toolExtension); };
+  syncPrWatchTool();
+  ext.onChange?.((v) => { if (v.id === PR_WATCH_EXTENSION) syncPrWatchTool(); });
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
-  const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.subagents ? [subagents.toolExtension] : []), ...(opts.extraExtensions ?? [])];
+  const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.subagents ? [subagents.toolExtension] : []), ...(prWatch ? [prWatch.toolExtension] : []), ...(opts.extraExtensions ?? [])];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,
@@ -843,6 +878,8 @@ export async function openAgent(opts: AgentOptions) {
     closeGoals: (): void => { goalsClosing = true; },
     /** The durable task behind each schedule (addSchedule creates one per schedule). */
     scheduleTask,
+    /** PR watch (Stage 3.3j, src/pr-watch.ts): start / stop / get / view, attach (the server); undefined without opts.prWatch. */
+    prWatch,
     /** Wait until the running title requests (Stage 2.5r) are done (tests; the shutdown, after closeTitles). */
     settleTitles: async (): Promise<void> => { while (titleJobs.size) await Promise.allSettled([...titleJobs.values()]); },
     /** The server shuts down: running title requests are aborted and new ones not started. */
@@ -1799,6 +1836,34 @@ entryViews.register(PIP_REPORT_KIND, {
     items.push({ type: "pip-report", reports, text: textOf(message?.content), ...src });
   },
 });
+// PR watch (Stage 3.3j, src/pr-watch.ts): a watch's start and end as notes (display-only: no model message), and its
+// message to the agent (item "pr-event": the PR, what was found, the message's text folded under it).
+const PR_WATCH_EVENTS = ["started", "merged", "closed", "expired", "gave_up", "failed", "stopped"];
+const PR_WATCH_NOTE_TEXT: Record<string, string> = {
+  started: "Watching PR #{n} on GitHub.", merged: "PR #{n} was merged: the watch ended.", closed: "PR #{n} was closed: the watch ended.",
+  expired: "PR #{n}: nothing new for two weeks: the watch ended.", gave_up: "PR #{n}: more to tell than the watch may send: it ended.",
+  failed: "PR #{n}: the watch kept failing for an hour: it ended.", stopped: "Stopped watching PR #{n}.",
+};
+entryViews.register(PR_WATCH_ENTRY_KIND, {
+  notes: PR_WATCH_EVENTS.map((e) => `prw_${e}`),
+  view: (entry, { items }) => {
+    const d = entry.data;
+    if (!d || !PR_WATCH_EVENTS.includes(d.event) || !Number.isSafeInteger(d.number) || d.number < 1) return;
+    items.push({ type: "note", code: `prw_${d.event}`, params: { number: d.number }, text: PR_WATCH_NOTE_TEXT[d.event]!.replace("{n}", String(d.number)), ...stamp(entry, d) });
+  },
+});
+entryViews.register(PR_REPORT_ENTRY_KIND, {
+  view: (entry, { items, message, src }) => {
+    const d = entry.data;
+    if (!d || !Number.isSafeInteger(d.number) || d.number < 1) return;
+    const url = typeof d.url === "string" && /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d{1,9}$/.test(d.url) ? d.url : "";
+    items.push({
+      type: "pr-event", number: d.number, url, sha: typeof d.sha === "string" ? d.sha.slice(0, 12) : "",
+      failed: (Array.isArray(d.failed) ? d.failed : []).filter((x: unknown) => typeof x === "string").slice(0, 10), conflict: d.conflict === true,
+      remarks: Number.isSafeInteger(d.remarks) ? d.remarks : 0, more: Number.isSafeInteger(d.more) ? d.more : 0, text: textOf(message?.content), ...src,
+    });
+  },
+});
 /** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`. */
 export async function noteShell(conv: any, d: ShellData, timeoutMs?: number): Promise<void> {
   const model = d.context ? { model: [{ role: "user", content: [{ type: "text", text: shellMessage(d, timeoutMs) }], timestamp: d.at }] } : {};
@@ -2094,6 +2159,7 @@ export function searchText(item: any): string {
   if (item?.type === "shell") return [s(item.command), s(item.output)].filter(Boolean).join("\n"); // (Stage 3.1c)
   if (item?.type === "subagent-report") return s(item.text); // (Stage 3.2h)
   if (item?.type === "pip-report") return s(item.text); // (Stage 3.3h)
+  if (item?.type === "pr-event") return s(item.text); // (Stage 3.3j)
   return "";
 }
 export type SearchMatch = { entryId: number; type: string; n: number; snippet: string; from: number; len: number; at?: number; name?: string };
@@ -2722,6 +2788,8 @@ export function clipItems(items: any[]) {
     else if (item.type === "subagent-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     // PiP's reports (Stage 3.3h) the same way: the sessions hold the whole answers
     else if (item.type === "pip-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    // a PR watch's message (Stage 3.3j) the same way: its start (the GitHub page has the rest)
+    else if (item.type === "pr-event" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
     else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change

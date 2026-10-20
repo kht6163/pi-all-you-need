@@ -1,0 +1,43 @@
+/* PR watch (Stage 3.3j, public/app.d/pr-watch.js): the header pill (its dot: how the checks are), the dialog (the
+   confirmation's panel with the branch picker's head), the card of a watch's message (the reports card's looks). Long
+   titles and notes wrap at phone width; the buttons wrap under the text. */
+.prw-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--accent); }
+.prw-chip .i{ width:12px; height:12px; flex:none; }
+.prw-chip:hover, .prw-chip:focus-visible{ color:var(--fg); }
+.prw-chip::after{ content:""; width:6px; height:6px; border-radius:50%; flex:none; background:var(--fg-subtle); }
+.prw-chip[data-checks=pending]::after{ background:var(--warning); }
+.prw-chip[data-checks=passed]::after{ background:var(--success); }
+.prw-chip[data-checks=failed]::after{ background:var(--danger); }
+.prw-chip:not([data-status=watching]){ color:var(--fg-muted); }
+.prw-chip:not([data-status=watching])::after{ display:none; }
+.prw-panel{ width:min(480px, 100%); gap:0; padding:0; border-top-color:var(--accent); }
+.prw-body{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-2) var(--s-4) var(--s-4); min-width:0; font-size:14px; }
+.prw-body p{ margin:0; overflow-wrap:anywhere; }
+.prw-pr-head{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.prw-link{ font-weight:600; color:var(--accent); overflow-wrap:anywhere; text-underline-offset:2px; }
+.prw-link:hover, .prw-link:focus-visible{ color:var(--fg); }
+.prw-pr-title{ color:var(--fg); }
+.prw-facts{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; color:var(--fg-muted); font-size:13px; }
+.prw-fact{ overflow-wrap:anywhere; }
+.prw-status{ font-weight:600; color:var(--fg); }
+.prw-status[data-status=watching]{ color:var(--accent); }
+.prw-status[data-status=failed]{ color:var(--danger); }
+.prw-checks[data-checks=failed]{ color:var(--danger); }
+.prw-checks[data-checks=passed]{ color:var(--success); }
+.prw-checks[data-checks=pending]{ color:var(--warning); }
+.prw-off, .prw-ask{ color:var(--fg); }
+.prw-ask{ font-weight:600; }
+.prw-input{ width:100%; min-width:0; }
+.prw-actions{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--s-2); margin-top:var(--s-2); }
+.prw-msg{ padding:0 var(--s-4) var(--s-3); overflow-wrap:anywhere; }
+.prw-msg[hidden]{ display:none; }
+.tool.prw-card .ti{ color:var(--accent); }
+.tool.prw-card .prw-card-title{ flex:none; }
+.tool.prw-card .prw-card-chip{ font-family:inherit; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tool.prw-card .prw-card-chip[data-kind=failed], .tool.prw-card .prw-card-chip[data-kind=conflict]{ color:var(--danger); }
+.prw-card-head{ display:flex; align-items:center; justify-content:flex-end; gap:var(--s-3); padding:2px var(--s-2); font-size:12px; color:var(--fg-subtle); }
+.prw-card-link{ color:var(--accent); text-underline-offset:2px; }
+.prw-card-failed, .prw-card-more{ margin:0; padding:2px var(--s-2); font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.tool.prw-card .prw-card-text{ white-space:pre-wrap; overflow-wrap:anywhere; }
+.prw-cut{ margin:0; padding:var(--s-2) var(--s-3); font-size:12px; color:var(--fg-muted); }
+@media (max-width: 599px){ .prw-chip-text{ display:none; } .prw-chip{ padding:4px 6px; } .prw-body{ padding-left:var(--s-3); padding-right:var(--s-3); } .prw-actions .btn{ flex:1 1 auto; justify-content:center; height:44px; } }

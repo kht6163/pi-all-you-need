@@ -21,6 +21,8 @@ export const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_
 export function cleanEnv() {
   for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
   for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
+  // the host's gh settings (Stage 3.3j, PR watch): a test's server never sees the caller's GitHub host, repository or token
+  for (const k of Object.keys(process.env)) if (/^GH_|^GITHUB_TOKEN$/.test(k)) delete process.env[k];
 }
 
 /**

@@ -1116,6 +1116,140 @@
      }
     },
     {
+     "id": 240,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "started",
+      "number": 12,
+      "repo": "o/n",
+      "by": "user",
+      "at": 1760000050000
+     }
+    },
+    {
+     "id": 241,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "merged",
+      "number": 12,
+      "repo": "o/n",
+      "at": 1760000051000
+     }
+    },
+    {
+     "id": 242,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "closed",
+      "number": 12
+     }
+    },
+    {
+     "id": 243,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "expired",
+      "number": 12
+     }
+    },
+    {
+     "id": 244,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "gave_up",
+      "number": 12
+     }
+    },
+    {
+     "id": 245,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "failed",
+      "number": 12
+     }
+    },
+    {
+     "id": 246,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "stopped",
+      "number": 12
+     }
+    },
+    {
+     "id": 247,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "weird",
+      "number": 12
+     }
+    },
+    {
+     "id": 248,
+     "kind": "piayn.pr-watch",
+     "data": {
+      "event": "merged",
+      "number": "12"
+     }
+    },
+    {
+     "id": 249,
+     "kind": "piayn.pr-watch-report",
+     "data": {
+      "number": 12,
+      "url": "https://github.com/o/n/pull/12",
+      "sha": "abc1234",
+      "failed": [
+       "“test”",
+       5
+      ],
+      "conflict": true,
+      "remarks": 2,
+      "more": 1
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[via PR watch] PR #12 “Fix the parser” (https://github.com/o/n/pull/12) needs attention."
+        }
+       ],
+       "timestamp": 1760000052000
+      }
+     ]
+    },
+    {
+     "id": 250,
+     "kind": "piayn.pr-watch-report",
+     "data": {
+      "number": 13,
+      "url": "javascript:alert(1)",
+      "conflict": "yes"
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "[via PR watch] x",
+       "timestamp": 1760000053000
+      }
+     ]
+    },
+    {
+     "id": 251,
+     "kind": "piayn.pr-watch-report",
+     "data": {
+      "url": "https://github.com/o/n/pull/1"
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "no number"
+      }
+     ]
+    },
+    {
      "id": 160,
      "kind": "piayn.subagent",
      "data": {
@@ -2334,6 +2468,99 @@
     "ms": 0,
     "output": "",
     "entryId": 64
+   },
+   {
+    "type": "note",
+    "code": "prw_started",
+    "params": {
+     "number": 12
+    },
+    "text": "Watching PR #12 on GitHub.",
+    "entryId": 240,
+    "at": 1760000050000
+   },
+   {
+    "type": "note",
+    "code": "prw_merged",
+    "params": {
+     "number": 12
+    },
+    "text": "PR #12 was merged: the watch ended.",
+    "entryId": 241,
+    "at": 1760000051000
+   },
+   {
+    "type": "note",
+    "code": "prw_closed",
+    "params": {
+     "number": 12
+    },
+    "text": "PR #12 was closed: the watch ended.",
+    "entryId": 242
+   },
+   {
+    "type": "note",
+    "code": "prw_expired",
+    "params": {
+     "number": 12
+    },
+    "text": "PR #12: nothing new for two weeks: the watch ended.",
+    "entryId": 243
+   },
+   {
+    "type": "note",
+    "code": "prw_gave_up",
+    "params": {
+     "number": 12
+    },
+    "text": "PR #12: more to tell than the watch may send: it ended.",
+    "entryId": 244
+   },
+   {
+    "type": "note",
+    "code": "prw_failed",
+    "params": {
+     "number": 12
+    },
+    "text": "PR #12: the watch kept failing for an hour: it ended.",
+    "entryId": 245
+   },
+   {
+    "type": "note",
+    "code": "prw_stopped",
+    "params": {
+     "number": 12
+    },
+    "text": "Stopped watching PR #12.",
+    "entryId": 246
+   },
+   {
+    "type": "pr-event",
+    "number": 12,
+    "url": "https://github.com/o/n/pull/12",
+    "sha": "abc1234",
+    "failed": [
+     "“test”"
+    ],
+    "conflict": true,
+    "remarks": 2,
+    "more": 1,
+    "text": "[via PR watch] PR #12 “Fix the parser” (https://github.com/o/n/pull/12) needs attention.",
+    "entryId": 249,
+    "at": 1760000052000
+   },
+   {
+    "type": "pr-event",
+    "number": 13,
+    "url": "",
+    "sha": "",
+    "failed": [],
+    "conflict": false,
+    "remarks": 0,
+    "more": 0,
+    "text": "[via PR watch] x",
+    "entryId": 250,
+    "at": 1760000053000
    },
    {
     "type": "subagent",

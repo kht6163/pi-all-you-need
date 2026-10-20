@@ -40,6 +40,7 @@ import { registerGoalRoutes } from "./features/goals.ts";
 import { registerMemoryRoutes } from "./features/memory.ts";
 import { registerPipRoutes } from "./features/pip.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
+import { prWatchOptions, registerPrWatchRoutes } from "./features/pr-watch.ts";
 import { registerProjectRoutes } from "./features/projects.ts";
 import { registerProviderRoutes } from "./features/providers.ts";
 import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
@@ -475,6 +476,7 @@ export async function serve(opts: ServeOptions) {
     pip: true,
     projectModel: (id) => projects.get(id)?.defaultModel,
     provider,
+    prWatch: prWatchOptions({ runDir: paths.run, log }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts)
     ready,
     runGoalCheck,
     scheduleTickMs,
@@ -1515,6 +1517,7 @@ export async function serve(opts: ServeOptions) {
   registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState: sessionState.register, refreshState });
   registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
+  registerPrWatchRoutes({ sessionRoute, json, log, agent, extensions, folderOf, registerState: sessionState.register, refreshState }); // PR watch (Stage 3.3j)
   registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->

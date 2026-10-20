@@ -53,3 +53,41 @@ describe("Stage 3.2g (fence linearity, src/fence.ts)", () => {
     console.log(`3.2g unfence/payloadText on 1e6-char runs: ${out.join(", ")}`);
   });
 });
+
+describe("Stage 3.3j (PR watch: what GitHub says, read; src/pr-watch.ts, src/github.ts, src/fence.ts)", () => {
+  test("every regular expression over GitHub's text stays linear on 1e6-character adversarial inputs (well under 100 ms each)", async () => {
+    const { quoted, attribute, clip, oneLine } = await import("../src/fence.ts");
+    const { mentionsAgent, cleanLog, logText, tailSafe, checkOf, composeReport } = await import("../src/pr-watch.ts");
+    const { parsePr, parseRepo, isBranch, allowedGhArgs, ghErrorKind } = await import("../src/github.ts");
+    const N = 1e6;
+    const inputs: [string, string][] = [
+      ["blanks", " ".repeat(N)], ["newlines", "\n".repeat(N)], ["lt+blanks", "<" + " ".repeat(N)], ["backticks", "`".repeat(N)], ["fences", "```".repeat(N / 3)],
+      ["open fence", "```" + "`a".repeat(N / 2)], ["quotes", "\n>".repeat(N / 2)], ["at", "@".repeat(N)], ["mention-ish", "@piay".repeat(N / 5)], ["tabs", "\t".repeat(N)],
+      ["dates", "2026-10-20T".repeat(N / 11)], ["b64", "A".repeat(N)], ["esc", "\u001b[".repeat(N / 2)], ["invisible", "​".repeat(N)], ["dots", ".".repeat(N)],
+      ["slashes", "/".repeat(N)], ["hashes", "#1".repeat(N / 2)],
+    ];
+    const fns: [string, (s: string) => unknown][] = [
+      ["quoted", (s) => quoted(s, 200)], ["attribute", (s) => attribute(s)], ["clip", (s) => clip(s, 1500)], ["oneLine", (s) => oneLine(s, 200)],
+      ["mentionsAgent", mentionsAgent], ["cleanLog", cleanLog], ["logText", (s) => logText(s)], ["tailSafe", (s) => tailSafe(s, 3000)],
+      ["checkOf", (s) => checkOf({ status: "COMPLETED", conclusion: "FAILURE", name: s, detailsUrl: s })], ["parsePr", parsePr], ["parseRepo", parseRepo],
+      ["isBranch", isBranch], ["allowedGhArgs", (s) => allowedGhArgs(["api", s])], ["ghErrorKind", ghErrorKind],
+      ["composeReport", (s) => composeReport({ repo: "o/n", head: "o/n", number: 1, url: "https://github.com/o/n/pull/1", title: s, branch: "b", base: "main", by: "user", createdAt: 0, taskId: 1,
+        status: "watching", next: 0, sent: 0, max: 10, since: "2026-01-01T00:00:00.000Z", seen: [], lastNewsAt: 0, errors: 0 },
+      { state: "OPEN", title: s, head: "abc1234", base: "main", mergeable: "CONFLICTING", checks: [{ name: s, state: "failed" }], remarks: [{ id: "c1", kind: "comment", who: s, at: 1, text: s, where: s }], ignored: 0 },
+      [{ name: s, text: s }])],
+    ];
+    const slow: string[] = [];
+    let worst = 0;
+    for (const [fname, f] of fns) {
+      for (const [iname, s] of inputs) {
+        const t = performance.now();
+        f(s);
+        const ms = performance.now() - t;
+        worst = Math.max(worst, ms);
+        if (ms >= 100) slow.push(`${fname}(${iname}): ${ms.toFixed(1)} ms`);
+      }
+    }
+    console.log(`3.3j PR watch regexes on 1e6-char inputs: worst ${worst.toFixed(1)} ms`);
+    expect(slow).toEqual([]);
+  }, 120_000);
+});

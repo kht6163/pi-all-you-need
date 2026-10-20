@@ -662,6 +662,85 @@
     "err.plan_off": "计划模式未开启",
     "err.not_supervised": "服务器不是通过 piayn serve --supervise 启动的，无法在此重启",
 
+    // ---- pr-watch
+    // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
+    // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
+    "prw.chip": "PR #{number}", // SHORT
+    "prw.chipTitle": "PR 监视 · PR #{number}:{status} · {checks}",
+    "prw.title": "PR 监视", // SHORT
+    "prw.menu": "监视 PR…",
+    "prw.close": "关闭", // SHORT
+    "prw.off": "PR 监视已关闭。请在设置 > 扩展中打开。",
+    "prw.openExtensions": "打开扩展", // SHORT
+    "prw.loading": "正在加载…",
+    "prw.loadFailed": "无法加载 PR 监视。",
+    "prw.lede": "监视此会话在 GitHub 上的拉取请求。打开期间,只在智能体空闲时告诉它失败的检查、合并冲突和新的评审评论(最多 {max} 条消息)。",
+    "prw.prLabel": "拉取请求",
+    "prw.prPlaceholder": "编号或地址(留空:此分支的 PR)",
+    "prw.start": "监视", // SHORT
+    "prw.stop": "停止监视", // SHORT
+    "prw.dismiss": "清除", // SHORT
+    "prw.stopTitle": "停止监视 PR #{number}?",
+    "prw.stopBody": "智能体将不再从 GitHub 收到有关它的消息。",
+    "prw.cancel": "取消", // SHORT
+    "prw.pr": "PR #{number} · {repo}",
+    "prw.status.watching": "监视中",
+    "prw.status.merged": "已合并:监视已结束",
+    "prw.status.closed": "已关闭:监视已结束",
+    "prw.status.gave-up": "已结束:要说的比可发送的消息多",
+    "prw.status.expired": "已结束:两周没有新动态",
+    "prw.status.failed": "已结束:一直失败",
+    "prw.checks.pending": "检查运行中",
+    "prw.checks.passed": "检查通过",
+    "prw.checks.failed": "检查失败",
+    "prw.checks.none": "没有检查",
+    "prw.checks.unknown": "尚未查看",
+    "prw.sent": "已发送 {sent}/{max} 条消息",
+    "prw.branch": "分支 {branch}",
+    "prw.byAgent": "由智能体开始",
+    "prw.unchecked": "只计入仓库所有者的评论:本机的 gh 账号无法推送到基础仓库。",
+    "prw.ignored": "{count, plural, other {已略去 # 条无法写入仓库的人的评论}}",
+    "prw.note": "最近:{note}",
+    "prw.started": "正在监视 PR #{number}",
+    "prw.stopped": "已停止监视 PR #{number}",
+    "prw.dismissed": "已清除",
+    "prw.none": "此会话没有监视的 PR。",
+    "prw.cmdUsage": "/watch 后面写 PR 编号或地址,或 stop",
+    "prw.openPr": "在 GitHub 上打开",
+    "prw.card": "PR 监视 · PR #{number}",
+    "prw.cardFailed": "{count, plural, other {# 项检查失败}}",
+    "prw.cardConflict": "冲突", // SHORT
+    "prw.cardRemarks": "{count, plural, other {# 条评论}}",
+    "prw.cardMore": "下一条消息还有 {count} 条",
+    "prw.cardCut": "在此截断:智能体收到了完整的消息。",
+    "cmd.watch": "监视此会话在 GitHub 上的拉取请求",
+    "cmd.watch.args": "[编号 | 地址 | stop]",
+    "ext.pr-watch.title": "PR 监视",
+    "ext.pr-watch.desc": "会话可以用本机已登录的 gh(只读)监视自己在 GitHub 上的拉取请求,并告诉智能体失败的检查、冲突和评审评论。关闭时监视会等待,不会询问 GitHub。",
+    "note.prw_started": "正在监视 GitHub 上的 PR #{number}。",
+    "note.prw_merged": "PR #{number} 已合并。监视已结束。",
+    "note.prw_closed": "PR #{number} 已关闭。监视已结束。",
+    "note.prw_expired": "PR #{number}:两周没有新动态。监视已结束。",
+    "note.prw_gave_up": "PR #{number}:要说的比监视可发送的多。已结束。",
+    "note.prw_failed": "PR #{number}:监视连续失败了一小时。已结束。",
+    "note.prw_stopped": "已停止监视 PR #{number}。",
+    "err.prw_off": "PR 监视已关闭。请在设置 > 扩展中打开。",
+    "err.prw_subagent": "此会话在为另一个会话工作(子代理或团队成员)。那个会话可以监视 PR。",
+    "err.prw_bad_pr": "请给出 PR 编号、owner/name#12 或它的 github.com 地址。",
+    "err.prw_not_session_repo": "该 PR 不在此会话的仓库中。",
+    "err.prw_no_remote": "此会话的文件夹没有 github.com 远程(origin 或 upstream)。",
+    "err.prw_no_pr": "没有找到打开的 PR。请先打开一个,或给出编号。",
+    "err.prw_ambiguous": "此分支有多个打开的 PR。请给出编号。",
+    "err.prw_not_open": "该 PR 已不再打开(已合并或已关闭)。",
+    "err.prw_already": "此会话已在监视 PR #{number}。请先停止它。",
+    "err.prw_no_access": "本机的 gh 账号无法推送到该 PR 的仓库,因此不能监视。",
+    "err.prw_too_many": "服务器最多监视 {max} 个 PR。",
+    "err.prw_gh_missing": "服务器上没有安装 gh。",
+    "err.prw_gh_signed_out": "服务器进程的 gh 未登录(gh auth login)。",
+    "err.prw_gh_busy": "GitHub 繁忙,或每小时的 gh 调用额度已用完。请稍后再试。",
+    "err.prw_gh_failed": "无法询问 GitHub。请稍后再试。",
+    "err.prw_unavailable": "PR 监视尚未就绪。请稍后再试。",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "找不到项目",

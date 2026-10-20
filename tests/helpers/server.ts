@@ -28,7 +28,7 @@ export function seedTestProject(home: string) {
 export type ServerOptions = {
   /** PIAYN_HOME (--home). */
   home: string;
-  /** Extra environment over process.env and PIAYN_STUB=1; undefined unsets a variable. HOME is not changed unless given. */
+  /** Extra environment over process.env, PIAYN_STUB=1 and NO_GH; undefined unsets a variable. HOME is not changed unless given. */
   env?: Record<string, string | undefined>;
   /** Extra serve arguments (after --home/--host/--port). */
   args?: string[];
@@ -45,6 +45,13 @@ export type ServerOptions = {
 };
 
 const ATTEMPTS = 3;
+
+/**
+ * Every test server's gh unless the test gives its own (Stage 3.3j): none (PR watch answers prw_gh_missing), and a gh
+ * config folder that does not exist. A test server never reaches GitHub with the developer's signed-in gh, whatever
+ * switches a test turns on; the PR watch tests pass the fake (tests/fixtures/fake-gh).
+ */
+export const NO_GH = { PIAYN_GH: "/nonexistent/piayn-test-gh", GH_CONFIG_DIR: "/nonexistent/piayn-test-gh-config" } as const;
 
 /**
  * Starts `piayn serve` and waits for its "piayn listening" line. A picked port can be taken by another process
@@ -67,7 +74,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const host = o.host ?? "127.0.0.1";
   if (o.seedProject) seedTestProject(o.home);
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...o.env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...o.env })) if (v !== undefined) e[k] = v;
   const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
   let out = "";
@@ -111,7 +118,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ?? freePort)();
     const e: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...o.env })) if (v !== undefined) e[k] = v;
+    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...o.env })) if (v !== undefined) e[k] = v;
     const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe" });
     let out = "";

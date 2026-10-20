@@ -9,8 +9,8 @@
  * Orders (the keys' old place in /state; a new key takes a free number between them):
  *   projectId 10, worktree 20, branch 30 (src/server.ts), plan 40 (src/features/plan.ts), goal 50 (goals.ts),
  *   schedules 60 (schedules.ts), shell 64 (Stage 3.1c, shell.ts), forkedFrom 70 (src/server.ts), memory 80 (Stage 3.1b,
- *   memory.ts), subagents 89 (Stage 3.2h, subagents.ts). Hub contributors: plan, goal, schedules, shell, memory,
- *   subagents (`grep -rn "registerState(\|sessionState.register(" src` lists them).
+ *   memory.ts), prWatch 86 (Stage 3.3j, pr-watch.ts), subagents 89 (Stage 3.2h, subagents.ts). Hub contributors: plan,
+ *   goal, schedules, shell, memory, prWatch, subagents (`grep -rn "registerState(\|sessionState.register(" src` lists them).
  * The hub places its own branch (head tracking, src/branch.ts) right after the summary, so a `hub` contributor's order
  * must be above branch's (30) for the SSE state's keys to stay in /state's order.
  */

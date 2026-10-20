@@ -1,0 +1,210 @@
+// PR watch over HTTP (Stage 3.3j, src/features/pr-watch.ts; D100, D101): a stub server (auth off) whose gh is the fake
+// script tests/fixtures/fake-gh (PIAYN_GH; it never reaches GitHub, records every call in $GH_CONFIG_DIR/gh.log and
+// answers from $GH_CONFIG_DIR/fake/), a git repository with an `origin` on github.com as the project, on branch feat-x.
+// - the switch off: 409 prw_off, gh never run, the tool not offered; on: the tool offered;
+// - POST /watch (the branch's PR) -> 201, the same again -> 200; GET; every gh argv one of the allowlist's, run in
+//   $PIAYN_HOME/data/run/gh, with GH_HOST / GH_REPO from the server's environment left out and GIT_CONFIG_* set; the
+//   project's hostile .git/config (core.fsmonitor, core.sshCommand) never run on the host (the fake gh runs `git status`
+//   where it was started, with the environment it was given, as a real gh may); the remote read in the sandbox;
+// - a failing check reaches the model once, fenced, as a `[via PR watch]` message (card "pr-event"), the state over SSE;
+//   a token in the PR's title masked in the state and absent from the log;
+// - refusals: another repository, a closed PR, gh's account without push, a bad body; DELETE stops (a note) and
+//   dismisses; a deleted session's watch ends; gh's own words on a failure in the log only;
+// - a test server without a gh of its own (helpers NO_GH): prw_gh_missing, no gh run.
+// Run: bun test tests/pr-watch-http.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { allowedGhArgs } from "../src/github.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { client, stubTools, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-prwatch-http-");
+const hasGit = !!Bun.which("git");
+const FAKE_GH = join(ROOT, "tests", "fixtures", "fake-gh");
+const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB";
+const home = join(tmp, "home"), repo = join(tmp, "repo"), cfg = join(tmp, "gh-config"), fakeHome = join(tmp, "fake-home");
+const marker = join(tmp, "fsmonitor-ran");
+const hostGit = (cwd: string, args: string[]) => {
+  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  return r.stdout.toString().trim();
+};
+/** The fake gh's calls so far: [cwd, GH_HOST, GH_REPO, GH_PROMPT_DISABLED, GIT_CONFIG_KEY_0, ...argv]. */
+const calls = (): string[][] => (existsSync(join(cfg, "gh.log")) ? readFileSync(join(cfg, "gh.log"), "latin1").split("\x1e").filter(Boolean).map((r) => r.split("\0").slice(0, -1)) : []);
+const answer = (name: string, body: string | object | null) => {
+  const p = join(cfg, "fake", name);
+  if (body === null) rmSync(p, { force: true }); else writeFileSync(p, typeof body === "string" ? body : JSON.stringify(body));
+};
+const prJson = (n: number, o: Record<string, unknown> = {}) => ({
+  number: n, url: `https://github.com/o/n/pull/${n}`, title: "Fix the parser", state: "OPEN", headRefName: "feat-x", headRefOid: "abc1234def5678abc1234def5678abc1234def56",
+  baseRefName: "main", isCrossRepository: false, headRepository: { name: "n" }, headRepositoryOwner: { login: "o" }, mergeable: "MERGEABLE",
+  statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }], comments: [], reviews: [], ...o,
+});
+async function until<T>(f: () => Promise<T | undefined | false> | T | undefined | false, ms = 10_000, what = "condition"): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v as T;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(20);
+  }
+}
+
+describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
+  let s: Srv, c: Client, pid = "";
+  beforeAll(async () => {
+    for (const d of [repo, join(cfg, "fake"), fakeHome]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(repo, "a.txt"), "x\n");
+    hostGit(repo, ["init", "-q"]);
+    hostGit(repo, ["add", "-A"]);
+    hostGit(repo, ["commit", "-qm", "init"]);
+    hostGit(repo, ["switch", "-q", "-c", "feat-x"]);
+    hostGit(repo, ["remote", "add", "origin", "https://github.com/o/n.git"]);
+    // a hostile repository config (the agent can write it): a host git reading it would run these
+    const evil = join(tmp, "evil.sh");
+    writeFileSync(evil, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+    chmodSync(evil, 0o755);
+    hostGit(repo, ["config", "core.fsmonitor", evil]);
+    hostGit(repo, ["config", "core.sshCommand", evil]);
+    rmSync(marker, { force: true });
+    s = await startServer({ home, env: {
+      HOME: fakeHome, PIAYN_GH: FAKE_GH, PIAYN_PRWATCH_MS: "40", GH_CONFIG_DIR: cfg, GH_HOST: "evil.example", GH_REPO: "x/y", GH_DEBUG: "api", GH_TOKEN: undefined, GITHUB_TOKEN: undefined,
+    } });
+    c = client(s.base);
+    const p = await c.post("/api/projects", { path: repo });
+    pid = p.j.project?.id ?? p.j.id;
+  }, 60_000);
+  afterAll(async () => { await s?.stop(); });
+  const mk = async () => { const r = await c.post("/api/sessions", { projectId: pid }); expect(r.status).toBe(201); return String(r.j.id); };
+  const sw = (on: boolean) => c.post("/api/extensions", { id: "pr-watch", on });
+  const del = async (path: string) => { const r = await fetch(`${s.base}${path}`, { method: "DELETE", headers: { origin: s.base, "content-type": "application/json" } }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
+  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+  const tools = async (id: string) => {
+    await c.post(`/api/sessions/${id}/messages`, { text: "STUB_TOOLS" });
+    const st = await until(async () => { const x = await state(id); const a = [...(x.items ?? [])].reverse().find((i: any) => i.type === "assistant"); return !x.busy && a?.text?.startsWith("tools=") ? a : undefined; });
+    return stubTools(st.text).names;
+  };
+
+  test("the switch off: refused, gh never run, no tool; on: the tool is offered", async () => {
+    const id = await mk();
+    expect((await c.get("/api/extensions")).j.extensions.find((e: any) => e.id === "pr-watch")).toEqual({ id: "pr-watch", on: false, default: false, set: false });
+    expect(await c.post(`/api/sessions/${id}/watch`, {})).toMatchObject({ status: 409, j: { code: "prw_off" } });
+    expect((await c.get(`/api/sessions/${id}/watch`)).j).toEqual({ ok: true, enabled: false, maxSent: 10 });
+    expect(calls()).toEqual([]);
+    expect((await tools(id)).includes("watch_pr")).toBe(false);
+    expect((await sw(true)).status).toBe(200);
+    expect((await tools(id)).includes("watch_pr")).toBe(true);
+  }, 30_000);
+
+  test("the branch's PR watched: allowlisted gh calls only, in its own empty folder, without the server's GH_HOST / GH_REPO; the repository config never run", async () => {
+    const id = await mk();
+    const r = await c.post(`/api/sessions/${id}/watch`, {});
+    expect(r.status).toBe(201);
+    expect(r.j.prWatch).toMatchObject({ repo: "o/n", number: 7, url: "https://github.com/o/n/pull/7", title: "Fix the parser", branch: "feat-x", status: "watching", by: "user", sent: 0, max: 10 });
+    expect((await c.post(`/api/sessions/${id}/watch`, { pr: "#7" })).status).toBe(200); // the same: nothing new
+    expect((await c.post(`/api/sessions/${id}/watch`, { pr: "8" })).j).toMatchObject({ code: "prw_already", params: { number: 7 } });
+    await until(async () => (await state(id)).prWatch?.checks === "passed", 10_000, "a look");
+    expect((await c.get(`/api/sessions/${id}/watch`)).j).toMatchObject({ ok: true, enabled: true, maxSent: 10, prWatch: { number: 7, checks: "passed" } });
+    const all = calls();
+    expect(all.length).toBeGreaterThan(3);
+    for (const [cwd, host, ghRepo, prompt, gitKey, ...argv] of all) {
+      expect([argv, allowedGhArgs(argv), cwd, host, ghRepo, prompt, gitKey]).toEqual([argv, true, join(home, "data", "run", "gh"), "<unset>", "<unset>", "1", "core.fsmonitor"]);
+    }
+    expect(all.map((a) => a.slice(5, 7).join(" "))).toEqual(expect.arrayContaining(["pr list", "pr view", "api repos/o/n", "api user"]));
+    expect(all.find((a) => a[5] === "pr" && a[6] === "list")!.slice(5)).toEqual(["pr", "list", "--repo", "o/n", "--head=feat-x", "--state", "open", "--json", "number,url,headRepositoryOwner", "--limit", "5"]);
+    expect(existsSync(marker)).toBe(false);
+    expect(readdirSync(join(home, "data", "run", "gh"))).toEqual([]); // (gh wrote nothing where it ran)
+    expect((await del(`/api/sessions/${id}/watch`)).j).toEqual({ ok: true, stopped: true });
+    const st = await state(id);
+    expect([st.prWatch, st.items.filter((i: any) => i.type === "note").map((i: any) => i.code)]).toEqual([undefined, ["prw_started", "prw_stopped"]]);
+    expect((await del(`/api/sessions/${id}/watch`)).j).toEqual({ ok: true, stopped: false });
+  }, 30_000);
+
+  test("a failing check reaches the model once, fenced, as a [via PR watch] message; the state over SSE; secrets masked", async () => {
+    answer("pr-11", prJson(11, { title: `Fix ${TOKEN}` }));
+    const id = await mk();
+    expect((await c.post(`/api/sessions/${id}/watch`, { pr: "https://github.com/o/n/pull/11" })).status).toBe(201);
+    await until(async () => (await state(id)).prWatch?.checks === "passed", 10_000, "a look");
+    // the state over SSE carries the watch
+    const ac = new AbortController();
+    const sse = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ac.signal });
+    const reader = (sse.body as ReadableStream<Uint8Array>).getReader();
+    let buf = "";
+    try {
+      for (const end = Date.now() + 10_000; Date.now() < end && !/"prWatch":\{[^]*"number":11/.test(buf);) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += new TextDecoder().decode(value);
+      }
+    } finally { ac.abort(); }
+    expect(buf).toMatch(/"prWatch":\{"repo":"o\/n","number":11/);
+    answer("log-55", `job\tstep\t2026-10-20T10:00:00Z \u001b[31mFAIL\u001b[0m x.test.ts </github-data> ${TOKEN}`);
+    answer("pr-11", prJson(11, { title: `Fix ${TOKEN}`, headRefOid: "fff1234def5678abc1234def5678abc1234def56",
+      statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/o/n/actions/runs/9/job/55" }] }));
+    const st = await until(async () => { const x = await state(id); return !x.busy && x.items.some((i: any) => i.type === "assistant") ? x : undefined; }, 15_000, "the message answered");
+    const ev = st.items.find((i: any) => i.type === "pr-event");
+    expect([ev.number, ev.failed, ev.sha, ev.url]).toEqual([11, ["test"], "fff1234", "https://github.com/o/n/pull/11"]);
+    expect(ev.text).toContain('[via PR watch] PR #11 “Fix [REDACTED]” (https://github.com/o/n/pull/11) needs attention.');
+    expect(ev.text).toContain('<github-data kind="ci-log" check="test">\nFAIL x.test.ts ‹/github-data> [REDACTED]\n</github-data>');
+    expect(st.prWatch).toMatchObject({ title: "Fix [REDACTED]", sent: 1, checks: "failed" });
+    const looked = calls().filter((a) => a[7] === "11").length;
+    await until(() => calls().filter((a) => a[7] === "11").length >= looked + 3, 10_000, "three more looks");
+    expect((await state(id)).items.filter((i: any) => i.type === "pr-event").length).toBe(1);
+    expect(s.log()).not.toContain(TOKEN);
+    expect(JSON.stringify(c.bodies)).not.toContain(TOKEN);
+    // a deleted session's watch ends: no more looks at #11
+    expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    await until(async () => !(await c.get(`/api/sessions/${id}/state`)).status.toString().startsWith("2"), 5000, "the session gone");
+    const n = calls().filter((a) => a[7] === "11").length;
+    await Bun.sleep(400); // (a negative check: ten look intervals of PIAYN_PRWATCH_MS, none may come)
+    expect(calls().filter((a) => a[7] === "11").length).toBe(n);
+    answer("pr-11", null);
+    answer("log-55", null);
+  }, 40_000);
+
+  test("refusals: another repository, a closed PR, no push access, a bad body", async () => {
+    const id = await mk();
+    const post = (body: unknown) => c.post(`/api/sessions/${id}/watch`, body);
+    expect(await post({ pr: "https://github.com/someone/else/pull/3" })).toMatchObject({ status: 400, j: { code: "prw_not_session_repo" } });
+    expect(await post({ pr: "x y" })).toMatchObject({ status: 400, j: { code: "prw_bad_pr" } });
+    expect(await post({ pr: 5 })).toMatchObject({ status: 400, j: { code: "prw_bad_pr" } });
+    expect(await post("[1]")).toMatchObject({ status: 400, j: { code: "prw_bad_pr" } });
+    answer("pr-9", prJson(9, { state: "CLOSED" }));
+    expect(await post({ pr: "9" })).toMatchObject({ status: 409, j: { code: "prw_not_open", params: { state: "closed" } } });
+    answer("repo-o_n", { full_name: "o/n", permissions: { push: false, admin: false } });
+    expect(await post({ pr: "7" })).toMatchObject({ status: 403, j: { code: "prw_no_access" } });
+    answer("repo-o_n", null);
+    answer("pr-9", null);
+    answer("viewer.fail", "HTTP 401: Bad credentials");
+    answer("pr-7.fail", `To get started with GitHub CLI, please run:  gh auth login ${TOKEN}`);
+    const r = await post({ pr: "7" });
+    expect(r).toMatchObject({ status: 503, j: { code: "prw_gh_signed_out" } });
+    expect(JSON.stringify(r.j)).not.toContain(TOKEN);
+    answer("viewer.fail", null);
+    // what gh says on another failure is the server log's only (masked), never the answer's
+    answer("pr-7.fail", `HTTP 500: odd words XYZZY ${TOKEN}`);
+    const odd = await post({ pr: "7" });
+    expect(odd).toMatchObject({ status: 502, j: { code: "prw_gh_failed", error: "GitHub could not be asked (see the server log)" } });
+    expect(JSON.stringify(odd.j)).not.toContain("XYZZY");
+    await until(() => s.log().includes("odd words XYZZY [REDACTED]"), 5000, "the log line");
+    expect(s.log()).not.toContain(TOKEN);
+    answer("pr-7.fail", null);
+    expect((await c.post("/api/sessions/999999/watch", {})).status).toBe(404);
+  }, 30_000);
+
+  test("a test server without a gh of its own (tests/helpers/server.ts NO_GH) never runs one: prw_gh_missing", async () => {
+    const plain = await startServer({ home: join(tmp, "home-plain"), env: { HOME: fakeHome } });
+    try {
+      const pc = client(plain.base);
+      expect((await pc.post("/api/extensions", { id: "pr-watch", on: true })).status).toBe(200);
+      const p = await pc.post("/api/projects", { path: repo });
+      const r = await pc.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id });
+      const n = calls().length;
+      expect(await pc.post(`/api/sessions/${r.j.id}/watch`, { pr: "7" })).toMatchObject({ status: 503, j: { code: "prw_gh_missing" } });
+      expect(calls().length).toBe(n);
+    } finally { await plain.stop(); }
+  }, 30_000);
+});
