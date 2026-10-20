@@ -7,7 +7,11 @@
 // project header menu and Alt+E (again: closes). On wide screens a panel docked on the right (the chat keeps working
 // beside it), on phones a full-screen sheet (Tab stays inside). Esc (the filter's first Esc empties it), Back and the
 // close button close it; another session opened meanwhile shows that session's folder. The panel is built on first use.
-const { treeUrl, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut } = window.PiaynLib;
+// Stage 3.2d: changed files carry the Changes view's mark (M / A / R / U; GET /tree/status, one git status per tree load,
+// not per folder), a folder holding a change a dot, deleted files (no row) a count that opens the Changes view; when a
+// run of the open session ends (the agent's or a "!" command) or its branch changes, the open tree is listed again in
+// place (ftReload: open folders, scroll and focus kept).
+const { treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut } = window.PiaynLib;
 const FT_FOUND_MAX = 50;
 const FT_LIST_RECHECK_MS = 5000;
 /** The most folder listings asked for at once (each one is a sandboxed git check-ignore on the server); the rest wait. */
@@ -17,13 +21,14 @@ const FT_DEPTH_MAX = 12;
 const ftPhone = matchMedia("(max-width: 599px)");
 // { sid, folders: Map path -> {entries, truncated, hidden, git} | {loading} | {error}, open: Set, query, list (prepareFiles),
 // listVersion, listAt, listLoading, listFailed, found (suggestFiles items), focus (the tree row path), reveal, opener,
-// treeBusy (folder listings in flight, stale ones included) }
+// treeBusy (folder listings in flight, stale ones included), marks (lib.d readTreeMarks; null: none or not git),
+// marksAt (0: to ask), marksBusy, marksAgain (asked again meanwhile: once more after it) }
 let ft = null;
 let ftAll = false;
 try { ftAll = localStorage.getItem("piayn.files.all") === "1"; } catch {}
 let ftDom = null;
 function ftState(sid, opener) {
-  return { sid, folders: new Map(), open: readOpenFolders(store(), sid), query: "", list: null, listVersion: null, listAt: 0, listLoading: false, listFailed: false, found: [], focus: null, reveal: null, opener, treeBusy: 0 };
+  return { sid, folders: new Map(), open: readOpenFolders(store(), sid), query: "", list: null, listVersion: null, listAt: 0, listLoading: false, listFailed: false, found: [], focus: null, reveal: null, opener, treeBusy: 0, marks: null, marksAt: 0, marksBusy: false, marksAgain: false };
 }
 /** The panel (made once, after the page's own markup). Inside #app (position:fixed, so out of its grid): a modal that
  *  makes #app inert (the viewer, the launcher, a confirmation) makes the panel inert too, so Tab cannot reach it. */
@@ -57,6 +62,11 @@ function filesDom() {
   const meta = el("div", "ft-meta");
   meta.id = "ft-meta";
   meta.setAttribute("aria-live", "polite");
+  // deleted files have no row: their count (and the changes left unmarked past the cap), which opens the Changes view
+  const gone = el("button", "ft-gone");
+  gone.type = "button";
+  gone.id = "ft-gone";
+  gone.hidden = true;
   const tree = el("div", "ft-tree");
   tree.id = "ft-tree";
   tree.setAttribute("role", "tree");
@@ -65,9 +75,10 @@ function filesDom() {
   found.id = "ft-found";
   found.setAttribute("role", "listbox");
   found.hidden = true;
-  box.append(head, bar, meta, tree, found);
+  box.append(head, bar, meta, gone, tree, found);
   $("app").append(box);
-  ftDom = { box, name, sub, fold, refresh, close, q, all, allText, meta, tree, found };
+  ftDom = { box, name, sub, fold, refresh, close, q, all, allText, meta, gone, tree, found };
+  gone.onclick = () => { if (ft) openChanges(); };
   close.onclick = () => closeFiles(true);
   fold.onclick = () => { if (!ft) return; ft.open.clear(); writeOpenFolders(store(), ft.sid, ft.open); renderTree(); };
   refresh.onclick = () => ftRefresh();
@@ -164,11 +175,14 @@ App.overlay("files", { close: () => closeFiles(false), closeOn: { login: 65, set
  *  the waiting ones show "Loading…"): many remembered open folders, or Refresh, never ask for hundreds at once. */
 function ftLoad() {
   if (!ft) return;
+  if (!ft.marksAt && !ft.marksBusy) ftMarks(ft);
   for (const p of treeWanted(ft.folders, ft.open)) { if (ft.treeBusy >= FT_TREE_PARALLEL) break; ftList(ft, p); }
 }
 async function ftList(st, path) {
-  // (a refresh or the Hidden switch asks again meanwhile: only the newest answer for the folder is kept)
-  const mark = { loading: true };
+  // (a refresh or the Hidden switch asks again meanwhile: only the newest answer for the folder is kept; a folder asked
+  // for again after a run keeps showing what it had until the answer comes)
+  const had = st.folders.get(path);
+  const mark = had && had.entries ? { entries: had.entries, truncated: had.truncated, hidden: had.hidden, git: had.git, loading: true } : { loading: true };
   st.folders.set(path, mark);
   const stale = () => ft !== st || st.folders.get(path) !== mark;
   st.treeBusy++;
@@ -183,7 +197,8 @@ async function ftList(st, path) {
       st.folders.delete(path);
       st.open.delete(path);
       writeOpenFolders(store(), st.sid, st.open);
-    } else st.folders.set(path, { error: () => requestErrorText(err.code, err.message, err.params) });
+    } else if (mark.entries) st.folders.set(path, { entries: mark.entries, truncated: mark.truncated, hidden: mark.hidden, git: mark.git }); // (a reload that failed: as it was)
+    else st.folders.set(path, { error: () => requestErrorText(err.code, err.message, err.params) });
   }
   renderTree();
   ftLoad();
@@ -192,9 +207,40 @@ function ftRefresh() {
   if (!ft) return;
   ft.folders.clear();
   ft.listAt = 0;
+  ftMarksStale();
   renderTree();
   ftLoad();
   if (ft.query) { ftLoadList(); renderFound(); }
+}
+/**
+ * The open tree listed again in place (Stage 3.2d: a run of the session ended, or its branch changed): every folder it
+ * has is asked for again (the shown ones now, FT_TREE_PARALLEL at a time; a closed one when it opens) and keeps its
+ * rows until the answer comes, so the open folders, the scroll and the focus stay; the marks are asked for again.
+ */
+function ftReload() {
+  if (!ft) return;
+  for (const [p, f] of [...ft.folders]) {
+    if (f.entries) ft.folders.set(p, { entries: f.entries, truncated: f.truncated, hidden: f.hidden, git: f.git, stale: true });
+    else ft.folders.delete(p); // (still loading, or failed: asked for again)
+  }
+  ft.listAt = 0;
+  ftMarksStale();
+  ftLoad();
+}
+/** The marks are to be asked for again (now, or after the answer under way). */
+function ftMarksStale() { if (ft.marksBusy) ft.marksAgain = true; else ft.marksAt = 0; }
+/** The change marks of the session's folder (GET /tree/status): kept for the tree load, not asked per folder. */
+async function ftMarks(st) {
+  st.marksBusy = true;
+  st.marksAgain = false;
+  let marks = st.marks;
+  try { marks = readTreeMarks(await api(treeStatusUrl(st.sid))); } catch {} // (a failure: the marks it had)
+  st.marksBusy = false;
+  if (ft !== st) return;
+  st.marks = marks;
+  st.marksAt = Date.now();
+  if (st.marksAgain) ftMarks(st); // a run ended while it was asked: its files may be newer
+  renderTree();
 }
 function ftRow(path) { return ftDom ? [...ftDom.tree.querySelectorAll(".ft-row")].find((b) => b.dataset.path === path) || null : null; }
 function ftFocusRow(b) { b.focus(); } // (the tree's focusin makes it the Tab stop)
@@ -217,8 +263,8 @@ function renderFiles() {
 }
 function renderTree() {
   if (!ft || !ftDom) return;
-  const d = ftDom, rows = treeRows(ft.folders, ft.open);
-  const had = d.tree.contains(document.activeElement);
+  const d = ftDom, rows = treeRows(ft.folders, ft.open), marks = ft.marks;
+  const had = d.tree.contains(document.activeElement), scrolled = d.tree.scrollTop;
   const entries = rows.filter((r) => r.kind === "entry");
   if (ft.reveal && entries.some((r) => r.path === ft.reveal)) ft.focus = ft.reveal;
   if (!entries.some((r) => r.path === ft.focus)) ft.focus = entries.length ? entries[0].path : null;
@@ -240,8 +286,23 @@ function renderTree() {
     if (r.masked) { b.setAttribute("aria-disabled", "true"); b.title = t("viewer.maskedName"); } else b.title = r.path;
     b.tabIndex = r.path === ft.focus ? 0 : -1;
     b.append(r.dir ? icon("chevron-down", `ft-chev${r.open ? " open" : ""}`) : el("span", "ft-chev"), icon(r.link ? "link" : r.dir ? "folder" : "file", "ft-kind"), el("span", "ft-name", r.name));
+    // its change, as the Changes view marks it (a nested repository is a folder with one); a folder holding one: a dot
+    const st = marks && marks.files.get(r.path);
+    if (st) {
+      const m = el("span", `ft-st ${st === "??" ? "new" : st}`, st === "??" ? "U" : st);
+      m.title = t(CHANGE_STATUS[st]);
+      m.setAttribute("aria-label", m.title);
+      b.append(m);
+      b.classList.add("changed");
+    } else if (r.dir && marks && marks.dirs.has(r.path)) {
+      const dot = el("span", "ft-dot");
+      dot.title = t("files.dirChanged");
+      dot.setAttribute("aria-label", dot.title);
+      b.append(dot);
+    }
     return b;
   }));
+  d.tree.scrollTop = scrolled; // (rows asked for again keep their place: a reload does not jump)
   const want = ft.reveal && ftRow(ft.reveal);
   if (want) { ft.reveal = null; ftFocusRow(want); want.scrollIntoView({ block: "nearest" }); }
   else if (had) { const f = ftRow(ft.focus); if (f) f.focus(); }
@@ -258,6 +319,11 @@ function syncFilesMeta() {
     if (top && top.entries && top.hidden && !ftAll) text = t(top.git ? "files.hiddenGit" : "files.hidden", { count: top.hidden });
   }
   ftDom.meta.textContent = text;
+  // deleted files, and changes left unmarked past the server's cap: a line that opens the Changes view (it lists them)
+  const notes = ft.query ? [] : treeMarksNotes(ft.marks);
+  ftDom.gone.hidden = !notes.length;
+  ftDom.gone.textContent = notes.map(([key, params]) => t(key, params)).join(" · ");
+  ftDom.gone.title = notes.length ? t("files.deletedOpen") : "";
 }
 /** A tree row clicked (or Enter / Space on it): a folder opens or closes, a file (or a link) opens in the viewer. */
 function ftActivate(path) {
@@ -347,6 +413,11 @@ function ftPick(i) {
   renderTree();
   ftLoad();
 }
+/** The open session's runs (Stage 3.2d, lib.d treeRunEnded): one ended (or its branch changed), the open tile lists its
+ *  tree again in place. Tracked while the tile is closed too (a tile opened mid-run). */
+const ftRun = {};
+function ftAfterRun(state) { if (treeRunEnded(ftRun, state, current) && ft && ft.sid === current) ftReload(); }
+App.on("state", ftAfterRun, 101);
 // another session: its own folder (the tile stays open); the open session closed or deleted: the tile goes
 App.on("sessionOpen", (id) => { if (ft && ft.sid !== id) { ft = ftState(id, ft.opener); ftDom.q.value = ""; renderFiles(); ftLoad(); } }, 65);
 App.on("sessionClose", (id) => { if (ft && ft.sid === id) closeFiles(false); }, 155);

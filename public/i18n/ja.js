@@ -395,6 +395,10 @@
     "files.noMatch": "一致するファイルはありません",
     "files.hidden": "隠し項目 {count} 件(「隠し項目」で表示)",
     "files.hiddenGit": "隠し・git 無視の項目 {count} 件(「隠し項目」で表示)",
+    "files.dirChanged": "変更されたファイルがあります",
+    "files.deleted": "削除されたファイル {count} 件",
+    "files.deletedOpen": "「変更」で見る",
+    "files.marksMore": "マークしていない変更 {count} 件",
     "keys.files": "ファイルツリーを開く・閉じる",
     "err.not_a_folder": "フォルダではありません",
 

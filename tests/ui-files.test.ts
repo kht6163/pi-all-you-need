@@ -1,5 +1,6 @@
 // The Files tile in the web UI (Stage 3.1d): lib.d/files.js (treeUrl, treeParents, the remembered open folders,
-// treeRows / treeWanted, filesShortcut, the "?" row and the error text), the files.* texts in every language, and
+// treeRows / treeWanted, filesShortcut, the "?" row and the error text; Stage 3.2d: readTreeMarks, treeRunEnded, a
+// reload that keeps a folder's rows), the files.* texts in every language, and
 // source checks that the tile takes part only through the registries (its own app.d / lib.d / css.d fragments: the
 // overlay, the hooks, the launcher and menu entries; no line in app.js, lib.js, app.css or index.html). Browser-less;
 // tests/e2e.test.ts opens it in Chrome.
@@ -78,6 +79,54 @@ describe("lib.d/files.js", () => {
     expect(UI.treeWanted(half, new Set(["a", "b", "x"]))).toEqual(["a"]);
   });
 
+  test("Stage 3.2d: readTreeMarks (one /tree/status answer: statuses by path, folders with a dot, the deleted count; junk left out; none outside git)", () => {
+    expect(UI.treeStatusUrl("7")).toBe("/api/sessions/7/tree/status");
+    const m = UI.readTreeMarks({ git: true, files: [{ path: "a.md", status: "M" }, { path: "n.ts", status: "??" }, { path: "b", status: "A" }, { path: "r", status: "R" },
+      { path: "x", status: "D" }, { path: "y", status: "Q" }, { path: "", status: "M" }, null, { status: "M" }], dirs: ["src", "", 3, "src/deep"], deleted: 2, more: -1 });
+    expect([[...m.files], [...m.dirs], m.deleted, m.more]).toEqual([[["a.md", "M"], ["n.ts", "??"], ["b", "A"], ["r", "R"]], ["src", "src/deep"], 2, 0]);
+    expect([UI.readTreeMarks({ git: false, files: [{ path: "a", status: "M" }] }), UI.readTreeMarks(null), UI.readTreeMarks("x")]).toEqual([null, null, null]);
+    expect(UI.readTreeMarks({ git: true })).toEqual({ files: new Map(), dirs: new Set(), deleted: 0, more: 0 });
+    // the line under the meta (#ft-gone): the deleted count, and the changes left unmarked past the server's cap
+    expect(UI.treeMarksNotes({ deleted: 2, more: 7 })).toEqual([["files.deleted", { count: 2 }], ["files.marksMore", { count: 7 }]]);
+    expect([UI.treeMarksNotes({ deleted: 0, more: 3 }), UI.treeMarksNotes({ deleted: 0, more: 0 }), UI.treeMarksNotes(null)]).toEqual([[["files.marksMore", { count: 3 }]], [], []]);
+  });
+
+  test("Stage 3.2d: a folder asked for again keeps its rows (stale, then loading with its entries); treeWanted asks for the shown stale ones, top first", () => {
+    const folders = new Map<string, any>([
+      ["", { entries: [{ name: "a", dir: true }, { name: "b", dir: true }, { name: "f.txt", dir: false }], stale: true }],
+      ["a", { entries: [{ name: "x.ts", dir: false }], loading: true }],
+      ["b", { entries: [{ name: "y.ts", dir: false }], stale: true }],
+    ]);
+    expect(UI.treeRows(folders, new Set(["a"])).map((r: any) => `${r.kind}:${r.path}`)).toEqual(["entry:a", "entry:a/x.ts", "entry:b", "entry:f.txt"]);
+    // b is stale but closed: asked for when it opens; a is under way already
+    expect(UI.treeWanted(folders, new Set(["a"]))).toEqual([""]);
+    expect(UI.treeWanted(folders, new Set(["a", "b"]))).toEqual(["", "b"]);
+  });
+
+  test("Stage 3.2d: treeRunEnded: idle after busy (an answer or a \"!\" command), a newer tool or shell entry, a branch or worktree change; not the first idle state, not text alone, not a branch first known", () => {
+    const tr: any = {};
+    const st = (o: any = {}) => ({ busy: false, items: [], ...o });
+    const tool = (id: number, type = "tool") => ({ type, entryId: id });
+    // a session opened mid-run: its first idle state after a busy one counts
+    expect(UI.treeRunEnded(tr, st({ busy: true, items: [tool(2)] }), "1")).toBe(false);
+    expect(UI.treeRunEnded(tr, st({ items: [tool(3)] }), "1")).toBe(true);
+    // then by the entries: an answer without tools changes no file; a newer tool entry does (busy seen or not: a quick
+    // run's states can all come idle)
+    expect(UI.treeRunEnded(tr, st({ busy: true, items: [tool(3)] }), "1")).toBe(false);
+    expect(UI.treeRunEnded(tr, st({ items: [tool(3), { type: "assistant", entryId: 9 }] }), "1")).toBe(false);
+    expect(UI.treeRunEnded(tr, st({ items: [tool(3), tool(11)] }), "1")).toBe(true);
+    expect(UI.treeRunEnded(tr, st({ shell: { running: { id: "s" } }, items: [tool(11)] }), "1")).toBe(false);
+    expect(UI.treeRunEnded(tr, st({ items: [tool(11), tool(12, "shell")] }), "1")).toBe(true); // a "!" command's card
+    // another session: tracked afresh (its first idle state: nothing ran since it opened)
+    expect(UI.treeRunEnded(tr, st({ items: [tool(40)] }), "2")).toBe(false);
+    // its branch: first known (no change), switched (a change), the same again (none); a worktree attached (a change)
+    expect(UI.treeRunEnded(tr, st({ items: [tool(40)], branch: "main" }), "2")).toBe(false);
+    expect(UI.treeRunEnded(tr, st({ items: [tool(40)], branch: "dev" }), "2")).toBe(true);
+    expect(UI.treeRunEnded(tr, st({ items: [tool(40)], branch: "dev" }), "2")).toBe(false);
+    expect(UI.treeRunEnded(tr, st({ items: [tool(40)], branch: "dev", worktree: { branch: "piayn/2" } }), "2")).toBe(true);
+    expect(UI.treeRunEnded(tr, null, "2")).toBe(false);
+  });
+
   test("filesShortcut: Alt+E by e.code, not with other modifiers, AltGr, auto-repeat or IME; on a Mac not while typing", () => {
     const k = (o: any) => ({ code: "KeyE", key: "e", altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, repeat: false, isComposing: false, keyCode: 69, ...o });
     expect(UI.filesShortcut(k({}))).toBe(true);
@@ -96,9 +145,11 @@ describe("lib.d/files.js", () => {
       expect(UI.requestErrorText("not_a_folder", "x")).toBe("Not a folder");
       expect(I18N.t("files.found", { count: 1 })).toBe("1 match");
       expect(I18N.t("files.hiddenGit", { count: 3 })).toBe("3 hidden or git-ignored entries (turn on Hidden to see)");
+      expect([I18N.t("files.deleted", { count: 1 }), I18N.t("files.deleted", { count: 2 })]).toEqual(["1 deleted file", "2 deleted files"]);
+      expect([I18N.t("files.marksMore", { count: 1 }), I18N.t("files.marksMore", { count: 9 })]).toEqual(["1 more change not marked", "9 more changes not marked"]);
     });
     const keys = ["files.open", "files.title", "files.goTo", "files.showHidden", "files.fold", "files.refresh", "files.close", "files.matches", "files.loading",
-      "files.empty", "files.more", "files.failed", "files.listing", "files.listFailed", "files.found", "files.noMatch", "files.hidden", "files.hiddenGit", "keys.files", "err.not_a_folder"];
+      "files.empty", "files.more", "files.failed", "files.listing", "files.listFailed", "files.found", "files.noMatch", "files.hidden", "files.hiddenGit", "files.dirChanged", "files.deleted", "files.deletedOpen", "files.marksMore", "keys.files", "err.not_a_folder"];
     for (const loc of I18N_LOCALES) for (const key of keys) expect([loc, key, typeof (globalThis as any).PiaynLocales[loc][key]]).toEqual([loc, key, "string"]);
   });
 });
@@ -114,6 +165,9 @@ describe("app wiring (registries only)", () => {
     expect(hookFns(app, "sessionClose")).toContain("(id) => { if (ft && ft.sid === id) closeFiles(false); }");
     expect(hookFns(app, "sessionForget")).toContain("(id) => writeOpenFolders(store(), id, null)");
     expect(hookFns(app, "relocalize")).toContain("renderFiles");
+    // Stage 3.2d: a run's end lists the open tree again in place (state hook 101); one status request per tree load
+    expect(hookFns(app, "state")).toContain("ftAfterRun");
+    expect(app).toContain("App.on(\"state\", ftAfterRun, 101);");
     // opening: closes the menus, a Back layer of its own; closing takes the layer off
     const frag = readFileSync(join(ROOT, "public/app.d/files.js"), "utf8");
     expect(frag).toContain('App.closeOverlays("open:overlay");');
@@ -125,6 +179,14 @@ describe("app wiring (registries only)", () => {
     expect(frag).toContain("const FT_TREE_PARALLEL = 4;");
     expect(frag).toContain("if (ft.treeBusy >= FT_TREE_PARALLEL) break; ftList(ft, p);");
     expect(frag).toContain("finally { st.treeBusy--; }");
+    // Stage 3.2d: the marks are asked for once per tree load (ftLoad when none, Refresh, a reload), never per folder
+    // (ftList does not ask); a reload keeps the rows and the scroll; deleted files: a count that opens the Changes view
+    expect(frag).toContain("if (!ft.marksAt && !ft.marksBusy) ftMarks(ft);");
+    expect(frag.match(/api\(treeStatusUrl\(/g)?.length).toBe(1);
+    expect(frag.slice(frag.indexOf("async function ftList("), frag.indexOf("function ftRefresh("))).not.toContain("ftMarks");
+    expect(frag).toContain("d.tree.scrollTop = scrolled;");
+    expect(frag).toContain("gone.onclick = () => { if (ft) openChanges(); };");
+    expect(frag).toContain("const notes = ft.query ? [] : treeMarksNotes(ft.marks);");
     // the file opens in the existing viewer, a relative path from the session's folder
     expect(frag).toContain("openFileViewer(path)");
     expect(frag).toContain("openFileViewer(it.path)");

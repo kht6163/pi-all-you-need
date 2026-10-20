@@ -198,6 +198,16 @@ export async function changesIn(o: ChangesTarget, edits: readonly Edit[]): Promi
   return { git: true, ...(repo.head ? {} : { noCommits: true }), files, more: changed.length - shown.length, piOnly };
 }
 
+/**
+ * The changed paths only (Stage 3.2d, the Files tree's marks, src/tree.ts treeMarks): the same repository check and the
+ * same one `git status` as changesIn, without the +/- counts (no diff --numstat, no per-file count script). git: false
+ * (and nothing) when the session's folder is not a repository. Raw: the route masks it.
+ */
+export async function changedPaths(o: ChangesTarget): Promise<{ git: boolean; changes: { path: string; status: ChangeStatus }[] }> {
+  if (!await repoOf(o)) return { git: false, changes: [] };
+  return { git: true, changes: (await statusList(o)).map((c) => ({ path: c.path, status: statusOf(c.code) })) };
+}
+
 /** A path from a request: a non-empty string without NUL, at most CHANGE_PATH_MAX characters. 400 bad_path otherwise. */
 function checkPath(path: unknown): string {
   if (typeof path !== "string" || !path || path.length > CHANGE_PATH_MAX || path.includes("\0")) throw new ChangesError(400, "bad_path", "invalid path");

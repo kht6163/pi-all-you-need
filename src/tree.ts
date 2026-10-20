@@ -116,3 +116,32 @@ export async function listTree(o: TreeTarget, path: unknown, all = false): Promi
   if (out.length > TREE_ENTRIES) { out.length = TREE_ENTRIES; truncated = true; }
   return { path: relative(cwdReal, real), entries: out, truncated, hidden, git: gitRules };
 }
+
+/** The most changed paths sent with marks (Stage 3.2d; the rest: `more`), and the most folders marked as holding a change. */
+export const TREE_MARKS = 5000;
+/** A change's mark as the Changes view shows it: M modified, A added, D deleted, R renamed / copied, ?? untracked. */
+export type TreeMarkStatus = "M" | "A" | "D" | "R" | "??";
+/**
+ * The Files tree's marks (Stage 3.2d), from one `git status` of the session's folder (changes.ts changedPaths):
+ * files: each changed path that is in the tree, with its status (a nested repository's "sub/" as the folder "sub");
+ * dirs: every folder that holds a change (a deleted file's folders too), so a closed folder shows a dot; deleted: the
+ * deleted files, which the tree has no row for (counted, see the Changes view); more: changed paths left out past
+ * TREE_MARKS (folders past it get no dot). Paths relative to the session's folder, as the tree's.
+ */
+export type TreeMarks = { git: boolean; files: { path: string; status: TreeMarkStatus }[]; dirs: string[]; deleted: number; more: number };
+export function treeMarks(git: boolean, changes: readonly { path: string; status: TreeMarkStatus }[], cap = TREE_MARKS): TreeMarks {
+  const files: TreeMarks["files"] = [], dirs = new Set<string>();
+  let deleted = 0, more = 0;
+  for (const c of changes) {
+    const path = c.path.replace(/\/+$/, "");
+    if (!path) continue;
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const d = parts.slice(0, i).join("/");
+      if (dirs.size < cap) dirs.add(d);
+    }
+    if (c.status === "D") { deleted++; continue; }
+    if (files.length < cap) files.push({ path, status: c.status }); else more++;
+  }
+  return { git, files, dirs: [...dirs], deleted, more };
+}

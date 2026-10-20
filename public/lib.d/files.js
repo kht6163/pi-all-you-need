@@ -2,7 +2,8 @@
 // public/app.d/files.js. GET /api/sessions/:id/tree?path= lists one folder (src/tree.ts); the browser keeps what it got
 // per folder and shows the open ones (treeRows). The open folders are remembered per session in this browser
 // (localStorage piayn.files.open.<sid>); Alt+E opens and closes the tile (filesShortcut, judged by e.code like the
-// other Alt shortcuts in lib.js shortcutAction).
+// other Alt shortcuts in lib.js shortcutAction). Stage 3.2d: the change marks (GET /tree/status, readTreeMarks, once per
+// tree load) and a reload in place after a run (a folder asked for again keeps showing its old entries meanwhile).
 "use strict";
 (function (root) {
   const api = root.PiaynLib;
@@ -12,6 +13,33 @@
   /** GET /tree for one folder of session `sid`: `path` relative to its folder ("" for the top); `all`: hidden ones too. */
   function treeUrl(sid, path, all) {
     return `/api/sessions/${encodeURIComponent(sid)}/tree?path=${encodeURIComponent(path || "")}${all ? "&all=1" : ""}`;
+  }
+  /** GET /tree/status (Stage 3.2d): the change marks of session `sid`'s folder. */
+  const treeStatusUrl = (sid) => `/api/sessions/${encodeURIComponent(sid)}/tree/status`;
+  /** The statuses a mark shows (the Changes view's: lib.js CHANGE_STATUS; D has no row in the tree). */
+  const TREE_MARK_STATUS = ["M", "A", "R", "??"];
+  /**
+   * A /tree/status answer (src/tree.ts TreeMarks) as the tree reads it: { files: Map path -> status, dirs: Set (folders
+   * holding a change), deleted, more }; anything malformed left out (null for no answer, or a folder outside git).
+   */
+  function readTreeMarks(r) {
+    if (!r || typeof r !== "object" || !r.git) return null;
+    const files = new Map(), dirs = new Set();
+    for (const f of Array.isArray(r.files) ? r.files : []) if (f && typeof f.path === "string" && f.path && TREE_MARK_STATUS.includes(f.status)) files.set(f.path, f.status);
+    for (const d of Array.isArray(r.dirs) ? r.dirs : []) if (typeof d === "string" && d) dirs.add(d);
+    const n = (x) => (Number.isInteger(x) && x > 0 ? x : 0);
+    return { files, dirs, deleted: n(r.deleted), more: n(r.more) };
+  }
+  /**
+   * What the line under the tree's meta says about the marks (the #ft-gone button, which opens the Changes view): the
+   * deleted files (no row), and the changed paths left unmarked past the server's cap (`more`), as [i18n key, params]
+   * pairs; none for no marks.
+   */
+  function treeMarksNotes(marks) {
+    const out = [];
+    if (marks && marks.deleted > 0) out.push(["files.deleted", { count: marks.deleted }]);
+    if (marks && marks.more > 0) out.push(["files.marksMore", { count: marks.more }]);
+    return out;
   }
   /** A folder's child path ("" is the top). */
   const treeJoin = (dir, name) => (dir ? `${dir}/${name}` : name);
@@ -39,13 +67,13 @@
   /**
    * The rows the tree shows, top to bottom: the entries of `path` (default the top) and, under each open folder, its
    * own rows. `folders`: Map path -> { entries, truncated } once listed, { loading } while asked, { error } when it
-   * failed. A row: { kind: "entry", path, name, dir, link, ignored, masked, depth, open } or, for a folder's state,
+   * failed; one asked for again keeps its entries meanwhile ({ entries, loading } or, still to ask, { entries, stale }). A row: { kind: "entry", path, name, dir, link, ignored, masked, depth, open } or, for a folder's state,
    * { kind: "loading" | "error" | "more" | "empty", path (the folder), depth, error?, count? }. A link is never opened
    * as a folder here (the viewer opens it); a masked name has no path to ask for.
    */
   function treeRows(folders, open, path = "", depth = 0, out = []) {
     const f = folders.get(path);
-    if (!f || f.loading) { out.push({ kind: "loading", path, depth }); return out; }
+    if (!f || (f.loading && !f.entries)) { out.push({ kind: "loading", path, depth }); return out; }
     if (f.error) { out.push({ kind: "error", path, depth, error: f.error }); return out; }
     if (!f.entries.length) out.push({ kind: "empty", path, depth });
     for (const e of f.entries) {
@@ -56,9 +84,34 @@
     if (f.truncated) out.push({ kind: "more", path, depth, count: f.entries.length });
     return out;
   }
-  /** The open folders whose entries the tree shows but nobody has asked for yet (to list next). */
+  /**
+   * The folders the tree shows (the top and the open ones) that nobody has asked for yet, or that are to be asked for
+   * again (`stale`, a reload after a run), to list next; top first.
+   */
   function treeWanted(folders, open) {
-    return treeRows(folders, open).filter((r) => r.kind === "loading" && !(folders.get(r.path) || {}).loading).map((r) => r.path);
+    const shown = [""];
+    for (const r of treeRows(folders, open)) if (r.kind === "entry" && r.open) shown.push(r.path);
+    return shown.filter((p) => { const f = folders.get(p); return !f || (f.stale && !f.loading); });
+  }
+  /**
+   * Has a run of session `sid` ended since the last state (Stage 3.2d), so its files may have changed? As app.js
+   * syncChangesAfter reads the states: once idle again (no answer, no "!" command running: state.shell.running) after
+   * a busy state, or with a tool or command ("shell") entry newer than the last idle state's (a quick run's states can
+   * all arrive idle); also when its branch or worktree changed (a branch first known after a session opens is no
+   * change). `track`: the caller's object, kept between states (reset when `sid` changes).
+   */
+  function treeRunEnded(track, state, sid) {
+    if (!state || typeof state !== "object") return false;
+    if (track.sid !== sid) Object.assign(track, { sid, seen: null, busy: false, head: null, moved: false });
+    const head = { branch: typeof state.branch === "string" ? state.branch : null, worktree: JSON.stringify(state.worktree ?? null) }, was = track.head;
+    if (was && (head.worktree !== was.worktree || (was.branch !== null && head.branch !== null && head.branch !== was.branch))) track.moved = true;
+    if (!was || head.branch !== null || head.worktree !== was.worktree) track.head = head;
+    if (state.busy || (state.shell && state.shell.running)) { track.busy = true; return false; }
+    let top = 0;
+    for (const it of Array.isArray(state.items) ? state.items : []) if (it && (it.type === "tool" || it.type === "shell") && typeof it.entryId === "number") top = Math.max(top, it.entryId);
+    const ran = track.moved || (track.seen !== null ? top > track.seen : track.busy);
+    Object.assign(track, { seen: top, busy: false, moved: false });
+    return ran;
   }
   /**
    * Is this keydown Alt+E (the Files tile)? By e.code, so the layout and the Alt/Option character do not matter; not
@@ -72,5 +125,5 @@
   }
   api.registerShortcut("keys.sessions", "Alt E", "keys.files");
   api.registerErrors({ not_a_folder: "err.not_a_folder" });
-  Object.assign(api, { FILES_OPEN_MAX, treeUrl, treeJoin, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut });
+  Object.assign(api, { FILES_OPEN_MAX, treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeJoin, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,14 +1,17 @@
 // The Files tile's folder listing (Stage 3.1d, src/tree.ts, src/features/files-tree.ts): GET /api/sessions/:id/tree.
 // Confinement (relative paths only, no "..", no link out of the session's folder, a worktree session kept in its
 // worktree), hiding (outside git: dot entries and dependency folders; in git: what git ignores, and .git; .piayn at the
-// top), all=1, the entry cap, masked names. One stub server (PIAYN_STUB=1, random port, temp PIAYN_HOME and HOME) for
-// the file. Run:
+// top), all=1, the entry cap, masked names; the change marks GET /tree/status (Stage 3.2d: src/tree.ts treeMarks from
+// changes.ts changedPaths, one git status), also after a stub run writes a file. One stub server (PIAYN_STUB=1, random
+// port, temp PIAYN_HOME and HOME) for the file. Run:
 //   bun test tests/files-tree.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { TREE_ENTRIES, TreeError, treePath } from "../src/tree.ts";
+import { TREE_ENTRIES, TreeError, treeMarks, treePath } from "../src/tree.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, tool } from "./helpers/http.ts";
+import { fnBody } from "./helpers/source.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -31,6 +34,18 @@ describe("treePath (unit)", () => {
     expect(["..", "../x", "src/../..", "a/.."].map(code)).toEqual(Array(4).fill("403 outside_project"));
     // only a real tilde is refused: "~notes" (and "a/~b") are ordinary names
     expect([treePath("~notes"), treePath("~$tmp/x"), treePath("a/~b")]).toEqual(["~notes", "~$tmp/x", "a/~b"]);
+  });
+});
+
+describe("treeMarks (unit, Stage 3.2d)", () => {
+  test("a status per changed path; every folder above a change gets a dot (a deleted file's too); deleted counted, not listed; a nested repository is its folder; capped", () => {
+    const m = treeMarks(true, [{ path: "a.md", status: "M" }, { path: "src/deep/n.ts", status: "??" }, { path: "src/b.ts", status: "A" },
+      { path: "old/gone.txt", status: "D" }, { path: "inner/", status: "??" }, { path: "r2.txt", status: "R" }, { path: "", status: "M" }]);
+    expect(m).toEqual({ git: true, files: [{ path: "a.md", status: "M" }, { path: "src/deep/n.ts", status: "??" }, { path: "src/b.ts", status: "A" },
+      { path: "inner", status: "??" }, { path: "r2.txt", status: "R" }], dirs: ["src", "src/deep", "old"], deleted: 1, more: 0 });
+    const capped = treeMarks(true, [{ path: "a/1", status: "M" }, { path: "b/2", status: "M" }, { path: "c/3", status: "M" }, { path: "d/4", status: "D" }], 2);
+    expect([capped.files.length, capped.more, capped.dirs, capped.deleted]).toEqual([2, 1, ["a", "b"], 1]);
+    expect(treeMarks(false, [])).toEqual({ git: false, files: [], dirs: [], deleted: 0, more: 0 });
   });
 });
 
@@ -128,5 +143,47 @@ describe("GET /tree", () => {
     expect(names(top.j)).not.toContain(".piayn/");
     expect(names((await get(sid, "?all=1")).j)).toContain(".piayn/ (ignored)");
     expect(s.log()).not.toContain(SECRET);
+  }, 60000);
+
+  test.skipIf(!hasGit)("marks (Stage 3.2d): GET /tree/status lists M / A / ?? / R and the folders holding a change, counts the deleted files, masks secret paths; outside git none; a stub run's new file shows", async () => {
+    const M = join(tmp, "markproj");
+    for (const d of ["src", "old", "keep"]) mkdirSync(join(M, d), { recursive: true });
+    for (const f of ["tracked.md", "src/a.ts", "gone.txt", "old/x.txt", "keep/k.txt", "ren.txt"]) writeFileSync(join(M, f), `${f}\n`);
+    git(M, "init", "-q"); git(M, "add", "-A"); git(M, "commit", "-qm", "init");
+    writeFileSync(join(M, "tracked.md"), "changed\n");
+    writeFileSync(join(M, "src/added.ts"), "x\n"); git(M, "add", "src/added.ts");
+    mkdirSync(join(M, "newdir/sub"), { recursive: true }); writeFileSync(join(M, "newdir/sub/u.txt"), "x\n");
+    git(M, "rm", "-q", "gone.txt"); git(M, "rm", "-q", "old/x.txt");
+    git(M, "mv", "ren.txt", "ren2.txt");
+    mkdirSync(join(M, "inner")); git(join(M, "inner"), "init", "-q"); writeFileSync(join(M, "inner/i.txt"), "x");
+    writeFileSync(join(M, `key-${SECRET}.txt`), "x");
+    const sid = await session(M);
+    const r = await fetch(`${s.base}/api/sessions/${sid}/tree/status`);
+    expect(r.status).toBe(200);
+    const text = await r.text(), j = JSON.parse(text);
+    expect(text).not.toContain(SECRET);
+    const byPath = Object.fromEntries(j.files.map((f: any) => [f.path, f.status]));
+    expect(byPath).toEqual({ "tracked.md": "M", "src/added.ts": "A", "ren2.txt": "R", "newdir/sub/u.txt": "??", inner: "??", "key-[REDACTED].txt": "??" });
+    expect([...j.dirs].sort()).toEqual(["newdir", "newdir/sub", "old", "src"]);
+    expect([j.git, j.deleted, j.more]).toEqual([true, 2, 0]);
+    // a folder the tree lists by the same relative paths
+    expect(names((await get(sid, "?path=newdir/sub")).j)).toEqual(["u.txt"]);
+    // the session's own run: a file the agent writes is a new mark (the browser asks again when the run ends)
+    const c = client(s.base);
+    expect((await tool(c, sid, "write", { path: "keep/made.ts", content: "x\n" })).status).toBe("done");
+    const after = await (await fetch(`${s.base}/api/sessions/${sid}/tree/status`)).json() as any;
+    expect(after.files).toContainEqual({ path: "keep/made.ts", status: "??" });
+    expect(after.dirs).toContain("keep");
+    expect(names((await get(sid, "?path=keep")).j)).toEqual(["k.txt", "made.ts"]);
+    // outside git: no marks; the route takes GET only, and only the one sub
+    const plain = await session(join(tmp, "plain"));
+    expect(await (await fetch(`${s.base}/api/sessions/${plain}/tree/status`)).json()).toEqual({ git: false, files: [], dirs: [], deleted: 0, more: 0 });
+    expect((await fetch(`${s.base}/api/sessions/${sid}/tree/status`, { method: "POST", headers: J(), body: "{}" })).status).toBe(405);
+    expect((await fetch(`${s.base}/api/sessions/${sid}/tree/other`)).status).toBe(404);
+    expect((await fetch(`${s.base}/api/sessions/99999/tree/status`)).status).toBe(404);
+    // every request runs its own git status: none joins one that started earlier (it could predate a run's last write)
+    const route = fnBody(readFileSync(join(import.meta.dir, "../src/features/files-tree.ts"), "utf8"), "registerFilesTreeRoutes");
+    expect(route).toContain("const c = await changedPaths(target);");
+    expect(route).not.toMatch(/new Map|Looks\b/);
   }, 60000);
 });

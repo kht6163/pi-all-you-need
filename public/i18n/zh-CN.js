@@ -396,6 +396,10 @@
     "files.noMatch": "没有匹配的文件",
     "files.hidden": "{count} 个隐藏项(打开“隐藏项”查看)",
     "files.hiddenGit": "{count} 个隐藏或被 git 忽略的项(打开“隐藏项”查看)",
+    "files.dirChanged": "包含已更改的文件",
+    "files.deleted": "{count} 个已删除的文件",
+    "files.deletedOpen": "在“更改”中查看",
+    "files.marksMore": "另有 {count} 个更改未标记",
     "keys.files": "打开或关闭文件树",
     "err.not_a_folder": "不是文件夹",
 

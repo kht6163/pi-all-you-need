@@ -381,6 +381,39 @@ if (!CHROME) {
     await page.until(`document.getElementById("files").hidden && ${layers(0)}`, "the tile closed again");
   }, T);
 
+  // Stage 3.2d: the tile marks git changes (the project is a repository since the branch step: fdir/ is untracked); the
+  // agent's write and a "!!" command end runs, after which the open tree is listed again in place (fdir stays open); the
+  // deleted file's count opens the Changes view
+  test("files tile marks: U on an untracked file, a dot on its folder; a run's new file and a deleted file show without Refresh", async () => {
+    if (!Bun.which("git")) return;
+    const row = (p: string) => `[...document.querySelectorAll("#ft-tree .ft-row")].find((b) => b.dataset.path === ${JSON.stringify(p)})`;
+    const mark = (p: string) => `((${row(p)} || document.body).querySelector(".ft-st") || {}).textContent`;
+    await page.eval(`document.activeElement && document.activeElement.blur()`);
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "e", code: "KeyE", modifiers: 1, windowsVirtualKeyCode: 69 });
+    await page.until(`!document.getElementById("files").hidden && ${mark("fdir/f.txt")} === "U" && !!${row("fdir")}.querySelector(".ft-dot")`, "the marks");
+    expect(await page.eval(`[${row("fdir/f.txt")}.querySelector(".ft-st").getAttribute("aria-label"), document.getElementById("ft-gone").hidden]`)).toEqual([await page.eval(`PiaynI18n.t("changes.status.new")`), true]);
+    // the agent writes a file: when the run ends the open folder lists it, marked (no Refresh, fdir still open)
+    await page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(`STUB_TOOL:write ${JSON.stringify({ path: "fdir/g.txt", content: "g\n" })}`)}; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
+    await page.until(`${mark("fdir/g.txt")} === "U" && ${row("fdir")}.getAttribute("aria-expanded") === "true" && !document.querySelector("#ft-tree .ft-note")`, "the written file in the tree", 10000);
+    // a "!!" command deletes the committed file: its count shows, and opens the Changes view
+    // (the stream's idle state can come before the server lets a command start: its /state says when)
+    for (const end = Date.now() + 8000; ;) {
+      if (await page.eval(`fetch("/api/sessions/${sid}/state").then((r) => r.json()).then((j) => !j.busy && !j.items.some((i) => i.queued) && !busy && !sending)`)) break;
+      if (Date.now() > end) throw new Error("the session never went idle");
+      await Bun.sleep(20);
+    }
+    await page.eval(`(() => { const x = document.getElementById("text"); x.value = "!!rm e2e.txt"; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
+    await page.until(`!document.getElementById("ft-gone").hidden && !${row("e2e.txt")}`, "the deleted count", 10000);
+    expect(await page.eval(`document.getElementById("ft-gone").textContent`)).toBe(await page.eval(`PiaynI18n.t("files.deleted", { count: 1 })`));
+    await page.eval(`document.getElementById("ft-gone").click()`);
+    await page.until(`!document.getElementById("changes").hidden`, "the Changes view");
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("changes").hidden && !document.getElementById("files").hidden`, "Changes closed, the tile still open");
+    await page.eval(`document.getElementById("ft-close").click()`);
+    await page.until(`document.getElementById("files").hidden && ${layers(0)}`, "the tile closed");
+    expect(page.errors).toEqual([]);
+  }, T);
+
   // Stage 3.1b: the agent proposes a memory note (the stub calls remember); the header pill shows it waiting and opens
   // Settings > Memory on the session's project; Approve moves it to the approved notes and the pill goes
   test("memory: a proposal shows as the header pill; approved in Settings > Memory", async () => {

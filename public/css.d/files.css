@@ -43,10 +43,21 @@
 .ft-hit .ft-name{ flex:none; max-width:60%; }
 .ft-parent{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-muted); font-size:12px; text-align:right; }
 .ft-hit mark{ background:none; color:var(--accent); font-weight:600; }
+/* Stage 3.2d: a changed file's mark (the Changes view's letters and colors, app.css .ch-st), a folder holding a change
+   a dot, the deleted files' count (a link-like button under the meta line, it opens the Changes view) */
+.ft-st{ flex:none; margin-left:auto; min-width:2ch; text-align:center; font:700 12px/1 var(--font-mono); }
+.ft-st.M{ color:var(--warning); }
+.ft-st.A, .ft-st.new{ color:var(--diff-add-fg); }
+.ft-st.R{ color:var(--accent); }
+.ft-dot{ flex:none; width:6px; height:6px; margin:0 5px 0 auto; border-radius:50%; background:var(--warning); }
+.ft-gone{ align-self:flex-start; margin:0 var(--s-3) var(--s-1); padding:2px 0; border:0; background:none; color:var(--accent); font-size:12px; text-align:left; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
+.ft-gone[hidden]{ display:none; }
+.ft-gone:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; border-radius:var(--r-sm); }
 .ft-note{ padding:4px var(--s-2) 4px calc(var(--s-2) + var(--depth, 0) * 14px + 18px); font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .ft-note.err{ color:var(--danger); }
 @media (hover: none), (pointer: coarse){
   .ft-row, .ft-hit{ min-height:40px; }
+  .ft-gone{ min-height:32px; }
   .ft-head .icon-btn{ width:40px; height:40px; }
   .ft-q{ height:38px; font-size:16px; } /* 16px: no zoom on focus (iOS) */
 }

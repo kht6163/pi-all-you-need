@@ -417,6 +417,10 @@
     "files.noMatch": "일치하는 파일이 없어요",
     "files.hidden": "숨김 항목 {count}개 (숨김 표시로 보기)",
     "files.hiddenGit": "숨김·git 무시 항목 {count}개 (숨김 표시로 보기)",
+    "files.dirChanged": "안에 바뀐 파일이 있어요",
+    "files.deleted": "삭제된 파일 {count}개",
+    "files.deletedOpen": "변경 사항에서 보기",
+    "files.marksMore": "표시하지 못한 변경 {count}개",
     "keys.files": "파일 트리 열기·닫기",
     "err.not_a_folder": "폴더가 아니에요",
 

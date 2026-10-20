@@ -395,6 +395,10 @@
     "files.noMatch": "No matching files",
     "files.hidden": "{count, plural, one {# hidden entry} other {# hidden entries}} (turn on Hidden to see)",
     "files.hiddenGit": "{count, plural, one {# hidden or git-ignored entry} other {# hidden or git-ignored entries}} (turn on Hidden to see)",
+    "files.dirChanged": "Holds changed files",
+    "files.deleted": "{count, plural, one {# deleted file} other {# deleted files}}",
+    "files.deletedOpen": "See them in Changes",
+    "files.marksMore": "{count, plural, one {# more change not marked} other {# more changes not marked}}",
     "keys.files": "Open or close the file tree",
     "err.not_a_folder": "Not a folder",
 
