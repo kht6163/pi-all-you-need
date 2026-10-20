@@ -973,6 +973,716 @@ export async function serve(opts: ServeOptions) {
     return json(404, { error: "not found" });
   }
 
+  // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
+  // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches
+  // the path once, after the security preflight and the 413 / 415 / auth checks, which stay ahead of every route.
+  // Uploads and tool-result images keep their own stricter regexes in fetch() (matched before this table).
+  type SessionCtx = {
+    req: Request; srv: ReturnType<typeof Bun.serve>; url: URL;
+    /** The declared content-length (0 when absent). */
+    len: number;
+    smallJson: SmallJson; isValid: () => boolean; conv: any;
+    /** The session id as the URL spells it (hubs and logs use it; "07" opens session 7). */
+    id: string;
+    /** The verb the path named (one handler can take several). */
+    verb: string;
+    /** The trailing segment, already checked against the route's `sub`. */
+    sub?: string;
+    gone: () => Response;
+  };
+  /** undefined: the method (or method and sub) is not one the verb takes -> 405. */
+  type SessionHandler = (c: SessionCtx) => Promise<Response | undefined>;
+  type SessionRoute = { handle: SessionHandler; sub?: RegExp; subRequired?: boolean };
+  const sessionRoutes = new Map<string, SessionRoute>();
+  /**
+   * Registers verbs (lower case and "-") of /api/sessions/<id>/<verb>. sub: the trailing segments the verb takes
+   * (none when absent: a path with one is 404); subRequired: a path without one is 404. A bad shape is 404 "not found"
+   * before the session is looked up (as an unknown verb).
+   */
+  const sessionRoute = (verbs: string | string[], opts: { sub?: RegExp; subRequired?: boolean }, handle: SessionHandler) => {
+    for (const v of typeof verbs === "string" ? [verbs] : verbs) {
+      if (!/^[a-z-]+$/.test(v) || sessionRoutes.has(v)) throw new Error(`session route ${v}: invalid or registered twice`);
+      sessionRoutes.set(v, { handle, ...opts });
+    }
+  };
+  const ID_SUB = /^\d{1,15}$/; // a queue item / entry / schedule id
+  // The session's model: GET -> {model, thinkingLevel, modelSet, pinned, available}; POST {provider, modelId,
+  // thinkingLevel?} picks its own (the default no longer overwrites it), {follow: true} follows the default again.
+  sessionRoute("model", {}, async ({ req, conv, id, smallJson, gone }) => {
+    if (req.method !== "GET" && req.method !== "POST") return;
+    try {
+      if (req.method === "GET") return json(200, maskDeep(await sessionModelInfo(agent, conv, directory)));
+      const { body, error } = await smallJson(1024);
+      if (error) return error;
+      const r = await setSessionModel(agent, conv, body, directory);
+      log(`session ${id} model ${r.modelSet ? `${r.model?.provider}/${r.model?.modelId} (thinking ${r.thinkingLevel})` : "follows the default"}`);
+      return json(200, maskDeep({ ok: true, ...r }));
+    } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+  // The whole transcript as a Markdown download (src/export.ts; every entry, not the state's 400-item window,
+  // display-masked). Like an upload's image, a request another site starts (Sec-Fetch-Site other than same-origin /
+  // none) is refused: with auth off there is no cookie to stop a foreign page's link.
+  sessionRoute("export", {}, async ({ req, conv, id, gone }) => {
+    if (req.method !== "GET") return;
+    const sfs = req.headers.get("sec-fetch-site");
+    if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site export request" });
+    const p = projects.get(await sessionProject(agent, conv));
+    let title: string, markdown: string;
+    try { ({ title, markdown } = await exportSession(agent, conv, (await sessionWorktree(agent, conv))?.path ?? p?.path)); } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+    const name = exportFileName(title, id, true), utf8 = encodeURIComponent(exportFileName(title, id));
+    return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${utf8}` } });
+  });
+  // The file viewer (Stage 2.4a, src/view.ts): GET /view?path= -> a FileView of the session's file or folder (a
+  // relative path from the session's folder, its worktree if any; confined to the project root by realpath; text
+  // display-masked); GET /raw?path= -> an image's bytes (sniffed png/jpeg/gif/webp, never SVG), which an <img> loads:
+  // like an upload's thumbnail, a request another site starts (Sec-Fetch-Site) is refused.
+  sessionRoute(["view", "raw"], {}, async ({ req, url, conv, id, verb, gone }) => {
+    if (req.method !== "GET") return;
+    if (verb === "raw") {
+      const sfs = req.headers.get("sec-fetch-site");
+      if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
+    }
+    try {
+      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+      const target = { fs: sandboxes.get(p).fs, root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      const path = url.searchParams.get("path") ?? "";
+      if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
+      const img = await rawImage(target, path, (l) => log(`session ${id}: ${l}`));
+      if (!img) return json(404, { error: "no such image", code: "no_such_file" });
+      return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
+    } catch (e) {
+      if (e instanceof ViewError) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+  // The session folder's files for @ mentions (Stage 2.4c, src/files.ts): GET /files -> {files, truncated, version,
+  // source} (git ls-files in the project's sandbox, else a capped walk; kept a few seconds per folder). ?since=<version>
+  // -> {same: true, version} while the list is unchanged. ?q= (optional): only the paths holding q (any case), a
+  // prefilter for clients that do not want the whole list; the composer ranks the whole list itself (lib.js).
+  sessionRoute("files", {}, async ({ req, url, conv, gone }) => {
+    if (req.method !== "GET") return;
+    const q = url.searchParams.get("q") ?? "", since = url.searchParams.get("since");
+    if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
+    try {
+      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+      const cwd = (await sessionWorktree(agent, conv))?.path;
+      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: sandboxes.get(p), root: p.path, cwd });
+      if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
+      return json(200, maskDeep(filterFiles(list, q)));
+    } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+  // Prompt templates and skills of the session's folder and $PIAYN_HOME (Stage 2.5e, src/prompts.ts), for the composer's
+  // slash popup: GET /commands -> {commands: [{name, kind: template | skill, description, argumentHint?, source:
+  // project | global}]} (a skill's name is "skill:<name>"; display-masked). Sending "/name args" or
+  // "/skill:name text" expands it (POST /messages).
+  sessionRoute("commands", {}, async ({ req, conv, gone }) => {
+    if (req.method !== "GET") return;
+    try {
+      return json(200, maskDeep({ commands: commandRows(await sessionCommands(conv)) }));
+    } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+  // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git in the project's
+  // sandbox, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
+  // calls; also outside git). GET /changes -> {git, noCommits?, files: [{path, from?, status: M|A|D|R|??, added?,
+  // removed?, byPi, masked?}], more, piOnly: [{path, entryId, masked?}]} (paths display-masked; a masked one cannot be
+  // asked for). One look at a time per session (a second request shares it). GET /changes/diff?path= -> {path,
+  // status, diff, truncated} (git diff HEAD / --no-index for a new file, --no-ext-diff --no-textconv, at most
+  // MAX_DIFF bytes, display-masked). POST /changes/revert {path} -> {ok, path, kind: restored | deleted}: under the
+  // session lock, refused while the session works (409 session_busy); a transcript note tells the agent.
+  // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed.
+  sessionRoute("changes", { sub: /^(?:diff|revert)$/ }, async ({ req, url, len, smallJson, conv, id, sub, gone }) => {
+    if (!((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) return;
+    try {
+      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+      const target = { sb: sandboxes.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      if (sub === undefined) {
+        let look = changesLooks.get(id);
+        if (!look) {
+          look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
+          changesLooks.set(id, look);
+          look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
+        }
+        return json(200, await look);
+      }
+      if (sub === "diff") {
+        const d = await diffOf(target, url.searchParams.get("path"));
+        const shown = maskAllClipped(d.diff);
+        return json(200, { path: maskAll(d.path), status: d.status, diff: shown.text, truncated: d.truncated || shown.truncated });
+      }
+      if (len > 8192) return json(413, { error: "request too large" });
+      const { body, error } = await smallJson(8192);
+      if (error) return error;
+      const path = (body as any)?.path;
+      const kind = await withSessionLock(String(conv.id), async () => {
+        if (await sessionWorking(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
+        const kind = await revertFile(target, path);
+        await noteRevert(conv, path, kind);
+        return kind;
+      });
+      changesLooks.delete(id);
+      log(`session ${id}: reverted ${maskAll(String(path))} (${kind})`);
+      return json(200, { ok: true, path: maskAll(String(path)), kind });
+    } catch (e) {
+      if (e instanceof ChangesError) {
+        if (e.code === "git_failed") log(`session ${id}: changes: ${maskAll(e.message)}`);
+        return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
+      }
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+  // Earlier items than the state holds (agent.ts historyItems): ?before=<entryId> (items of older entries; omitted:
+  // from the newest), ?limit= (1..400, default 200). {items, hasMore}, masked and clipped like the state.
+  sessionRoute("history", {}, async ({ req, url, conv }) => {
+    if (req.method !== "GET") return;
+    const b = url.searchParams.get("before"), l = url.searchParams.get("limit");
+    if (b !== null && !/^[1-9]\d{0,14}$/.test(b)) return json(400, { error: "invalid before", code: "bad_before" });
+    if (l !== null && !(/^\d{1,3}$/.test(l) && Number(l) >= 1 && Number(l) <= MAX_HISTORY_LIMIT)) return json(400, { error: "invalid limit", code: "bad_limit" });
+    const stopped = await stoppedTasks(agent, conv);
+    const view = await conv.viewState(context);
+    const live = view.value?.docs?.["pi.live"];
+    view.dispose?.();
+    return json(200, await historyItems(conv, b === null ? undefined : Number(b), l === null ? undefined : Number(l), stopped, live));
+  });
+  // Find in session (Stage 2.5i, agent.ts searchSession): ?q= (1..200 characters once trimmed) over the session's whole
+  // stored history. {matches: [{entryId, type, n, snippet, from, len, at?, name?}], total}, newest first, at most 100,
+  // display-masked. The query is never logged (it can be anything the reader typed).
+  sessionRoute("search", {}, async ({ req, url, conv, gone }) => {
+    if (req.method !== "GET") return;
+    const q = (url.searchParams.get("q") ?? "").trim();
+    if (!q || q.length > MAX_SEARCH_QUERY) return json(400, { error: "invalid query", code: "bad_find_query", params: { max: MAX_SEARCH_QUERY } });
+    try { return json(200, await searchSession(agent, conv, q)); } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+  });
+  // The whole output of a clipped tool card (agent.ts toolResultText): {entryId, toolCallId, text, truncated}, masked,
+  // at most 1 MiB. 404 for an id that is not one of this session's tool results.
+  sessionRoute("entry", { sub: ID_SUB, subRequired: true }, async ({ req, conv, sub }) => {
+    if (req.method !== "GET") return;
+    const r = await toolResultText(conv, Number(sub));
+    if (!r) return json(404, { error: "no such tool result" });
+    return json(200, r);
+  });
+  sessionRoute("state", {}, async ({ req, conv }) => {
+    if (req.method !== "GET") return;
+    const stopped = await stoppedTasks(agent, conv);
+    const view = await conv.viewState(context);
+    const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
+    view.dispose?.();
+    const forkedFrom = await forkedFromInfo(agent, conv);
+    return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...await sessionPlan(agent, conv), ...await sessionGoal(agent, conv), ...await sessionSchedules(agent, conv), ...(forkedFrom ? { forkedFrom } : {}) });
+  });
+  sessionRoute("events", {}, async ({ req, srv, isValid, conv, id }) => {
+    if (req.method !== "GET") return;
+    srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
+    const enc = new TextEncoder();
+    let cleanup: (() => void) | undefined;
+    const stream = new ReadableStream({
+      async start(controller) {
+        let closed = false;
+        let detach: (() => void) | undefined;
+        let ping: ReturnType<typeof setInterval> | undefined;
+        const entry: Stream = { valid: isValid, sessionId: id, close: (ev) => close(ev), notify: (d, ev = "sessions") => { try { controller.enqueue(enc.encode(`event: ${ev}\ndata: ${d}\n\n`)); } catch { close(); } } };
+        const close = (ev = "logout") => {
+          if (closed) return;
+          closed = true;
+          clearInterval(ping);
+          streams.delete(entry);
+          detach?.();
+          try { controller.enqueue(enc.encode(`event: ${ev}\ndata: {}\n\n`)); } catch {}
+          try { controller.close(); } catch {}
+        };
+        cleanup = close;
+        const send = (s: string) => { try { controller.enqueue(enc.encode(`data: ${s}\n\n`)); } catch { close(); } };
+        req.signal.addEventListener("abort", () => close(), { once: true }); // (not `close`: the Event would become ev)
+        streams.add(entry);
+        if (goneIds.has(id)) { close("gone"); return; }
+        const d = await attach(id, conv, send);
+        if (closed) { d(); return; } // the client went away while the view was opening
+        detach = d;
+        entry.notify!(JSON.stringify(agent.activity.snapshot())); // what the list may have missed while this stream was down
+        ping = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch { close(); } }, 15_000);
+        if (req.signal.aborted) close();
+      },
+      cancel() { cleanup?.(); },
+    });
+    return new Response(stream, { headers: { ...SECURITY_HEADERS, "content-type": "text/event-stream; charset=utf-8", "cache-control": "private, no-store, no-transform", "x-accel-buffering": "no" } });
+  });
+  sessionRoute("messages", {}, async ({ req, conv, id, gone }) => {
+    if (req.method !== "POST") return;
+    const raw = await readBody(req, MAX_REQUEST_BODY);
+    if (raw === undefined) return json(413, { error: "request too large", code: "message_too_large" });
+    if (raw.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
+    // (so InputRejected below cannot happen over HTTP: 200 KB is far below the token-scan budget; see agent.ts. A
+    // typed template / skill's expansion is capped too: prompts.ts EXPANDED_MAX, 413 message_too_large)
+    let body: any;
+    try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON", code: "bad_json_body" }); }
+    // attachments: references to files uploaded before (POST /uploads); text may be empty when there are some
+    const atts = body?.attachments === undefined ? [] : body.attachments;
+    if (!Array.isArray(atts) || atts.length > 10 || !atts.every((a: any) => typeof a?.name === "string" && a.name.length <= 200 && (a.display === undefined || (typeof a.display === "string" && a.display.length <= 1024)))) {
+      return json(400, { error: atts?.length > 10 ? "at most 10 attachments per message" : "invalid attachments", code: Array.isArray(atts) && atts.length > 10 ? "too_many_attachments" : "bad_attachment" });
+    }
+    if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(400, { error: "text is required", code: "text_required" });
+    const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
+    // What happens when the session is busy (see WhenBusy in agent.ts). The default keeps the old behavior for every
+    // existing client (QA, curl); an idle session ignores it.
+    const whenBusy = body.whenBusy ?? "steer";
+    if (whenBusy !== "steer" && whenBusy !== "followUp") return json(400, { error: 'whenBusy must be "steer" or "followUp"' });
+    // No usable model: refused up front (pi-durable would otherwise end the run with "model not available"). The
+    // model is the session's own (POST /model) or the default; English messages, the web UI shows the codes in its
+    // own language (params.model for model_unavailable, params.provider for needs_sign_in).
+    let next: { provider: string; modelId: string } | undefined;
+    try {
+      const g = await modelGate(conv);
+      if (g.refuse) return g.refuse;
+      next = g.next;
+    } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+    let expanded: ReturnType<typeof expandCommand>;
+    try {
+      // re-checked and prepared now (exists, plain file, image sniffed again, image parts for a vision model), in
+      // the session's project (409 project_unavailable when its folder cannot be used)
+      // (a session in its worktree gets absolute paths: relative ones would resolve inside the worktree)
+      const prepared = atts.length ? await (await uploadsFor(conv)).forMessage(id, atts, await imageInput(agent, conv, next), !!(await sessionWorktree(agent, conv))) : undefined;
+      // a typed prompt template or skill is sent as the text it expands to (expandFor)
+      expanded = await expandFor(conv, body.text);
+      const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, whenBusy, prepared, next, agent.chooseNext, expanded);
+      return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
+    } catch (e) {
+      if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
+      if (e instanceof ProjectError) return codedError(e);
+      if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
+      if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+  });
+  // Stop. pi-durable's Conversation.abort also withdraws every queued message (steer and followUp; queued writes
+  // stay), so Stop discards the queue too; the UI says so. stopSession records the stopped task first (note "Stopped.").
+  // A Stop of a run also ends its goal loop (Stage 2.5j): a running check is killed and the goal dropped (with a note).
+  sessionRoute("abort", {}, async ({ req, conv, id }) => {
+    if (req.method !== "POST") return;
+    // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
+    let ran = false;
+    await stopSession(conv, async (task) => {
+      ran = true;
+      agent.cancelGoalCheck(String(conv.id));
+      for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
+    });
+    if (ran) {
+      const g = await clearGoal(conv, agent).catch(() => undefined);
+      if (g?.changed) { log(`session ${id} goal dropped by Stop`); await pushGoal(id); }
+    }
+    return json(200, { ok: true });
+  });
+  // Withdraw queued messages: one (/queue/<submission id>) or all (/queue) -> {withdrawn: n}; 0 for one id means it
+  // was already placed or withdrawn (not an error). DELETE is state-changing, so the global checks in fetch() apply
+  // (Origin required, application/json content-type, else 403/415). No body is read; anything over 1 KB is refused.
+  sessionRoute("queue", { sub: ID_SUB }, async ({ req, len, conv, sub }) => {
+    if (req.method !== "DELETE") return;
+    if (len > 1024) return json(413, { error: "request too large" });
+    let sid: number | undefined;
+    if (sub !== undefined) {
+      sid = Number(sub);
+      if (!Number.isSafeInteger(sid) || sid <= 0) return json(404, { error: "no such queued message" });
+    }
+    return json(200, { withdrawn: await withdrawQueued(conv, sid) });
+  });
+  // The session's context by hand (agent.ts compactSession / resetSession / setSessionInstructions; pi-pocket's
+  // compact, reset, setInstructions). POST bodies: the size caps are in bytes, generous over the character limits
+  // (a CJK character is 3 bytes, a JSON escape up to 6). Refusals are {error, code, params?} (ContextRefused).
+  // - compact {instructions?}: the send gate first (a summary is a model request); waits up to 2.5 s for the
+  //   outcome -> 200 {outcome: done|nothing|failed|aborted, error?}, else 202 {outcome: "started"} (the state's
+  //   compacting / compactionFailure follow it; `task` is the compaction's task id, compactionFailure.taskId when it
+  //   fails). 409 compacting while one runs.
+  // - reset {handoff?}: a new context, with the handoff as its first message. While busy: at the next boundary.
+  // - instructions: GET -> {text, masked} (display-masked; masked: parts are hidden, see setSessionInstructions);
+  //   POST {text} -> {ok, text} ("" clears them). 400 instructions_masked: an edit kept hidden parts.
+  sessionRoute(["compact", "reset", "instructions"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {
+    if (!((verb === "compact" || verb === "reset") && req.method === "POST" || verb === "instructions" && (req.method === "GET" || req.method === "POST"))) return;
+    try {
+      if (verb === "instructions" && req.method === "GET") return json(200, await sessionInstructions(conv));
+      const { body, error } = await smallJson(verb === "reset" ? 128 * 1024 : 64 * 1024);
+      if (error) return error;
+      if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_text" });
+      if (verb === "instructions") {
+        const text = await setSessionInstructions(conv, body.text);
+        log(`session ${id} instructions ${text ? `set (${text.length} chars)` : "cleared"}`);
+        return json(200, { ok: true, text });
+      }
+      if (verb === "reset") {
+        await resetSession(conv, body.handoff);
+        log(`session ${id} new context${typeof body.handoff === "string" && body.handoff.trim() ? " with a handoff note" : ""}`);
+        return json(200, { ok: true });
+      }
+      const g = await modelGate(conv);
+      if (g.refuse) return g.refuse;
+      const task = await compactSession(agent, conv, body.instructions);
+      log(`session ${id} compaction started (task ${task})`);
+      const r = await compactOutcome(agent, task);
+      return json(r.outcome === "started" ? 202 : 200, { ok: true, ...r, ...(r.outcome === "started" ? { task } : {}) });
+    } catch (e) {
+      if (e instanceof ContextRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+  });
+  // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
+  // body. Under the session lock: refused while the session works (409 session_busy: its tools would lose their
+  // folder), 404 no_worktree, 409 project_unavailable. The folder goes (forced: uncommitted changes in it too) and
+  // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
+  // -> 200 {ok, branch, session (the list row)}; 500 worktree_remove_failed (nothing changed in the session).
+  sessionRoute("worktree", {}, async ({ req, len, conv, id, gone }) => {
+    if (req.method !== "DELETE") return;
+    if (len > 1024) return json(413, { error: "request too large" });
+    try {
+      const wt = await withSessionLock(String(conv.id), async () => {
+        const wt = await sessionWorktree(agent, conv);
+        if (!wt) throw new WorktreeError(404, "no_worktree", "this session has no worktree");
+        if (await sessionWorking(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
+        const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+        try { await removeWorktree(sandboxes.get(p), p.path, wt); } catch (e: any) {
+          log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
+          throw new WorktreeError(500, "worktree_remove_failed", String(e?.message ?? e));
+        }
+        await detachWorktree(conv, p.path, wt);
+        return wt;
+      });
+      log(`session ${id}: worktree removed (branch ${maskAll(wt.branch)} kept)`);
+      return json(200, { ok: true, branch: maskAll(wt.branch), session: await sessionRow(agent, conv) });
+    } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+  // A new session branched off this one (POST /fork, /resend): made by `make` inside the project store's exclusive
+  // section (the project checked as for a new session: 409 project_unavailable), with worktree: its own git worktree
+  // made from this session's folder (its worktree while that folder exists, else the root), with the same lock,
+  // checks (before anything exists: 400 worktree_unavailable) and undo (the session deleted) as POST /api/sessions.
+  type Made = Awaited<ReturnType<typeof createWorktree>>;
+  const branchOff = async ({ req, srv, conv, id }: SessionCtx, pid: string, worktree: boolean, make: (p: Project) => Promise<any>): Promise<{ forked: any; made?: Made }> => {
+    const srcWt = await sessionWorktree(agent, conv);
+    const fromCwd = (p: { path: string }) => {
+      let ok = false;
+      try { ok = !!srcWt && statSync(srcWt.path).isDirectory() && srcWt.path.startsWith(p.path + "/"); } catch {}
+      return ok ? srcWt!.path : p.path;
+    };
+    if (worktree) {
+      srv.timeout(req, 0); // as POST /api/sessions: git and the copy may take minutes
+      const p = projects.resolveChecked(pid);
+      await checkWorktreeSupport(sandboxes.get(p), p.path);
+    }
+    const { forked, attached } = await projects.exclusive(async () => {
+      const p = projects.resolveChecked(pid);
+      const c = await make(p);
+      projects.touch(p.id);
+      const fid = String(c.id);
+      const attached = !worktree ? undefined : withSessionLock(fid, async (): Promise<Made> => {
+        let made: Made | undefined;
+        try {
+          made = await createWorktree(sandboxes.get(p), p.path, fid, fromCwd(p));
+          await attachWorktree(c, made.worktree, made.skipped.length);
+          return made;
+        } catch (e: any) {
+          if (made) await discardWorktree(sandboxes.get(p), p.path, made.worktree).catch(() => {});
+          await deleteSessionLocked(c).catch(() => {});
+          log(`session ${fid} (fork of ${id}): no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
+          if (e instanceof WorktreeError) throw e;
+          throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+        }
+      });
+      attached?.catch(() => {}); // awaited below
+      return { forked: c, attached };
+    });
+    return { forked, ...(attached ? { made: await attached } : {}) };
+  };
+  /** Undo a branch this request made (its send failed): the session deleted, its worktree and branch discarded. */
+  const undoFork = async (id: string, c: any, pid: string, made?: Made) => {
+    await deleteSession(c).catch(() => {});
+    closeStreamsOf(String(c.id));
+    if (made) {
+      try { const p = projects.resolveChecked(pid); await discardWorktree(sandboxes.get(p), p.path, made.worktree); }
+      catch (e: any) { log(`session ${c.id}: its worktree ${maskAll(made.worktree.path)} was not removed: ${maskAll(String(e?.message ?? e))}`); }
+    }
+    log(`session ${c.id} (resend of ${id}): the send failed; the session was deleted`);
+  };
+  /** The worktree part of a branch's answer: {worktree: {branch}, skipped?}, masked; nothing without a worktree. */
+  const madeJson = (made?: Made) => made ? { worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) } : {};
+  // Fork from an answer (Stage 2.3e; agent.ts forkSession): {entryId, worktree?} -> a new session of the same project
+  // whose history is this one's through that entry, titled "<title> (fork)", meta.forkedFrom. entryId: one of this
+  // session's stored answers that called no tools (400 bad_entry, 404 no_such_entry, 400 not_forkable). The project
+  // and worktree: branchOff. -> 201 {id, projectId, forkedFrom, worktree?, skipped?}.
+  sessionRoute("fork", {}, async (ctx) => {
+    const { req, smallJson, conv, id, gone } = ctx;
+    if (req.method !== "POST") return;
+    const { body, error } = await smallJson(1024);
+    if (error) return error;
+    const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+    if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
+    const entryId = typeof obj.entryId === "number" ? obj.entryId : NaN;
+    try {
+      await forkPoint(conv, entryId);
+      const pid = await sessionProject(agent, conv);
+      if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
+      const { forked, made } = await branchOff(ctx, pid, !!obj.worktree, (p) => forkSession(agent, conv, entryId, p));
+      const fid = String(forked.id), forkedFrom = { sessionId: id, entryId };
+      log(`session ${fid} forked from session ${id} at entry ${entryId}${made ? `, in a worktree on branch ${maskAll(made.worktree.branch)}` : ""}`);
+      return json(201, { id: fid, projectId: pid, forkedFrom, ...madeJson(made) });
+    } catch (e) {
+      if (e instanceof ForkRefused) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+  // Send a message again in a new session (Stage 2.3f; agent.ts resendPoint / branchSession; adapted from pi-pocket
+  // (MIT) commands.ts resend): {entryId, text?, model?, worktree?, requestId?}. entryId: one of this session's user
+  // messages, or an answer (Retry on its error / cut-off note: the newest user message before it); 400 bad_entry,
+  // 404 no_such_entry, 400 not_resendable. The new session forks just before that message (none of the history when
+  // it was the first) and is sent it: edited (text; unchanged or absent: as stored, with its attachments, 400
+  // text_masked / text_required / bad_text), to this session's model or to `model` ({provider, modelId,
+  // thinkingLevel?}, checked like POST /model: the fork's own model; the level defaults to this session's, clamped).
+  // Everything is checked before the fork exists: the text (sendMessage's scan, 400 input_unscannable), the model
+  // (the send gate's codes, as POST /messages), the attachments (re-read from the uploads folder of the session that
+  // sent them); a send refused after all deletes the fork it made (undoFork). This session is not changed (only its
+  // meta's resends). requestId (1-100 chars): a repeated request finds the fork made for it and sends nothing twice
+  // (the send carries the same requestId; overlapping repeats are serialised) -> 200 instead of 201. Title
+  // "<title> (edit)" / "(retry)". A typed template / skill (Stage 2.5e): sent again with its command (the stored
+  // expansion) unless edited; an edited "/name ..." is expanded again in this session's folder (expandFor; 413
+  // message_too_large), so the fork shows the command too.
+  // -> 201 {id, projectId, forkedFrom, edited, model?, worktree?, skipped?, images: {sent, skipped}}.
+  sessionRoute("resend", {}, async (ctx) => {
+    const { req, smallJson, conv, id, gone } = ctx;
+    if (req.method !== "POST") return;
+    const { body, error } = await smallJson(MAX_REQUEST_BODY);
+    if (error) return error;
+    const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+    if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
+    if (typeof obj.text === "string" && obj.text.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
+    if (obj.requestId !== undefined && (typeof obj.requestId !== "string" || !obj.requestId || obj.requestId.length > 100)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
+    if (obj.model !== undefined && (obj.model === null || typeof obj.model !== "object" || Array.isArray(obj.model))) return json(400, { error: "that model is not available; reload the list", code: "unknown_model" });
+    const entryId = typeof obj.entryId === "number" ? obj.entryId : NaN;
+    const requestId: string | undefined = obj.requestId;
+    try {
+      const point = await resendPoint(conv, entryId);
+      const { text, edited, command } = resendText(point, obj.text);
+      const expanded: Expanded | undefined = command ? { ...command, text } : edited ? await expandFor(conv, text) : undefined;
+      if (expanded) checkSendable(expanded.text); // (as resendText for the text: before the fork exists)
+      const pid = await sessionProject(agent, conv);
+      if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
+      // the model: the one asked for (the fork's own), else this session's next (the send gate, as POST /messages)
+      let own: { ref: { provider: string; modelId: string }; thinkingLevel: string } | undefined, next: { provider: string; modelId: string } | undefined;
+      if (obj.model) {
+        const level = obj.model.thinkingLevel ?? (await conv.agent(context))?.thinkingLevel;
+        own = await checkModelChoice(agent, { ...obj.model, thinkingLevel: typeof level === "string" ? level : undefined }, directory);
+        next = own.ref;
+      } else {
+        const g = await modelGate(conv);
+        if (g.refuse) return g.refuse;
+        next = g.next;
+      }
+      // a repeated request: its fork, which gets the same send again (pi-durable keeps one submission per requestId).
+      // The lookup and the fork's creating commit (which records the requestId) run under one lock per source and
+      // requestId: a repeat that overlaps the first (a double submit, a client retrying while the worktree is made)
+      // waits for it and finds its fork, instead of making a second one.
+      const fork = async () => {
+        const again = requestId !== undefined ? await resendFork(agent, conv, requestId) : undefined;
+        const absolute = again ? !!(await sessionWorktree(agent, again)) : !!obj.worktree;
+        const prepared = point.attachments.length ? await (await uploadsFor(conv)).forMessage(point.owner ?? id, point.attachments, await imageInput(agent, conv, next), absolute) : undefined;
+        if (again) return { again, forked: again, prepared };
+        const suffix = edited ? " (edit)" : " (retry)";
+        const b = await branchOff(ctx, pid, !!obj.worktree, (p) => branchSession(agent, conv, point.at, p, { suffix, ...(own ? { model: own } : {}), ...(requestId !== undefined ? { requestId } : {}) }));
+        return { ...b, prepared };
+      };
+      const { again, forked, made, prepared } = requestId !== undefined ? await withSessionLock(`resend:${id}:${requestId}`, fork) : await fork();
+      const fid = String(forked.id);
+      // the fork has its own model (own) or the source's choice: chooseNext picks under the lock, as POST /messages.
+      // A send refused after all (the checks above make that rare): a fork this request made goes again (no empty
+      // "(edit)" session left behind; the source's resends keep its id, which then finds no live session).
+      try {
+        await sendMessage(forked, expanded?.text ?? text, requestId, agent.thinkingLevel, "steer", prepared, own ? undefined : next, agent.chooseNext, expanded);
+      } catch (e) {
+        if (!again) await undoFork(id, forked, pid, made);
+        throw e;
+      }
+      const forkedFrom = { sessionId: id, entryId: point.at ?? 0 };
+      log(`session ${fid} ${again ? "(again) " : ""}resends message ${point.entryId} of session ${id}${edited ? " (edited)" : ""}${own ? ` to ${own.ref.provider}/${own.ref.modelId}` : ""}${made ? `, in a worktree on branch ${maskAll(made.worktree.branch)}` : ""}`);
+      const wt = again ? worktreeField({ worktree: await sessionWorktree(agent, again) }) : madeJson(made);
+      return json(again ? 200 : 201, maskDeep({
+        id: fid, projectId: pid, forkedFrom, edited, ...(own ? { model: own.ref } : {}), ...wt,
+        images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 },
+      }));
+    } catch (e) {
+      if (e instanceof ForkRefused) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
+      if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+  // Plan mode (Stage 2.5f, plan.ts; pi-pocket's setPlan / approvePlan): POST, 4 KB body.
+  // - {on: true|false} -> 200 {ok, on, changed, session (the list row), plan?}; the same value again changes nothing.
+  // - {approve: true, requestId?} -> plan mode goes off and PLAN_APPROVED is sent as the user's message (the send
+  //   gate first, as POST /messages) -> 202 {ok, approved: true, ...the send's answer}. 409 plan_off when plan mode
+  //   is not on (202 with that submission's id when the requestId's approval already went through: a retry), 409
+  //   session_busy while the session works (approve once the plan is there). A send that then fails turns plan mode
+  //   back on as it was (its `at` kept, so the plan is still there to approve).
+  // Every open stream of the session gets the new state (the hub's plan, pushed).
+  sessionRoute("plan", {}, async ({ req, smallJson, conv, id, gone }) => {
+    if (req.method !== "POST") return;
+    const { body, error } = await smallJson(4096);
+    if (error) return error;
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_plan" });
+    const approve = body.approve === true;
+    if (!approve && typeof body.on !== "boolean") return json(400, { error: "on must be true or false (or approve: true)", code: "bad_plan" });
+    const pushPlan = async (plan: { plan?: PlanState }) => {
+      for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) { const h = await p.catch(() => undefined); if (h) { h.plan = plan; h.push?.(); } }
+    };
+    try {
+      if (!approve) {
+        const r = await setPlanMode(conv, body.on, agent);
+        if (r.changed) { log(`session ${id} plan mode ${body.on ? "on" : "off"}`); await pushPlan(r.plan ? { plan: r.plan } : {}); }
+        return json(200, { ok: true, on: body.on, changed: r.changed, session: r.row, ...(r.plan ? { plan: r.plan } : {}) });
+      }
+      const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
+      // plan mode off: an approval sent again with the requestId of one that went through gets that one's answer
+      const planOff = async () => {
+        const done = requestId !== undefined ? await submittedRequest(conv, requestId) : undefined;
+        return done !== undefined ? json(202, { ok: true, approved: true, id: done }) : json(409, { error: "plan mode is not on", code: "plan_off" });
+      };
+      const prev = (await sessionPlan(agent, conv)).plan;
+      if (!prev) return await planOff();
+      if (await sessionWorking(conv)) return json(409, { error: "the session is working: approve the plan once it has answered", code: "session_busy" });
+      const g = await modelGate(conv);
+      if (g.refuse) return g.refuse;
+      const off = await setPlanMode(conv, false, agent);
+      if (!off.changed) return await planOff(); // a second approval raced this one
+      await pushPlan({});
+      let sent: any;
+      try { sent = await sendMessage(conv, PLAN_APPROVED, requestId, agent.thinkingLevel, "followUp", undefined, g.next, agent.chooseNext); }
+      catch (e) {
+        // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
+        const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);
+        if (back?.plan) await pushPlan({ plan: back.plan });
+        throw e;
+      }
+      log(`session ${id} plan approved`);
+      return json(202, { ok: true, approved: true, ...sent });
+    } catch (e) {
+      if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+  });
+  // "Done when" goal (Stage 2.5j, src/goals.ts; pi-pocket's setGoal / clearGoal): POST, 4 KB body.
+  // - {command} -> 200 {ok, goal, session (the list row)}: replaces any goal (checks from 0); checked after the agent's
+  //   next final answer. 400 bad_goal / input_unscannable / goal_secret, 413 text_too_long {max}. The display-masked
+  //   command (state.goal.command) sent back unchanged keeps the stored one; an edit keeping [REDACTED]: 400 goal_masked.
+  // - {clear: true} -> 200 {ok, changed, session}; changed false when there was none.
+  // Every open stream of the session gets the new state. The command is never logged (it may hold anything).
+  sessionRoute("goal", {}, async ({ req, smallJson, conv, id, gone }) => {
+    if (req.method !== "POST") return;
+    const { body, error } = await smallJson(4096);
+    if (error) return error;
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_goal" });
+    try {
+      if (body.clear === true) {
+        const r = await clearGoal(conv, agent);
+        if (r.changed) { log(`session ${id} goal dropped`); await pushGoal(id); }
+        return json(200, { ok: true, changed: r.changed, session: r.row });
+      }
+      const command = goalCommand(body.command);
+      const r = await setGoal(conv, command, agent);
+      log(`session ${id} goal set (${command.length} characters)`);
+      await pushGoal(id);
+      return json(200, { ok: true, goal: r.goal, session: r.row });
+    } catch (e) {
+      if (e instanceof GoalRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+  });
+  // Scheduled messages (Stage 2.5k, src/schedules.ts; pi-pocket's Schedules.add / cancel). /state and the SSE state
+  // carry them (schedules: [{id, text (display-masked), next, every?, zone, createdAt, runs}], soonest first).
+  // - POST /schedules {when, text?, zone?} (4 KB + the text) -> 201 {ok, schedule, schedules}: `when` starts with the
+  //   time (when.ts: in 30m, 7:00, tomorrow 9am, fri 17:30, every 2h, every weekday 8:00, ...), followed by the message
+  //   unless `text` is given; zone: the browser's time zone. 400 bad_schedule / bad_zone / bad_when / when_too_often
+  //   {min} / when_too_far / when_passed {at} / when_ambiguous / schedule_text_required / input_unscannable, 413
+  //   text_too_long {max}, 409 too_many_schedules {max}.
+  // - DELETE /schedules/<id> -> 200 {ok, schedules}; 404 no_such_schedule.
+  // Neither the text nor the time is logged (only the schedule's id and kind).
+  sessionRoute("schedules", { sub: ID_SUB }, async ({ req, len, smallJson, conv, id, sub, gone }) => {
+    if (req.method === "POST" && sub === undefined) {
+      const { body, error } = await smallJson(4096 + 4 * 4000);
+      if (error) return error;
+      if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_schedule" });
+      try {
+        const s = await addSchedule(agent, conv, scheduleRequest(body, agent.now()));
+        log(`session ${id} scheduled message ${s.id} set (${scheduleKind(s)})`);
+        await pushSchedules(id);
+        return json(201, { ok: true, schedule: s, ...await sessionSchedules(agent, conv) });
+      } catch (e) {
+        if (e instanceof ScheduleRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+        if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
+        if (e instanceof SessionGone) return gone();
+        throw e;
+      }
+    }
+    if (req.method === "DELETE" && sub !== undefined) {
+      if (len > 1024) return json(413, { error: "request too large" });
+      if (!(await cancelSchedule(agent, conv, String(Number(sub))))) return json(404, { error: "no such scheduled message", code: "no_such_schedule" });
+      log(`session ${id} scheduled message ${Number(sub)} cancelled`);
+      await pushSchedules(id);
+      return json(200, { ok: true, ...await sessionSchedules(agent, conv) });
+    }
+  });
+  // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
+  // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
+  sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {
+    if (req.method !== "POST") return;
+    const { body, error } = await smallJson(4096);
+    if (error) return error;
+    try {
+      if (verb === "rename") {
+        if (typeof body?.title !== "string") return json(400, { error: "title is required", code: "title_required" });
+        return json(200, { ok: true, session: await renameSession(conv, body.title, agent) });
+      }
+      if (verb === "archive") {
+        if (typeof body?.archived !== "boolean") return json(400, { error: "archived must be true or false" });
+        return json(200, { ok: true, session: await archiveSession(conv, body.archived, agent) });
+      }
+      // delete: hidden for good (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`;
+      // then its worktree folder goes (the branch stays)
+      const wt = await sessionWorktree(agent, conv), pid = await sessionProject(agent, conv);
+      await deleteSession(conv);
+      closeStreamsOf(id);
+      log(`session ${id} deleted`);
+      await dropWorktree(id, pid, wt);
+      return json(200, { ok: true });
+    } catch (e) {
+      if (e instanceof TitleInvalid) return json(400, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+  });
+
   let server: ReturnType<typeof Bun.serve>;
   // Stops what serve() started, in order. Shared by shutdown() and the failed Bun.serve below (started = false: there is
   // no server to stop yet, but resume has already restarted goal checks, title jobs and code-mode scripts).
@@ -1326,669 +2036,19 @@ export async function serve(opts: ServeOptions) {
         if (!img) return json(404, { error: "no such image" });
         return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
       }
-      // /queue takes an optional submission id (/queue/<sid>); no other verb takes a trailing segment. rename / archive /
-      // delete are POST verb suffixes like abort (no DELETE method for delete: same shape as every other action).
-      // /entry takes one: the entry id (/entry/<entryId>).
-      const m = /^\/api\/sessions\/(\d+)\/(events|messages|abort|state|queue|rename|archive|delete|model|compact|reset|instructions|export|worktree|history|search|entry|fork|resend|view|raw|files|changes|commands|plan|goal|schedules)(?:\/(\d{1,15}|diff|revert))?$/.exec(url.pathname);
-      // a suffix: the queue item / entry id (digits), or what of the Changes view (diff, revert)
-      const sub = m?.[3], isId = sub !== undefined && /^\d+$/.test(sub);
-      if (!m || (sub !== undefined && (isId ? m[2] !== "queue" && m[2] !== "entry" && m[2] !== "schedules" : m[2] !== "changes")) || (m[2] === "entry" && !isId)) return json(404, { error: "not found" });
+      // The session routes (sessionRoutes, registered above Bun.serve). An unknown verb or a trailing segment the verb
+      // does not take is 404 "not found" before the session is looked up; uploads / image paths that missed their own
+      // regex above land here too and find no verb.
+      const m = /^\/api\/sessions\/(\d+)\/([a-z-]+)(?:\/(.+))?$/.exec(url.pathname);
+      const route = m ? sessionRoutes.get(m[2]) : undefined;
+      const sub = m?.[3];
+      if (!m || !route || (sub === undefined ? route.subRequired : !route.sub?.test(sub))) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
       const id = m[1];
       const gone = () => json(404, { error: "no such session" }); // deleted between getSession and the action (SessionGone)
-
-      // The session's model: GET -> {model, thinkingLevel, modelSet, pinned, available}; POST {provider, modelId,
-      // thinkingLevel?} picks its own (the default no longer overwrites it), {follow: true} follows the default again.
-      if (m[2] === "model" && (req.method === "GET" || req.method === "POST")) {
-        try {
-          if (req.method === "GET") return json(200, maskDeep(await sessionModelInfo(agent, conv, directory)));
-          const { body, error } = await smallJson(1024);
-          if (error) return error;
-          const r = await setSessionModel(agent, conv, body, directory);
-          log(`session ${id} model ${r.modelSet ? `${r.model?.provider}/${r.model?.modelId} (thinking ${r.thinkingLevel})` : "follows the default"}`);
-          return json(200, maskDeep({ ok: true, ...r }));
-        } catch (e) {
-          if (e instanceof SessionGone) return gone();
-          return codedError(e);
-        }
-      }
-      // The whole transcript as a Markdown download (src/export.ts; every entry, not the state's 400-item window,
-      // display-masked). Like an upload's image, a request another site starts (Sec-Fetch-Site other than same-origin /
-      // none) is refused: with auth off there is no cookie to stop a foreign page's link.
-      if (m[2] === "export" && req.method === "GET") {
-        const sfs = req.headers.get("sec-fetch-site");
-        if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site export request" });
-        const p = projects.get(await sessionProject(agent, conv));
-        let title: string, markdown: string;
-        try { ({ title, markdown } = await exportSession(agent, conv, (await sessionWorktree(agent, conv))?.path ?? p?.path)); } catch (e) {
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-        const name = exportFileName(title, id, true), utf8 = encodeURIComponent(exportFileName(title, id));
-        return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${utf8}` } });
-      }
-      // The file viewer (Stage 2.4a, src/view.ts): GET /view?path= -> a FileView of the session's file or folder (a
-      // relative path from the session's folder, its worktree if any; confined to the project root by realpath; text
-      // display-masked); GET /raw?path= -> an image's bytes (sniffed png/jpeg/gif/webp, never SVG), which an <img> loads:
-      // like an upload's thumbnail, a request another site starts (Sec-Fetch-Site) is refused.
-      if ((m[2] === "view" || m[2] === "raw") && req.method === "GET") {
-        if (m[2] === "raw") {
-          const sfs = req.headers.get("sec-fetch-site");
-          if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
-        }
-        try {
-          const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-          const target = { fs: sandboxes.get(p).fs, root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
-          const path = url.searchParams.get("path") ?? "";
-          if (m[2] === "view") return json(200, maskDeep(await viewFile(target, path)));
-          const img = await rawImage(target, path, (l) => log(`session ${id}: ${l}`));
-          if (!img) return json(404, { error: "no such image", code: "no_such_file" });
-          return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
-        } catch (e) {
-          if (e instanceof ViewError) return json(e.status, { error: e.message, code: e.code });
-          if (e instanceof SessionGone) return gone();
-          return codedError(e);
-        }
-      }
-      // The session folder's files for @ mentions (Stage 2.4c, src/files.ts): GET /files -> {files, truncated, version,
-      // source} (git ls-files in the project's sandbox, else a capped walk; kept a few seconds per folder). ?since=<version>
-      // -> {same: true, version} while the list is unchanged. ?q= (optional): only the paths holding q (any case), a
-      // prefilter for clients that do not want the whole list; the composer ranks the whole list itself (lib.js).
-      if (m[2] === "files" && req.method === "GET") {
-        const q = url.searchParams.get("q") ?? "", since = url.searchParams.get("since");
-        if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
-        try {
-          const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-          const cwd = (await sessionWorktree(agent, conv))?.path;
-          const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: sandboxes.get(p), root: p.path, cwd });
-          if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
-          return json(200, maskDeep(filterFiles(list, q)));
-        } catch (e) {
-          if (e instanceof SessionGone) return gone();
-          return codedError(e);
-        }
-      }
-      // Prompt templates and skills of the session's folder and $PIAYN_HOME (Stage 2.5e, src/prompts.ts), for the composer's
-      // slash popup: GET /commands -> {commands: [{name, kind: template | skill, description, argumentHint?, source:
-      // project | global}]} (a skill's name is "skill:<name>"; display-masked). Sending "/name args" or
-      // "/skill:name text" expands it (POST /messages).
-      if (m[2] === "commands" && req.method === "GET") {
-        try {
-          return json(200, maskDeep({ commands: commandRows(await sessionCommands(conv)) }));
-        } catch (e) {
-          if (e instanceof SessionGone) return gone();
-          return codedError(e);
-        }
-      }
-      // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git in the project's
-      // sandbox, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
-      // calls; also outside git). GET /changes -> {git, noCommits?, files: [{path, from?, status: M|A|D|R|??, added?,
-      // removed?, byPi, masked?}], more, piOnly: [{path, entryId, masked?}]} (paths display-masked; a masked one cannot be
-      // asked for). One look at a time per session (a second request shares it). GET /changes/diff?path= -> {path,
-      // status, diff, truncated} (git diff HEAD / --no-index for a new file, --no-ext-diff --no-textconv, at most
-      // MAX_DIFF bytes, display-masked). POST /changes/revert {path} -> {ok, path, kind: restored | deleted}: under the
-      // session lock, refused while the session works (409 session_busy); a transcript note tells the agent.
-      // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed.
-      if (m[2] === "changes" && ((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) {
-        try {
-          const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-          const target = { sb: sandboxes.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
-          if (sub === undefined) {
-            let look = changesLooks.get(id);
-            if (!look) {
-              look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
-              changesLooks.set(id, look);
-              look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
-            }
-            return json(200, await look);
-          }
-          if (sub === "diff") {
-            const d = await diffOf(target, url.searchParams.get("path"));
-            const shown = maskAllClipped(d.diff);
-            return json(200, { path: maskAll(d.path), status: d.status, diff: shown.text, truncated: d.truncated || shown.truncated });
-          }
-          if (len > 8192) return json(413, { error: "request too large" });
-          const { body, error } = await smallJson(8192);
-          if (error) return error;
-          const path = (body as any)?.path;
-          const kind = await withSessionLock(String(conv.id), async () => {
-            if (await sessionWorking(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
-            const kind = await revertFile(target, path);
-            await noteRevert(conv, path, kind);
-            return kind;
-          });
-          changesLooks.delete(id);
-          log(`session ${id}: reverted ${maskAll(String(path))} (${kind})`);
-          return json(200, { ok: true, path: maskAll(String(path)), kind });
-        } catch (e) {
-          if (e instanceof ChangesError) {
-            if (e.code === "git_failed") log(`session ${id}: changes: ${maskAll(e.message)}`);
-            return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
-          }
-          if (e instanceof SessionGone) return gone();
-          return codedError(e);
-        }
-      }
-      // Earlier items than the state holds (agent.ts historyItems): ?before=<entryId> (items of older entries; omitted:
-      // from the newest), ?limit= (1..400, default 200). {items, hasMore}, masked and clipped like the state.
-      if (m[2] === "history" && req.method === "GET") {
-        const b = url.searchParams.get("before"), l = url.searchParams.get("limit");
-        if (b !== null && !/^[1-9]\d{0,14}$/.test(b)) return json(400, { error: "invalid before", code: "bad_before" });
-        if (l !== null && !(/^\d{1,3}$/.test(l) && Number(l) >= 1 && Number(l) <= MAX_HISTORY_LIMIT)) return json(400, { error: "invalid limit", code: "bad_limit" });
-        const stopped = await stoppedTasks(agent, conv);
-        const view = await conv.viewState(context);
-        const live = view.value?.docs?.["pi.live"];
-        view.dispose?.();
-        return json(200, await historyItems(conv, b === null ? undefined : Number(b), l === null ? undefined : Number(l), stopped, live));
-      }
-      // Find in session (Stage 2.5i, agent.ts searchSession): ?q= (1..200 characters once trimmed) over the session's whole
-      // stored history. {matches: [{entryId, type, n, snippet, from, len, at?, name?}], total}, newest first, at most 100,
-      // display-masked. The query is never logged (it can be anything the reader typed).
-      if (m[2] === "search" && req.method === "GET") {
-        const q = (url.searchParams.get("q") ?? "").trim();
-        if (!q || q.length > MAX_SEARCH_QUERY) return json(400, { error: "invalid query", code: "bad_find_query", params: { max: MAX_SEARCH_QUERY } });
-        try { return json(200, await searchSession(agent, conv, q)); } catch (e) {
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-      }
-      // The whole output of a clipped tool card (agent.ts toolResultText): {entryId, toolCallId, text, truncated}, masked,
-      // at most 1 MiB. 404 for an id that is not one of this session's tool results.
-      if (m[2] === "entry" && req.method === "GET") {
-        const r = await toolResultText(conv, Number(m[3]));
-        if (!r) return json(404, { error: "no such tool result" });
-        return json(200, r);
-      }
-      if (m[2] === "state" && req.method === "GET") {
-        const stopped = await stoppedTasks(agent, conv);
-        const view = await conv.viewState(context);
-        const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
-        view.dispose?.();
-        const forkedFrom = await forkedFromInfo(agent, conv);
-        return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...await sessionPlan(agent, conv), ...await sessionGoal(agent, conv), ...await sessionSchedules(agent, conv), ...(forkedFrom ? { forkedFrom } : {}) });
-      }
-      if (m[2] === "events" && req.method === "GET") {
-        srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
-        const enc = new TextEncoder();
-        let cleanup: (() => void) | undefined;
-        const stream = new ReadableStream({
-          async start(controller) {
-            let closed = false;
-            let detach: (() => void) | undefined;
-            let ping: ReturnType<typeof setInterval> | undefined;
-            const entry: Stream = { valid: isValid, sessionId: id, close: (ev) => close(ev), notify: (d, ev = "sessions") => { try { controller.enqueue(enc.encode(`event: ${ev}\ndata: ${d}\n\n`)); } catch { close(); } } };
-            const close = (ev = "logout") => {
-              if (closed) return;
-              closed = true;
-              clearInterval(ping);
-              streams.delete(entry);
-              detach?.();
-              try { controller.enqueue(enc.encode(`event: ${ev}\ndata: {}\n\n`)); } catch {}
-              try { controller.close(); } catch {}
-            };
-            cleanup = close;
-            const send = (s: string) => { try { controller.enqueue(enc.encode(`data: ${s}\n\n`)); } catch { close(); } };
-            req.signal.addEventListener("abort", () => close(), { once: true }); // (not `close`: the Event would become ev)
-            streams.add(entry);
-            if (goneIds.has(id)) { close("gone"); return; }
-            const d = await attach(id, conv, send);
-            if (closed) { d(); return; } // the client went away while the view was opening
-            detach = d;
-            entry.notify!(JSON.stringify(agent.activity.snapshot())); // what the list may have missed while this stream was down
-            ping = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch { close(); } }, 15_000);
-            if (req.signal.aborted) close();
-          },
-          cancel() { cleanup?.(); },
-        });
-        return new Response(stream, { headers: { ...SECURITY_HEADERS, "content-type": "text/event-stream; charset=utf-8", "cache-control": "private, no-store, no-transform", "x-accel-buffering": "no" } });
-      }
-      if (m[2] === "messages" && req.method === "POST") {
-        const raw = await readBody(req, MAX_REQUEST_BODY);
-        if (raw === undefined) return json(413, { error: "request too large", code: "message_too_large" });
-        if (raw.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
-        // (so InputRejected below cannot happen over HTTP: 200 KB is far below the token-scan budget; see agent.ts. A
-        // typed template / skill's expansion is capped too: prompts.ts EXPANDED_MAX, 413 message_too_large)
-        let body: any;
-        try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON", code: "bad_json_body" }); }
-        // attachments: references to files uploaded before (POST /uploads); text may be empty when there are some
-        const atts = body?.attachments === undefined ? [] : body.attachments;
-        if (!Array.isArray(atts) || atts.length > 10 || !atts.every((a: any) => typeof a?.name === "string" && a.name.length <= 200 && (a.display === undefined || (typeof a.display === "string" && a.display.length <= 1024)))) {
-          return json(400, { error: atts?.length > 10 ? "at most 10 attachments per message" : "invalid attachments", code: Array.isArray(atts) && atts.length > 10 ? "too_many_attachments" : "bad_attachment" });
-        }
-        if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(400, { error: "text is required", code: "text_required" });
-        const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
-        // What happens when the session is busy (see WhenBusy in agent.ts). The default keeps the old behavior for every
-        // existing client (QA, curl); an idle session ignores it.
-        const whenBusy = body.whenBusy ?? "steer";
-        if (whenBusy !== "steer" && whenBusy !== "followUp") return json(400, { error: 'whenBusy must be "steer" or "followUp"' });
-        // No usable model: refused up front (pi-durable would otherwise end the run with "model not available"). The
-        // model is the session's own (POST /model) or the default; English messages, the web UI shows the codes in its
-        // own language (params.model for model_unavailable, params.provider for needs_sign_in).
-        let next: { provider: string; modelId: string } | undefined;
-        try {
-          const g = await modelGate(conv);
-          if (g.refuse) return g.refuse;
-          next = g.next;
-        } catch (e) {
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-        let expanded: ReturnType<typeof expandCommand>;
-        try {
-          // re-checked and prepared now (exists, plain file, image sniffed again, image parts for a vision model), in
-          // the session's project (409 project_unavailable when its folder cannot be used)
-          // (a session in its worktree gets absolute paths: relative ones would resolve inside the worktree)
-          const prepared = atts.length ? await (await uploadsFor(conv)).forMessage(id, atts, await imageInput(agent, conv, next), !!(await sessionWorktree(agent, conv))) : undefined;
-          // a typed prompt template or skill is sent as the text it expands to (expandFor)
-          expanded = await expandFor(conv, body.text);
-          const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, whenBusy, prepared, next, agent.chooseNext, expanded);
-          return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
-        } catch (e) {
-          if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
-          if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
-          if (e instanceof ProjectError) return codedError(e);
-          if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
-          if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-      }
-      // Stop. pi-durable's Conversation.abort also withdraws every queued message (steer and followUp; queued writes
-      // stay), so Stop discards the queue too; the UI says so. stopSession records the stopped task first (note "Stopped.").
-      // A Stop of a run also ends its goal loop (Stage 2.5j): a running check is killed and the goal dropped (with a note).
-      if (m[2] === "abort" && req.method === "POST") {
-        // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
-        let ran = false;
-        await stopSession(conv, async (task) => {
-          ran = true;
-          agent.cancelGoalCheck(String(conv.id));
-          for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
-        });
-        if (ran) {
-          const g = await clearGoal(conv, agent).catch(() => undefined);
-          if (g?.changed) { log(`session ${id} goal dropped by Stop`); await pushGoal(id); }
-        }
-        return json(200, { ok: true });
-      }
-      // Withdraw queued messages: one (/queue/<submission id>) or all (/queue) -> {withdrawn: n}; 0 for one id means it
-      // was already placed or withdrawn (not an error). DELETE is state-changing, so the global checks above apply
-      // (Origin required, application/json content-type, else 403/415). No body is read; anything over 1 KB is refused.
-      if (m[2] === "queue" && req.method === "DELETE") {
-        if (len > 1024) return json(413, { error: "request too large" });
-        let sid: number | undefined;
-        if (m[3] !== undefined) {
-          sid = Number(m[3]);
-          if (!Number.isSafeInteger(sid) || sid <= 0) return json(404, { error: "no such queued message" });
-        }
-        return json(200, { withdrawn: await withdrawQueued(conv, sid) });
-      }
-      // The session's context by hand (agent.ts compactSession / resetSession / setSessionInstructions; pi-pocket's
-      // compact, reset, setInstructions). POST bodies: the size caps are in bytes, generous over the character limits
-      // (a CJK character is 3 bytes, a JSON escape up to 6). Refusals are {error, code, params?} (ContextRefused).
-      // - compact {instructions?}: the send gate first (a summary is a model request); waits up to 2.5 s for the
-      //   outcome -> 200 {outcome: done|nothing|failed|aborted, error?}, else 202 {outcome: "started"} (the state's
-      //   compacting / compactionFailure follow it; `task` is the compaction's task id, compactionFailure.taskId when it
-      //   fails). 409 compacting while one runs.
-      // - reset {handoff?}: a new context, with the handoff as its first message. While busy: at the next boundary.
-      // - instructions: GET -> {text, masked} (display-masked; masked: parts are hidden, see setSessionInstructions);
-      //   POST {text} -> {ok, text} ("" clears them). 400 instructions_masked: an edit kept hidden parts.
-      if ((m[2] === "compact" || m[2] === "reset") && req.method === "POST" || m[2] === "instructions" && (req.method === "GET" || req.method === "POST")) {
-        try {
-          if (m[2] === "instructions" && req.method === "GET") return json(200, await sessionInstructions(conv));
-          const { body, error } = await smallJson(m[2] === "reset" ? 128 * 1024 : 64 * 1024);
-          if (error) return error;
-          if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_text" });
-          if (m[2] === "instructions") {
-            const text = await setSessionInstructions(conv, body.text);
-            log(`session ${id} instructions ${text ? `set (${text.length} chars)` : "cleared"}`);
-            return json(200, { ok: true, text });
-          }
-          if (m[2] === "reset") {
-            await resetSession(conv, body.handoff);
-            log(`session ${id} new context${typeof body.handoff === "string" && body.handoff.trim() ? " with a handoff note" : ""}`);
-            return json(200, { ok: true });
-          }
-          const g = await modelGate(conv);
-          if (g.refuse) return g.refuse;
-          const task = await compactSession(agent, conv, body.instructions);
-          log(`session ${id} compaction started (task ${task})`);
-          const r = await compactOutcome(agent, task);
-          return json(r.outcome === "started" ? 202 : 200, { ok: true, ...r, ...(r.outcome === "started" ? { task } : {}) });
-        } catch (e) {
-          if (e instanceof ContextRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-      }
-      // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
-      // body. Under the session lock: refused while the session works (409 session_busy: its tools would lose their
-      // folder), 404 no_worktree, 409 project_unavailable. The folder goes (forced: uncommitted changes in it too) and
-      // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
-      // -> 200 {ok, branch, session (the list row)}; 500 worktree_remove_failed (nothing changed in the session).
-      if (m[2] === "worktree" && req.method === "DELETE") {
-        if (len > 1024) return json(413, { error: "request too large" });
-        try {
-          const wt = await withSessionLock(String(conv.id), async () => {
-            const wt = await sessionWorktree(agent, conv);
-            if (!wt) throw new WorktreeError(404, "no_worktree", "this session has no worktree");
-            if (await sessionWorking(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
-            const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-            try { await removeWorktree(sandboxes.get(p), p.path, wt); } catch (e: any) {
-              log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
-              throw new WorktreeError(500, "worktree_remove_failed", String(e?.message ?? e));
-            }
-            await detachWorktree(conv, p.path, wt);
-            return wt;
-          });
-          log(`session ${id}: worktree removed (branch ${maskAll(wt.branch)} kept)`);
-          return json(200, { ok: true, branch: maskAll(wt.branch), session: await sessionRow(agent, conv) });
-        } catch (e) {
-          if (e instanceof SessionGone) return gone();
-          return codedError(e);
-        }
-      }
-      // A new session branched off this one (POST /fork, /resend): made by `make` inside the project store's exclusive
-      // section (the project checked as for a new session: 409 project_unavailable), with worktree: its own git worktree
-      // made from this session's folder (its worktree while that folder exists, else the root), with the same lock,
-      // checks (before anything exists: 400 worktree_unavailable) and undo (the session deleted) as POST /api/sessions.
-      type Made = Awaited<ReturnType<typeof createWorktree>>;
-      const branchOff = async (pid: string, worktree: boolean, make: (p: Project) => Promise<any>): Promise<{ forked: any; made?: Made }> => {
-        const srcWt = await sessionWorktree(agent, conv);
-        const fromCwd = (p: { path: string }) => {
-          let ok = false;
-          try { ok = !!srcWt && statSync(srcWt.path).isDirectory() && srcWt.path.startsWith(p.path + "/"); } catch {}
-          return ok ? srcWt!.path : p.path;
-        };
-        if (worktree) {
-          srv.timeout(req, 0); // as POST /api/sessions: git and the copy may take minutes
-          const p = projects.resolveChecked(pid);
-          await checkWorktreeSupport(sandboxes.get(p), p.path);
-        }
-        const { forked, attached } = await projects.exclusive(async () => {
-          const p = projects.resolveChecked(pid);
-          const c = await make(p);
-          projects.touch(p.id);
-          const fid = String(c.id);
-          const attached = !worktree ? undefined : withSessionLock(fid, async (): Promise<Made> => {
-            let made: Made | undefined;
-            try {
-              made = await createWorktree(sandboxes.get(p), p.path, fid, fromCwd(p));
-              await attachWorktree(c, made.worktree, made.skipped.length);
-              return made;
-            } catch (e: any) {
-              if (made) await discardWorktree(sandboxes.get(p), p.path, made.worktree).catch(() => {});
-              await deleteSessionLocked(c).catch(() => {});
-              log(`session ${fid} (fork of ${id}): no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
-              if (e instanceof WorktreeError) throw e;
-              throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
-            }
-          });
-          attached?.catch(() => {}); // awaited below
-          return { forked: c, attached };
-        });
-        return { forked, ...(attached ? { made: await attached } : {}) };
-      };
-      /** Undo a branch this request made (its send failed): the session deleted, its worktree and branch discarded. */
-      const undoFork = async (c: any, pid: string, made?: Made) => {
-        await deleteSession(c).catch(() => {});
-        closeStreamsOf(String(c.id));
-        if (made) {
-          try { const p = projects.resolveChecked(pid); await discardWorktree(sandboxes.get(p), p.path, made.worktree); }
-          catch (e: any) { log(`session ${c.id}: its worktree ${maskAll(made.worktree.path)} was not removed: ${maskAll(String(e?.message ?? e))}`); }
-        }
-        log(`session ${c.id} (resend of ${id}): the send failed; the session was deleted`);
-      };
-      /** The worktree part of a branch's answer: {worktree: {branch}, skipped?}, masked; nothing without a worktree. */
-      const madeJson = (made?: Made) => made ? { worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) } : {};
-      // Fork from an answer (Stage 2.3e; agent.ts forkSession): {entryId, worktree?} -> a new session of the same project
-      // whose history is this one's through that entry, titled "<title> (fork)", meta.forkedFrom. entryId: one of this
-      // session's stored answers that called no tools (400 bad_entry, 404 no_such_entry, 400 not_forkable). The project
-      // and worktree: branchOff. -> 201 {id, projectId, forkedFrom, worktree?, skipped?}.
-      if (m[2] === "fork" && req.method === "POST") {
-        const { body, error } = await smallJson(1024);
-        if (error) return error;
-        const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
-        if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
-        const entryId = typeof obj.entryId === "number" ? obj.entryId : NaN;
-        try {
-          await forkPoint(conv, entryId);
-          const pid = await sessionProject(agent, conv);
-          if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
-          const { forked, made } = await branchOff(pid, !!obj.worktree, (p) => forkSession(agent, conv, entryId, p));
-          const fid = String(forked.id), forkedFrom = { sessionId: id, entryId };
-          log(`session ${fid} forked from session ${id} at entry ${entryId}${made ? `, in a worktree on branch ${maskAll(made.worktree.branch)}` : ""}`);
-          return json(201, { id: fid, projectId: pid, forkedFrom, ...madeJson(made) });
-        } catch (e) {
-          if (e instanceof ForkRefused) return json(e.status, { error: e.message, code: e.code });
-          if (e instanceof SessionGone) return gone();
-          return codedError(e);
-        }
-      }
-      // Send a message again in a new session (Stage 2.3f; agent.ts resendPoint / branchSession; adapted from pi-pocket
-      // (MIT) commands.ts resend): {entryId, text?, model?, worktree?, requestId?}. entryId: one of this session's user
-      // messages, or an answer (Retry on its error / cut-off note: the newest user message before it); 400 bad_entry,
-      // 404 no_such_entry, 400 not_resendable. The new session forks just before that message (none of the history when
-      // it was the first) and is sent it: edited (text; unchanged or absent: as stored, with its attachments, 400
-      // text_masked / text_required / bad_text), to this session's model or to `model` ({provider, modelId,
-      // thinkingLevel?}, checked like POST /model: the fork's own model; the level defaults to this session's, clamped).
-      // Everything is checked before the fork exists: the text (sendMessage's scan, 400 input_unscannable), the model
-      // (the send gate's codes, as POST /messages), the attachments (re-read from the uploads folder of the session that
-      // sent them); a send refused after all deletes the fork it made (undoFork). This session is not changed (only its
-      // meta's resends). requestId (1-100 chars): a repeated request finds the fork made for it and sends nothing twice
-      // (the send carries the same requestId; overlapping repeats are serialised) -> 200 instead of 201. Title
-      // "<title> (edit)" / "(retry)". A typed template / skill (Stage 2.5e): sent again with its command (the stored
-      // expansion) unless edited; an edited "/name ..." is expanded again in this session's folder (expandFor; 413
-      // message_too_large), so the fork shows the command too.
-      // -> 201 {id, projectId, forkedFrom, edited, model?, worktree?, skipped?, images: {sent, skipped}}.
-      if (m[2] === "resend" && req.method === "POST") {
-        const { body, error } = await smallJson(MAX_REQUEST_BODY);
-        if (error) return error;
-        const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
-        if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
-        if (typeof obj.text === "string" && obj.text.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
-        if (obj.requestId !== undefined && (typeof obj.requestId !== "string" || !obj.requestId || obj.requestId.length > 100)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
-        if (obj.model !== undefined && (obj.model === null || typeof obj.model !== "object" || Array.isArray(obj.model))) return json(400, { error: "that model is not available; reload the list", code: "unknown_model" });
-        const entryId = typeof obj.entryId === "number" ? obj.entryId : NaN;
-        const requestId: string | undefined = obj.requestId;
-        try {
-          const point = await resendPoint(conv, entryId);
-          const { text, edited, command } = resendText(point, obj.text);
-          const expanded: Expanded | undefined = command ? { ...command, text } : edited ? await expandFor(conv, text) : undefined;
-          if (expanded) checkSendable(expanded.text); // (as resendText for the text: before the fork exists)
-          const pid = await sessionProject(agent, conv);
-          if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
-          // the model: the one asked for (the fork's own), else this session's next (the send gate, as POST /messages)
-          let own: { ref: { provider: string; modelId: string }; thinkingLevel: string } | undefined, next: { provider: string; modelId: string } | undefined;
-          if (obj.model) {
-            const level = obj.model.thinkingLevel ?? (await conv.agent(context))?.thinkingLevel;
-            own = await checkModelChoice(agent, { ...obj.model, thinkingLevel: typeof level === "string" ? level : undefined }, directory);
-            next = own.ref;
-          } else {
-            const g = await modelGate(conv);
-            if (g.refuse) return g.refuse;
-            next = g.next;
-          }
-          // a repeated request: its fork, which gets the same send again (pi-durable keeps one submission per requestId).
-          // The lookup and the fork's creating commit (which records the requestId) run under one lock per source and
-          // requestId: a repeat that overlaps the first (a double submit, a client retrying while the worktree is made)
-          // waits for it and finds its fork, instead of making a second one.
-          const fork = async () => {
-            const again = requestId !== undefined ? await resendFork(agent, conv, requestId) : undefined;
-            const absolute = again ? !!(await sessionWorktree(agent, again)) : !!obj.worktree;
-            const prepared = point.attachments.length ? await (await uploadsFor(conv)).forMessage(point.owner ?? id, point.attachments, await imageInput(agent, conv, next), absolute) : undefined;
-            if (again) return { again, forked: again, prepared };
-            const suffix = edited ? " (edit)" : " (retry)";
-            const b = await branchOff(pid, !!obj.worktree, (p) => branchSession(agent, conv, point.at, p, { suffix, ...(own ? { model: own } : {}), ...(requestId !== undefined ? { requestId } : {}) }));
-            return { ...b, prepared };
-          };
-          const { again, forked, made, prepared } = requestId !== undefined ? await withSessionLock(`resend:${id}:${requestId}`, fork) : await fork();
-          const fid = String(forked.id);
-          // the fork has its own model (own) or the source's choice: chooseNext picks under the lock, as POST /messages.
-          // A send refused after all (the checks above make that rare): a fork this request made goes again (no empty
-          // "(edit)" session left behind; the source's resends keep its id, which then finds no live session).
-          try {
-            await sendMessage(forked, expanded?.text ?? text, requestId, agent.thinkingLevel, "steer", prepared, own ? undefined : next, agent.chooseNext, expanded);
-          } catch (e) {
-            if (!again) await undoFork(forked, pid, made);
-            throw e;
-          }
-          const forkedFrom = { sessionId: id, entryId: point.at ?? 0 };
-          log(`session ${fid} ${again ? "(again) " : ""}resends message ${point.entryId} of session ${id}${edited ? " (edited)" : ""}${own ? ` to ${own.ref.provider}/${own.ref.modelId}` : ""}${made ? `, in a worktree on branch ${maskAll(made.worktree.branch)}` : ""}`);
-          const wt = again ? worktreeField({ worktree: await sessionWorktree(agent, again) }) : madeJson(made);
-          return json(again ? 200 : 201, maskDeep({
-            id: fid, projectId: pid, forkedFrom, edited, ...(own ? { model: own.ref } : {}), ...wt,
-            images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 },
-          }));
-        } catch (e) {
-          if (e instanceof ForkRefused) return json(e.status, { error: e.message, code: e.code });
-          if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
-          if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
-          if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
-          if (e instanceof SessionGone) return gone();
-          return codedError(e);
-        }
-      }
-      // Plan mode (Stage 2.5f, plan.ts; pi-pocket's setPlan / approvePlan): POST, 4 KB body.
-      // - {on: true|false} -> 200 {ok, on, changed, session (the list row), plan?}; the same value again changes nothing.
-      // - {approve: true, requestId?} -> plan mode goes off and PLAN_APPROVED is sent as the user's message (the send
-      //   gate first, as POST /messages) -> 202 {ok, approved: true, ...the send's answer}. 409 plan_off when plan mode
-      //   is not on (202 with that submission's id when the requestId's approval already went through: a retry), 409
-      //   session_busy while the session works (approve once the plan is there). A send that then fails turns plan mode
-      //   back on as it was (its `at` kept, so the plan is still there to approve).
-      // Every open stream of the session gets the new state (the hub's plan, pushed).
-      if (m[2] === "plan" && req.method === "POST") {
-        const { body, error } = await smallJson(4096);
-        if (error) return error;
-        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_plan" });
-        const approve = body.approve === true;
-        if (!approve && typeof body.on !== "boolean") return json(400, { error: "on must be true or false (or approve: true)", code: "bad_plan" });
-        const pushPlan = async (plan: { plan?: PlanState }) => {
-          for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) { const h = await p.catch(() => undefined); if (h) { h.plan = plan; h.push?.(); } }
-        };
-        try {
-          if (!approve) {
-            const r = await setPlanMode(conv, body.on, agent);
-            if (r.changed) { log(`session ${id} plan mode ${body.on ? "on" : "off"}`); await pushPlan(r.plan ? { plan: r.plan } : {}); }
-            return json(200, { ok: true, on: body.on, changed: r.changed, session: r.row, ...(r.plan ? { plan: r.plan } : {}) });
-          }
-          const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
-          // plan mode off: an approval sent again with the requestId of one that went through gets that one's answer
-          const planOff = async () => {
-            const done = requestId !== undefined ? await submittedRequest(conv, requestId) : undefined;
-            return done !== undefined ? json(202, { ok: true, approved: true, id: done }) : json(409, { error: "plan mode is not on", code: "plan_off" });
-          };
-          const prev = (await sessionPlan(agent, conv)).plan;
-          if (!prev) return await planOff();
-          if (await sessionWorking(conv)) return json(409, { error: "the session is working: approve the plan once it has answered", code: "session_busy" });
-          const g = await modelGate(conv);
-          if (g.refuse) return g.refuse;
-          const off = await setPlanMode(conv, false, agent);
-          if (!off.changed) return await planOff(); // a second approval raced this one
-          await pushPlan({});
-          let sent: any;
-          try { sent = await sendMessage(conv, PLAN_APPROVED, requestId, agent.thinkingLevel, "followUp", undefined, g.next, agent.chooseNext); }
-          catch (e) {
-            // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
-            const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);
-            if (back?.plan) await pushPlan({ plan: back.plan });
-            throw e;
-          }
-          log(`session ${id} plan approved`);
-          return json(202, { ok: true, approved: true, ...sent });
-        } catch (e) {
-          if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-      }
-      // "Done when" goal (Stage 2.5j, src/goals.ts; pi-pocket's setGoal / clearGoal): POST, 4 KB body.
-      // - {command} -> 200 {ok, goal, session (the list row)}: replaces any goal (checks from 0); checked after the agent's
-      //   next final answer. 400 bad_goal / input_unscannable / goal_secret, 413 text_too_long {max}. The display-masked
-      //   command (state.goal.command) sent back unchanged keeps the stored one; an edit keeping [REDACTED]: 400 goal_masked.
-      // - {clear: true} -> 200 {ok, changed, session}; changed false when there was none.
-      // Every open stream of the session gets the new state. The command is never logged (it may hold anything).
-      if (m[2] === "goal" && req.method === "POST") {
-        const { body, error } = await smallJson(4096);
-        if (error) return error;
-        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_goal" });
-        try {
-          if (body.clear === true) {
-            const r = await clearGoal(conv, agent);
-            if (r.changed) { log(`session ${id} goal dropped`); await pushGoal(id); }
-            return json(200, { ok: true, changed: r.changed, session: r.row });
-          }
-          const command = goalCommand(body.command);
-          const r = await setGoal(conv, command, agent);
-          log(`session ${id} goal set (${command.length} characters)`);
-          await pushGoal(id);
-          return json(200, { ok: true, goal: r.goal, session: r.row });
-        } catch (e) {
-          if (e instanceof GoalRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-      }
-      // Scheduled messages (Stage 2.5k, src/schedules.ts; pi-pocket's Schedules.add / cancel). /state and the SSE state
-      // carry them (schedules: [{id, text (display-masked), next, every?, zone, createdAt, runs}], soonest first).
-      // - POST /schedules {when, text?, zone?} (4 KB + the text) -> 201 {ok, schedule, schedules}: `when` starts with the
-      //   time (when.ts: in 30m, 7:00, tomorrow 9am, fri 17:30, every 2h, every weekday 8:00, ...), followed by the message
-      //   unless `text` is given; zone: the browser's time zone. 400 bad_schedule / bad_zone / bad_when / when_too_often
-      //   {min} / when_too_far / when_passed {at} / when_ambiguous / schedule_text_required / input_unscannable, 413
-      //   text_too_long {max}, 409 too_many_schedules {max}.
-      // - DELETE /schedules/<id> -> 200 {ok, schedules}; 404 no_such_schedule.
-      // Neither the text nor the time is logged (only the schedule's id and kind).
-      if (m[2] === "schedules" && req.method === "POST" && sub === undefined) {
-        const { body, error } = await smallJson(4096 + 4 * 4000);
-        if (error) return error;
-        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_schedule" });
-        try {
-          const s = await addSchedule(agent, conv, scheduleRequest(body, agent.now()));
-          log(`session ${id} scheduled message ${s.id} set (${scheduleKind(s)})`);
-          await pushSchedules(id);
-          return json(201, { ok: true, schedule: s, ...await sessionSchedules(agent, conv) });
-        } catch (e) {
-          if (e instanceof ScheduleRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
-          if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-      }
-      if (m[2] === "schedules" && req.method === "DELETE" && isId) {
-        if (len > 1024) return json(413, { error: "request too large" });
-        if (!(await cancelSchedule(agent, conv, String(Number(sub))))) return json(404, { error: "no such scheduled message", code: "no_such_schedule" });
-        log(`session ${id} scheduled message ${Number(sub)} cancelled`);
-        await pushSchedules(id);
-        return json(200, { ok: true, ...await sessionSchedules(agent, conv) });
-      }
-      // Rename / archive / delete: POST, so the global checks above apply (Origin required -> 403, application/json ->
-      // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
-      if ((m[2] === "rename" || m[2] === "archive" || m[2] === "delete") && req.method === "POST") {
-        const { body, error } = await smallJson(4096);
-        if (error) return error;
-        try {
-          if (m[2] === "rename") {
-            if (typeof body?.title !== "string") return json(400, { error: "title is required", code: "title_required" });
-            return json(200, { ok: true, session: await renameSession(conv, body.title, agent) });
-          }
-          if (m[2] === "archive") {
-            if (typeof body?.archived !== "boolean") return json(400, { error: "archived must be true or false" });
-            return json(200, { ok: true, session: await archiveSession(conv, body.archived, agent) });
-          }
-          // delete: hidden for good (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`;
-          // then its worktree folder goes (the branch stays)
-          const wt = await sessionWorktree(agent, conv), pid = await sessionProject(agent, conv);
-          await deleteSession(conv);
-          closeStreamsOf(id);
-          log(`session ${id} deleted`);
-          await dropWorktree(id, pid, wt);
-          return json(200, { ok: true });
-        } catch (e) {
-          if (e instanceof TitleInvalid) return json(400, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
-          if (e instanceof SessionGone) return gone();
-          throw e;
-        }
-      }
+      const res = await route.handle({ req, srv, url, len, smallJson, isValid, conv, id, verb: m[2], sub, gone });
+      if (res) return res;
       return json(405, { error: "method not allowed" });
     },
     error(e) {
