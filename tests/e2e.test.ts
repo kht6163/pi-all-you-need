@@ -7,8 +7,9 @@
 // with one fragment in each of app.d / lib.d / css.d (Stage 3.0h, PIAYN_PUBLIC_DIR): they load, and boot runs after the
 // app.d fragment; the app.d one also registers a launcher entry, a session and a project header menu item (and a
 // hidden one the keys skip) and a submit handler (Stage 3.0o hooks), which show and run; deleting the open session runs
-// its sessionForget / sessionClose handlers and resets the page, and the login form runs its overlaysClose one after the
-// launcher closed (Stage 3.0p); its stream handlers (App.onSse, Stage 3.0r) run on the stream they were registered for:
+// its sessionForget / sessionClose handlers and resets the page (Stage 3.0p), and its overlay (App.overlay, Stage 3.0s)
+// is closed on the occasions it declared: a hash change, a dialog opening and the login form (after the launcher); its
+// stream handlers (App.onSse, Stage 3.0r) run on the stream they were registered for:
 // the list's feed at load and after the delete, the session's stream while the session is open. Skipped when there is
 // no Chrome (CHROME_BIN).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -46,7 +47,8 @@ if (!CHROME) {
     "app.d/zz-e2e.js": '"use strict";\nconst e2eFetches = [];\nconst e2eFetch = window.fetch;\nwindow.fetch = (url, init) => { e2eFetches.push(String(url)); return e2eFetch(url, init); };\n'
       + "const e2eRan = [];\n"
       + "const e2eSse = [];\n"
-      + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp, ran: e2eRan, sse: e2eSse };\n"
+      + "const e2eClosed = [];\n"
+      + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp, ran: e2eRan, sse: e2eSse, closed: e2eClosed };\n"
       // (Stage 3.0r: handlers of the streams' `sessions` event, which each stream sends first when it opens: one on both
       // streams says which it ran on, one on each stream alone runs right after it there)
       + 'App.onSse("sessions", (ev) => e2eSse.push(ev.target === events ? "session" : ev.target === listEvents ? "list" : "?"), { stream: "both", order: 15 });\n'
@@ -58,11 +60,12 @@ if (!CHROME) {
       + 'App.on("headMenu", (menu, p) => menu.item({ act: "e2e", icon: "plus", text: "e2e head item", run: (p) => e2eRan.push(`head:${p.id}`) }), 25);\n'
       + 'App.on("headMenu", (menu) => menu.item({ act: "e2e-hidden", icon: "plus", text: "e2e hidden item", hidden: true, run: () => e2eRan.push("hidden") }), 5);\n'
       + 'App.on("submit", ({ value }) => value.startsWith("!") && e2eRan.push(`submit:${value}`) > 0, 50);\n'
-      // (Stage 3.0p: the session's end and the login form; current is already null in sessionClose's later handlers,
-      // the launcher already closed at overlaysClose's 45)
+      // (Stage 3.0p: the session's end; current is already null in sessionClose's later handlers)
       + 'App.on("sessionForget", (id) => e2eRan.push(`forget:${id}`), 45);\n'
       + 'App.on("sessionClose", (id) => e2eRan.push(`close:${id}:${current}`), 185);\n'
-      + 'App.on("overlaysClose", () => e2eRan.push(`overlays:${document.getElementById("launcher").hidden}`), 45);\n',
+      // (Stage 3.0s: an overlay of the fragment's own, closed on the occasions it names: the login form (after the
+      // launcher, at 45), a hash change, an overlay opening; it records the hash and whether the launcher is closed)
+      + 'App.overlay("e2e", { close: () => e2eClosed.push(`${location.hash}:${document.getElementById("launcher").hidden}`), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });\n',
     "css.d/zz-e2e.css": ':root{--e2e-fragment:"css.d"}\n',
   };
 
@@ -318,7 +321,7 @@ if (!CHROME) {
     expect(await ran()).toEqual([`menu:${fsid}`, "launcher", `head:${TEST_PROJECT}`, "submit:!e2e"]);
   }, T);
 
-  test("session end and login (Stage 3.0p): deleting the open session forgets it and closes it (the fragment's handlers run); the login form closes the overlays first", async () => {
+  test("session end, overlays and login (Stage 3.0p, 3.0s): deleting the open session forgets it and closes it (the fragment's handlers run); the fragment's overlay closes on a hash change, a dialog and the login form", async () => {
     const ran = () => page.eval(`window.e2eFragment.ran.slice()`) as Promise<string[]>;
     const fsid = await page.eval(`location.hash.slice(1)`) as string;
     expect(fsid).toMatch(/^\d+$/);
@@ -339,12 +342,30 @@ if (!CHROME) {
     // no session open again: the list's feed came back, and its first event ran the list's handlers
     await page.until(`window.e2eFragment.sse.lastIndexOf("list") > window.e2eFragment.sse.lastIndexOf("session")`, "the list feed again");
     expect(ssePairs(await sseSeen())).toBe("");
-    // the login form (every 401 lands in showLogin): the open launcher is closed before the fragment's handler runs
+    // the fragment's overlay (Stage 3.0s): a hash change closes it (an edited URL: settings by its route), and so does a
+    // dialog opening ("open:overlay": the shortcuts list); the launcher opening does not (not one of its occasions)
+    const closed = () => page.eval(`window.e2eFragment.closed.slice()`) as Promise<string[]>;
+    let seen = (await closed()).length;
+    await page.eval(`location.hash = "#settings/general"`);
+    await page.until(`!document.getElementById("settings").hidden && window.e2eFragment.closed.length > ${seen}`, "settings by its route");
+    expect((await closed()).slice(seen)).toEqual(["#settings/general:true"]);
+    await page.eval(`document.getElementById("st-close").click()`);
+    await page.until(`document.getElementById("settings").hidden && location.hash === ""`, "settings closed");
+    seen = (await closed()).length;
+    await page.eval(`document.getElementById("launch-btn").click()`);
+    await page.until(`!document.getElementById("launcher").hidden`, "the launcher");
+    await page.eval(`[...document.querySelectorAll("#ln-list .ln-opt")].find((li) => li.textContent.includes(PiaynI18n.t("keys.title"))).click()`);
+    await page.until(`!document.getElementById("keys").hidden && document.getElementById("launcher").hidden`, "the shortcuts list");
+    expect((await closed()).slice(seen)).toEqual([":true"]);
+    await page.eval(`document.getElementById("keys-close").click()`);
+    await page.until(`document.getElementById("keys").hidden && ${layers(0)}`, "the shortcuts list closed");
+    // the login form (every 401 lands in showLogin): the open launcher is closed before the fragment's overlay is
+    seen = (await closed()).length;
     await page.eval(`document.getElementById("launch-btn").click()`);
     await page.until(`!document.getElementById("launcher").hidden`, "the launcher");
     await page.eval(`showLogin()`);
     await page.until(`!document.getElementById("login").hidden && document.getElementById("app").hidden`, "the login form");
-    expect([(await ran()).at(-1), await page.eval(`document.getElementById("launcher").hidden`)]).toEqual(["overlays:true", true]);
+    expect([(await closed()).slice(seen), await page.eval(`document.getElementById("launcher").hidden`)]).toEqual([[":true"], true]);
   }, T);
 
   test("no console errors", () => {

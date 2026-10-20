@@ -22,10 +22,9 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   `App.on("state", fn, order)` (`render(state)`, after the log is reconciled: `fn(state)`), `App.on("sessionOpen", fn,
   order)` (`openSession`, once the composer holds the new session's text: `fn(id)`), `App.on("relocalize", fn, order)` (a
   language switch: `fn()`), and since Stage 3.0p `App.on("sessionForget", fn, order)` (`forgetSession`, a session
-  deleted, open or not: drop what the feature keeps for it, `fn(id)`), `App.on("sessionClose", fn, order)` (right after,
-  only when it was the open one: reset what showed it; `current` is already `null`, `fn(id)`) and
-  `App.on("overlaysClose", fn, order)` (`showLogin`, before the login form shows: close the feature's dialog, sheet or
-  popup, `fn()`; Back and Esc close a layer through `backStack`, not through this hook). One line at column 0 each; the order is a number not yet taken in that hook, placed between
+  deleted, open or not: drop what the feature keeps for it, `fn(id)`) and `App.on("sessionClose", fn, order)` (right after,
+  only when it was the open one: reset what showed it; `current` is already `null`, `fn(id)`). One line at column 0
+  each; the order is a number not yet taken in that hook, placed between
   the handlers it must follow and precede (`tests/hooks.test.ts` pins today's order; the feature's own test checks its
   registration with `hookFns`).
 - An entry in one of the app's lists is a registration on its hook too (Stage 3.0o), one line at column 0 next to the
@@ -47,6 +46,21 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
     with its paste tokens put back. Slash commands are the handler at 100 (`submitCommand`); a handler for another
     prefix ("!cmd") takes a free number before it. Emptying the box, the draft and the history is the handler's to do
     (as `runCommand` does through `clearCommandText`).
+- A new dialog, sheet, menu or popup is an overlay (Stage 3.0s): it registers once, on the line right after its close
+  function, with the occasions that close it and its order in each:
+  `App.overlay("<name>", { close: () => closeX(false), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });`
+  (one line at column 0; `close` is called with no arguments: the quiet close, no focus moved; it returns early when the
+  overlay is not open). The places that close several overlays at once call `App.closeOverlays("<occasion>")`, which
+  runs that occasion's closes by ascending order: `login` (`showLogin`, before the login form: every modal, sheet and
+  popup; the 3.0p `overlaysClose` hook), `hashchange` (another route: what must not stay over it), `settings`
+  (`showSettings`), and the openers' `open:<what>`: `open:menu` (the project chooser, the find bar: the session menu
+  closes), `open:overlay` (the header, fork and resend menus, the viewer, Changes, a confirmation, the shortcuts list:
+  the session and project menus close), `open:ctx-dialog`, `open:launcher`, `open:picker`, `open:settings`. A new
+  opener calls `App.closeOverlays("open:overlay")` (or a new `open:<name>` that overlays then name; an occasion nobody
+  registered for closes nothing). A name registered twice throws at load. Back and Esc are not occasions: the overlay's
+  open calls `backStack.open("<key>", close)` and its close `backStack.close("<key>")` after the early return, as
+  before. Its test checks the line with `overlayRegs` / `overlayNames` (`tests/helpers/source.ts`);
+  `tests/ui-overlays.test.ts` pins today's occasions.
 - A new kind of log row (an `item.type` the server sends) is an item type (Stage 3.0n), not a branch in `makeItem` /
   `fillItem`: define its `fill(n, item)` (fills the row and refills it when the item changes; set `n.className` and the
   children yourself, as the row node is reused) and, when the row is not a plain `<div>`, a `make(item, key, parent)`

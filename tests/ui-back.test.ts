@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
-import { appSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, fnBody, htmlSource, loadLib, missingFrom, overlayNames } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -261,7 +261,8 @@ describe("app.js wiring", () => {
 
   test("settings stays a route: its entry carries the depth under it and takes over a layer entry just left", () => {
     const f = fnBody(app, "openSettings");
-    expect(f).toContain("setDrawer(false); closeMenu(false); closeModelMenu(false);");
+    expect(f).toContain('App.closeOverlays("open:settings");');
+    expect(missingFrom(overlayNames(app, "open:settings"), ["drawer", "session-menu", "model-menu"])).toEqual([]); // (Stage 3.0s)
     expect(f).toContain("reuse = !!(st && st.piaynLayers > n) && backStack.idle();");
     // the session route is written once our own go(-n) has landed (not onto the layer entry being left)
     expect(fnBody(app, "syncHash")).toMatch(/backStack\.whenIdle\(\(\) => \{\n    const want = [^\n]*\n    if \(location\.hash !== want\) history\.replaceState\(history\.state, /);
@@ -282,10 +283,13 @@ describe("app.js wiring", () => {
     expect(ns.indexOf("await postSession")).toBeLessThan(ns.lastIndexOf("setDrawer(false);\n  openSession(r.id"));
     expect(ns.lastIndexOf("setDrawer(false);\n  openSession(r.id")).toBe(open - "setDrawer(false);\n  ".length);
     expect(ns.slice(0, ns.indexOf("await postSession"))).not.toMatch(/setDrawer\(false\);(?! askForProject)/);
-    expect(f.indexOf("if (!backStack.idle()) { backStack.whenIdle(() => openSettings(tab)); return; }")).toBeLessThan(f.indexOf("setDrawer(false);"));
-    // the hashchange handler still closes the picker first, then the viewer and the Changes view
+    expect(f.indexOf("if (!backStack.idle()) { backStack.whenIdle(() => openSettings(tab)); return; }")).toBeLessThan(f.indexOf('App.closeOverlays("open:settings");'));
+    expect(f.indexOf('App.closeOverlays("open:settings");')).toBeLessThan(f.indexOf("const st = history.state"));
+    // the hashchange handler still closes the picker first, then the viewer and the Changes view (Stage 3.0s: its
+    // occasion, tests/ui-overlays.test.ts)
     const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
-    expect(hc).toMatch(/^addEventListener\("hashchange", \(\) => \{\n  if \(pk\) closePicker\(\);[^\n]*\n  closeFileViewer\(\);[^\n]*\n  closeChanges\(\);/);
+    expect(hc).toMatch(/^addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/);
+    expect(missingFrom(overlayNames(app, "hashchange"), ["picker", "viewer", "changes"])).toEqual([]);
   });
 });
 

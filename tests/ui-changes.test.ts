@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, menuEntry } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, menuEntry, overlayRegs } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -103,8 +103,8 @@ describe("the Changes view (index.html, app.js, app.css)", () => {
   test("app.js: opened from the button and the menu; closed by Esc, a hash change, the login form, another session", () => {
     expect(app).toContain('$("changes-btn").onclick = () => openChanges();');
     const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
-    expect(hc).toContain("closeChanges();");
-    expect(hookFns(app, "overlaysClose")).toContain("closeChanges"); // showLogin (Stage 3.0p)
+    expect(hc).toContain('App.closeOverlays("hashchange");');
+    expect(overlayRegs(app).find((r) => r.name === "changes")).toMatchObject({ close: "closeChanges", closeOn: { login: 70, hashchange: 30 } }); // showLogin, a hash change (Stage 3.0s)
     expect(hookFns(app, "sessionClose")).toContain("(id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }"); // the open session deleted
     expect(hookFns(app, "sessionOpen")).toContain("(id) => { if (ch && ch.sid !== id) closeChanges(); changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); }");
     const keys = app.slice(app.indexOf('$("changes").addEventListener("keydown"'));

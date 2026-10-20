@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingFrom } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingFrom, overlayNames, overlayRegs } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -45,12 +45,13 @@ describe("the session's context in the UI", () => {
     expect(app).toContain('$("meter").onclick = () => { if (current) compactDialog(current); };');
     expect(app).toContain('$("instr-chip").onclick = () => { if (current) editInstructions(current); };');
     const open = fnBody(app, "openCtxDialog");
-    for (const s of ["closeConfirm(false)", "closeMenu(false)", '$("app").inert = true', '$("cx-text").focus()']) expect(open).toContain(s);
+    for (const s of ["closeCtxDialog();\n  App.closeOverlays(\"open:ctx-dialog\");", '$("app").inert = true', '$("cx-text").focus()']) expect(open).toContain(s);
+    expect(missingFrom(overlayNames(app, "open:ctx-dialog"), ["confirm", "session-menu", "project-menu"])).toEqual([]); // (Stage 3.0s)
     expect(fnBody(app, "closeCtxDialog")).toContain("syncInert()");
     const keys = app.slice(app.indexOf('$("ctx-dialog").addEventListener("keydown"'));
     expect(keys.slice(0, 900)).toMatch(/e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeCtxDialog\(\); \}/);
     expect(keys.slice(0, 900)).toContain('[...$("cx-list").querySelectorAll("button"), $("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"))');
-    expect(hookFns(app, "overlaysClose")).toContain("closeCtxDialog"); // showLogin (Stage 3.0p)
+    expect(overlayRegs(app).find((r) => r.name === "ctx-dialog")).toMatchObject({ close: "closeCtxDialog", closeOn: { login: 30 } }); // showLogin (Stage 3.0s)
     expect(hookFns(app, "relocalize")).toContain("renderCtxDialog");
     // the caps the dialog counts against are the server's
     expect(app).toContain(`const CX_MAX = { instructions: ${MAX_INSTRUCTIONS}, compact: ${MAX_INSTRUCTIONS}, reset: ${MAX_HANDOFF} };`);

@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -199,8 +199,10 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
   });
 
   test("a 401 closes the picker (and the project menu) before the login form shows; Back closes only the picker", () => {
-    // (showLogin emits "overlaysClose" before it shows the form, Stage 3.0p)
-    expect(missingFrom(hookFns(app, "overlaysClose"), ["closePicker", "() => closeProjectMenu(false)"])).toEqual([]);
+    // (showLogin closes the "login" occasion's overlays before it shows the form, Stage 3.0s)
+    expect(missingFrom(overlayNames(app, "login"), ["picker", "project-menu"])).toEqual([]);
+    expect(overlayRegs(app).find((r) => r.name === "picker")).toMatchObject({ close: "closePicker", closeOn: { login: 10, hashchange: 10 } });
+    expect(overlayRegs(app).find((r) => r.name === "project-menu")!.close).toBe("() => closeProjectMenu(false)");
     // a layer of the back stack (Stage 2.5t, tests/ui-back.test.ts): Back closes it; closing it takes its entry off
     expect(fnBody(app, "openPicker")).toContain('backStack.open("picker", () => closePicker());');
     const close = fnBody(app, "closePicker");
@@ -208,7 +210,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(close).toContain("return popped;");
     expect(app).toContain('addEventListener("popstate", () => backStack.onPop());');
     expect(app).not.toContain("pickerPopWait");
-    expect(app).toMatch(/addEventListener\("hashchange", \(\) => \{\n  if \(pk\) closePicker\(\);/);
+    expect(app).toMatch(/addEventListener\("hashchange", \(\) => \{\n  App\.closeOverlays\("hashchange"\);/); // (the picker first: Stage 3.0s)
     // Open navigates only after the picker's history entry is gone
     expect(app).toContain("await closePicker();\n  if (mode === \"add\")");
   });
@@ -296,7 +298,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(fnBody(app, "closeConfirm")).toContain("syncInert()");
     expect(app).toMatch(/\$\("confirm"\)\.addEventListener\("keydown", \(e\) => \{\n  if \(e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeConfirm\(false\); \}/);
     // a 401 closes it before the login form; a language switch re-renders it
-    expect(hookFns(app, "overlaysClose")).toContain("() => closeConfirm(false)"); // showLogin (Stage 3.0p)
+    expect(overlayRegs(app).find((r) => r.name === "confirm")).toMatchObject({ close: "() => closeConfirm(false)", closeOn: { login: 20 } }); // showLogin (Stage 3.0s)
     expect(hookFns(app, "relocalize")).toContain("renderConfirm");
     // settings > projects uses the same flow; the inline confirm is gone
     expect(app).toContain('else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; spModel = null; deleteProject(p, "settings"); }');

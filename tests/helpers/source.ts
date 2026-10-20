@@ -108,6 +108,31 @@ export function sseAttached(src: string, stream: "session" | "list"): { event: s
 export const sseFns = (src: string, stream: "session" | "list", event: string) => sseAttached(src, stream).filter((h) => h.event === event).map((h) => h.fn);
 
 /**
+ * The top-level `App.overlay("<name>", { close: <fn>, closeOn: { <occasion>: <order>, ... } });` registrations in
+ * app.js's served text (Stage 3.0s overlays), in source order: [{ name, close (its source text), closeOn, line }]. An
+ * occasion is written bare (`login`) or quoted (`"open:overlay"`). One line at column 0 each (tests/ui-overlays.test.ts
+ * checks that every App.overlay( is one).
+ */
+export const OVERLAY_LINE = /^App\.overlay\("([\w-]+)", \{ close: (.+?), closeOn: \{ ((?:(?:\w+|"[\w:-]+"): \d+(?:, )?)+) \} \}\);(?: \/\/.*)?$/gm;
+export function overlayRegs(src: string): { name: string; close: string; closeOn: Record<string, number>; line: string }[] {
+  return [...src.matchAll(OVERLAY_LINE)].map((m) => ({
+    name: m[1]!, close: m[2]!, line: m[0],
+    closeOn: Object.fromEntries([...m[3]!.matchAll(/(\w+|"[\w:-]+"): (\d+)/g)].map((o) => [o[1]!.replace(/"/g, ""), Number(o[2])])),
+  }));
+}
+/**
+ * What `App.closeOverlays(occasion)` closes, in order, as lib.js overlayRegistry does it with app.js's registrations:
+ * [{ name, close (source text) }].
+ */
+export function overlayCloses(src: string, occasion: string): { name: string; close: string }[] {
+  const reg = loadLib().overlayRegistry(), regs = overlayRegs(src);
+  for (const r of regs) reg.overlay(r.name, { close: () => {}, closeOn: r.closeOn });
+  return reg.overlays(occasion).map((name: string) => ({ name, close: regs.find((r) => r.name === name)!.close }));
+}
+/** The names of the overlays `occasion` closes, in order. */
+export const overlayNames = (src: string, occasion: string) => overlayCloses(src, occasion).map((o) => o.name);
+
+/**
  * A shared menu's entries (Stage 3.0o: openMenu / openHeadMenu build #session-menu / #project-head-menu from the
  * "sessionMenu" / "headMenu" hooks): the registrations of `hook` as they run, [{ act ("-" for a menu.sep() line), fn
  * (the handler's source text), order }]. tests/hooks.test.ts pins today's order; a feature's test checks its own entry.

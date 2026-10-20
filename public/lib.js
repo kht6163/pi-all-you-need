@@ -3236,6 +3236,45 @@
   }
   Object.assign(api, { sseRegistry });
 
+  /**
+   * The overlays the app closes together (Stage 3.0s): a dialog, sheet, menu or bar registers once, next to its own
+   * code, with the occasions that close it, instead of a close call in each place that closes "everything that must
+   * not stay". Returns { overlay(name, { close, closeOn }), closeOverlays(occasion), overlays(occasion) }. `close` is
+   * called with no arguments (the overlay's quiet close: no focus moved); `closeOn` maps each occasion to the overlay's
+   * order in it ({ login: 80, "open:overlay": 20 }): closeOverlays(occasion) calls the closes of that occasion's
+   * overlays in ascending order (equal ones in registration order). An occasion is any non-empty string, named by
+   * whoever calls closeOverlays (an occasion nobody registered for closes nothing), so a new opener and a new overlay
+   * add no line to a shared list. A name registered twice throws. A close that throws stops the rest (as one function
+   * body of close calls did). Back and Esc are not occasions: the back stack (layerStack) closes the newest layer.
+   */
+  function overlayRegistry() {
+    const names = new Set(), regs = []; // [{ name, close, occasion, order }] sorted by order
+    const of = (occasion) => regs.filter((r) => r.occasion === occasion);
+    return {
+      overlay(name, { close, closeOn } = {}) {
+        if (typeof name !== "string" || !name) throw new TypeError("overlay: the name must be a non-empty string");
+        if (names.has(name)) throw new Error(`overlay ${name}: registered twice`);
+        if (typeof close !== "function") throw new TypeError(`overlay ${name}: close must be a function`);
+        const on = Object.entries(closeOn && typeof closeOn === "object" ? closeOn : {});
+        if (!on.length) throw new TypeError(`overlay ${name}: closeOn must name an occasion`);
+        for (const [occasion, order] of on) {
+          if (!occasion) throw new TypeError(`overlay ${name}: an occasion must be a non-empty string`);
+          if (!Number.isFinite(order)) throw new TypeError(`overlay ${name}: the order of ${occasion} must be a number`);
+        }
+        names.add(name);
+        for (const [occasion, order] of on) {
+          let i = regs.length;
+          while (i > 0 && regs[i - 1].order > order) i--;
+          regs.splice(i, 0, { name, close, occasion, order });
+        }
+      },
+      closeOverlays(occasion) { for (const r of of(occasion)) r.close(); },
+      /** The overlays `occasion` closes, as their names, in the order it closes them (tests). */
+      overlays: (occasion) => of(occasion).map((r) => r.name),
+    };
+  }
+  Object.assign(api, { overlayRegistry });
+
   // ---- appearance, global shortcuts, the Ctrl+K launcher (Stage 2.5u) ----------------------------------------------
   /**
    * Settings > General > Appearance: each kind's choices, the first being the default. Stored per browser

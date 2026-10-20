@@ -30,11 +30,10 @@ addEventListener("popstate", () => backStack.onPop());
 //   project header's menu each time they open (fillMenu): menu.item({ act, icon, label | text, run, ... }), menu.sep()
 // - "submit" ({ value, full }): the composer's send, before the message path, through App.first: the first handler that
 //   returns a truthy value (a promise, or true) took the text and the rest, the message too, do not run (slash commands)
-// Stage 3.0p: the session's end and the login form:
+// Stage 3.0p: the session's end:
 // - "sessionForget" (id): forgetSession, a session deleted (any, open or not): what each feature keeps for it goes
 // - "sessionClose" (id): forgetSession, after "sessionForget", only when it was the open one: the page shows no session
-// - "overlaysClose" (): showLogin, before the login form shows: every open dialog, sheet and popup closes
-const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit", "sessionForget", "sessionClose", "overlaysClose"]);
+const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit", "sessionForget", "sessionClose"]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
 // fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
@@ -45,6 +44,13 @@ Object.assign(App, window.PiaynLib.itemTypeRegistry("note"));
 // top level, on one line; each stream attaches its handlers (App.attachSse) when it opens. stream: "session", "list" or
 // "both"; order: ascending, the order the handlers are attached in (an event's handlers run in it).
 Object.assign(App, window.PiaynLib.sseRegistry());
+// Overlays (Stage 3.0s; lib.js overlayRegistry): a dialog, sheet, menu or the drawer registers once, next to its own
+// code, with App.overlay("<name>", { close, closeOn: { <occasion>: order, ... } }) at the top level, on one line; the
+// places that close several at once call App.closeOverlays("<occasion>"), which runs the closes of that occasion's
+// overlays by ascending order. Occasions today: "login" (showLogin: before the login form), "hashchange" (another
+// route), "settings" (showSettings), "open:<what>" (an opener: "open:menu", "open:overlay", "open:ctx-dialog",
+// "open:launcher", "open:picker", "open:settings"). Back and Esc stay with backStack (the newest layer only).
+Object.assign(App, window.PiaynLib.overlayRegistry());
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
@@ -217,6 +223,7 @@ function setDrawer(open) {
   $("menu").setAttribute("aria-expanded", String(open));
   syncInert();
 }
+App.overlay("drawer", { close: () => setDrawer(false), closeOn: { "open:settings": 10 } }); // (openFind / openLauncher close it themselves, only while open)
 /** Keeps what cannot be reached out of Tab order and screen readers: a closed drawer (off-screen), and everything behind
  * the settings dialog. One writer for both, so a resize while settings is open does not wake the sidebar. */
 function syncInert() {
@@ -241,8 +248,8 @@ function setLoginError(key) { loginErrorKey = key; $("login-error").textContent 
 App.on("relocalize", () => { if (loginErrorKey) setLoginError(loginErrorKey); }, 260); // shown once: re-rendered from its key
 // Every 401 lands here: the folder picker and the project menu sit over (or outside) #app, so they are closed first,
 // or the picker would cover the login form (closePicker also clears #app.inert for after the sign-in). Each overlay
-// registers its close next to its own code (App.on("overlaysClose", ...), Stage 3.0p).
-function showLogin() { if (events) events.close(); App.emit("overlaysClose"); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
+// declares the "login" occasion next to its own code (App.overlay(..., { closeOn: { login: n } }), Stage 3.0s).
+function showLogin() { if (events) events.close(); App.closeOverlays("login"); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }
 async function showApp() {
   $("login").hidden = true; $("app").hidden = false;
   await refreshSessions();
@@ -768,9 +775,7 @@ function openNthSession(n) {
 // back/forward or an edited URL: open the session the #hash names (an unknown one is dropped by refreshSessions), or
 // settings (#settings, #settings/<tab>; the old #provider is rewritten to #settings/providers in place)
 addEventListener("hashchange", () => {
-  if (pk) closePicker(); // an edited URL (or a Back past the picker's entry): nothing stays over it
-  closeFileViewer(); // Back (the natural way out of the full-screen viewer on a phone) or another session: not over it
-  closeChanges(); // the same for the Changes view
+  App.closeOverlays("hashchange"); // the picker, the viewer, the Changes view: an edited URL, a Back past their entry, another session
   const h = location.hash.slice(1), tab = settingsRoute(h);
   if (tab) { showSettings(tab); return; }
   if (page === "settings") hideSettings(); // Back from settings (or an edited URL) returns to the chat
@@ -882,13 +887,13 @@ function closeProjectMenu(refocus) {
   removeEventListener("pointerdown", projectMenuOutside, true);
   if (refocus) $("new-pick").focus();
 }
-App.on("overlaysClose", () => closeProjectMenu(false), 80);
+App.overlay("project-menu", { close: () => closeProjectMenu(false), closeOn: { login: 80, "open:overlay": 20, "open:ctx-dialog": 30, "open:launcher": 20, "open:picker": 10 } });
 App.on("relocalize", () => closeProjectMenu(false), 30); // rebuilt with the new texts when opened again
 function projectMenuOutside(e) { if (!$("project-menu").contains(e.target) && !$("new-pick").contains(e.target)) closeProjectMenu(false); }
 function openProjectMenu() {
   const m = $("project-menu"), btn = $("new-pick");
   if (!m.hidden) { closeProjectMenu(true); return; }
-  closeMenu(false);
+  App.closeOverlays("open:menu");
   const target = newTarget(), kids = [];
   for (const p of projects) {
     const b = el("button", "proj-opt");
@@ -1011,6 +1016,7 @@ function closeMenu(refocus) {
   if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
 }
 function menuOutside(e) { const m = $("session-menu"); if (!m.contains(e.target) && e.target !== m.__btn && !(m.__btn && m.__btn.contains(e.target))) closeMenu(false); }
+App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { "open:menu": 10, "open:overlay": 10, "open:ctx-dialog": 20, "open:launcher": 10, "open:picker": 20, "open:settings": 20, settings: 10 } }); // (the project header menu with it)
 function openMenu(s, btn) {
   const m = $("session-menu");
   if (!m.hidden && m.__btn === btn) { closeMenu(true); return; } // the same ⋯ again: toggle
@@ -1073,8 +1079,7 @@ function headMenuOutside(e) { const m = $("project-head-menu"); if (!m.contains(
 function openHeadMenu(p, btn) {
   const m = $("project-head-menu");
   if (!m.hidden && m.__btn === btn) { closeHeadMenu(true); return; } // the same ⋯ again: toggle
-  closeMenu(false);
-  closeProjectMenu(false);
+  App.closeOverlays("open:overlay");
   fillMenu(m, "headMenu", p); // (its entries are registered next to each feature)
   m.__btn = btn; m.__p = p;
   m.hidden = false;
@@ -2105,7 +2110,7 @@ const { findNeedle, findRanges, findStep, findTarget, findWho, findCount } = win
 const FIND_PAGES = 25, FIND_PAINT_MAX = 2000, FIND_DEBOUNCE = 250;
 function openFind() {
   if (!current || page === "settings") return;
-  closeMenu(false);
+  App.closeOverlays("open:menu");
   if (document.body.classList.contains("drawer-open")) setDrawer(false); // (a phone: the menu is in the drawer, over the bar)
   const bar = $("find"), q = $("find-q");
   const reopen = !bar.hidden;
@@ -2292,7 +2297,7 @@ function forkMenuOutside(e) { const m = $("fork-menu"); if (!m.contains(e.target
 function openForkMenu(btn, entryId) {
   const m = $("fork-menu");
   if (!m.hidden && m.__btn === btn) { closeForkMenu(true); return; } // the same button again: toggle
-  closeForkMenu(false); closeMenu(false); closeProjectMenu(false);
+  closeForkMenu(false); App.closeOverlays("open:overlay");
   if (!current || typeof entryId !== "number") return;
   forkWorktree = ownWorktree;
   const go = el("button");
@@ -2385,7 +2390,7 @@ async function forkFrom(sid, entryId, worktree) {
 function openResendMenu(btn, entryId, retry) {
   const m = $("fork-menu");
   if (!m.hidden && m.__btn === btn) { closeForkMenu(true); return; } // the same button again: toggle
-  closeForkMenu(false); closeMenu(false); closeProjectMenu(false);
+  closeForkMenu(false); App.closeOverlays("open:overlay");
   if (!current || typeof entryId !== "number") return;
   forkWorktree = ownWorktree;
   const c = chipRef();
@@ -3399,8 +3404,7 @@ function showSettings(tab) {
     const a = document.activeElement;
     settingsOpener = a && a !== document.body ? a : null; // focus returns here on close
     page = "settings";
-    closeMenu(false);
-    closeModelMenu(false);
+    App.closeOverlays("settings");
     hideEscHint();
     $("settings").hidden = false;
     $("settings-btn").setAttribute("aria-expanded", "true");
@@ -3459,7 +3463,7 @@ function openSettings(tab) {
   if (!backStack.idle()) { backStack.whenIdle(() => openSettings(tab)); return; }
   // the layers under settings close first (showSettings closes them too): a layer entry just left (the drawer's, the
   // model menu's) becomes the settings entry instead of staying under it as a Back that shows nothing
-  setDrawer(false); closeMenu(false); closeModelMenu(false);
+  App.closeOverlays("open:settings");
   const st = history.state, n = backStack.size(), reuse = !!(st && st.piaynLayers > n) && backStack.idle();
   const entry = { piaynSettings: 1, piaynLayers: n };
   if (reuse) history.replaceState(entry, "", `#settings/${tab}`); else history.pushState(entry, "", `#settings/${tab}`); // pushed: the phone's Back button closes it
@@ -4445,6 +4449,7 @@ function closeModelMenu(refocus) {
   if (refocus) $("model-chip").focus();
 }
 function modelMenuOutside(e) { if (!$("model-menu").contains(e.target) && !$("model-chip").contains(e.target)) closeModelMenu(false); }
+App.overlay("model-menu", { close: () => closeModelMenu(false), closeOn: { "open:launcher": 30, "open:picker": 30, "open:settings": 30, settings: 20 } });
 $("model-chip").onclick = openModelMenu;
 $("model-manage").onclick = () => { closeModelMenu(false); openSettings("providers"); };
 $("model-q").addEventListener("input", renderModelMenu);
@@ -4907,9 +4912,7 @@ try { $("pk-hidden").checked = localStorage.getItem(PK_HIDDEN) === "1"; } catch 
  * added) or "noneUsable"; #pk-lead says so and is the dialog's description (aria-describedby: read with the title).
  */
 function openPicker(mode, opts = {}) {
-  closeProjectMenu(false);
-  closeMenu(false);
-  closeModelMenu(false);
+  App.closeOverlays("open:picker");
   const a = document.activeElement;
   pk = { mode, opener: a && a !== document.body ? a : null, listing: null, sel: null, asked: 0, busy: false, msg: null };
   // a layer (a history entry of its own): Back / the phone's back gesture closes only the picker
@@ -4950,7 +4953,7 @@ function closePicker() {
   else if (!mobile.matches) text.focus();
   return popped;
 }
-App.on("overlaysClose", closePicker, 10); // (showLogin: every overlay closes before the login form shows)
+App.overlay("picker", { close: closePicker, closeOn: { login: 10, hashchange: 10 } }); // (showLogin: every overlay closes before the login form shows)
 function setPkMsg(fn, kind, create) {
   if (!pk) return;
   pk.msg = fn ? { fn, kind, create } : null;
@@ -5562,8 +5565,7 @@ function openFileViewer(path, line = 0) {
   if (!current || !path) return;
   const was = fv;
   const a = document.activeElement;
-  closeMenu(false);
-  closeProjectMenu(false);
+  App.closeOverlays("open:overlay");
   fv = { sid: current, path, line, view: null, error: null, source: false, opener: was ? was.opener : a && a !== document.body ? a : null };
   $("viewer").hidden = false;
   backStack.open("viewer", closeFileViewer);
@@ -5599,7 +5601,7 @@ function closeFileViewer() {
   syncInert();
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
-App.on("overlaysClose", closeFileViewer, 60);
+App.overlay("viewer", { close: closeFileViewer, closeOn: { login: 60, hashchange: 20 } });
 /** The FileView's body: built again on every render (a language switch, the Markdown toggle). */
 function fileViewBody(v) {
   if (v.kind === "dir") {
@@ -5761,8 +5763,7 @@ App.on("sessionOpen", (id) => { if (ch && ch.sid !== id) closeChanges(); changes
 App.on("sessionClose", (id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }, 160);
 function openChanges(sid = current) {
   if (!sid) return;
-  closeMenu(false);
-  closeProjectMenu(false);
+  App.closeOverlays("open:overlay");
   const was = ch, a = document.activeElement;
   ch = { sid, data: was && was.sid === sid ? was.data : null, error: null, loading: false, filter: chFilter, file: null, diff: null, diffError: null, msg: null, opener: was ? was.opener : a && a !== document.body ? a : null };
   $("changes").hidden = false;
@@ -5808,7 +5809,7 @@ function closeChanges() {
   syncInert();
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
-App.on("overlaysClose", closeChanges, 70);
+App.overlay("changes", { close: closeChanges, closeOn: { login: 70, hashchange: 30 } });
 /** One file's diff: a row of the list (noChange rows open the file viewer instead). */
 async function openChangeFile(row) {
   const st = ch;
@@ -6237,9 +6238,7 @@ function syncCtxCount() {
 }
 function openCtxDialog(o) {
   closeCtxDialog();
-  closeConfirm(false);
-  closeMenu(false);
-  closeProjectMenu(false);
+  App.closeOverlays("open:ctx-dialog");
   const a = document.activeElement;
   cx = { o, opener: a && a !== document.body ? a : null, busy: false, msg: null };
   $("cx-text").value = o.text || "";
@@ -6262,7 +6261,7 @@ function closeCtxDialog() {
   syncInert();
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
-App.on("overlaysClose", closeCtxDialog, 30);
+App.overlay("ctx-dialog", { close: closeCtxDialog, closeOn: { login: 30 } });
 $("cx-text").addEventListener("input", syncCtxCount);
 $("cx-cancel").onclick = () => closeCtxDialog();
 $("cx-backdrop").onclick = () => { if (cx && !cx.busy) closeCtxDialog(); };
@@ -6422,8 +6421,7 @@ function renderConfirm() {
 App.on("relocalize", renderConfirm, 190); // the open confirmation, if any
 function confirmDanger(o) {
   closeConfirm(false);
-  closeMenu(false);
-  closeProjectMenu(false);
+  App.closeOverlays("open:overlay");
   const a = document.activeElement;
   return new Promise((resolve) => {
     cf = { o, resolve, opener: a && a !== document.body ? a : null };
@@ -6445,7 +6443,7 @@ function closeConfirm(answer) {
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
   resolve(answer);
 }
-App.on("overlaysClose", () => closeConfirm(false), 20);
+App.overlay("confirm", { close: () => closeConfirm(false), closeOn: { login: 20, "open:ctx-dialog": 10 } });
 $("cf-cancel").onclick = () => closeConfirm(false);
 $("cf-backdrop").onclick = () => closeConfirm(false);
 $("cf-ok").onclick = () => closeConfirm(true);
@@ -6589,9 +6587,7 @@ function syncLauncherActive() {
 }
 function openLauncher() {
   if (ln) return;
-  closeMenu(false);
-  closeProjectMenu(false);
-  closeModelMenu(false);
+  App.closeOverlays("open:launcher");
   const a = document.activeElement;
   if (document.body.classList.contains("drawer-open")) setDrawer(false); // (a phone: its button is in the drawer)
   ln = { opener: a && a !== document.body ? a : null, items: launcherItems(), rows: [], i: 0 };
@@ -6616,7 +6612,7 @@ function closeLauncher(refocus) {
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
   else if (page !== "settings" && !mobile.matches) text.focus();
 }
-App.on("overlaysClose", () => closeLauncher(), 40);
+App.overlay("launcher", { close: () => closeLauncher(), closeOn: { login: 40 } });
 function runLauncher(i) {
   const r = ln && ln.rows[i];
   if (!r) return;
@@ -6671,8 +6667,7 @@ function renderKeys() {
 }
 function openKeys() {
   if (keysOpen) return;
-  closeMenu(false);
-  closeProjectMenu(false);
+  App.closeOverlays("open:overlay");
   const a = document.activeElement;
   keysOpen = { opener: a && a !== document.body ? a : null };
   renderKeys();
@@ -6692,7 +6687,7 @@ function closeKeys() {
   syncInert();
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
-App.on("overlaysClose", closeKeys, 50);
+App.overlay("keys", { close: closeKeys, closeOn: { login: 50 } });
 $("keys-close").onclick = () => closeKeys();
 $("keys-backdrop").onclick = () => closeKeys();
 $("keys").addEventListener("keydown", (e) => {

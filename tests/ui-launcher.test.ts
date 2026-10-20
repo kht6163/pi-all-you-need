@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, overlayNames, overlayRegs, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -260,7 +260,8 @@ describe("Stage 2.5u: app.js wiring", () => {
     // the open session's actions leave settings first (openFind does nothing under settings)
     for (const s of ["{ leaveSettings(); openFind(); }", "{ leaveSettings(); openChanges(current); }", "{ leaveSettings(); exportSession(currentRow()); }", "{ leaveSettings(); editInstructions(current); }"]) expect(items).toContain(s);
     // the login screen closes both; a language switch re-renders them
-    expect(missingFrom(hookFns(app, "overlaysClose"), ["() => closeLauncher()", "closeKeys"])).toEqual([]); // (Stage 3.0p: showLogin emits it)
+    expect(missingFrom(overlayNames(app, "login"), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
+    expect(overlayRegs(app).filter((r) => r.name === "launcher" || r.name === "keys").map((r) => r.close)).toEqual(["() => closeLauncher()", "closeKeys"]);
     expect(app).toContain("syncLaunchBtn(); relocalizeLauncher();");
   });
   test("the shortcuts list: a modal with a back-stack layer; Esc consumed; built from SHORTCUTS", () => {

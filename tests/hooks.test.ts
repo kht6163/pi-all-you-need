@@ -3,7 +3,8 @@
 // functions called them in before the hooks. The lists are checked as ordered subsequences, so a later feature that
 // registers a handler (at a free number between the ones it must follow and precede) does not touch this file: its own
 // test checks its registration (hookFns from tests/helpers/source.ts). Stage 3.0o added the lists' hooks (launcher, the
-// menus, submit), Stage 3.0p the session's end (sessionForget, sessionClose) and the login form's overlaysClose.
+// menus, submit), Stage 3.0p the session's end (sessionForget, sessionClose); the login form's overlaysClose (3.0p) became
+// the overlay registry's "login" occasion in Stage 3.0s (tests/ui-overlays.test.ts).
 import { describe, expect, test } from "bun:test";
 import { HOOK_LINE, appSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom } from "./helpers/source.ts";
 
@@ -250,31 +251,16 @@ describe("app.js registrations", () => {
     expect(hookFns(app, "sessionClose").at(-1)).toBe("syncListFeed");
   });
 
-  test("overlaysClose (Stage 3.0p): showLogin closes the session stream, emits, then shows the login form; the old order", () => {
-    const login = between(app, "function showLogin() {", "\n");
-    expect(login).toBe('function showLogin() { if (events) events.close(); App.emit("overlaysClose"); $("app").hidden = true; syncListFeed(); $("login").hidden = false; $("token").focus(); }');
-    expect(missingFrom(hookFns(app, "overlaysClose"), [
-      "closePicker",
-      "() => closeConfirm(false)",
-      "closeCtxDialog",
-      "() => closeLauncher()",
-      "closeKeys",
-      "closeFileViewer",
-      "closeChanges",
-      "() => closeProjectMenu(false)",
-    ])).toEqual([]);
-  });
-
   test("a handler named by itself takes the hook's arguments as its own: only one whose parameters match them", () => {
     // state handlers get (state), sessionOpen ones (id), relocalize ones nothing, launcher ones (L), the menus' (menu, s)
-    // / (menu, p), submit ones ({ value, full }), sessionForget / sessionClose ones (id), overlaysClose ones nothing: a
+    // / (menu, p), submit ones ({ value, full }), sessionForget / sessionClose ones (id): a
     // named function must take that (or a prefix of it) or none. Every
     // declared hook is listed, so a new one gets its parameters here too.
     const params = (name: string) => /^\(([^)]*)\)/.exec(fnBody(app, name).replace(/^(async )?function \w+/, ""))![1];
     const ok: Record<string, string[]> = {
       state: ["", "state"], sessionOpen: ["", "id", "sid"], relocalize: [""], launcher: ["", "L"],
       sessionMenu: ["", "menu", "menu, s"], headMenu: ["", "menu", "menu, p"], submit: ["", "{ value }", "{ value, full }"],
-      sessionForget: ["", "id", "sid"], sessionClose: ["", "id", "sid"], overlaysClose: [""],
+      sessionForget: ["", "id", "sid"], sessionClose: ["", "id", "sid"],
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());

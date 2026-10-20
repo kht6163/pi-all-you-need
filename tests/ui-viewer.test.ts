@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, overlayRegs } from "./helpers/source.ts";
 import { type FakeEl, type FakeNode, fakeDoc } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -107,12 +107,13 @@ describe("the file viewer in the page (source checks)", () => {
     expect(fnBody(app, "fillCall")).toContain("markPath(target, c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut
     expect(app).toContain('const PATH_TOOLS = new Set(["read", "write", "edit"]);');
     const open = fnBody(app, "openFileViewer");
-    for (const s of ['$("app").inert = true', "loadFileView(fv)", "closeMenu(false)"]) expect(open).toContain(s);
+    for (const s of ['$("app").inert = true', "loadFileView(fv)", 'App.closeOverlays("open:overlay");']) expect(open).toContain(s); // (the menus close: Stage 3.0s)
     expect(fnBody(app, "loadFileView")).toContain("api(viewUrl(st.sid, st.path))");
     expect(fnBody(app, "closeFileViewer")).toContain("syncInert()");
     const keys = app.slice(app.indexOf('$("viewer").addEventListener("keydown"'));
     expect(keys.slice(0, 300)).toMatch(/e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeFileViewer\(\); \}/);
-    expect(hookFns(app, "overlaysClose")).toContain("closeFileViewer"); // showLogin (Stage 3.0p)
+    // showLogin and a hash change close it (Stage 3.0s: its registration's occasions)
+    expect(overlayRegs(app).find((r) => r.name === "viewer")).toMatchObject({ close: "closeFileViewer", closeOn: { login: 60, hashchange: 20 } });
     expect(hookFns(app, "relocalize")).toContain("renderFileViewer");
     // the body: highlight / Markdown / the raw image route / folder entries carry absolute paths
     const body = fnBody(app, "fileViewBody");
@@ -123,7 +124,7 @@ describe("the file viewer in the page (source checks)", () => {
     // Tab stays in the panel, links of a viewed Markdown file included; Back (hashchange) closes the viewer first
     expect(keys.slice(0, 600)).toContain('querySelectorAll("button, a[href], input, select, textarea, [tabindex]")');
     const hash = app.slice(app.indexOf('addEventListener("hashchange"'));
-    expect(hash.slice(0, 200)).toContain("closeFileViewer();");
+    expect(hash.slice(0, 200)).toContain('App.closeOverlays("hashchange");');
   });
 
   test("app.css: the panel, full screen on phones, path styling", () => {
