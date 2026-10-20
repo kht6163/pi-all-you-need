@@ -3,7 +3,8 @@
 // the folder picker, a message gets the stub answer, the language switches ko -> en in settings, a switch of
 // Settings > Extensions goes off and on (Stage 3.1a), the session menu
 // closes on Esc and an overlay on the browser's Back, New session clicked before the project and session lists arrive
-// waits for them (Stage 3.0l), and nothing reaches the console as an error. The steps share one
+// waits for them (Stage 3.0l), the branch pill of a session in git opens the branch picker and a pick switches the
+// folder (Stage 3.1e), and nothing reaches the console as an error. The steps share one
 // page and run in order (each starts from where the previous left it). Then a second server serves a copy of public/
 // with one fragment in each of app.d / lib.d / css.d (Stage 3.0h, PIAYN_PUBLIC_DIR): they load, and boot runs after the
 // app.d fragment; the app.d one also registers a launcher entry, a session and a project header menu item (and a
@@ -182,6 +183,38 @@ if (!CHROME) {
     await page.until(`document.getElementById("project-head-menu").hidden && ${layers(0)}`, "the menu closed");
     await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
     await page.until(`${shown} === ${JSON.stringify(sid)}`, "the recent list again");
+  }, T);
+
+  test("branch picker (Stage 3.1e): the pill of a session in git opens it; a branch picked switches the folder, the pill and a note follow; Enter on the pill opens it, Esc closes it", async () => {
+    if (!Bun.which("git")) return;
+    const git = (...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd: projDir, env: { ...process.env, HOME: tmp, GIT_CONFIG_NOSYSTEM: "1" } });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+      return r.stdout.toString().trim();
+    };
+    writeFileSync(join(projDir, "e2e.txt"), "x\n");
+    git("init", "-q"); git("add", "-A"); git("commit", "-qm", "init"); git("branch", "dev");
+    // a view change has the open stream read the folder's head again (at the latest HEAD_FRESH_MS after it)
+    await page.eval(`document.getElementById("text").focus()`);
+    await page.send("Input.insertText", { text: "branch e2e" });
+    await page.eval(`document.getElementById("send").click()`);
+    await page.until(`!document.getElementById("wt-pill").hidden && document.getElementById("wt-branch").textContent === "main"`, "the branch pill", 8000);
+    await page.eval(`document.getElementById("wt-pill").click()`);
+    await page.until(`!document.getElementById("branch-picker").hidden && ${layers(1)} && document.querySelectorAll("#bp-list .bp-opt").length === 2`, "the picker with main and dev");
+    expect(await page.eval(`[...document.querySelectorAll("#bp-list .bp-opt")].map((li) => [li.querySelector(".bp-name").textContent, li.classList.contains("bp-current")])`)).toEqual([["main", true], ["dev", false]]);
+    expect(await page.eval(`[document.activeElement.id, document.getElementById("bp-warn").textContent.length > 0]`)).toEqual(["bp-q", true]);
+    await page.send("Input.insertText", { text: "dev" });
+    await page.until(`document.querySelectorAll("#bp-list .bp-opt").length === 1`, "the list filtered");
+    await page.key("Enter", "Enter", 13);
+    await page.until(`document.getElementById("branch-picker").hidden && ${layers(0)} && document.getElementById("wt-branch").textContent === "dev"`, "switched: the picker closed, the pill says dev");
+    expect(git("symbolic-ref", "--short", "HEAD")).toBe("dev");
+    await page.until(`[...document.querySelectorAll("#col .note")].some((n) => n.textContent.includes("main") && n.textContent.includes("dev"))`, "the transcript note");
+    await page.eval(`document.getElementById("wt-pill").focus()`);
+    await page.key("Enter", "Enter", 13);
+    await page.until(`!document.getElementById("branch-picker").hidden && ${layers(1)}`, "the picker opened from the keyboard");
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("branch-picker").hidden && ${layers(0)}`, "the picker closed by Esc");
+    expect(await page.eval(`document.activeElement.id`)).toBe("wt-pill");
   }, T);
 
   test("settings: open, switch the language to English, close", async () => {

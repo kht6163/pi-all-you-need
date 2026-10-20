@@ -50,6 +50,43 @@
     "upload.failed": "アップロード失敗 ({detail})",
     "error.unknown": "不明なエラー",
 
+    // ---- branches
+    // branch picker (Stage 3.1e): the header's branch pill opens it; switches the session's folder or makes a branch
+    "branch.menu": "ブランチを切り替え…",
+    "branch.title": "ブランチ",
+    "branch.placeholder": "絞り込み、または新しいブランチ名を入力",
+    "branch.list": "ブランチ",
+    "branch.current": "現在",
+    "branch.create": "{from} からブランチ {name} を作成",
+    "branch.inRoot": "プロジェクトフォルダでチェックアウト中",
+    "branch.inSession": "セッション {id} の worktree で使用中",
+    "branch.inSessionAny": "セッションの worktree で使用中",
+    "branch.inOther": "別の worktree でチェックアウト中",
+    "branch.masked": "非表示: 名前に秘密の値が含まれています",
+    "branch.shared": "このセッションはプロジェクトフォルダで作業しています: 切り替えると他の {count} 個のセッションでも変わり、それらにも通知されます。",
+    "branch.sharedNone": "このセッションはプロジェクトフォルダそのもので作業しています: 切り替えるとファイルが変わります。",
+    "branch.ownWorktree": "このセッションには専用の worktree があります: このセッションだけが切り替わります。",
+    "branch.dirty": "未コミットの変更があるファイルが {count} 個あります: 切り替えるにはコミットするか元に戻してください (新しいブランチにはそのまま引き継がれます)。",
+    "branch.loading": "ブランチを読み込み中…",
+    "branch.empty": "一致するブランチはありません",
+    "branch.more": "ほかに {count} 個: 入力して絞り込んでください",
+    "branch.busy": "セッションが作業中です: 終わってから切り替えるか、停止してください。",
+    "branch.switched": "{branch} に切り替えました",
+    "branch.created": "{branch} を作成して切り替えました",
+    "branch.failed": "切り替えられませんでした: {error}",
+    "branch.loadFailed": "ブランチ一覧を読み込めませんでした: {error}",
+    "branch.close": "閉じる",
+    "note.branch_switched": "ブランチを {from} から {to} に切り替えました。",
+    "note.branch_created": "{from} からブランチ {to} を作成して切り替えました。",
+    "note.branch_switched_by": "セッション {session} がプロジェクトフォルダを {from} から {to} に切り替えました。",
+    "err.branch_unavailable": "このセッションのフォルダは git リポジトリの最上位ではありません",
+    "err.bad_branch": "有効なブランチ名ではありません",
+    "err.no_such_branch": "そのブランチはもうありません",
+    "err.branch_exists": "同じ名前のブランチがすでにあります",
+    "err.branch_in_use": "そのブランチは別の worktree でチェックアウトされています",
+    "err.uncommitted_changes": "未コミットの変更があるファイルが {count} 個あります: 先にコミットするか元に戻してください",
+    "err.sessions_busy": "プロジェクトフォルダの別のセッションが作業中です ({busy} 個): 先に停止してください",
+
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "変更", // SHORT

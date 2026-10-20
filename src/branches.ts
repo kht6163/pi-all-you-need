@@ -1,0 +1,167 @@
+// The branch picker and switching (Stage 3.1e; adapted from pi-pocket (MIT) src/server/branches.ts branchesIn /
+// validBranchName / switchBranch). The header shows what a session's folder has checked out (src/branch.ts, read from
+// HEAD without git); this lists the folder's local branches and switches it to one, or to a new branch made from HEAD.
+// The folder is the session's: its own worktree (<root>/.piayn/worktrees/<sid>, Stage 2.3b) when it has one, else the
+// project root, which every session of the project without a worktree shares (the route warns about it and tells each
+// of them). Every git command runs in the project's sandbox through project-sandbox.ts git() (GIT_SAFE_ARGS / ENV: no
+// hooks, no fsmonitor, no prompt). Rules (decisions D87): the folder is the top of its own repository (the header's rule,
+// branch.ts: a folder inside a repository shows no branch); a branch another worktree has checked out is listed with
+// where (git refuses it there); a switch to another branch is refused while tracked files have uncommitted changes (no
+// stash, no force: untracked files go along, and git itself refuses one the switch would overwrite); a new branch from
+// HEAD keeps the changes as they are (nothing is lost, so it is not refused). Text is RAW: the route masks it.
+import { parseStatus } from "./changes.ts";
+import { maskAll } from "./mask.ts";
+import { git, type ProjectSandbox } from "./project-sandbox.ts";
+import { worktreeRootOf } from "./worktrees.ts";
+import type { Head } from "./branch.ts";
+
+/**
+ * A refusal with an HTTP status and a code for the UI: branch_unavailable {reason: not_git} (the folder is not the top
+ * of a git repository), bad_branch (a name git does not take), no_such_branch, branch_exists, branch_in_use {where,
+ * sessionId?} (checked out in another worktree), uncommitted_changes {count}, switch_failed (git's words, masked).
+ */
+export class BranchError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+}
+
+/** Where a branch is checked out when it is not this folder: the project root, a session's worktree, another worktree. */
+export type Elsewhere = { where: "root" | "session" | "other"; sessionId?: string };
+export type LocalBranch = {
+  name: string;
+  /** This folder has it checked out. */
+  current: boolean;
+  /** Its last commit's time (ms); absent for a branch with no commits yet. */
+  at?: number;
+  subject?: string;
+  /** Checked out in another worktree: git switches to it only there. */
+  elsewhere?: Elsewhere;
+};
+export type BranchList = {
+  head?: Head;
+  /** The current branch first, then the rest newest first; at most MAX_BRANCHES. */
+  branches: LocalBranch[];
+  /** Branches left out past MAX_BRANCHES. */
+  more: number;
+  /** Tracked files with uncommitted changes (a switch to another branch is refused while there are any). */
+  changed: number;
+};
+
+/** The most branches a list has (the picker filters what it has). */
+export const MAX_BRANCHES = 500;
+/** The longest branch name taken (git's own limit is the file system's). */
+export const BRANCH_NAME_MAX = 200;
+const GIT_MS = 15_000;
+
+/** git's stderr for an error: masked, one line, capped, without its hints. */
+const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean }) =>
+  r.timedOut ? "timed out" : maskAll((r.stderr || r.stdout || `exit ${r.code}`).split("\n").filter((l) => !/^\s*hint:/.test(l)).join(" ").replace(/^(?:error|fatal): /, "").trim().replace(/\s+/g, " ")).slice(0, 300);
+
+const run = (sb: ProjectSandbox, cwd: string, args: string[]) => git(sb, cwd, args, { timeoutMs: GIT_MS });
+
+/** The folder must be the top of its own repository (as the header reads it), else BranchError 400 branch_unavailable. */
+async function checkFolder(sb: ProjectSandbox, cwd: string): Promise<void> {
+  const top = await run(sb, cwd, ["rev-parse", "--show-toplevel"]);
+  if (top.code !== 0 || top.stdout.trim() !== cwd) throw new BranchError(400, "branch_unavailable", "this session's folder is not the top of a git repository", { reason: "not_git" });
+}
+
+/** What the folder has checked out: its branch (one with no commits yet too), else the commit (7 characters). */
+async function headIn(sb: ProjectSandbox, cwd: string): Promise<Head | undefined> {
+  const ref = await run(sb, cwd, ["symbolic-ref", "-q", "--short", "HEAD"]);
+  if (ref.code === 0 && ref.stdout.trim()) return { branch: ref.stdout.trim() };
+  const sha = await run(sb, cwd, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  return sha.code === 0 && /^[0-9a-f]{40,64}$/.test(sha.stdout.trim()) ? { detached: sha.stdout.trim().slice(0, 7) } : undefined;
+}
+
+/** A head as one word for notes and answers: the branch, or the commit. */
+export const headLabel = (h: Head | undefined): string => !h ? "" : "branch" in h ? h.branch : h.detached;
+
+/** Where another worktree's folder is: the project root, a session's worktree (its id when the folder names one), other. */
+export function elsewhereOf(root: string, path: string): Elsewhere {
+  if (path === root) return { where: "root" };
+  const wt = worktreeRootOf(root, path);
+  if (!wt) return { where: "other" };
+  const name = wt.slice(wt.lastIndexOf("/") + 1);
+  return /^\d{1,15}$/.test(name) ? { where: "session", sessionId: name } : { where: "session" };
+}
+
+/** `git for-each-ref` of refs/heads with NUL-ended fields: name, time, subject, worktree path. */
+async function localRefs(sb: ProjectSandbox, cwd: string, ref = "refs/heads"): Promise<{ name: string; at: number; subject: string; worktree: string }[]> {
+  const fields = ["%(refname)", "%(committerdate:unix)", "%(subject)", "%(worktreepath)"];
+  const r = await run(sb, cwd, ["for-each-ref", "--sort=-committerdate", `--format=${fields.join("%00")}%00`, ref]);
+  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git for-each-ref failed: ${why(r)}`);
+  const values = r.stdout.split("\0"), out = [];
+  for (let i = 0; i + fields.length <= values.length; i += fields.length) {
+    // git ends each ref's line with a newline, which starts the next one's first field
+    const [first = "", at = "", subject = "", worktree = ""] = values.slice(i, i + fields.length);
+    const full = first.replace(/^\n/, "");
+    if (!full.startsWith("refs/heads/")) continue;
+    out.push({ name: full.slice("refs/heads/".length), at: Number(at) * 1000, subject, worktree });
+  }
+  return out;
+}
+
+/** Tracked files with uncommitted changes (staged or not) in the folder. */
+async function changedCount(sb: ProjectSandbox, cwd: string): Promise<number> {
+  const r = await run(sb, cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
+  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git status failed: ${why(r)}`);
+  return parseStatus(r.stdout).length;
+}
+
+/** The folder `cwd` (the session's: its worktree or `root`)'s local branches, for the picker. */
+export async function listBranches(sb: ProjectSandbox, root: string, cwd: string): Promise<BranchList> {
+  await checkFolder(sb, cwd);
+  const [head, refs, changed] = await Promise.all([headIn(sb, cwd), localRefs(sb, cwd), changedCount(sb, cwd)]);
+  const own = head && "branch" in head ? head.branch : undefined;
+  const all: LocalBranch[] = refs.map((b) => {
+    const current = b.name === own;
+    return { name: b.name, current, ...(b.at > 0 ? { at: b.at } : {}), ...(b.subject ? { subject: b.subject } : {}), ...(b.worktree && !current && b.worktree !== cwd ? { elsewhere: elsewhereOf(root, b.worktree) } : {}) };
+  });
+  // a branch with no commits yet has no ref to list
+  if (own !== undefined && !all.some((b) => b.current)) all.unshift({ name: own, current: true });
+  all.sort((a, b) => Number(b.current) - Number(a.current)); // stable: the rest stay newest first
+  return { ...(head ? { head } : {}), branches: all.slice(0, MAX_BRANCHES), more: Math.max(0, all.length - MAX_BRANCHES), changed };
+}
+
+/**
+ * A branch name git takes (`git check-ref-format --branch`), else BranchError 400 bad_branch. Refused before git sees
+ * it: not a string, empty, too long, starting with "-" (an option), control characters, "@{" (git would expand
+ * `@{-1}` to the branch checked out before), "@" alone (git takes it, but reads it as HEAD: a branch of that name could
+ * never be switched back to).
+ */
+export async function checkBranchName(sb: ProjectSandbox, cwd: string, name: unknown): Promise<string> {
+  const bad = () => new BranchError(400, "bad_branch", "that is not a valid branch name");
+  if (typeof name !== "string" || name === "" || name.length > BRANCH_NAME_MAX || name.startsWith("-") || /[\x00-\x20\x7f]/.test(name) || name.includes("@{") || name === "@") throw bad();
+  const r = await run(sb, cwd, ["check-ref-format", "--branch", name]);
+  if (r.code !== 0 || r.stdout.trim() !== name) throw bad();
+  return name;
+}
+
+export type SwitchResult = { from?: Head; to: string; created: boolean; changed: boolean };
+
+/**
+ * Switches the folder `cwd` (in the project at `root`) to the local branch `name`, or (`create`) to a new branch `name`
+ * made from HEAD. A switch to the branch it has is no change. The caller holds the session lock and checked that no
+ * session works in the folder.
+ */
+export async function switchBranch(sb: ProjectSandbox, root: string, cwd: string, o: { name: unknown; create?: boolean }): Promise<SwitchResult> {
+  await checkFolder(sb, cwd);
+  const name = await checkBranchName(sb, cwd, o.name);
+  const from = await headIn(sb, cwd);
+  const exists = (await run(sb, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0;
+  const fromField = from ? { from } : {};
+  if (o.create) {
+    if (exists || (from && "branch" in from && from.branch === name)) throw new BranchError(409, "branch_exists", "a branch with that name exists already");
+    const r = await run(sb, cwd, ["switch", "-q", "-c", name]);
+    if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
+    return { ...fromField, to: name, created: true, changed: true };
+  }
+  if (from && "branch" in from && from.branch === name) return { ...fromField, to: name, created: false, changed: false };
+  if (!exists) throw new BranchError(404, "no_such_branch", "there is no such branch");
+  const [ref] = await localRefs(sb, cwd, `refs/heads/${name}`);
+  if (ref?.worktree && ref.worktree !== cwd) throw new BranchError(409, "branch_in_use", "that branch is checked out in another worktree", { ...elsewhereOf(root, ref.worktree) });
+  const changed = await changedCount(sb, cwd);
+  if (changed > 0) throw new BranchError(409, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { count: changed });
+  const r = await run(sb, cwd, ["switch", "-q", "--no-guess", name]);
+  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
+  return { ...fromField, to: name, created: false, changed: true };
+}

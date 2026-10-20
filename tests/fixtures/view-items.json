@@ -853,6 +853,80 @@
      }
     },
     {
+     "id": 61,
+     "kind": "piayn.branch",
+     "data": {
+      "from": "main",
+      "to": "dev",
+      "created": false,
+      "at": 1760000050000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user switched this session's folder from main to the git branch dev."
+        }
+       ],
+       "timestamp": 1760000050000
+      }
+     ]
+    },
+    {
+     "id": 62,
+     "kind": "piayn.branch",
+     "data": {
+      "from": "dev",
+      "to": "topic",
+      "created": true,
+      "at": 1760000051000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user made the git branch topic from dev."
+        }
+       ],
+       "timestamp": 1760000051000
+      }
+     ]
+    },
+    {
+     "id": 63,
+     "kind": "piayn.branch",
+     "data": {
+      "from": "topic",
+      "to": "main",
+      "created": false,
+      "by": "7",
+      "at": 1760000052000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] Session 7 switched this project folder."
+        }
+       ],
+       "timestamp": 1760000052000
+      }
+     ]
+    },
+    {
+     "id": 64,
+     "kind": "piayn.branch",
+     "data": {
+      "from": "main"
+     }
+    },
+    {
      "id": 44,
      "kind": "piayn.goal",
      "data": {
@@ -1645,6 +1719,40 @@
     "text": "Reverted new.ts: it was new since the last commit and is deleted.",
     "entryId": 42,
     "at": 1760000035000
+   },
+   {
+    "type": "note",
+    "code": "branch_switched",
+    "params": {
+     "from": "main",
+     "to": "dev"
+    },
+    "text": "Switched the branch from main to dev.",
+    "entryId": 61,
+    "at": 1760000050000
+   },
+   {
+    "type": "note",
+    "code": "branch_created",
+    "params": {
+     "from": "dev",
+     "to": "topic"
+    },
+    "text": "Made the branch topic from dev and switched to it.",
+    "entryId": 62,
+    "at": 1760000051000
+   },
+   {
+    "type": "note",
+    "code": "branch_switched_by",
+    "params": {
+     "from": "topic",
+     "to": "main",
+     "session": "7"
+    },
+    "text": "Session 7 switched the project folder from topic to main.",
+    "entryId": 63,
+    "at": 1760000052000
    },
    {
     "type": "note",

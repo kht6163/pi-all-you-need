@@ -1371,6 +1371,17 @@ export async function attachWorktree(conv: any, wt: SessionWorktree, skipped = 0
   await conv.submit({ type: "write", entry: { kind: WORKTREE_ENTRY_KIND, data: { event: "created", branch: wt.branch, ...(skipped ? { skipped } : {}), at: Date.now() } } }, context);
 }
 /**
+ * The session's worktree is on another branch now (Stage 3.1e, the branch picker switched it): meta.worktree.branch
+ * follows, so its list row, the Remove worktree confirmation, answer, log line and note name the branch that keeps its
+ * work. The caller holds the session lock. Nothing when the session has no worktree (any more).
+ */
+export async function setWorktreeBranch(conv: any, branch: string): Promise<void> {
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (m.createdAt && !m.deletedAt && m.worktree && typeof m.worktree === "object") m.worktree = { ...m.worktree, branch };
+  }, context);
+}
+/**
  * After its worktree folder was removed: the session's cwd goes back to the project root `root`, meta.worktree goes and
  * the note says the branch stays. The caller holds the session lock (withSessionLock) and checked it is not working.
  */
@@ -1445,6 +1456,38 @@ export async function noteRevert(conv: any, path: string, kind: "restored" | "de
     : `[note] The user reverted ${shown} from the Changes view: its uncommitted changes are undone, it is as the last commit has it now.`;
   const at = Date.now();
   await conv.submit({ type: "write", entry: { kind: REVERT_ENTRY_KIND, data: { path, kind, at }, model: [{ role: "user", content: [{ type: "text", text }], timestamp: at }] } }, context);
+}
+
+// ---- Branch switching (Stage 3.1e, src/branches.ts): the note of a switch, which the agent reads at its next request.
+/**
+ * The transcript note of a branch switch from the branch picker (Stage 3.1e): an entry {from, to, created, by?, at}
+ * WITH a model message ("[note] …"), like a revert's, so the model's next request sees that the folder's files are now
+ * another branch's (its cwd does not change, so no prompt section would). `by`: the session that switched the shared
+ * project folder, on the note every other session working in that folder gets. Written passively (no run starts).
+ */
+export const BRANCH_ENTRY_KIND = "piayn.branch";
+// its note: switched to another branch, a new branch made from HEAD, or the shared project folder switched by another session
+entryViews.register(BRANCH_ENTRY_KIND, {
+  notes: ["branch_switched", "branch_created", "branch_switched_by"],
+  view: (entry, { items, src }) => {
+    const d = entry.data;
+    if (!d || typeof d.to !== "string") return;
+    const from = typeof d.from === "string" ? d.from : "", to = d.to;
+    if (typeof d.by === "string") items.push({ type: "note", code: "branch_switched_by", params: { from, to, session: d.by }, text: `Session ${d.by} switched the project folder from ${from} to ${to}.`, ...src });
+    else if (d.created) items.push({ type: "note", code: "branch_created", params: { from, to }, text: `Made the branch ${to} from ${from} and switched to it.`, ...src });
+    else items.push({ type: "note", code: "branch_switched", params: { from, to }, text: `Switched the branch from ${from} to ${to}.`, ...src });
+  },
+});
+export async function noteBranch(conv: any, o: { from: string; to: string; created: boolean; by?: string }): Promise<void> {
+  const from = maskExec(o.from || "(unknown)"), to = maskExec(o.to);
+  const text = o.by !== undefined
+    ? `[note] Session ${o.by} switched this project folder (shared with this session) from ${from} to the git branch ${to}. The files here are now those of ${to}: re-read what you rely on before you change anything.`
+    : o.created
+      ? `[note] The user made the git branch ${to} from ${from} and switched this session's folder to it. The files did not change; new commits go to ${to}.`
+      : `[note] The user switched this session's folder from ${from} to the git branch ${to}. The files here are now those of ${to}: re-read what you rely on before you change anything.`;
+  const at = Date.now();
+  const data = { from: o.from, to: o.to, created: o.created, ...(o.by !== undefined ? { by: o.by } : {}), at };
+  await conv.submit({ type: "write", entry: { kind: BRANCH_ENTRY_KIND, data, model: [{ role: "user", content: [{ type: "text", text }], timestamp: at }] } }, context);
 }
 
 /**

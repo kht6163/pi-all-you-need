@@ -50,6 +50,43 @@
     "upload.failed": "Upload failed ({detail})",
     "error.unknown": "unknown error",
 
+    // ---- branches
+    // branch picker (Stage 3.1e): the header's branch pill opens it; switches the session's folder or makes a branch
+    "branch.menu": "Switch branch…",
+    "branch.title": "Branches",
+    "branch.placeholder": "Filter, or type a new branch name",
+    "branch.list": "Branches",
+    "branch.current": "current",
+    "branch.create": "Make branch {name} from {from}",
+    "branch.inRoot": "checked out in the project folder",
+    "branch.inSession": "in session {id}'s worktree",
+    "branch.inSessionAny": "in a session's worktree",
+    "branch.inOther": "checked out in another worktree",
+    "branch.masked": "hidden: the name holds a secret",
+    "branch.shared": "This session works in the project folder: switching changes it for {count} other session(s) too, and they are told.",
+    "branch.sharedNone": "This session works in the project folder itself: switching changes its files.",
+    "branch.ownWorktree": "This session has its own worktree: only it switches.",
+    "branch.dirty": "{count} file(s) have uncommitted changes: commit or undo them to switch (a new branch keeps them).",
+    "branch.loading": "Loading branches…",
+    "branch.empty": "No branch matches",
+    "branch.more": "{count} more not shown: type to filter",
+    "branch.busy": "The session is working: switch once it is done, or stop it.",
+    "branch.switched": "Switched to {branch}",
+    "branch.created": "Made {branch} and switched to it",
+    "branch.failed": "Couldn't switch: {error}",
+    "branch.loadFailed": "Couldn't list the branches: {error}",
+    "branch.close": "Close",
+    "note.branch_switched": "Switched the branch from {from} to {to}.",
+    "note.branch_created": "Made the branch {to} from {from} and switched to it.",
+    "note.branch_switched_by": "Session {session} switched the project folder from {from} to {to}.",
+    "err.branch_unavailable": "This session's folder is not the top of a git repository",
+    "err.bad_branch": "That is not a valid branch name",
+    "err.no_such_branch": "That branch doesn't exist anymore",
+    "err.branch_exists": "A branch with that name already exists",
+    "err.branch_in_use": "That branch is checked out in another worktree",
+    "err.uncommitted_changes": "{count} file(s) have uncommitted changes: commit or undo them first",
+    "err.sessions_busy": "Another session in the project folder is working ({busy}): stop it first",
+
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "Changes", // SHORT

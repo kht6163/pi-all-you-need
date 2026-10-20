@@ -111,4 +111,9 @@ export class HeadCache {
     void entry.head.then(() => { entry.done = true; entry.at = this.now(); });
     return entry.head;
   }
+
+  /** Drops the heads of every key starting with `prefix` (Stage 3.1e: a branch switch), so the next get reads again. */
+  forget(prefix: string): void {
+    for (const k of [...this.heads.keys()]) if (k.startsWith(prefix)) this.heads.delete(k);
+  }
 }

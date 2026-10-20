@@ -6,7 +6,7 @@ import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
 import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
-import { PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
+import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
@@ -41,6 +41,7 @@ import { registerPlanRoutes } from "./features/plan.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
+import { registerBranchRoutes } from "./features/branches.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
 
@@ -559,7 +560,7 @@ export async function serve(opts: ServeOptions) {
   // which its feature calls after a change (the plan / goal / schedules routes, the goal hook goalChanged, the schedule
   // tasks schedulesChanged) and which pushes (push: the hub's own, also used by the view subscription). conv: the
   // session the hub was opened for (refreshState loads with it).
-  type Hub = { view: any; conv: any; stopped: Set<number>; state: Record<string, Record<string, unknown>>; push?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  type Hub = { view: any; conv: any; stopped: Set<number>; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart) => ({
     contextWindow: agent.contextWindow, stopped,
@@ -589,6 +590,14 @@ export async function serve(opts: ServeOptions) {
       h.state[key] = await c.load(h.conv);
       h.push?.();
     }
+  };
+  /**
+   * A project's checkouts changed (a branch switch, Stage 3.1e): its cached heads go and every open hub reads its head
+   * again (a hub of another project gets its cached head back: no read), so every client's branch pill follows at once.
+   */
+  const headsChanged = (pid: string) => {
+    heads.forget(`${pid}\0`);
+    for (const p of hubs.values()) void p.then((h) => h.retrackHead?.(), () => {});
   };
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
@@ -633,6 +642,7 @@ export async function serve(opts: ServeOptions) {
           const seq = ++h.headSeq;
           return headFor(conv).then((head) => { if (seq === h.headSeq) setHead(head); });
         };
+        h.retrackHead = () => { void trackHead(); }; // headsChanged (a branch switch, Stage 3.1e)
         void firstHead.then((head) => { if (h.headSeq === 0) setHead(head); });
         await trackRun();
         h.latest = hubState(h);
@@ -1192,6 +1202,16 @@ export async function serve(opts: ServeOptions) {
       return codedError(e);
     }
   });
+  // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
+  // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
+  registerBranchRoutes({ sessionRoute, json, log, agent, codedError, headsChanged, sharedProjects: (pid, root) => {
+    const own = join(root, ".piayn");
+    return projects.list().filter((p) => p.id !== pid && ((within(p.path, root) && !within(p.path, own)) || within(root, p.path))).map((p) => p.id);
+  }, folderOf: async (conv) => {
+    const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+    const wt = await sessionWorktree(agent, conv);
+    return { pid: p.id, sb: sandboxes.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt };
+  } });
   // A new session branched off this one (POST /fork, /resend): made by `make` inside the project store's exclusive
   // section (the project checked as for a new session: 409 project_unavailable), with worktree: its own git worktree
   // made from this session's folder (its worktree while that folder exists, else the root), with the same lock,
