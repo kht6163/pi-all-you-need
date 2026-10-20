@@ -30,24 +30,26 @@ import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
-import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
-import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
-import { registerProviderRoutes } from "./features/providers.ts";
-import { registerProjectRoutes } from "./features/projects.ts";
-import { registerSettingsRoutes } from "./features/settings.ts";
-import { registerPlanRoutes } from "./features/plan.ts";
-import { registerGoalRoutes } from "./features/goals.ts";
-import { registerScheduleRoutes } from "./features/schedules.ts";
-import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
+// Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (AGENTS 1c)
 import { registerBranchRoutes } from "./features/branches.ts";
-import { registerShellRoutes } from "./features/shell.ts";
-import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
+import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
+import { registerFilesTreeRoutes } from "./features/files-tree.ts";
+import { registerGoalRoutes } from "./features/goals.ts";
 import { registerMemoryRoutes } from "./features/memory.ts";
-import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
+import { registerPlanRoutes } from "./features/plan.ts";
+import { registerProjectRoutes } from "./features/projects.ts";
+import { registerProviderRoutes } from "./features/providers.ts";
+import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
+import { registerScheduleRoutes } from "./features/schedules.ts";
+import { registerSettingsRoutes } from "./features/settings.ts";
+import { registerShellRoutes } from "./features/shell.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
+// core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
+import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { CHECK_MAX_BYTES } from "./goals.ts";
+import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -444,7 +446,34 @@ export async function serve(opts: ServeOptions) {
   // Project memory (Stage 3.1b, src/memory.ts): data/memory/<projectId>.json (600); a proposal pushes the sessions' state
   const memory = new MemoryStore({ dir: join(paths.data, "memory"), log: (l) => log(l) });
   let memoryChanged = (_pid: string) => {};
-  const agent: Agent = await openAgent({ extensions, memory, onMemory: (pid) => memoryChanged(pid), ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), onModelResult: (r) => modelResult(r), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), onTitle: (id, title) => titleWritten(id, title), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (AGENTS 1c)
+  const agent: Agent = await openAgent({
+    commands,
+    credentials,
+    dbPath,
+    envFor,
+    extensions,
+    goalTimeoutMs,
+    legacyProject: () => projects.legacyId,
+    log,
+    memory,
+    netNote,
+    ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), // now: only with PIAYN_CLOCK_OFFSET_MS (tests); no other option sets it
+    onGoal: (id) => goalChanged(id),
+    onMemory: (pid) => memoryChanged(pid),
+    onModelResult: (r) => modelResult(r),
+    onSchedule: (id) => schedulesChanged(id),
+    onTitle: (id, title) => titleWritten(id, title),
+    projectModel: (id) => projects.get(id)?.defaultModel,
+    provider,
+    ready,
+    runGoalCheck,
+    scheduleTickMs,
+    spillDir: paths.spill,
+    stub: opts.stub,
+    stubProviders: opts.stubProviders,
+    thinkingLevel: opts.thinkingLevel,
+  });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
