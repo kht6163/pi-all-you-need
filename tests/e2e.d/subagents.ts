@@ -4,8 +4,11 @@
 // leads back; the card's ⋯ deletes the child (its card says so, the pill goes)
 // Stage 3.3b: moved here from tests/e2e.test.ts as it was, but it starts in a fresh session (freshSession) instead of
 // the previous step's, and two waits also wait for the overlay's history entry (layers), which a click raced under load.
+// Stage 3.3e (second step): the menus of the card's, a list row's and the parent line's ⋯ have no sidebar row: the
+// card's offers no Rename (a child is in no list), a list row's ⋯ closes the list and opens the menu at the pill (Esc:
+// the focus back on the pill), the parent line's Rename edits the header's title.
 import { expect } from "bun:test";
-import { freshSession, layers, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, menuActs, type E2EStep } from "../helpers/e2e.ts";
 
 // the fragment server's courier waits 50 ms, not its default, for more reports before it brings a child's answer to an
 // idle parent (src/subagents.ts gatherMs)
@@ -51,6 +54,43 @@ export default [
       await page.until(`!document.getElementById("confirm").hidden`, "the delete confirmation");
       await page.eval(`document.getElementById("cf-ok").click()`);
       await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open") && !document.querySelector("#col .sa-card .sa-more") && document.getElementById("sa-chip").hidden && location.hash === "#${psid}"`, "the child deleted");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "subagents (Stage 3.3e): the card's menu has no Rename; a list row's ⋯ opens the child's menu at the pill; the parent line's Rename edits the header's title",
+    async run(ctx) {
+      const { page } = ctx;
+      const psid = await freshSession(ctx);
+      const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-rowmenu", message: "hi" })}` });
+      expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
+      await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-more') && !document.getElementById("sa-chip").hidden`, "the spawn card and the pill");
+      const child = await page.eval(`document.querySelector("#col .sa-card").dataset.sid`) as string;
+      // the card's ⋯: the child's menu, Rename hidden (it is in no list; its name is the tool's address)
+      await page.eval(`document.querySelector("#col .sa-card .sa-more").click()`);
+      await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the card's menu");
+      const acts = await page.eval(menuActs("session-menu")) as string[];
+      expect([acts.includes("rename:hidden"), acts.includes("delete")]).toEqual([true, true]);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.querySelector("#col .sa-card .sa-more")`, "the card's menu closed");
+      // the list's row ⋯: the list closes, the menu opens at the pill; Esc puts the focus back on the pill
+      await page.eval(`document.getElementById("sa-chip").click()`);
+      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.querySelector("#sa-rows .sa-row .sa-row-more")`, "the list, its row's ⋯");
+      expect(await page.eval(`document.querySelector("#sa-rows .sa-row-more").dataset.sid`)).toBe(child);
+      await page.eval(`document.querySelector("#sa-rows .sa-row-more").click()`);
+      await page.until(`document.getElementById("sa-list").hidden && !document.getElementById("session-menu").hidden && !document.getElementById("app").inert && document.getElementById("sa-chip").getAttribute("aria-expanded") === "true" && ${layers(1)}`, "the child's menu at the pill");
+      expect((await page.eval(menuActs("session-menu")) as string[]).includes("rename:hidden")).toBe(true);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.getElementById("sa-chip")`, "the menu closed, the focus on the pill");
+      // the child's parent line: its ⋯'s Rename edits the header's title (Esc keeps it)
+      await page.eval(`document.querySelector("#col .sa-card .sa-open").click()`);
+      await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("title").textContent === "e2e-rowmenu" && ${layers(0)}`, "the child's session");
+      await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
+      await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)} && !document.querySelector('#session-menu [data-act="rename"]').hidden`, "the parent line's menu, Rename shown");
+      await page.eval(`document.querySelector('#session-menu [data-act="rename"]').click()`);
+      await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && !document.getElementById("title-input").hidden && document.activeElement === document.getElementById("title-input") && document.getElementById("title-input").value === "e2e-rowmenu"`, "the header's title being edited");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("title-input").hidden && !document.getElementById("title-btn").hidden && document.getElementById("title").textContent === "e2e-rowmenu"`, "the edit cancelled");
       expect(page.errors).toEqual([]);
     },
   },

@@ -199,7 +199,11 @@ describe("app.js registrations", () => {
     expect(missingFrom(head, ["model", "settings", "delete"])).toEqual([]);
     expect(head.at(-1)).toBe("delete");
     // the click runs the opened entry's run after the menu closed; rename keeps the focus it places (refocus: false)
-    expect(menuEntry(app, "sessionMenu", "rename")).toBe('(menu) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", run: renameInRow, refocus: false })');
+    // (Stage 3.3e: a menu opened from a card's ⋯ has no row, `rowless`: the header's title, or the sidebar row, else hidden)
+    const rename = menuEntry(app, "sessionMenu", "rename");
+    expect(rename).toStartWith('(menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", ');
+    expect(rename).toContain("run: (x, row) => row ? renameInRow(x, row) : ");
+    expect(rename).toEndWith(", refocus: false })");
     const click = between(app, '$("session-menu").addEventListener("click"', "\n});\n");
     expect(click).toContain("closeMenu(!r || r.refocus);");
     expect(click.indexOf("closeMenu(")).toBeLessThan(click.indexOf("r.run(s, row)"));

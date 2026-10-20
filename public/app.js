@@ -1178,7 +1178,8 @@ function renameInRow(s, row) {
     if (focusRow) { const n = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(s.id)}"] .session`); if (n) n.focus(); }
   });
 }
-App.on("sessionMenu", (menu) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", run: renameInRow, refocus: false }), 10); // (renameInRow focuses its own input)
+const shownRow = (id) => { const r = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(id)}"]`); return r && !r.closest("[inert]") && r.getClientRects().length ? r : null; }; // a session's sidebar row while it can be used (not in the closed phone drawer)
+App.on("sessionMenu", (menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", hidden: !!s.rowless && s.id !== current && !shownRow(s.id), run: (x, row) => row ? renameInRow(x, row) : x.id === current ? $("title-btn").onclick() : renameInRow(x, shownRow(x.id)), refocus: false }), 10); // (renameInRow and the header's title focus their own input; a rowless menu — a card's ⋯, Stage 3.3e — renames the open session in the header, another in its sidebar row, else has no rename)
 $("title-btn").onclick = () => {
   if (!current) return;
   const id = current, btn = $("title-btn"), input = $("title-input");

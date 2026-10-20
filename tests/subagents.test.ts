@@ -345,6 +345,8 @@ describe("over HTTP (stub server)", () => {
     const made = await sw(child, { name: "c-topic", create: true });
     // its row names the shared worktree's branch (its own meta has none), and its owner's row comes too (Stage 3.2i)
     expect(made.j).toMatchObject({ ok: true, changed: true, created: true, from: branch, branch: "c-topic", notified: 1, session: { id: child, worktree: { branch: "c-topic" } }, owner: { id: parent, worktree: { branch: "c-topic" } } });
+    // every other session working there, with that worktree (Stage 3.3e: a tab's cached worktree of an open one follows)
+    expect(made.j.sharers).toEqual([{ id: parent, worktree: { branch: "c-topic" } }]);
     expect([headAt(wtPath), headAt(proj)]).toEqual(["c-topic", "main"]);
     expect((await state(parent)).worktree).toEqual({ branch: "c-topic" });
     expect((await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === parent).worktree).toEqual({ branch: "c-topic" });
@@ -353,6 +355,7 @@ describe("over HTTP (stub server)", () => {
     const back = await sw(parent, { name: branch });
     expect(back.j).toMatchObject({ ok: true, changed: true, created: false, branch, notified: 1, session: { id: parent, worktree: { branch } } });
     expect(back.j.owner).toBeUndefined(); // (the owner's own switch: its row is `session`)
+    expect(back.j.sharers).toEqual([{ id: child, worktree: { branch } }]); // (the browser's worktree only: no path, no owner)
     expect(headAt(wtPath)).toBe(branch);
     expect((await branchNotes(child)).at(-1)).toEqual(["branch_switched_by", { from: "c-topic", to: branch, session: parent }]);
     expect((await state(child)).worktree).toEqual({ branch });

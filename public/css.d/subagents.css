@@ -37,3 +37,9 @@
 .sa-head .sa-label + .sa-more{ margin-left:auto; }
 .sa-more:hover, .sa-more:focus-visible, .sa-parent-more:hover, .sa-parent-more:focus-visible{ color:var(--fg); background:var(--surface-2); }
 .sa-head .sa-more .i, .sa-parent-more .i{ color:var(--fg-muted); width:15px; height:15px; }
+/* a list row's ⋯ (Stage 3.3e) beside its link */
+.sa-rows .sa-row:has(.sa-row-more){ display:flex; align-items:center; gap:var(--s-1); }
+.sa-rows .sa-row:has(.sa-row-more) .sa-row-link{ flex:1; min-width:0; }
+.sa-row-more{ width:32px; height:32px; flex:none; border-radius:var(--r-sm); }
+.sa-row-more .i{ color:var(--fg-muted); width:15px; height:15px; }
+.sa-row-more:hover, .sa-row-more:focus-visible{ color:var(--fg); background:var(--surface-2); }

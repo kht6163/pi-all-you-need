@@ -196,7 +196,9 @@ App.overlay("branch-picker", { close: () => closeBranchPicker(), closeOn: { logi
 const postBranch = (sid, body) => api(window.PiaynLib.branchesUrl(sid), { method: "POST", body: JSON.stringify(body) });
 /**
  * A switch answered: a worktree session's row names the branch its worktree is on now, and so does its owner's for a
- * subagent's switch (Stage 3.2i: res.owner, the worktree they share); the notice says what happened.
+ * subagent's switch (Stage 3.2i: res.owner, the worktree they share), and the cached worktree of every other session
+ * working there that this tab knows (Stage 3.3e: res.sharers; one it does not know stays unknown); the notice says
+ * what happened.
  */
 function branchSwitched(sid, res) {
   if (res.session) {
@@ -209,6 +211,7 @@ function branchSwitched(sid, res) {
       for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === o.id); if (i >= 0) list[i] = o; }
       patchProjLists(o.id, o);
     }
+    for (const x of Array.isArray(res.sharers) ? res.sharers : []) if (x && x.worktree && sessionWorktrees[x.id]) sessionWorktrees[x.id] = x.worktree;
     renderSessions();
   }
   notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info");
@@ -253,8 +256,13 @@ App.command("branch", async (arg, sid) => {
   if (!res.changed) return () => t("branch.cmdSame", { branch: res.branch });
   branchSwitched(sid, res);
 });
-/** The open session's state: its busy line, and the list again when its branch changed (another tab, the agent). */
+/**
+ * The open session's state: its cached worktree follows the branch it is on (Stage 3.3e: a switch from another tab, or
+ * by another session sharing the worktree); the picker's busy line, and its list again when the branch changed.
+ */
 function syncBranchPicker(state) {
+  const wt = current && sessionWorktrees[current];
+  if (wt && state && !state.branchPending && !state.detached && typeof state.branch === "string" && state.branch && wt.branch !== state.branch) sessionWorktrees[current] = { ...wt, branch: state.branch };
   if (!bp || bp.sid !== current) return;
   const branch = state ? state.branch : undefined;
   if (branch !== bp.branch) { bp.branch = branch; if (!bp.working) void loadBranches(); }

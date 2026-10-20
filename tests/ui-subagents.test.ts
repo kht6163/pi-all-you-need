@@ -2,10 +2,13 @@
 // report keys, the pill's counts), the sa.* / ext.subagents.* texts in every language, and app.d/subagents.js: the
 // item types (spawn card, folded reports), the list overlay's registration, the hooks (orders ending in 9), the menu,
 // launcher and head-menu entries, the parent line, the card and the reports rendered on a fake DOM, CSS and CSP.
+// Stage 3.3e: the menus of a card's, the parent line's and a list row's ⋯ are rowless (app.js's Rename: the header's
+// title for the open session, another one's sidebar row while it shows, else hidden); a list row's ⋯ closes the list
+// and opens the menu at the pill.
 // Browser-less (tests/e2e.d/subagents.ts spawns one in Chrome). Run: bun test tests/ui-subagents.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, htmlSource, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -85,6 +88,39 @@ describe("the page", () => {
     expect(build).toContain('e.key === "ArrowDown" || e.key === "ArrowUp"');
     // a re-render keeps the focused row (states stream while the session works)
     expect(fnBody(app, "renderSubagents")).toContain("if (saOpen.sig === sig) return;");
+    // (Stage 3.3e) a live row has its ⋯ beside its link (not inside it); a deleted one has neither; the focused ⋯ stays
+    const render = fnBody(app, "renderSubagents");
+    expect(render).toContain("li.append(a, saRowMore(s));");
+    expect(render).toContain('if (s.status === "deleted") li.append(icon("sparkle"), body, saBadge(s.status));');
+    expect(render).toContain('`.sa-row-more[data-sid="${CSS.escape(fa.dataset.sid)}"]`');
+  });
+
+  test("Rename in a rowless menu (Stage 3.3e): the open session's header title, another session's sidebar row while it shows, else hidden", () => {
+    const line = app.split("\n").find((l) => l.startsWith("const shownRow = "))!;
+    expect(line).toBeTruthy();
+    const rows: Record<string, any> = {};
+    const shownRow = new Function("$", "CSS", `${line.replace(/; \/\/ .*$/, ";")}\nreturn shownRow;`)((id: string) => ({ querySelector: (sel: string) => rows[/data-id="(\d+)"/.exec(sel)![1]!] ?? null }), { escape: (x: string) => x });
+    const row = (inert: boolean, rects: number) => ({ closest: (sel: string) => (sel === "[inert]" && inert ? {} : null), getClientRects: () => ({ length: rects }) });
+    rows["2"] = row(false, 1); rows["3"] = row(true, 1); rows["4"] = row(false, 0);
+    expect([shownRow("2"), shownRow("3"), shownRow("4"), shownRow("5")]).toEqual([rows["2"], null, null, null]); // (the closed phone drawer is inert; a collapsed sidebar has no box)
+    const calls: any[] = [];
+    const entry = (current: string, s: any) => {
+      let item: any;
+      new Function("current", "shownRow", "renameInRow", "$", `return ${menuEntry(app, "sessionMenu", "rename")};`)(current, shownRow, (x: any, r: any) => calls.push(["row", x.id, r]), () => ({ onclick: () => calls.push(["title"]) }))({ item: (i: any) => { item = i; } }, s);
+      return item;
+    };
+    // a sidebar row's ⋯ (not rowless): always there, renames in that row
+    const fromRow = entry("1", { id: "9" });
+    expect(fromRow.hidden).toBe(false);
+    fromRow.run({ id: "9" }, "ROW");
+    // rowless: the open session (a child's parent line) → the header's title; one with a shown row → that row; a child
+    // (in no list) or a row in the closed drawer → no Rename
+    const open = entry("1", { id: "1", rowless: true }), other = entry("1", { id: "2", rowless: true });
+    expect([open.hidden, other.hidden, entry("1", { id: "3", rowless: true }).hidden, entry("1", { id: "5", rowless: true }).hidden]).toEqual([false, false, true, true]);
+    open.run({ id: "1", rowless: true }, null);
+    other.run({ id: "2", rowless: true }, null);
+    expect(calls).toEqual([["row", "9", "ROW"], ["title"], ["row", "2", rows["2"]]]);
+    expect(fromRow.refocus).toBe(false);
   });
 
   test("the pill and the parent line are built by the fragment (no index.html edit); CSS and no inline style", () => {
@@ -97,11 +133,15 @@ describe("the page", () => {
     expect(par).toContain("extraTitle[current] = rawTitle(p.ownTitle);");
     // its ⋯: the session menu of the open child
     expect(par).toContain('saMoreButton("sa-parent-more", () => currentRow())');
+    // (Stage 3.3e) the session menu those ⋯ open is not in the sidebar: a closed phone drawer is off-screen and inert, a
+    // collapsed one display:none, and either hid it; it stays inside #app (a modal's #app.inert covers it)
+    const html = htmlSource(), menuAt = html.indexOf('<div id="session-menu" ');
+    expect([menuAt > html.indexOf("</aside>"), menuAt > html.indexOf('<div id="app" '), menuAt < html.indexOf('<main class="main">')]).toEqual([true, true, true]);
     expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);
     // its classes are its own: app.js's #log handler acts on .ans-copy / .tool-full
     expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw/);
     const css = cssSource();
-    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".tool.sa-report .sa-report-text{", ".sa-chip{", ".sa-rows .sa-row-link{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".tool.sa-report .sa-report-text{", ".sa-chip{", ".sa-rows .sa-row-link{", ".sa-rows .sa-row:has(.sa-row-more){", ".sa-row-more{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
   });
 });
 
@@ -125,9 +165,9 @@ describe("the card and the reports on a fake DOM", () => {
   const t = (k: string, p: any = {}) => (texts[k] ?? k).replace(/\{(\w+)\}/g, (_m, n) => String(p[n]));
   const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
   const menus: any[] = [];
-  const make = (children: any[]) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "timeNode", "openMenu", "children",
-    `"use strict";\nlet saChildren = children;\n${["saBadge", "saMoreButton", "saLabelMore", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f)}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, set: (c) => { saChildren = c; }, saSyncCard };`)(
-    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, () => null, (s: any, b: any) => menus.push([s, b]), children);
+  const make = (children: any[]) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "children",
+    `"use strict";\nlet saChildren = children;\n${["saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f)}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, saSyncCard };`)(
+    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", children);
 
   test("the spawn card: name, live status, what it was asked, Open; a deleted child has no link; a status change redraws it", () => {
     const f = make([{ name: "helper", id: "16", status: "working", asked: "run the tests" }]);
@@ -139,7 +179,7 @@ describe("the card and the reports on a fake DOM", () => {
     // its ⋯: the regular session menu (delete, archive, ...) for the child; the same button after a redraw
     const more = n.querySelector(".sa-more") as any;
     more.onclick({ preventDefault() {}, stopPropagation() {} });
-    expect(menus).toEqual([[{ archived: false, id: "16", title: "helper" }, more]]);
+    expect(menus).toEqual([[{ archived: false, rowless: true, id: "16", title: "helper" }, more]]);
     expect(s).toContain('<p class="sa-asked">Asked: run the tests</p>');
     expect((n.querySelector(".sa-open") as any).href).toBe("#16");
     f.set([{ name: "helper", id: "16", status: "failed", error: "model gone" }]);
@@ -158,6 +198,16 @@ describe("the card and the reports on a fake DOM", () => {
     expect(m.dataset.status).toBeUndefined();
     expect(ser(m)).toContain('<div class="sa-head"><svg class="i sparkle"></svg><span class="sa-label">Subagent x</span><a class="sa-open">Open</a></div>');
     expect(ser(m)).not.toMatch(/sa-badge|sa-more/);
+  });
+
+  test("a list row's ⋯ (Stage 3.3e): labelled for its child; a click closes the list quietly, then opens the menu at the pill", () => {
+    menus.length = 0;
+    const b = make([]).saRowMore({ id: "21", name: "helper", status: "idle" }) as any;
+    expect(ser(b)).toBe('<button aria-haspopup="menu" aria-expanded="false" aria-label="menu.rowLabel" class="icon-btn sa-row-more"><svg class="i more"></svg></button>');
+    expect(b.dataset.sid).toBe("21");
+    let stopped = 0;
+    b.onclick({ preventDefault() { stopped++; }, stopPropagation() { stopped++; } });
+    expect([stopped, menus]).toEqual([2, [["closed", false], [{ archived: false, rowless: true, id: "21", title: "helper" }, "PILL"]]]);
   });
 
   test("the reports card: who and how in the summary, the text folded, cut when the server clipped it", () => {

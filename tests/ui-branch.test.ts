@@ -182,6 +182,27 @@ describe("app.d/branch.js and css.d/branch.css (sources)", () => {
     expect(fnBody(app, "renderBranchPicker")).toContain('L.shared ? ["bp-shared", t("branch.sharedWorktree", { count: L.shared })] : ["bp-own", t("branch.ownWorktree")]');
     expect(done).toContain('notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info")');
   });
+  test("the cached worktrees of the other sessions in a switched worktree follow (Stage 3.3e): from the answer's sharers, and from the open session's state", () => {
+    const run = (cache: Record<string, any>, current: string, bp: any = null) => new Function("sessionWorktrees", "current", "bp", "sessionList", "archivedList", "patchProjLists", "renderSessions", "notice", "t", "busy", "loadBranches", "renderBranchPicker",
+      `"use strict";\n${fnBody(app, "branchSwitched")}\n}\n${fnBody(app, "syncBranchPicker")}\n}\nreturn { branchSwitched, syncBranchPicker };`)(
+      cache, current, bp, [], [], () => {}, () => {}, () => {}, (k: string) => k, false, () => {}, () => {});
+    // the answer: a known sharer's cached worktree is replaced; an unknown one is not made up; one without a worktree is skipped
+    const cache: Record<string, any> = { 5: { branch: "old" }, 7: { branch: "old" } };
+    run(cache, "9").branchSwitched("9", { session: { id: "9", worktree: { branch: "new" } }, sharers: [{ id: "5", worktree: { branch: "new" } }, { id: "6", worktree: { branch: "new" } }, { id: "7" }], branch: "new" });
+    expect(cache).toEqual({ 9: { branch: "new" }, 5: { branch: "new" }, 7: { branch: "old" } });
+    // another tab: the open session's state names the branch its (shared) worktree is on now; not while the head is
+    // pending or detached; a session with no cached worktree gets none
+    const c2: Record<string, any> = { 5: { branch: "old", shared: true } };
+    const f = run(c2, "5");
+    f.syncBranchPicker({ branch: "x", branchPending: true });
+    f.syncBranchPicker({ branch: "abc1234", detached: true });
+    expect(c2).toEqual({ 5: { branch: "old", shared: true } });
+    f.syncBranchPicker({ branch: "topic" });
+    expect(c2).toEqual({ 5: { branch: "topic", shared: true } });
+    const c3: Record<string, any> = {};
+    run(c3, "8").syncBranchPicker({ branch: "main" });
+    expect(c3).toEqual({});
+  });
   test("a long branch name shows whole: it wraps on a phone and has its title", () => {
     expect(fnBody(app, "renderBranchPicker")).toContain("name.title = b.name;");
     expect(cssSource()).toContain(".bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; }");

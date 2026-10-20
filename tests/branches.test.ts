@@ -190,7 +190,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
   test("a worktree session switches only its worktree; its note, its model sees it", async () => {
     const wt = join(G, ".piayn/worktrees", W);
     const made = await sw(W, { name: "w-topic", create: true });
-    expect(made.j).toMatchObject({ ok: true, changed: true, created: true, from: `piayn/${W}`, branch: "w-topic", notified: 0, session: { id: W, worktree: { branch: "w-topic" } } });
+    expect(made.j).toMatchObject({ ok: true, changed: true, created: true, from: `piayn/${W}`, branch: "w-topic", notified: 0, session: { id: W, worktree: { branch: "w-topic" } }, sharers: [] });
     expect(hostGit(wt, ["symbolic-ref", "--short", "HEAD"])).toBe("w-topic");
     // its meta follows: the list row and /state name the branch its worktree is on
     expect((await state(W)).worktree).toEqual({ branch: "w-topic" });

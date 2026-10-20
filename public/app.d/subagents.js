@@ -5,8 +5,10 @@
 // opens the list (an overlay: Esc, Back, the backdrop and Close close it), as do the session menu, the project header
 // menu and the launcher. A child's own session shows a "subagent of <parent>" line under the header (#sa-parent, built
 // after #forked) whose link opens the parent, and whose ⋯ opens the session menu (delete, archive, compact, ...), as a
-// live child's card's ⋯ does in the parent. Children are not in the session list (the server leaves them out), so the
-// header takes a child's own title (its name) from the state, not its first message.
+// live child's card's ⋯ does in the parent, and a list row's ⋯ (Stage 3.3e). Those menus have no sidebar row
+// (`rowless`): their Rename edits the open session's header title, or another session's sidebar row while it shows, and
+// is hidden otherwise (a child is in no list, so its card offers none). Children are not in the session list (the server
+// leaves them out), so the header takes a child's own title (its name) from the state, not its first message.
 const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent } = window.PiaynLib;
 let saChildren = []; // the open session's children (state.subagents)
 let saOpen = null; // { opener } while the list shows
@@ -18,7 +20,7 @@ function saBadge(status) {
 }
 /**
  * A ⋯ that opens the session menu (public/app.js openMenu, its entries from the sessionMenu hook) for the session
- * `row()` names ({id, title}).
+ * `row()` names ({id, title}); a menu without a sidebar row (`rowless`, Stage 3.3e: its Rename knows where to edit).
  */
 function saMoreButton(cls, row) {
   const b = el("button", `icon-btn ${cls}`);
@@ -26,7 +28,18 @@ function saMoreButton(cls, row) {
   b.setAttribute("aria-haspopup", "menu");
   b.setAttribute("aria-expanded", "false");
   b.append(icon("more"));
-  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openMenu({ archived: false, ...row() }, b); };
+  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openMenu({ archived: false, rowless: true, ...row() }, b); };
+  return b;
+}
+/**
+ * A list row's ⋯ (Stage 3.3e): the session menu lives in #app, which the list's overlay makes inert, so the list
+ * closes (quietly) and the menu opens at the header pill, which the focus goes back to when the menu closes.
+ */
+function saRowMore(s) {
+  const b = saMoreButton("sa-row-more", () => ({ id: s.id, title: s.name }));
+  b.dataset.sid = s.id;
+  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); closeSubagents(false); openMenu({ archived: false, rowless: true, id: s.id, title: s.name }, saChipNode()); };
+  saLabelMore(b, s.name);
   return b;
 }
 function saLabelMore(b, title) {
@@ -219,7 +232,8 @@ function renderSubagents() {
   const sig = I18N.locale() + JSON.stringify(saChildren);
   if (saOpen.sig === sig) return;
   saOpen.sig = sig;
-  const focused = document.activeElement && $("sa-rows").contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
+  const fa = document.activeElement && $("sa-rows").contains(document.activeElement) ? document.activeElement : null;
+  const focused = !fa ? null : fa.getAttribute("href") ? `a[href="${CSS.escape(fa.getAttribute("href"))}"]` : fa.dataset.sid ? `.sa-row-more[data-sid="${CSS.escape(fa.dataset.sid)}"]` : null;
   const rows = saChildren.map((s) => {
     const li = el("li", "sa-row");
     li.dataset.status = s.status;
@@ -233,13 +247,13 @@ function renderSubagents() {
       a.href = `#${s.id}`;
       a.title = t("sa.openTitle");
       a.append(icon("sparkle"), body, saBadge(s.status));
-      li.append(a);
+      li.append(a, saRowMore(s)); // (its menu: delete, archive, compact, ...)
     }
     return li;
   });
   if (!rows.length) rows.push(el("li", "ln-empty", t("sa.none")));
   $("sa-rows").replaceChildren(...rows);
-  const again = focused && $("sa-rows").querySelector(`a[href="${CSS.escape(focused)}"]`);
+  const again = focused && $("sa-rows").querySelector(focused);
   if (again) again.focus();
 }
 function openSubagents() {

@@ -8,7 +8,8 @@
  *   project root, which `shared` other sessions work in too: the project's (none with a worktree) and those of any
  *   project whose folder is inside the root or holds it (projects may nest). folder "worktree": `shared` only when other
  *   sessions work in it too (Stage 3.2i: a worktree's owner and the subagents working in it, D94; from either side).
- * - POST /api/sessions/<id>/branches {name, create?} -> 200 {ok, changed, created, from, branch, notified, session?, owner?}:
+ * - POST /api/sessions/<id>/branches {name, create?} -> 200 {ok, changed, created, from, branch, notified, session?, owner?,
+ *   sharers?}:
  *   switches the folder to the branch `name`, or (create: true) to a new branch made from HEAD. Locks: the folder's
  *   first (one switch at a time per folder), then the session's and every other session's working in that folder (the
  *   project root's; a worktree's owner and its subagents there), in numeric id order, held across the checks, the switch
@@ -20,7 +21,8 @@
  *   stream reads its head again (headsChanged), so the branch pill follows in every tab. In a worktree, its owner's
  *   meta.worktree.branch follows (agent.ts setWorktreeBranch; a subagent's switch too, since the owner's meta holds it),
  *   and the answer carries the session's new list row (`session`, its worktree filled in for a subagent, whose own meta
- *   has none) and, for a subagent's switch, its owner's (`owner`), so the UI names the new branch in both.
+ *   has none) and, for a subagent's switch, its owner's (`owner`), so the UI names the new branch in both; `sharers` (Stage
+ *   3.3e) lists every other session working in that worktree as {id, worktree} (the open tabs' cached worktrees follow).
  */
 import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSubagents, type Agent } from "../agent.ts";
 import { BranchError, headLabel, listBranches, switchBranch } from "../branches.ts";
@@ -178,7 +180,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
               try { await noteBranch(c, { ...note, by: sid }); notified++; } catch {}
             }
           }
-          return { f, r, notified, owner };
+          return { f, r, notified, owner, others };
         });
       });
     };
@@ -186,13 +188,15 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
       let done = await attempt();
       for (let i = 0; !done && i < 2; i++) done = await attempt();
       if (!done) throw new BranchError(409, "switch_failed", "the session's folder, or the sessions working in it, changed meanwhile: try again");
-      const { f, r, notified, owner } = done;
+      const { f, r, notified, owner, others } = done;
       if (r.changed) log(`session ${id}: ${r.created ? "made the branch" : "switched to the branch"} ${maskAll(r.to)} (from ${maskAll(headLabel(r.from)) || "none"}) in ${f.worktree ? "its worktree" : "the project folder"}${notified ? `; ${notified} other session(s) told` : ""}`);
       // the rows name the branch the worktree is on now: the session's (a subagent's own meta has no worktree: its
-      // shared one, as /state shows it) and, for a subagent's switch, its owner's
+      // shared one, as /state shows it) and, for a subagent's switch, its owner's; `sharers` (Stage 3.3e): every other
+      // session working there, with that worktree, so a tab that knows one of them by id names the new branch too
       const row = !(f.worktree && r.changed) ? {} : {
         session: { ...await sessionRow(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }) },
         ...(owner && owner !== conv ? { owner: await sessionRow(agent, owner) } : {}),
+        sharers: (await Promise.all(others.map(async (c) => ({ id: String(c.id), ...worktreeField({ worktree: await sessionWorktree(agent, c) }) })))).filter((x) => x.worktree),
       };
       return json(200, { ok: true, changed: r.changed, created: r.created, from: maskAll(headLabel(r.from)), branch: maskAll(r.to), notified, ...row });
     } catch (e) { return refusal(e, gone); }
