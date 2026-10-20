@@ -1,6 +1,7 @@
 // Browser end-to-end smoke (Stage 3.0g): the one test that runs public/app.js in a real browser. Headless Chrome over
 // CDP (tests/helpers/browser.ts) against a stub server (PIAYN_STUB=1) with an empty home: the first project is made in
-// the folder picker, a message gets the stub answer, the language switches ko -> en in settings, the session menu
+// the folder picker, a message gets the stub answer, the language switches ko -> en in settings, a switch of
+// Settings > Extensions goes off and on (Stage 3.1a), the session menu
 // closes on Esc and an overlay on the browser's Back, New session clicked before the project and session lists arrive
 // waits for them (Stage 3.0l), and nothing reaches the console as an error. The steps share one
 // page and run in order (each starts from where the previous left it). Then a second server serves a copy of public/
@@ -206,6 +207,41 @@ if (!CHROME) {
     await page.send("Page.navigateToHistoryEntry", { entryId: nav.entries[nav.currentIndex - 1].id });
     await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed by Back");
     expect(await page.eval(`[${shown}, document.getElementById("col").textContent.includes("stub reply: hello e2e")]`)).toEqual([sid, true]);
+  }, T);
+
+  // Stage 3.1a: Settings > Extensions lists the switches (GET /api/extensions); a click saves at once (POST), the
+  // server has it, and a click back follows the default again
+  test("settings > extensions: switch context files off and on again", async () => {
+    const card = `document.querySelector('#se-list [data-ext="context-files"]')`;
+    const checked = `${card}.querySelector('[aria-checked="true"]').dataset.extOpt`;
+    const server = `fetch("/api/extensions").then((r) => r.json()).then((j) => j.extensions[0].on)`;
+    await page.eval(`document.getElementById("settings-btn").click()`);
+    await page.until(`!document.getElementById("settings").hidden`, "settings open");
+    await page.eval(`document.getElementById("st-tab-extensions").click()`);
+    await page.until(`location.hash === "#settings/extensions" && !document.getElementById("st-extensions").hidden && !!${card}`, "the Extensions tab with its card");
+    expect(await page.eval(`[document.querySelector("#st-tab-extensions span").textContent, ${card}.querySelector("h3").textContent, ${checked}]`))
+      .toEqual(["Extensions", "Project context files (AGENTS.md / CLAUDE.md)", "on"]);
+    await page.eval(`${card}.querySelector('[data-ext-opt="off"]').click()`);
+    await page.until(`${checked} === "off" && !${card}.querySelector("button").disabled && !document.getElementById("se-msg").hidden`, "switched off");
+    expect(await page.eval(server)).toBe(false);
+    await page.eval(`${card}.querySelector('[data-ext-opt="on"]').click()`);
+    await page.until(`${checked} === "on" && !${card}.querySelector("button").disabled`, "switched on");
+    expect(await page.eval(server)).toBe(true);
+    // another tab switches it off: this card still shows On, and a click on On is sent anyway (not swallowed)
+    await page.eval(`fetch("/api/extensions", { method: "POST", headers: { "content-type": "application/json" }, body: '{"id":"context-files","on":false}' }).then((r) => r.ok)`);
+    expect(await page.eval(server)).toBe(false);
+    await page.eval(`${card}.querySelector('[data-ext-opt="on"]').click()`);
+    for (const end = Date.now() + 8000; !(await page.eval(server)) && Date.now() < end;) await Bun.sleep(15);
+    expect(await page.eval(server)).toBe(true);
+    await page.eval(`document.getElementById("st-close").click()`);
+    await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed");
+    // opened again: a fresh list, and the last save's line is gone
+    await page.eval(`document.getElementById("settings-btn").click()`);
+    await page.until(`!document.getElementById("settings").hidden`, "settings open again");
+    await page.eval(`document.getElementById("st-tab-extensions").click()`);
+    await page.until(`!document.getElementById("st-extensions").hidden && !!${card} && document.getElementById("se-msg").hidden`, "the Extensions tab without the old line");
+    await page.eval(`document.getElementById("st-close").click()`);
+    await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed again");
   }, T);
 
   // Stage 3.0l: "New session" right after the app shows, before /api/projects and /api/sessions have answered, once

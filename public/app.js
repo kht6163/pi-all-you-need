@@ -3395,6 +3395,15 @@ addEventListener("keydown", (e) => {
 // drafts, localStorage, the URL, notice() or the console. GET /api/provider never returns it.
 const { SETTINGS_TABS, settingsRoute } = window.PiaynLib;
 let settingsTab = "providers", settingsOpener = null;
+// A feature's own settings tab (Stage 3.1a): its name in lib's SETTINGS_TABS (registerSettingsTab, before general), its
+// tab button and panel in index.html (#st-tab-<tab>, #st-<tab>), and its loader registered from its fragment with
+// App.settingsPane("<tab>", { load }) at the top level, on one line. load() runs each time the tab is selected and when
+// the page catches up (back to this browser tab). A tab registered twice, or one without its markup, throws at load.
+const settingsPanes = new Map();
+App.settingsPane = (tab, { load }) => {
+  if (settingsPanes.has(tab) || !SETTINGS_TABS.includes(tab) || !$(`st-tab-${tab}`) || !$(`st-${tab}`)) throw new Error(`settings tab ${tab}: registered twice, or not in SETTINGS_TABS / index.html`);
+  settingsPanes.set(tab, load);
+};
 const stTabs = () => [...$("st-tabs").querySelectorAll('[role="tab"]')];
 /** Show settings on a tab (or switch tabs while it is open); independent of data-view, so SSE renders cannot close it. */
 function showSettings(tab) {
@@ -3426,6 +3435,7 @@ function selectTab(tab, focus) {
   if (tab === "providers") loadProvider();
   else if (tab === "models") loadSettingsModels();
   else if (tab === "projects") loadSettingsProjects();
+  else if (settingsPanes.has(tab)) settingsPanes.get(tab)();
   else { syncSettingsGeneral(); loadAbout(); }
   syncHash(); // #settings/<tab> (written once the back stack's own go(-n) has landed, if one is under way)
 }
@@ -3564,6 +3574,7 @@ function catchUp() {
   else if (settingsTab === "providers") loadProvider();
   else if (settingsTab === "models") loadSettingsModels();
   else if (settingsTab === "projects") loadSettingsProjects();
+  else if (settingsPanes.has(settingsTab)) settingsPanes.get(settingsTab)();
   else refreshMe().catch(() => {});
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUp(); });

@@ -304,6 +304,28 @@
     "chip.readmeInstall": "Add installation steps to the README",
     "chip.reviewCommits": "Review the changes in the recent commits",
 
+    // ---- extensions
+    // Settings > Extensions (Stage 3.1a): on/off switches of optional features (GET / POST /api/extensions); a switch's
+    // texts are ext.<id>.title / ext.<id>.desc
+    "settings.extensions": "Extensions", // SHORT
+    "settings.extensions.lede": "Turn optional features on or off. A change applies from each session's next message.",
+    "ext.on": "On", // SHORT
+    "ext.off": "Off", // SHORT
+    "ext.stateOn": "on",
+    "ext.stateOff": "off",
+    "ext.note.default": "Default: {state}",
+    "ext.note.changed": "Changed (default: {state})",
+    "ext.loading": "Loading…",
+    "ext.loadFailed": "Could not load the extensions.",
+    "ext.none": "No extensions to turn on or off.",
+    "ext.saveFailed": "Could not save. Please try again.",
+    "ext.savedOn": "{name}: on. Applies from each session's next message.",
+    "ext.savedOff": "{name}: off. Applies from each session's next message.",
+    "ext.context-files.title": "Project context files (AGENTS.md / CLAUDE.md)",
+    "ext.context-files.desc": "Adds the AGENTS.md / CLAUDE.md files from the session's folder up to the project root to the system prompt.",
+    "err.unknown_extension": "There is no such extension.",
+    "err.bad_extension": "The extension request was not valid.",
+
     // ---- find
     // find in session (Stage 2.5i): #find, Ctrl+F / ⌘F, the session menu, GET /api/sessions/:id/search
     "find.open": "Find in session",

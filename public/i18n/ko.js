@@ -326,6 +326,28 @@
     "chip.readmeInstall": "README에 설치 방법 추가",
     "chip.reviewCommits": "최근 커밋 변경점 리뷰",
 
+    // ---- extensions
+    // Settings > Extensions (Stage 3.1a): on/off switches of optional features (GET / POST /api/extensions); a switch's
+    // texts are ext.<id>.title / ext.<id>.desc
+    "settings.extensions": "확장", // SHORT
+    "settings.extensions.lede": "선택 기능을 켜고 끕니다. 바꾼 내용은 각 세션의 다음 메시지부터 적용됩니다.",
+    "ext.on": "켜기", // SHORT
+    "ext.off": "끄기", // SHORT
+    "ext.stateOn": "켬",
+    "ext.stateOff": "끔",
+    "ext.note.default": "기본값: {state}",
+    "ext.note.changed": "변경됨 (기본값: {state})",
+    "ext.loading": "불러오는 중…",
+    "ext.loadFailed": "확장 목록을 불러오지 못했습니다.",
+    "ext.none": "켜고 끌 수 있는 확장이 없습니다.",
+    "ext.saveFailed": "저장하지 못했습니다. 다시 시도해 주세요.",
+    "ext.savedOn": "{name}: 켬. 각 세션의 다음 메시지부터 적용됩니다.",
+    "ext.savedOff": "{name}: 끔. 각 세션의 다음 메시지부터 적용됩니다.",
+    "ext.context-files.title": "프로젝트 컨텍스트 파일 (AGENTS.md / CLAUDE.md)",
+    "ext.context-files.desc": "세션 폴더에서 프로젝트 루트까지의 AGENTS.md / CLAUDE.md 파일을 시스템 프롬프트에 넣습니다.",
+    "err.unknown_extension": "그런 확장이 없습니다.",
+    "err.bad_extension": "확장 설정 요청이 올바르지 않습니다.",
+
     // ---- find
     // 세션 내 찾기 (Stage 2.5i): #find, Ctrl+F / ⌘F, 세션 메뉴, GET /api/sessions/:id/search
     "find.open": "세션에서 찾기",

@@ -39,6 +39,7 @@ import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
+import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
 
@@ -432,7 +433,9 @@ export async function serve(opts: ServeOptions) {
   // tests only: the harness clock this far ahead (a restart "later" sends what came due meanwhile), the schedules' look
   const clockOffset = Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0;
   const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
-  const agent: Agent = await openAgent({ ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), onModelResult: (r) => modelResult(r), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), onTitle: (id, title) => titleWritten(id, title), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
+  const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
+  const agent: Agent = await openAgent({ extensions, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), onModelResult: (r) => modelResult(r), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), onTitle: (id, title) => titleWritten(id, title), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
@@ -798,6 +801,7 @@ export async function serve(opts: ServeOptions) {
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
   registerSettingsRoutes({ route, json, codedError, provider });
+  registerExtensionRoutes({ route, json, log, settings: extensions });
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches

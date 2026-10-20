@@ -305,6 +305,28 @@
     "chip.readmeInstall": "在 README 中添加安装说明",
     "chip.reviewCommits": "审查最近提交的改动",
 
+    // ---- extensions
+    // Settings > Extensions (Stage 3.1a): on/off switches of optional features (GET / POST /api/extensions); a switch's
+    // texts are ext.<id>.title / ext.<id>.desc
+    "settings.extensions": "扩展", // SHORT
+    "settings.extensions.lede": "开启或关闭可选功能。更改从每个会话的下一条消息起生效。",
+    "ext.on": "开启", // SHORT
+    "ext.off": "关闭", // SHORT
+    "ext.stateOn": "开启",
+    "ext.stateOff": "关闭",
+    "ext.note.default": "默认：{state}",
+    "ext.note.changed": "已更改（默认：{state}）",
+    "ext.loading": "正在加载…",
+    "ext.loadFailed": "无法加载扩展列表。",
+    "ext.none": "没有可开关的扩展。",
+    "ext.saveFailed": "无法保存，请重试。",
+    "ext.savedOn": "{name}：已开启。从每个会话的下一条消息起生效。",
+    "ext.savedOff": "{name}：已关闭。从每个会话的下一条消息起生效。",
+    "ext.context-files.title": "项目上下文文件（AGENTS.md / CLAUDE.md）",
+    "ext.context-files.desc": "将会话文件夹到项目根目录之间的 AGENTS.md / CLAUDE.md 文件加入系统提示词。",
+    "err.unknown_extension": "没有这个扩展。",
+    "err.bad_extension": "扩展设置请求无效。",
+
     // ---- find
     // 会话内查找 (Stage 2.5i): #find, Ctrl+F / ⌘F, 会话菜单, GET /api/sessions/:id/search
     "find.open": "在会话中查找",

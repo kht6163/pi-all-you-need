@@ -9,7 +9,15 @@
 // (prompt caching) until a file changes, appears or goes.
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { registerExtension } from "./features/extensions.ts";
 import { knownSecretCount, longestKnownSecret, maskAll, maskCutTail } from "./mask.ts";
+
+/**
+ * The switch of the project_context section (Stage 3.1a, src/features/extensions.ts; Settings > Extensions): on by
+ * default, as before the switch. Off: agent.ts leaves the section out from the next request.
+ */
+export const CONTEXT_FILES_EXTENSION = "context-files";
+registerExtension(CONTEXT_FILES_EXTENSION, { order: 10, default: true });
 
 /** Per folder, the first that exists wins (Pi's order and case variants). */
 export const CONTEXT_FILE_NAMES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"] as const;

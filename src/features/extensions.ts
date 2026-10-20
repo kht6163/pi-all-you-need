@@ -1,0 +1,141 @@
+/**
+ * Extensions (Stage 3.1a; pi-pocket's Menu -> Extensions sheet): on/off switches for optional features. A feature
+ * registers its switch next to its own code with registerExtension(id, { order, default }) at the top level of its
+ * module (src/context-files.ts: "context-files"), and asks isEnabled(id, sessionId?) where it acts (agent.ts's
+ * project_context section). The server keeps the owner's choices in $PIAYN_HOME/data/extensions.json (600) through
+ * extensionSettings; Settings > Extensions (public/app.d/extensions.js) lists and switches them through
+ * GET / POST /api/extensions (registerExtensionRoutes, src/server.ts route). The server sends ids only: a switch's title
+ * and description are the browser's `ext.<id>.title` / `ext.<id>.desc` texts.
+ *
+ * Global only (D83): a choice applies to every session from its next model request (a section a feature leaves out is
+ * removed by a prompt patch). `sessionId` is accepted and not used yet, so a per-session choice can come later without
+ * changing the call sites. These are piayn-level switches, not pi-durable's extension selection (piayn stays one durable
+ * extension, D81).
+ *
+ * Orders (the list's order in Settings > Extensions; a new switch takes a free number):
+ *   context-files 10. (Memory, Stage 3.1b, takes 20.)
+ * Nothing here imports src/agent.ts or src/server.ts (they import this).
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { writeFileAtomic } from "../home.ts";
+import { maskAll } from "../mask.ts";
+import type { Json, Log, RouteFn } from "./route.ts";
+
+/** An id: lower case, digits and "-", at most 40 characters (the i18n keys and the stored file use it). */
+export const EXTENSION_ID = /^[a-z][a-z0-9-]{0,39}$/;
+
+export type ExtensionOpts = {
+  /** Its place in the list (ascending; two switches never share one). */
+  order: number;
+  /** On or off until the owner chooses (the feature's behaviour before the switch existed, for an existing one). */
+  default: boolean;
+};
+export type ExtensionSpec = { id: string } & ExtensionOpts;
+/** Registers a switch (throws on a bad id, or an id or an order taken twice). */
+export type RegisterExtensionFn = (id: string, opts: ExtensionOpts) => void;
+
+/** The switch table: register, the switches in order, one by id. */
+export function extensionTable(): { register: RegisterExtensionFn; list: () => readonly ExtensionSpec[]; get: (id: string) => ExtensionSpec | undefined } {
+  const all: ExtensionSpec[] = [];
+  const register: RegisterExtensionFn = (id, opts) => {
+    if (!EXTENSION_ID.test(id)) throw new Error(`extension ${id}: invalid id`);
+    if (typeof opts.default !== "boolean" || !Number.isFinite(opts.order)) throw new Error(`extension ${id}: order and default are required`);
+    if (all.some((e) => e.id === id || e.order === opts.order)) throw new Error(`extension ${id}: id or order ${opts.order} registered twice`);
+    all.push({ id, order: opts.order, default: opts.default });
+    all.sort((x, y) => x.order - y.order);
+  };
+  return { register, list: () => all, get: (id) => all.find((e) => e.id === id) };
+}
+
+/** The process's switches: features register at load (module top level), before any server reads them. */
+export const extensions = extensionTable();
+export const registerExtension: RegisterExtensionFn = (id, opts) => extensions.register(id, opts);
+
+/** What GET /api/extensions lists: `on` in effect, the feature's `default`, `set`: the owner chose (else it follows the default). */
+export type ExtensionView = { id: string; on: boolean; default: boolean; set: boolean };
+export type ExtensionSettings = {
+  /** Whether the switch is on (the owner's choice, else its default). An unregistered id throws (a typo, not "off"). */
+  isEnabled: (id: string, sessionId?: string) => boolean;
+  /** Saves the owner's choice (null: follow the default again); unknown_extension for an unregistered id. */
+  set: (id: string, on: boolean | null) => ExtensionView;
+  list: () => ExtensionView[];
+};
+
+/** A request the settings refuse: {error, code} with this status. */
+export class ExtensionRefused extends Error {
+  constructor(message: string, readonly code: string, readonly status: number) { super(message); }
+}
+
+/**
+ * The owner's choices over a table, kept in `file` ({"version": 1, "on": {"<id>": boolean}}, written atomically, 600)
+ * and in memory (one server owns its home: piayn.lock). Read once: a missing file is no choice; an unreadable or
+ * malformed one is logged (masked) and read as none, and the next choice replaces it. Choices of ids no switch has
+ * now (a feature not in this build) are kept in the file.
+ */
+export function extensionSettings({ file, log, table = extensions }: { file: string; log?: Log; table?: ReturnType<typeof extensionTable> }): ExtensionSettings {
+  const chosen = new Map<string, boolean>();
+  if (existsSync(file)) {
+    try {
+      const raw = JSON.parse(readFileSync(file, "utf8"));
+      const on = raw && typeof raw === "object" && raw.on && typeof raw.on === "object" && !Array.isArray(raw.on) ? raw.on : null;
+      if (!on) throw new Error("no \"on\" object");
+      for (const [id, v] of Object.entries(on)) if (EXTENSION_ID.test(id) && typeof v === "boolean") chosen.set(id, v);
+    } catch (e: any) {
+      log?.(`warning: ${file} cannot be used (${maskAll(String(e?.message ?? e)).slice(0, 200)}); every extension follows its default`);
+    }
+  }
+  const spec = (id: string) => {
+    const s = table.get(id);
+    if (!s) throw new ExtensionRefused("no such extension", "unknown_extension", 404);
+    return s;
+  };
+  const view = (s: ExtensionSpec): ExtensionView => ({ id: s.id, on: chosen.get(s.id) ?? s.default, default: s.default, set: chosen.has(s.id) });
+  return {
+    isEnabled: (id) => view(spec(id)).on,
+    set: (id, on) => {
+      const s = spec(id);
+      const next = new Map(chosen);
+      if (on === null) next.delete(id); else next.set(id, on);
+      writeFileAtomic(file, `${JSON.stringify({ version: 1, on: Object.fromEntries([...next].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) }, null, 2)}\n`);
+      chosen.clear();
+      for (const [k, v] of next) chosen.set(k, v);
+      return view(s);
+    },
+    list: () => table.list().map(view),
+  };
+}
+
+/** Every switch at its default (no file): openAgent's when it is given no settings (tests). */
+export const extensionDefaults: Pick<ExtensionSettings, "isEnabled"> = {
+  isEnabled: (id) => {
+    const s = extensions.get(id);
+    if (!s) throw new ExtensionRefused("no such extension", "unknown_extension", 404);
+    return s.default;
+  },
+};
+
+export type ExtensionRouteDeps = { route: RouteFn; json: Json; log: Log; settings: ExtensionSettings };
+
+export function registerExtensionRoutes({ route, json, log, settings }: ExtensionRouteDeps): void {
+  // Settings > Extensions (Stage 3.1a).
+  // - GET -> 200 {extensions: [{id, on, default, set}]} in the list's order.
+  // - POST {id, on: true | false | null (follow the default)} -> 200 {ok, extension, extensions}; 400 bad_extension
+  //   (no id or on of that type), 404 unknown_extension. Applies from each session's next model request.
+  route("/api/extensions", {}, async ({ req, smallJson }) => {
+    if (req.method === "GET") return json(200, { extensions: settings.list() });
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    const { body, error } = await smallJson(1024);
+    if (error) return error;
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.id !== "string" || !(typeof body.on === "boolean" || body.on === null)) {
+      return json(400, { error: "send {id, on: true | false | null}", code: "bad_extension" });
+    }
+    try {
+      const extension = settings.set(body.id, body.on);
+      log(`extension ${extension.id}: ${body.on === null ? "follows its default" : body.on ? "on" : "off"}`);
+      return json(200, { ok: true, extension, extensions: settings.list() });
+    } catch (e) {
+      if (e instanceof ExtensionRefused) return json(e.status, { error: e.message, code: e.code });
+      throw e;
+    }
+  });
+}

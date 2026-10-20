@@ -78,4 +78,11 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   `sessions` 10, `providers` 20, `title` 30 (both), `logout` 40 (one per stream: each closes its own), `gone` 50
   (session). A new event needs only this line (in the feature's fragment) and the server's `notify(data, "<event>")`. Its
   test checks the line with `sseFns(appSource(), "session", "<event>")`; `tests/ui-sse.test.ts` pins today's handlers.
+- A settings tab of its own (Stage 3.1a): the name in lib's `SETTINGS_TABS` (`api.registerSettingsTab("<tab>")` in the
+  feature's lib.d fragment: before general), its tab button and empty panel in index.html (`#st-tab-<tab>` /
+  `#st-<tab>`, before general's; `tests/ui-providers.test.ts` checks the markup of every tab), its name
+  `t("settings.<tab>")`, and its loader from the app.d fragment: `App.settingsPane("<tab>", { load: loadX });` (one
+  line at column 0). `selectTab` runs `load()` each time the tab is selected and `catchUp` when the browser tab comes
+  back; the launcher lists the tab by itself. A tab registered twice or missing from SETTINGS_TABS / index.html throws
+  at load. Example: `app.d/extensions.js`.
 - The source-check tests read the served bytes (`appSource()` in `tests/helpers/source.ts`), so they see fragments too.

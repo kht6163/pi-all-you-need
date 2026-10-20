@@ -15,7 +15,8 @@ import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/p
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
-import { createContextFiles } from "./context-files.ts";
+import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
+import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
 import { sectionTable } from "./features/sections.ts";
 import { entryViewTable, type EntryViewContext, type Stamp } from "./features/entry-views.ts";
 import type { CommandSources, Expanded } from "./prompts.ts";
@@ -90,6 +91,11 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
 /** projectId: a piayn session's project (null: it belongs to none; refused); absent: no piayn meta (a subagent). */
 export type EnvTarget = { conversationId: unknown; cwd?: string; projectId?: string | null };
 export type AgentOptions = {
+  /**
+   * The owner's extension switches (Stage 3.1a, src/features/extensions.ts extensionSettings: data/extensions.json).
+   * Absent (tests): every switch is at its default (extensionDefaults).
+   */
+  extensions?: Pick<ExtensionSettings, "isEnabled">;
   /** Tests without envFor: the folder every conversation runs in when it has no cwd of its own. */
   workspace?: string;
   /**
@@ -233,6 +239,8 @@ export async function openAgent(opts: AgentOptions) {
   const maxNested = opts.codemode?.maxNestedCalls ?? MAX_NESTED_CALLS;
   const ct = new Map<string, any>(CodingTools.tools!.map((t: any) => [t.name, t]));
   const contextFiles = createContextFiles();
+  // the extension switches (Stage 3.1a, Settings > Extensions); none given (tests): every switch at its default
+  const ext = opts.extensions ?? extensionDefaults;
   // ---- the system prompt's sections (Stage 3.0x, src/features/sections.ts) ----
   // One table, built into the piayn extension below (the one durable extension): a feature registers its section next
   // to its own block with an explicit order (the orders are listed in features/sections.ts), instead of editing a list.
@@ -257,9 +265,12 @@ export async function openAgent(opts: AgentOptions) {
   });
   // The project's AGENTS.md / CLAUDE.md files (context-files.ts), from the cwd up to the project root (env.piaynRoot,
   // sandbox.ts), read on the host and masked; cached on mtime so the text is the same between turns. None: no section.
+  // Its switch: "context-files" in Settings > Extensions (registered in context-files.ts, default on).
   prompt.register("project_context", {
     order: 10,
     render: (input: any) => {
+      // Settings > Extensions (Stage 3.1a): switched off, the section is left out (a prompt patch removes it)
+      if (!ext.isEnabled(CONTEXT_FILES_EXTENSION, String(input?.conversationId ?? ""))) return undefined;
       const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
       if (!cwd) return undefined;
       // piaynContextRoot: a worktree session's top folder (the walk stops there; the root's file fills in for it)

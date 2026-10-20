@@ -125,10 +125,10 @@ describe("lib.js registries (Stage 3.0e)", () => {
     expect(f.lib.requestErrorText("new_code", "server text")).toBe("server text");
     f.registerErrors({ new_code: "err.new_code" });
     expect([f.lib.requestErrorText("new_code", "server text"), Object.keys(f.REQUEST_ERRORS).at(-1)]).toEqual(["err.new_code", "new_code"]);
-    f.registerSettingsTab("extensions");
-    f.registerSettingsTab("extensions");
-    expect(f.lib.SETTINGS_TABS).toEqual([...tabs, "extensions", "general"]);
-    expect(f.lib.settingsRoute("settings/extensions")).toBe("extensions");
+    f.registerSettingsTab("sample");
+    f.registerSettingsTab("sample");
+    expect(f.lib.SETTINGS_TABS).toEqual([...tabs, "sample", "general"]);
+    expect(f.lib.settingsRoute("settings/sample")).toBe("sample");
     f.registerShortcut("keys.sessions", "Alt T", "keys.x");
     f.registerShortcut("keys.mine", "Mod J", "keys.y");
     expect(f.lib.SHORTCUTS.map(([s, rows]: any) => [s, rows.at(-1)])).toEqual([

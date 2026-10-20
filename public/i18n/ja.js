@@ -304,6 +304,28 @@
     "chip.readmeInstall": "README にインストール手順を追加",
     "chip.reviewCommits": "最近のコミットの変更点をレビュー",
 
+    // ---- extensions
+    // Settings > Extensions (Stage 3.1a): on/off switches of optional features (GET / POST /api/extensions); a switch's
+    // texts are ext.<id>.title / ext.<id>.desc
+    "settings.extensions": "拡張機能", // SHORT
+    "settings.extensions.lede": "オプション機能のオン・オフを切り替えます。変更は各セッションの次のメッセージから反映されます。",
+    "ext.on": "オン", // SHORT
+    "ext.off": "オフ", // SHORT
+    "ext.stateOn": "オン",
+    "ext.stateOff": "オフ",
+    "ext.note.default": "デフォルト: {state}",
+    "ext.note.changed": "変更済み (デフォルト: {state})",
+    "ext.loading": "読み込み中…",
+    "ext.loadFailed": "拡張機能を読み込めませんでした。",
+    "ext.none": "切り替えられる拡張機能はありません。",
+    "ext.saveFailed": "保存できませんでした。もう一度お試しください。",
+    "ext.savedOn": "{name}: オン。各セッションの次のメッセージから反映されます。",
+    "ext.savedOff": "{name}: オフ。各セッションの次のメッセージから反映されます。",
+    "ext.context-files.title": "プロジェクトのコンテキストファイル (AGENTS.md / CLAUDE.md)",
+    "ext.context-files.desc": "セッションのフォルダからプロジェクトのルートまでの AGENTS.md / CLAUDE.md をシステムプロンプトに加えます。",
+    "err.unknown_extension": "その拡張機能はありません。",
+    "err.bad_extension": "拡張機能の設定リクエストが正しくありません。",
+
     // ---- find
     // セッション内検索 (Stage 2.5i): #find, Ctrl+F / ⌘F, セッションメニュー, GET /api/sessions/:id/search
     "find.open": "セッション内を検索",
