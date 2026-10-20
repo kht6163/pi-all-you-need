@@ -75,10 +75,11 @@ describe("the session's context in the UI", () => {
   });
 
   test("render: compacting status, the chip, the compaction's end; the reset note shows its handoff as text", () => {
-    const r = fnBody(app, "render");
-    expect(r).toContain('setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting)');
-    expect(r).toContain('$("instr-chip").hidden = !state.instructions');
-    expect(r).toContain("watchCompaction(state)");
+    expect(fnBody(app, "syncBusy")).toContain('setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting)');
+    const st = hookFns(app, "state");
+    expect(st).toContain('(state) => { $("instr-chip").hidden = !state.instructions; }');
+    expect(st).toContain("syncBusy");
+    expect(st).toContain("watchCompaction");
     const w = fnBody(app, "watchCompaction");
     // the first state of a session only learns the failure already there; a new one is shown once
     expect(w).toContain("if (known === undefined) seenFailures.set(current, fid);");
@@ -98,7 +99,7 @@ describe("the session's context in the UI", () => {
     expect(stop).toContain("const waited = compactPending.delete(id);");
     expect(stop).toContain('if (waited && id === current) notice(() => t("ctx.compactAborted"), "info");');
     // Stop shows during a compaction of an idle session too (it is not busy)
-    expect(r).toContain("compacting = !!state.compacting;");
+    expect(fnBody(app, "render")).toContain("compacting = !!state.compacting;");
     expect(fnBody(app, "syncComposer")).toContain('$("stop").hidden = !(busy || compacting);');
     const fill = fnBody(app, "fillItem");
     expect(fill).toContain('el("div", "handoff", item.handoff)'); // textContent, never HTML

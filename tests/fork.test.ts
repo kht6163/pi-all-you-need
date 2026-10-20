@@ -14,7 +14,7 @@ import { forkTitle, summarize, TITLE_MAX, uploadOwner } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -332,7 +332,7 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
     expect(fnBody(app, "sessionRow")).toContain('icon("git-fork", "s-fork")');
     const lin = fnBody(app, "syncForked");
     for (const x of ['t("fork.from"', "a.href = `#${f.sessionId}`"]) expect(lin).toContain(x);
-    expect(fnBody(app, "render")).toContain("syncForked(state)");
+    expect(hookFns(app, "state")).toContain("syncForked");
     // the lineage of a source that left the lists is asked again (not the POST answer's or an old /state title);
     // a failed lookup is asked again later
     expect(post).not.toContain("title:");

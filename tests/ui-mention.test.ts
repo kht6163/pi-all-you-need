@@ -135,8 +135,8 @@ describe("@ mentions in the page (source checks)", () => {
     // the caret moved by ↑/↓ (an empty popup does not take them) or PageUp/PageDown updates the popup
     for (const k of ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]) expect(app).toContain(`"${k}"`);
     expect(app).toContain('text.addEventListener("keyup", (e) => { if (CARET_KEYS.has(e.key)) updateMention(); });');
-    expect(fnBody(app, "openSession")).toContain("closeMention();");
-    expect(fnBody(app, "openSession")).toContain("if (sid !== id) fileLists.delete(sid)");
+    expect(hookFns(app, "sessionOpen")).toContain("closeMention");
+    expect(hookFns(app, "sessionOpen")).toContain("(id) => { for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); }");
     expect(hookFns(app, "relocalize")).toContain("() => { if (mention) renderMention(fileLists.get(mention.sid)); }");
     // rows built with createElement (markedText), never HTML
     expect(fnBody(app, "renderMention")).not.toContain("innerHTML");

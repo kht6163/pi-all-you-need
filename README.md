@@ -671,7 +671,10 @@ asset under the same `{{APP_JS}}`-style placeholder, hash, ETag and compression;
 as is. A feature can live in a fragment of its own, so branches that add features rarely touch the same lines. The rules
 (shared top-level scope, no name declared twice, `app.js`'s boot runs after every fragment, a `lib.d` fragment is one
 IIFE adding to `PiaynLib`) are in `public/app.d/README.md` and `public/lib.d/README.md`; `tests/fragments.test.ts`
-checks them.
+checks them. `app.js`'s hub functions emit hooks instead of calling every feature (`App.on(name, fn, order)` /
+`App.emit`, `lib.js` `hookRegistry`): `render(state)` emits `"state"`, `openSession` `"sessionOpen"` (id), a language
+switch `"relocalize"`; each feature registers its part next to its own code (or in its fragment), and the handlers run by
+their order numbers (pinned by `tests/hooks.test.ts`).
 
 - **Slash commands**: typing `/` at the start of the composer lists the app's commands (`/compact [what to keep]`,
   `/reset [handoff note]`, `/instructions` (opens the editor), `/model [name | default]`, `/thinking [level]`, `/stop`, `/changes`,
@@ -1108,6 +1111,9 @@ bun test tests/fragments.test.ts
                                 # the fragment directories: served bytes (none -> the file as is; byte order; newline
                                 # between parts), loadLib, and the guards (every page script parses, no top-level name
                                 # declared twice across app.js / lib.js / their fragments, lib.d fragments are IIFEs)
+bun test tests/hooks.test.ts    # the UI hooks: lib.js hookRegistry (by order, then registration), every App.on( one line
+                                # at column 0 on a declared hook, one order per handler, and the handlers of "state",
+                                # "sessionOpen" and "relocalize" still in the order the hub functions called them
 scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
                                 # (default host: this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
                                 # by the unit-*.test.ts files, one after another, in step 1), once per auth mode (QA_MODES, default "off token": the
@@ -1124,7 +1130,9 @@ seedProject })` runs `bin/piayn.ts serve` with `PIAYN_STUB=1` on a free loopback
 server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` is never swapped; `freePort()`), and
 `source.ts` (`appSource()`, `libSource()`, `cssSource()`, `htmlSource()`, `publicSource(name)`: the text the server
 serves, fragments included; `loadLib()` runs `lib.js` and its `lib.d` fragments and returns `PiaynLib`, so no test
-requires `public/lib.js` itself; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks),
+requires `public/lib.js` itself; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks;
+`hookFns(src, hook)` lists the `App.on(hook, …)` handlers in the order they run, so a test checks a registration, not
+the hub function's body),
 `sandbox.ts` (`testSandbox(root)`: a bash sandbox and fs helper like the server's, one per test file), `fakedom.ts`
 (`FakeNode`, `FakeEl`, `fakeDoc`, `ser`: the tiny fake DOM lib.js renders into) and `browser.ts` (`findChrome()`,
 `launchBrowser(chrome, args)`: headless Chrome with its own profile and DevTools port, a small CDP page client). Every test file builds its own temp

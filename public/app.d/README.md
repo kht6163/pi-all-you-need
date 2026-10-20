@@ -18,4 +18,10 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   fragment's `let`/`const` (the order between fragments is by name; a read before the declaration throws).
 - Boot runs after every fragment (app.js ends with `queueMicrotask(async () => { ... })`), so registrations made at a
   fragment's top level are in place before the first `/api/me`.
+- To take part in what app.js's hub functions do, register on their hooks (Stage 3.0i) instead of editing them:
+  `App.on("state", fn, order)` (`render(state)`, after the log is reconciled: `fn(state)`), `App.on("sessionOpen", fn,
+  order)` (`openSession`, once the composer holds the new session's text: `fn(id)`), `App.on("relocalize", fn, order)` (a
+  language switch: `fn()`). One line at column 0 each; the order is a number not yet taken in that hook, placed between
+  the handlers it must follow and precede (`tests/hooks.test.ts` pins today's order; the feature's own test checks its
+  registration with `hookFns`).
 - The source-check tests read the served bytes (`appSource()` in `tests/helpers/source.ts`), so they see fragments too.

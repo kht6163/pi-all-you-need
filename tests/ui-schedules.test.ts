@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -85,7 +85,7 @@ describe("scheduled messages in the page", () => {
     expect(app).toContain("if (!String(arg ?? \"\").trim()) { editSchedules(sid); return; }");
     expect(fnBody(app, "postSchedule")).toContain("JSON.stringify({ when: text, ...(zone ? { zone } : {}) })");
     expect(fnBody(app, "scheduleRow")).toContain('{ method: "DELETE" }');
-    expect(fnBody(app, "render")).toContain("syncSchedules(state);");
+    expect(hookFns(app, "state")).toContain("syncSchedules");
     // the list follows the stream's state while open; a language switch re-renders it (signature includes the locale)
     expect(fnBody(app, "syncSchedules")).toContain("cx.o.schedulesOf === current");
     expect(fnBody(app, "renderCtxDialog")).toContain("I18N.locale()");

@@ -9,7 +9,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
 import { registerSecret } from "../src/mask.ts";
-import { appSource, cssSource, fnBody, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -115,7 +115,7 @@ describe("message times in the UI", () => {
     expect(app).toContain("const loc = I18N.locale() + new Date().toDateString();");
     const day = fnBody(app, "syncDayTimer");
     for (const s of ["clearTimeout(dayTimer);", "next.setHours(24, 0, 1, 0);", "if (current && lastState) render(lastState);"]) expect(day).toContain(s);
-    expect(fnBody(app, "render")).toContain("syncDayTimer();");
+    expect(hookFns(app, "state")).toContain("syncDayTimer");
     // keys stay as they were: itemKeys is not given entry ids
     expect(app).toContain("keys = itemKeys(state.items)");
     for (const s of [".msg-time{", ".msg-user > .msg-time{", ".msg-user:hover > .msg-time{ opacity:1; }"]) expect(css).toContain(s);

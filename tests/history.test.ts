@@ -11,7 +11,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -245,7 +245,7 @@ describe("UI wiring (source checks)", () => {
     expect(app).toContain("/history?before=${before}");
     expect(app).toContain('reconcile($("hist"), shown.keys, shown.items');
     expect(app).toContain("log.scrollTop = log.scrollHeight - keep;");
-    expect(app).toContain("resetEarlier(id);");
+    expect(hookFns(app, "sessionOpen")).toContain("resetEarlier");
     expect(app).toContain("/api/sessions/${sid}/entry/${id}");
     expect(app).toContain('$("log").addEventListener("click"');
     expect(app).toContain("const out = toolOutput(body, item);");

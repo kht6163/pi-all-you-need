@@ -18,10 +18,13 @@ const backStack = window.PiaynLib.layerStack({
 // popstate comes before hashchange: the layers above the entry landed on are closed before the route is read
 addEventListener("popstate", () => backStack.onPop());
 // Hooks (Stage 3.0i; lib.js hookRegistry): the hub functions emit, the features register next to their own code with
-// App.on(name, fn, order) at the top level (public/app.d fragments too; boot starts after them). Orders run ascending,
-// so where a registration sits in the file does not matter. Today's orders are listed in docs and pinned by
-// tests/hooks.test.ts. "relocalize" (): a language switch rebuilds every text built here (relocalize).
-const App = window.PiaynLib.hookRegistry(["relocalize"]);
+// App.on(name, fn, order) at the top level, on one line (public/app.d fragments too; boot starts after them). Orders run
+// ascending, so where a registration sits in the file does not matter; today's are pinned by tests/hooks.test.ts, and a
+// new handler takes a free number between the ones it must follow and precede.
+// - "state" (state): render, after the log is reconciled: the rest of the page follows the session's state
+// - "sessionOpen" (id): openSession, once the composer holds the new session's text: the old session's parts reset
+// - "relocalize" (): a language switch: every text built here is rebuilt in place
+const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize"]);
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
@@ -174,7 +177,7 @@ function syncLangPickers() {
 }
 for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change", () => I18N.setLocale(sel.value));
 syncLangPickers();
-/** A language switch: every part registers its rebuild on the "relocalize" hook (orders 10-270, below each part). */
+/** A language switch: each feature registers its rebuild next to its own code (App.on("relocalize", ...)). */
 function relocalize() {
   App.emit("relocalize");
 }
@@ -495,6 +498,7 @@ function syncHeader(state) {
   if ($("title").textContent !== t) $("title").textContent = t;
   syncTab();
 }
+App.on("state", syncHeader, 40);
 App.on("relocalize", () => { if (!current) $("title").textContent = t("session.new"); }, 80);
 /**
  * The header's branch pill (Stage 2.5b): the open session's git branch, or its detached commit, for every session in a
@@ -614,6 +618,7 @@ function syncRowStates() {
   }
   syncTab();
 }
+App.on("sessionOpen", syncRowStates, 70); // opening a session sees its last answer
 function fillState(mark, st) {
   mark.className = st ? `s-state ${st}` : "s-state";
   const label = st === "busy" ? t("sessions.working") : st === "unread" ? t("sessions.unread") : "";
@@ -658,6 +663,7 @@ function syncOwnRow(state) {
   for (const r of knownSessions()) if (r.id === current && !!r.busy !== b) { if (b) r.busy = true; else delete r.busy; changed = true; }
   if (changed) syncRowStates();
 }
+App.on("state", syncOwnRow, 90); // the sidebar row, tab title and favicon (Stage 2.5c)
 document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });
 // With no session open, no session stream carries the `sessions` events: the list's own feed does (GET
 // /api/sessions/events). It is open exactly while the app shows and no session stream exists (syncListFeed after each change).
@@ -1240,38 +1246,11 @@ function openSession(id, title) {
   if (opened) { texts.delete(id); browsing = null; } // restored into the composer (or replaced by text typed with no session open)
   current = id;
   shownFor = id;
-  closeMention(); // another session's files
-  closeCommands(); // (the commands offered depend on a session being open)
-  for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); // only the open session's list stays (a big list costs memory)
-  if (ch && ch.sid !== id) closeChanges(); // another session's changes
-  changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); // the badge: this session's changed files
-  syncHash(); // replace, not push: reloads and switches don't pile up history entries (#settings/<tab> stays while settings is open)
-  for (const a of $("sessions").querySelectorAll(".session")) {
-    a.classList.toggle("active", a.dataset.id === id);
-    if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-    const row = a.closest(".s-row");
-    if (row) row.classList.toggle("active", a.dataset.id === id);
-  }
-  syncRowStates(); // opening a session sees its last answer
-  if (events) events.close();
-  lastState = null;
-  queuedCount = 0; // the new session's state brings its own queue
-  hideEscHint();
-  renderAttachments(); // drafts are per session
-  $("col").replaceChildren(); // a different session: start from an empty log
-  resetEarlier(id);
-  syncForked(); // (the new session's line, or none, until its state arrives)
-  liveSeen = undefined; syncLiveTimer(); // (its working row starts its own clock)
-  stick = true;
-  setView(true);
-  $("meter").hidden = true; // until the new session's state arrives
-  $("instr-chip").hidden = true;
-  $("goal-chip").hidden = true;
-  $("sched-chip").hidden = true;
-  // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
-  refreshSessionModel(); // the chip: this session's own model or the default
+  // the old session's parts are reset: each feature registers its reset next to its own code (App.on("sessionOpen", ...))
+  App.emit("sessionOpen", id);
   // desktop: the composer is ready to type in (a phone would pop its keyboard over the transcript)
   if (opened && desktop()) text.focus();
+  // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
   events = new EventSource(`/api/sessions/${id}/events`);
   events.onmessage = (ev) => render(JSON.parse(ev.data));
   events.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }); // every session's busy / ended
@@ -1295,6 +1274,19 @@ function openSession(id, title) {
     if (r && r.status === 401) showLogin();
   };
 }
+/** The session list's rows: the open one (id) marked active. */
+function markOpenRow(id) {
+  for (const a of $("sessions").querySelectorAll(".session")) {
+    a.classList.toggle("active", a.dataset.id === id);
+    if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    const row = a.closest(".s-row");
+    if (row) row.classList.toggle("active", a.dataset.id === id);
+  }
+}
+App.on("sessionOpen", markOpenRow, 60);
+App.on("sessionOpen", () => { if (events) events.close(); lastState = null; queuedCount = 0; }, 80); // (the new session's state brings its own queue)
+App.on("sessionOpen", () => $("col").replaceChildren(), 110); // a different session: start from an empty log
+App.on("sessionOpen", () => { stick = true; setView(true); }, 150);
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
@@ -1856,6 +1848,8 @@ function syncJump() {
   const show = !stick && root.dataset.view === "chat" && !!current;
   if ($("jump-latest").hidden === show) $("jump-latest").hidden = !show;
 }
+App.on("state", () => { if (stick) $("log").scrollTop = $("log").scrollHeight; }, 70);
+App.on("state", syncJump, 80);
 $("log").addEventListener("scroll", () => { const log = $("log"); stick = atBottom(log.scrollHeight, log.scrollTop, log.clientHeight); syncJump(); }, { passive: true });
 $("jump-latest").onclick = () => {
   const log = $("log");
@@ -1907,6 +1901,8 @@ function renderMeter(usage) {
   m.dataset.level = v.level;
   m.title = `${v.title}\n${t("meter.clickCompact")}`;
 }
+App.on("state", (state) => renderMeter(state.usage), 120);
+App.on("sessionOpen", () => { $("meter").hidden = true; }, 160); // until the new session's state arrives
 // The working row's line (adapted from pi-pocket (MIT) transcript.js LiveLine): what the agent does (thinking, working
 // on a streaming answer or a running tool, retrying after a provider error with the seconds left, compacting), for how
 // long, and why it retries. state.live
@@ -1940,6 +1936,8 @@ function syncLiveTimer() {
   if (row && !liveTimer) liveTimer = setInterval(() => { const r = $("col").querySelector('[data-key="working"]'); if (r) fillWorking(r); else syncLiveTimer(); }, 1000);
   else if (!row && liveTimer) { clearInterval(liveTimer); liveTimer = undefined; }
 }
+App.on("state", syncLiveTimer, 60);
+App.on("sessionOpen", () => { liveSeen = undefined; syncLiveTimer(); }, 140); // (its working row starts its own clock)
 /** Re-render the last state just after the next local midnight, so message times move to "yesterday" (see render). */
 function syncDayTimer() {
   clearTimeout(dayTimer);
@@ -1947,6 +1945,7 @@ function syncDayTimer() {
   next.setHours(24, 0, 1, 0);
   dayTimer = setTimeout(() => { if (current && lastState) render(lastState); }, next - Date.now());
 }
+App.on("state", syncDayTimer, 30);
 // ---- earlier messages (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History): the state holds the newest
 // 400 items of the view, which starts at the last compaction or reset (state.earlier: there is more). "Load earlier
 // messages" at the top pages back through GET /history?before=<oldest entryId shown> into #hist, above #col, keyed
@@ -1963,6 +1962,7 @@ function resetEarlier(sid) {
   $("hist").replaceChildren();
   $("earlier").hidden = true;
 }
+App.on("sessionOpen", resetEarlier, 120);
 function syncEarlier(state) {
   const live = state ? state.items : [];
   const liveMin = oldestEntryId(live);
@@ -1980,6 +1980,7 @@ function syncEarlier(state) {
   btn.querySelector("span").textContent = t(earlier.loading ? "log.loadingEarlier" : "log.loadEarlier");
   $("earlier").hidden = !more && !items.length;
 }
+App.on("state", syncEarlier, 10);
 async function loadEarlier() {
   const sid = current;
   if (!sid || earlier.sid !== sid || earlier.loading) return;
@@ -2467,8 +2468,9 @@ function syncForked(state) {
   box.replaceChildren(line);
   box.hidden = false;
 }
+App.on("state", syncForked, 20);
+App.on("sessionOpen", () => syncForked(), 130); // (the new session's line, or none, until its state arrives)
 function render(state) {
-  const log = $("log");
   queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
   // The "thinking" row goes before the queued bubbles (they wait for the work it stands for). summarize always puts
   // queued items last, so splitting at the first one is exact.
@@ -2493,29 +2495,25 @@ function render(state) {
   // tool calls in a row fold under one line (Stage 2.5h): the group keeps its members' keys for its own body
   const shown = groupItems(items, keys);
   reconcile($("col"), shown.keys, shown.items, shown.items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
-  syncEarlier(state);
-  syncForked(state);
-  syncDayTimer();
-  syncHeader(state);
-  setView(items.length === 0);
-  syncLiveTimer();
-  if (stick) log.scrollTop = log.scrollHeight;
-  syncJump();
-  syncOwnRow(state); // the sidebar row, tab title and favicon (Stage 2.5c)
-  syncChangesAfter(state);
+  // the rest of the page follows the state: each feature registers its part next to its own code (App.on("state", ...))
+  App.emit("state", state);
+}
+// the log's view: the empty state when there is nothing to show (no item, no working row)
+App.on("state", (state) => setView(!state.items.length && !working(state)), 50);
+/** busy and the top bar's status word follow the state. */
+function syncBusy(state) {
   busy = !!state.busy;
-  // (compacting is set above) a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
+  // (compacting is set in render) a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
   if (!busy) hideEscHint();
   setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting);
-  renderMeter(state.usage);
-  $("instr-chip").hidden = !state.instructions;
-  syncGoal(state);
-  syncSchedules(state);
-  watchCompaction(state);
+}
+App.on("state", syncBusy, 110);
+/** The header title's tooltip: the session's id and, when it differs, the model of its last answer. */
+function syncTitleTip(state) {
   // the footer shows the server's default (the next message's model, /api/me), not this session's last one
   $("title").title = current ? `#${current}${state.model && state.model !== lastModel ? ` · ${t("session.lastModel", { model: state.model })}` : ""}` : "";
-  syncComposer();
 }
+App.on("state", syncTitleTip, 170);
 App.on("relocalize", () => { if (current && lastState) render(lastState); }, 100); // every item refilled in place (see render)
 
 // ---- composer: autosizing textarea; Enter sends, Shift+Enter is a new line (IME composition never sends)
@@ -2542,6 +2540,7 @@ function syncComposer() {
   $("paste-hint").hidden = !hasPastes(text.value, pastesOf(current)); // Stage 2.5n
   text.placeholder = !providerReady ? blocked : busy ? t(busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
 }
+App.on("state", syncComposer, 180);
 App.on("relocalize", syncComposer, 110);
 // steer / follow-up: Enter sends in the selected mode (no extra key chord: Tab is focus navigation, Alt/Ctrl+Enter
 // collide with IMEs and OS shortcuts). Remembered across reloads; the default "steer" is the old behavior.
@@ -2613,6 +2612,8 @@ function closeMention() {
   text.setAttribute("aria-expanded", "false");
   text.removeAttribute("aria-activedescendant");
 }
+App.on("sessionOpen", closeMention, 10); // another session's files
+App.on("sessionOpen", (id) => { for (const sid of fileLists.keys()) if (sid !== id) fileLists.delete(sid); }, 30); // only the open session's list stays (a big list costs memory)
 /** Shows (or hides) the popup for the @path at the caret. */
 function updateMention() {
   if (updateCommands()) return; // "/name" being typed: the command popup instead (Stage 2.5d)
@@ -2744,6 +2745,7 @@ function closeCommands() {
   text.setAttribute("aria-controls", "mention");
   if ($("mention").hidden) { text.setAttribute("aria-expanded", "false"); text.removeAttribute("aria-activedescendant"); }
 }
+App.on("sessionOpen", closeCommands, 20); // (the commands offered depend on a session being open)
 /** Shows (or hides) the popup for a "/name" being typed: true while it shows (the @ popup then stays closed). */
 function updateCommands() {
   const q = browsing || text.selectionStart !== text.selectionEnd ? null : commandQuery(text.value);
@@ -3140,6 +3142,7 @@ function renderAttachments() {
   ul.replaceChildren(...list.map(chipFor));
   syncComposer();
 }
+App.on("sessionOpen", renderAttachments, 100); // drafts are per session
 App.on("relocalize", () => { for (const list of drafts.values()) for (const a of list) a.li = null; renderAttachments(); }, 90); // chips are rebuilt (their texts)
 const touched = (sid) => { if (sid === current) renderAttachments(); };
 // One shared promise: files added before the first session exists all go into the one it creates.
@@ -3267,6 +3270,7 @@ $("stop").onclick = stop;
 // IME composition (Esc cancels the composition there) or key auto-repeat; the Esc that closes the drawer or clears
 // the search box is consumed by those handlers (defaultPrevented / stopPropagation) and does not count. Idle: nothing.
 function hideEscHint() { escAt = 0; clearTimeout(escTimer); $("esc-hint").hidden = true; }
+App.on("sessionOpen", hideEscHint, 90);
 App.on("relocalize", hideEscHint, 50);
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return;
@@ -3351,6 +3355,7 @@ function syncHash() {
     if (location.hash !== want) history.replaceState(history.state, "", want || location.pathname + location.search);
   });
 }
+App.on("sessionOpen", syncHash, 50); // replace, not push: reloads and switches don't pile up history entries (#settings/<tab> stays while settings is open)
 function openSettings(tab) {
   if (page === "settings") { selectTab(tab, true); return; }
   // our own go(-n) under way (a layer closed just before): pushed now, the landing would leave the settings entry
@@ -3772,6 +3777,7 @@ async function refreshSessionModel() {
   syncReady();
   if (!$("model-menu").hidden) renderModelMenu();
 }
+App.on("sessionOpen", refreshSessionModel, 200); // the chip: this session's own model or the default
 
 // -- providers list
 function setProvMsg(fn, kind) {
@@ -5634,6 +5640,7 @@ function syncChangesAfter(state) {
   changesSeen = top;
   changesBusy = false;
 }
+App.on("state", syncChangesAfter, 100);
 function setChangeCount(sid, n) { changeCounts.set(sid, n); if (sid === current) syncChangesBtn(); }
 /** The badge's count again (quietly: a failure leaves it as it was); the open panel's own list when it shows the session. */
 function refreshChangeCount(sid) {
@@ -5648,6 +5655,7 @@ function refreshChangeCount(sid) {
     if (look.again) refreshChangeCount(sid);
   });
 }
+App.on("sessionOpen", (id) => { if (ch && ch.sid !== id) closeChanges(); changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); }, 40); // another session's changes; the badge: this one's changed files
 function openChanges(sid = current) {
   if (!sid) return;
   closeMenu(false);
@@ -5949,6 +5957,8 @@ function syncGoal(state) {
   chip.title = t("goal.chipTitle", c.params);
   chip.setAttribute("aria-label", `${txt}. ${chip.title}`); // (on phones only the mark shows)
 }
+App.on("state", syncGoal, 140);
+App.on("sessionOpen", () => { $("goal-chip").hidden = true; }, 180);
 /** Set (`{command}`) or drop (`{clear: true}`) session `sid`'s goal; a notice says so. Throws the request's error. */
 async function postGoal(sid, body) {
   const r = await api(`/api/sessions/${sid}/goal`, { method: "POST", body: JSON.stringify(body) });
@@ -6009,6 +6019,8 @@ function syncSchedules(state) {
   }
   if (cx && cx.o.schedulesOf === current) { cx.o.items = (state && state.schedules) || []; renderCtxDialog(); }
 }
+App.on("state", syncSchedules, 150);
+App.on("sessionOpen", () => { $("sched-chip").hidden = true; }, 190);
 /** One row of the list: when (and how it repeats), the message, Cancel. */
 function scheduleRow(sid, s) {
   const li = el("li");
@@ -6101,6 +6113,8 @@ function renderCtxDialog() {
   syncCtxCount();
   if (cx.msg) $("cx-msg").textContent = cx.msg();
 }
+App.on("state", (state) => { $("instr-chip").hidden = !state.instructions; }, 130);
+App.on("sessionOpen", () => { $("instr-chip").hidden = true; }, 170);
 App.on("relocalize", renderCtxDialog, 200); // the open context dialog, if any (its typed text stays)
 function syncCtxCount() {
   if (!cx) return;
@@ -6211,6 +6225,7 @@ function watchCompaction(state) {
     notice(() => t("ctx.compactFailed", { error: f.error || "" }));
   }
 }
+App.on("state", watchCompaction, 160);
 /** Whether pending compaction `task` of session `id` has ended in `state` (then told once and forgotten). */
 function compactEnded(id, task, state) {
   const f = state.compactionFailure;

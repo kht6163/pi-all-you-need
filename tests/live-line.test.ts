@@ -9,7 +9,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -140,7 +140,7 @@ describe("the live line and the summary in the UI (source checks)", () => {
     const r = fnBody(app, "render");
     // the clock is taken once per arriving state (a locale switch re-renders the same state and keeps it)
     expect(r).toContain("if (state !== liveFor) { liveFor = state; liveNow = liveClock(state.live, Date.now(), liveSeen); }");
-    expect(r).toContain("syncLiveTimer()");
+    expect(hookFns(app, "state")).toContain("syncLiveTimer");
     // compacting is known before the row is filled
     expect(r.indexOf("compacting = !!state.compacting")).toBeLessThan(r.indexOf("reconcile("));
     // a manual compaction of an idle session shows the row too
@@ -148,7 +148,7 @@ describe("the live line and the summary in the UI (source checks)", () => {
     // "Working…" while the log shows progress (a streaming answer, a running tool)
     expect(r).toContain("liveActive = progressShown(done)");
     // switching sessions resets the tab's first sight and the tick
-    expect(fnBody(app, "openSession")).toContain("liveSeen = undefined; syncLiveTimer();");
+    expect(hookFns(app, "sessionOpen")).toContain("() => { liveSeen = undefined; syncLiveTimer(); }");
   });
   test("the compaction note: the summary folded in a <details>", () => {
     const f = fnBody(app, "fillItem");

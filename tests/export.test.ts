@@ -11,7 +11,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -156,7 +156,7 @@ describe("UI wiring (source checks)", () => {
     for (const s of ["if (!n.dataset.user) n.open = !!item.open", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(th).toContain(s);
     expect(app).toContain('const n = item.type === "tool" || item.type === "thinking" ? el("details") : el("div");');
     expect(fnBody(app, "render")).toContain("thinkingOpen(state.items, i)");
-    expect(fnBody(app, "render")).toContain("syncJump();");
+    expect(hookFns(app, "state")).toContain("syncJump");
     expect(fnBody(app, "syncJump")).toContain('!stick && root.dataset.view === "chat" && !!current');
     expect(app).toContain("stick = atBottom(log.scrollHeight, log.scrollTop, log.clientHeight); syncJump();");
     expect(fnBody(app, "setShowThinking")).toContain('localStorage.setItem("piayn.showThinking"');

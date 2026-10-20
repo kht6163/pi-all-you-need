@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -59,7 +59,7 @@ describe("goals in the page", () => {
   });
 
   test("app.js: the state drives the chip; the editor posts {command} or {clear}; /until, the chip and the menu open it", () => {
-    expect(app).toContain("syncGoal(state);");
+    expect(hookFns(app, "state")).toContain("syncGoal");
     const sync = fnBody(app, "syncGoal");
     expect(sync).toContain("goalChip(state)");
     expect(sync).toContain('chip.classList.toggle("checking"');

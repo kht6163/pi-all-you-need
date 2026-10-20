@@ -106,15 +106,15 @@ describe("the Changes view (index.html, app.js, app.css)", () => {
     const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(hc).toContain("closeChanges();");
     expect(app).toMatch(/function showLogin\(\) \{[^\n]*closeChanges\(\);/);
-    const open = app.slice(app.indexOf("function openSession(id, title)"), app.indexOf("function openSession(id, title)") + 4000);
-    expect(open).toContain("if (ch && ch.sid !== id) closeChanges();");
-    expect(open).toContain("syncChangesBtn(); refreshChangeCount(id);");
+    expect(hookFns(app, "sessionOpen")).toContain("(id) => { if (ch && ch.sid !== id) closeChanges(); changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); }");
     const keys = app.slice(app.indexOf('$("changes").addEventListener("keydown"'));
     expect(keys.slice(0, 900)).toContain('if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeChanges(); }');
     expect(hookFns(app, "relocalize")).toContain("() => { renderChanges(); syncChangesBtn(); }"); // the Changes view, if open
   });
   test("app.js: the badge refreshes when an idle state holds a newer tool call; Revert asks first, then POSTs; #confirm and #viewer keep #app inert over it", () => {
-    expect(app).toContain("  syncChangesAfter(state);\n  busy = !!state.busy;");
+    const st = hookFns(app, "state");
+    expect(st.indexOf("syncChangesAfter")).toBeGreaterThan(-1);
+    expect(st.indexOf("syncChangesAfter")).toBeLessThan(st.indexOf("syncBusy")); // (still sees the old busy)
     const after = app.slice(app.indexOf("function syncChangesAfter(state)"), app.indexOf("function setChangeCount("));
     expect(after).toContain("if (state.busy) { changesBusy = true; return; }");
     expect(after).toContain("if (changesSeen !== null ? tool > changesSeen : changesBusy) refreshChangeCount(current);");

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -190,10 +190,10 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.headerTitle({ id: "7", title: "renamed  title" }, st, "old")).toBe("renamed title"); // the server's title wins
     expect(UI.headerTitle(undefined, null, "오래된 세션 질문")).toBe("오래된 세션 질문"); // outside the 200 list
     expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "queued", queued: true }] }, undefined)).toBe("새 세션");
-    // app.js wiring: header is synced from renderSessions() and render(state), not only from openSession()
+    // app.js wiring: header is synced from renderSessions() and render(state) (its "state" hook), not only from openSession()
     const app = appSource();
     expect(app).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*syncHeader\(\);/);
-    expect(app).toMatch(/function render\(state\) \{[\s\S]*?syncHeader\(state\);[\s\S]*?\n\}/);
+    expect(hookFns(app, "state")).toContain("syncHeader");
   });
   test("2.0c: GFM tables: alignment, optional outer pipes, escaped \\|, inline markdown, cell count normalization", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
