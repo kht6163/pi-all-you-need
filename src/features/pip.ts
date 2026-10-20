@@ -1,0 +1,194 @@
+/**
+ * PiP in the server (Stage 3.3h, D98; src/pip.ts has the tools, the follow and the courier). Registered by
+ * registerPipRoutes from src/server.ts (one line after the webhooks'), which hands it the server's own pieces: newSession
+ * (POST /api/sessions' body) and stopRun (POST /abort's).
+ *
+ * - One PiP per server: a real piayn session (meta.pip, projectId "pip", title "PiP" set) made on the first
+ *   POST /api/pip/open, its id kept in $PIAYN_HOME/data/pip.json {conversationId} (600). Every later open finds it again
+ *   (and puts its agent back to [piayn-pip] if anything changed it); one deleted through the generic route is made anew
+ *   by the next open. Everything else the panel does (stream, send, stop, queue, model, compact, reset) goes through the
+ *   generic session verbs on its id; project-bound verbs (tree, files, changes, shell, uploads, fork, worktree, branches)
+ *   fail closed with 409 project_unavailable (its project does not exist).
+ * - GET /api/pip -> 200 {enabled, id?, busy?, endedAt?} (id only when PiP exists; nothing is made).
+ * - POST /api/pip/open -> 200 {id, enabled: true}; 409 pip_off while the "pip" switch is off.
+ * - The send gate pip_off (409, `until` the switch is on again): while off, nothing starts a run in PiP's conversation
+ *   (the panel's messages, its reports, its own schedules: those wait).
+ * - The tools' server part (PipServer): the session list, reads, new sessions, stop, archive, rename and schedules, with
+ *   the same functions the HTTP routes use.
+ * Nothing here imports src/server.ts.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { configure } from "@earendil-works/pi-durable";
+import { addSchedule, archiveSession, cancelSchedule, context, getSession, historyItems, listSessions, onSessionDeleted, registerSendGate, renameSession, SendRefused, SessionMeta, sessionSchedules, sessionWorktree, stoppedTasks, TITLE_MAX, type Agent } from "../agent.ts";
+import { writeFileAtomic } from "../home.ts";
+import { maskAll } from "../mask.ts";
+import { PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, type PipServer } from "../pip.ts";
+import type { ProjectStore } from "../projects.ts";
+import { scheduleRequest } from "../schedules.ts";
+import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import type { ExtensionSettings } from "./extensions.ts";
+import type { Json, Log, RouteFn } from "./route.ts";
+import type { RefreshStateFn } from "./state.ts";
+
+export type PipRouteDeps = {
+  route: RouteFn; json: Json; log: Log; agent: Agent;
+  /** $PIAYN_HOME/data/pip.json. */
+  file: string;
+  extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">;
+  projects: ProjectStore;
+  /** src/server.ts newSession (POST /api/sessions). */
+  newSession: (pid: string, o: { worktree?: boolean }) => Promise<{ conv: any; made?: { worktree: { branch: string } } }>;
+  /** src/server.ts stopRun (POST /abort): whether a run was stopped. */
+  stopRun: (conv: any, id: string) => Promise<boolean>;
+  refreshState: RefreshStateFn;
+};
+
+export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState }: PipRouteDeps): { pipId: () => string | undefined } {
+  const pip = agent.pip;
+  if (!pip) throw new Error("registerPipRoutes: the agent has no PiP (openAgent pip: true)");
+  const enabled = () => extensions.isEnabled(PIP_EXTENSION);
+  /** PiP's id (data/pip.json), read once; checked against its meta when used. */
+  let pipId: string | undefined;
+  try {
+    if (existsSync(file)) {
+      const v = JSON.parse(readFileSync(file, "utf8"));
+      if (typeof v?.conversationId === "string" && /^\d{1,15}$/.test(v.conversationId)) pipId = v.conversationId;
+    }
+  } catch (e: any) { log(`PiP: ${file} not read: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+  const save = () => writeFileAtomic(file, `${JSON.stringify(pipId ? { conversationId: pipId } : {}, null, 2)}\n`);
+
+  /** PiP's conversation when it exists (a live session whose meta says pip), else undefined. */
+  const current = async (): Promise<any> => {
+    if (!pipId) return undefined;
+    const conv = await getSession(agent, pipId);
+    if (!conv) return undefined;
+    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+    return meta?.pip === true ? conv : undefined;
+  };
+  /** Makes PiP: the conversation, its agent (the default model; only PiP's extension) and its meta in one commit. */
+  const create = async (): Promise<string> => {
+    const d = agent.defaultFor(undefined);
+    const model = d.model ?? agent.model;
+    const thinkingLevel = d.thinkingLevel ?? agent.defaultThinking(model);
+    const now = Date.now();
+    const id: string = await agent.harness.commit(async (tx: any) => {
+      const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
+      await configure(tx, created.id, { model, thinkingLevel: thinkingLevel as any, extensions: [pip.toolExtension as any] });
+      Object.assign(await tx.doc(SessionMeta, created.id), { title: PIP_TITLE, titleSet: true, createdAt: now, updatedAt: now, projectId: PIP_PROJECT, pip: true });
+      return String(created.id);
+    }, context);
+    pipId = id;
+    save();
+    log(`PiP session ${id} created`);
+    return id;
+  };
+  /** Puts PiP's agent back to its own extension alone (a code mode change or an older server may have changed it). */
+  const tune = async (conv: any) => {
+    const cur: any = await conv.agent(context).catch(() => undefined);
+    const names = (cur?.extensions ?? []).map((e: any) => e?.name);
+    if (names.length === 1 && names[0] === PIP_TOOL_EXT) return;
+    await conv.configure({ extensions: [pip.toolExtension as any], tools: null, modelTools: null }, context);
+    log(`PiP session ${conv.id}: its extensions were set back to ${PIP_TOOL_EXT}`);
+  };
+  let creating: Promise<string> | undefined;
+  /** PiP's id, made on first use (two opens at once make one). */
+  const ensure = (): Promise<string> => (creating ??= (async () => {
+    try {
+      const conv = await current();
+      if (conv) { await tune(conv); return String(conv.id); }
+      return await create();
+    } finally { creating = undefined; }
+  })());
+
+  // ---- the switch: off, nothing starts a run in PiP's conversation; the wait ends when it is on again ----
+  let waitOn: { p: Promise<void>; resolve: () => void } | undefined;
+  const untilOn = (): Promise<void> => {
+    if (!waitOn) { let resolve!: () => void; const p = new Promise<void>((r) => { resolve = r; }); waitOn = { p, resolve }; }
+    return waitOn.p;
+  };
+  const endWait = () => { if (waitOn) { waitOn.resolve(); waitOn = undefined; } };
+  extensions.onChange((v) => {
+    if (v.id !== PIP_EXTENSION) return;
+    if (v.on) { endWait(); return; }
+    // off: a report batch already in PiP's queue goes back to wait (it would start a turn at PiP's next pause)
+    if (pipId !== undefined) {
+      const id = pipId;
+      void pip.hold(id, context).then((held) => { if (held) log(`PiP session ${id}: its waiting reports are held while it is off`); })
+        .catch((e: any) => log(`PiP session ${id}: reports not held: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+    }
+  });
+  registerSendGate((cid) => (pipId !== undefined && String(Number(cid)) === pipId && !enabled()
+    ? new SendRefused("PiP is turned off in Settings > Extensions", "pip_off", 409, untilOn()) : undefined));
+  // PiP deleted through the generic route: the next open makes a new one (its follows and courier end themselves: a
+  // courier waiting for the switch is let go, finds the session gone and ends)
+  onSessionDeleted(async (cid) => {
+    if (pipId !== undefined && String(Number(cid)) === pipId) { pipId = undefined; save(); endWait(); log(`PiP session ${cid} deleted; the next open makes a new one`); }
+  });
+
+  // ---- the tools' server part ----
+  const sessionOf = async (id: string) => {
+    const conv = await getSession(agent, id);
+    if (!conv) throw Object.assign(new Error(`no session #${id}`), { code: "no_session" });
+    return conv;
+  };
+  const server: PipServer = {
+    list: (o) => listSessions(agent, { archived: o.archived }),
+    projects: () => projects.list().map((p) => ({ id: p.id, name: maskAll(p.name || basename(p.path) || p.id), available: projects.check(p).available })),
+    read: async (id, n) => {
+      const conv = await getSession(agent, id);
+      if (!conv) return undefined;
+      const { items, hasMore } = await historyItems(conv, undefined, n, await stoppedTasks(agent, conv));
+      const wt = await sessionWorktree(agent, conv);
+      const doc: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
+      const subagents = [];
+      for (const [name, r] of Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>)) {
+        const m: any = await agent.harness.snapshot(SessionMeta, Number(r.sessionId) as any, context).catch(() => undefined);
+        const deleted = !m?.createdAt || !!m.deletedAt;
+        subagents.push({ name, id: String(r.sessionId), status: childStatus(r, { deleted, busy: !deleted && agent.activity.field(String(r.sessionId)).busy === true }) });
+      }
+      return { items, hasMore, ...(wt ? { branch: maskAll(wt.branch) } : {}), schedules: (await sessionSchedules(agent, conv)).schedules ?? [], subagents };
+    },
+    newSession: async (pid, o) => {
+      const { conv, made } = await newSession(pid, o);
+      return { id: String(conv.id), ...(made ? { branch: maskAll(made.worktree.branch) } : {}) };
+    },
+    // (cut to TITLE_MAX: a longer title would be refused)
+    rename: async (id, title) => {
+      const t = title.length > TITLE_MAX ? title.slice(0, TITLE_MAX - 1).trimEnd() + "…" : title;
+      await renameSession(await sessionOf(id), t, agent);
+      return t;
+    },
+    stop: async (id) => stopRun(await sessionOf(id), id),
+    archive: async (id, archived) => { await archiveSession(await sessionOf(id), archived, agent); },
+    scheduleAdd: async (id, when, text) => {
+      const v = await addSchedule(agent, await sessionOf(id), scheduleRequest({ when, text }, agent.now()));
+      await refreshState(id, "schedules").catch(() => {});
+      return v;
+    },
+    scheduleList: async (id) => (await sessionSchedules(agent, await sessionOf(id))).schedules ?? [],
+    scheduleCancel: async (id, sid) => {
+      const ok = await cancelSchedule(agent, await sessionOf(id), sid);
+      if (ok) await refreshState(id, "schedules").catch(() => {});
+      return ok;
+    },
+  };
+  pip.attach(server);
+
+  // GET /api/pip, POST /api/pip/open (behind the usual Origin / 415 / auth checks of fetch())
+  route("/api/pip", { tree: true }, async ({ req, url }) => {
+    if (url.pathname === "/api/pip") {
+      if (req.method !== "GET") return json(405, { error: "method not allowed" });
+      const conv = await current();
+      const id = conv ? String(conv.id) : undefined;
+      return json(200, { enabled: enabled(), ...(id ? { id, ...agent.activity.field(id) } : {}) });
+    }
+    if (url.pathname === "/api/pip/open") {
+      if (req.method !== "POST") return json(405, { error: "method not allowed" });
+      if (!enabled()) return json(409, { error: "PiP is turned off in Settings > Extensions", code: "pip_off" });
+      return json(200, { id: await ensure(), enabled: true });
+    }
+    return json(404, { error: "not found" });
+  });
+  return { pipId: () => pipId };
+}

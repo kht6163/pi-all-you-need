@@ -38,6 +38,7 @@ import { extensionSettings, registerExtensionRoutes } from "./features/extension
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
 import { registerMemoryRoutes } from "./features/memory.ts";
+import { registerPipRoutes } from "./features/pip.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
 import { registerProjectRoutes } from "./features/projects.ts";
 import { registerProviderRoutes } from "./features/providers.ts";
@@ -471,6 +472,7 @@ export async function serve(opts: ServeOptions) {
     onSchedule: (id) => schedulesChanged(id),
     onSubagents: (id) => subagentsChanged(id),
     onTitle: (id, title) => titleWritten(id, title),
+    pip: true,
     projectModel: (id) => projects.get(id)?.defaultModel,
     provider,
     ready,
@@ -855,6 +857,70 @@ export async function serve(opts: ServeOptions) {
     }
     return deleted;
   };
+  type Made = Awaited<ReturnType<typeof createWorktree>>;
+  /**
+   * A new session in project `pid` (POST /api/sessions; PiP's session_start, Stage 3.3h). The project's folder is checked
+   * first (409 project_unavailable {reason}), inside the store's exclusive section so a concurrent remove cannot slip
+   * between. worktree (Stage 2.3b): the session works in a git worktree of its own (worktrees.ts); the repository is
+   * checked before the session exists (400 worktree_unavailable {reason}); a worktree that then cannot be made deletes
+   * the new session again (500 worktree_failed). Throws ProjectError / WorktreeError (codedError answers them).
+   */
+  const newSession = async (pid: string, o: { worktree?: boolean } = {}): Promise<{ conv: any; made?: Made }> => {
+    if (o.worktree) {
+      const p = projects.resolveChecked(pid);
+      await checkWorktreeSupport(sandboxes.get(p), p.path);
+    }
+    // With a worktree, the session's lock is taken the moment it exists (withSessionLock queues synchronously)
+    // and held until it has moved into its worktree: a message sent to the new id meanwhile (another tab, the
+    // list) waits instead of starting a run in the project root. A failure deletes the session under that lock.
+    const { conv, attached } = await projects.exclusive(async () => {
+      const p = projects.resolveChecked(pid);
+      const c = await createSession(agent, p);
+      projects.touch(p.id);
+      const sid = String(c.id);
+      const attached = !o.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
+        let made: Made | undefined;
+        try {
+          made = await createWorktree(sandboxes.get(p), p.path, sid);
+          await attachWorktree(c, made.worktree, made.skipped.length);
+          return made;
+        } catch (e: any) {
+          // (a session deleted meanwhile never had it: folder and branch go)
+          if (made) await discardWorktree(sandboxes.get(p), p.path, made.worktree).catch(() => {});
+          await deleteSessionLocked(c).catch(() => {});
+          log(`session ${sid}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
+          if (e instanceof WorktreeError) throw e;
+          throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+        }
+      });
+      attached?.catch(() => {}); // awaited below; never an unhandled rejection meanwhile
+      return { conv: c, attached };
+    });
+    if (!attached) return { conv };
+    const made = await attached;
+    log(`session ${conv.id} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""}`);
+    return { conv, made };
+  };
+  /**
+   * Stop (POST /abort; PiP's session_stop, Stage 3.3h). pi-durable's Conversation.abort also withdraws every queued
+   * message (steer and followUp; queued writes stay), so Stop discards the queue too; the UI says so. stopSession records
+   * the stopped task first (note "Stopped."). A Stop of a run also ends its goal loop (Stage 2.5j): a running check is
+   * killed and the goal dropped (with a note). `id`: the session id as the caller spelled it (logs, refreshState).
+   */
+  const stopRun = async (conv: any, id: string): Promise<boolean> => {
+    // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
+    let ran = false;
+    await stopSession(conv, async (task) => {
+      ran = true;
+      agent.cancelGoalCheck(String(conv.id));
+      for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
+    });
+    if (ran) {
+      const g = await clearGoal(conv, agent).catch(() => undefined);
+      if (g?.changed) { log(`session ${id} goal dropped by Stop`); await refreshState(id, "goal"); }
+    }
+    return ran;
+  };
   // Global routes (Stage 3.0v): /api/<area>[/...] paths outside the session routes, one handler per exact path or path
   // tree (src/features/route.ts routeTable). A feature registers its paths from src/features/<x>.ts (providers, projects
   // and settings below) instead of adding a block to fetch(); fetch() looks the path up once, where the providers block
@@ -869,6 +935,7 @@ export async function serve(opts: ServeOptions) {
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
+  registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState }); // PiP (Stage 3.3h)
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches
@@ -1184,22 +1251,10 @@ export async function serve(opts: ServeOptions) {
       throw e;
     }
   });
-  // Stop. pi-durable's Conversation.abort also withdraws every queued message (steer and followUp; queued writes
-  // stay), so Stop discards the queue too; the UI says so. stopSession records the stopped task first (note "Stopped.").
-  // A Stop of a run also ends its goal loop (Stage 2.5j): a running check is killed and the goal dropped (with a note).
+  // Stop (stopRun, above: the queue withdrawn too, the goal loop ended).
   sessionRoute("abort", {}, async ({ req, conv, id }) => {
     if (req.method !== "POST") return;
-    // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
-    let ran = false;
-    await stopSession(conv, async (task) => {
-      ran = true;
-      agent.cancelGoalCheck(String(conv.id));
-      for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
-    });
-    if (ran) {
-      const g = await clearGoal(conv, agent).catch(() => undefined);
-      if (g?.changed) { log(`session ${id} goal dropped by Stop`); await refreshState(id, "goal"); }
-    }
+    await stopRun(conv, id);
     return json(200, { ok: true });
   });
   // Withdraw queued messages: one (/queue/<submission id>) or all (/queue) -> {withdrawn: n}; 0 for one id means it
@@ -1296,7 +1351,6 @@ export async function serve(opts: ServeOptions) {
   // section (the project checked as for a new session: 409 project_unavailable), with worktree: its own git worktree
   // made from this session's folder (its worktree while that folder exists, else the root), with the same lock,
   // checks (before anything exists: 400 worktree_unavailable) and undo (the session deleted) as POST /api/sessions.
-  type Made = Awaited<ReturnType<typeof createWorktree>>;
   const branchOff = async ({ req, srv, conv, id }: SessionCtx, pid: string, worktree: boolean, make: (p: Project) => Promise<any>): Promise<{ forked: any; made?: Made }> => {
     const srcWt = await sessionWorktree(agent, conv);
     const fromCwd = (p: { path: string }) => {
@@ -1702,44 +1756,12 @@ export async function serve(opts: ServeOptions) {
         if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
         const pid = raw;
         try {
-          if (obj.worktree) {
-            // git worktree add, stash and the copy may each take up to 2 min on a large checkout: no idle timeout (a
-            // client cut off at 60 s would retry and make a second session and branch)
-            srv.timeout(req, 0);
-            const p = projects.resolveChecked(pid);
-            await checkWorktreeSupport(sandboxes.get(p), p.path);
-          }
-          type Made = Awaited<ReturnType<typeof createWorktree>>;
-          // With a worktree, the session's lock is taken the moment it exists (withSessionLock queues synchronously)
-          // and held until it has moved into its worktree: a message sent to the new id meanwhile (another tab, the
-          // list) waits instead of starting a run in the project root. A failure deletes the session under that lock.
-          const { conv, attached } = await projects.exclusive(async () => {
-            const p = projects.resolveChecked(pid);
-            const c = await createSession(agent, p);
-            projects.touch(p.id);
-            const sid = String(c.id);
-            const attached = !obj.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
-              let made: Made | undefined;
-              try {
-                made = await createWorktree(sandboxes.get(p), p.path, sid);
-                await attachWorktree(c, made.worktree, made.skipped.length);
-                return made;
-              } catch (e: any) {
-                // (a session deleted meanwhile never had it: folder and branch go)
-                if (made) await discardWorktree(sandboxes.get(p), p.path, made.worktree).catch(() => {});
-                await deleteSessionLocked(c).catch(() => {});
-                log(`session ${sid}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
-                if (e instanceof WorktreeError) throw e;
-                throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
-              }
-            });
-            attached?.catch(() => {}); // awaited below; never an unhandled rejection meanwhile
-            return { conv: c, attached };
-          });
+          // git worktree add, stash and the copy may each take up to 2 min on a large checkout: no idle timeout (a
+          // client cut off at 60 s would retry and make a second session and branch)
+          if (obj.worktree) srv.timeout(req, 0);
+          const { conv, made } = await newSession(pid, { worktree: !!obj.worktree });
           const sid = String(conv.id);
-          if (!attached) return json(201, { id: sid, projectId: pid });
-          const made = await attached;
-          log(`session ${sid} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""}`);
+          if (!made) return json(201, { id: sid, projectId: pid });
           return json(201, { id: sid, projectId: pid, worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
         } catch (e) { return codedError(e); }
       }

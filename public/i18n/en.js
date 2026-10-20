@@ -633,6 +633,12 @@
     "setup.bar": "No provider is set up, so messages cannot be sent.",
     "setup.link": "Set up", // SHORT
 
+    // ---- pip
+    // PiP (Stage 3.3h): the owner's assistant over every session; the "pip" switch in Settings > Extensions (the panel: Stage 3.3i)
+    "ext.pip.title": "PiP assistant",
+    "ext.pip.desc": "An assistant over every session (Pi in Pocket): it reads, starts, messages, follows, stops and archives sessions for you, and reports back when runs end. Off: PiP is hidden and takes no message; its reports and schedules wait.",
+    "err.pip_off": "PiP is turned off in Settings > Extensions",
+
     // ---- plan
     // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
     "menu.planOn": "Turn plan mode on",

@@ -634,6 +634,12 @@
     "setup.bar": "尚未设置提供商，无法发送消息。",
     "setup.link": "去设置", // SHORT
 
+    // ---- pip
+    // PiP (Stage 3.3h)：照看所有会话的助手；设置 > 扩展中的 "pip" 开关（面板：Stage 3.3i）
+    "ext.pip.title": "PiP 助手",
+    "ext.pip.desc": "照看所有会话的助手（Pi in Pocket）：替你读取、启动、发消息、跟进、停止和归档会话，并在运行结束时汇报。关闭后 PiP 会隐藏且不接收消息；它的汇报和定时消息会等待。",
+    "err.pip_off": "PiP 已在设置 > 扩展中关闭",
+
     // ---- plan
     // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
     "menu.planOn": "开启计划模式",

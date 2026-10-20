@@ -21,10 +21,10 @@
  * The command text is never logged (only its length and the outcome).
  */
 import { getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionProject, sessionWorking, sessionWorktree, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
-import { maskAll, maskExec } from "../mask.ts";
+import { maskAll, maskDeep, maskExec } from "../mask.ts";
 import type { ProjectSandboxes } from "../project-sandbox.ts";
 import { run as sandboxRun } from "../project-sandbox.ts";
-import type { ProjectStore } from "../projects.ts";
+import { ProjectError, type ProjectStore } from "../projects.ts";
 import { SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, shellOutput, type ShellData, type ShellStatus } from "../shell.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -131,6 +131,12 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       if (running.has(key)) return json(409, { error: "a command already runs in this session: stop it first", code: "shell_running" });
       if (!(await getSession(agent, key))) return gone(); // (deleted meanwhile: the delete held the lock)
       if (await sessionWorking(conv)) return json(409, { error: "the session is working: stop it first", code: "session_busy" });
+      // a session with no usable project (its folder gone, PiP's made-up one, Stage 3.3h) is refused here, as the other
+      // project-bound verbs are, rather than taken and failed in its card (execute checks again: the folder may go)
+      try { projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); } catch (e) {
+        if (e instanceof ProjectError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+        throw e;
+      }
       running.set(key, r);
       return undefined;
     });

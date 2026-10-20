@@ -1457,6 +1457,98 @@
        "timestamp": 1760000051126
       }
      ]
+    },
+    {
+     "id": 220,
+     "kind": "piayn.pip-report",
+     "data": {
+      "reports": [
+       {
+        "sessionId": "16",
+        "title": "Fix tests",
+        "status": "answered"
+       },
+       {
+        "sessionId": "17",
+        "title": "Other",
+        "status": "odd"
+       },
+       {
+        "status": "failed"
+       }
+      ]
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[report] “Fix tests” (#16) answered:\n<session-output>\ndone\n</session-output>\n\n[report] “Other” (#17) is gone (deleted)."
+        }
+       ],
+       "timestamp": 1760000070000
+      }
+     ]
+    },
+    {
+     "id": 221,
+     "kind": "piayn.pip-report",
+     "model": [
+      {
+       "role": "user",
+       "content": "[report] “x” (#18) was stopped before it answered.",
+       "timestamp": 1760000071000
+      }
+     ]
+    },
+    {
+     "id": 222,
+     "kind": "piayn.user",
+     "data": {
+      "userText": 1,
+      "attachments": [],
+      "via": "pip"
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "[via PiP] run the tests",
+       "timestamp": 1760000072000
+      }
+     ]
+    },
+    {
+     "id": 223,
+     "kind": "piayn.user",
+     "data": {
+      "userText": 1,
+      "attachments": [],
+      "via": "pip"
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "no prefix here",
+       "timestamp": 1760000073000
+      }
+     ]
+    },
+    {
+     "id": 224,
+     "kind": "piayn.user",
+     "data": {
+      "userText": 1,
+      "attachments": [],
+      "scheduled": true
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "[scheduled] [via PiP] check the build",
+       "timestamp": 1760000074000
+      }
+     ]
     }
    ],
    "docs": {
@@ -2429,6 +2521,56 @@
     "entryId": 120,
     "at": 1760000050000,
     "resultEntryId": 126
+   },
+   {
+    "type": "pip-report",
+    "reports": [
+     {
+      "sessionId": "16",
+      "title": "Fix tests",
+      "status": "answered"
+     },
+     {
+      "sessionId": "17",
+      "title": "Other",
+      "status": "answered"
+     }
+    ],
+    "text": "[report] “Fix tests” (#16) answered:\n<session-output>\ndone\n</session-output>\n\n[report] “Other” (#17) is gone (deleted).",
+    "entryId": 220,
+    "at": 1760000070000
+   },
+   {
+    "type": "pip-report",
+    "reports": [],
+    "text": "[report] “x” (#18) was stopped before it answered.",
+    "entryId": 221,
+    "at": 1760000071000
+   },
+   {
+    "type": "user",
+    "text": "run the tests",
+    "attachments": [],
+    "via": "pip",
+    "entryId": 222,
+    "at": 1760000072000
+   },
+   {
+    "type": "user",
+    "text": "no prefix here",
+    "attachments": [],
+    "via": "pip",
+    "entryId": 223,
+    "at": 1760000073000
+   },
+   {
+    "type": "user",
+    "text": "check the build",
+    "attachments": [],
+    "scheduled": true,
+    "via": "pip",
+    "entryId": 224,
+    "at": 1760000074000
    },
    {
     "type": "thinking",

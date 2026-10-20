@@ -26,6 +26,7 @@ import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
+import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, type SessionLink } from "./links.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
@@ -80,6 +81,8 @@ export const context = BACKGROUND_CONTEXT;
 //   "subagent", one the parent's `subagent` tool made (same project and folder, no worktree of its own; left out of the
 //   session list (listSessions, unless `all`); deleting the parent deletes it); kind "team", a member of the parent's
 //   agent team (listed). A link with no known kind reads as a subagent's. Absent: a top-level session.
+// - pip: PiP's own conversation (Stage 3.3h, src/pip.ts; one per server, its id in data/pip.json): projectId "pip" (no
+//   project has it), no folder and no environment, never in the session list (also not with `all`), never code mode.
 // - titleTried: when the model-written title (Stage 2.5r, titles.ts; writeTitle in openAgent) looked at the session
 //   after its first answer: set once, whether it then asked the model or not, so it never asks twice (also not after a
 //   restart that cut the request off). Absent: not looked at yet. A fork copies no meta field but its own (forkSession).
@@ -90,7 +93,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -118,6 +121,8 @@ export type AgentOptions = {
   subagents?: boolean;
   /** A session's subagents changed (Stage 3.2h, subagents.ts: spawned, messaged, stopped, reported): the server pushes its state. */
   onSubagents?: (parentId: string) => void;
+  /** PiP's tools and tasks (Stage 3.3h, src/pip.ts; the server: on, then src/features/pip.ts attaches its part). */
+  pip?: boolean;
   /** Tests without envFor: the folder every conversation runs in when it has no cwd of its own. */
   workspace?: string;
   /**
@@ -638,6 +643,46 @@ export async function openAgent(opts: AgentOptions) {
       return (Number(doc?.nextId) || 1) > 1 ? SCHEDULE_GUIDE : undefined;
     },
   });
+  // ---- PiP (Stage 3.3h, src/pip.ts; adapted from pi-pocket (MIT) pip.ts) ----
+  // PiP's messages to sessions and its reports into its own conversation go through sendMessage (the session lock, its
+  // send gates, the model a typed message gets, masking). A message of PiP's is the owner's kind of message (piayn.user)
+  // marked via "pip": the model reads VIA_PREFIX before it, the transcript shows it without (userItem). An untitled
+  // session is titled by the text without the prefix (set first, as sendMessage would, so it is not "[via PiP] ..."; taken
+  // back when the message is refused).
+  const sendPip: PipDeps["send"] = async (cid, text, requestId, signal, o) => {
+    const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
+    if (!conv) return undefined;
+    let preTitle: string | undefined;
+    const title = (set: boolean) => withSessionLock(String(conv.id), () => conv.commit(async (tx: any): Promise<string | undefined> => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m.createdAt || m.deletedAt || m.titleSet) return undefined;
+      if (set && !m.title) return (m.title = maskAll(text).replace(/\s+/g, " ").trim().slice(0, TITLE_MAX));
+      if (!set && m.title === preTitle) m.title = "";
+      return undefined;
+    }, context)).catch(() => undefined);
+    if (o.via) preTitle = await title(true);
+    const entry = o.via ? { kind: ATTACH_ENTRY_KIND, data: { userText: 1, attachments: [], via: "pip" } } : o.entry;
+    for (;;) {
+      try { return (await sendMessage(conv, o.via ? `${VIA_PREFIX}${text}` : text, requestId, undefined, o.whenBusy, undefined, undefined, chooseNext, undefined, undefined, entry)).id; }
+      catch (e) {
+        if (e instanceof SessionGone) return undefined;
+        // a send gate that says when it is over (pip_off while the switch is off, a "!" command): waited for when asked
+        if (!o.wait || !(e instanceof SendRefused) || !e.until || signal?.aborted) {
+          if (preTitle) await title(false);
+          throw e;
+        }
+        await new Promise<void>((resolve) => {
+          const done = () => { signal?.removeEventListener("abort", done); resolve(); };
+          signal?.addEventListener("abort", done, { once: true });
+          e.until!.then(done, done);
+        });
+        if (signal?.aborted) throw e;
+      }
+    }
+  };
+  const pip: Pip | undefined = opts.pip ? createPip({
+    meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION),
+  }) : undefined;
   const piayn = defineExtension({
     name: "piayn",
     tasks: [scheduleTask as any],
@@ -699,6 +744,9 @@ export async function openAgent(opts: AgentOptions) {
   const syncSubagentTool = () => { if (opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION)) registry.install(subagents.toolExtension); else registry.uninstall(subagents.toolExtension); };
   syncSubagentTool();
   ext.onChange?.((v) => { if (v.id === SUBAGENTS_EXTENSION) syncSubagentTool(); });
+  // PiP's tools and its tasks (Stage 3.3h): always installed; only PiP's conversation selects the tools (its agent's
+  // extensions: [pip.toolExtension]), so no other session gets them, whatever the "pip" switch says
+  if (pip) { registry.install(pip.taskExtension); registry.install(pip.toolExtension); }
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
   const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.subagents ? [subagents.toolExtension] : []), ...(opts.extraExtensions ?? [])];
@@ -707,9 +755,12 @@ export async function openAgent(opts: AgentOptions) {
     registry,
     // Per project (opts.envFor): the session's project is read from its meta on every build, and its folder checked.
     env: (async (target: any, ctx: any) => {
-      if (!opts.envFor) return createConfinedEnv(target.cwd ?? opts.workspace!, opts.shellPath ?? "/bin/sh", { fs: opts.fs, spillDir: opts.spillDir });
-      if (opts.ready) await opts.ready;
+      if (opts.ready && opts.envFor) await opts.ready;
       const meta: any = await target.read.snapshot(SessionMeta, target.conversationId, ctx).catch(() => undefined);
+      // PiP (Stage 3.3h, src/pip.ts): no project and no folder, so no environment (its tools need none; its made-up
+      // project would fail every tool call and every request's sections with project_removed); also without envFor
+      if (meta?.pip) return undefined;
+      if (!opts.envFor) return createConfinedEnv(target.cwd ?? opts.workspace!, opts.shellPath ?? "/bin/sh", { fs: opts.fs, spillDir: opts.spillDir });
       // A piayn session (meta.createdAt) is bound to its stored project (the legacy project when it has none): the same
       // rule as listSessions / countByProject (projectOf), so a folder added as a project later never captures such a
       // session. Only conversations without piayn meta (subagents) are matched by their cwd in resolveFor.
@@ -766,6 +817,9 @@ export async function openAgent(opts: AgentOptions) {
    */
   const chooseNext = (cur: any, modelSet: boolean, own?: OwnModel, meta?: any): NextChoice => {
     const next: NextChoice = pickModel(cur, modelSet, own, meta);
+    // PiP (Stage 3.3h): never code mode: a code mode change resets (off) or adds to (on) the extension selection, and
+    // PiP's must stay [piayn-pip]
+    if (meta?.pip) { next.codeMode = "off"; return next; }
     const codeMode = codeModeFor(next.model ?? cur?.model);
     next.codeMode = codeMode;
     if (cur && currentCodeMode(cur) !== codeMode) next.codeModeChange = codeModeChange(codeMode);
@@ -795,6 +849,8 @@ export async function openAgent(opts: AgentOptions) {
     closeTitles: (): void => { titlesClosing = true; for (const ac of titleAborts) ac.abort(); },
     /** The harness clock (AgentOptions.now): when.ts reads times against it. */
     now: (): number => (opts.now ?? Date.now)(),
+    /** PiP's tools and tasks (Stage 3.3h; AgentOptions.pip): src/features/pip.ts attaches the server's part. */
+    pip,
   };
 }
 /** The goal hook's memos in the generation task (pi-pocket's CHECK_MEMO / STARTED_MEMO): a restart never runs it twice. */
@@ -986,6 +1042,7 @@ export async function listSessions(agent: Agent, opts: { archived?: boolean; pro
       // not created through piayn (getSession 404s these), deleted, or in the other list
       if (!meta?.createdAt || meta.deletedAt || !!meta.archivedAt !== !!opts.archived) continue;
       if (hiddenLink(meta.parent) && !opts.all) continue;
+      if (meta.pip) continue; // PiP's own conversation (Stage 3.3h): never a row, also not with `all`
       if (opts.projectId !== undefined && agent.projectOf(meta) !== opts.projectId) continue;
       out.push(rowOf(agent.projectOf, String(c.id), meta, status));
     }
@@ -1143,13 +1200,13 @@ const ownOf = (m: any): OwnModel | undefined => {
  * when the session has its own model but no stored pick yet: done before a send may write a pin over the
  * conversation's model.
  */
-async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLevel?: string }): Promise<{ modelSet: boolean; own?: OwnModel; meta: { createdAt: number; projectId?: string } }> {
+async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLevel?: string }): Promise<{ modelSet: boolean; own?: OwnModel; meta: { createdAt: number; projectId?: string; pip?: true } }> {
   return conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     const modelSet = m.modelSet === true;
     if (modelSet && !ownOf(m) && cur?.model) m.ownModel = { provider: cur.model.provider, modelId: cur.model.modelId, ...(cur.thinkingLevel ? { thinkingLevel: cur.thinkingLevel } : {}) };
-    return { modelSet, own: modelSet ? ownOf(m) : undefined, meta: { createdAt: m.createdAt, ...(m.projectId !== undefined ? { projectId: m.projectId } : {}) } };
+    return { modelSet, own: modelSet ? ownOf(m) : undefined, meta: { createdAt: m.createdAt, ...(m.projectId !== undefined ? { projectId: m.projectId } : {}), ...(m.pip ? { pip: true as const } : {}) } };
   }, context);
 }
 
@@ -1301,7 +1358,7 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
         if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
         delete m.modelSet;
         delete m.ownModel;
-        return { createdAt: m.createdAt, projectId: m.projectId };
+        return { createdAt: m.createdAt, projectId: m.projectId, ...(m.pip ? { pip: true } : {}) };
       }, context);
       const next = agent.chooseNext(await conv.agent(context), false, undefined, meta);
       const cm = next.codeModeChange && !(await sessionBusy(conv)) ? next.codeModeChange : {};
@@ -1315,7 +1372,9 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
     // the code mode for the new model (auto follows its toolMode), when the session is idle
     const cur = await conv.agent(context);
     const want = agent.codeModeFor(ref);
-    const cm = currentCodeMode(cur) !== want && !(await sessionBusy(conv)) ? agent.codeModeChange(want) : {};
+    // (PiP, Stage 3.3h: never code mode, as chooseNext)
+    const pip = (await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined))?.pip === true;
+    const cm = !pip && currentCodeMode(cur) !== want && !(await sessionBusy(conv)) ? agent.codeModeChange(want) : {};
     await conv.configure({ model: ref, thinkingLevel, ...cm }, context);
     await conv.commit(async (tx: any) => {
       const mm = await tx.doc(SessionMeta, conv.id);
@@ -1731,6 +1790,15 @@ entryViews.register(REPORT_ENTRY_KIND, {
     items.push({ type: "subagent-report", reports, text: textOf(message?.content), ...src });
   },
 });
+// PiP's reports (Stage 3.3h, src/pip.ts): the batched report message in PiP's conversation (item "pip-report": which
+// sessions reported how, the message's text folded under it)
+entryViews.register(PIP_REPORT_KIND, {
+  view: (entry, { items, message, src }) => {
+    const reports = (Array.isArray(entry.data?.reports) ? entry.data.reports : []).slice(0, 50).filter((r: any) => typeof r?.sessionId === "string")
+      .map((r: any) => ({ sessionId: r.sessionId, title: String(r.title ?? ""), status: PIP_REPORT_STATUSES.includes(r.status) ? r.status : "answered" }));
+    items.push({ type: "pip-report", reports, text: textOf(message?.content), ...src });
+  },
+});
 /** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`. */
 export async function noteShell(conv: any, d: ShellData, timeoutMs?: number): Promise<void> {
   const model = d.context ? { model: [{ role: "user", content: [{ type: "text", text: shellMessage(d, timeoutMs) }], timestamp: d.at }] } : {};
@@ -2025,6 +2093,7 @@ export function searchText(item: any): string {
   if (item?.type === "note") return [s(item.summary), s(item.handoff)].filter(Boolean).join("\n");
   if (item?.type === "shell") return [s(item.command), s(item.output)].filter(Boolean).join("\n"); // (Stage 3.1c)
   if (item?.type === "subagent-report") return s(item.text); // (Stage 3.2h)
+  if (item?.type === "pip-report") return s(item.text); // (Stage 3.3h)
   return "";
 }
 export type SearchMatch = { entryId: number; type: string; n: number; snippet: string; from: number; len: number; at?: number; name?: string };
@@ -2285,7 +2354,13 @@ const userItem = (content: any, entry: any) => {
   const c = data.command;
   const command = c && typeof c.typed === "string" && (c.kind === "template" || c.kind === "skill") ? { command: { kind: c.kind, name: String(c.name ?? ""), typed: c.typed } } : {};
   // a scheduled message (Stage 2.5k): the text without the prefix the model got, and the mark
-  if (data.scheduled) return { type: "user", text: text.startsWith(SCHEDULED_PREFIX) ? text.slice(SCHEDULED_PREFIX.length) : text, attachments, ...command, scheduled: true };
+  // (one PiP scheduled into a session, Stage 3.3h: its VIA_PREFIX after that prefix goes too, and it is marked via "pip")
+  if (data.scheduled) {
+    const t = text.startsWith(SCHEDULED_PREFIX) ? text.slice(SCHEDULED_PREFIX.length) : text;
+    return { type: "user", text: t.startsWith(VIA_PREFIX) ? t.slice(VIA_PREFIX.length) : t, attachments, ...command, scheduled: true, ...(t.startsWith(VIA_PREFIX) ? { via: "pip" } : {}) };
+  }
+  // a message PiP sent (Stage 3.3h): the text without the prefix the model got, and the mark
+  if (data.via === "pip") return { type: "user", text: text.startsWith(VIA_PREFIX) ? text.slice(VIA_PREFIX.length) : text, attachments, ...command, via: "pip" };
   return { type: "user", text, attachments, ...command };
 };
 
@@ -2645,6 +2720,8 @@ export function clipItems(items: any[]) {
     else if (item.type === "shell" && typeof item.output === "string" && item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.clipped = true; }
     // subagents' reports (Stage 3.2h) keep their start: the children's sessions hold the whole answers
     else if (item.type === "subagent-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    // PiP's reports (Stage 3.3h) the same way: the sessions hold the whole answers
+    else if (item.type === "pip-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
     else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change

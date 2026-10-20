@@ -57,6 +57,14 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   });
 
   /** The hooks with their sessions' titles (a session gone meanwhile: "", the hook goes at its next post). */
+  /** The session a hook may post into: a live piayn session that is not PiP's (Stage 3.3h: PiP holds the tools over
+   * every session, so nothing from outside may start its runs). */
+  const hookSession = async (sid: string): Promise<any> => {
+    const conv = await getSession(agent, sid);
+    if (!conv) return undefined;
+    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+    return meta?.pip ? undefined : conv;
+  };
   const withTitles = async (hooks: HookView[]) => Promise.all(hooks.map(async (h) => {
     const conv = await getSession(agent, h.session).catch(() => undefined);
     const meta: any = conv ? await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
@@ -88,7 +96,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
         const { body, error } = await smallJson(4096 + 4 * 2000);
         if (error) return error;
         const r = hookRequest(body);
-        const conv = await getSession(agent, r.session);
+        const conv = await hookSession(r.session);
         if (!conv) return json(404, { error: "no such session", code: "webhook_no_session" });
         const made = store.add({ ...r, session: String(conv.id) });
         log(`webhook ${made.hook.id} (${made.hook.kind}) made for session ${made.hook.session}`);
@@ -162,7 +170,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
     const event = req.headers.get("x-github-event") ?? undefined;
     // GitHub says hello when a hook is added: a sign it works, nothing for the model
     if (now.kind === "github" && event === "ping") return json(200, { ok: true, message: "pong" });
-    const conv = await getSession(agent, now.session);
+    const conv = await hookSession(now.session);
     if (!conv) {
       for (const h of store.removeForSession(now.session)) rate.forget(h.id);
       log(`webhook ${id}: its session ${now.session} is gone; the hook was removed`);

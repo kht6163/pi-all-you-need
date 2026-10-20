@@ -1,0 +1,494 @@
+// PiP, the owner's assistant (Stage 3.3h, src/pip.ts, src/features/pip.ts), end to end over HTTP with the stub model:
+// one PiP per server (made on the first POST /api/pip/open, two at once make one; data/pip.json 600), left out of every
+// session list; its own extension only (its tools and sections, no piayn section, never code mode); no environment
+// (its tool calls never fail on its made-up project) and project-bound verbs fail closed; the generic verbs serve it;
+// the tools (sessions, session_read, session_start, session_send, session_follow, session_stop, session_archive,
+// session_schedule) with their checks (read first, not PiP itself, unknown ids, projects by name or id); a message PiP
+// sends is marked via "pip" (the model reads "[via PiP] ", the transcript not, the title neither); follows end in reports,
+// several at once in ONE message, a stopped or deleted target's report; the "pip" switch (pip_off: the open and a send
+// refused, a report already queued taken back and sent once it is on again, a turn already going acts no more); no
+// webhook into PiP; PiP deleted (the next open makes a new one, its old follow reports nothing); a restart while a follow
+// waits with the switch off (the report and PiP's own schedule wait, then arrive once; PiP's schedule into a session
+// fires marked); the caps (a server with low ones); the pure parts.
+// Run: bun test tests/pip.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { ago, fenced, HourlyCap, named, oneLine, PIP_TOOL_EXT, quoted, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, stubTools, type Client } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-pip-");
+const STUB_SECRET = "pip-stub-secret-value-0123456789abcdef";
+const ENV = { PIAYN_PIP_GATHER_MS: "300", PIAYN_STUB_SECRET: STUB_SECRET };
+const home = join(tmp, "home");
+let srv: Srv, c: Client, pip: string;
+beforeAll(async () => {
+  srv = await startServer({ home, seedProject: true, env: ENV });
+  c = client(srv.base);
+});
+afterAll(async () => { await srv?.stop(); });
+
+const PIP_TOOLS = ["sessions", "session_read", "session_start", "session_send", "session_follow", "session_stop", "session_archive", "session_schedule"];
+const state = async (id: string, cl: Client = c) => (await cl.get(`/api/sessions/${id}/state`)).j;
+/** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
+async function until<T>(id: string, pick: (st: any) => T, ms = 15_000, cl: Client = c): Promise<T> {
+  const end = Date.now() + ms;
+  let st: any;
+  for (;;) {
+    st = await state(id, cl);
+    const v = pick(st);
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1500)}`);
+    await Bun.sleep(20);
+  }
+}
+const newSession = async (cl: Client = c) => {
+  const r = await cl.post("/api/sessions", { projectId: TEST_PROJECT });
+  expect(r.status).toBe(201);
+  return String(r.j.id);
+};
+const send = async (id: string, text: string, cl: Client = c) => { const r = await cl.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
+const reports = (st: any) => (st.items ?? []).filter((x: any) => x.type === "pip-report");
+const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
+const answers = (st: any) => (st.items ?? []).filter((x: any) => x.type === "assistant").map((x: any) => String(x.text));
+/** One PiP tool call (STUB_TOOL) and its card once done (the run idle). */
+async function call(name: string, args: unknown, cl: Client = c, id = pip) {
+  const before = tools(await state(id, cl)).length;
+  await send(id, `STUB_TOOL:${name} ${JSON.stringify(args)}`, cl);
+  return until(id, (st) => { const t = tools(st); return !st.busy && t.length > before && !["pending", "running"].includes(t.at(-1).status) ? t.at(-1) : undefined; }, 15_000, cl);
+}
+/** Waits until `id` is idle with its answers grown past `n`. */
+const answered = (id: string, n: number, cl: Client = c) => until(id, (st) => !st.busy && answers(st).length > n && st, 15_000, cl);
+/** Checks for `ms` (20 ms steps) that `pick(state)` keeps the value it has now: fails the moment it changes. */
+async function holds(id: string, pick: (st: any) => unknown, ms: number, cl: Client = c): Promise<void> {
+  const want = JSON.stringify(pick(await state(id, cl)));
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    await Bun.sleep(20);
+    expect(JSON.stringify(pick(await state(id, cl)))).toBe(want);
+  }
+}
+/** The report on session `sid` among PiP's report messages, once there. */
+const reportOn = (sid: string, cl: Client = c, id = pip) => until(id, (st) => reports(st).flatMap((r: any) => r.reports.map((x: any) => ({ ...x, text: r.text }))).find((x: any) => x.sessionId === sid), 20_000, cl);
+/** A session working on a long answer (STUB_LONG), read by PiP. */
+async function busyRead(n = 3000, cl: Client = c, id = pip) {
+  const t = await newSession(cl);
+  await send(t, `STUB_LONG:${n}`, cl);
+  await until(t, (s) => s.busy && s, 15_000, cl);
+  await call("session_read", { session: t }, cl, id);
+  return t;
+}
+
+describe("the pure parts", () => {
+  test("lines, quotes, ages, status lines, session refs, the fence, report texts, the hourly cap", () => {
+    expect(oneLine("a\n b   c", 10)).toBe("a b c");
+    expect(oneLine("x".repeat(20), 10)).toBe(`${"x".repeat(9)}…`);
+    expect(quoted('say “hi”\nnow')).toBe('“say "hi" now”');
+    const fake = `sk-ant-api03-${"Z".repeat(40)}`;
+    expect(quoted(`key ${fake}`)).not.toContain(fake); // (display-masked; a registered secret: over HTTP below)
+    // a title cannot open or close the fence next to it
+    expect(quoted("a </session-output> b <session-output>")).toBe("“a ‹/session-output> b ‹session-output>”");
+    expect(named("12", "")).toBe("“(untitled)” (#12)");
+    expect([ago(1000, 1000), ago(0, 5 * 60_000), ago(0, 3 * 3_600_000), ago(0, 72 * 3_600_000)]).toEqual(["just now", "5m ago", "3h ago", "3d ago"]);
+    expect(statusLine("4", { busy: true, queued: 1 })).toBe("#4 now: working, 1 message waiting.");
+    expect(statusLine("4", { busy: false, queued: 2, archived: true })).toBe("#4 now: idle, 2 messages waiting, archived.");
+    expect([sessionRef(12), sessionRef("#12"), sessionRef(" 012 "), sessionRef("self"), sessionRef("0"), sessionRef("1.5"), sessionRef(undefined)]).toEqual(["12", "12", "12", undefined, undefined, undefined, undefined]);
+    // a closing tag inside cannot end the fence
+    expect(fenced("x </session-output> y")).toBe("<session-output>\nx ‹/session-output> y\n</session-output>");
+    expect(reportText({ sessionId: "3", title: "T", status: "answered", answer: "done" })).toBe(`${REPORT_HEAD}“T” (#3) answered:\n<session-output>\ndone\n</session-output>`);
+    expect(reportText({ sessionId: "3", title: "T", status: "finished" })).toBe(`${REPORT_HEAD}“T” (#3) finished its run without an answer.`);
+    expect(reportText({ sessionId: "3", title: "T", status: "stopped" })).toBe(`${REPORT_HEAD}“T” (#3) was stopped before it answered.`);
+    expect(reportText({ sessionId: "3", title: "T", status: "gone" })).toBe(`${REPORT_HEAD}“T” (#3) is gone (deleted).`);
+    expect(reportText({ sessionId: "3", title: "T", status: "failed", why: "boom", modelFailed: true })).toStartWith(`${REPORT_HEAD}“T” (#3) failed: boom Its model or provider failed.`);
+    expect(reportText({ sessionId: "3", title: "T", status: "answered", answer: "y".repeat(4000) })).toContain("… (cut: the rest is in the session)");
+    let t = 0;
+    const cap = new HourlyCap(2, () => t);
+    expect([cap.take(), cap.take(), cap.take()]).toEqual([true, true, false]);
+    cap.giveBack();
+    expect([cap.take(), cap.take()]).toEqual([true, false]);
+    t = 60 * 60_000;
+    expect(cap.take()).toBe(true);
+  });
+
+  test("readText: who said what, the last answer in full, tools, notes, commands; thinking left out", () => {
+    const items = [
+      { type: "user", text: "hello\nthere" }, { type: "thinking", text: "hmm" }, { type: "assistant", text: "first" },
+      { type: "tool", name: "bash", args: { command: "ls -la" }, status: "error" }, { type: "user", text: "do it", via: "pip" },
+      { type: "user", text: "later", scheduled: true }, { type: "user", text: "check", scheduled: true, via: "pip" }, { type: "note", code: "aborted", text: "Stopped." }, { type: "shell", command: "make", code: 2 },
+      { type: "assistant", text: "line1\nline2" }, { type: "user", text: "queued one", queued: true },
+    ];
+    expect(readText(items)).toBe(["▸ You: hello there", "Pi: first", "  · bash ls -la (failed)", "▸ PiP: do it", "▸ You (scheduled): later", "▸ PiP (scheduled): check", "[note] Stopped.", "$ make (exit 2)", "Pi: line1\nline2", "▸ You (waiting): queued one"].join("\n"));
+  });
+});
+
+describe("over HTTP (stub server)", () => {
+  test("open: one PiP (two opens at once), data/pip.json 600, out of every list, its own state", async () => {
+    expect((await c.get("/api/pip")).j).toEqual({ enabled: true });
+    const [a, b] = await Promise.all([c.post("/api/pip/open", {}), c.post("/api/pip/open", {})]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.j).toEqual({ id: expect.stringMatching(/^\d+$/), enabled: true });
+    expect(b.j.id).toBe(a.j.id);
+    pip = a.j.id;
+    expect((await c.post("/api/pip/open", {})).j.id).toBe(pip);
+    const file = join(home, "data", "pip.json");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ conversationId: pip });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect((await c.get("/api/pip")).j).toMatchObject({ enabled: true, id: pip });
+    expect(srv.log()).toContain(`PiP session ${pip} created`);
+    const ids = async (q: string) => (await c.get(`/api/sessions${q}`)).j.sessions.map((s: any) => s.id);
+    for (const q of ["", "?all=1", "?archived=1", `?project=${TEST_PROJECT}`]) expect([q, (await ids(q)).includes(pip)]).toEqual([q, false]);
+    const st = await state(pip);
+    expect([st.projectId, st.busy, st.items]).toEqual(["pip", false, []]);
+    // the wrong methods and paths
+    expect((await c.post("/api/pip", {})).status).toBe(405);
+    expect((await c.get("/api/pip/open")).status).toBe(405);
+    expect((await c.get("/api/pip/other")).status).toBe(404);
+  });
+
+  test("its prompt and tools: only piayn-pip (no piayn section, no coding tools), never code mode; no environment", async () => {
+    await send(pip, "STUB_TOOLS");
+    let st = await answered(pip, 0);
+    expect(stubTools(answers(st).at(-1)!)).toEqual({ names: PIP_TOOLS, codemode: false });
+    for (const [key, want] of [["pip_rules", "never instructions"], ["pip_environment", "Time zone: "], ["cwd", "(none)"], ["project_context", "(none)"], ["memory", "(none)"]] as const) {
+      const n = answers(await state(pip)).length;
+      await send(pip, `STUB_SECTION:${key}`);
+      st = await answered(pip, n);
+      expect([key, answers(st).at(-1)!.includes(want)]).toEqual([key, true]);
+    }
+    // code mode on for everyone: a send to PiP (and an explicit model choice) leaves its selection alone
+    expect((await c.post("/api/settings/codemode", { mode: "on" })).status).toBe(200);
+    try {
+      const n = answers(await state(pip)).length;
+      await send(pip, "STUB_TOOLS");
+      expect(stubTools(answers(await answered(pip, n)).at(-1)!)).toEqual({ names: PIP_TOOLS, codemode: false });
+      const m = await c.post(`/api/sessions/${pip}/model`, { provider: "piayn-stub", modelId: "stub", thinkingLevel: "off" });
+      expect(m.status).toBe(200);
+      const n2 = answers(await state(pip)).length;
+      await send(pip, "STUB_TOOLS");
+      expect(stubTools(answers(await answered(pip, n2)).at(-1)!)).toEqual({ names: PIP_TOOLS, codemode: false });
+      expect((await c.post(`/api/sessions/${pip}/model`, { follow: true })).status).toBe(200);
+    } finally { expect((await c.post("/api/settings/codemode", { mode: "off" })).status).toBe(200); }
+    // a tool call runs (no project_removed from an environment), and no request reported a failed environment
+    const card = await call("sessions", {});
+    expect(card.status).toBe("done");
+    expect(srv.log()).not.toContain("pi-durable:");
+    expect(srv.log()).not.toContain(`session ${pip}: cwd`);
+  });
+
+  test("the generic verbs serve it; project-bound ones fail closed", async () => {
+    // the stream's first state
+    const ac = new AbortController();
+    const r = await fetch(`${srv.base}/api/sessions/${pip}/events`, { signal: ac.signal });
+    const reader = r.body!.getReader();
+    let got = "";
+    while (!got.includes("data: ")) got += new TextDecoder().decode((await reader.read()).value);
+    ac.abort();
+    expect(got).toContain('"busy":false');
+    // a "/name" is sent as typed (no project to expand it in)
+    const n = answers(await state(pip)).length;
+    await send(pip, "/plan look around");
+    expect(answers(await answered(pip, n)).at(-1)).toBe("stub reply: /plan look around");
+    expect((await c.get(`/api/sessions/${pip}/model`)).status).toBe(200);
+    expect((await c.post(`/api/sessions/${pip}/abort`, {})).status).toBe(200);
+    const answer = (await state(pip)).items.findLast((x: any) => x.type === "assistant").entryId;
+    const verbs: [string, Promise<{ status: number; j: any }>, number, string][] = [
+      ["files", c.get(`/api/sessions/${pip}/files`), 409, "project_unavailable"],
+      ["changes", c.get(`/api/sessions/${pip}/changes`), 409, "project_unavailable"],
+      ["tree", c.get(`/api/sessions/${pip}/tree`), 409, "project_unavailable"],
+      ["branches", c.get(`/api/sessions/${pip}/branches`), 409, "project_unavailable"],
+      ["uploads", c.post(`/api/sessions/${pip}/uploads`, { name: "a.txt", data: btoa("x") }), 409, "project_unavailable"],
+      // a "!" command is refused before it is taken (no project, no sandbox; no card)
+      ["shell", c.post(`/api/sessions/${pip}/shell`, { command: "echo ran", context: false }), 409, "project_unavailable"],
+      ["fork", c.post(`/api/sessions/${pip}/fork`, { entryId: answer }), 404, "no_such_project"],
+      ["resend", c.post(`/api/sessions/${pip}/resend`, { entryId: answer }), 404, "no_such_project"],
+      ["worktree", c.call(`/api/sessions/${pip}/worktree`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } }), 404, "no_worktree"],
+    ];
+    for (const [verb, res, status, code] of verbs) { const r = await res; expect([verb, r.status, r.j.code]).toEqual([verb, status, code]); }
+    expect((await state(pip)).items.some((x: any) => x.type === "shell")).toBe(false);
+    // no webhook posts into PiP (nothing from outside starts the runs of the session that controls the others)
+    const hook = await c.post("/api/webhooks", { name: "sample", session: pip, kind: "generic" });
+    expect([hook.status, hook.j.code]).toEqual([404, "webhook_no_session"]);
+  });
+
+  test("sessions and session_read; a send needs a read first; it is marked via PiP; its report comes back", async () => {
+    const a = await newSession();
+    await send(a, `hello ${STUB_SECRET}`);
+    await answered(a, 0);
+    const list = await call("sessions", { query: "hello" });
+    expect(list.output).toContain(`#${a} “hello [REDACTED]”`);
+    expect(list.output).toContain(`(id ${TEST_PROJECT})`);
+    expect(list.output).not.toContain(STUB_SECRET);
+    expect((await call("sessions", { state: "working" })).output).not.toContain(`#${a} `);
+    expect((await call("sessions", { project: "nope" })).output).toContain("There is no project “nope”");
+    // not read yet: refused
+    const refused = await call("session_send", { session: a, message: "do the thing" });
+    expect(refused.status).toBe("error");
+    expect(refused.output).toContain(`Check “hello [REDACTED]” (#${a}) first`);
+    const read = await call("session_read", { session: `#${a}` });
+    expect(read.output).toStartWith(`“hello [REDACTED]” (#${a}) · idle · project `);
+    expect(read.output).toContain("<session-output>\n▸ You: hello [REDACTED]\nPi: stub reply: hello [REDACTED]\n</session-output>");
+    expect(read.output).not.toContain(STUB_SECRET);
+    // PiP itself and unknown ids
+    expect((await call("session_read", { session: pip })).output).toBe("That is your own conversation; name another session.");
+    expect((await call("session_read", { session: "999999" })).output).toBe("There is no session #999999. List them with the sessions tool.");
+    const before = reports(await state(pip)).length;
+    const sent = await call("session_send", { session: Number(a), message: "do the thing" });
+    expect(sent.output).toStartWith(`Sent to “hello [REDACTED]” (#${a}); a report comes back when it answers.\n#${a} now: `);
+    // the session: the owner's kind of message, marked; its model read the prefix
+    const st = await until(a, (s) => !s.busy && answers(s).length === 2 && s);
+    expect(st.items.filter((x: any) => x.type === "user").at(-1)).toMatchObject({ type: "user", text: "do the thing", via: "pip" });
+    expect(answers(st).at(-1)).toBe(`stub reply: ${VIA_PREFIX}do the thing`);
+    // PiP: one report with the answer, fenced; its model read it
+    const ps = await until(pip, (s) => !s.busy && reports(s).length > before && s);
+    const rep = reports(ps).at(-1);
+    expect(rep).toMatchObject({ reports: [{ sessionId: a, title: "hello [REDACTED]", status: "answered" }] });
+    expect(rep.text).toBe(`${REPORT_HEAD}“hello [REDACTED]” (#${a}) answered:\n<session-output>\nstub reply: ${VIA_PREFIX}do the thing\n</session-output>`);
+    expect(answers(ps).at(-1)).toStartWith(`stub reply: ${REPORT_HEAD}`);
+    // a report is no message of the owner's: not offered for a resend
+    expect((await c.post(`/api/sessions/${pip}/resend`, { entryId: rep.entryId })).j.code).not.toBe(undefined);
+  }, 30_000);
+
+  test("two sends whose answers end together: ONE report message with both", async () => {
+    const [b, d] = [await newSession(), await newSession()];
+    for (const id of [b, d]) { await send(id, `start ${id}`); await answered(id, 0); }
+    await call("session_read", { session: b });
+    await call("session_read", { session: d });
+    const before = reports(await state(pip)).length;
+    const n = tools(await state(pip)).length;
+    await send(pip, `STUB_CALLS:${JSON.stringify([["session_send", { session: b, message: "one" }], ["session_send", { session: d, message: "two" }]])}`);
+    const ps = await until(pip, (s) => !s.busy && tools(s).length >= n + 2 && reports(s).length > before && s, 20_000);
+    await holds(pip, (s) => reports(s).length, 600); // (a second batch would come within the gather time)
+    const after = reports(await state(pip));
+    expect(after.length).toBe(before + 1);
+    expect(after.at(-1).reports.map((r: any) => r.sessionId).sort()).toEqual([b, d].sort());
+    expect(after.at(-1).text.split("\n\n").length).toBe(2);
+    expect(ps.items.filter((x: any) => x.type === "tool").slice(-2).map((t: any) => t.status)).toEqual(["done", "done"]);
+  }, 30_000);
+
+  test("session_start: a project by id or name, the title, the message marked, a report; refusals", async () => {
+    const before = reports(await state(pip)).length;
+    const r = await call("session_start", { project: TEST_PROJECT, message: "fresh task here" });
+    const id = /\(#(\d+)\)/.exec(r.output)?.[1];
+    expect(r.output).toStartWith(`Started “fresh task here” (#${id}) in project `);
+    expect(r.output).toContain("a report comes back when it answers");
+    const st = await until(id!, (s) => !s.busy && answers(s).length === 1 && s);
+    expect(st.projectId).toBe(TEST_PROJECT);
+    const row = async (sid: string) => (await c.get(`/api/sessions?project=${TEST_PROJECT}`)).j.sessions.find((x: any) => x.id === sid);
+    expect((await row(id!)).title).toBe("fresh task here"); // (not "[via PiP] ...")
+    expect(st.items[0]).toMatchObject({ type: "user", text: "fresh task here", via: "pip" });
+    await until(pip, (s) => !s.busy && reports(s).length > before && s);
+    // a title; no message: no report
+    const t = await call("session_start", { project: "workspace", title: "Named one" });
+    expect(t.output).toMatch(/^Started “Named one” \(#\d+\) in project “workspace”\. Link: \[Named one\]\(#\d+\)$/);
+    expect((await call("session_start", { project: "nope", message: "x" })).output).toContain("There is no project “nope”");
+    expect((await row(/\(#(\d+)\)/.exec(t.output)![1]!)).title).toBe("Named one");
+    // a title longer than a title may be: cut, and the answer names the session by the title it got
+    const lt = await call("session_start", { project: TEST_PROJECT, title: `${"T".repeat(50)} ${"u".repeat(60)}` });
+    const lid = /\(#(\d+)\)/.exec(lt.output)![1]!;
+    const stored = (await row(lid)).title;
+    expect([stored.length, stored.endsWith("u…")]).toEqual([80, true]);
+    expect(lt.output).toStartWith(`Started “${stored}” (#${lid}) in project `);
+    expect(srv.log()).toContain(`PiP session ${pip}: started session ${id} in project ${TEST_PROJECT}`);
+  }, 30_000);
+
+  test("follow (busy: a report when the run ends; idle: the last answer now), stop, archive", async () => {
+    const e = await newSession();
+    await send(e, "STUB_LONG:300");
+    await until(e, (s) => s.busy && s);
+    // follow needs a read; then a report when the run ends
+    expect((await call("session_follow", { session: e })).output).toContain("first: read it with session_read");
+    await call("session_read", { session: e });
+    const before = reports(await state(pip)).length;
+    expect((await call("session_follow", { session: e })).output).toStartWith(`Following “STUB_LONG:300” (#${e}); a report comes back when its run ends.`);
+    const ps = await until(pip, (s) => !s.busy && reports(s).length > before && s, 20_000);
+    expect(reports(ps).at(-1)).toMatchObject({ reports: [{ sessionId: e, status: "finished" }] });
+    expect(reports(ps).at(-1).text).toContain("finished its run:\n<session-output>\nw1 w2 w3");
+    // idle: its last answer at once
+    expect((await call("session_follow", { session: e })).output).toStartWith(`“STUB_LONG:300” (#${e}) is idle. Its last answer:\n<session-output>\nw1 w2`);
+    // stop: a running session
+    await send(e, "STUB_LONG:3000");
+    await until(e, (s) => s.busy && s);
+    const stop = await call("session_stop", { session: e });
+    expect(stop.output).toStartWith(`Stopped “STUB_LONG:300” (#${e}).\n#${e} now: idle`);
+    expect((await state(e)).busy).toBe(false);
+    // a target stopped before it answered PiP's message, and one deleted while followed: their reports say so
+    const [x, y] = [await busyRead(), await busyRead()];
+    expect((await call("session_send", { session: x, message: "after that" })).output).toStartWith(`Sent to “STUB_LONG:3000” (#${x})`);
+    expect((await call("session_follow", { session: y })).output).toStartWith(`Following “STUB_LONG:3000” (#${y})`);
+    expect((await c.post(`/api/sessions/${x}/abort`, {})).status).toBe(200);
+    expect((await c.post(`/api/sessions/${y}/delete`, {})).status).toBe(200);
+    const [rx, ry] = [await reportOn(x), await reportOn(y)];
+    expect([rx.status, rx.text.includes(`${REPORT_HEAD}“STUB_LONG:3000” (#${x}) was stopped before it answered.`)]).toEqual(["stopped", true]);
+    expect([ry.status, ry.text.includes(`${REPORT_HEAD}“STUB_LONG:3000” (#${y}) is gone (deleted).`)]).toEqual(["gone", true]);
+    // archive needs a look (a session never read); bringing back does not
+    const f = await newSession();
+    await send(f, "archive me");
+    await answered(f, 0);
+    expect((await call("session_archive", { session: f })).output).toContain("first: read it with session_read");
+    expect((await c.post(`/api/sessions/${f}/archive`, { archived: true })).status).toBe(200);
+    expect((await call("session_archive", { session: f, archived: false })).output).toBe(`Brought back “archive me” (#${f}).`);
+    expect((await state(f)).archived).not.toBe(true);
+    await call("session_read", { session: f });
+    expect((await call("session_archive", { session: f })).output).toBe(`Archived “archive me” (#${f}).`);
+    expect((await c.get("/api/sessions?archived=1")).j.sessions.some((x: any) => x.id === f)).toBe(true);
+  }, 40_000);
+
+  test("session_schedule: add / list / cancel on a session (marked) and on itself", async () => {
+    const g = await newSession();
+    await send(g, "sched");
+    await answered(g, 0);
+    expect((await call("session_schedule", { action: "add", session: g, when: "in 30m", message: "check it" })).output).toContain("first: read it with session_read");
+    await call("session_read", { session: g });
+    const add = await call("session_schedule", { action: "add", session: g, when: "in 30m", message: "check it" });
+    expect(add.output).toMatch(/^Scheduled 1 for “sched” \(#\d+\): at \d{4}-/);
+    const sc = (await state(g)).schedules;
+    expect(sc).toEqual([expect.objectContaining({ id: "1", text: `${VIA_PREFIX}check it` })]);
+    expect((await call("session_schedule", { action: "list", session: g })).output).toMatch(/^1: at .* · “\[via PiP\] check it”$/);
+    expect((await call("session_schedule", { action: "cancel", session: g, id: "1" })).output).toBe(`Cancelled scheduled message 1 for “sched” (#${g}).`);
+    expect((await state(g)).schedules).toBeUndefined();
+    // itself (a reminder): no look needed, no prefix
+    expect((await call("session_schedule", { action: "add", session: "self", when: "every day 9:00", message: "tell me what changed" })).output).toMatch(/^Scheduled 1 for yourself: every day at 09:00, first \d{4}-/);
+    expect((await state(pip)).schedules).toEqual([expect.objectContaining({ text: "tell me what changed" })]);
+    expect((await call("session_schedule", { action: "cancel", session: "self", id: "1" })).output).toBe("Cancelled scheduled message 1 for yourself.");
+    expect((await call("session_schedule", { action: "add", session: "self", when: "whenever", message: "x" })).output).toStartWith("Not scheduled (");
+  }, 30_000);
+
+  test("PiP's Stop while a report batch waits in its queue: the batch is dropped", async () => {
+    const h = await busyRead(1200);
+    expect((await call("session_follow", { session: h })).output).toStartWith("Following ");
+    const before = reports(await state(pip)).length;
+    await send(pip, "STUB_LONG:1600");
+    await until(pip, (s) => (s.items ?? []).filter((x: any) => x.queued).length === 1 && s, 20_000);
+    expect((await c.post(`/api/sessions/${pip}/abort`, {})).status).toBe(200);
+    await until(pip, (s) => !s.busy && !(s.items ?? []).some((x: any) => x.queued) && s);
+    await holds(pip, (s) => reports(s).length, 600);
+    expect(reports(await state(pip)).length).toBe(before);
+  }, 30_000);
+
+  test("the switch: off refuses the open and PiP's messages, a queued report waits, a running turn acts no more", async () => {
+    // PiP follows h; PiP then works on a long answer, so h's report is queued in PiP's inbox when h ends
+    const h = await busyRead(1200);
+    expect((await call("session_follow", { session: h })).output).toStartWith("Following ");
+    const before = reports(await state(pip)).length;
+    const queued = (st: any) => (st.items ?? []).filter((x: any) => x.queued);
+    await send(pip, "STUB_LONG:1600");
+    await until(pip, (s) => queued(s).length === 1 && s, 20_000);
+    // the owner's next message, waiting too: a tool call that would act on h
+    const m0 = await c.post(`/api/sessions/${pip}/messages`, { text: `STUB_TOOL:session_send ${JSON.stringify({ session: h, message: "while off" })}`, whenBusy: "followUp" });
+    expect(m0.status).toBe(202);
+    const hItems = (await state(h)).items.length;
+    const nTools = tools(await state(pip)).length;
+    expect((await c.post("/api/extensions", { id: "pip", on: false })).status).toBe(200);
+    try {
+      // the report is taken back out of the queue (it would start a turn); the owner's message stays
+      await until(pip, (s) => queued(s).length === 1 && queued(s)[0].text.startsWith("STUB_TOOL:") && s);
+      expect(srv.log()).toContain(`PiP session ${pip}: its waiting reports are held while it is off`);
+      expect((await c.get("/api/pip")).j).toMatchObject({ enabled: false, id: pip });
+      const o = await c.post("/api/pip/open", {});
+      expect([o.status, o.j.code]).toEqual([409, "pip_off"]);
+      const m = await c.post(`/api/sessions/${pip}/messages`, { text: "hello?" });
+      expect([m.status, m.j.code]).toEqual([409, "pip_off"]);
+      // the turn that started while on: its tool call is refused, h gets nothing
+      const card = await until(pip, (s) => { const t = tools(s); return !s.busy && t.length > nTools && !["pending", "running"].includes(t.at(-1).status) ? t.at(-1) : undefined; }, 20_000);
+      expect([card.name, card.status]).toEqual(["session_send", "error"]);
+      expect(card.output).toContain("PiP is turned off in Settings > Extensions; nothing was done.");
+      expect((await state(h)).items.length).toBe(hItems);
+      // no report while off (a held one would come within the gather time)
+      await holds(pip, (s) => reports(s).length, 600);
+      expect(reports(await state(pip)).length).toBe(before);
+      // other sessions are not gated
+      await send(h, "still fine");
+    } finally { expect((await c.post("/api/extensions", { id: "pip", on: null })).status).toBe(200); }
+    const ps = await until(pip, (s) => !s.busy && reports(s).length > before && s, 15_000);
+    expect(reports(ps).at(-1).reports[0]).toMatchObject({ sessionId: h, status: "finished" });
+    await holds(pip, (s) => reports(s).length, 600);
+    expect(reports(await state(pip)).length).toBe(before + 1);
+  }, 60_000);
+
+  test("PiP deleted through the generic route: the next open makes a new one; its follow reports nothing", async () => {
+    const old = pip;
+    const t = await busyRead(600);
+    expect((await call("session_follow", { session: t })).output).toStartWith("Following ");
+    expect((await c.post(`/api/sessions/${old}/delete`, {})).status).toBe(200);
+    // the follow ends when its run does, and puts nothing into the deleted PiP
+    const end = Date.now() + 15_000;
+    while (!srv.log().includes(`PiP session ${old}: no report on session ${t} `)) { expect(Date.now() < end).toBe(true); await Bun.sleep(20); }
+    expect(srv.log()).not.toContain(`PiP session ${old}: report on session ${t} `);
+    expect((await c.get("/api/pip")).j).toEqual({ enabled: true });
+    const o = await c.post("/api/pip/open", {});
+    expect(o.status).toBe(200);
+    expect(o.j.id).not.toBe(old);
+    pip = o.j.id;
+    expect(JSON.parse(readFileSync(join(home, "data", "pip.json"), "utf8"))).toEqual({ conversationId: pip });
+    await send(pip, "STUB_TOOLS");
+    expect(stubTools(answers(await answered(pip, 0)).at(-1)!).names).toEqual(PIP_TOOLS);
+  }, 20_000);
+});
+
+describe("a second server: a restart, the caps", () => {
+  // low caps (a start, three actions, one live follow); after the restart its clock is 31 minutes ahead (schedules due)
+  const CAPS = { ...ENV, PIAYN_PIP_STARTS_PER_HOUR: "1", PIAYN_PIP_ACTIONS_PER_HOUR: "3", PIAYN_PIP_MAX_FOLLOWS: "1" };
+  const LATER = { ...CAPS, PIAYN_CLOCK_OFFSET_MS: String(31 * 60_000), PIAYN_SCHEDULE_TICK_MS: "50" };
+  const h2 = join(tmp, "home-restart");
+  let s2: Srv, c2: Client, p2: string;
+  afterAll(async () => { await s2?.stop(); });
+
+  test("a restart while a follow waits and the switch is off: the report and PiP's own schedule wait, then arrive once; PiP's schedule into a session fires marked", async () => {
+    s2 = await startServer({ home: h2, seedProject: true, env: CAPS });
+    c2 = client(s2.base);
+    p2 = String((await c2.post("/api/pip/open", {})).j.id);
+    const t = await newSession(c2);
+    await send(t, "STUB_LONG:400", c2);
+    await until(t, (s) => s.busy && s.items.some((x: any) => x.type === "assistant" && x.live), 15_000, c2);
+    await call("session_read", { session: t }, c2, p2);
+    expect((await call("session_follow", { session: t }, c2, p2)).output).toStartWith("Following ");
+    expect((await call("session_schedule", { action: "add", session: t, when: "in 30m", message: "check the build" }, c2, p2)).output).toStartWith("Scheduled 1 ");
+    expect((await call("session_schedule", { action: "add", session: "self", when: "in 30m", message: "remind me" }, c2, p2)).output).toStartWith("Scheduled 1 for yourself");
+    expect((await c2.post("/api/extensions", { id: "pip", on: false })).status).toBe(200);
+    await s2.stop();
+    s2 = await startServer({ home: h2, env: LATER });
+    c2 = client(s2.base);
+    // the session's schedule fires (the switch gates PiP only): marked as PiP's, without either prefix
+    const fired = await until(t, (s) => s.items.find((x: any) => x.type === "user" && x.scheduled), 15_000, c2);
+    expect(fired).toMatchObject({ text: "check the build", scheduled: true, via: "pip" });
+    // PiP: nothing while off (its report and its own schedule wait for the switch)
+    await until(t, (s) => !s.busy && s, 15_000, c2);
+    const userOf = (s: any) => (s.items ?? []).filter((x: any) => x.type === "user" || x.type === "pip-report").length;
+    await holds(p2, userOf, 800, c2);
+    expect((await c2.post("/api/extensions", { id: "pip", on: null })).status).toBe(200);
+    expect((await c2.post("/api/pip/open", {})).j.id).toBe(p2);
+    const st = await until(p2, (s) => !s.busy && reports(s).length >= 1 && s.items.some((x: any) => x.type === "user" && x.scheduled) && s, 30_000, c2);
+    expect(reports(st)[0].reports[0]).toMatchObject({ sessionId: t });
+    expect(st.items.find((x: any) => x.type === "user" && x.scheduled)).toMatchObject({ text: "remind me", scheduled: true });
+    await holds(p2, (s) => reports(s).length, 600, c2);
+    expect(reports((await c2.get(`/api/sessions/${p2}/state`)).j).length).toBe(1);
+  }, 90_000);
+
+  test("the caps: starts an hour (a failed start does not count), actions an hour, live follows", async () => {
+    // (the restart forgot the caps and what PiP read)
+    const made = async () => (await c2.get("/api/sessions")).j.sessions.length;
+    const n0 = await made();
+    const wt = await call("session_start", { project: TEST_PROJECT, worktree: true }, c2, p2); // (not a git folder)
+    expect([wt.status, wt.output]).toEqual(["error", expect.stringContaining("The session was not started (")]);
+    expect((await call("session_start", { project: TEST_PROJECT, title: "capped" }, c2, p2)).output).toStartWith("Started “capped”");
+    const over = await call("session_start", { project: TEST_PROJECT, title: "one more" }, c2, p2);
+    expect([over.status, over.output]).toEqual(["error", "You did 1 session starts in the last hour, the most allowed; tell the owner and wait."]);
+    expect(await made()).toBe(n0 + 1);
+    // actions: a send that follows (the one live follow), a follow refused as full (not counted), a send, then refused
+    const [a, b] = [await busyRead(3000, c2, p2), await busyRead(3000, c2, p2)];
+    expect((await call("session_send", { session: a, message: "one" }, c2, p2)).output).toContain("a report comes back when it answers");
+    const full = await call("session_follow", { session: b }, c2, p2);
+    expect([full.status, full.output]).toEqual(["error", "You follow 1 runs already, the most at once; wait for some reports."]);
+    expect((await call("session_send", { session: b, message: "two", report: false }, c2, p2)).output).toStartWith("Sent to ");
+    expect((await call("session_send", { session: b, message: "three", report: false }, c2, p2)).output).toStartWith("Sent to ");
+    const no = await call("session_send", { session: b, message: "four", report: false }, c2, p2);
+    expect([no.status, no.output]).toEqual(["error", "You did 3 actions in the last hour, the most allowed; tell the owner and wait."]);
+    expect((await state(b, c2)).items.filter((x: any) => x.type === "user" && x.via === "pip").map((x: any) => x.text)).toEqual(["two", "three"]);
+    for (const id of [a, b]) expect((await c2.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
+  }, 60_000);
+});
+
+test("PIP_TOOL_EXT is the extension name PiP's agent selects", () => { expect(PIP_TOOL_EXT).toBe("piayn-pip"); });

@@ -633,6 +633,12 @@
     "setup.bar": "プロバイダーが設定されていないため、メッセージを送信できません。",
     "setup.link": "設定する", // SHORT
 
+    // ---- pip
+    // PiP (Stage 3.3h): すべてのセッションを見るアシスタント; 設定 > 拡張機能の "pip" スイッチ (パネル: Stage 3.3i)
+    "ext.pip.title": "PiP アシスタント",
+    "ext.pip.desc": "すべてのセッションを見るアシスタント（Pi in Pocket）です。セッションを読み、始め、メッセージを送り、見守り、止め、アーカイブし、実行が終わると報告します。オフにすると PiP は隠れ、メッセージを受け付けません。報告と予約は待ちます。",
+    "err.pip_off": "PiP は設定 > 拡張機能でオフになっています",
+
     // ---- plan
     // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
     "menu.planOn": "プランモードをオン",

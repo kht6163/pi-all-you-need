@@ -655,6 +655,12 @@
     "setup.bar": "프로바이더가 설정되지 않아 메시지를 보낼 수 없어요.",
     "setup.link": "설정하기", // SHORT
 
+    // ---- pip
+    // PiP (Stage 3.3h): 모든 세션을 돌보는 비서; Settings > Extensions의 "pip" 스위치 (패널: Stage 3.3i)
+    "ext.pip.title": "PiP 비서",
+    "ext.pip.desc": "모든 세션을 돌보는 비서예요 (Pi in Pocket). 세션을 읽고, 시작하고, 메시지를 보내고, 지켜보고, 멈추고, 보관해 주고, 실행이 끝나면 알려 줘요. 끄면 PiP가 숨겨지고 메시지를 받지 않아요. 보고와 예약은 기다려요.",
+    "err.pip_off": "PiP가 설정 > 확장에서 꺼져 있어요",
+
     // ---- plan
     // plan mode (Stage 2.5f): POST /api/sessions/:id/plan, #plan-bar, #plan-chip, /plan
     "menu.planOn": "플랜 모드 켜기",
