@@ -4,7 +4,9 @@
 // spawnServe's port retry and the parallel run's setup (Stage 3.0c: package.json "test", tests/timings.json, no test
 // file picking its own server port); loadLib and the fragment-aware readers (Stage 3.0h: no test file runs or reads
 // public/lib.js / app.js / app.css by its own path, which would leave the fragments out); missingFrom (Stage 3.0k: the
-// ordered-subsequence check for append-only lists); the HTTP client, waitReply / runTools and piaynCli (Stage 3.0q).
+// ordered-subsequence check for append-only lists); the HTTP client, waitReply / runTools and piaynCli (Stage 3.0q); the
+// browser e2e step modules tests/e2e.d/*.ts and their loader (Stage 3.3b: their shape is checked here, without Chrome,
+// and the scans below read them too).
 // Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
@@ -18,12 +20,22 @@ import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, html
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { findChrome, snapWrapped } from "./helpers/browser.ts";
+import { E2E_DIR, E2E_MODULE_NAME, e2eServerEnv, loadE2ESteps } from "./helpers/e2e.ts";
 
 cleanEnv();
 
 const tmp = tmpHome("piayn-helpers-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
+
+/**
+ * The test sources the scans below read, as paths under tests/: the top-level files ending in `ext` but this one, then
+ * the browser e2e step modules tests/e2e.d/*.ts (Stage 3.3b: test code that is not a *.test.ts file).
+ */
+const testSources = (ext: string) => [
+  ...readdirSync(join(ROOT, "tests")).filter((f) => f.endsWith(ext) && f !== "helpers.test.ts"),
+  ...readdirSync(E2E_DIR).filter((f) => f.endsWith(".ts")).map((f) => `e2e.d/${f}`),
+];
 
 describe("env", () => {
   test("cleanEnv: PIAYN_* and ambient credentials go; PIAYN_TEST_NET / PIAYN_TEST_PORT / PIAYN_BWRAP and CLIPROXYAPI_* stay", () => {
@@ -77,7 +89,7 @@ describe("source", () => {
     for (const s of ['for (const f of ["public/app.js", "public/lib.js", "public/index.html"]) {', "// served public/app.js (src/static.ts)", 'publicSource("app.js")'])
       expect([s, byPath(s)]).toEqual([s, false]);
     const bad: string[] = [];
-    for (const f of readdirSync(join(ROOT, "tests")).filter((f) => f.endsWith(".ts") && f !== "helpers.test.ts")) {
+    for (const f of testSources(".ts")) {
       const src = readFileSync(join(ROOT, "tests", f), "utf8");
       if (/require\([^)]*public\/lib\.js/.test(src)) bad.push(`${f}: require lib.js`);
       if (byPath(src)) bad.push(`${f}: reads a file by path`);
@@ -196,7 +208,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   }, 60000);
 
   test("no test file picks a server port itself or keeps its own server starter (startServer / spawnServe retry)", () => {
-    const files = readdirSync(join(ROOT, "tests")).filter((f) => f.endsWith(".test.ts") && f !== "helpers.test.ts");
+    const files = testSources(".test.ts");
     const bad: string[] = [];
     for (const f of files) {
       const src = readFileSync(join(ROOT, "tests", f), "utf8");
@@ -278,6 +290,101 @@ describe("browser (Stage 3.0g)", () => {
     expect(snapWrapped(w("google-chrome", "#!/bin/bash\nexec -a \"$0\" \"$HERE/chrome\" \"$@\"\n"))).toBe(false); // Chrome's own wrapper
     expect(snapWrapped(w("chromium", "\x7fELF..."))).toBe(false);
     expect(snapWrapped(join(dir, "missing"))).toBe(false);
+  });
+});
+
+describe("browser e2e step modules (Stage 3.3b)", () => {
+  // `src` with every comment and the inside of every string, template and regex literal blanked (newlines kept), so prose
+  // in a comment or a step name is not code; a template's `${…}` stays code. A `/` after a name, `)` or `]` is division.
+  const codeText = (src: string) => {
+    let out = "", q = "", prev = "";
+    const holes: number[] = []; // brace depth of each open template `${`
+    for (let i = 0; i < src.length; i++) {
+      const c = src[i]!, blank = (n: number) => { for (let k = 0; k < n; k++) out += src[i + k] === "\n" ? "\n" : " "; i += n - 1; };
+      if (q === "//") { if (c === "\n") { q = ""; out += c; } else out += " "; continue; }
+      if (q === "/*") { if (c === "*" && src[i + 1] === "/") { q = ""; blank(2); } else blank(1); continue; }
+      if (q === "/" || q === "[") { // a regex literal, `[` = inside a character class
+        if (c === "\\") blank(2); else if (q === "[" && c === "]") { q = "/"; out += " "; } else if (q === "/" && c === "[") { q = "["; out += " "; }
+        else if (q === "/" && c === "/") { q = ""; out += c; prev = c; } else blank(1);
+        continue;
+      }
+      if (q) { // a string or template
+        if (c === "\\") blank(2); else if (c === q) { q = ""; out += c; prev = c; }
+        else if (q === "`" && c === "$" && src[i + 1] === "{") { holes.push(0); q = ""; out += "${"; i++; prev = "{"; } else blank(1);
+        continue;
+      }
+      if (c === "/" && src[i + 1] === "/") { q = "//"; blank(2); continue; }
+      if (c === "/" && src[i + 1] === "*") { q = "/*"; blank(2); continue; }
+      if (c === "/" && !/[\w$)\]]/.test(prev)) { q = "/"; out += c; continue; }
+      if (c === '"' || c === "'" || c === "`") q = c;
+      else if (holes.length && c === "{") holes[holes.length - 1]!++;
+      else if (holes.length && c === "}") { if (holes[holes.length - 1] === 0) { holes.pop(); q = "`"; } else holes[holes.length - 1]!--; }
+      out += c;
+      if (!/\s/.test(c)) prev = c;
+    }
+    return out;
+  };
+  // The calls a module must not make (they would register outside the browser describe or start something at load),
+  // in code only (codeText); a method of that name (`/x/.test(s)`) is not one.
+  const forbidden = (src: string) => [...codeText(src).matchAll(/(?<![.\w$])(test|it|describe|beforeAll|afterAll|beforeEach|afterEach|startServer|spawnServe|launchBrowser|tmpHome|freePort)\b(?:\.\w+)?\s*\(/g)].map((m) => m[1]);
+
+  test("tests/e2e.d: every module loads with a valid shape (steps named once, serverEnv without conflicts), starts with freshSession, calls no test() / server / Chrome and takes only expect from bun:test", () => {
+    for (const [s, want] of [["test(\"x\", () => {});", ["test"]], ["describe.skip(\"x\", f)", ["describe"]], ["await startServer({})", ["startServer"]], ["/^#\\d+$/.test(location.hash)", []],
+      ["// the test (in a comment)", []], ["const latest = 1; contest(1)", []], ["f(); // it (x)", []], ["/* a\n describe (b) */ f()", []],
+      ['{ name: "it (the pill) opens", run }', []], ["page.eval(`it (x) ${it(1)}`)", ["it"]], ["const u = \"http://x\"; test(u)", ["test"]],
+      ["const r = /[/]it (x)/.test(s); a / b; it(2)", ["it"]], ["x(`${f({ a: 1 })} test (`); describe()", ["describe"]]] as const) expect([s, forbidden(s)]).toEqual([s, [...want]]);
+    expect(codeText("a(\"//\"); // c\n/* d\ne */ b")).toBe("a(\"  \");     \n    \n     b"); // lines and code columns kept
+    const all = readdirSync(E2E_DIR);
+    // a .ts that the loader would skip (its name) is a mistake, not a silent no-op; README.md is the only other file
+    expect(all.filter((f) => f !== "README.md" && !E2E_MODULE_NAME.test(f))).toEqual([]);
+    const mods = loadE2ESteps();
+    expect(mods.map((m) => m.file)).toEqual(all.filter((f) => E2E_MODULE_NAME.test(f)).sort());
+    expect(missingFrom(mods.map((m) => m.file), ["memory-call.ts", "subagents.ts", "webhooks.ts"])).toEqual([]); // the 3.2 steps moved here
+    const bad: string[] = [];
+    for (const m of mods) {
+      const src = readFileSync(join(E2E_DIR, m.file), "utf8");
+      for (const name of forbidden(src)) bad.push(`${m.file}: calls ${name}(`);
+      for (const [, names] of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']bun:test["']/g))
+        for (const n of names!.split(",").map((x) => x.trim()).filter(Boolean)) if (n !== "expect" && !n.startsWith("type ")) bad.push(`${m.file}: imports ${n} from bun:test`);
+      if (/import\s+(?!type\b)[^{;]*from\s*["']bun:test["']/.test(src)) bad.push(`${m.file}: a default or namespace import of bun:test`);
+      // the entry contract (README rule 2): the first thing the module's first step waits for is freshSession(ctx[, server])
+      const run = String(m.steps[0]!.run);
+      if (!run.slice(run.search(/\bawait\b/)).startsWith("await freshSession(ctx")) bad.push(`${m.file}: its first step does not start with freshSession(ctx)`);
+    }
+    expect(bad).toEqual([]);
+    expect(e2eServerEnv(mods).PIAYN_SUBAGENT_GATHER_MS).toBe("50"); // subagents.ts asks it of the fragment server
+  });
+
+  test("loadE2ESteps: byte order, README and other names skipped, serverEnv merged; a bad module throws naming its file", () => {
+    let n = 0;
+    const dir = (files: Record<string, string>) => {
+      const d = join(tmp, `e2e-mods-${++n}`);
+      mkdirSync(d);
+      for (const [f, body] of Object.entries(files)) writeFileSync(join(d, f), body);
+      return d;
+    };
+    const step = (name: string, extra = "") => `{ name: ${JSON.stringify(name)}, run: async () => {}${extra} }`;
+    const ok = loadE2ESteps(dir({
+      "b-sample.ts": `export const serverEnv = { SAMPLE_A: "1" };\nexport default [${step("b one")}, ${step("b two", ", timeout: 30000")}];\n`,
+      "a-sample.ts": `export const serverEnv = { SAMPLE_A: "1", SAMPLE_B: "x" };\nexport default [${step("a one")}];\n`,
+      "README.md": "# not a module\n", "Upper.ts": "throw new Error('loaded');\n", "_draft.ts": "throw new Error('loaded');\n",
+    }));
+    expect(ok.map((m) => [m.file, m.steps.map((s) => s.name), m.steps.map((s) => s.timeout)])).toEqual([["a-sample.ts", ["a one"], [undefined]], ["b-sample.ts", ["b one", "b two"], [undefined, 30000]]]);
+    expect(e2eServerEnv(ok)).toEqual({ SAMPLE_A: "1", SAMPLE_B: "x" });
+    expect(loadE2ESteps(dir({}))).toEqual([]);
+    const throws = (files: Record<string, string>, msg: string) => expect(() => loadE2ESteps(dir(files))).toThrow(msg);
+    throws({ "sample.ts": "export const x = 1;\n" }, "tests/e2e.d/sample.ts: the default export must be a non-empty array");
+    throws({ "sample.ts": "export default [];\n" }, "sample.ts: the default export must be a non-empty array");
+    throws({ "sample.ts": `export default [{ name: "", run: async () => {} }];\n` }, "sample.ts: a step without a name");
+    throws({ "sample.ts": `export default [{ name: "s" }];\n` }, 'sample.ts: step "s": run is not a function');
+    throws({ "sample.ts": `export default [${step("s", ", timeout: 500")}];\n` }, 'step "s": timeout must be an integer from 1000 to 120000');
+    throws({ "sample.ts": `export default [${step("s", ", timeout: 1500.5")}];\n` }, "timeout must be an integer");
+    throws({ "sample.ts": `export default [${step("s")}, ${step("s")}];\n` }, 'sample.ts: step name "s" is used twice (also in sample.ts)');
+    throws({ "a-sample.ts": `export default [${step("same")}];\n`, "b-sample.ts": `export default [${step("same")}];\n` }, 'b-sample.ts: step name "same" is used twice (also in a-sample.ts)');
+    throws({ "sample.ts": `export const serverEnv = { SAMPLE_A: 1 };\nexport default [${step("s")}];\n` }, "sample.ts: serverEnv.SAMPLE_A must be a string");
+    throws({ "sample.ts": `export const serverEnv = ["x"];\nexport default [${step("s")}];\n` }, "sample.ts: serverEnv must be an object");
+    throws({ "a-sample.ts": `export const serverEnv = { SAMPLE_A: "1" };\nexport default [${step("a")}];\n`, "b-sample.ts": `export const serverEnv = { SAMPLE_A: "2" };\nexport default [${step("b")}];\n` },
+      'b-sample.ts: serverEnv.SAMPLE_A = "2" conflicts with a-sample.ts\'s "1"');
   });
 });
 

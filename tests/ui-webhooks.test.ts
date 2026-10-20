@@ -1,7 +1,7 @@
 // Settings > Webhooks in the UI (Stage 3.2g): lib.d/webhooks.js (the tab before general, its error codes, webhookView /
 // webhookSecret / webhookAddress / webhookMeta), the texts in every language (also the "webhooks" switch's in Settings >
 // Extensions), and source checks of index.html (the tab, its panel, the icon), app.d/webhooks.js (its registrations, the
-// requests, the secret shown once) and css.d/webhooks.css. Browser-less; tests/e2e.test.ts makes, rotates and deletes a
+// requests, the secret shown once) and css.d/webhooks.css. Browser-less; tests/e2e.d/webhooks.ts makes, rotates and deletes a
 // hook in a real page and sends a post to it.
 // Run: bun test tests/ui-webhooks.test.ts
 import { describe, expect, test } from "bun:test";

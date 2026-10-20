@@ -1,0 +1,57 @@
+// Stage 3.2h: the agent spawns a subagent (the stub calls the subagent tool): its card shows in the transcript with
+// its status and Open, its report comes back folded; the header pill opens the list (Esc closes it, the focus back on
+// the pill); a row opens the child's session (its header: its name), whose parent line has its session menu (⋯) and
+// leads back; the card's ⋯ deletes the child (its card says so, the pill goes)
+// Stage 3.3b: moved here from tests/e2e.test.ts as it was, but it starts in a fresh session (freshSession) instead of
+// the previous step's, and two waits also wait for the overlay's history entry (layers), which a click raced under load.
+import { expect } from "bun:test";
+import { freshSession, layers, type E2EStep } from "../helpers/e2e.ts";
+
+// the fragment server's courier waits 50 ms, not its default, for more reports before it brings a child's answer to an
+// idle parent (src/subagents.ts gatherMs)
+export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50" };
+
+export default [
+  {
+    name: "subagents (Stage 3.2h): the spawn card and the report; the pill opens the list, Esc closes it; a row and the parent line move between the sessions; the card's menu deletes the child",
+    async run(ctx) {
+      const { page } = ctx;
+      const psid = await freshSession(ctx);
+      const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-helper", message: "hello sub" })}` });
+      expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
+      await page.until(`document.querySelector('#col .sa-card[data-status="idle"]') && document.querySelector("#col details.sa-report")`, "the spawn card and the report");
+      const child = await page.eval(`document.querySelector("#col .sa-card").dataset.sid`) as string;
+      expect(await page.eval(`[document.querySelector("#col .sa-card .sa-label").textContent, document.querySelector("#col .sa-card .sa-open").getAttribute("href")]`)).toEqual([await page.eval(`PiaynI18n.t("sa.card", { name: "e2e-helper" })`), `#${child}`]);
+      await page.eval(`document.querySelector("#col details.sa-report summary").click()`);
+      await page.until(`document.querySelector("#col details.sa-report").open && document.querySelector("#col .sa-report-text").textContent.includes("stub reply: hello sub")`, "the report unfolded");
+      await page.until(`!document.getElementById("sa-chip").hidden`, "the subagents pill");
+      await page.eval(`(() => { const b = document.getElementById("sa-chip"); b.focus(); b.click(); })()`);
+      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.activeElement && document.activeElement.classList.contains("sa-row-link")`, "the list, its row focused");
+      expect(await page.eval(`document.querySelectorAll("#sa-rows .sa-row").length`)).toBe(1);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("sa-list").hidden && ${layers(0)} && document.activeElement === document.getElementById("sa-chip")`, "the list closed, the focus on the pill");
+      await page.eval(`document.getElementById("sa-chip").click()`);
+      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)}`, "the list again");
+      await page.eval(`document.querySelector("#sa-rows .sa-row-link").click()`);
+      await page.until(`location.hash === "#${child}" && document.getElementById("sa-list").hidden && !document.getElementById("sa-parent").hidden && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
+      expect(await page.eval(`document.querySelector("#sa-parent .sa-parent-link").getAttribute("href")`)).toBe(`#${psid}`);
+      await page.until(`document.getElementById("title").textContent === "e2e-helper"`, "the child's name in the header (not its first message)");
+      // the parent line's ⋯: the open child's session menu (Esc closes it, the focus back on the ⋯)
+      await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
+      await page.until(`!document.getElementById("session-menu").hidden && document.querySelector('#session-menu [data-act="delete"]') && document.querySelector("#sa-parent .sa-parent-more").getAttribute("aria-expanded") === "true"`, "the child's session menu");
+      await page.key("Escape", "Escape", 27);
+      // (Stage 3.3b: and its history entry gone — a link clicked before the menu's Back has landed is undone by it)
+      await page.until(`document.getElementById("session-menu").hidden && document.activeElement === document.querySelector("#sa-parent .sa-parent-more") && ${layers(0)}`, "the menu closed");
+      await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);
+      await page.until(`location.hash === "#${psid}" && document.getElementById("sa-parent").hidden && document.querySelector("#col .sa-card")`, "back in the parent");
+      // the card's ⋯ → Delete → confirm: the child goes, its card says deleted (no Open, no ⋯), the pill goes
+      await page.eval(`document.querySelector("#col .sa-card .sa-more").click()`);
+      await page.until(`!document.getElementById("session-menu").hidden`, "the card's session menu");
+      await page.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
+      await page.until(`!document.getElementById("confirm").hidden`, "the delete confirmation");
+      await page.eval(`document.getElementById("cf-ok").click()`);
+      await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open") && !document.querySelector("#col .sa-card .sa-more") && document.getElementById("sa-chip").hidden && location.hash === "#${psid}"`, "the child deleted");
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

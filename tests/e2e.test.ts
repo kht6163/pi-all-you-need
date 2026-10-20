@@ -1,20 +1,15 @@
-// Browser end-to-end smoke (Stage 3.0g): the one test that runs public/app.js in a real browser. Headless Chrome over
-// CDP (tests/helpers/browser.ts) against a stub server (PIAYN_STUB=1) with an empty home: the first project is made in
-// the folder picker, a message gets the stub answer, a "!" command shows its card (Stage 3.1c), the language switches
-// ko -> en in settings, a switch of Settings > Extensions goes off and on (Stage 3.1a), a memory proposal shows as the
-// header pill and is approved in Settings > Memory (Stage 3.1b), the session menu
-// closes on Esc and an overlay on the browser's Back, New session clicked before the project and session lists arrive
-// waits for them (Stage 3.0l), the branch pill of a session in git opens the branch picker and a pick switches the
-// folder (Stage 3.1e), and nothing reaches the console as an error. The steps share one
-// page and run in order (each starts from where the previous left it). Then a second server serves a copy of public/
-// with one fragment in each of app.d / lib.d / css.d (Stage 3.0h, PIAYN_PUBLIC_DIR): they load, and boot runs after the
-// app.d fragment; the app.d one also registers a launcher entry, a session and a project header menu item (and a
-// hidden one the keys skip) and a submit handler (Stage 3.0o hooks), which show and run; deleting the open session runs
-// its sessionForget / sessionClose handlers and resets the page (Stage 3.0p), and its overlay (App.overlay, Stage 3.0s)
-// is closed on the occasions it declared: a hash change, a dialog opening and the login form (after the launcher); its
-// stream handlers (App.onSse, Stage 3.0r) run on the stream they were registered for:
-// the list's feed at load and after the delete, the session's stream while the session is open. Skipped when there is
-// no Chrome (CHROME_BIN).
+// Browser end-to-end smoke (Stage 3.0g): the one test file that runs public/app.js in a real browser. Headless Chrome
+// over CDP (tests/helpers/browser.ts) against stub servers (PIAYN_STUB=1). The steps in this file share one page and
+// run in order (each starts from where the previous left it): on a server with an empty home, the first project is
+// made in the folder picker and the app's shared flows run (a message, a "!" command, menus and overlays with Esc and
+// Back, the language ko -> en, settings, the files tile, the branch picker, a memory proposal, New before the lists
+// arrive); then on a second server that serves a copy of public/ with one fragment in each of app.d / lib.d / css.d
+// (PIAYN_PUBLIC_DIR, the seeded test project) the fragment registries run (hooks, menu entries, stream handlers,
+// overlays and their occasions, the login form, slash commands).
+// Feature steps live in tests/e2e.d/<feature>.ts (Stage 3.3b, rules in tests/e2e.d/README.md, shared helpers in
+// tests/helpers/e2e.ts): they run after this file's steps, each module from a fresh session, and the last test fails on
+// any console error from any step. A feature adds its own module; it does not edit this file or this comment.
+// Skipped when there is no Chrome (CHROME_BIN); the modules are then loaded only by tests/helpers.test.ts' shape check.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,10 +17,11 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { findChrome, launchBrowser, type Browser, type Page } from "./helpers/browser.ts";
+import { E2E_STEP_MS, e2eServerEnv, headMenu, layers, listed, loadE2ESteps, menuActs, shown, submit, type E2ECtx } from "./helpers/e2e.ts";
 
 cleanEnv();
 const CHROME = findChrome();
-const T = 20000;
+const T = E2E_STEP_MS;
 
 // no Chrome: one skipped test that says so (and a line in the output), not a failure
 if (!CHROME) {
@@ -33,6 +29,9 @@ if (!CHROME) {
   test.skip("browser e2e: no Chrome found (set CHROME_BIN)", () => {});
 } else describe("browser e2e (headless Chrome)", () => {
   let srv: Srv | undefined, fragSrv: Srv | undefined, browser: Browser | undefined, page: Page, sid = "";
+  // the feature modules (tests/e2e.d), loaded when the tests register; their steps see ctx, filled in beforeAll
+  const modules = loadE2ESteps();
+  const ctx = {} as E2ECtx;
   // registered before tmpHome's own afterAll (hooks run in registration order): Chrome and the server stop first,
   // then their folders go
   afterAll(async () => {
@@ -81,36 +80,21 @@ if (!CHROME) {
     // all settle before a failure is thrown, so afterAll stops whichever did start
     const [s, f, b] = await Promise.allSettled([
       startServer({ home: join(tmp, "home") }).then((x) => (srv = x)),
-      startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: fragPublic, PIAYN_SUBAGENT_GATHER_MS: "50" }, seedProject: true }).then((x) => (fragSrv = x)),
+      startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: fragPublic, ...e2eServerEnv(modules) }, seedProject: true }).then((x) => (fragSrv = x)),
       // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile)
       launchBrowser(CHROME!, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
     ]);
     for (const r of [s, f, b]) if (r.status === "rejected") throw r.reason;
     page = browser!.page;
+    Object.assign(ctx, { page, srv, fragSrv, tmp, projDir });
   }, T);
 
-  // The steps wait on what a person could see (the DOM, the URL, the history), not on app.js's variables, so a refactor
-  // that renames or moves them does not break this test. Every open overlay is a history entry (public/lib.js
-  // layerStack: history.state.piaynLayers is the depth of the current entry); the next step waits until the entries are
-  // written, or a Back sent too early leaves the session.
-  const layers = (n: number) => `((history.state && history.state.piaynLayers) || 0) === ${n}`;
-  // the session the app shows: the active row in the list (its data-id)
-  const shown = `(document.querySelector("#sessions .s-row.active") || {dataset: {}}).dataset.id`;
-  // the folder the picker lists: its last breadcrumb (the title is the full path)
-  const listed = `(document.querySelector('#pk-crumbs .pk-crumb[aria-current="location"]') || {}).title`;
-  // a shared menu's entries as they show: data-act ("<act>:hidden" for a hidden one), "-" for a separator line
-  const menuActs = (id: string) => `[...document.getElementById(${JSON.stringify(id)}).children].map((n) => n.classList.contains("menu-sep") ? "-" : n.dataset.act + (n.hidden ? ":hidden" : ""))`;
-  // the Projects view, then the first project header's ⋯
+  // The steps wait on what a person could see (the DOM, the URL, the history): layers / shown / listed / menuActs /
+  // headMenu (tests/helpers/e2e.ts) say how.
   // the fragment's stream handlers (Stage 3.0r): each `sessions` event ran the both-streams one, then that stream's own;
   // "" when every entry is such a pair, else the entries
   const sseSeen = () => page.eval(`window.e2eFragment.sse.slice()`) as Promise<string[]>;
   const ssePairs = (sse: string[]) => sse.join(",").replace(/(^|,)(session),session-only|(^|,)(list),list-only/g, "").replace(/^,+/, "");
-  const headMenu = async (p: Page) => {
-    await p.eval(`document.querySelector('#side-view [data-side="projects"]').click()`);
-    await p.until(`document.querySelector("#sessions .proj-more")`, "the Projects view");
-    await p.eval(`document.querySelector("#sessions .proj-more").click()`);
-    await p.until(`!document.getElementById("project-head-menu").hidden && ${layers(1)}`, "the project header menu");
-  };
 
   test("loads in Korean with no project yet", async () => {
     await page.send("Page.navigate", { url: `${srv!.base}/` });
@@ -132,6 +116,7 @@ if (!CHROME) {
     await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "the new session open, its row active");
     await page.until(`document.getElementById("picker").hidden && ${layers(0)}`, "the picker closed");
     sid = await page.eval(`location.hash.slice(1)`);
+    ctx.sid = sid;
     const projects = await (await fetch(`${srv!.base}/api/projects`)).json() as any;
     expect(projects.projects.map((p: any) => p.path)).toEqual([realpathSync(projDir)]);
   }, T);
@@ -250,14 +235,13 @@ if (!CHROME) {
     // Stage 3.2c: "/branch" in the composer opens the picker, whose current row shows its upstream (here the local main:
     // even); "/branch main" switches back without it
     git("branch", "-q", "-u", "main");
-    const submit = (v: string) => page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
     await page.until(`!busy && !sending`, "the session idle");
-    await submit("/branch");
+    await submit(page, "/branch");
     await page.until(`!document.getElementById("branch-picker").hidden && ${layers(1)} && !!document.querySelector("#bp-list .bp-current .bp-track")`, "the picker from /branch with the upstream line");
     expect(await page.eval(`[document.querySelector("#bp-list .bp-current .bp-name").textContent, document.querySelector("#bp-list .bp-current .bp-track").textContent === PiaynI18n.t("branch.trackEven", { upstream: "main" }), document.getElementById("text").value]`)).toEqual(["dev", true, ""]);
     await page.key("Escape", "Escape", 27);
     await page.until(`document.getElementById("branch-picker").hidden && ${layers(0)}`, "the picker closed again");
-    await submit("/branch main");
+    await submit(page, "/branch main");
     await page.until(`document.getElementById("wt-branch").textContent === "main" && document.getElementById("text").value === ""`, "/branch main switched back", 8000);
     expect(git("symbolic-ref", "--short", "HEAD")).toBe("main");
   }, T);
@@ -535,11 +519,10 @@ if (!CHROME) {
     await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
     await page.until(`${shown} === ${JSON.stringify(fsid)}`, "the recent list again");
     // submit: "!..." is the fragment's (nothing is sent, the text stays); anything else is still a message
-    const submit = (v: string) => page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
-    await submit("!e2e");
+    await submit(page, "!e2e");
     await page.until(`window.e2eFragment.ran.includes("submit:!e2e")`, "the submit handler");
     expect([await page.eval(`document.getElementById("text").value`), await page.eval(`window.e2eFragment.fetches.some((u) => u.includes("/messages"))`)]).toEqual(["!e2e", false]);
-    await submit("hello fragment");
+    await submit(page, "hello fragment");
     await page.until(`document.getElementById("col").textContent.includes("stub reply: hello fragment")`, "the stub answer");
     expect(await ran()).toEqual([`menu:${fsid}`, "launcher", `head:${TEST_PROJECT}`, "submit:!e2e"]);
   }, T);
@@ -601,164 +584,19 @@ if (!CHROME) {
     await page.eval(`document.getElementById("new").click()`);
     await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "a session open");
     const csid = await page.eval(`location.hash.slice(1)`) as string;
-    const submit = (v: string) => page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
-    await submit("/stop");
+    await submit(page, "/stop");
     const why = await page.eval(`PiaynI18n.t("cmd.notWorking")`);
     await page.until(`!document.getElementById("notice").hidden && document.getElementById("notice").textContent === ${JSON.stringify(why)}`, "/stop's reason");
     expect([await page.eval(`document.getElementById("text").value`), await page.eval(`document.getElementById("notice").classList.contains("info")`)]).toEqual(["/stop", true]);
-    await submit("/e2e-cmd hello");
+    await submit(page, "/e2e-cmd hello");
     await page.until(`window.e2eFragment.ran.includes(${JSON.stringify(`cmd:hello:${csid}`)})`, "the fragment's command");
     await page.until(`document.getElementById("text").value === ""`, "the box emptied");
     expect(await page.eval(`window.e2eFragment.fetches.some((u) => u.includes("/messages"))`)).toBe(false);
   }, T);
 
-  // Stage 3.2g: Settings > Webhooks (public/app.d/webhooks.js): the switch on, a generic hook made for the open session in
-  // the form; its address shows once (Copy clicked) and a post to it becomes the session's message; Rotate (confirmed)
-  // shows a new address and the old one is dead; Done, then Delete (confirmed) empties the list; the session picker's
-  // project groups; a GitHub hook's secret Copy button. Posts go from the test process (a 404 from the page would be a
-  // console error).
-  test("webhooks (Stage 3.2g): made in Settings > Webhooks, a post arrives, rotate and delete", async () => {
-    const wsid = await page.eval(`location.hash.slice(1)`) as string;
-    expect(await page.eval(`fetch("/api/extensions", { method: "POST", headers: { "content-type": "application/json" }, body: '{"id":"webhooks","on":true}' }).then((r) => r.status)`)).toBe(200);
-    await page.eval(`document.getElementById("settings-btn").click()`);
-    await page.until(`!document.getElementById("settings").hidden`, "settings open");
-    await page.eval(`document.getElementById("st-tab-webhooks").click()`);
-    await page.until(`location.hash === "#settings/webhooks" && !document.getElementById("st-webhooks").hidden && document.getElementById("swh-session").value === ${JSON.stringify(wsid)} && !!document.querySelector("#swh-list .swh-empty")`, "the Webhooks tab, the open session chosen");
-    expect(await page.eval(`document.getElementById("swh-off").hidden`)).toBe(true);
-    await page.eval(`(() => { document.getElementById("swh-name").value = "e2e hook"; document.getElementById("swh-kind").value = "generic"; document.getElementById("swh-instr").value = "E2E webhook instructions"; document.getElementById("swh-add-ok").click(); })()`);
-    const url = `document.getElementById("swh-copy-copy-url")`;
-    await page.until(`!document.getElementById("swh-made").hidden && !!${url} && !!document.querySelector("#swh-list .swh-hook")`, "the new address, once");
-    const first = await page.eval(`${url}.value`) as string;
-    expect(first.startsWith(`${fragSrv!.base}/hook/`)).toBe(true);
-    expect(await page.eval(`document.querySelector("#swh-list .swh-addr").textContent.endsWith("/…")`)).toBe(true); // the list never shows the secret
-    await page.eval(`document.querySelector('#swh-made [data-wh-act="copy-url"]').click()`);
-    await page.until(`!document.getElementById("swh-msg").hidden`, "copy answered");
-    const post = async (u: string) => (await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ e2e: "webhook payload arrived" }) })).status;
-    expect(await post(first)).toBe(202);
-    for (let end = Date.now() + 8000; Date.now() < end;) {
-      const st = await (await fetch(`${fragSrv!.base}/api/sessions/${wsid}/state`)).json() as any;
-      if (JSON.stringify(st.items ?? []).includes("[via webhook e2e hook]")) break;
-      await Bun.sleep(20);
-    }
-    expect(JSON.stringify((await (await fetch(`${fragSrv!.base}/api/sessions/${wsid}/state`)).json() as any).items)).toContain("webhook payload arrived");
-    // rotate: asks first; a new address, the old one dead
-    await page.eval(`document.querySelector('#swh-list .swh-hook [data-wh-act="rotate"]').click()`);
-    await page.until(`!document.getElementById("confirm").hidden`, "the rotate question");
-    await page.eval(`document.getElementById("cf-ok").click()`);
-    await page.until(`!!${url} && ${url}.value !== ${JSON.stringify(first)} && !document.querySelector("#swh-list button").disabled`, "a new address");
-    expect([await post(first), await post(await page.eval(`${url}.value`) as string)]).toEqual([404, 202]);
-    await page.eval(`document.querySelector('#swh-made [data-wh-act="done"]').click()`);
-    await page.until(`document.getElementById("swh-made").hidden`, "the address card gone");
-    await page.eval(`document.querySelector('#swh-list .swh-hook [data-wh-act="delete"]').click()`);
-    await page.until(`!document.getElementById("confirm").hidden`, "the delete question");
-    await page.eval(`document.getElementById("cf-ok").click()`);
-    await page.until(`!!document.querySelector("#swh-list .swh-empty") && !document.getElementById("swh-msg").hidden`, "the list empty again");
-    expect(await page.eval(`fetch("/api/webhooks").then((r) => r.json()).then((j) => j.hooks.length)`)).toBe(0);
-    // the picker: the open session under its project's group, named as the cards name it (never the raw "(untitled)")
-    expect(await page.eval(`(() => { const o = document.querySelector("#swh-session option[value=" + JSON.stringify(${JSON.stringify(wsid)}) + "]"); return [o.parentElement.tagName, o.textContent.includes("(untitled)"), !!o.textContent]; })()`)).toEqual(["OPTGROUP", false, true]);
-    // a GitHub hook: its made card has the secret with its own Copy button (clicked: copied or "could not copy", no error)
-    await page.eval(`(() => { document.getElementById("swh-name").value = "e2e github"; document.getElementById("swh-kind").value = "github"; document.getElementById("swh-add-ok").click(); })()`);
-    await page.until(`!document.getElementById("swh-made").hidden && !!document.querySelector('#swh-made [data-wh-act="copy-secret"]')`, "the GitHub hook's secret, once");
-    await page.eval(`document.querySelector('#swh-made [data-wh-act="copy-secret"]').click()`);
-    await page.until(`[t("hook.copied"), t("hook.copyFailed")].includes(document.getElementById("swh-msg").textContent)`, "secret copy answered");
-    await page.eval(`document.querySelector('#swh-made [data-wh-act="done"]').click()`);
-    await page.until(`document.getElementById("swh-made").hidden`, "the secret card gone");
-    expect(await page.eval(`fetch("/api/webhooks").then((r) => r.json()).then((j) => Promise.all(j.hooks.map((h) => fetch("/api/webhooks/" + h.id, { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status))))`)).toEqual([200]);
-    await page.eval(`document.getElementById("st-close").click()`);
-    await page.until(`document.getElementById("settings").hidden && location.hash === ${JSON.stringify(`#${wsid}`)}`, "settings closed");
-  }, T);
-
-  // Stage 3.2f: under the agent's remember call: a proposal waits with Approve / Edit / Reject on its (opened) card;
-  // Approve there approves it (the card and its badge say so); a proposed removal rejected there keeps the note; a
-  // decision from another client (a request, not this page) reaches the card through the state; a reload shows the same
-  test("memory under the call (Stage 3.2f): approve and reject right under the agent's remember call; other clients and a reload agree", async () => {
-    const msid = await page.eval(`location.hash.slice(1)`) as string;
-    const pid = await page.eval(`currentProjectId()`) as string;
-    const say = (args: unknown) => page.eval(`fetch("/api/sessions/${msid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text: `STUB_TOOL:remember ${JSON.stringify(args)}` }))} }).then((r) => r.status)`);
-    const card = (n: number) => `[...document.querySelectorAll("#log details.tool[data-mem-call]")][${n}]`;
-    const state = (n: number) => `(${card(n)} && ${card(n)}.querySelector(".mem-call") && ${card(n)}.querySelector(".mem-call").dataset.state)`;
-    const badge = (n: number) => `${card(n)}.querySelector("summary .mem-call-badge").textContent`;
-    const tr = (key: string) => page.eval(`PiaynI18n.t(${JSON.stringify(key)})`) as Promise<string>;
-    const notes = () => page.eval(`fetch("/api/memory/${pid}").then((r) => r.json()).then((j) => j.notes)`) as Promise<any[]>;
-    expect(await say({ text: "E2E call note: build with bun run build." })).toBe(202);
-    await page.until(`${state(0)} === "waiting" && ${card(0)}.open`, "the proposal waits under the call (the card open)");
-    expect(await page.eval(`[...${card(0)}.querySelectorAll(".mem-call [data-mem-call-act]")].map((b) => b.dataset.memCallAct)`)).toEqual(["approve", "edit", "reject"]);
-    expect(await page.eval(`${card(0)}.querySelector(".mem-call .mem-call-text").textContent`)).toBe("E2E call note: build with bun run build.");
-    expect(await page.eval(badge(0))).toBe(await tr("mem.call.badge.waiting"));
-    await page.eval(`${card(0)}.querySelector('.mem-call [data-mem-call-act="approve"]').click()`);
-    await page.until(`${state(0)} === "approved"`, "approved under the call");
-    expect([await page.eval(badge(0)), await page.eval(`${card(0)}.querySelector(".mem-call-outcome").textContent`)]).toEqual([await tr("mem.call.badge.approved"), await tr("mem.call.approved")]);
-    const id = (await notes()).find((n) => n.text === "E2E call note: build with bun run build.").id;
-    expect((await notes()).find((n) => n.id === id).status).toBe("approved");
-    // a proposed removal of that note: Reject under the call keeps it
-    expect(await say({ action: "remove", id })).toBe(202);
-    await page.until(`${state(1)} === "waiting"`, "the removal waits");
-    expect(await page.eval(`[...${card(1)}.querySelectorAll(".mem-call [data-mem-call-act]")].map((b) => b.dataset.memCallAct)`)).toEqual(["approve", "reject"]);
-    await page.eval(`${card(1)}.querySelector('.mem-call [data-mem-call-act="reject"]').click()`);
-    await page.until(`${state(1)} === "kept"`, "rejected: the note stays");
-    expect([(await notes()).find((n) => n.id === id)?.proposal, await page.eval(badge(1))]).toEqual([undefined, await tr("mem.call.badge.kept")]);
-    // new text for it, approved by another client: the card follows (the state's memory rev)
-    expect(await say({ action: "update", id, text: "E2E call note: build with make." })).toBe(202);
-    await page.until(`${state(2)} === "waiting" && !!${card(2)}.querySelector(".mem-call del.mem-call-old")`, "the update waits (old text struck through)");
-    const r = await page.eval(`fetch("/api/memory/${pid}/${id}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "approve", expect: { text: "E2E call note: build with make." } }) }).then((r) => r.status)`);
-    expect(r).toBe(200);
-    await page.until(`${state(2)} === "applied"`, "applied, from another client's decision");
-    // a reload shows the same
-    await page.send("Page.navigate", { url: `${fragSrv!.base}/#${msid}` });
-    await page.until(`document.readyState === "complete" && ${state(0)} === "approved" && ${state(1)} === "kept" && ${state(2)} === "applied"`, "the same after a reload");
-    expect(await page.eval(`document.querySelectorAll("#log .mem-call button").length`)).toBe(0);
-    // the notes cannot be fetched (offline, a restart): one request, no loop from the cards' own render; the next
-    // change (here an explicit load) fetches them again and the cards come back
-    await page.eval(`(() => { window.__memGets = 0; window.__fetch = window.fetch; window.fetch = (u, o) => (String(u).startsWith("/api/memory/") ? (window.__memGets++, Promise.reject(new TypeError("offline"))) : window.__fetch(u, o)); })()`);
-    await page.eval(`(() => { memCalls.notes = null; memCallsRender(); })()`);
-    await page.until(`window.__memGets >= 1 && !memCalls.loading`, "the failed load");
-    await page.eval(`new Promise((r) => setTimeout(r, 100))`);
-    expect(await page.eval(`window.__memGets`)).toBe(1);
-    await page.eval(`(() => { window.fetch = window.__fetch; memCallsLoad(memCalls.pid); })()`);
-    await page.until(`${state(0)} === "approved" && ${state(2)} === "applied"`, "the cards back after the next load");
-  }, T);
-
-  // Stage 3.2h: the agent spawns a subagent (the stub calls the subagent tool): its card shows in the transcript with
-  // its status and Open, its report comes back folded; the header pill opens the list (Esc closes it, the focus back on
-  // the pill); a row opens the child's session (its header: its name), whose parent line has its session menu (⋯) and
-  // leads back; the card's ⋯ deletes the child (its card says so, the pill goes)
-  test("subagents (Stage 3.2h): the spawn card and the report; the pill opens the list, Esc closes it; a row and the parent line move between the sessions; the card's menu deletes the child", async () => {
-    const psid = await page.eval(`location.hash.slice(1)`) as string;
-    const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-helper", message: "hello sub" })}` });
-    expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
-    await page.until(`document.querySelector('#col .sa-card[data-status="idle"]') && document.querySelector("#col details.sa-report")`, "the spawn card and the report");
-    const child = await page.eval(`document.querySelector("#col .sa-card").dataset.sid`) as string;
-    expect(await page.eval(`[document.querySelector("#col .sa-card .sa-label").textContent, document.querySelector("#col .sa-card .sa-open").getAttribute("href")]`)).toEqual([await page.eval(`PiaynI18n.t("sa.card", { name: "e2e-helper" })`), `#${child}`]);
-    await page.eval(`document.querySelector("#col details.sa-report summary").click()`);
-    await page.until(`document.querySelector("#col details.sa-report").open && document.querySelector("#col .sa-report-text").textContent.includes("stub reply: hello sub")`, "the report unfolded");
-    await page.until(`!document.getElementById("sa-chip").hidden`, "the subagents pill");
-    await page.eval(`(() => { const b = document.getElementById("sa-chip"); b.focus(); b.click(); })()`);
-    await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.activeElement && document.activeElement.classList.contains("sa-row-link")`, "the list, its row focused");
-    expect(await page.eval(`document.querySelectorAll("#sa-rows .sa-row").length`)).toBe(1);
-    await page.key("Escape", "Escape", 27);
-    await page.until(`document.getElementById("sa-list").hidden && ${layers(0)} && document.activeElement === document.getElementById("sa-chip")`, "the list closed, the focus on the pill");
-    await page.eval(`document.getElementById("sa-chip").click()`);
-    await page.until(`!document.getElementById("sa-list").hidden`, "the list again");
-    await page.eval(`document.querySelector("#sa-rows .sa-row-link").click()`);
-    await page.until(`location.hash === "#${child}" && document.getElementById("sa-list").hidden && !document.getElementById("sa-parent").hidden && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
-    expect(await page.eval(`document.querySelector("#sa-parent .sa-parent-link").getAttribute("href")`)).toBe(`#${psid}`);
-    await page.until(`document.getElementById("title").textContent === "e2e-helper"`, "the child's name in the header (not its first message)");
-    // the parent line's ⋯: the open child's session menu (Esc closes it, the focus back on the ⋯)
-    await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
-    await page.until(`!document.getElementById("session-menu").hidden && document.querySelector('#session-menu [data-act="delete"]') && document.querySelector("#sa-parent .sa-parent-more").getAttribute("aria-expanded") === "true"`, "the child's session menu");
-    await page.key("Escape", "Escape", 27);
-    await page.until(`document.getElementById("session-menu").hidden && document.activeElement === document.querySelector("#sa-parent .sa-parent-more")`, "the menu closed");
-    await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);
-    await page.until(`location.hash === "#${psid}" && document.getElementById("sa-parent").hidden && document.querySelector("#col .sa-card")`, "back in the parent");
-    // the card's ⋯ → Delete → confirm: the child goes, its card says deleted (no Open, no ⋯), the pill goes
-    await page.eval(`document.querySelector("#col .sa-card .sa-more").click()`);
-    await page.until(`!document.getElementById("session-menu").hidden`, "the card's session menu");
-    await page.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
-    await page.until(`!document.getElementById("confirm").hidden`, "the delete confirmation");
-    await page.eval(`document.getElementById("cf-ok").click()`);
-    await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open") && !document.querySelector("#col .sa-card .sa-more") && document.getElementById("sa-chip").hidden && location.hash === "#${psid}"`, "the child deleted");
-    expect(page.errors).toEqual([]);
-  }, T);
+  // the feature steps (tests/e2e.d/<feature>.ts, Stage 3.3b): every module's steps, modules in byte order of their file
+  // names, after the steps above and before the console check; each module starts in a fresh session
+  for (const m of modules) for (const s of m.steps) test(`${m.file.replace(/\.ts$/, "")}: ${s.name}`, () => s.run(ctx), s.timeout ?? T);
 
   test("no console errors", () => {
     expect(page.errors).toEqual([]);

@@ -2,7 +2,7 @@
 // report keys, the pill's counts), the sa.* / ext.subagents.* texts in every language, and app.d/subagents.js: the
 // item types (spawn card, folded reports), the list overlay's registration, the hooks (orders ending in 9), the menu,
 // launcher and head-menu entries, the parent line, the card and the reports rendered on a fake DOM, CSS and CSP.
-// Browser-less (tests/e2e.test.ts spawns one in Chrome). Run: bun test tests/ui-subagents.test.ts
+// Browser-less (tests/e2e.d/subagents.ts spawns one in Chrome). Run: bun test tests/ui-subagents.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { appSource, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource } from "./helpers/source.ts";

@@ -3,7 +3,7 @@
 // memory_changed error text), app.js's "toolCard" hook (fillTool emits it last; the smallest seam for a tool's own card
 // parts) and app.d/memory.js's part under the call (its registrations, its requests saying what the owner saw, Edit
 // through the tab's editor, the cache fetched again on the state's memory signature) and css.d. Browser-less;
-// tests/e2e.test.ts approves and rejects under the call in a real page.
+// tests/e2e.d/memory-call.ts approves and rejects under the call in a real page.
 // Run: bun test tests/ui-memory-call.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
