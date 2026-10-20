@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, setPlanMode, sessionGoal, setGoal, clearGoal, sessionSchedules, addSchedule, cancelSchedule, submittedRequest, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, sessionGoal, clearGoal, sessionSchedules, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
@@ -32,9 +32,13 @@ import { rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
-import { PLAN_APPROVED, type PlanState } from "./plan.ts";
-import { CHECK_MAX_BYTES, goalCommand, GoalRefused, type GoalView } from "./goals.ts";
-import { scheduleKind, ScheduleRefused, scheduleRequest, type ScheduleView } from "./schedules.ts";
+import type { PlanState } from "./plan.ts";
+import { ID_SUB, type SessionCtx, type SessionRoute, type SessionRouteFn, type SmallJson } from "./features/route.ts";
+import { registerPlanRoutes } from "./features/plan.ts";
+import { registerGoalRoutes } from "./features/goals.ts";
+import { registerScheduleRoutes } from "./features/schedules.ts";
+import { CHECK_MAX_BYTES, type GoalView } from "./goals.ts";
+import type { ScheduleView } from "./schedules.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -550,6 +554,10 @@ export async function serve(opts: ServeOptions) {
   const hubs = new Map<string, Promise<Hub>>();
   /** A hub's state for its clients: the summary, the branch, plan mode, the goal and the scheduled messages. */
   const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown), ...h.plan, ...h.goal, ...h.schedules });
+  /** Set a session's plan state in its hubs and push it (the plan route, src/features/plan.ts). */
+  const pushPlan = async (convId: number, plan: { plan?: PlanState }) => {
+    for (const [k, p] of hubs) if (Number(k) === convId) { const h = await p.catch(() => undefined); if (h) { h.plan = plan; h.push?.(); } }
+  };
   /** Read a session's goal again for its hubs and push it (the goal route, the goal hook). */
   const pushGoal = async (id: string) => {
     for (const [k, p] of hubs) {
@@ -747,7 +755,6 @@ export async function serve(opts: ServeOptions) {
     const rows = await directory.list();
     return maskDeep({ providers: rows, sweep, anyConfigured: rows.some((r) => r.configured) });
   };
-  type SmallJson = (max: number) => Promise<{ body?: any; error?: Response }>;
   /** /api/providers*, /api/models* (see the route table in README "HTTP"). */
   async function providerRoutes(url: URL, req: Request, smallJson: SmallJson): Promise<Response> {
     const p = url.pathname, method = req.method;
@@ -976,36 +983,20 @@ export async function serve(opts: ServeOptions) {
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches
   // the path once, after the security preflight and the 413 / 415 / auth checks, which stay ahead of every route.
-  // Uploads and tool-result images keep their own stricter regexes in fetch() (matched before this table).
-  type SessionCtx = {
-    req: Request; srv: ReturnType<typeof Bun.serve>; url: URL;
-    /** The declared content-length (0 when absent). */
-    len: number;
-    smallJson: SmallJson; isValid: () => boolean; conv: any;
-    /** The session id as the URL spells it (hubs and logs use it; "07" opens session 7). */
-    id: string;
-    /** The verb the path named (one handler can take several). */
-    verb: string;
-    /** The trailing segment, already checked against the route's `sub`. */
-    sub?: string;
-    gone: () => Response;
-  };
-  /** undefined: the method (or method and sub) is not one the verb takes -> 405. */
-  type SessionHandler = (c: SessionCtx) => Promise<Response | undefined>;
-  type SessionRoute = { handle: SessionHandler; sub?: RegExp; subRequired?: boolean };
+  // Uploads and tool-result images keep their own stricter regexes in fetch() (matched before this table). A feature
+  // module registers its verbs from src/features/<x>.ts (Stage 3.0m: plan, goal, schedules), called below in the old place.
   const sessionRoutes = new Map<string, SessionRoute>();
   /**
    * Registers verbs (lower case and "-") of /api/sessions/<id>/<verb>. sub: the trailing segments the verb takes
    * (none when absent: a path with one is 404); subRequired: a path without one is 404. A bad shape is 404 "not found"
    * before the session is looked up (as an unknown verb).
    */
-  const sessionRoute = (verbs: string | string[], opts: { sub?: RegExp; subRequired?: boolean }, handle: SessionHandler) => {
+  const sessionRoute: SessionRouteFn = (verbs, opts, handle) => {
     for (const v of typeof verbs === "string" ? [verbs] : verbs) {
       if (!/^[a-z-]+$/.test(v) || sessionRoutes.has(v)) throw new Error(`session route ${v}: invalid or registered twice`);
       sessionRoutes.set(v, { handle, ...opts });
     }
   };
-  const ID_SUB = /^\d{1,15}$/; // a queue item / entry / schedule id
   // The session's model: GET -> {model, thinkingLevel, modelSet, pinned, available}; POST {provider, modelId,
   // thinkingLevel?} picks its own (the default no longer overwrites it), {follow: true} follows the default again.
   sessionRoute("model", {}, async ({ req, conv, id, smallJson, gone }) => {
@@ -1537,122 +1528,10 @@ export async function serve(opts: ServeOptions) {
       return codedError(e);
     }
   });
-  // Plan mode (Stage 2.5f, plan.ts; pi-pocket's setPlan / approvePlan): POST, 4 KB body.
-  // - {on: true|false} -> 200 {ok, on, changed, session (the list row), plan?}; the same value again changes nothing.
-  // - {approve: true, requestId?} -> plan mode goes off and PLAN_APPROVED is sent as the user's message (the send
-  //   gate first, as POST /messages) -> 202 {ok, approved: true, ...the send's answer}. 409 plan_off when plan mode
-  //   is not on (202 with that submission's id when the requestId's approval already went through: a retry), 409
-  //   session_busy while the session works (approve once the plan is there). A send that then fails turns plan mode
-  //   back on as it was (its `at` kept, so the plan is still there to approve).
-  // Every open stream of the session gets the new state (the hub's plan, pushed).
-  sessionRoute("plan", {}, async ({ req, smallJson, conv, id, gone }) => {
-    if (req.method !== "POST") return;
-    const { body, error } = await smallJson(4096);
-    if (error) return error;
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_plan" });
-    const approve = body.approve === true;
-    if (!approve && typeof body.on !== "boolean") return json(400, { error: "on must be true or false (or approve: true)", code: "bad_plan" });
-    const pushPlan = async (plan: { plan?: PlanState }) => {
-      for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) { const h = await p.catch(() => undefined); if (h) { h.plan = plan; h.push?.(); } }
-    };
-    try {
-      if (!approve) {
-        const r = await setPlanMode(conv, body.on, agent);
-        if (r.changed) { log(`session ${id} plan mode ${body.on ? "on" : "off"}`); await pushPlan(r.plan ? { plan: r.plan } : {}); }
-        return json(200, { ok: true, on: body.on, changed: r.changed, session: r.row, ...(r.plan ? { plan: r.plan } : {}) });
-      }
-      const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
-      // plan mode off: an approval sent again with the requestId of one that went through gets that one's answer
-      const planOff = async () => {
-        const done = requestId !== undefined ? await submittedRequest(conv, requestId) : undefined;
-        return done !== undefined ? json(202, { ok: true, approved: true, id: done }) : json(409, { error: "plan mode is not on", code: "plan_off" });
-      };
-      const prev = (await sessionPlan(agent, conv)).plan;
-      if (!prev) return await planOff();
-      if (await sessionWorking(conv)) return json(409, { error: "the session is working: approve the plan once it has answered", code: "session_busy" });
-      const g = await modelGate(conv);
-      if (g.refuse) return g.refuse;
-      const off = await setPlanMode(conv, false, agent);
-      if (!off.changed) return await planOff(); // a second approval raced this one
-      await pushPlan({});
-      let sent: any;
-      try { sent = await sendMessage(conv, PLAN_APPROVED, requestId, agent.thinkingLevel, "followUp", undefined, g.next, agent.chooseNext); }
-      catch (e) {
-        // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
-        const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);
-        if (back?.plan) await pushPlan({ plan: back.plan });
-        throw e;
-      }
-      log(`session ${id} plan approved`);
-      return json(202, { ok: true, approved: true, ...sent });
-    } catch (e) {
-      if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
-      if (e instanceof SessionGone) return gone();
-      throw e;
-    }
-  });
-  // "Done when" goal (Stage 2.5j, src/goals.ts; pi-pocket's setGoal / clearGoal): POST, 4 KB body.
-  // - {command} -> 200 {ok, goal, session (the list row)}: replaces any goal (checks from 0); checked after the agent's
-  //   next final answer. 400 bad_goal / input_unscannable / goal_secret, 413 text_too_long {max}. The display-masked
-  //   command (state.goal.command) sent back unchanged keeps the stored one; an edit keeping [REDACTED]: 400 goal_masked.
-  // - {clear: true} -> 200 {ok, changed, session}; changed false when there was none.
-  // Every open stream of the session gets the new state. The command is never logged (it may hold anything).
-  sessionRoute("goal", {}, async ({ req, smallJson, conv, id, gone }) => {
-    if (req.method !== "POST") return;
-    const { body, error } = await smallJson(4096);
-    if (error) return error;
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_goal" });
-    try {
-      if (body.clear === true) {
-        const r = await clearGoal(conv, agent);
-        if (r.changed) { log(`session ${id} goal dropped`); await pushGoal(id); }
-        return json(200, { ok: true, changed: r.changed, session: r.row });
-      }
-      const command = goalCommand(body.command);
-      const r = await setGoal(conv, command, agent);
-      log(`session ${id} goal set (${command.length} characters)`);
-      await pushGoal(id);
-      return json(200, { ok: true, goal: r.goal, session: r.row });
-    } catch (e) {
-      if (e instanceof GoalRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
-      if (e instanceof SessionGone) return gone();
-      throw e;
-    }
-  });
-  // Scheduled messages (Stage 2.5k, src/schedules.ts; pi-pocket's Schedules.add / cancel). /state and the SSE state
-  // carry them (schedules: [{id, text (display-masked), next, every?, zone, createdAt, runs}], soonest first).
-  // - POST /schedules {when, text?, zone?} (4 KB + the text) -> 201 {ok, schedule, schedules}: `when` starts with the
-  //   time (when.ts: in 30m, 7:00, tomorrow 9am, fri 17:30, every 2h, every weekday 8:00, ...), followed by the message
-  //   unless `text` is given; zone: the browser's time zone. 400 bad_schedule / bad_zone / bad_when / when_too_often
-  //   {min} / when_too_far / when_passed {at} / when_ambiguous / schedule_text_required / input_unscannable, 413
-  //   text_too_long {max}, 409 too_many_schedules {max}.
-  // - DELETE /schedules/<id> -> 200 {ok, schedules}; 404 no_such_schedule.
-  // Neither the text nor the time is logged (only the schedule's id and kind).
-  sessionRoute("schedules", { sub: ID_SUB }, async ({ req, len, smallJson, conv, id, sub, gone }) => {
-    if (req.method === "POST" && sub === undefined) {
-      const { body, error } = await smallJson(4096 + 4 * 4000);
-      if (error) return error;
-      if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_schedule" });
-      try {
-        const s = await addSchedule(agent, conv, scheduleRequest(body, agent.now()));
-        log(`session ${id} scheduled message ${s.id} set (${scheduleKind(s)})`);
-        await pushSchedules(id);
-        return json(201, { ok: true, schedule: s, ...await sessionSchedules(agent, conv) });
-      } catch (e) {
-        if (e instanceof ScheduleRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
-        if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
-        if (e instanceof SessionGone) return gone();
-        throw e;
-      }
-    }
-    if (req.method === "DELETE" && sub !== undefined) {
-      if (len > 1024) return json(413, { error: "request too large" });
-      if (!(await cancelSchedule(agent, conv, String(Number(sub))))) return json(404, { error: "no such scheduled message", code: "no_such_schedule" });
-      log(`session ${id} scheduled message ${Number(sub)} cancelled`);
-      await pushSchedules(id);
-      return json(200, { ok: true, ...await sessionSchedules(agent, conv) });
-    }
-  });
+  // Plan mode, the "done when" goal and scheduled messages: src/features/{plan,goals,schedules}.ts (Stage 3.0m).
+  registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, pushPlan });
+  registerGoalRoutes({ sessionRoute, json, log, agent, pushGoal });
+  registerScheduleRoutes({ sessionRoute, json, log, agent, pushSchedules });
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
   // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
   sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {
