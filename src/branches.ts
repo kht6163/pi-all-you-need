@@ -36,8 +36,16 @@ export type LocalBranch = {
   /** Checked out in another worktree: git switches to it only there. */
   elsewhere?: Elsewhere;
 };
+/**
+ * The current branch's upstream (Stage 3.2c): its name ("origin/main", or a local branch) and how many commits HEAD has
+ * that it has not (ahead) and it has that HEAD has not (behind), from the folder's own refs: what the last fetch left
+ * there, never the network.
+ */
+export type Upstream = { name: string; ahead: number; behind: number };
 export type BranchList = {
   head?: Head;
+  /** Absent: a detached HEAD, a branch with no upstream, or one whose upstream ref is gone. */
+  upstream?: Upstream;
   /** The current branch first, then the rest newest first; at most MAX_BRANCHES. */
   branches: LocalBranch[];
   /** Branches left out past MAX_BRANCHES. */
@@ -51,6 +59,8 @@ export const MAX_BRANCHES = 500;
 /** The longest branch name taken (git's own limit is the file system's). */
 export const BRANCH_NAME_MAX = 200;
 const GIT_MS = 15_000;
+/** The most an upstream count may take (a long divergence): past it the picker shows none rather than wait. */
+const UPSTREAM_MS = 5_000;
 
 /** git's stderr for an error: masked, one line, capped, without its hints. */
 const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean }) =>
@@ -107,10 +117,25 @@ async function changedCount(sb: ProjectSandbox, cwd: string): Promise<number> {
   return parseStatus(r.stdout).length;
 }
 
+/**
+ * The current branch's upstream and HEAD's distance from it (Stage 3.2c; decisions D89), read from local refs only:
+ * `rev-parse @{upstream}` names it, `rev-list --left-right --count HEAD...@{upstream}` counts both sides. No fetch (the
+ * counts are as of the last fetch someone ran) and no network. undefined, not an error, for a detached HEAD, a branch
+ * with no commits or no upstream, an upstream whose ref is gone, a count over UPSTREAM_MS.
+ */
+async function upstreamOf(sb: ProjectSandbox, cwd: string): Promise<Upstream | undefined> {
+  const name = await git(sb, cwd, ["rev-parse", "--verify", "--quiet", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { timeoutMs: UPSTREAM_MS });
+  const up = name.stdout.trim();
+  if (name.code !== 0 || !up || up.includes("\n")) return undefined;
+  const n = await git(sb, cwd, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"], { timeoutMs: UPSTREAM_MS });
+  const m = /^(\d+)\s+(\d+)\s*$/.exec(n.stdout);
+  return n.code === 0 && m ? { name: up, ahead: Number(m[1]), behind: Number(m[2]) } : undefined;
+}
+
 /** The folder `cwd` (the session's: its worktree or `root`)'s local branches, for the picker. */
 export async function listBranches(sb: ProjectSandbox, root: string, cwd: string): Promise<BranchList> {
   await checkFolder(sb, cwd);
-  const [head, refs, changed] = await Promise.all([headIn(sb, cwd), localRefs(sb, cwd), changedCount(sb, cwd)]);
+  const [head, refs, changed, upstream] = await Promise.all([headIn(sb, cwd), localRefs(sb, cwd), changedCount(sb, cwd), upstreamOf(sb, cwd)]);
   const own = head && "branch" in head ? head.branch : undefined;
   const all: LocalBranch[] = refs.map((b) => {
     const current = b.name === own;
@@ -119,7 +144,7 @@ export async function listBranches(sb: ProjectSandbox, root: string, cwd: string
   // a branch with no commits yet has no ref to list
   if (own !== undefined && !all.some((b) => b.current)) all.unshift({ name: own, current: true });
   all.sort((a, b) => Number(b.current) - Number(a.current)); // stable: the rest stay newest first
-  return { ...(head ? { head } : {}), branches: all.slice(0, MAX_BRANCHES), more: Math.max(0, all.length - MAX_BRANCHES), changed };
+  return { ...(head ? { head } : {}), ...(upstream && own !== undefined ? { upstream } : {}), branches: all.slice(0, MAX_BRANCHES), more: Math.max(0, all.length - MAX_BRANCHES), changed };
 }
 
 /**

@@ -95,6 +95,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     const r = await branches(A);
     expect(r.status).toBe(200);
     expect(r.j).toMatchObject({ folder: "root", shared: 1, head: { branch: "main" }, more: 0, changed: 0 });
+    expect(r.j.upstream).toBeUndefined(); // main tracks nothing (Stage 3.2c)
     const names = r.j.branches.map((b: any) => b.name);
     expect(names[0]).toBe("main");
     expect(r.j.branches[0]).toMatchObject({ current: true, subject: "init" });
@@ -111,6 +112,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     expect(r.status).toBe(200);
     expect(r.j).toMatchObject({ folder: "worktree", head: { branch: `piayn/${W}` } });
     expect(r.j.shared).toBeUndefined();
+    expect(r.j.upstream).toBeUndefined();
     expect(r.j.branches[0]).toMatchObject({ name: `piayn/${W}`, current: true });
     expect(r.j.branches.find((b: any) => b.name === "main")).toMatchObject({ elsewhere: { where: "root" } });
   });
@@ -250,4 +252,49 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     expect((await notes(nid)).at(-1)).toEqual(["branch_switched_by", { from: "main", to: "dev", session: A }]);
     expect(await notes(W)).toHaveLength(2); // a session worktree is its own checkout: not told
   });
+
+  test("upstream (Stage 3.2c): the current branch's upstream and ahead / behind from local refs only (no fetch); none for a branch without one; a secret name masked", async () => {
+    const R = join(tmp, "remote.git"), U = join(tmp, "tracked"), U2 = join(tmp, "other-clone");
+    mkdirSync(R, { recursive: true });
+    mkdirSync(U, { recursive: true });
+    hostGit(R, ["init", "-q", "--bare"]);
+    writeFileSync(join(U, "u.txt"), "one\n");
+    hostGit(U, ["init", "-q"]);
+    hostGit(U, ["add", "-A"]);
+    hostGit(U, ["commit", "-qm", "first"], at(1_700_000_000));
+    hostGit(U, ["remote", "add", "origin", R]);
+    hostGit(U, ["push", "-q", "-u", "origin", "main"]);
+    const p = await c.post("/api/projects", { path: U });
+    const sid = String((await c.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id })).j.id);
+    const up = async () => (await branches(sid)).j.upstream;
+    expect(await up()).toEqual({ name: "origin/main", ahead: 0, behind: 0 });
+    writeFileSync(join(U, "u.txt"), "two\n");
+    hostGit(U, ["commit", "-qam", "local"], at(1_700_000_100));
+    expect(await up()).toEqual({ name: "origin/main", ahead: 1, behind: 0 });
+    // the remote moves on: the picker still counts what the folder's refs say (it never fetches) until a fetch brings it
+    hostGit(tmp, ["clone", "-q", R, U2]);
+    writeFileSync(join(U2, "v.txt"), "x\n");
+    hostGit(U2, ["add", "-A"]);
+    hostGit(U2, ["commit", "-qm", "remote work"], at(1_700_000_200));
+    hostGit(U2, ["push", "-q", "origin", "main"]);
+    expect(await up()).toEqual({ name: "origin/main", ahead: 1, behind: 0 });
+    hostGit(U, ["fetch", "-q", "origin"]);
+    expect(await up()).toEqual({ name: "origin/main", ahead: 1, behind: 1 });
+    expect((await state(sid)).upstream).toBeUndefined(); // only the picker's GET counts (not the state the pill follows)
+    // a new branch tracks nothing; a detached HEAD has none
+    expect((await sw(sid, { name: "solo", create: true })).j).toMatchObject({ ok: true, created: true });
+    expect(await up()).toBeUndefined();
+    hostGit(U, ["switch", "-q", "--detach", "main"]);
+    expect((await branches(sid)).j).toMatchObject({ head: { detached: expect.any(String) } });
+    expect(await up()).toBeUndefined();
+    hostGit(U, ["switch", "-q", "solo"]);
+    // an upstream whose name holds a secret: masked like the branch names
+    hostGit(U, ["branch", `up-${SECRET}`, "main"]);
+    hostGit(U, ["branch", "-q", "-u", `up-${SECRET}`]);
+    const r = await branches(sid);
+    expect(r.j.upstream).toMatchObject({ ahead: 0, behind: 0 });
+    expect(r.j.upstream.name).not.toContain(SECRET);
+    expect(r.j.upstream.name).toContain("up-");
+    expect(JSON.stringify(r.j)).not.toContain(SECRET);
+  }, 30000);
 });

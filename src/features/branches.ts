@@ -1,9 +1,10 @@
 /**
  * The branch picker's session routes (Stage 3.1e, src/branches.ts; decisions D87), registered by registerBranchRoutes
  * with src/server.ts sessionRoute:
- * - GET /api/sessions/<id>/branches -> 200 {folder: "worktree" | "root", shared?, head?, branches, more, changed}: the
- *   session folder's local branches (src/branches.ts listBranches; names and subjects display-masked, a name the mask
- *   changed comes with masked: true and cannot be picked). folder "root": the session has no worktree and works in the
+ * - GET /api/sessions/<id>/branches -> 200 {folder: "worktree" | "root", shared?, head?, upstream?, branches, more,
+ *   changed}: the session folder's local branches (src/branches.ts listBranches; names and subjects display-masked, a
+ *   name the mask changed comes with masked: true and cannot be picked). upstream {name, ahead, behind} (Stage 3.2c):
+ *   the current branch's upstream and HEAD's distance from it, from local refs only (never a fetch); absent without one. folder "root": the session has no worktree and works in the
  *   project root, which `shared` other sessions work in too: the project's (none with a worktree) and those of any
  *   project whose folder is inside the root or holds it (projects may nest).
  * - POST /api/sessions/<id>/branches {name, create?} -> 200 {ok, changed, created, from, branch, notified, session?}:
@@ -93,7 +94,8 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
           const name = maskAll(b.name);
           return { name, current: b.current, ...(b.at ? { at: b.at } : {}), ...(b.subject ? { subject: maskAll(b.subject).slice(0, SUBJECT_MAX) } : {}), ...(b.elsewhere ? { elsewhere: b.elsewhere } : {}), ...(name !== b.name ? { masked: true } : {}) };
         });
-        return json(200, { folder: f.worktree ? "worktree" : "root", ...(shared !== undefined ? { shared } : {}), ...head, branches, more: list.more, changed: list.changed });
+        const upstream = list.upstream ? { upstream: { name: maskAll(list.upstream.name), ahead: list.upstream.ahead, behind: list.upstream.behind } } : {};
+        return json(200, { folder: f.worktree ? "worktree" : "root", ...(shared !== undefined ? { shared } : {}), ...head, ...upstream, branches, more: list.more, changed: list.changed });
       } catch (e) { return refusal(e, gone); }
     }
     if (req.method !== "POST") return;

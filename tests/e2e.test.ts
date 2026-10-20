@@ -247,6 +247,19 @@ if (!CHROME) {
     await page.key("Escape", "Escape", 27);
     await page.until(`document.getElementById("branch-picker").hidden && ${layers(0)}`, "the picker closed by Esc");
     expect(await page.eval(`document.activeElement.id`)).toBe("wt-pill");
+    // Stage 3.2c: "/branch" in the composer opens the picker, whose current row shows its upstream (here the local main:
+    // even); "/branch main" switches back without it
+    git("branch", "-q", "-u", "main");
+    const submit = (v: string) => page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
+    await page.until(`!busy && !sending`, "the session idle");
+    await submit("/branch");
+    await page.until(`!document.getElementById("branch-picker").hidden && ${layers(1)} && !!document.querySelector("#bp-list .bp-current .bp-track")`, "the picker from /branch with the upstream line");
+    expect(await page.eval(`[document.querySelector("#bp-list .bp-current .bp-name").textContent, document.querySelector("#bp-list .bp-current .bp-track").textContent === PiaynI18n.t("branch.trackEven", { upstream: "main" }), document.getElementById("text").value]`)).toEqual(["dev", true, ""]);
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("branch-picker").hidden && ${layers(0)}`, "the picker closed again");
+    await submit("/branch main");
+    await page.until(`document.getElementById("wt-branch").textContent === "main" && document.getElementById("text").value === ""`, "/branch main switched back", 8000);
+    expect(git("symbolic-ref", "--short", "HEAD")).toBe("main");
   }, T);
 
   test("settings: open, switch the language to English, close", async () => {

@@ -1,7 +1,8 @@
 // ---- branch picker (Stage 3.1e; adapted from pi-pocket (MIT) web/sheets/branch.js): the rows of the picker that the
 // header's branch pill opens. GET /api/sessions/:id/branches gives {folder, shared?, head?, branches: [{name, current,
 // at?, subject?, elsewhere?: {where, sessionId?}, masked?}], more, changed} (src/features/branches.ts); the typed text
-// filters them and, when it names no branch, offers a new branch made from HEAD.
+// filters them and, when it names no branch, offers a new branch made from HEAD. Stage 3.2c: the "/branch [name]" slash
+// command (branchCommandArg) and the current branch's upstream line (branchTrack).
 "use strict";
 (function (root) {
   const api = root.PiaynLib;
@@ -42,10 +43,37 @@
     for (let k = 1; k <= n; k++) { const j = (((i + step * k) % n) + n) % n; if (!rows[j].block) return j; }
     return i;
   }
+  /**
+   * What "/branch <arg>" asks for (Stage 3.2c; decisions D89): nothing opens the picker ({open: true}); a name switches
+   * to that local branch ({name, create: false}); "-c <name>" (or "--create <name>") makes it from HEAD and switches
+   * ({name, create: true}), as `git switch -c`: a plain name never makes a branch, so a typo is "no such branch", not a
+   * new one. Anything else starting with "-" (an option we do not take, "-c" with no name) is {usage: true}.
+   */
+  function branchCommandArg(arg) {
+    const a = String(arg ?? "").trim();
+    if (a === "") return { open: true };
+    const c = /^(?:-c|--create)(?:\s+([\s\S]*))?$/.exec(a);
+    if (c) { const name = asBranchName(c[1]); return name ? { name, create: true } : { usage: true }; }
+    if (a.startsWith("-")) return { usage: true };
+    return { name: asBranchName(a), create: false };
+  }
+  /**
+   * The current branch's upstream line for the picker as {key, params} for t(), or null (no upstream: nothing shown).
+   * list.upstream {name, ahead, behind} counts from the folder's own refs (as of the last fetch; the server never
+   * fetches).
+   */
+  function branchTrack(list) {
+    const u = list && list.upstream;
+    if (!u || typeof u.name !== "string" || !Number.isInteger(u.ahead) || !Number.isInteger(u.behind)) return null;
+    const params = { upstream: u.name, ahead: u.ahead, behind: u.behind };
+    const key = u.ahead && u.behind ? "branch.trackBoth" : u.ahead ? "branch.trackAhead" : u.behind ? "branch.trackBehind" : "branch.trackEven";
+    return { key, params };
+  }
+  api.registerCommand({ name: "branch", args: true, session: true }); // its runner: App.command("branch", …) in app.d/branch.js
   api.registerErrors({
     branch_unavailable: "err.branch_unavailable", bad_branch: "err.bad_branch", no_such_branch: "err.no_such_branch",
     branch_exists: "err.branch_exists", branch_in_use: "err.branch_in_use", uncommitted_changes: "err.uncommitted_changes",
     sessions_busy: "err.sessions_busy",
   });
-  Object.assign(api, { branchesUrl, asBranchName, branchBlock, branchRows, branchStep });
+  Object.assign(api, { branchesUrl, asBranchName, branchBlock, branchRows, branchStep, branchCommandArg, branchTrack });
 })(typeof window !== "undefined" ? window : globalThis);

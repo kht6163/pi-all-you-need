@@ -2,10 +2,12 @@
 // lib helpers (branchesUrl, asBranchName, branchBlock, branchRows, branchStep), the error, note and picker texts in
 // every language, and source checks of its registrations (the overlay, the launcher / session menu / project header
 // menu entries, the state / sessionOpen / sessionClose / relocalize hooks) and of the pill it turns into a button.
+// Stage 3.2c: the "/branch [name | -c name]" slash command (branchCommandArg, its registration and runner) and the
+// current branch's upstream line (branchTrack).
 // Browser-less (tests/e2e.test.ts opens it in Chrome).
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, overlayRegs } from "./helpers/source.ts";
+import { appSource, commandRunner, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, overlayRegs } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -62,6 +64,33 @@ describe("lib.d/branch.js", () => {
     const blocked = UI.branchRows({ branches: [{ name: "a", masked: true }] }, "").rows;
     expect(UI.branchStep(blocked, 0, 1)).toBe(0);
   });
+  test("branchCommandArg (Stage 3.2c): nothing opens the picker, a name switches, -c / --create makes one; other options are usage", () => {
+    expect(UI.branchCommandArg("")).toEqual({ open: true });
+    expect(UI.branchCommandArg("  ")).toEqual({ open: true });
+    expect(UI.branchCommandArg(undefined)).toEqual({ open: true });
+    expect(UI.branchCommandArg("dev")).toEqual({ name: "dev", create: false });
+    expect(UI.branchCommandArg(" feature/x ")).toEqual({ name: "feature/x", create: false });
+    expect(UI.branchCommandArg("my fix")).toEqual({ name: "my-fix", create: false }); // (as the picker: spaces become dashes)
+    expect(UI.branchCommandArg("-c topic")).toEqual({ name: "topic", create: true });
+    expect(UI.branchCommandArg("--create  new  thing")).toEqual({ name: "new-thing", create: true });
+    for (const a of ["-c", "--create", "-c   ", "-x dev", "-cdev", "--force dev", "-"]) expect([a, UI.branchCommandArg(a)]).toEqual([a, { usage: true }]);
+  });
+  test("branchTrack (Stage 3.2c): the upstream line's text key by ahead / behind; none without an upstream", () => {
+    const at = (ahead: number, behind: number) => UI.branchTrack({ ...LIST, upstream: { name: "origin/main", ahead, behind } });
+    expect(at(0, 0)).toEqual({ key: "branch.trackEven", params: { upstream: "origin/main", ahead: 0, behind: 0 } });
+    expect(at(2, 0)?.key).toBe("branch.trackAhead");
+    expect(at(0, 3)?.key).toBe("branch.trackBehind");
+    expect(at(2, 3)).toEqual({ key: "branch.trackBoth", params: { upstream: "origin/main", ahead: 2, behind: 3 } });
+    expect(UI.branchTrack(LIST)).toBeNull();
+    expect(UI.branchTrack(null)).toBeNull();
+    expect(UI.branchTrack({ upstream: { name: "o/m", ahead: "1", behind: 0 } })).toBeNull(); // (malformed: nothing shown)
+  });
+  test("/branch is a slash command: an entry with an argument for an open session; parsed like the others", () => {
+    expect(UI.COMMANDS.find((c: any) => c.name === "branch")).toEqual({ name: "branch", args: true, session: true });
+    expect(UI.parseCommand("/branch")).toMatchObject({ name: "branch", arg: "" });
+    expect(UI.parseCommand("/branch -c topic")).toMatchObject({ name: "branch", arg: "-c topic" });
+    expect(UI.COMMANDS.at(-1).name).toBe("help"); // (registered before help)
+  });
   test("texts: the error codes, the notes and the picker's lines in every language (placeholders filled)", () => {
     for (const l of I18N_LOCALES) withLocale(l, () => {
       for (const [code, params] of [["branch_unavailable", {}], ["bad_branch", {}], ["no_such_branch", {}], ["branch_exists", {}], ["branch_in_use", {}], ["uncommitted_changes", { count: 2 }], ["sessions_busy", { busy: 1 }]] as const) {
@@ -71,6 +100,14 @@ describe("lib.d/branch.js", () => {
       expect(UI.requestErrorText("switch_failed", "git said no", {})).toBe("git said no"); // git's own (masked) words
       for (const k of ["branch.shared", "branch.dirty", "branch.more"]) expect(I18N.t(k, { count: 3 })).toContain("3");
       expect(I18N.t("branch.create", { name: "x", from: "main" })).toContain("main");
+      for (const k of ["branch.trackEven", "branch.trackAhead", "branch.trackBehind", "branch.trackBoth"]) {
+        const text = I18N.t(k, { upstream: "origin/main", ahead: 4, behind: 5 });
+        expect([l, k, text.includes("origin/main"), /[{}]/.test(text)]).toEqual([l, k, true, false]);
+        if (k === "branch.trackAhead" || k === "branch.trackBoth") expect(text).toContain("4");
+        if (k === "branch.trackBehind" || k === "branch.trackBoth") expect(text).toContain("5");
+      }
+      expect(I18N.t("branch.cmdNoSuch", { name: "nope" })).toContain("/branch -c nope");
+      expect(I18N.t("branch.cmdSame", { branch: "dev" })).toContain("dev");
       expect(I18N.t("note.branch_switched_by", { from: "a", to: "b", session: "9" })).toContain("9");
       for (const k of Object.keys(LOCALES.en).filter((k) => k.startsWith("branch."))) expect([l, k, typeof LOCALES[l][k]]).toEqual([l, k, "string"]);
     });
@@ -122,7 +159,8 @@ describe("app.d/branch.js and css.d/branch.css (sources)", () => {
     const pick = fnBody(app, "pickBranch");
     expect(pick).toContain("if (r.block) { bp.error = t(r.block.key, r.block.params);");
     expect(pick).toContain('{ name: r.name, create: true }');
-    expect(pick).toContain('method: "POST"');
+    expect(pick).toContain("res = await postBranch(sid, body)");
+    expect(app).toContain('const postBranch = (sid, body) => api(window.PiaynLib.branchesUrl(sid), { method: "POST", body: JSON.stringify(body) });');
     expect(pick).toContain('t("branch.failed", { error: requestErrorText(err.code, err.message, err.params) })');
     // the refusal stays while the list is read again (only typing or the next pick clears it)
     expect(pick).toContain("void loadBranches({ keepError: true })");
@@ -130,13 +168,38 @@ describe("app.d/branch.js and css.d/branch.css (sources)", () => {
     expect(load).toContain("if (!keepError) bp.error = null;");
     expect(load).not.toMatch(/^\s*bp\.error = null;/m);
     // a branch past the list's first ones offered as new: branch_exists, so it is switched to
-    expect(pick).toContain('if (body.create && err.code === "branch_exists" && bp && bp.list && bp.list.more > 0) res = await post({ name: body.name });');
-    // a worktree session's answer carries its row: the lists name the branch its worktree is on now
-    expect(pick).toContain("if (res.session)");
-    expect(pick).toContain("patchProjLists(sid, res.session)");
+    expect(pick).toContain('if (body.create && err.code === "branch_exists" && bp && bp.list && bp.list.more > 0) res = await postBranch(sid, { name: body.name });');
+    // a worktree session's answer carries its row: the lists name the branch its worktree is on now (the picker's and
+    // /branch's switches both)
+    expect(pick).toContain("branchSwitched(sid, res);");
+    const done = fnBody(app, "branchSwitched");
+    expect(done).toContain("if (res.session)");
+    expect(done).toContain("patchProjLists(sid, res.session)");
+    expect(done).toContain('notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info")');
   });
   test("a long branch name shows whole: it wraps on a phone and has its title", () => {
     expect(fnBody(app, "renderBranchPicker")).toContain("name.title = b.name;");
     expect(cssSource()).toContain(".bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; }");
+  });
+  test("/branch's runner (Stage 3.2c): usage and no branch here are info notices; no name opens the picker; a name POSTs through the picker's route", () => {
+    const run = commandRunner(app, "branch");
+    expect(run.startsWith('App.command("branch", async (arg, sid) => {')).toBe(true);
+    expect(run).toContain("const c = window.PiaynLib.branchCommandArg(arg);");
+    expect(run).toContain('if (c.usage) return () => t("branch.cmdUsage");');
+    expect(run).toContain('if (c.open) { if (!branchPickable()) return () => t("branch.cmdUnavailable"); openBranchPicker(); return; }');
+    expect(run).toContain("await postBranch(sid, c.create ? { name: c.name, create: true } : { name: c.name })");
+    // a typed name that is no branch says how to make it (never made implicitly)
+    expect(run).toContain('if (err.code === "no_such_branch") err.why = () => t("branch.cmdNoSuch", { name: c.name }); throw err;');
+    expect(run).toContain('if (!res.changed) return () => t("branch.cmdSame", { branch: res.branch });');
+    expect(run).toContain("branchSwitched(sid, res);");
+    // runCommand shows err.why for a refusal (cmd.failed)
+    expect(fnBody(app, "runCommand")).toContain("const why = err.why || ");
+  });
+  test("the upstream line (Stage 3.2c): only on the current branch's row, its own class that wraps, the hint as its title", () => {
+    const render = fnBody(app, "renderBranchPicker");
+    expect(render).toContain("const track = b.current ? window.PiaynLib.branchTrack(L) : null;");
+    expect(render).toContain('el("span", "ln-detail bp-track", t(track.key, track.params))');
+    expect(render).toContain('line.title = t("branch.trackHint")');
+    expect(cssSource()).toContain(".bp-opt .bp-track{ white-space:normal; overflow-wrap:anywhere; }");
   });
 });

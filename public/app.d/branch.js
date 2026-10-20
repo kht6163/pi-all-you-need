@@ -5,6 +5,8 @@
 // POSTs the switch; the server writes the transcript note (the model sees it) and every open stream brings the new
 // branch to the pill. A session without a worktree switches the project folder: the picker says how many other sessions
 // work there. Esc, Back, the backdrop and Close close it (an overlay: App.overlay); rows: lib.d/branch.js branchRows.
+// Stage 3.2c: the current branch's row shows its upstream and ahead / behind (GET's upstream, local refs only), and the
+// "/branch [name | -c name]" slash command opens it or switches without it (App.command below).
 let bp = null; // { sid, opener, list, error, rows, i, seq, working, busy, branch } while the picker shows
 
 /** The picker's DOM, built once at load (no HTML parsing): a modal like the launcher's, outside #app (made inert). */
@@ -118,6 +120,8 @@ function renderBranchPicker() {
       body.append(name);
       const detail = r.block ? t(r.block.key, r.block.params) : [b.subject || "", b.at ? window.PiaynLib.relTime(b.at) : ""].filter(Boolean).join(" · ");
       if (detail) body.append(el("span", "ln-detail", detail));
+      const track = b.current ? window.PiaynLib.branchTrack(L) : null; // its upstream, as of the last fetch (Stage 3.2c)
+      if (track) { const line = el("span", "ln-detail bp-track", t(track.key, track.params)); line.title = t("branch.trackHint"); body.append(line); }
       if (b.current) li.classList.add("bp-current");
       if (r.block) { li.classList.add("bp-blocked"); li.setAttribute("aria-disabled", "true"); }
     }
@@ -188,6 +192,18 @@ function closeBranchPicker(refocus) {
   if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
 App.overlay("branch-picker", { close: () => closeBranchPicker(), closeOn: { login: 55, hashchange: 25, "open:overlay": 15, "open:launcher": 35, "open:settings": 35 } });
+/** POSTs a switch of session sid's folder: body {name, create?} (src/features/branches.ts); throws a refusal. */
+const postBranch = (sid, body) => api(window.PiaynLib.branchesUrl(sid), { method: "POST", body: JSON.stringify(body) });
+/** A switch answered: a worktree session's row names the branch its worktree is on now; the notice says what happened. */
+function branchSwitched(sid, res) {
+  if (res.session) {
+    sessionWorktrees[sid] = res.session.worktree;
+    for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === sid); if (i >= 0) list[i] = res.session; }
+    patchProjLists(sid, res.session);
+    renderSessions();
+  }
+  notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info");
+}
 /** Picks row i: the current branch closes it, a blocked one says why, another one or a new name switches. */
 async function pickBranch(i) {
   const r = bp && bp.rows[i];
@@ -199,18 +215,11 @@ async function pickBranch(i) {
   bp.error = null;
   renderBranchPicker();
   try {
-    const post = (b) => api(window.PiaynLib.branchesUrl(sid), { method: "POST", body: JSON.stringify(b) });
     let res;
     // a branch past the list's first ones (more) shows as a new name: it exists, so it is switched to
-    try { res = await post(body); } catch (err) { if (body.create && err.code === "branch_exists" && bp && bp.list && bp.list.more > 0) res = await post({ name: body.name }); else throw err; }
-    if (res.session) { // a worktree session: its row names the branch its worktree is on now
-      sessionWorktrees[sid] = res.session.worktree;
-      for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === sid); if (i >= 0) list[i] = res.session; }
-      patchProjLists(sid, res.session);
-      renderSessions();
-    }
+    try { res = await postBranch(sid, body); } catch (err) { if (body.create && err.code === "branch_exists" && bp && bp.list && bp.list.more > 0) res = await postBranch(sid, { name: body.name }); else throw err; }
     if (bp && bp.sid === sid) closeBranchPicker(true);
-    notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info");
+    branchSwitched(sid, res);
   } catch (err) {
     if (!bp || bp.sid !== sid) return;
     bp.working = false;
@@ -219,6 +228,22 @@ async function pickBranch(i) {
     void loadBranches({ keepError: true }); // (what refused it may have changed: uncommitted files, another worktree; the refusal stays)
   }
 }
+/**
+ * "/branch" (Stage 3.2c; decisions D89): with nothing after it, the picker (as the pill); "/branch <name>" switches the
+ * folder to that local branch and "/branch -c <name>" makes it from HEAD and switches (lib.d branchCommandArg), through
+ * the picker's route and rules (the folder: its worktree or the project root; busy, uncommitted changes, in use: 409).
+ * Already on it, or no branch here: an info notice, the text stays.
+ */
+App.command("branch", async (arg, sid) => {
+  const c = window.PiaynLib.branchCommandArg(arg);
+  if (c.usage) return () => t("branch.cmdUsage");
+  if (c.open) { if (!branchPickable()) return () => t("branch.cmdUnavailable"); openBranchPicker(); return; }
+  let res;
+  try { res = await postBranch(sid, c.create ? { name: c.name, create: true } : { name: c.name }); }
+  catch (err) { if (err.code === "no_such_branch") err.why = () => t("branch.cmdNoSuch", { name: c.name }); throw err; }
+  if (!res.changed) return () => t("branch.cmdSame", { branch: res.branch });
+  branchSwitched(sid, res);
+});
 /** The open session's state: its busy line, and the list again when its branch changed (another tab, the agent). */
 function syncBranchPicker(state) {
   if (!bp || bp.sid !== current) return;
