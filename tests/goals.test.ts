@@ -252,8 +252,11 @@ describe("a restart during a check", () => {
 
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
-// (as tests/plan.test.ts) a stub server; checks time out after 3 s; the server knows SECRET as PIAYN_STUB_SECRET
-const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "3000" };
+// (as tests/plan.test.ts) a stub server; the server knows SECRET as PIAYN_STUB_SECRET. Checks time out after 60 s, so a
+// slow sandbox start under load is never taken for a timeout (the Stop and restart tests); only the timeout test, last
+// before the 404 one, restarts the server with a 3 s limit (3.0j)
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "60000" };
+const SHORT_ENV = { ...SERVER_ENV, PIAYN_GOAL_TIMEOUT_MS: "3000" };
 
 describe("goals over HTTP (the check in the project's sandbox)", () => {
   const home = join(tmp, "home");
@@ -269,15 +272,22 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
   };
   const post = (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: s.base, "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
   const get = (path: string) => call(path);
-  async function idle(): Promise<any> {
-    let st: any = {};
-    for (let i = 0; i < 600; i++) {
-      st = (await get(`/api/sessions/${sid}/state`)).j;
-      if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st;
-      await Bun.sleep(50);
+  /**
+   * Polls `probe` every 20 ms until `ok` holds for its value, then returns it; throws (with `what`) after `ms`. A deadline,
+   * not a count of polls: under a parallel run each /state request is slower, and a count would shrink the wait (3.0j).
+   * `ms` stays below the timeout of every test that calls it, so a hang fails with `what` and no poll outlives its test.
+   */
+  async function until<T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 30000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await probe();
+      if (ok(v)) return v;
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await Bun.sleep(20);
     }
-    throw new Error("session did not settle");
   }
+  const state = async () => (await get(`/api/sessions/${sid}/state`)).j;
+  const idle = () => until("the session to settle", state, (st: any) => !st.busy && !(st.items ?? []).some((x: any) => x.queued));
   const goalNotes = (st: any) => st.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));
 
   test("start, a project and a session", async () => {
@@ -309,12 +319,12 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
         }
       } catch {}
     })();
-    for (let i = 0; i < 100 && !seen.length; i++) await Bun.sleep(50);
+    await until("the stream's first state", () => seen.length, (n) => n > 0);
     expect("goal" in seen[seen.length - 1]).toBe(false);
     let r = await post(`/api/sessions/${sid}/goal`, { command: "  exit 1  " });
     expect([r.status, r.j.ok, r.j.goal?.command, r.j.goal?.tries, r.j.goal?.max, r.j.session?.goal]).toEqual([200, true, "exit 1", 0, 5, true]);
     expect((await get(`/api/sessions/${sid}/state`)).j.goal).toMatchObject({ command: "exit 1", tries: 0, max: 5 });
-    for (let i = 0; i < 100 && !seen[seen.length - 1].goal; i++) await Bun.sleep(50);
+    await until("the stream's goal", () => seen[seen.length - 1].goal, Boolean);
     expect(seen[seen.length - 1].goal).toMatchObject({ command: "exit 1" });
     expect((await get("/api/sessions")).j.sessions.find((x: any) => x.id === sid)?.goal).toBe(true);
     for (const [body, status, code] of [[{}, 400, "bad_goal"], [{ command: "" }, 400, "bad_goal"], [[], 400, "bad_goal"], ["null", 400, "bad_goal"], [{ command: `echo ${SECRET}` }, 400, "goal_secret"], [{ command: "x".repeat(2001) }, 413, "text_too_long"]] as const) {
@@ -324,7 +334,7 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     expect((await call(`/api/sessions/${sid}/goal`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clear: true }) })).status).toBe(403); // no Origin
     r = await post(`/api/sessions/${sid}/goal`, { clear: true });
     expect([r.status, r.j.changed, "goal" in r.j.session]).toEqual([200, true, false]);
-    for (let i = 0; i < 100 && seen[seen.length - 1].goal; i++) await Bun.sleep(50);
+    await until("the stream's goal gone", () => seen[seen.length - 1].goal, (g) => !g);
     expect("goal" in seen[seen.length - 1]).toBe(false);
     expect((await post(`/api/sessions/${sid}/goal`, { clear: true })).j.changed).toBe(false);
     ac.abort();
@@ -332,7 +342,7 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     expect(s.log()).toContain(`session ${sid} goal set (6 characters)`);
     expect(s.log()).not.toContain(SECRET);
     expect(goalNotes(await idle()).map((n: any) => n.code)).toEqual(["goal_set", "goal_dropped"]);
-  }, 40000);
+  }, 60000);
 
   test("the check runs in the project's folder: fails once (its output masked), then passes", async () => {
     writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
@@ -351,19 +361,13 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     expect(s.log()).toContain(`session ${sid} goal met after 2 check(s)`);
   }, 60000);
 
-  test("a check that does not finish is killed at the timeout and counts as failed", async () => {
-    expect((await post(`/api/sessions/${sid}/goal`, { command: "test -f slow || { touch slow; sleep 60; }" })).status).toBe(200);
-    expect((await post(`/api/sessions/${sid}/messages`, { text: "go" })).status).toBe(202);
-    const ns = goalNotes(await idle()).slice(-2);
-    expect(ns.map((n: any) => n.code)).toEqual(["goal_failed", "goal_met"]);
-    expect([ns[0].params.code, ns[0].output]).toEqual([-1, "It did not finish within 3 second(s)."]);
-  }, 60000);
-
   test("Stop during a check: killed at once, the goal dropped", async () => {
-    expect((await post(`/api/sessions/${sid}/goal`, { command: "sleep 60" })).status).toBe(200);
+    // the command marks that it runs: `checking` is set before the sandbox starts, and a kill inside bwrap's own
+    // startup can miss the command (docs/testing-ops.md, 3.0j); Stop comes once the command really runs
+    expect((await post(`/api/sessions/${sid}/goal`, { command: "touch stop-started; sleep 60" })).status).toBe(200);
     expect((await post(`/api/sessions/${sid}/messages`, { text: "go" })).status).toBe(202);
-    let st: any = {};
-    for (let i = 0; i < 200 && !st.goal?.checking; i++) { st = (await get(`/api/sessions/${sid}/state`)).j; await Bun.sleep(25); }
+    await until("the check to run", () => existsSync(join(P, "stop-started")), Boolean);
+    let st: any = await state();
     expect(st.goal?.checking).toBeNumber();
     const t0 = Date.now();
     expect((await post(`/api/sessions/${sid}/abort`, {})).status).toBe(200);
@@ -373,28 +377,41 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     expect(goalNotes(st).slice(-1).map((n: any) => n.code)).toEqual(["goal_dropped"]);
     expect(st.items.some((i: any) => i.type === "note" && i.code === "goal_failed" && i.params?.code === -1 && i.entryId > ((goalNotes(st).at(-2) ?? {}).entryId ?? 0))).toBe(false);
     expect(s.log()).toContain(`session ${sid} goal dropped by Stop`);
-  }, 60000);
+  }, 90000);
 
   test("a server restart during a check: not run again, the agent is told it was cut off", async () => {
     // each run is counted; it hangs until the restart, then passes
     writeFileSync(join(P, "count.sh"), "echo run >> runs.txt; test -f restarted || sleep 60\n");
     expect((await post(`/api/sessions/${sid}/goal`, { command: "bash count.sh" })).status).toBe(200);
     expect((await post(`/api/sessions/${sid}/messages`, { text: "go" })).status).toBe(202);
-    let st: any = {};
-    for (let i = 0; i < 200 && !st.goal?.checking; i++) { st = (await get(`/api/sessions/${sid}/state`)).j; await Bun.sleep(25); }
+    // the restart comes once the command runs (its line in runs.txt), not at `checking` alone (see the Stop test)
+    await until("the check to run", () => existsSync(join(P, "runs.txt")) && readFileSync(join(P, "runs.txt"), "utf8"), (t) => t === "run\n");
+    let st: any = await state();
     expect(st.goal?.checking).toBeNumber();
     await s.stop();
     writeFileSync(join(P, "restarted"), ""); // (the next check passes at once)
     s = await startServer({ home, env: SERVER_ENV });
-    st = await idle();
+    // settled with this goal's outcome (not a /state read before the resumed run shows as busy)
+    const since = (st: any) => { const c = goalNotes(st).map((n: any) => n.code); return c.slice(c.lastIndexOf("goal_set")); };
+    st = await until("the resumed run to settle", state, (st: any) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && since(st).length >= 3);
     const ns = goalNotes(st).slice(-2);
     expect(ns.map((n: any) => n.code)).toEqual(["goal_cut_off", "goal_met"]);
     expect(ns[0].params).toMatchObject({ tries: 1, max: 5 });
     // one run before the restart (cut off), one for the answer after it: the cut-off check did not run again
     expect(readFileSync(join(P, "runs.txt"), "utf8")).toBe("run\nrun\n");
     // since this goal was set: no failed check (the killed one is not counted as one)
-    const since = goalNotes(st).map((n: any) => n.code);
-    expect(since.slice(since.lastIndexOf("goal_set"))).toEqual(["goal_set", "goal_cut_off", "goal_met"]);
+    expect(since(st)).toEqual(["goal_set", "goal_cut_off", "goal_met"]);
+  }, 90000);
+
+  test("a check that does not finish is killed at the timeout and counts as failed", async () => {
+    // the server again, with checks timing out after 3 s
+    await s.stop();
+    s = await startServer({ home, env: SHORT_ENV });
+    expect((await post(`/api/sessions/${sid}/goal`, { command: "test -f slow || { touch slow; sleep 60; }" })).status).toBe(200);
+    expect((await post(`/api/sessions/${sid}/messages`, { text: "go" })).status).toBe(202);
+    const ns = goalNotes(await idle()).slice(-2);
+    expect(ns.map((n: any) => n.code)).toEqual(["goal_failed", "goal_met"]);
+    expect([ns[0].params.code, ns[0].output]).toEqual([-1, "It did not finish within 3 second(s)."]);
   }, 90000);
 
   test("a deleted session: 404", async () => {
