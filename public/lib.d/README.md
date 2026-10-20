@@ -14,7 +14,7 @@ registries take entries through the exported `registerCommand`, `registerErrors`
   const t = (key, params) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
   /** … */
   function myHelper(x) { return t("my.key", { x }); }
-  api.registerCommand({ name: "mine", args: true, session: true });
+  api.registerCommand({ name: "mine", args: true, session: true }); // its runner: App.command("mine", …) in app.d (Stage 3.2b)
   api.registerErrors({ my_code: "err.my_code" });
   Object.assign(api, { myHelper });
 })(typeof window !== "undefined" ? window : globalThis);

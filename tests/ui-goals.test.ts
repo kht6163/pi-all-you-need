@@ -72,7 +72,7 @@ describe("goals in the page", () => {
     expect(fnBody(app, "editGoal")).toContain("(await api(`/api/sessions/${id}/state`)).goal");
     expect(fnBody(app, "editGoal")).toContain("if (g && text.trim() === g.command) return;");
     expect(menuEntry(app, "sessionMenu", "goal")).toBe('(menu) => menu.item({ act: "goal", icon: "target", label: "menu.goal", run: (s) => editGoal(s.id) })');
-    expect(app).toContain("until: async (arg, sid) => {");
+    expect(app).toContain('\nApp.command("until", async (arg, sid) => {\n');
     expect(app).toContain('$("goal-chip").onclick = () => { if (current) editGoal(current); };');
     // switching sessions hides it until the new state arrives
     expect(app.split('$("goal-chip").hidden = true;').length).toBe(3);

@@ -51,6 +51,11 @@ Object.assign(App, window.PiaynLib.sseRegistry());
 // route), "settings" (showSettings), "open:<what>" (an opener: "open:menu", "open:overlay", "open:ctx-dialog",
 // "open:launcher", "open:picker", "open:settings"). Back and Esc stay with backStack (the newest layer only).
 Object.assign(App, window.PiaynLib.overlayRegistry());
+// Slash command runners (Stage 3.2b; lib.js commandRegistry): what "/<name>" does, registered once next to the command's
+// code with App.command("<name>", (arg, sid) => ...) at the top level, its first line at column 0 (the body may go on);
+// the command's entry (name, args, session; the popup's list) is lib's registerCommand. runCommand runs
+// App.commandRun(name). A name registered twice throws; tests/ui-commands.test.ts pairs the runners with COMMANDS.
+Object.assign(App, window.PiaynLib.commandRegistry());
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
@@ -2923,62 +2928,61 @@ function commandModelMenu(q) {
 /** A request that failed (the error text function the context dialogs' requests return) as a thrown error. */
 async function orThrow(p) { const why = await p; if (why) throw Object.assign(new Error("failed"), { why }); }
 /**
- * What each command does, with its argument ("" for none) and the open session's id. It returns nothing when done,
- * a function giving the text of why it did nothing (an info notice; the text stays in the box), or throws when a
- * request failed (its `why` text, else the request's error).
+ * What each command does (Stage 3.2b: App.command registrations, lib.js commandRegistry; COMMAND_RUN before), with its
+ * argument ("" for none) and the open session's id. It returns nothing when done, a function giving the text of why it
+ * did nothing (an info notice; the text stays in the box), or throws when a request failed (its `why` text, else the
+ * request's error). A feature's command registers its runner next to its own code (an app.d fragment too).
  */
-const COMMAND_RUN = {
-  compact: (arg, sid) => orThrow(runCompact(sid, arg)),
-  reset: (arg, sid) => orThrow(runReset(sid, arg)),
-  instructions: (arg, sid) => editInstructions(sid),
-  model: async (arg, sid) => {
-    if (!arg) { commandModelMenu(""); return; }
-    if (chipRef().pinned) return () => t("cmd.modelPinned");
-    if (arg.toLowerCase() === "default") { await commandModel(sid, { follow: true }); notice(() => t("cmd.modelFollow"), "info"); return; }
-    const rows = await loadModels();
-    const c = chipRef(), found = matchModels(rows, arg, c.ref && c.ref.provider);
-    if (!found.length) return () => t("cmd.noModel", { query: arg });
-    if (found.length > 1) { commandModelMenu(arg); return; } // several: the menu, searching for them
-    const ref = { provider: found[0].provider, modelId: found[0].id };
-    await commandModel(sid, ref);
-    renderChip();
-    notice(() => t("cmd.modelSet", { model: modelRefLabel(ref, modelRows) }), "info");
-  },
-  thinking: async (arg, sid) => {
-    if (!arg) { commandModelMenu(""); return; }
-    const c = chipRef();
-    if (c.pinned) return () => t("cmd.modelPinned");
-    const rows = await loadModels(), m = findModel(c.ref);
-    const levels = m && m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
-    const label = modelRefLabel(c.ref, rows);
-    if (!c.ref || levels.length < 2) return () => t("cmd.noThinking", { model: label });
-    const level = thinkingFor(levels, arg);
-    if (!level) return () => t("cmd.badLevel", { levels: levels.join(", ") });
-    await commandModel(sid, { provider: c.ref.provider, modelId: c.ref.modelId, thinkingLevel: level });
-    renderChip();
-    notice(() => t("cmd.thinkingSet", { level: thinkingLabel(level) }), "info");
-  },
-  stop: () => { if (!busy && !compacting && !queuedCount) return () => t("cmd.notWorking"); stop(); },
-  changes: (arg, sid) => { openChanges(sid); },
-  plan: async (arg, sid) => {
-    const on = planToggle(arg, planOn(sid));
-    if (on === null) return () => t("cmd.planArgs");
-    await setPlan(sid, on);
-  },
-  // /until <command>: set the goal; /until alone opens the goal editor (its current command, or empty)
-  until: async (arg, sid) => {
-    if (!String(arg ?? "").trim()) { editGoal(sid); return; }
-    await postGoal(sid, { command: arg });
-  },
-  // /schedule <when> <message>: set one up; /schedule alone opens the session's list of scheduled messages
-  schedule: async (arg, sid) => {
-    if (!String(arg ?? "").trim()) { editSchedules(sid); return; }
-    await postSchedule(sid, arg);
-  },
-  export: (arg, sid) => exportSession(knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }),
-  // the popup lists them all, with what they do (without a session too: those needing one are marked off)
-  help: () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: "" }); },
-};
+App.command("compact", (arg, sid) => orThrow(runCompact(sid, arg)));
+App.command("reset", (arg, sid) => orThrow(runReset(sid, arg)));
+App.command("instructions", (arg, sid) => editInstructions(sid));
+App.command("model", async (arg, sid) => {
+  if (!arg) { commandModelMenu(""); return; }
+  if (chipRef().pinned) return () => t("cmd.modelPinned");
+  if (arg.toLowerCase() === "default") { await commandModel(sid, { follow: true }); notice(() => t("cmd.modelFollow"), "info"); return; }
+  const rows = await loadModels();
+  const c = chipRef(), found = matchModels(rows, arg, c.ref && c.ref.provider);
+  if (!found.length) return () => t("cmd.noModel", { query: arg });
+  if (found.length > 1) { commandModelMenu(arg); return; } // several: the menu, searching for them
+  const ref = { provider: found[0].provider, modelId: found[0].id };
+  await commandModel(sid, ref);
+  renderChip();
+  notice(() => t("cmd.modelSet", { model: modelRefLabel(ref, modelRows) }), "info");
+});
+App.command("thinking", async (arg, sid) => {
+  if (!arg) { commandModelMenu(""); return; }
+  const c = chipRef();
+  if (c.pinned) return () => t("cmd.modelPinned");
+  const rows = await loadModels(), m = findModel(c.ref);
+  const levels = m && m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
+  const label = modelRefLabel(c.ref, rows);
+  if (!c.ref || levels.length < 2) return () => t("cmd.noThinking", { model: label });
+  const level = thinkingFor(levels, arg);
+  if (!level) return () => t("cmd.badLevel", { levels: levels.join(", ") });
+  await commandModel(sid, { provider: c.ref.provider, modelId: c.ref.modelId, thinkingLevel: level });
+  renderChip();
+  notice(() => t("cmd.thinkingSet", { level: thinkingLabel(level) }), "info");
+});
+App.command("stop", () => { if (!busy && !compacting && !queuedCount) return () => t("cmd.notWorking"); stop(); });
+App.command("changes", (arg, sid) => { openChanges(sid); });
+App.command("plan", async (arg, sid) => {
+  const on = planToggle(arg, planOn(sid));
+  if (on === null) return () => t("cmd.planArgs");
+  await setPlan(sid, on);
+});
+// /until <command>: set the goal; /until alone opens the goal editor (its current command, or empty)
+App.command("until", async (arg, sid) => {
+  if (!String(arg ?? "").trim()) { editGoal(sid); return; }
+  await postGoal(sid, { command: arg });
+});
+// /schedule <when> <message>: set one up; /schedule alone opens the session's list of scheduled messages
+App.command("schedule", async (arg, sid) => {
+  if (!String(arg ?? "").trim()) { editSchedules(sid); return; }
+  await postSchedule(sid, arg);
+});
+App.command("export", (arg, sid) => exportSession(knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }));
+// the popup lists them all, with what they do (without a session too: those needing one are marked off)
+App.command("help", () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: "" }); });
 /** Runs a parsed command typed as `typed`; the box is emptied when it worked and still holds that text. */
 async function runCommand(cmd, typed) {
   closeCommands();
@@ -2988,7 +2992,7 @@ async function runCommand(cmd, typed) {
   // a message (or another command) is still being sent: /stop stops at once, the others say to wait
   if (sending) {
     if (cmd.name !== "stop") { notice(() => t("cmd.busy", { name: cmd.name }), "info"); return; }
-    const not = COMMAND_RUN.stop(cmd.arg, sid);
+    const not = App.commandRun("stop")(cmd.arg, sid);
     if (not) notice(not, "info"); else clearCommandText(sid, typed);
     return;
   }
@@ -2996,7 +3000,7 @@ async function runCommand(cmd, typed) {
   syncComposer();
   clearNotice();
   let not = null;
-  try { not = await COMMAND_RUN[cmd.name](cmd.arg, sid); }
+  try { not = await App.commandRun(cmd.name)(cmd.arg, sid); }
   catch (err) {
     // (a 401 shows the login form instead)
     if (err.message !== "unauthorized" || err.code) { const why = err.why || (() => requestErrorText(err.code, err.message, err.params)); notice(() => t("cmd.failed", { name: cmd.name, error: why() })); }

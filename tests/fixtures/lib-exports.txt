@@ -48,6 +48,7 @@ checkSession
 codeBlock
 commandOfItem
 commandQuery
+commandRegistry
 commandText
 commandTyped
 compactTarget

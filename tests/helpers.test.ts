@@ -14,7 +14,7 @@ import { loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { client, waitReply } from "./helpers/http.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
+import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { findChrome, snapWrapped } from "./helpers/browser.ts";
@@ -113,6 +113,26 @@ describe("source", () => {
     expect(missingFrom(["a", "c", "b"], ["a", "b", "c"])).toEqual(["c"]); // c only before b
     expect(missingFrom(["a", "c"], ["a", "b", "c"])).toEqual(["b", "c"]); // the rest from the first miss
     expect(missingFrom([[1, "a"], [2, "b"]], [[2, "b"]], (x, y) => x[0] === y[0] && x[1] === y[1])).toEqual([]);
+  });
+  test("commandRunner (Stage 3.2b): one line when it closes there, else up to the next line starting with });", () => {
+    const src = [
+      'App.command("sample", (arg, sid) => f(sid)); // a note',
+      'App.command("sample-open", async (arg, sid) => { await f(); // a note',
+      '  g(sid);',
+      '});',
+      'App.command("sample-str", () => notice("{ not a brace"));',
+      'App.command("sample-last", () => {',
+      '  h();',
+      '});',
+    ].join("\n"); // (no newline at the end)
+    expect(commandRegs(src).map((r) => r.name)).toEqual(["sample", "sample-open", "sample-str", "sample-last"]);
+    expect(commandRunner(src, "sample")).toBe('App.command("sample", (arg, sid) => f(sid)); // a note');
+    expect(commandRunner(src, "sample-open")).toBe('App.command("sample-open", async (arg, sid) => { await f(); // a note\n  g(sid);\n});');
+    expect(commandRunner(src, "sample-str")).toBe('App.command("sample-str", () => notice("{ not a brace"));');
+    expect(commandRunner(src, "sample-last")).toBe('App.command("sample-last", () => {\n  h();\n});');
+    expect(commandRunner('x();\nApp.command("sample", () => 1);', "sample")).toBe('App.command("sample", () => 1);'); // last line, no "\n"
+    expect(() => commandRunner(src, "nothing")).toThrow("no App.command nothing");
+    expect(() => commandRunner('App.command("sample", () => {\n  h();', "sample")).toThrow("no closing");
   });
 });
 

@@ -46,7 +46,7 @@ if (!CHROME) {
   // load: boot's first request (/api/me) goes through it only when boot starts after the whole script has run.
   const fragPublic = join(tmp, "public");
   const fragments: Record<string, string> = {
-    "lib.d/zz-e2e.js": '"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { e2eLib: () => "lib.d" });\n})(typeof window !== "undefined" ? window : globalThis);\n',
+    "lib.d/zz-e2e.js": '"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { e2eLib: () => "lib.d" });\n  api.registerCommand({ name: "e2e-cmd", args: true, session: true });\n})(typeof window !== "undefined" ? window : globalThis);\n',
     "app.d/zz-e2e.js": '"use strict";\nconst e2eFetches = [];\nconst e2eFetch = window.fetch;\nwindow.fetch = (url, init) => { e2eFetches.push(String(url)); return e2eFetch(url, init); };\n'
       + "const e2eRan = [];\n"
       + "const e2eSse = [];\n"
@@ -68,7 +68,9 @@ if (!CHROME) {
       + 'App.on("sessionClose", (id) => e2eRan.push(`close:${id}:${current}`), 185);\n'
       // (Stage 3.0s: an overlay of the fragment's own, closed on the occasions it names: the login form (after the
       // launcher, at 45), a hash change, an overlay opening; it records the hash and whether the launcher is closed)
-      + 'App.overlay("e2e", { close: () => e2eClosed.push(`${location.hash}:${document.getElementById("launcher").hidden}`), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });\n',
+      + 'App.overlay("e2e", { close: () => e2eClosed.push(`${location.hash}:${document.getElementById("launcher").hidden}`), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });\n'
+      // (Stage 3.2b: a slash command of the fragment's own: its entry from the lib.d fragment, its runner here)
+      + 'App.command("e2e-cmd", (arg, sid) => { e2eRan.push(`cmd:${arg}:${sid}`); });\n',
     "css.d/zz-e2e.css": ':root{--e2e-fragment:"css.d"}\n',
   };
 
@@ -529,6 +531,27 @@ if (!CHROME) {
     await page.eval(`showLogin()`);
     await page.until(`!document.getElementById("login").hidden && document.getElementById("app").hidden`, "the login form");
     expect([(await closed()).slice(seen), await page.eval(`document.getElementById("launcher").hidden`)]).toEqual([[":true"], true]);
+  }, T);
+
+  // Stage 3.2b: slash commands run through the App.command registry: every COMMANDS entry has a runner at run time, a
+  // built-in one (/stop with nothing running: its reason as an info notice, the text kept) and the fragment's own (its
+  // argument and the open session; done: the box empties) run from the composer
+  test("slash command runners (Stage 3.2b): a built-in and a fragment's command run from the composer", async () => {
+    await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
+    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment && !document.getElementById("new").disabled`, "the app with the fragments again");
+    expect(await page.eval(`(() => { const a = App.commandNames().slice().sort(), b = PiaynLib.COMMANDS.map((c) => c.name).sort(); return [JSON.stringify(a) === JSON.stringify(b), a.includes("e2e-cmd"), a.includes("stop")]; })()`)).toEqual([true, true, true]);
+    await page.eval(`document.getElementById("new").click()`);
+    await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "a session open");
+    const csid = await page.eval(`location.hash.slice(1)`) as string;
+    const submit = (v: string) => page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
+    await submit("/stop");
+    const why = await page.eval(`PiaynI18n.t("cmd.notWorking")`);
+    await page.until(`!document.getElementById("notice").hidden && document.getElementById("notice").textContent === ${JSON.stringify(why)}`, "/stop's reason");
+    expect([await page.eval(`document.getElementById("text").value`), await page.eval(`document.getElementById("notice").classList.contains("info")`)]).toEqual(["/stop", true]);
+    await submit("/e2e-cmd hello");
+    await page.until(`window.e2eFragment.ran.includes(${JSON.stringify(`cmd:hello:${csid}`)})`, "the fragment's command");
+    await page.until(`document.getElementById("text").value === ""`, "the box emptied");
+    expect(await page.eval(`window.e2eFragment.fetches.some((u) => u.includes("/messages"))`)).toBe(false);
   }, T);
 
   test("no console errors", () => {

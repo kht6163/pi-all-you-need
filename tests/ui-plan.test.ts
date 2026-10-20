@@ -82,7 +82,7 @@ describe("plan mode texts and wiring", () => {
     expect(app).toContain("JSON.stringify({ approve: true, requestId: uuid() })");
     expect(fnBody(app, "setPlan")).toContain("JSON.stringify({ on })");
     expect(menuEntry(app, "sessionMenu", "plan")).toContain("run: (s) => setPlan(s.id, !planOn(s.id)).catch(() => {})");
-    expect(app).toContain("plan: async (arg, sid) => {");
+    expect(app).toContain('\nApp.command("plan", async (arg, sid) => {\n');
     expect(app).toContain("planKept.set(current, latestAnswerAt(lastState.items));");
     // declared before anything that may call syncHeader
     expect(app.indexOf("const planKept = new Map();")).toBeLessThan(app.indexOf("function syncHeader("));

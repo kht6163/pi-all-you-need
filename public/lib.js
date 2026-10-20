@@ -2511,7 +2511,8 @@
   // is taken only when nothing follows its name ("/stop the server first" is a message too; /instructions takes none
   // either: it opens the editor, so "/instructions are unclear" is a message, not a silent overwrite). Every entry's
   // description is t(`cmd.<name>`), the argument hint of one with `args` t(`cmd.<name>.args`). session: it needs an
-  // open session (the popup leaves it out without one). What each one does is app.js's (COMMAND_RUN).
+  // open session (the popup leaves it out without one). What each one does is its App.command runner (app.js or an
+  // app.d fragment; commandRegistry, Stage 3.2b).
   const COMMANDS = [
     { name: "compact", args: true, session: true },
     { name: "reset", args: true, session: true },
@@ -3274,6 +3275,33 @@
     };
   }
   Object.assign(api, { overlayRegistry });
+
+  /**
+   * What the slash commands do (Stage 3.2b): the command's runner, registered once next to its code with
+   * App.command("<name>", (arg, sid) => ...) at the top level of app.js or a public/app.d fragment, instead of a line in
+   * one shared table (app.js's COMMAND_RUN before). The command itself (its name, args, session) is lib's COMMANDS entry
+   * (registerCommand); tests/ui-commands.test.ts checks that every entry has exactly one runner and every runner an
+   * entry. Returns { command(name, run), commandRun(name), commandNames() }: run(arg, sid) gets the command's argument
+   * ("" for none) and the open session's id, and returns nothing when done, a function giving the text of why it did
+   * nothing, or throws (runCommand in app.js). commandRun gives `name`'s runner, undefined for one nobody registered (a
+   * Map: "constructor" is unknown too). Registering a name twice throws: two features (branches) taking the same command
+   * would otherwise override each other silently.
+   */
+  function commandRegistry() {
+    const runs = new Map(); // name -> run
+    return {
+      command(name, run) {
+        if (typeof name !== "string" || !name) throw new TypeError("command: the name must be a non-empty string");
+        if (runs.has(name)) throw new Error(`command ${name}: registered twice`);
+        if (typeof run !== "function") throw new TypeError(`command ${name}: run must be a function`);
+        runs.set(name, run);
+      },
+      commandRun: (name) => runs.get(name),
+      /** The registered names, in registration order (tests). */
+      commandNames: () => [...runs.keys()],
+    };
+  }
+  Object.assign(api, { commandRegistry });
 
   // ---- appearance, global shortcuts, the Ctrl+K launcher (Stage 2.5u) ----------------------------------------------
   /**

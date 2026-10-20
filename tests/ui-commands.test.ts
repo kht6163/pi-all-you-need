@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { COMMAND_LINE, appSource, commandRegs, commandRunner, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -209,8 +209,7 @@ describe("slash command wiring (source checks)", () => {
     const sc = fnBody(app, "submitCommand");
     expect(sc).toContain("const command = parseCommand(full);");
     expect(sc).toContain("return command ? runCommand(command, value) : false;");
-    const run = app.slice(app.indexOf("const COMMAND_RUN = {"), app.indexOf("async function runCommand("));
-    for (const c of UI.COMMANDS) expect([c.name, run.includes(`\n  ${c.name}: `)]).toEqual([c.name, true]);
+    // (every command has its runner: the App.command test below)
     // the dialogs and the commands share one request each
     expect(app).toContain("submit: (text) => runCompact(id, text),");
     expect(app).toContain("submit: (text) => runReset(id, text),");
@@ -225,7 +224,7 @@ describe("slash command wiring (source checks)", () => {
     expect(clr.indexOf("if (current !== sid) {")).toBeLessThan(clr.indexOf('text.value = "";'));
     // and the popup closes with it (a template list arriving while the command ran may have reopened it on "/name")
     expect(clr.indexOf("closeCommands();")).toBeGreaterThan(clr.indexOf('text.value = "";'));
-    expect(app).toContain("instructions: (arg, sid) => editInstructions(sid),");
+    expect(commandRunner(app, "instructions")).toBe('App.command("instructions", (arg, sid) => editInstructions(sid));');
   });
   test("while a message is being sent: commands are parsed first, /stop runs, the others say why they wait", () => {
     const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
@@ -234,8 +233,47 @@ describe("slash command wiring (source checks)", () => {
     expect(rc).toContain('if (cmd.name !== "stop") { notice(() => t("cmd.busy", { name: cmd.name }), "info"); return; }');
     expect(rc.indexOf("if (sending) {")).toBeLessThan(rc.indexOf("sending = true;"));
   });
+  test("runners (Stage 3.2b): every COMMANDS entry has exactly one App.command and every App.command an entry", () => {
+    // each registration starts at column 0 (the parser misses none: indented, a name not in quotes, ...), after App has
+    // the registry; names are unique (registering them in a real registry would throw on a second one)
+    const all = app.split("\n").filter((l) => l.includes("App.command(") && !/^\s*(\/\/|\/\*|\*)/.test(l)); // (comments left out)
+    const regs = commandRegs(app);
+    expect(regs.length).toBe(all.length);
+    const made = app.indexOf("\nObject.assign(App, window.PiaynLib.commandRegistry());\n");
+    expect(made).toBeGreaterThan(app.indexOf("\nObject.assign(App, window.PiaynLib.overlayRegistry());\n"));
+    expect(app.search(COMMAND_LINE)).toBeGreaterThan(made);
+    expect(app.split("commandRegistry(").length).toBe(2);
+    const reg = UI.commandRegistry();
+    for (const r of regs) reg.command(r.name, () => {});
+    // the pairing, per name (a feature adding a command adds both lines and edits none of these)
+    const entries = names(UI.COMMANDS), runners = regs.map((r) => r.name);
+    for (const n of entries) expect([n, runners.filter((x) => x === n).length]).toEqual([n, 1]);
+    for (const n of runners) expect([n, entries.filter((x) => x === n).length]).toEqual([n, 1]);
+    for (const n of KNOWN) expect(runners).toContain(n);
+    // runCommand runs the registry's runner; the old table is gone
+    const rc = app.slice(app.indexOf("async function runCommand("), app.indexOf("function clearCommandText("));
+    expect(rc).toContain('const not = App.commandRun("stop")(cmd.arg, sid);');
+    expect(rc).toContain("try { not = await App.commandRun(cmd.name)(cmd.arg, sid); }");
+    expect(app).not.toMatch(/COMMAND_RUN\s*[.[={]/);
+  });
+  test("commandRegistry (Stage 3.2b): a runner per name, registration order; a second one, a bad name or a non-function throws", () => {
+    const reg = UI.commandRegistry(), seen: unknown[] = [];
+    expect(reg.commandRun("sample")).toBeUndefined();
+    expect(reg.commandRun("constructor")).toBeUndefined(); // (a Map: no inherited names)
+    reg.command("sample", (arg: string, sid: string) => { seen.push([arg, sid]); return "done"; });
+    reg.command("sample-two", () => {});
+    expect(reg.commandNames()).toEqual(["sample", "sample-two"]);
+    expect(reg.commandRun("sample")("x", "s1")).toBe("done");
+    expect(seen).toEqual([["x", "s1"]]);
+    expect(() => reg.command("sample", () => {})).toThrow("command sample: registered twice");
+    expect(() => reg.command("", () => {})).toThrow("non-empty string");
+    expect(() => reg.command(7 as any, () => {})).toThrow("non-empty string");
+    expect(() => reg.command("sample-three", null)).toThrow("run must be a function");
+    expect(reg.commandNames()).toEqual(["sample", "sample-two"]); // the failed ones left nothing
+    expect(UI.commandRegistry().commandNames()).toEqual([]); // each registry its own
+  });
   test("/help without a session lists every command, the session-only ones marked off", () => {
-    expect(app).toContain("help: () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: \"\" }); },");
+    expect(commandRunner(app, "help")).toBe('App.command("help", () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: "" }); });');
     expect(app).toContain("suggestCommands(q, availableCommands())");
     expect(app).toContain("if (cmdAll) return COMMANDS;\n  const src = commandSource()");
     const ch = app.slice(app.indexOf("function chooseCommand(c)"), app.indexOf("function commandKey(e)"));

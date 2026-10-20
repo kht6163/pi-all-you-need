@@ -85,4 +85,13 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   line at column 0). `selectTab` runs `load()` each time the tab is selected and `catchUp` when the browser tab comes
   back; the launcher lists the tab by itself. A tab registered twice or missing from SETTINGS_TABS / index.html throws
   at load. Example: `app.d/extensions.js`.
+- A slash command of its own (Stage 3.2b), two lines and no app.js edit:
+  `api.registerCommand({ name: "<name>", args: true, session: true });` in the feature's lib.d fragment (the popup's
+  entry: its description `t("cmd.<name>")`, with `args` its hint `t("cmd.<name>.args")`) and
+  `App.command("<name>", async (arg, sid) => { ... });` in its app.d fragment (what it does; the first line at column
+  0, the body may go on). `run(arg, sid)` gets the argument (`""` for none) and the open session's id; it returns
+  nothing when done (the box empties), a function giving the text of why it did nothing (an info notice, the text
+  stays), or throws when a request failed (`cmd.failed`). A name registered twice throws at load;
+  `tests/ui-commands.test.ts` checks that every entry has exactly one runner and every runner an entry (the
+  feature's test checks its line with `commandRunner(appSource(), "<name>")`).
 - The source-check tests read the served bytes (`appSource()` in `tests/helpers/source.ts`), so they see fragments too.
