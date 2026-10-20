@@ -13,8 +13,8 @@
  *   first (one switch at a time per folder), then the session's and every other session's working in that folder (the
  *   project root's; a worktree's owner and its subagents there), in numeric id order, held across the checks, the switch
  *   and every note. Refused while the session works (409 session_busy) and while another session working in that folder
- *   runs (409 sessions_busy {busy}); "works" is an answer running or messages waiting (agent.ts sessionWorking) or a send
- *   gate's own work, a "!" command (agent.ts sendRefusal, Stage 3.2i); the rest of the refusals are src/branches.ts BranchError's. A switch writes a
+ *   runs (409 sessions_busy {busy}); "works" is agent.ts sessionOccupied (Stage 3.3a): an answer running, messages
+ *   waiting or a send gate's own work, a "!" command (Stage 3.2i); the rest of the refusals are src/branches.ts BranchError's. A switch writes a
  *   transcript note with a model message (agent.ts noteBranch) into the session and into every other session working
  *   there (`notified`), so each model's next request knows; the cached heads of every project involved go and every open
  *   stream reads its head again (headsChanged), so the branch pill follows in every tab. In a worktree, its owner's
@@ -22,7 +22,7 @@
  *   and the answer carries the session's new list row (`session`, its worktree filled in for a subagent, whose own meta
  *   has none) and, for a subagent's switch, its owner's (`owner`), so the UI names the new branch in both.
  */
-import { getSession, noteBranch, projectSessions, sendRefusal, sessionRow, sessionWorking, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSubagents, type Agent } from "../agent.ts";
+import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSubagents, type Agent } from "../agent.ts";
 import { BranchError, headLabel, listBranches, switchBranch } from "../branches.ts";
 import { maskAll } from "../mask.ts";
 import type { ProjectSandbox } from "../project-sandbox.ts";
@@ -51,7 +51,13 @@ export type BranchRouteDeps = {
 /** The longest subject a branch row carries. */
 const SUBJECT_MAX = 200;
 
-export function registerBranchRoutes({ sessionRoute, json, log, agent, codedError, folderOf, headsChanged, sharedProjects }: BranchRouteDeps): void {
+/**
+ * The other sessions working in a session's folder (Stage 3.2i; exported for Changes revert, Stage 3.3a): `sharing(f,
+ * except)` gives the project ids involved and the sessions, but `except`, that work in `f` (the project root's, or a
+ * worktree's owner and its subagents there). Every check that must not change a folder under another session's work
+ * asks it (a branch switch, a revert).
+ */
+export function folderSharing(agent: Agent, sharedProjects: BranchRouteDeps["sharedProjects"]): (f: BranchFolder, except: string) => Promise<{ pids: string[]; sessions: any[] }> {
   /**
    * The other sessions that work in the project folder `f.root` (no worktree of their own), not deleted: the project's,
    * and those of every project whose folder is inside it or holds it (projects may nest: the switch changes their files
@@ -81,7 +87,11 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     for (const c of await worktreeSubagents(agent, owner, f.cwd)) if (String(c.id) !== except) sessions.push(c);
     return { pids: [f.pid], sessions };
   };
-  const sharing = (f: BranchFolder, except: string) => f.worktree ? worktreeSessions(f, except) : rootSessions(f, except);
+  return (f, except) => f.worktree ? worktreeSessions(f, except) : rootSessions(f, except);
+}
+
+export function registerBranchRoutes({ sessionRoute, json, log, agent, codedError, folderOf, headsChanged, sharedProjects }: BranchRouteDeps): void {
+  const sharing = folderSharing(agent, sharedProjects);
   // one switch at a time per folder (two sessions of the project root, or two tabs)
   const folderLocks = new Map<string, Promise<unknown>>();
   const oneAtATime = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -100,12 +110,6 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     const take = (i: number): Promise<T> => i === sorted.length ? fn() : withSessionLock(sorted[i]!, () => take(i + 1));
     return take(0);
   };
-  /**
-   * Does the session work in its folder? An answer running or messages waiting (sessionWorking), or a send gate's own
-   * work (a "!" command, src/features/shell.ts: it holds the session lock only while it starts, so the locks alone would
-   * not keep a checkout from changing the files under it).
-   */
-  const working = async (c: any): Promise<boolean> => !!sendRefusal(String(c.id)) || await sessionWorking(c);
   const refusal = (e: unknown, gone: () => Response): Response => {
     if (e instanceof BranchError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
     if (e instanceof SessionGone) return gone();
@@ -154,11 +158,11 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
           if (f.cwd !== f0.cwd || f.worktree !== f0.worktree || f.owner !== f0.owner) return null;
           // a session that came to work there before the locks were held (a new one, a subagent spawned): try again
           if ((await sharing(f, sid)).sessions.some((c) => !locked.has(String(c.id)))) return null;
-          if (await working(conv)) throw new BranchError(409, "session_busy", "the session is working: stop it first");
+          if (await sessionOccupied(conv)) throw new BranchError(409, "session_busy", "the session is working: stop it first");
           const others: any[] = [];
           for (const c of shared.sessions) if (await getSession(agent, String(c.id))) others.push(c);
           let busy = 0;
-          for (const c of others) if (await working(c)) busy++;
+          for (const c of others) if (await sessionOccupied(c)) busy++;
           if (busy) throw new BranchError(409, "sessions_busy", `another session working in ${f.worktree ? "this worktree" : "the project folder"} is running: stop it first`, { busy });
           const r = await switchBranch(f.sb, f.root, f.cwd, { name: body.name, create: body.create === true });
           let notified = 0, owner: any;

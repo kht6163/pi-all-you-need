@@ -311,16 +311,20 @@ describe("over HTTP (stub server)", () => {
     const sw = (id: string, body: unknown) => c.post(`/api/sessions/${id}/branches`, body);
     const branchNotes = async (id: string) => (await state(id)).items.filter((i: any) => i.type === "note" && String(i.code).startsWith("branch_")).map((i: any) => [i.code, i.params]);
     for (const id of [parent, child]) expect((await c.get(`/api/sessions/${id}/branches`)).j).toMatchObject({ folder: "worktree", shared: 1, head: { branch } });
-    // either side busy refuses the other's switch
+    // either side busy refuses the other's switch, and its Changes revert there (Stage 3.3a)
+    writeFileSync(join(wtPath, "rv.txt"), "x\n");
     for (const [busy, other] of [[child, parent], [parent, child]]) {
       await send(busy, `STUB_BASH:sleep 30.${TAG}`);
       await until(busy, (s) => s.busy);
       const refused = await sw(other, { name: "p-topic", create: true });
       expect([refused.status, refused.j.code, refused.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
       expect(headAt(wtPath)).toBe(branch);
+      const rv = await c.post(`/api/sessions/${other}/changes/revert`, { path: "rv.txt" });
+      expect([rv.status, rv.j.code, rv.j.params, existsSync(join(wtPath, "rv.txt"))]).toEqual([409, "sessions_busy", { busy: 1 }, true]);
       expect((await c.post(`/api/sessions/${busy}/abort`, {})).status).toBe(200);
       await until(busy, (s) => !s.busy);
     }
+    expect((await c.post(`/api/sessions/${child}/changes/revert`, { path: "rv.txt" })).j).toMatchObject({ ok: true, kind: "deleted" });
     const made = await sw(child, { name: "c-topic", create: true });
     // its row names the shared worktree's branch (its own meta has none), and its owner's row comes too (Stage 3.2i)
     expect(made.j).toMatchObject({ ok: true, changed: true, created: true, from: branch, branch: "c-topic", notified: 1, session: { id: child, worktree: { branch: "c-topic" } }, owner: { id: parent, worktree: { branch: "c-topic" } } });

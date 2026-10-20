@@ -55,7 +55,7 @@ export type ChangesTarget = { sb: ProjectSandbox; root: string; cwd?: string };
 
 /** A refused or failed request: 400 bad_path, 404 no_such_change, 409 not_revertible {reason}, 500 git_failed. */
 export class ChangesError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, string>) { super(message); }
+  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
 }
 
 /** The most changed files listed (the rest: `more`). */

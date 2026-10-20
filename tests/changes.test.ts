@@ -1,7 +1,8 @@
 // The Changes view over HTTP (Stage 2.5a, src/changes.ts): GET /api/sessions/:id/changes (git status + numstat in the
 // project's sandbox, in the session's folder; the agent's own edits as byPi / piOnly, also outside git), GET
 // /changes/diff?path= (one file's diff, display-masked), POST /changes/revert {path} (restored / deleted, refused while
-// the session works, a transcript note the agent sees), and the parsers / piEdits / sessionEdits (unit). Servers run
+// the session works or runs a "!" command, and while another session working in the same folder does (Stage 3.3a), a
+// transcript note the agent sees), and the parsers / piEdits / sessionEdits (unit). Servers run
 // with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/changes.test.ts
 import { describe, expect, test } from "bun:test";
@@ -9,7 +10,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { parseNumstat, parseStatus, piEdits } from "../src/changes.ts";
 import { sessionEdits, summarize, REVERT_ENTRY_KIND } from "../src/agent.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { bwrapAvailable } from "../src/sandbox.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -96,6 +98,11 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
       await Bun.sleep(50);
     }
     throw new Error("session did not settle");
+  };
+  /** Polls the session's state (20 ms, up to ~6 s) until `ok` holds. */
+  const until = async (id: string, ok: (st: any) => unknown) => {
+    for (let i = 0; i < 300; i++) { const st = (await get(`/api/sessions/${id}/state`)).j; if (ok(st)) return st; await Bun.sleep(20); }
+    throw new Error("the session's state never matched");
   };
   const say = async (id: string, text: string) => { expect((await post(`/api/sessions/${id}/messages`, { text })).status).toBe(202); return idle(id); };
   const tool = (id: string, name: string, args: unknown) => say(id, `STUB_TOOL:${name} ${JSON.stringify(args)}`);
@@ -197,9 +204,10 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect(notes).toContain("[note] The user reverted tracked.md from the Changes view");
     expect(notes).toContain("[note] The user reverted src/new.ts from the Changes view: the file was new");
     // refused while the session works
-    expect((await post(`/api/sessions/${sid}/messages`, { text: "STUB_BASH:sleep 2" })).status).toBe(202);
-    await Bun.sleep(300);
+    expect((await post(`/api/sessions/${sid}/messages`, { text: `STUB_BASH:sleep 30.${TAG}` })).status).toBe(202);
+    await until(sid, (st) => st.busy);
     expect((await post(`/api/sessions/${sid}/changes/revert`, { path: "notes.txt" })).j.code).toBe("session_busy");
+    expect((await post(`/api/sessions/${sid}/abort`, {})).status).toBe(200);
     await idle(sid);
     expect(existsSync(join(G, "notes.txt"))).toBe(true);
     expect(s.log()).not.toContain(SECRET);
@@ -265,6 +273,46 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect(c.j.files.find((f: any) => f.path === "c.txt")).toMatchObject({ status: "M", conflict: true });
     expect((await post(`/api/sessions/${sid}/changes/revert`, { path: "c.txt" })).j).toMatchObject({ code: "not_revertible", params: { reason: "conflict" } });
   }, 90000);
+
+  // Stage 3.3a: the folder is busy for a revert while another session works in it (the project root's sessions; a
+  // worktree session has its own folder), and while a "!" command runs (agent.ts sessionOccupied)
+  const busyRepo = (name: string) => {
+    const B = join(tmp, name);
+    mkdirSync(B, { recursive: true });
+    writeFileSync(join(B, "base.txt"), "base\n");
+    hostGit(B, "init", "-q"); hostGit(B, "add", "-A"); hostGit(B, "commit", "-qm", "init");
+    writeFileSync(join(B, "new.txt"), "new\n");
+    return B;
+  };
+  test.skipIf(!hasGit)("revert is refused while another session working in the same folder runs (409 sessions_busy {busy}); not for a worktree session", async () => {
+    const B = busyRepo("busy-others");
+    const a = await session(B), b = await session(B), w = await session(B, true);
+    expect((await post(`/api/sessions/${b}/messages`, { text: `STUB_BASH:sleep 30.${TAG}` })).status).toBe(202);
+    await until(b, (st) => st.busy);
+    const r = await post(`/api/sessions/${a}/changes/revert`, { path: "new.txt" });
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+    expect(existsSync(join(B, "new.txt"))).toBe(true);
+    // a worktree session's folder is its own: the root's work does not hold it back
+    writeFileSync(join(B, ".piayn/worktrees", w, "w.txt"), "w\n");
+    expect((await post(`/api/sessions/${w}/changes/revert`, { path: "w.txt" })).j).toEqual({ ok: true, path: "w.txt", kind: "deleted" });
+    expect((await post(`/api/sessions/${b}/abort`, {})).status).toBe(200);
+    await idle(b);
+    expect((await post(`/api/sessions/${a}/changes/revert`, { path: "new.txt" })).j).toEqual({ ok: true, path: "new.txt", kind: "deleted" });
+  }, 60000);
+
+  test.skipIf(!hasGit || !bwrapAvailable())("revert is refused while a \"!\" command runs: its own (409 session_busy) or another root session's (409 sessions_busy)", async () => {
+    const B = busyRepo("busy-shell");
+    const a = await session(B), b = await session(B);
+    expect((await post(`/api/sessions/${a}/shell`, { command: `sleep 30.${TAG}` })).status).toBe(202);
+    await until(a, (st) => st.shell);
+    expect((await post(`/api/sessions/${a}/changes/revert`, { path: "new.txt" })).j.code).toBe("session_busy");
+    const r = await post(`/api/sessions/${b}/changes/revert`, { path: "new.txt" });
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+    expect(existsSync(join(B, "new.txt"))).toBe(true);
+    expect((await post(`/api/sessions/${a}/shell/stop`, {})).j).toEqual({ ok: true, stopped: true });
+    await until(a, (st) => !st.shell);
+    expect((await post(`/api/sessions/${b}/changes/revert`, { path: "new.txt" })).j.kind).toBe("deleted");
+  }, 60000);
 
   test("stop", async () => { await s.stop(); });
 });

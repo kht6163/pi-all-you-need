@@ -97,7 +97,7 @@ describe("src/features/shell.ts", () => {
 });
 
 describe("the send gate (agent.ts registerSendGate) with a scheduled message", () => {
-  test("sendMessage refuses while a gate holds (SendRefused); a scheduled message waits for it, then goes out", async () => {
+  test("sendMessage refuses while a gate holds (SendRefused); sessionOccupied counts it, sessionWorking not; a scheduled message waits for it, then goes out", async () => {
     const dir = join(tmp, "gate");
     mkdirSync(dir, { recursive: true });
     let offset = 0;
@@ -114,6 +114,8 @@ describe("the send gate (agent.ts registerSendGate) with a scheduled message", (
       off = A.registerSendGate((id) => held && id === cid ? new A.SendRefused("a command runs", "shell_running", 409, until) : undefined);
       const e: any = await A.sendMessage(conv, "hello", undefined, undefined, "steer", undefined, undefined, agent.chooseNext).catch((x) => x);
       expect([e instanceof A.SendRefused, e.code, e.status]).toEqual([true, "shell_running", 409]);
+      // the folder-busy check (Stage 3.3a) sees the gate's work; the answer-only check does not
+      expect([await A.sessionOccupied(conv), await A.sessionWorking(conv)]).toEqual([true, false]);
       await A.addSchedule(agent, conv, scheduleRequest({ when: "in 10m later on", zone: "UTC" }, Date.now()));
       offset = 11 * 60_000;
       await Bun.sleep(300);
@@ -129,6 +131,7 @@ describe("the send gate (agent.ts registerSendGate) with a scheduled message", (
         await Bun.sleep(20);
       }
       expect(await A.sessionSchedules(agent, conv)).toEqual({});
+      expect(await A.sessionOccupied(conv)).toBe(false);
     } finally {
       off();
       await agent.harness.close(A.context).catch(() => {});

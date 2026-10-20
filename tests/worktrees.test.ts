@@ -13,7 +13,7 @@ import { bwrapAvailable, createConfinedEnv } from "../src/sandbox.ts";
 import { worktreeRootOf } from "../src/worktrees.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry } from "./helpers/source.ts";
 
@@ -324,7 +324,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
   }, 60000);
 
-  test("a second worktree session works apart; remove is refused while working (409 session_busy)", async () => {
+  test("a second worktree session works apart; remove is refused while working: an answer or a \"!\" command (409 session_busy)", async () => {
     const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
     expect(r.status).toBe(201);
     sid2 = String(r.j.id);
@@ -339,6 +339,17 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     await c.post(`/api/sessions/${sid2}/abort`, {});
     await idleState(c, sid2);
     expect(existsSync(wtPath(sid2))).toBe(true);
+    // a "!" command running in it counts too (Stage 3.3a, agent.ts sessionOccupied): its folder would go under it
+    expect((await c.post(`/api/sessions/${sid2}/shell`, { command: `sleep 30.${TAG}` })).status).toBe(202);
+    let shell = false;
+    for (let i = 0; i < 200 && !shell; i++) { shell = !!(await c.get(`/api/sessions/${sid2}/state`)).j.shell; if (!shell) await Bun.sleep(20); }
+    expect(shell).toBe(true);
+    const d2 = await c.del(`/api/sessions/${sid2}/worktree`);
+    expect([d2.status, d2.j.code]).toEqual([409, "session_busy"]);
+    expect(existsSync(wtPath(sid2))).toBe(true);
+    expect((await c.post(`/api/sessions/${sid2}/shell/stop`, {})).j).toEqual({ ok: true, stopped: true });
+    for (let i = 0; i < 200 && shell; i++) { shell = !!(await c.get(`/api/sessions/${sid2}/state`)).j.shell; if (shell) await Bun.sleep(20); }
+    expect(shell).toBe(false);
   }, 60000);
 
   test("Remove worktree: folder gone, branch kept, cwd back to the root, note, row and state without it; again 404", async () => {

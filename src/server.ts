@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSubagents, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSubagents, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
@@ -33,7 +33,7 @@ import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (AGENTS 1c)
-import { registerBranchRoutes } from "./features/branches.ts";
+import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
@@ -819,11 +819,13 @@ export async function serve(opts: ServeOptions) {
    * created meanwhile). `expect` ({active, archived}, the counts the user confirmed): when the project's sessions no
    * longer match them (one created, unarchived or deleted elsewhere while the dialog was open), 409 project_changed with
    * the fresh {active, archived} and nothing is deleted; without it every session goes (API compatibility). Then every
-   * session is checked: one working (a run or queued messages) refuses the whole delete
+   * session is checked: one working (a run, queued messages or a "!" command: agent.ts sessionOccupied, Stage 3.3a)
+   * refuses the whole delete
    * (409 project_busy {busy}) before anything is deleted. Then each goes the way POST /api/sessions/:id/delete goes
    * (tombstone + abort, open streams get `event: gone`). A failure stops there (500 project_delete_failed {deleted,
    * total}): the sessions already deleted stay deleted, the project and the rest stay. A message sent between the check
-   * and a session's delete is withdrawn by that delete, as with a single session delete. Returns the deleted ids.
+   * and a session's delete is withdrawn by that delete, as with a single session delete, and a "!" command started
+   * meanwhile is stopped by it (src/features/shell.ts onSessionDeleted). Returns the deleted ids.
    */
   const purgeSessions = async (pid: string, expect?: { active: number; archived: number }): Promise<string[]> => {
     const all = await projectSessions(agent, pid);
@@ -834,7 +836,7 @@ export async function serve(opts: ServeOptions) {
     const convs = [];
     for (const { id: sid } of all) { const c = await getSession(agent, sid); if (c) convs.push(c); }
     let busy = 0;
-    for (const c of convs) if (await sessionWorking(c)) busy++;
+    for (const c of convs) if (await sessionOccupied(c)) busy++;
     if (busy) throw new ProjectError(409, "project_busy", "a session of the project is working; stop it first", { busy });
     const deleted: string[] = [];
     for (const c of convs) {
@@ -975,6 +977,21 @@ export async function serve(opts: ServeOptions) {
       return codedError(e);
     }
   });
+  /**
+   * A session's folder (its project, sandbox, root, and where it works: its worktree, else the root) and the projects
+   * whose folder overlaps a root (inside it, outside its session worktrees, or holding it): for the branch picker
+   * (features/branches.ts) and Changes revert's check of the other sessions working in the folder (folderSessions).
+   */
+  const sharedProjects = (pid: string, root: string): string[] => {
+    const own = join(root, ".piayn");
+    return projects.list().filter((p) => p.id !== pid && ((within(p.path, root) && !within(p.path, own)) || within(root, p.path))).map((p) => p.id);
+  };
+  const folderOf = async (conv: any): Promise<BranchFolder> => {
+    const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+    const wt = await sessionWorktree(agent, conv);
+    return { pid: p.id, sb: sandboxes.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(wt?.owner ? { owner: wt.owner } : {}) };
+  };
+  const folderSessions = folderSharing(agent, sharedProjects);
   // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git in the project's
   // sandbox, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
   // calls; also outside git). GET /changes -> {git, noCommits?, files: [{path, from?, status: M|A|D|R|??, added?,
@@ -982,7 +999,11 @@ export async function serve(opts: ServeOptions) {
   // asked for). One look at a time per session (a second request shares it). GET /changes/diff?path= -> {path,
   // status, diff, truncated} (git diff HEAD / --no-index for a new file, --no-ext-diff --no-textconv, at most
   // MAX_DIFF bytes, display-masked). POST /changes/revert {path} -> {ok, path, kind: restored | deleted}: under the
-  // session lock, refused while the session works (409 session_busy); a transcript note tells the agent.
+  // session lock, refused while the session works (409 session_busy; an answer, queued messages or a "!" command:
+  // agent.ts sessionOccupied, Stage 3.3a) and while another session working in the same folder does (409 sessions_busy
+  // {busy}: the project root's sessions, or a worktree's owner and its subagents; features/branches.ts folderSharing).
+  // Only the caller's lock is held (nested session locks are branches.ts' withLocks' alone): another session can start
+  // work right after the check, as it could right after the revert. A transcript note tells the agent.
   // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed.
   sessionRoute("changes", { sub: /^(?:diff|revert)$/ }, async ({ req, url, len, smallJson, conv, id, sub, gone }) => {
     if (!((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) return;
@@ -1008,8 +1029,13 @@ export async function serve(opts: ServeOptions) {
       if (error) return error;
       const path = (body as any)?.path;
       const kind = await withSessionLock(String(conv.id), async () => {
-        if (await sessionWorking(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
-        const kind = await revertFile(target, path);
+        if (await sessionOccupied(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
+        // One look at the folder for the check and the revert (a Remove worktree before the lock changes it).
+        const f = await folderOf(conv);
+        let busy = 0;
+        for (const c of (await folderSessions(f, String(conv.id))).sessions) if (await sessionOccupied(c)) busy++;
+        if (busy) throw new ChangesError(409, "sessions_busy", "another session working in this folder is busy: stop it first", { busy });
+        const kind = await revertFile({ sb: f.sb, root: f.root, cwd: f.worktree ? f.cwd : undefined }, path);
         await noteRevert(conv, path, kind);
         return kind;
       });
@@ -1229,7 +1255,8 @@ export async function serve(opts: ServeOptions) {
     }
   });
   // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
-  // body. Under the session lock: refused while the session works (409 session_busy: its tools would lose their
+  // body. Under the session lock: refused while the session works (409 session_busy: an answer, queued messages or a
+  // "!" command, agent.ts sessionOccupied, Stage 3.3a; its tools would lose their
   // folder), 409 subagents_in_worktree {count} while subagents of it work there (Stage 3.2h), 404 no_worktree, 409
   // project_unavailable. The folder goes (forced: uncommitted changes in it too) and
   // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
@@ -1242,7 +1269,7 @@ export async function serve(opts: ServeOptions) {
       const wt = await withSessionLock(String(conv.id), async () => {
         const wt = await sessionWorktree(agent, conv);
         if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: its parent's, Stage 3.2h)
-        if (await sessionWorking(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
+        if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
         // its subagents working in it (Stage 3.2h): their folder would go under them; moving them out would take their
         // locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
         const kids = (await worktreeSubagents(agent, String(conv.id), wt.path)).length;
@@ -1264,14 +1291,7 @@ export async function serve(opts: ServeOptions) {
   });
   // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
   // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
-  registerBranchRoutes({ sessionRoute, json, log, agent, codedError, headsChanged, sharedProjects: (pid, root) => {
-    const own = join(root, ".piayn");
-    return projects.list().filter((p) => p.id !== pid && ((within(p.path, root) && !within(p.path, own)) || within(root, p.path))).map((p) => p.id);
-  }, folderOf: async (conv) => {
-    const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-    const wt = await sessionWorktree(agent, conv);
-    return { pid: p.id, sb: sandboxes.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(wt?.owner ? { owner: wt.owner } : {}) };
-  } });
+  registerBranchRoutes({ sessionRoute, json, log, agent, codedError, headsChanged, sharedProjects, folderOf });
   // A new session branched off this one (POST /fork, /resend): made by `make` inside the project store's exclusive
   // section (the project checked as for a new session: 409 project_unavailable), with worktree: its own git worktree
   // made from this session's folder (its worktree while that folder exists, else the root), with the same lock,

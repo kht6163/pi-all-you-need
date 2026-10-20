@@ -894,6 +894,17 @@ export function sendRefusal(conversationId: string): SendRefused | undefined {
   return undefined;
 }
 /**
+ * Does the session work in its folder (Stage 3.3a)? An answer running or messages waiting (sessionWorking), or a send
+ * gate's own work (a "!" command, src/features/shell.ts: it holds the session lock only while it starts, so a lock
+ * alone does not keep a checkout, a revert or a worktree removal from changing the files under it). For checks that
+ * must not change or remove the session's folder: branch switch, Remove worktree, Changes revert, project delete.
+ * sessionWorking stays the answer-only test (plan approval leaves a running command to sendMessage's gate:
+ * shell_running). Fail closed like sessionWorking.
+ */
+export async function sessionOccupied(conv: any): Promise<boolean> {
+  return !!sendRefusal(String(conv.id)) || await sessionWorking(conv);
+}
+/**
  * Session-deleted hooks (Stage 3.1c): run by deleteSessionLocked once the tombstone is committed (new requests already
  * 404), before the session is aborted, so work of its own (a "!" command) ends before the server removes its worktree
  * folder. Every delete path goes through deleteSessionLocked (the session route, a project's delete, a new session

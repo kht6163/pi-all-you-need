@@ -1,13 +1,14 @@
 // Removing a project together with its sessions (Stage 3.0q: split out of server-projects.test.ts):
 // POST /api/projects/:id/remove {sessions: "delete"} and its refusals (project_in_use without the flag, project_busy
-// while a session works, project_changed when the counts moved, bad modes), open streams getting `gone`, what stays
+// while a session works or runs a "!" command, project_changed when the counts moved, bad modes), open streams getting `gone`, what stays
 // (the folder, uploads, other projects), and 401 under --auth token. The server runs with PIAYN_STUB=1 on 127.0.0.1
 // (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects-remove.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { bwrapAvailable } from "../src/sandbox.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client } from "./helpers/http.ts";
 import { piaynCli, startServer, type Srv } from "./helpers/server.ts";
 
@@ -22,8 +23,8 @@ const SERVER_ENV = { HOME: testHome };
 
 describe("delete a project together with its sessions (POST /api/projects/:id/remove {sessions: \"delete\"})", () => {
   const home = join(tmp, "home-del");
-  const D = join(tmp, "projDel"), E = join(tmp, "projDelBusy"), F = join(tmp, "projDelOther");
-  for (const d of [D, E, F]) mkdirSync(d, { recursive: true });
+  const D = join(tmp, "projDel"), E = join(tmp, "projDelBusy"), F = join(tmp, "projDelOther"), S = join(tmp, "projDelShell");
+  for (const d of [D, E, F, S]) mkdirSync(d, { recursive: true });
   writeFileSync(join(D, "keep.txt"), "KEEP\n");
   let s: Srv;
   let c: ReturnType<typeof client>;
@@ -95,6 +96,22 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     for (const end = Date.now() + 10000; (await c.get(`/api/sessions/${s1}/state`)).j.busy && Date.now() < end; ) await Bun.sleep(20);
     const ok = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete" });
     expect([ok.status, [...ok.j.deleted].sort()]).toEqual([200, [s1, s2].sort()]);
+  }, 60000);
+
+  test.skipIf(!bwrapAvailable())("refused while one of its sessions runs a \"!\" command (409 project_busy, Stage 3.3a): nothing is deleted; once it stops the project goes", async () => {
+    const e = (await c.post("/api/projects", { path: S })).j;
+    const s1 = (await c.post("/api/sessions", { projectId: e.id })).j.id;
+    const shell = async () => !!(await c.get(`/api/sessions/${s1}/state`)).j.shell;
+    expect((await c.post(`/api/sessions/${s1}/shell`, { command: `sleep 30.${TAG}` })).status).toBe(202);
+    for (let i = 0; i < 200 && !(await shell()); i++) await Bun.sleep(20);
+    const r = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete" });
+    expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_busy", { busy: 1 }]);
+    expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).toContain(e.id);
+    expect(await ids()).toContain(s1);
+    expect((await c.post(`/api/sessions/${s1}/shell/stop`, {})).j).toEqual({ ok: true, stopped: true });
+    for (let i = 0; i < 200 && (await shell()); i++) await Bun.sleep(20);
+    const ok = await c.post(`/api/projects/${e.id}/remove`, { sessions: "delete" });
+    expect([ok.status, ok.j.deleted]).toEqual([200, [s1]]);
   }, 60000);
 
   test("expect {active, archived}: refused with the fresh counts when the sessions changed (409 project_changed, nothing deleted); bad expect 400; matching counts delete", async () => {
