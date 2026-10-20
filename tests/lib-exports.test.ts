@@ -1,0 +1,145 @@
+// public/lib.js exports by section (Stage 3.0e): every section adds its own names with Object.assign(api, {…}) right
+// after its code instead of one shared export literal, and the append-only registries (COMMANDS, REQUEST_ERRORS,
+// SETTINGS_TABS, SHORTCUTS) take a feature's entries through registerCommand / registerErrors / registerSettingsTab /
+// registerShortcut next to its own code. The exported names, the registries' contents and their order stay what they
+// were (tests/fixtures/lib-exports.txt, tests/fixtures/request-errors.txt: the Stage 3.0e snapshots). The registries are
+// checked here only as ordered subsequences of their Stage 3.0e contents (a feature that registers an entry does not
+// touch this file); their exact lists are their owners' (tests/ui-commands, ui-providers, ui-launcher). Browser-less.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { libSource } from "./helpers/source.ts";
+
+require("../public/lib.js");
+const UI = (globalThis as any).PiaynLib;
+const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8").split("\n").filter(Boolean);
+
+/**
+ * A fresh copy of lib.js run against its own root, with the closure's registries and register functions handed out
+ * as well (they are not exports): the page's PiaynLib, and this file's, are never changed by the tests below.
+ */
+function freshLib() {
+  const anchor = "root.PiaynLib = api;";
+  const src = libSource();
+  expect(src.split(anchor).length).toBe(2);
+  const root: any = {};
+  new Function("window", src.replace(anchor, `${anchor} root.inner = { REQUEST_ERRORS, registerCommand, registerErrors, registerSettingsTab, registerShortcut };`))(root);
+  return { lib: root.PiaynLib, ...root.inner };
+}
+
+/** `want` is an ordered subsequence of `got` (by `same`): what is not found, in order (empty when it is). */
+function missingFrom<T>(got: T[], want: T[], same = (a: T, b: T) => a === b): T[] {
+  let i = 0;
+  for (const g of got) if (i < want.length && same(g, want[i])) i++;
+  return want.slice(i);
+}
+
+/** The keys of an object literal's body as written (full-line comments left out; values are strings). */
+function literalKeys(body: string): string[] {
+  return [...body.replace(/^\s*\/\/.*$/gm, "").matchAll(/([A-Za-z_$][\w$]*)\s*:\s*"/g)].map((m) => m[1]);
+}
+
+/** The names in the source's Object.assign(api, {…}) calls, in source order (repeats kept). */
+function assignedNames(src: string): string[] {
+  const out: string[] = [];
+  for (const m of src.matchAll(/Object\.assign\(api, \{([^}]*)\}\);/g)) out.push(...m[1].split(/[\s,]+/).filter(Boolean));
+  return out;
+}
+
+describe("lib.js exports by section", () => {
+  test("the exported names are the Stage 3.0e list; every value is defined", () => {
+    expect(Object.keys(UI).sort()).toEqual(fixture("lib-exports.txt").sort());
+    expect(Object.keys(UI).filter((k) => UI[k] === undefined)).toEqual([]);
+  });
+
+  test("every export is named in exactly one Object.assign(api, …) (two branches exporting a name would override silently); no export literal", () => {
+    const src = libSource();
+    const names = assignedNames(src);
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
+    expect([...names].sort()).toEqual(Object.keys(UI).sort());
+    expect(src.match(/const api = \{[^}]/g)).toBeNull();
+    expect(src.match(/const api = \{\};/g)!.length).toBe(1);
+    // every call in the code (not a comment) is the plain form the names above were read from
+    expect(src.match(/^ *Object\.assign\(api,/gm)!.length).toBe(src.match(/Object\.assign\(api, \{[^}]*\}\);/g)!.length);
+  });
+
+  test("the names are only what the names say: plain identifiers of the closure, not renamed (`a: b`)", () => {
+    for (const n of assignedNames(libSource())) expect([n, /^[A-Za-z_$][\w$]*$/.test(n)]).toEqual([n, true]);
+  });
+});
+
+describe("lib.js registries (Stage 3.0e)", () => {
+  test("COMMANDS: the Stage 3.0e names keep their order, help last; the features' commands (plan, until, schedule) come from their own sections", () => {
+    const names = UI.COMMANDS.map((c: any) => c.name);
+    expect(missingFrom(names, ["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "plan", "until", "schedule", "help"])).toEqual([]);
+    expect(names.at(-1)).toBe("help");
+    const src = libSource();
+    const section = (head: string) => src.slice(src.indexOf(head), src.indexOf("  // ---- ", src.indexOf(head) + head.length));
+    expect(section("// ---- plan mode")).toContain('registerCommand({ name: "plan", args: true, session: true });');
+    expect(section('// ---- "done when" goals')).toContain('registerCommand({ name: "until", args: true, session: true });');
+    expect(section("// ---- scheduled messages")).toContain('registerCommand({ name: "schedule", args: true, session: true });');
+  });
+
+  test("REQUEST_ERRORS: the Stage 3.0e codes, keys and order are kept (later codes may come anywhere); each one has its text", () => {
+    const { lib, REQUEST_ERRORS } = freshLib();
+    const want = fixture("request-errors.txt").map((l) => l.split(" "));
+    // the snapshot is an ordered subsequence of the map (same key per code)
+    expect(missingFrom(Object.entries(REQUEST_ERRORS) as string[][], want, (a, b) => a[0] === b[0] && a[1] === b[1])).toEqual([]);
+    // no runtime here: requestErrorText gives the dictionary key itself
+    for (const [code, key] of want) expect([code, lib.requestErrorText(code, "x")]).toEqual([code, key]);
+  });
+
+  test("REQUEST_ERRORS codes and COMMANDS names are unique: every code in the literal and in all registerErrors({…}) once (a merge of two branches registering one code would override silently)", () => {
+    const src = libSource();
+    const head = "  const REQUEST_ERRORS = {";
+    const start = src.indexOf(head);
+    expect(start).toBeGreaterThan(0);
+    const keys = literalKeys(src.slice(start + head.length, src.indexOf("\n  };\n", start)));
+    const calls = [...src.matchAll(/registerErrors\(\{([^}]*)\}\);/g)];
+    expect(calls.length).toBeGreaterThan(5);
+    for (const m of calls) keys.push(...literalKeys(m[1]));
+    expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
+    // the reader saw every code: the same set as the map lib.js builds
+    expect([...keys].sort()).toEqual(Object.keys(freshLib().REQUEST_ERRORS).sort());
+    const names = UI.COMMANDS.map((c: any) => c.name);
+    expect(names.filter((n: string, i: number) => names.indexOf(n) !== i)).toEqual([]);
+  });
+
+  test("SETTINGS_TABS and SHORTCUTS: the Stage 3.0e entries keep their order, general the last tab", () => {
+    expect(missingFrom(UI.SETTINGS_TABS, ["providers", "models", "projects", "general"])).toEqual([]);
+    expect(UI.SETTINGS_TABS.at(-1)).toBe("general");
+    const rows = (list: any[]) => list.flatMap(([sec, r]: any) => r.map(([keys, text]: any) => `${sec} ${keys} ${text}`));
+    expect(missingFrom(UI.SHORTCUTS.map(([sec]: any) => sec), ["keys.general", "keys.sessions", "keys.composer"])).toEqual([]);
+    expect(missingFrom(rows(UI.SHORTCUTS), rows([
+      ["keys.general", [["Mod K", "keys.launcher"], ["?", "keys.help"], ["Esc", "keys.close"]]],
+      ["keys.sessions", [["Alt 1 … Alt 9", "keys.jump"], ["Alt N", "keys.new"], ["Mod F", "keys.find"]]],
+      ["keys.composer", [["Enter", "keys.send"], ["Shift Enter", "keys.newline"], ["/", "keys.commands"], ["@", "keys.mention"], ["↑", "keys.history"], ["Esc Esc", "keys.stop"]]],
+    ]))).toEqual([]);
+  });
+
+  test("the register functions: commands before help in call order, error codes known, tabs before general once, shortcut rows appended", () => {
+    const f = freshLib();
+    const before = [UI.COMMANDS.length, UI.SETTINGS_TABS.length, UI.SHORTCUTS.length];
+    const tabs = f.lib.SETTINGS_TABS.slice(0, -1);
+    const lastRows = f.lib.SHORTCUTS.map(([s, rows]: any) => [s, rows.at(-1)]);
+    f.registerCommand({ name: "aa", session: true }, { name: "bb" });
+    f.registerCommand({ name: "cc", args: true, session: true });
+    expect(f.lib.COMMANDS.map((c: any) => c.name).slice(-4)).toEqual(["aa", "bb", "cc", "help"]);
+    expect(f.lib.parseCommand("/cc go")).toMatchObject({ name: "cc", arg: "go" });
+    expect(f.lib.requestErrorText("new_code", "server text")).toBe("server text");
+    f.registerErrors({ new_code: "err.new_code" });
+    expect([f.lib.requestErrorText("new_code", "server text"), Object.keys(f.REQUEST_ERRORS).at(-1)]).toEqual(["err.new_code", "new_code"]);
+    f.registerSettingsTab("extensions");
+    f.registerSettingsTab("extensions");
+    expect(f.lib.SETTINGS_TABS).toEqual([...tabs, "extensions", "general"]);
+    expect(f.lib.settingsRoute("settings/extensions")).toBe("extensions");
+    f.registerShortcut("keys.sessions", "Alt T", "keys.x");
+    f.registerShortcut("keys.mine", "Mod J", "keys.y");
+    expect(f.lib.SHORTCUTS.map(([s, rows]: any) => [s, rows.at(-1)])).toEqual([
+      ...lastRows.map((r: any) => (r[0] === "keys.sessions" ? ["keys.sessions", ["Alt T", "keys.x"]] : r)), ["keys.mine", ["Mod J", "keys.y"]],
+    ]);
+    // this file's own PiaynLib is a separate copy, untouched
+    expect([UI.COMMANDS.length, UI.SETTINGS_TABS.length, UI.SHORTCUTS.length]).toEqual(before);
+  });
+});

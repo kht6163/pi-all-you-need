@@ -196,7 +196,12 @@ describe("Stage 2.5u: global shortcuts", () => {
     expect(UI.isTyping({ nodeType: 9 })).toBe(false); // the document (a keydown with nothing focused)
     expect(UI.isTyping(null)).toBe(false);
   });
-  test("SHORTCUTS: every row's text exists in all locales; Mod is ⌘ or Ctrl; … is plain", () => {
+  test("SHORTCUTS: the sections and rows in order; every row's text exists in all locales; Mod is ⌘ or Ctrl; … is plain", () => {
+    expect(UI.SHORTCUTS).toEqual([
+      ["keys.general", [["Mod K", "keys.launcher"], ["?", "keys.help"], ["Esc", "keys.close"]]],
+      ["keys.sessions", [["Alt 1 … Alt 9", "keys.jump"], ["Alt N", "keys.new"], ["Mod F", "keys.find"]]],
+      ["keys.composer", [["Enter", "keys.send"], ["Shift Enter", "keys.newline"], ["/", "keys.commands"], ["@", "keys.mention"], ["↑", "keys.history"], ["Esc Esc", "keys.stop"]]],
+    ]);
     for (const [title, rows] of UI.SHORTCUTS) {
       for (const l of I18N_LOCALES) expect([l, title, typeof DICT[l][title]]).toEqual([l, title, "string"]);
       for (const [, what] of rows) for (const l of I18N_LOCALES) expect([l, what, typeof DICT[l][what]]).toEqual([l, what, "string"]);

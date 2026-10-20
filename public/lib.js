@@ -2,6 +2,11 @@
 // Exposes globalThis.PiaynLib. Nothing here ever parses HTML: every node is built with createElement/createTextNode.
 "use strict";
 (function (root) {
+  // The exports (globalThis.PiaynLib). Each section adds its own names with Object.assign(api, {…}) right after its code,
+  // so a new feature adds a line next to its code instead of editing one shared export list (Stage 3.0e). A new
+  // feature's section goes next to its nearest related section (below the registry declarations it calls), not at the
+  // end of the file: two branches that both append there conflict.
+  const api = {};
   // UI texts come from the i18n runtime (public/i18n.js + public/i18n/*.js), looked up at call time so a language
   // switch applies to everything built afterwards. Without the runtime (never in the page) a key shows as itself.
   const t = (key, params) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
@@ -71,6 +76,7 @@
     for (const c of Array.from(from.children)) if (c.dataset && want.has(c.dataset.key)) { to.appendChild(c); moved++; }
     return moved;
   }
+  Object.assign(api, { itemKeys, reconcile, adoptNodes });
 
 
   // ---- tool cards ---------------------------------------------------------------------------------------------------
@@ -351,6 +357,8 @@
     const verb = tool ? t(tool.verb) : item.name || t("tool.verb.generic");
     return { icon: tool ? tool.icon : "wrench", verb, statusIcon: st.icon, target, chip, count, badge: st.badge ? t(st.badge) : "", tone: st.tone || "" };
   }
+  Object.assign(api, { TOOL, CALL_STATUS, toolOpen, lineDiff, parseEditDiff, parseUnifiedDiff, capHunks, toolHunks, compactTarget, scriptHead,
+    fmtDuration, fmtElapsed, liveClock, speedView, liveLine, toolSummary });
 
   // ---- tool-call groups (Stage 2.5h; the idea and the summary line adapted from pi-pocket (MIT) web/turns.js
   // summarize and transcript.js ActivityGroup) -------------------------------------------------------------------------
@@ -429,6 +437,7 @@
   }
   /** Whether a group shows its calls: while it runs and in the newest turn, unless toggled by hand (`chosen`). */
   const groupOpen = (group, chosen) => (typeof chosen === "boolean" ? chosen : !!(group && (group.live || group.recent)));
+  Object.assign(api, { groupSummary, GROUP_MIN, groupItems, groupOpen });
 
   // ---- syntax highlighting ------------------------------------------------------------------------------------------
   // Offline, no library. One forward scan per block, no backtracking: every rule either consumes at least one character
@@ -744,6 +753,7 @@
     }
     return d;
   }
+  Object.assign(api, { hlLang, langFromPath, highlightFile, highlight, splitLines, appendSegs, hunkSegments, diffDom });
 
   // ---- markdown ------------------------------------------------------------------------------------------------------
   // A deliberately small renderer for model answers: paragraphs, headings, **bold**/*italic*/~~strike~~, `code`, fenced
@@ -905,6 +915,7 @@
     flush();
     return out;
   }
+  Object.assign(api, { icon, safeHref });
 
   // ---- images in Markdown (Stage 2.5m; after pi-pocket (MIT) web/ui.js imageSource / Thumb) --------------------------
   // Only a local file of the project shows inline, through the viewer's raw route (GET /raw?path=: confined to the project,
@@ -961,6 +972,7 @@
   const QUOTE = /^ {0,3}> ?/;
   const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/;
   const startsBlock = (l) => FENCE.test(l) || HEADING.test(l) || HR.test(l) || QUOTE.test(l) || ITEM.test(l);
+  Object.assign(api, { localImagePath });
 
   // ---- GFM tables: a header row, a delimiter row (---, :---, ---:, :---:) with the same cell count, then body rows up
   // to a blank line or another block. Linear: every row is split once by a single scan (capped at MAX_COLS + 1 cells).
@@ -1206,6 +1218,7 @@
     try { return blocks(doc, String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0, Array.isArray(prev) ? prev : undefined); }
     finally { mdImageUrl = was; }
   }
+  Object.assign(api, { setFold, carryFold, carryImages, codeBlock, renderMarkdown });
 
   // ---- session list ----------------------------------------------------------------------------------------------------
   /** A session's own title on one line, or "" while it has none (the server's "(untitled)" counts as none). */
@@ -1273,6 +1286,7 @@
       return words.every((w) => hay.includes(w));
     });
   }
+  Object.assign(api, { rawTitle, sessionTitle, relTime, fullTime, msgTime, dayGroup, filterSessions });
 
   // ---- projects (GET /api/projects rows: {id, name, defaultName, path, display, color, colorAuto, available, reason?,
   // lastUsed, createdAt}). There is no default project: every session is created in a project the user added. ---------
@@ -1410,6 +1424,8 @@
   }
   /** The sidebar view remembered in localStorage: "recent" or "projects" (Archived is never remembered). */
   const sideViewChoice = (stored) => (stored === "projects" ? "projects" : "recent");
+  Object.assign(api, { PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, SESSION_LIST_MAX, sessionListFull,
+    mergeSessionLists, projectEmptyState, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice });
 
   /**
    * Whether a session named by the URL #id can be opened. The list only holds the most recent 200 sessions, so an id
@@ -1458,6 +1474,7 @@
   function headerTitle(entry, state, extra) {
     return (entry && rawTitle(entry.title)) || rawTitle(extra) || rawTitleFromState(state) || t("session.new");
   }
+  Object.assign(api, { checkSession, resolveHash, rawTitleFromState, titleFromState, headerTitle });
 
   // ---- session actions (rename / archive) ---------------------------------------------------------------------------
   /** Longest session title, the server's TITLE_MAX (src/agent.ts). */
@@ -1482,6 +1499,7 @@
   }
   /** Whether a list entry is an archived session (GET /api/sessions?archived=1 rows carry archived: true). */
   function isArchived(entry) { return !!(entry && entry.archived); }
+  Object.assign(api, { TITLE_MAX, normalizeTitle, applyTitle, isArchived });
 
   // ---- usage meter --------------------------------------------------------------------------------------------------
   /** Compact token count: 999, 1.2k, 12k, 1.2M. */
@@ -1527,6 +1545,7 @@
     if (cost > 0) title += `\n${t("meter.cost", { cost: fmtCost(cost) })}`;
     return { text, pct, pctText, level, title };
   }
+  Object.assign(api, { fmtTokens, fmtCost, meterView });
 
   // ---- attachments (uploads) ----------------------------------------------------------------------------------------
   /** "0 B", "512 B", "1.0 KB", "12.3 KB", "1.5 MB" (base 1024, one decimal). */
@@ -1668,21 +1687,9 @@
     not_forkable: "err.not_forkable", no_such_entry: "err.no_such_entry", bad_entry: "err.bad_entry",
     // send a message again (POST /api/sessions/:id/resend)
     not_resendable: "err.not_resendable", text_masked: "err.text_masked", bad_request_id: "err.bad_request_id",
-    // the file viewer (GET /api/sessions/:id/view; bad_path above)
-    outside_project: "err.outside_project", no_such_file: "err.no_such_file",
-    // the Changes view (GET /api/sessions/:id/changes*, POST /changes/revert; session_busy above); params.reason of
-    // not_revertible is a deny.<code> key (renamed, conflict, folder)
-    no_such_change: "err.no_such_change", not_revertible: "err.not_revertible", git_failed: "err.git_failed",
-    // plan mode (POST /api/sessions/:id/plan {approve}; session_busy above)
-    plan_off: "err.plan_off",
-    // "done when" goals (POST /api/sessions/:id/goal; text_too_long, input_unscannable above)
-    bad_goal: "err.bad_goal", goal_secret: "err.goal_secret", goal_masked: "err.goal_masked",
-    // scheduled messages (POST /api/sessions/:id/schedules, DELETE /schedules/<id>; text_too_long, input_unscannable above)
-    bad_schedule: "err.bad_schedule", bad_zone: "err.bad_zone", bad_when: "err.bad_when", when_too_often: "err.when_too_often", when_too_far: "err.when_too_far",
-    when_passed: "err.when_passed", when_ambiguous: "err.when_ambiguous", schedule_text_required: "err.schedule_text_required",
-    too_many_schedules: "err.too_many_schedules", no_such_schedule: "err.no_such_schedule",
-    bad_find_query: "find.badQuery",
   };
+  /** Adds a feature's request error codes next to its own code (Stage 3.0e; a section below this one). */
+  const registerErrors = (codes) => Object.assign(REQUEST_ERRORS, codes);
   /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
   function requestErrorText(code, message, params) {
     if (typeof code === "string" && Object.prototype.hasOwnProperty.call(REQUEST_ERRORS, code)) {
@@ -1707,6 +1714,7 @@
     const p = (x) => String(x).padStart(2, "0");
     return `paste-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${PASTE_EXT[mime] || "png"}`;
   }
+  Object.assign(api, { formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, uploadErrorText, requestErrorText, RETRYABLE, pasteName });
 
 
   // ---- provider page ---------------------------------------------------------------------------------------------------
@@ -1910,6 +1918,8 @@
     }
     return frag;
   }
+  Object.assign(api, { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, aboutRows, fmtContext, modelTags, hasCodeTag,
+    CODE_MODES, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom });
 
   // ---- providers page (built-in providers, sign-in flows) and the composer's model picker ------------------------------
   // Rows come from GET /api/providers, models from GET /api/models (src/registry.ts ProviderDirectory). Every server
@@ -2160,9 +2170,20 @@
     }
     return null;
   }
+  Object.assign(api, { errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel,
+    modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex,
+    TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom });
 
   // ---- settings view (#settings/<tab>) ---------------------------------------------------------------------------
   const SETTINGS_TABS = ["providers", "models", "projects", "general"];
+  /**
+   * Adds a feature's settings tab (its name is t(`settings.<tab>`)) next to its own code (Stage 3.0e; a section below
+   * this one): before "general", always the last.
+   */
+  function registerSettingsTab(tab) {
+    const i = SETTINGS_TABS.indexOf("general");
+    if (!SETTINGS_TABS.includes(tab)) SETTINGS_TABS.splice(i < 0 ? SETTINGS_TABS.length : i, 0, tab);
+  }
   /**
    * The settings tab a URL hash (without "#") names, or null when it names none: "settings" alone is the first tab,
    * "settings/<tab>" that tab (an unknown one: the first), and the old "provider" page is the providers tab.
@@ -2178,6 +2199,7 @@
   const themeChoice = (stored) => (stored === "light" || stored === "system" ? stored : "dark");
   /** Settings > General > Thinking: shown unless "0" is stored (nothing stored, or junk: shown, the default). */
   const thinkingChoice = (stored) => stored !== "0";
+  Object.assign(api, { SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice });
 
   // ---- reading conveniences (Stage 2.2f) ------------------------------------------------------------------------
   /**
@@ -2190,6 +2212,7 @@
     for (let k = i + 1; k < items.length; k++) if (!items[k].queued) return false;
     return true;
   }
+  Object.assign(api, { thinkingOpen });
   // ---- file paths (Stage 2.4a; looksLikePath adapted from pi-pocket (MIT) web/ui.js) --------------------------------
   /** File types common enough that `name.ext` alone is surely a file, not code like `store.state`. */
   const FILE_TYPES = new Set("ts tsx js jsx mjs cjs json jsonc md mdx txt css scss html htm py rs go java kt rb php cs c h cc cpp hpp swift sh bash zsh fish yml yaml toml ini cfg conf env lock sql xml svg png jpg jpeg gif webp pdf vue svelte astro lua zig dart ex exs erl hs ml nix gradle csv log diff patch".split(" "));
@@ -2240,6 +2263,9 @@
   const isMarkdown = (lang) => lang === "md" || lang === "markdown" || lang === "mdx";
   /** The viewer's GET /view and /raw URLs for a path. */
   const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
+  // the file viewer (GET /api/sessions/:id/view; bad_path is the projects')
+  registerErrors({ outside_project: "err.outside_project", no_such_file: "err.no_such_file" });
+  Object.assign(api, { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl });
 
   // ---- the Changes view (Stage 2.5a; after pi-pocket (MIT) web/diff.js DiffReview) ---------------------------------
   // GET /api/sessions/:id/changes gives {git, noCommits?, files, more, piOnly} (src/changes.ts); one file's diff comes
@@ -2271,6 +2297,10 @@
       .filter((h) => h.lines.length || h.header);
     return capHunks(hunks, 0, CHANGE_DIFF_LINES);
   }
+  // GET /api/sessions/:id/changes*, POST /changes/revert (session_busy is the worktrees'); params.reason of not_revertible
+  // is a deny.<code> key (renamed, conflict, folder)
+  registerErrors({ no_such_change: "err.no_such_change", not_revertible: "err.not_revertible", git_failed: "err.git_failed" });
+  Object.assign(api, { CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks });
 
   // ---- earlier history (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History) ---------------------------
   // The state holds the newest 400 items of the view, which starts at the last compaction or reset. "Load earlier
@@ -2314,6 +2344,7 @@
     const base = rawTitle(title).replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, "-").replace(/\s+/g, " ").replace(/^[\s.-]+|[\s.-]+$/g, "").slice(0, 80).trim();
     return `${base || `session-${id}`}.md`;
   }
+  Object.assign(api, { oldestEntryId, earlierView, mergeEarlier, atBottom, exportFileName });
 
   // ---- @ file mentions (Stage 2.4c; adapted from pi-pocket (MIT) web/files.js) ------------------------------------
   // The session folder's file list comes once from GET /api/sessions/:id/files; matching happens here as people type, so
@@ -2469,6 +2500,7 @@
     flush();
     return frag;
   }
+  Object.assign(api, { MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText });
 
 
   // ---- slash commands (Stage 2.5d): "/name [text]" typed into the composer runs a command of the app instead of
@@ -2487,11 +2519,13 @@
     { name: "stop", session: true },
     { name: "changes", session: true },
     { name: "export", session: true },
-    { name: "plan", args: true, session: true },
-    { name: "until", args: true, session: true },
-    { name: "schedule", args: true, session: true },
     { name: "help" },
   ];
+  /** Adds a feature's commands next to its own code (Stage 3.0e): in call order, before "help" (always the last one). */
+  function registerCommand(...cmds) {
+    const i = COMMANDS.findIndex((c) => c.name === "help");
+    COMMANDS.splice(i < 0 ? COMMANDS.length : i, 0, ...cmds);
+  }
   /** The command a composer text runs, { name, arg, command }, or null for a message to the model. */
   function parseCommand(text, list = COMMANDS) {
     const m = /^\/([a-z][\w-]*)(?:\s+([\s\S]*))?$/i.exec(String(text ?? "").trim());
@@ -2546,6 +2580,7 @@
     }
     return out;
   }
+  Object.assign(api, { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands });
   // ---- plan mode (Stage 2.5f): the state's plan {on, at} (absent: off; POST /api/sessions/:id/plan) ---------------------
   /** What "/plan <arg>" asks for: "" toggles `on`, on / off (any case) set it; null for anything else. */
   function planToggle(arg, on) {
@@ -2577,6 +2612,10 @@
     }
     return undefined;
   }
+  registerCommand({ name: "plan", args: true, session: true });
+  // POST /api/sessions/:id/plan {approve} (session_busy is the worktrees')
+  registerErrors({ plan_off: "err.plan_off" });
+  Object.assign(api, { planToggle, planProposed, latestAnswerAt });
   // ---- "done when" goals (Stage 2.5j): the state's goal {command, tries, max, at, checking?} (absent: none) ------------
   /**
    * What the goal chip says: {key, params} of its text (goal.chipChecking while a check runs in a working session,
@@ -2589,6 +2628,10 @@
     if (state.busy && typeof g.checking === "number") return { key: "goal.chipChecking", params };
     return { key: params.tries > 0 ? "goal.chipTries" : "goal.chip", params };
   }
+  registerCommand({ name: "until", args: true, session: true });
+  // POST /api/sessions/:id/goal (text_too_long is the context's, input_unscannable the send's)
+  registerErrors({ bad_goal: "err.bad_goal", goal_secret: "err.goal_secret", goal_masked: "err.goal_masked" });
+  Object.assign(api, { goalChip });
   // ---- scheduled messages (Stage 2.5k): the state's schedules [{id, text, next, every?, zone, createdAt, runs}] ---------
   /** The day names of `lang` (0 Sunday … 6 Saturday), short. */
   function dayNames(lang) {
@@ -2624,6 +2667,14 @@
   function scheduleCount(state) {
     return state && Array.isArray(state.schedules) ? state.schedules.length : 0;
   }
+  registerCommand({ name: "schedule", args: true, session: true });
+  // POST /api/sessions/:id/schedules, DELETE /schedules/<id> (text_too_long is the context's, input_unscannable the send's)
+  registerErrors({
+    bad_schedule: "err.bad_schedule", bad_zone: "err.bad_zone", bad_when: "err.bad_when", when_too_often: "err.when_too_often", when_too_far: "err.when_too_far",
+    when_passed: "err.when_passed", when_ambiguous: "err.when_ambiguous", schedule_text_required: "err.schedule_text_required",
+    too_many_schedules: "err.too_many_schedules", no_such_schedule: "err.no_such_schedule",
+  });
+  Object.assign(api, { scheduleWhen, scheduleCount });
   /**
    * Settings > General > Restart server (Stage 2.5g): whether an /api/me answer comes from a new server process (its
    * boot id differs from the one before the restart; the old process may still answer for a moment).
@@ -2631,6 +2682,7 @@
   function restartedServer(beforeBoot, me) {
     return !!me && me.ok === true && typeof me.boot === "string" && me.boot !== "" && me.boot !== beforeBoot;
   }
+  Object.assign(api, { restartedServer });
   /** Whether the composer's text is the picked command's name typed out ("/name"): a built-in's in any case, a template's exactly. */
   const commandTyped = (text, c) => { const v = String(text ?? "").trim(); return c.server ? v === `/${c.name}` : lower(v) === `/${c.name}`; };
   /**
@@ -2663,6 +2715,7 @@
     const a = lower(arg).trim();
     return (levels || []).find((lv) => lower(lv) === a || lower(thinkingLabel(lv)) === a) ?? null;
   }
+  Object.assign(api, { commandTyped, commandOfItem, matchModels, thinkingFor });
 
   // ---- composer drafts and sent-message history (Stage 2.4e). Storage is passed in (the page gives localStorage) and
   // every access is in try/catch: a private window, blocked site data or a full quota only loses the stored copy.
@@ -2749,6 +2802,8 @@
     const index = state.index - 1;
     return index < 0 ? { state: null, text: state.draft } : { state: { index, draft: state.draft }, text: list[index] };
   }
+  Object.assign(api, { DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList,
+    browseHistory });
 
   // ---- long pastes and long messages (Stage 2.5n; adapted from pi-pocket (MIT) composer.js expandPastes and
   // transcript.js Collapsible). A paste over PASTE_LINES lines or PASTE_CHARS characters goes into the composer as a
@@ -2817,6 +2872,8 @@
     const v = String(text ?? "");
     return v.length > FOLD_CHARS || v.split("\n").length > FOLD_LINES;
   }
+  Object.assign(api, { PASTE_LINES, PASTE_CHARS, isLongPaste, pasteLabel, nextPasteId, expandPastes, keptPastes, hasPastes, pastesKey, readPastes,
+    writePastes, FOLD_CHARS, FOLD_LINES, longMessage });
 
   /**
    * The header's branch pill (Stage 2.5b): the session's git head as the server read it (state.branch, state.detached),
@@ -2834,6 +2891,7 @@
     const title = detached ? t("worktree.detachedTitle", { sha: text }) : own ? t("worktree.pillTitle", { branch: text }) : t("worktree.branchTitle", { branch: text });
     return { text, title, detached };
   }
+  Object.assign(api, { branchPill });
 
   // ---- Sidebar row status, tab title and favicon (Stage 2.5c; the seen marks are adapted from pi-pocket (MIT) web/seen.js)
   // The server's list rows carry busy (while a session works) and endedAt (when its last run ended, the server's clock,
@@ -2935,6 +2993,7 @@
     const c = counts || {};
     return c.unread > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
   }
+  Object.assign(api, { readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor });
 
   // ---- find in session (Stage 2.5i; adapted from pi-pocket (MIT) web/sheets/find.js): the server finds the matches
   // in the whole history (GET /api/sessions/:id/search); these place them in the log and mark them.
@@ -2990,6 +3049,9 @@
     if (!(s.total > 0)) return t("find.none");
     return s.i >= 0 ? t("find.count", { index: s.i + 1, total: s.total }) : t("find.total", { count: s.total });
   }
+  // GET /api/sessions/:id/search (params.max)
+  registerErrors({ bad_find_query: "find.badQuery" });
+  Object.assign(api, { findNeedle, findRanges, findStep, findTarget, findWho, findCount });
 
   // ---- the back stack (Stage 2.5t; the idea adapted from pi-pocket (MIT) web/back.js): every layer over the chat (the
   // drawer, a menu, a dialog, the file viewer, the Changes view, the find bar, the folder picker) is a history entry of
@@ -3070,6 +3132,7 @@
       },
     };
   }
+  Object.assign(api, { LAYER_POP_MS, layerStack });
 
   // ---- appearance, global shortcuts, the Ctrl+K launcher (Stage 2.5u) ----------------------------------------------
   /**
@@ -3199,23 +3262,21 @@
     ["keys.sessions", [["Alt 1 … Alt 9", "keys.jump"], ["Alt N", "keys.new"], ["Mod F", "keys.find"]]],
     ["keys.composer", [["Enter", "keys.send"], ["Shift Enter", "keys.newline"], ["/", "keys.commands"], ["@", "keys.mention"], ["↑", "keys.history"], ["Esc Esc", "keys.stop"]]],
   ];
+  /**
+   * Adds a feature's row to a SHORTCUTS section (a new section, last, when there is none of that name) next to its own
+   * code (Stage 3.0e; a section below this one).
+   */
+  function registerShortcut(section, keys, text) {
+    let sec = SHORTCUTS.find(([name]) => name === section);
+    if (!sec) SHORTCUTS.push((sec = [section, []]));
+    sec[1].push([keys, text]);
+  }
   /** A SHORTCUTS keys text as chips: [[text, isKey]] ("Mod" named for the platform; "…" plain). */
   function shortcutKeys(keys, mac) {
     return String(keys).split(" ").map((k) => (k === "…" ? [k, false] : [k === "Mod" ? (mac ? "⌘" : "Ctrl") : k, true]));
   }
+  Object.assign(api, { APPEARANCE, appearanceChoice, fuzzy, LAUNCHER_PREFIX, LAUNCHER_MAX, LAUNCHER_RECENT, rankLauncher, markHits, isTyping,
+    shortcutAction, SHORTCUTS, shortcutKeys });
 
-  const api = { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl, CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks, capHunks, oldestEntryId, earlierView, mergeEarlier, formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, localImagePath, uploadErrorText, requestErrorText, RETRYABLE, pasteName, highlight, highlightFile, hlLang, langFromPath, splitLines, appendSegs, hunkSegments, parseEditDiff, parseUnifiedDiff, diffDom, setFold, carryFold, carryImages, meterView, fmtTokens, fmtCost, TITLE_MAX, normalizeTitle, applyTitle, isArchived, itemKeys, reconcile, adoptNodes, lineDiff, toolHunks, toolSummary, toolOpen, groupSummary, groupItems, groupOpen, GROUP_MIN, compactTarget, scriptHead, fmtDuration, fmtElapsed, liveClock, liveLine, speedView, CALL_STATUS, TOOL, hasCodeTag, CODE_MODES, codeBlock, icon, safeHref, renderMarkdown, sessionTitle, rawTitle, rawTitleFromState, relTime, fullTime, msgTime, dayGroup, filterSessions, checkSession, titleFromState, headerTitle, resolveHash, normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, aboutRows, fmtContext, modelTags, groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason, modelListDom,
-    errText, sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, TYPE_AHEAD_MS, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice, thinkingOpen, atBottom, exportFileName,
-    PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice,
-    SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState,
-    MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles, markedText,
-    DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList, browseHistory, branchPill,
-    PASTE_LINES, PASTE_CHARS, isLongPaste, pasteLabel, nextPasteId, expandPastes, keptPastes, hasPastes, pastesKey, readPastes, writePastes, FOLD_CHARS, FOLD_LINES, longMessage,
-    readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor,
-    COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor,
-    planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount,
-    findNeedle, findRanges, findStep, findTarget, findWho, findCount,
-    LAYER_POP_MS, layerStack,
-    APPEARANCE, appearanceChoice, fuzzy, LAUNCHER_PREFIX, LAUNCHER_MAX, LAUNCHER_RECENT, rankLauncher, markHits, isTyping, shortcutAction, SHORTCUTS, shortcutKeys };
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);
