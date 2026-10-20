@@ -2,6 +2,8 @@
 // (with the trailing-segment shape the verb takes) through the sessionRoute it is given; src/server.ts calls them where
 // the handlers used to be. What the routes answer is pinned by plan / goals / schedules / session-routes tests.
 // Stage 3.0v: the same for global paths (providers, projects, settings) through route (src/features/route.ts routeTable).
+// Stage 3.0w: the session state contributors each module registers (key, order, hub) and server.ts's own ones; the
+// assembled bytes are pinned by tests/session-state.test.ts.
 // Run: bun test tests/features.test.ts
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -14,28 +16,36 @@ import { registerProviderRoutes } from "../src/features/providers.ts";
 import { ID_SUB, routeTable, type RouteFn, type RouteHandler, type RouteOpts, type SessionRouteFn, type SessionRouteOpts } from "../src/features/route.ts";
 import { registerScheduleRoutes } from "../src/features/schedules.ts";
 import { registerSettingsRoutes } from "../src/features/settings.ts";
+import type { RegisterStateFn } from "../src/features/state.ts";
 import { INLINE_AREAS } from "../src/server.ts";
 
 cleanEnv();
 
-/** The verbs and options one register call adds (the handlers are not run). */
+/** The state contributors one register call adds: [key, order, hub] (their loads are not run). */
+let stateCalls: [string, number, boolean][] = [];
+/** The verbs and options one register call adds (the handlers are not run); its state contributors in stateCalls. */
 function registered(register: (deps: any) => void): { verbs: string[]; opts: SessionRouteOpts }[] {
   const calls: { verbs: string[]; opts: SessionRouteOpts }[] = [];
   const sessionRoute: SessionRouteFn = (verbs, opts, handle) => {
     expect(typeof handle).toBe("function");
     calls.push({ verbs: typeof verbs === "string" ? [verbs] : verbs, opts });
   };
+  stateCalls = [];
+  const registerState: RegisterStateFn = (key, o) => { expect(typeof o.load).toBe("function"); stateCalls.push([key, o.order, !!o.hub]); };
   const unused = () => { throw new Error("not called while registering"); };
-  register({ sessionRoute, json: unused, log: unused, agent: {}, modelGate: unused, pushPlan: unused, pushGoal: unused, pushSchedules: unused });
+  register({ sessionRoute, json: unused, log: unused, agent: {}, modelGate: unused, registerState, refreshState: unused });
   return calls;
 }
 
 describe("server feature modules (Stage 3.0m)", () => {
   test("plan, goal and schedules each register exactly their verb, with the same shape as before", () => {
     expect(registered(registerPlanRoutes)).toEqual([{ verbs: ["plan"], opts: {} }]);
+    expect(stateCalls).toEqual([["plan", 40, true]]);
     expect(registered(registerGoalRoutes)).toEqual([{ verbs: ["goal"], opts: {} }]);
+    expect(stateCalls).toEqual([["goal", 50, true]]);
     const s = registered(registerScheduleRoutes);
     expect(s).toEqual([{ verbs: ["schedules"], opts: { sub: ID_SUB } }]);
+    expect(stateCalls).toEqual([["schedules", 60, true]]);
     expect(s[0]!.opts.sub).toBe(ID_SUB); // the shared id shape (1-15 digits), as queue/<id> and entry/<id>
     expect(["1", "123456789012345"].every((x) => ID_SUB.test(x)) && !["", "x", "1234567890123456", "1/2"].some((x) => ID_SUB.test(x))).toBe(true);
   });
@@ -46,6 +56,22 @@ describe("server feature modules (Stage 3.0m)", () => {
       expect([call, server.split(call).length - 1]).toEqual([call, 1]);
     }
     for (const verb of ["plan", "goal", "schedules"]) expect(server).not.toContain(`sessionRoute("${verb}"`);
+  });
+
+  test("state contributors (Stage 3.0w): server.ts registers projectId, worktree, branch and forkedFrom (not in the hub), one state assembly", () => {
+    const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
+    const own = [...server.matchAll(/sessionState\.register\("([a-zA-Z]+)", \{ order: (\d+)(, hub: true)?/g)].map((m) => [m[1], Number(m[2]), !!m[3]]);
+    expect(own).toEqual([["branch", 30, false], ["projectId", 10, false], ["forkedFrom", 70, false], ["worktree", 20, false]]);
+    // every hub contributor comes after branch (the hub puts its own branch right after the summary)
+    for (const r of [registerPlanRoutes, registerGoalRoutes, registerScheduleRoutes]) { registered(r); for (const [k, order, hub] of stateCalls) expect([k, hub && order > 30]).toEqual([k, true]); }
+    for (const gone of ["pushPlan", "pushGoal", "pushSchedules", "h.plan", "h.goal", "h.schedules"]) expect([gone, server.includes(gone)]).toEqual([gone, false]);
+    for (const call of ["...await sessionState.load(conv)", "registerState: sessionState.register, refreshState"]) expect([call, server.split(call).length - 1]).toEqual([call, call.startsWith("...") ? 1 : 3]);
+    // refreshState refuses a key that is not a hub contributor before it looks at the hubs: a misspelled key throws in
+    // every route test, not only when a stream of that session is open
+    const at = server.indexOf("const refreshState: RefreshStateFn");
+    const refresh = server.slice(at, server.indexOf("\n  };\n", at));
+    expect(refresh.indexOf("not a hub contributor")).toBeGreaterThan(0);
+    expect(refresh.indexOf("not a hub contributor")).toBeLessThan(refresh.indexOf("of hubs"));
   });
 });
 

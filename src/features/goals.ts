@@ -2,17 +2,21 @@
  * The "done when" goal's session route (Stage 2.5j, src/goals.ts; moved out of src/server.ts in Stage 3.0m, unchanged).
  * POST /api/sessions/<id>/goal, registered by registerGoalRoutes with src/server.ts sessionRoute.
  */
-import { clearGoal, SessionGone, setGoal, type Agent } from "../agent.ts";
+import { clearGoal, SessionGone, sessionGoal, setGoal, type Agent } from "../agent.ts";
 import { goalCommand, GoalRefused } from "../goals.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
 export type GoalRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
-  /** src/server.ts pushGoal: reads the session's goal again for its open hubs and pushes it (by the URL's id). */
-  pushGoal: (id: string) => Promise<void>;
+  registerState: RegisterStateFn; refreshState: RefreshStateFn;
 };
 
-export function registerGoalRoutes({ sessionRoute, json, log, agent, pushGoal }: GoalRouteDeps): void {
+export function registerGoalRoutes({ sessionRoute, json, log, agent, registerState, refreshState }: GoalRouteDeps): void {
+  // /state and the SSE state: {goal: {command (display-masked), tries, max, at, checking?}} (Stage 3.0w order 50). The
+  // goal hook (agent.ts onGoal -> src/server.ts goalChanged) refreshes it too.
+  registerState("goal", { order: 50, hub: true, load: (conv) => sessionGoal(agent, conv) });
+  const pushGoal = (id: string) => refreshState(id, "goal");
   // "Done when" goal (Stage 2.5j, src/goals.ts; pi-pocket's setGoal / clearGoal): POST, 4 KB body.
   // - {command} -> 200 {ok, goal, session (the list row)}: replaces any goal (checks from 0); checked after the agent's
   //   next final answer. 400 bad_goal / input_unscannable / goal_secret, 413 text_too_long {max}. The display-masked

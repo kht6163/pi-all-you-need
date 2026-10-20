@@ -289,18 +289,8 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
   const state = async () => (await get(`/api/sessions/${sid}/state`)).j;
   const idle = () => until("the session to settle", state, (st: any) => !st.busy && !(st.items ?? []).some((x: any) => x.queued));
   const goalNotes = (st: any) => st.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));
-
-  test("start, a project and a session", async () => {
-    s = await startServer({ home, env: SERVER_ENV });
-    const p = await post("/api/projects", { path: P });
-    expect(p.status).toBe(201);
-    pid = p.j.project?.id ?? p.j.id;
-    const r = await post("/api/sessions", { projectId: pid });
-    expect(r.status).toBe(201);
-    sid = String(r.j.id);
-  }, 40000);
-
-  test("set: /state, the list row and the open stream follow; bad bodies refused", async () => {
+  /** An open /events stream of the session: each state (named events skipped) lands in `seen`; first state awaited. */
+  async function stream() {
     const seen: any[] = [];
     const ac = new AbortController();
     const reading = (async () => {
@@ -320,6 +310,21 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
       } catch {}
     })();
     await until("the stream's first state", () => seen.length, (n) => n > 0);
+    return { seen, ac, reading };
+  }
+
+  test("start, a project and a session", async () => {
+    s = await startServer({ home, env: SERVER_ENV });
+    const p = await post("/api/projects", { path: P });
+    expect(p.status).toBe(201);
+    pid = p.j.project?.id ?? p.j.id;
+    const r = await post("/api/sessions", { projectId: pid });
+    expect(r.status).toBe(201);
+    sid = String(r.j.id);
+  }, 40000);
+
+  test("set: /state, the list row and the open stream follow; bad bodies refused", async () => {
+    const { seen, ac, reading } = await stream();
     expect("goal" in seen[seen.length - 1]).toBe(false);
     let r = await post(`/api/sessions/${sid}/goal`, { command: "  exit 1  " });
     expect([r.status, r.j.ok, r.j.goal?.command, r.j.goal?.tries, r.j.goal?.max, r.j.session?.goal]).toEqual([200, true, "exit 1", 0, 5, true]);
@@ -369,11 +374,17 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     await until("the check to run", () => existsSync(join(P, "stop-started")), Boolean);
     let st: any = await state();
     expect(st.goal?.checking).toBeNumber();
+    // an open stream drops the goal too (the abort route's refreshState(id, "goal"))
+    const { seen, ac, reading } = await stream();
+    await until("the stream's checking goal", () => seen[seen.length - 1].goal?.checking, (v) => typeof v === "number");
     const t0 = Date.now();
     expect((await post(`/api/sessions/${sid}/abort`, {})).status).toBe(200);
     st = await idle();
     expect(Date.now() - t0).toBeLessThan(2500);
     expect("goal" in st).toBe(false);
+    await until("the stream's goal gone", () => seen[seen.length - 1], (v: any) => !("goal" in v));
+    ac.abort();
+    await reading;
     expect(goalNotes(st).slice(-1).map((n: any) => n.code)).toEqual(["goal_dropped"]);
     expect(st.items.some((i: any) => i.type === "note" && i.code === "goal_failed" && i.params?.code === -1 && i.entryId > ((goalNotes(st).at(-2) ?? {}).entryId ?? 0))).toBe(false);
     expect(s.log()).toContain(`session ${sid} goal dropped by Stop`);

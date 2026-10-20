@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, sessionGoal, clearGoal, sessionSchedules, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
@@ -32,7 +32,6 @@ import { rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
-import type { PlanState } from "./plan.ts";
 import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
 import { registerProviderRoutes } from "./features/providers.ts";
 import { registerProjectRoutes } from "./features/projects.ts";
@@ -40,8 +39,8 @@ import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
-import { CHECK_MAX_BYTES, type GoalView } from "./goals.ts";
-import type { ScheduleView } from "./schedules.ts";
+import { stateTable, type RefreshStateFn } from "./features/state.ts";
+import { CHECK_MAX_BYTES } from "./goals.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -373,6 +372,9 @@ export async function serve(opts: ServeOptions) {
   const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
   const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
+  // GET /state's fields after the summary, and the SSE state's after the branch (Stage 3.0w, src/features/state.ts):
+  // each feature registers its key next to its code, in its old place (order); refreshState pushes a changed one.
+  const sessionState = stateTable();
   log(`PIAYN_HOME ${paths.root}; ${projects.list().length} project(s); sandbox network ${net}`);
   /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
@@ -506,6 +508,7 @@ export async function serve(opts: ServeOptions) {
   };
   /** /state's branch fields: the head, waited for at most HEAD_WAIT_MS (the SSE state brings a later one). */
   const headState = async (conv: any) => { const r = await headWithin(headFor(conv)); return branchField(r.head, r.known); };
+  sessionState.register("branch", { order: 30, load: headState }); // the hub tracks its own (Hub.head, below)
   let uploadsInFlight = 0;
   thinkingNow = () => agent.thinkingLevel;
   if (!opts.stub && provider.raw) { const ref = provider.modelRef(); const w = ref && ref.provider === PROVIDER_ID && thinkingWarning(ref.modelId, agent.thinkingLevel, provider.raw); if (w) log(w); }
@@ -547,53 +550,55 @@ export async function serve(opts: ServeOptions) {
   // the head at most HEAD_WAIT_MS (a cold or busy helper pool must not hold up opening a session; until it comes the state
   // says branchPending); a later answer pushes. headSeq: only the newest read sets the head (reads can finish out of order).
   type RunStart = { taskId: unknown; at?: number; pending: boolean; tried: number };
-  // plan: the session's plan mode (meta.plan, not in the view; sessionPlan), loaded once and kept current by the plan
-  // route, which pushes (push: the hub's own, also used by the view subscription). goal: its goal (meta.goal,
-  // sessionGoal), likewise, kept current by the goal route and the goal hook (goalChanged). schedules: its scheduled
-  // messages (sessionSchedules), kept current by the schedules routes and the schedule tasks (schedulesChanged).
-  type Hub = { view: any; stopped: Set<number>; plan: { plan?: PlanState }; goal: { goal?: GoalView }; schedules: { schedules?: ScheduleView[] }; push?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  // state: the fields of each `hub` state contributor (src/features/state.ts: plan mode, the goal, the scheduled
+  // messages; not in the view), by key, loaded in order when the hub opens and kept current by refreshState(id, key),
+  // which its feature calls after a change (the plan / goal / schedules routes, the goal hook goalChanged, the schedule
+  // tasks schedulesChanged) and which pushes (push: the hub's own, also used by the view subscription). conv: the
+  // session the hub was opened for (refreshState loads with it).
+  type Hub = { view: any; conv: any; stopped: Set<number>; state: Record<string, Record<string, unknown>>; push?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart) => ({
     contextWindow: agent.contextWindow, stopped,
     runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
   });
   const hubs = new Map<string, Promise<Hub>>();
-  /** A hub's state for its clients: the summary, the branch, plan mode, the goal and the scheduled messages. */
-  const hubState = (h: Hub) => JSON.stringify({ ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown), ...h.plan, ...h.goal, ...h.schedules });
-  /** Set a session's plan state in its hubs and push it (the plan route, src/features/plan.ts). */
-  const pushPlan = async (convId: number, plan: { plan?: PlanState }) => {
-    for (const [k, p] of hubs) if (Number(k) === convId) { const h = await p.catch(() => undefined); if (h) { h.plan = plan; h.push?.(); } }
+  /** The `hub` state contributors, in order (src/features/state.ts). */
+  const hubContributors = () => sessionState.list().filter((c) => c.hub);
+  /** A hub's state for its clients: the summary, the branch, then each `hub` contributor's fields in order. */
+  const hubState = (h: Hub) => {
+    const out: Record<string, unknown> = { ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown) };
+    for (const c of hubContributors()) Object.assign(out, h.state[c.key]);
+    return JSON.stringify(out);
   };
-  /** Read a session's goal again for its hubs and push it (the goal route, the goal hook). */
-  const pushGoal = async (id: string) => {
+  /**
+   * Load state contributor `key` again for every open hub of a session (hubs are keyed by the URL's id: "07" and "7"
+   * are one session) and push it. Its feature calls it after changing what the contributor loads.
+   */
+  const refreshState: RefreshStateFn = async (id, key) => {
+    // looked up before the hubs: a key that is not a hub contributor throws on every call, open stream or not
+    const c = hubContributors().find((x) => x.key === key);
+    if (!c) throw new Error(`state ${key}: not a hub contributor`);
     for (const [k, p] of hubs) {
       if (Number(k) !== Number(id)) continue;
       const h = await p.catch(() => undefined);
-      if (h) { h.goal = await sessionGoal(agent, { id: Number(id) }); h.push?.(); }
+      if (!h) continue;
+      h.state[key] = await c.load(h.conv);
+      h.push?.();
     }
   };
-  goalChanged = (id) => { void pushGoal(id).catch(() => {}); };
-  /** Read a session's scheduled messages again for its hubs and push them (the schedules routes, the schedule tasks). */
-  const pushSchedules = async (id: string) => {
-    for (const [k, p] of hubs) {
-      if (Number(k) !== Number(id)) continue;
-      const h = await p.catch(() => undefined);
-      if (h) { h.schedules = await sessionSchedules(agent, { id: Number(id) }); h.push?.(); }
-    }
-  };
-  schedulesChanged = (id) => { void pushSchedules(id).catch(() => {}); };
+  goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
+  schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
   async function attach(id: string, conv: any, send: (s: string) => void) {
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
         const stopped = await stoppedTasks(agent, conv);
-        const plan = await sessionPlan(agent, conv);
-        const goal = await sessionGoal(agent, conv);
-        const schedules = await sessionSchedules(agent, conv);
+        const state: Hub["state"] = {};
+        for (const c of hubContributors()) state[c.key] = await c.load(conv);
         const view = await conv.viewState(context);
         const firstHead = headFor(conv);
         const first = await headWithin(firstHead);
-        const h: Hub = { view, stopped, plan, goal, schedules, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
+        const h: Hub = { view, conv, stopped, state, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
         const push = () => {
           const next = hubState(h);
           if (next === h.latest) return;
@@ -988,9 +993,11 @@ export async function serve(opts: ServeOptions) {
     const view = await conv.viewState(context);
     const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
     view.dispose?.();
-    const forkedFrom = await forkedFromInfo(agent, conv);
-    return json(200, { ...s, projectId: await sessionProject(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }), ...await headState(conv), ...await sessionPlan(agent, conv), ...await sessionGoal(agent, conv), ...await sessionSchedules(agent, conv), ...(forkedFrom ? { forkedFrom } : {}) });
+    return json(200, { ...s, ...await sessionState.load(conv) });
   });
+  // The session's project and fork source in /state (Stage 3.0w orders; branch, plan, goal, schedules: their own lines).
+  sessionState.register("projectId", { order: 10, load: async (conv) => ({ projectId: await sessionProject(agent, conv) }) });
+  sessionState.register("forkedFrom", { order: 70, load: async (conv) => { const forkedFrom = await forkedFromInfo(agent, conv); return forkedFrom ? { forkedFrom } : {}; } });
   sessionRoute("events", {}, async ({ req, srv, isValid, conv, id }) => {
     if (req.method !== "GET") return;
     srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
@@ -1093,7 +1100,7 @@ export async function serve(opts: ServeOptions) {
     });
     if (ran) {
       const g = await clearGoal(conv, agent).catch(() => undefined);
-      if (g?.changed) { log(`session ${id} goal dropped by Stop`); await pushGoal(id); }
+      if (g?.changed) { log(`session ${id} goal dropped by Stop`); await refreshState(id, "goal"); }
     }
     return json(200, { ok: true });
   });
@@ -1154,6 +1161,7 @@ export async function serve(opts: ServeOptions) {
   // folder), 404 no_worktree, 409 project_unavailable. The folder goes (forced: uncommitted changes in it too) and
   // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
   // -> 200 {ok, branch, session (the list row)}; 500 worktree_remove_failed (nothing changed in the session).
+  sessionState.register("worktree", { order: 20, load: async (conv) => worktreeField({ worktree: await sessionWorktree(agent, conv) }) }); // in /state
   sessionRoute("worktree", {}, async ({ req, len, conv, id, gone }) => {
     if (req.method !== "DELETE") return;
     if (len > 1024) return json(413, { error: "request too large" });
@@ -1343,9 +1351,9 @@ export async function serve(opts: ServeOptions) {
     }
   });
   // Plan mode, the "done when" goal and scheduled messages: src/features/{plan,goals,schedules}.ts (Stage 3.0m).
-  registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, pushPlan });
-  registerGoalRoutes({ sessionRoute, json, log, agent, pushGoal });
-  registerScheduleRoutes({ sessionRoute, json, log, agent, pushSchedules });
+  registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState: sessionState.register, refreshState });
+  registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
+  registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
   // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
   sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {

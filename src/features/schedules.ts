@@ -6,14 +6,18 @@
 import { addSchedule, cancelSchedule, InputRejected, SessionGone, sessionSchedules, type Agent } from "../agent.ts";
 import { scheduleKind, ScheduleRefused, scheduleRequest } from "../schedules.ts";
 import { ID_SUB, type Json, type Log, type SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
 export type ScheduleRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
-  /** src/server.ts pushSchedules: reads the session's schedules again for its open hubs and pushes them (by the URL's id). */
-  pushSchedules: (id: string) => Promise<void>;
+  registerState: RegisterStateFn; refreshState: RefreshStateFn;
 };
 
-export function registerScheduleRoutes({ sessionRoute, json, log, agent, pushSchedules }: ScheduleRouteDeps): void {
+export function registerScheduleRoutes({ sessionRoute, json, log, agent, registerState, refreshState }: ScheduleRouteDeps): void {
+  // /state and the SSE state: {schedules: [...]} (soonest first; Stage 3.0w order 60). The schedule tasks (agent.ts
+  // onSchedule -> src/server.ts schedulesChanged) refresh it too.
+  registerState("schedules", { order: 60, hub: true, load: (conv) => sessionSchedules(agent, conv) });
+  const pushSchedules = (id: string) => refreshState(id, "schedules");
   // Scheduled messages (Stage 2.5k, src/schedules.ts; pi-pocket's Schedules.add / cancel). /state and the SSE state
   // carry them (schedules: [{id, text (display-masked), next, every?, zone, createdAt, runs}], soonest first).
   // - POST /schedules {when, text?, zone?} (4 KB + the text) -> 201 {ok, schedule, schedules}: `when` starts with the
