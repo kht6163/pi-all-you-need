@@ -88,6 +88,7 @@
     "branch.shared": "이 세션은 프로젝트 폴더에서 작업해요: 전환하면 다른 세션 {count}개에도 바뀌고, 그 세션들에도 알려요.",
     "branch.sharedNone": "이 세션은 프로젝트 폴더 자체에서 작업해요: 전환하면 폴더의 파일이 바뀌어요.",
     "branch.ownWorktree": "이 세션은 자기 worktree가 있어요: 이 세션만 전환돼요.",
+    "branch.sharedWorktree": "이 worktree는 다른 세션 {count}개(주인 세션과 하위 에이전트)와 함께 써요: 전환하면 그 세션들에도 바뀌고, 그 세션들에도 알려요.",
     "branch.dirty": "커밋하지 않은 변경이 있는 파일 {count}개: 전환하려면 커밋하거나 되돌리세요 (새 브랜치는 그대로 가져가요).",
     "branch.loading": "브랜치를 불러오는 중…",
     "branch.empty": "맞는 브랜치가 없어요",
@@ -112,14 +113,14 @@
     "cmd.branch.args": "[이름 | -c 새 이름]",
     "note.branch_switched": "브랜치를 {from}에서 {to}(으)로 전환했어요.",
     "note.branch_created": "{from}에서 {to} 브랜치를 만들고 전환했어요.",
-    "note.branch_switched_by": "세션 {session}이(가) 프로젝트 폴더를 {from}에서 {to}(으)로 전환했어요.",
+    "note.branch_switched_by": "세션 {session}이(가) 이 폴더를 {from}에서 {to}(으)로 전환했어요.",
     "err.branch_unavailable": "이 세션의 폴더는 git 저장소의 최상위가 아니에요",
     "err.bad_branch": "올바른 브랜치 이름이 아니에요",
     "err.no_such_branch": "그 브랜치가 더 이상 없어요",
     "err.branch_exists": "같은 이름의 브랜치가 이미 있어요",
     "err.branch_in_use": "그 브랜치는 다른 worktree에서 체크아웃되어 있어요",
     "err.uncommitted_changes": "커밋하지 않은 변경이 있는 파일 {count}개: 먼저 커밋하거나 되돌리세요",
-    "err.sessions_busy": "프로젝트 폴더의 다른 세션이 작업 중이에요 ({busy}개): 먼저 중지하세요",
+    "err.sessions_busy": "이 폴더에서 일하는 다른 세션이 작업 중이에요 ({busy}개): 먼저 중지하세요",
 
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert

@@ -6,26 +6,34 @@
  *   name the mask changed comes with masked: true and cannot be picked). upstream {name, ahead, behind} (Stage 3.2c):
  *   the current branch's upstream and HEAD's distance from it, from local refs only (never a fetch); absent without one. folder "root": the session has no worktree and works in the
  *   project root, which `shared` other sessions work in too: the project's (none with a worktree) and those of any
- *   project whose folder is inside the root or holds it (projects may nest).
- * - POST /api/sessions/<id>/branches {name, create?} -> 200 {ok, changed, created, from, branch, notified, session?}:
+ *   project whose folder is inside the root or holds it (projects may nest). folder "worktree": `shared` only when other
+ *   sessions work in it too (Stage 3.2i: a worktree's owner and the subagents working in it, D94; from either side).
+ * - POST /api/sessions/<id>/branches {name, create?} -> 200 {ok, changed, created, from, branch, notified, session?, owner?}:
  *   switches the folder to the branch `name`, or (create: true) to a new branch made from HEAD. Locks: the folder's
- *   first (one switch at a time per folder), then the session's and, for the project root, every other root session's,
- *   in sorted id order, held across the checks, the switch and every note. Refused while the session works (409
- *   session_busy) and, in the project root, while another session working there runs (409 sessions_busy {busy}); the
- *   rest of the refusals are src/branches.ts BranchError's. A switch writes a transcript note with a model message
- *   (agent.ts noteBranch) into the session and, for the project root, into every other session working there
- *   (`notified`), so each model's next request knows; the cached heads of every project involved go and every open
- *   stream reads its head again (headsChanged), so the branch pill follows in every tab. A worktree session's
- *   meta.worktree.branch follows (agent.ts setWorktreeBranch), and the answer carries its new list row (`session`).
+ *   first (one switch at a time per folder), then the session's and every other session's working in that folder (the
+ *   project root's; a worktree's owner and its subagents there), in numeric id order, held across the checks, the switch
+ *   and every note. Refused while the session works (409 session_busy) and while another session working in that folder
+ *   runs (409 sessions_busy {busy}); "works" is an answer running or messages waiting (agent.ts sessionWorking) or a send
+ *   gate's own work, a "!" command (agent.ts sendRefusal, Stage 3.2i); the rest of the refusals are src/branches.ts BranchError's. A switch writes a
+ *   transcript note with a model message (agent.ts noteBranch) into the session and into every other session working
+ *   there (`notified`), so each model's next request knows; the cached heads of every project involved go and every open
+ *   stream reads its head again (headsChanged), so the branch pill follows in every tab. In a worktree, its owner's
+ *   meta.worktree.branch follows (agent.ts setWorktreeBranch; a subagent's switch too, since the owner's meta holds it),
+ *   and the answer carries the session's new list row (`session`, its worktree filled in for a subagent, whose own meta
+ *   has none) and, for a subagent's switch, its owner's (`owner`), so the UI names the new branch in both.
  */
-import { getSession, noteBranch, projectSessions, sessionRow, sessionWorking, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, type Agent } from "../agent.ts";
+import { getSession, noteBranch, projectSessions, sendRefusal, sessionRow, sessionWorking, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSubagents, type Agent } from "../agent.ts";
 import { BranchError, headLabel, listBranches, switchBranch } from "../branches.ts";
 import { maskAll } from "../mask.ts";
 import type { ProjectSandbox } from "../project-sandbox.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 
 /** A session's folder: its project (id, sandbox, root) and where it works (its worktree, else the root). */
-export type BranchFolder = { pid: string; sb: ProjectSandbox; root: string; cwd: string; worktree: boolean };
+export type BranchFolder = {
+  pid: string; sb: ProjectSandbox; root: string; cwd: string; worktree: boolean;
+  /** A worktree the session shares (a subagent in its parent's, Stage 3.2h): the session that owns it. */
+  owner?: string;
+};
 
 export type BranchRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
@@ -62,6 +70,18 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     }
     return { pids, sessions };
   };
+  /**
+   * The other sessions that work in the worktree `f.cwd` (Stage 3.2i, D94): its owner (the session itself, or the parent
+   * of a subagent sharing it) and the owner's live subagents working there, but `except`. A switch from any of them
+   * changes the folder for all, so it is the same as the owner's.
+   */
+  const worktreeSessions = async (f: BranchFolder, except: string): Promise<{ pids: string[]; sessions: any[] }> => {
+    const owner = f.owner ?? except, sessions: any[] = [];
+    if (owner !== except) { const o = await getSession(agent, owner); if (o) sessions.push(o); }
+    for (const c of await worktreeSubagents(agent, owner, f.cwd)) if (String(c.id) !== except) sessions.push(c);
+    return { pids: [f.pid], sessions };
+  };
+  const sharing = (f: BranchFolder, except: string) => f.worktree ? worktreeSessions(f, except) : rootSessions(f, except);
   // one switch at a time per folder (two sessions of the project root, or two tabs)
   const folderLocks = new Map<string, Promise<unknown>>();
   const oneAtATime = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -71,12 +91,21 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     void next.finally(() => { if (folderLocks.get(key) === next) folderLocks.delete(key); }).catch(() => {});
     return next;
   };
-  /** Runs fn holding every session lock of `ids`, taken one inside the other in sorted order (no lock-order deadlock). */
+  /**
+   * Runs fn holding every session lock of `ids`, taken one inside the other in numeric id order (no lock-order deadlock:
+   * ids are 1-15 digit decimals; any one total order would do, as this is the only place that nests session locks).
+   */
   const withLocks = <T>(ids: string[], fn: () => Promise<T>): Promise<T> => {
-    const sorted = [...new Set(ids)].sort();
+    const sorted = [...new Set(ids)].sort((a, b) => Number(a) - Number(b));
     const take = (i: number): Promise<T> => i === sorted.length ? fn() : withSessionLock(sorted[i]!, () => take(i + 1));
     return take(0);
   };
+  /**
+   * Does the session work in its folder? An answer running or messages waiting (sessionWorking), or a send gate's own
+   * work (a "!" command, src/features/shell.ts: it holds the session lock only while it starts, so the locks alone would
+   * not keep a checkout from changing the files under it).
+   */
+  const working = async (c: any): Promise<boolean> => !!sendRefusal(String(c.id)) || await sessionWorking(c);
   const refusal = (e: unknown, gone: () => Response): Response => {
     if (e instanceof BranchError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
     if (e instanceof SessionGone) return gone();
@@ -88,7 +117,8 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
       try {
         const f = await folderOf(conv);
         const list = await listBranches(f.sb, f.root, f.cwd);
-        const shared = f.worktree ? undefined : (await rootSessions(f, String(conv.id))).sessions.length;
+        const n = (await sharing(f, String(conv.id))).sessions.length;
+        const shared = f.worktree && !n ? undefined : n;
         const head = !list.head ? {} : "branch" in list.head ? { head: { branch: maskAll(list.head.branch) } } : { head: { detached: maskAll(list.head.detached) } };
         const branches = list.branches.map((b) => {
           const name = maskAll(b.name);
@@ -106,47 +136,60 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     const sid = String(conv.id);
     /**
      * One try: the folder's lock (outermost: two switches of one folder never interleave, and nothing else takes it), then
-     * the session locks, the caller's and (the project root) every other root session's, in sorted order. Everything
+     * the session locks, the caller's and every other session's working in the folder (the project root's, or the
+     * worktree's owner and subagents: a subagent's switch is its owner's), in numeric id order. Everything
      * happens under them: the busy checks, the switch, the notes. So no message or scheduled task of a session working
      * there starts a run while the files change, and every session's notes come in the order of the switches. null: the
-     * session's folder changed (its worktree came or went) before the locks were held; the caller tries again.
+     * session's folder changed (its worktree came or went), or another session came to work in it, before the locks
+     * were held; the caller tries again.
      */
     const attempt = async () => {
       const f0 = await folderOf(conv);
       return oneAtATime(f0.cwd, async () => {
-        const shared = f0.worktree ? { pids: [f0.pid], sessions: [] as any[] } : await rootSessions(f0, sid);
-        return withLocks([sid, ...shared.sessions.map((c) => String(c.id))], async () => {
+        const shared = await sharing(f0, sid);
+        const locked = new Set([sid, ...shared.sessions.map((c) => String(c.id))]);
+        return withLocks([...locked], async () => {
           if (!(await getSession(agent, sid))) throw new SessionGone("no such session");
           const f = await folderOf(conv);
-          if (f.cwd !== f0.cwd || f.worktree !== f0.worktree) return null;
-          if (await sessionWorking(conv)) throw new BranchError(409, "session_busy", "the session is working: stop it first");
+          if (f.cwd !== f0.cwd || f.worktree !== f0.worktree || f.owner !== f0.owner) return null;
+          // a session that came to work there before the locks were held (a new one, a subagent spawned): try again
+          if ((await sharing(f, sid)).sessions.some((c) => !locked.has(String(c.id)))) return null;
+          if (await working(conv)) throw new BranchError(409, "session_busy", "the session is working: stop it first");
           const others: any[] = [];
           for (const c of shared.sessions) if (await getSession(agent, String(c.id))) others.push(c);
           let busy = 0;
-          for (const c of others) if (await sessionWorking(c)) busy++;
-          if (busy) throw new BranchError(409, "sessions_busy", "another session working in the project folder is running: stop it first", { busy });
+          for (const c of others) if (await working(c)) busy++;
+          if (busy) throw new BranchError(409, "sessions_busy", `another session working in ${f.worktree ? "this worktree" : "the project folder"} is running: stop it first`, { busy });
           const r = await switchBranch(f.sb, f.root, f.cwd, { name: body.name, create: body.create === true });
-          let notified = 0;
+          let notified = 0, owner: any;
           if (r.changed) {
             for (const pid of shared.pids) headsChanged(pid);
-            if (f.worktree) await setWorktreeBranch(conv, r.to); // its row and the Remove worktree texts name the branch it is on
+            // the owner's row and Remove worktree texts name the branch its worktree is on (its lock is held: it is the
+            // caller or one of `others`; none when the owner is gone)
+            owner = !f.worktree ? undefined : f.owner === undefined ? conv : others.find((c) => String(c.id) === f.owner);
+            if (owner) await setWorktreeBranch(owner, r.to);
             const note = { from: headLabel(r.from), to: r.to, created: r.created };
             await noteBranch(conv, note);
             for (const c of others) {
               try { await noteBranch(c, { ...note, by: sid }); notified++; } catch {}
             }
           }
-          return { f, r, notified };
+          return { f, r, notified, owner };
         });
       });
     };
     try {
       let done = await attempt();
       for (let i = 0; !done && i < 2; i++) done = await attempt();
-      if (!done) throw new BranchError(409, "switch_failed", "the session's folder changed meanwhile: try again");
-      const { f, r, notified } = done;
+      if (!done) throw new BranchError(409, "switch_failed", "the session's folder, or the sessions working in it, changed meanwhile: try again");
+      const { f, r, notified, owner } = done;
       if (r.changed) log(`session ${id}: ${r.created ? "made the branch" : "switched to the branch"} ${maskAll(r.to)} (from ${maskAll(headLabel(r.from)) || "none"}) in ${f.worktree ? "its worktree" : "the project folder"}${notified ? `; ${notified} other session(s) told` : ""}`);
-      const row = f.worktree && r.changed ? { session: await sessionRow(agent, conv) } : {};
+      // the rows name the branch the worktree is on now: the session's (a subagent's own meta has no worktree: its
+      // shared one, as /state shows it) and, for a subagent's switch, its owner's
+      const row = !(f.worktree && r.changed) ? {} : {
+        session: { ...await sessionRow(agent, conv), ...worktreeField({ worktree: await sessionWorktree(agent, conv) }) },
+        ...(owner && owner !== conv ? { owner: await sessionRow(agent, owner) } : {}),
+      };
       return json(200, { ok: true, changed: r.changed, created: r.created, from: maskAll(headLabel(r.from)), branch: maskAll(r.to), notified, ...row });
     } catch (e) { return refusal(e, gone); }
   });

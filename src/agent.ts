@@ -881,7 +881,17 @@ export function registerSendGate(gate: (conversationId: string) => SendRefused |
   return () => { sendGates.delete(gate); };
 }
 function checkSendGates(conversationId: string): void {
-  for (const gate of sendGates) { const r = gate(conversationId); if (r) throw r; }
+  const r = sendRefusal(conversationId);
+  if (r) throw r;
+}
+/**
+ * What a send gate says of the session now (Stage 3.2i): its refusal while work of its own keeps the folder busy (a "!"
+ * command), else undefined. For a check that must not change the folder under that work (a branch switch,
+ * src/features/branches.ts), made under the session lock as sendMessage's.
+ */
+export function sendRefusal(conversationId: string): SendRefused | undefined {
+  for (const gate of sendGates) { const r = gate(conversationId); if (r) return r; }
+  return undefined;
 }
 /**
  * Session-deleted hooks (Stage 3.1c): run by deleteSessionLocked once the tombstone is committed (new requests already
@@ -1645,17 +1655,19 @@ export async function noteRevert(conv: any, path: string, kind: "restored" | "de
  * The transcript note of a branch switch from the branch picker (Stage 3.1e): an entry {from, to, created, by?, at}
  * WITH a model message ("[note] …"), like a revert's, so the model's next request sees that the folder's files are now
  * another branch's (its cwd does not change, so no prompt section would). `by`: the session that switched the shared
- * project folder, on the note every other session working in that folder gets. Written passively (no run starts).
+ * folder (the project root, or a worktree an owner shares with its subagents), on the note every other session working
+ * in that folder gets. Written passively (no run starts).
  */
 export const BRANCH_ENTRY_KIND = "piayn.branch";
-// its note: switched to another branch, a new branch made from HEAD, or the shared project folder switched by another session
+// its note: switched to another branch, a new branch made from HEAD, or the shared folder (the project root, or a
+// worktree shared with subagents) switched by another session
 entryViews.register(BRANCH_ENTRY_KIND, {
   notes: ["branch_switched", "branch_created", "branch_switched_by"],
   view: (entry, { items, src }) => {
     const d = entry.data;
     if (!d || typeof d.to !== "string") return;
     const from = typeof d.from === "string" ? d.from : "", to = d.to;
-    if (typeof d.by === "string") items.push({ type: "note", code: "branch_switched_by", params: { from, to, session: d.by }, text: `Session ${d.by} switched the project folder from ${from} to ${to}.`, ...src });
+    if (typeof d.by === "string") items.push({ type: "note", code: "branch_switched_by", params: { from, to, session: d.by }, text: `Session ${d.by} switched this folder from ${from} to ${to}.`, ...src });
     else if (d.created) items.push({ type: "note", code: "branch_created", params: { from, to }, text: `Made the branch ${to} from ${from} and switched to it.`, ...src });
     else items.push({ type: "note", code: "branch_switched", params: { from, to }, text: `Switched the branch from ${from} to ${to}.`, ...src });
   },
@@ -1663,7 +1675,7 @@ entryViews.register(BRANCH_ENTRY_KIND, {
 export async function noteBranch(conv: any, o: { from: string; to: string; created: boolean; by?: string }): Promise<void> {
   const from = maskExec(o.from || "(unknown)"), to = maskExec(o.to);
   const text = o.by !== undefined
-    ? `[note] Session ${o.by} switched this project folder (shared with this session) from ${from} to the git branch ${to}. The files here are now those of ${to}: re-read what you rely on before you change anything.`
+    ? `[note] Session ${o.by} switched this folder (shared with this session) from ${from} to the git branch ${to}. The files here are now those of ${to}: re-read what you rely on before you change anything.`
     : o.created
       ? `[note] The user made the git branch ${to} from ${from} and switched this session's folder to it. The files did not change; new commits go to ${to}.`
       : `[note] The user switched this session's folder from ${from} to the git branch ${to}. The files here are now those of ${to}: re-read what you rely on before you change anything.`;

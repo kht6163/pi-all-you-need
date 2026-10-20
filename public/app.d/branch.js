@@ -4,7 +4,7 @@
 // but not pickable (with where), and a row that makes a new branch from HEAD when the typed name is none. Picking one
 // POSTs the switch; the server writes the transcript note (the model sees it) and every open stream brings the new
 // branch to the pill. A session without a worktree switches the project folder: the picker says how many other sessions
-// work there. Esc, Back, the backdrop and Close close it (an overlay: App.overlay); rows: lib.d/branch.js branchRows.
+// work there; a worktree shared with subagents, how many share it (Stage 3.2i). Esc, Back, the backdrop and Close close it (an overlay: App.overlay); rows: lib.d/branch.js branchRows.
 // Stage 3.2c: the current branch's row shows its upstream and ahead / behind (GET's upstream, local refs only), and the
 // "/branch [name | -c name]" slash command opens it or switches without it (App.command below).
 let bp = null; // { sid, opener, list, error, rows, i, seq, working, busy, branch } while the picker shows
@@ -91,7 +91,7 @@ function renderBranchPicker() {
   if (!bp) return;
   const L = bp.list, lines = [];
   if (L && L.folder === "root") lines.push(["bp-shared", L.shared ? t("branch.shared", { count: L.shared }) : t("branch.sharedNone")]);
-  if (L && L.folder === "worktree") lines.push(["bp-own", t("branch.ownWorktree")]);
+  if (L && L.folder === "worktree") lines.push(L.shared ? ["bp-shared", t("branch.sharedWorktree", { count: L.shared })] : ["bp-own", t("branch.ownWorktree")]); // (shared: its owner and subagents, Stage 3.2i)
   if (L && L.changed > 0) lines.push(["bp-dirty", t("branch.dirty", { count: L.changed })]);
   if (busy) lines.push(["bp-busy", t("branch.busy")]);
   $("bp-warn").replaceChildren(...lines.map(([cls, text]) => el("p", cls, text)));
@@ -194,12 +194,21 @@ function closeBranchPicker(refocus) {
 App.overlay("branch-picker", { close: () => closeBranchPicker(), closeOn: { login: 55, hashchange: 25, "open:overlay": 15, "open:launcher": 35, "open:settings": 35 } });
 /** POSTs a switch of session sid's folder: body {name, create?} (src/features/branches.ts); throws a refusal. */
 const postBranch = (sid, body) => api(window.PiaynLib.branchesUrl(sid), { method: "POST", body: JSON.stringify(body) });
-/** A switch answered: a worktree session's row names the branch its worktree is on now; the notice says what happened. */
+/**
+ * A switch answered: a worktree session's row names the branch its worktree is on now, and so does its owner's for a
+ * subagent's switch (Stage 3.2i: res.owner, the worktree they share); the notice says what happened.
+ */
 function branchSwitched(sid, res) {
   if (res.session) {
     sessionWorktrees[sid] = res.session.worktree;
     for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === sid); if (i >= 0) list[i] = res.session; }
     patchProjLists(sid, res.session);
+    const o = res.owner;
+    if (o && o.id !== sid) {
+      sessionWorktrees[o.id] = o.worktree;
+      for (const list of [sessionList, archivedList]) { const i = list.findIndex((x) => x.id === o.id); if (i >= 0) list[i] = o; }
+      patchProjLists(o.id, o);
+    }
     renderSessions();
   }
   notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info");

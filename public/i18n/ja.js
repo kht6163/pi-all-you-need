@@ -66,6 +66,7 @@
     "branch.shared": "このセッションはプロジェクトフォルダで作業しています: 切り替えると他の {count} 個のセッションでも変わり、それらにも通知されます。",
     "branch.sharedNone": "このセッションはプロジェクトフォルダそのもので作業しています: 切り替えるとファイルが変わります。",
     "branch.ownWorktree": "このセッションには専用の worktree があります: このセッションだけが切り替わります。",
+    "branch.sharedWorktree": "この worktree は他の {count} 個のセッション (所有セッションとサブエージェント) と共有しています: 切り替えるとそれらでも変わり、それらにも通知されます。",
     "branch.dirty": "未コミットの変更があるファイルが {count} 個あります: 切り替えるにはコミットするか元に戻してください (新しいブランチにはそのまま引き継がれます)。",
     "branch.loading": "ブランチを読み込み中…",
     "branch.empty": "一致するブランチはありません",
@@ -90,14 +91,14 @@
     "cmd.branch.args": "[名前 | -c 新しい名前]",
     "note.branch_switched": "ブランチを {from} から {to} に切り替えました。",
     "note.branch_created": "{from} からブランチ {to} を作成して切り替えました。",
-    "note.branch_switched_by": "セッション {session} がプロジェクトフォルダを {from} から {to} に切り替えました。",
+    "note.branch_switched_by": "セッション {session} がこのフォルダを {from} から {to} に切り替えました。",
     "err.branch_unavailable": "このセッションのフォルダは git リポジトリの最上位ではありません",
     "err.bad_branch": "有効なブランチ名ではありません",
     "err.no_such_branch": "そのブランチはもうありません",
     "err.branch_exists": "同じ名前のブランチがすでにあります",
     "err.branch_in_use": "そのブランチは別の worktree でチェックアウトされています",
     "err.uncommitted_changes": "未コミットの変更があるファイルが {count} 個あります: 先にコミットするか元に戻してください",
-    "err.sessions_busy": "プロジェクトフォルダの別のセッションが作業中です ({busy} 個): 先に停止してください",
+    "err.sessions_busy": "このフォルダで作業する別のセッションが作業中です ({busy} 個): 先に停止してください",
 
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert

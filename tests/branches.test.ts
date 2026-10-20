@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HEAD_FRESH_MS, HeadCache } from "../src/branch.ts";
 import { elsewhereOf } from "../src/branches.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -184,7 +184,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     expect((await notes(B)).at(-1)).toEqual(["branch_switched_by", { from: "topic", to: "dev", session: A }]);
     expect(await notes(W)).toEqual([]);
     expect(await stubNotes(A)).toContain("[note] The user switched this session's folder from topic to the git branch dev.");
-    expect(await stubNotes(B)).toContain(`[note] Session ${A} switched this project folder (shared with this session) from topic to the git branch dev.`);
+    expect(await stubNotes(B)).toContain(`[note] Session ${A} switched this folder (shared with this session) from topic to the git branch dev.`);
   }, 30000);
 
   test("a worktree session switches only its worktree; its note, its model sees it", async () => {
@@ -204,17 +204,28 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     expect((await notes(A)).length).toBe(2); // the root sessions were not told
   }, 30000);
 
-  test("busy: the session working is 409 session_busy, another root session working is 409 sessions_busy; nothing switches", async () => {
-    expect((await c.post(`/api/sessions/${A}/messages`, { text: "STUB_BASH:sleep 3" })).status).toBe(202);
+  test("busy: the session working (an answer, or a \"!\" command) is 409 session_busy, another root session working is 409 sessions_busy; nothing switches", async () => {
+    const refusedBoth = async () => {
+      const own = await sw(A, { name: "main" });
+      expect([own.status, own.j.code]).toEqual([409, "session_busy"]);
+      const other = await sw(B, { name: "main" });
+      expect([other.status, other.j.code, other.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+      expect(headOfRepo(G)).toBe("dev");
+    };
+    expect((await c.post(`/api/sessions/${A}/messages`, { text: `STUB_BASH:sleep 30.${TAG}` })).status).toBe(202);
     for (let i = 0; i < 200 && !(await state(A)).busy; i++) await Bun.sleep(20);
-    const own = await sw(A, { name: "main" });
-    expect([own.status, own.j.code]).toEqual([409, "session_busy"]);
-    const other = await sw(B, { name: "main" });
-    expect([other.status, other.j.code, other.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+    await refusedBoth();
     // a worktree session does not wait for the root's sessions
     expect((await sw(W, { name: `piayn/${W}` })).j.changed).toBe(false);
-    expect(headOfRepo(G)).toBe("dev");
+    expect((await c.post(`/api/sessions/${A}/abort`, {})).status).toBe(200);
     await idle(A);
+    // a "!" command running in a session counts too (Stage 3.2i, agent.ts sendRefusal): the checkout would change the
+    // files under it, and it holds the session lock only while it starts
+    expect((await c.post(`/api/sessions/${A}/shell`, { command: `sleep 30.${TAG}` })).status).toBe(202);
+    for (let i = 0; i < 200 && !(await state(A)).shell; i++) await Bun.sleep(20);
+    await refusedBoth();
+    expect((await c.post(`/api/sessions/${A}/shell/stop`, {})).j).toEqual({ ok: true, stopped: true });
+    for (let i = 0; i < 200 && (await state(A)).shell; i++) await Bun.sleep(20);
     expect((await sw(B, { name: "main" })).j).toMatchObject({ ok: true, changed: true, notified: 1 });
     expect(headOfRepo(G)).toBe("main");
   }, 30000);

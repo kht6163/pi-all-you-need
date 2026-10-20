@@ -67,6 +67,7 @@
     "branch.shared": "此会话在项目文件夹中工作：切换会同时改变其他 {count} 个会话的文件夹，并通知它们。",
     "branch.sharedNone": "此会话直接在项目文件夹中工作：切换会改变其中的文件。",
     "branch.ownWorktree": "此会话有自己的 worktree：只有它会切换。",
+    "branch.sharedWorktree": "此 worktree 与其他 {count} 个会话（其所属会话和子代理）共用：切换会同时改变它们的文件夹，并通知它们。",
     "branch.dirty": "有 {count} 个文件有未提交的更改：请先提交或撤销再切换（新分支会保留它们）。",
     "branch.loading": "正在加载分支…",
     "branch.empty": "没有匹配的分支",
@@ -91,14 +92,14 @@
     "cmd.branch.args": "[名称 | -c 新名称]",
     "note.branch_switched": "已将分支从 {from} 切换到 {to}。",
     "note.branch_created": "已从 {from} 创建分支 {to} 并切换过去。",
-    "note.branch_switched_by": "会话 {session} 将项目文件夹从 {from} 切换到了 {to}。",
+    "note.branch_switched_by": "会话 {session} 将此文件夹从 {from} 切换到了 {to}。",
     "err.branch_unavailable": "此会话的文件夹不是 git 仓库的顶层",
     "err.bad_branch": "不是有效的分支名",
     "err.no_such_branch": "该分支已不存在",
     "err.branch_exists": "已有同名分支",
     "err.branch_in_use": "该分支已在另一个 worktree 中检出",
     "err.uncommitted_changes": "有 {count} 个文件有未提交的更改：请先提交或撤销",
-    "err.sessions_busy": "项目文件夹中的另一个会话正在工作（{busy} 个）：请先停止它",
+    "err.sessions_busy": "在此文件夹中工作的另一个会话正在工作（{busy} 个）：请先停止它",
 
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert

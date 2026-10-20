@@ -98,7 +98,7 @@ describe("lib.d/branch.js", () => {
         expect([l, code, text !== "server text" && !/[{}]/.test(text)]).toEqual([l, code, true]);
       }
       expect(UI.requestErrorText("switch_failed", "git said no", {})).toBe("git said no"); // git's own (masked) words
-      for (const k of ["branch.shared", "branch.dirty", "branch.more"]) expect(I18N.t(k, { count: 3 })).toContain("3");
+      for (const k of ["branch.shared", "branch.sharedWorktree", "branch.dirty", "branch.more"]) expect(I18N.t(k, { count: 3 })).toContain("3");
       expect(I18N.t("branch.create", { name: "x", from: "main" })).toContain("main");
       for (const k of ["branch.trackEven", "branch.trackAhead", "branch.trackBehind", "branch.trackBoth"]) {
         const text = I18N.t(k, { upstream: "origin/main", ahead: 4, behind: 5 });
@@ -175,6 +175,11 @@ describe("app.d/branch.js and css.d/branch.css (sources)", () => {
     const done = fnBody(app, "branchSwitched");
     expect(done).toContain("if (res.session)");
     expect(done).toContain("patchProjLists(sid, res.session)");
+    // a subagent's switch in its owner's worktree: the owner's row comes too (Stage 3.2i)
+    expect(done).toContain("sessionWorktrees[o.id] = o.worktree;");
+    expect(done).toContain("patchProjLists(o.id, o);");
+    // a worktree shared with subagents says how many share it, as the project folder does (GET shared)
+    expect(fnBody(app, "renderBranchPicker")).toContain('L.shared ? ["bp-shared", t("branch.sharedWorktree", { count: L.shared })] : ["bp-own", t("branch.ownWorktree")]');
     expect(done).toContain('notice(() => t(res.created ? "branch.created" : "branch.switched", { branch: res.branch }), "info")');
   });
   test("a long branch name shows whole: it wraps on a phone and has its title", () => {

@@ -1270,7 +1270,7 @@ export async function serve(opts: ServeOptions) {
   }, folderOf: async (conv) => {
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
     const wt = await sessionWorktree(agent, conv);
-    return { pid: p.id, sb: sandboxes.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt };
+    return { pid: p.id, sb: sandboxes.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(wt?.owner ? { owner: wt.owner } : {}) };
   } });
   // A new session branched off this one (POST /fork, /resend): made by `make` inside the project store's exclusive
   // section (the project checked as for a new session: 409 project_unavailable), with worktree: its own git worktree

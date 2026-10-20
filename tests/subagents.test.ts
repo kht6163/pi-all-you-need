@@ -4,7 +4,8 @@
 // spawn card and the state's subagents / subagentOf fields, message / stop / list, the cap of 8, no tool in a child,
 // the "subagents" switch, the session list (left out, ?all=1), deletes (a parent takes its children; a running child's
 // delete is reported stopped), the parent's Stop leaving its children running, a parent working in a worktree (the child
-// works there too; the worktree stays the parent's), masking of reports, a restart while a child works (the report
+// works there too; the worktree stays the parent's; a branch switch there from either side checks, locks and tells both,
+// and the parent's meta follows, Stage 3.2i), masking of reports, a restart while a child works (the report
 // arrives once), a "!" command in the parent holding a report back (send gate), Remove worktree refused while children
 // work in it, a fork or resend of a child being a top-level session, and the pure helpers. Run:
 //   bun test tests/subagents.test.ts
@@ -283,7 +284,7 @@ describe("over HTTP (stub server)", () => {
     expect(reports(st)[0].text).toContain("[REDACTED]");
   }, 30_000);
 
-  test("a parent in a worktree: the child works in it; the worktree stays the parent's", async () => {
+  test("a parent in a worktree: the child works in it; a branch switch there is both sessions'; the worktree stays the parent's", async () => {
     if (!Bun.which("git")) return;
     // a git project of its own
     const proj = join(tmp, "gitproj");
@@ -303,6 +304,36 @@ describe("over HTTP (stub server)", () => {
     const wtPath = join(realpathSync(proj), ".piayn", "worktrees", parent);
     expect(reports(st)[0].text).toBe(`[subagent wt answered, no reply needed] cwd=${wtPath}`);
     // the child's state shows the parent's branch; its "Remove worktree" finds none of its own
+    expect((await state(child)).worktree).toEqual({ branch });
+    // a branch switch in the shared worktree (Stage 3.2i, D94): from either side the other session is counted, checked
+    // for work, locked and told, and the worktree's owner (the parent) keeps the branch in its meta
+    const headAt = (cwd: string) => Bun.spawnSync(["git", "symbolic-ref", "--short", "HEAD"], { cwd, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } }).stdout.toString().trim();
+    const sw = (id: string, body: unknown) => c.post(`/api/sessions/${id}/branches`, body);
+    const branchNotes = async (id: string) => (await state(id)).items.filter((i: any) => i.type === "note" && String(i.code).startsWith("branch_")).map((i: any) => [i.code, i.params]);
+    for (const id of [parent, child]) expect((await c.get(`/api/sessions/${id}/branches`)).j).toMatchObject({ folder: "worktree", shared: 1, head: { branch } });
+    // either side busy refuses the other's switch
+    for (const [busy, other] of [[child, parent], [parent, child]]) {
+      await send(busy, `STUB_BASH:sleep 30.${TAG}`);
+      await until(busy, (s) => s.busy);
+      const refused = await sw(other, { name: "p-topic", create: true });
+      expect([refused.status, refused.j.code, refused.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
+      expect(headAt(wtPath)).toBe(branch);
+      expect((await c.post(`/api/sessions/${busy}/abort`, {})).status).toBe(200);
+      await until(busy, (s) => !s.busy);
+    }
+    const made = await sw(child, { name: "c-topic", create: true });
+    // its row names the shared worktree's branch (its own meta has none), and its owner's row comes too (Stage 3.2i)
+    expect(made.j).toMatchObject({ ok: true, changed: true, created: true, from: branch, branch: "c-topic", notified: 1, session: { id: child, worktree: { branch: "c-topic" } }, owner: { id: parent, worktree: { branch: "c-topic" } } });
+    expect([headAt(wtPath), headAt(proj)]).toEqual(["c-topic", "main"]);
+    expect((await state(parent)).worktree).toEqual({ branch: "c-topic" });
+    expect((await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === parent).worktree).toEqual({ branch: "c-topic" });
+    expect(await branchNotes(parent)).toEqual([["branch_switched_by", { from: branch, to: "c-topic", session: child }]]);
+    expect(await branchNotes(child)).toEqual([["branch_created", { from: branch, to: "c-topic" }]]);
+    const back = await sw(parent, { name: branch });
+    expect(back.j).toMatchObject({ ok: true, changed: true, created: false, branch, notified: 1, session: { id: parent, worktree: { branch } } });
+    expect(back.j.owner).toBeUndefined(); // (the owner's own switch: its row is `session`)
+    expect(headAt(wtPath)).toBe(branch);
+    expect((await branchNotes(child)).at(-1)).toEqual(["branch_switched_by", { from: "c-topic", to: branch, session: parent }]);
     expect((await state(child)).worktree).toEqual({ branch });
     expect((await c.call(`/api/sessions/${child}/worktree`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j.code).toBe("no_worktree");
     // Remove worktree on the parent: refused while a child works in it (its folder would go under it)

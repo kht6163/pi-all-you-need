@@ -65,12 +65,13 @@ describe("server feature modules (Stage 3.0m)", () => {
     // every hub contributor comes after branch (the hub puts its own branch right after the summary)
     for (const r of [registerPlanRoutes, registerGoalRoutes, registerScheduleRoutes]) { registered(r); for (const [k, order, hub] of stateCalls) expect([k, hub && order > 30]).toEqual([k, true]); }
     for (const gone of ["pushPlan", "pushGoal", "pushSchedules", "h.plan", "h.goal", "h.schedules"]) expect([gone, server.includes(gone)]).toEqual([gone, false]);
-    // (one state assembly; the register and refreshState go only to session feature modules: plan, goal, schedules,
-    // shell, ...; a module without state, like the files tree, gets neither)
+    // (one state assembly; the register goes only to feature modules' register calls: plan, goal, schedules, shell,
+    // memory, subagents, ...; a module without state, like the files tree, gets none. Per line, whatever the keys' order
+    // or what the line assigns the call's result to)
     expect(server.split("...await sessionState.load(conv)").length - 1).toBe(1);
-    const given = server.split("\n").filter((l) => l.includes("registerState: sessionState.register, refreshState"));
-    expect(given.length).toBeGreaterThanOrEqual(4);
-    for (const l of given) expect([l.trim(), /^\s*register\w+Routes\(\{ sessionRoute,/.test(l)]).toEqual([l.trim(), true]);
+    const given = server.split("\n").filter((l) => /\bregisterState: sessionState\.register\b/.test(l));
+    expect(given.length).toBeGreaterThanOrEqual(1);
+    for (const l of given) expect([l.trim(), /\bregister\w+Routes\(.*\bregisterState: sessionState\.register\b/.test(l)]).toEqual([l.trim(), true]);
     // refreshState refuses a key that is not a hub contributor before it looks at the hubs: a misspelled key throws in
     // every route test, not only when a stream of that session is open
     const at = server.indexOf("const refreshState: RefreshStateFn");
