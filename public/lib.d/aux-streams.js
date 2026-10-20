@@ -1,0 +1,179 @@
+"use strict";
+// Auxiliary session streams (Stage 3.3d, D96): a second GET /api/sessions/<id>/events next to the open session's stream
+// and the list's feed, for a panel that shows another session (PiP; later a subagent's preview). app.js makes one
+// registry at load (App.auxStream / openAux / closeAux / auxVisibility / auxWake / auxList); a feature declares its kind
+// once and gets every full state of the streamed session in its own `state` callback. The layer is separate from the
+// SSE registry (sseRegistry): no "session" / "list" / "both" handler ever runs on an aux stream, and no aux callback on
+// the main ones. Notes: docs/aux-streams.md.
+(function (root) {
+  const api = root.PiaynLib;
+  const KIND = /^[a-z][a-z0-9-]{0,31}$/;
+  const SESSION_ID = /^\d{1,15}$/;
+  /** Events the layer handles itself: a kind's `on` map may not name them. */
+  const AUX_RESERVED = ["message", "open", "error", "gone", "logout"];
+  const CALLBACKS = ["open", "down", "closed"];
+  const CLOSED = 2; // EventSource.CLOSED: the browser will not retry
+  /**
+   * The aux stream registry. Pure: `env` injects the browser.
+   *   env = { open(url) -> source (an EventSource: addEventListener, onmessage, onerror, close(), readyState),
+   *           probe(id) -> Promise<"ok"|"missing"|"login"|"error"> (GET /state after a hard failure),
+   *           later(fn, ms) -> timer, clear(timer), hidden() -> boolean (document.hidden),
+   *           report?(what, err) (a callback threw; default console.error),
+   *           max = 2, parkMs = 60000, backoff = [1000, 2000, 4000, 8000, 16000, 30000] }
+   * Returns { auxStream(kind, spec), openAux(kind, id) -> handle, closeAux(why, { kind, id }?), auxVisibility(),
+   * auxWake(), auxList() }.
+   *   spec = { state(state, h) (required: every full state, parsed), open?(h) (connected or reconnected),
+   *            down?(h) (lost: retrying, backing off or parked; once per outage),
+   *            closed?(h, why) (ended for good: "owner" | "gone" | "logout" | "login" | the closer's why; once),
+   *            on?: { <event>: (ev, h) => void } (other named server events; the reserved names throw) }
+   *   handle h = { kind, id, status: "connecting" | "open" | "down" | "parked" | "closed", close(why = "owner") }
+   * Lifecycle: `gone` / `logout` close at once; an error while the browser retries (CONNECTING) is left to it; a hard
+   * failure (CLOSED: a 401, 404 or 5xx answer) asks probe: "login" ends with "login", "missing" with "gone", anything
+   * else reopens after the next backoff step (reset on open). At most `max` open (a third throws code "aux_full"); the
+   * same kind and id again gives the open handle. Hidden for parkMs: every source closes ("parked"); auxVisibility() on
+   * show and auxWake() reopen them (the server's first message after a connect is the full state). A callback that
+   * throws is reported, never stops the layer.
+   */
+  function auxStreamRegistry(env) {
+    const max = env.max ?? 2, parkMs = env.parkMs ?? 60000;
+    const backoff = env.backoff ?? [1000, 2000, 4000, 8000, 16000, 30000];
+    const report = env.report || ((what, err) => console.error(what, err));
+    const kinds = new Map(); // kind -> spec
+    const live = []; // records in opening order: { h, spec, source, seq, timer, step, down }
+    let parkTimer = null;
+    const run = (h, what, fn, ...args) => {
+      if (typeof fn !== "function") return;
+      try { fn(...args); } catch (err) { report(`aux stream ${h.kind} ${h.id}: ${what} failed`, err); }
+    };
+    // stops whatever the record runs (its source, its backoff timer); a later event of the old source is ignored
+    const detach = (r) => {
+      r.seq++;
+      if (r.source) { try { r.source.close(); } catch {} }
+      r.source = null;
+      if (r.timer != null) env.clear(r.timer);
+      r.timer = null;
+    };
+    const lost = (r, status) => {
+      r.h.status = status;
+      if (r.down) return;
+      r.down = true;
+      run(r.h, "down", r.spec.down, r.h);
+    };
+    const end = (r, why) => {
+      if (r.h.status === "closed") return;
+      detach(r);
+      r.h.status = "closed";
+      const i = live.indexOf(r);
+      if (i >= 0) live.splice(i, 1);
+      run(r.h, "closed", r.spec.closed, r.h, why);
+    };
+    const armPark = () => { if (parkTimer == null && env.hidden()) parkTimer = env.later(park, parkMs); };
+    function park() {
+      parkTimer = null;
+      if (!env.hidden()) return;
+      for (const r of live.slice()) { detach(r); lost(r, "parked"); }
+    }
+    function retry(r) {
+      const ms = backoff[Math.min(r.step, backoff.length - 1)];
+      r.step++;
+      r.timer = env.later(() => { r.timer = null; connect(r); }, ms);
+    }
+    function failed(r, seq) {
+      const s = r.source;
+      if (!s || s.readyState !== CLOSED) { lost(r, "down"); return; } // the browser retries by itself
+      try { s.close(); } catch {}
+      r.source = null;
+      lost(r, "down");
+      const answer = (status) => {
+        if (r.seq !== seq || r.h.status === "closed") return; // closed, reopened or parked meanwhile
+        if (status === "login") end(r, "login");
+        else if (status === "missing") end(r, "gone");
+        else retry(r);
+      };
+      let p;
+      try { p = env.probe(r.h.id); } catch { p = Promise.resolve("error"); }
+      Promise.resolve(p).then(answer, () => answer("error"));
+    }
+    // what is parked (when the tab shows) or waiting for its next backoff step reopens at once
+    function wake() {
+      for (const r of live.slice()) {
+        if (r.h.status === "parked" ? !env.hidden() : r.h.status === "down" && r.timer != null) connect(r);
+      }
+    }
+    function connect(r) {
+      detach(r);
+      const seq = r.seq, h = r.h;
+      const s = env.open(`/api/sessions/${h.id}/events`);
+      r.source = s;
+      h.status = "connecting";
+      const mine = () => r.seq === seq;
+      s.onmessage = (ev) => {
+        if (!mine()) return;
+        let state;
+        try { state = JSON.parse(ev.data); } catch { return; }
+        run(h, "state", r.spec.state, state, h);
+      };
+      s.onerror = () => { if (mine()) failed(r, seq); };
+      s.addEventListener("open", () => {
+        if (!mine()) return;
+        h.status = "open"; r.step = 0; r.down = false;
+        run(h, "open", r.spec.open, h);
+      });
+      s.addEventListener("gone", () => { if (mine()) end(r, "gone"); });
+      s.addEventListener("logout", () => { if (mine()) end(r, "logout"); });
+      for (const [event, fn] of Object.entries(r.spec.on)) s.addEventListener(event, (ev) => { if (mine()) run(h, event, fn, ev, h); });
+      armPark();
+    }
+    return {
+      /** Declares kind `kind` (once, at load, next to the feature's code). */
+      auxStream(kind, spec) {
+        if (typeof kind !== "string" || !KIND.test(kind)) throw new TypeError(`aux stream ${kind}: the kind must be lowercase letters, digits and dashes`);
+        if (kinds.has(kind)) throw new Error(`aux stream ${kind}: registered twice`);
+        if (!spec || typeof spec.state !== "function") throw new TypeError(`aux stream ${kind}: state must be a function`);
+        for (const c of CALLBACKS) if (spec[c] !== undefined && typeof spec[c] !== "function") throw new TypeError(`aux stream ${kind}: ${c} must be a function`);
+        const on = spec.on === undefined ? {} : spec.on;
+        if (!on || typeof on !== "object" || Array.isArray(on)) throw new TypeError(`aux stream ${kind}: on must be an object`);
+        for (const [event, fn] of Object.entries(on)) {
+          if (!event || AUX_RESERVED.includes(event)) throw new TypeError(`aux stream ${kind}: on.${event} is not allowed (the layer handles it)`);
+          if (typeof fn !== "function") throw new TypeError(`aux stream ${kind}: on.${event} must be a function`);
+        }
+        kinds.set(kind, { state: spec.state, open: spec.open, down: spec.down, closed: spec.closed, on: { ...on } });
+      },
+      /** Opens (or gives the open) stream of session `id` for `kind`. */
+      openAux(kind, id) {
+        const spec = kinds.get(kind);
+        if (!spec) throw new Error(`aux stream ${kind}: not registered`);
+        const sid = String(id ?? "");
+        if (!SESSION_ID.test(sid)) throw new TypeError(`aux stream ${kind}: bad session id ${sid}`);
+        const had = live.find((r) => r.h.kind === kind && r.h.id === sid);
+        if (had) return had.h;
+        if (live.length >= max) throw Object.assign(new Error(`aux streams: at most ${max} open`), { code: "aux_full" });
+        const r = { spec, source: null, seq: 0, timer: null, step: 0, down: false };
+        r.h = { kind, id: sid, status: "connecting", close: (why = "owner") => end(r, why) };
+        live.push(r);
+        try { connect(r); } catch (err) { detach(r); live.splice(live.indexOf(r), 1); r.h.status = "closed"; throw err; } // (no source: no place taken)
+        return r.h;
+      },
+      /** Closes every open stream (or those of `kind` / `id`), in opening order, each reporting `why`. */
+      closeAux(why, { kind, id } = {}) {
+        for (const r of live.slice()) {
+          if (kind !== undefined && r.h.kind !== kind) continue;
+          if (id !== undefined && r.h.id !== String(id)) continue;
+          end(r, why);
+        }
+      },
+      /** The tab's visibility changed: hidden arms the park timer, shown clears it and reopens what was parked. */
+      auxVisibility() {
+        if (env.hidden()) { armPark(); return; }
+        if (parkTimer != null) env.clear(parkTimer);
+        parkTimer = null;
+        wake();
+      },
+      /** Reopens at once what is parked (when the tab shows) or waiting for its next backoff step (back online). */
+      auxWake: wake,
+      /** The open handles, in opening order. */
+      auxList: () => live.map((r) => r.h),
+    };
+  }
+  Object.assign(api, { auxStreamRegistry });
+})(typeof window !== "undefined" ? window : globalThis);

@@ -59,6 +59,21 @@ Object.assign(App, window.PiaynLib.overlayRegistry());
 // the command's entry (name, args, session; the popup's list) is lib's registerCommand. runCommand runs
 // App.commandRun(name). A name registered twice throws; tests/ui-commands.test.ts pairs the runners with COMMANDS.
 Object.assign(App, window.PiaynLib.commandRegistry());
+// Auxiliary session streams (Stage 3.3d, D96; lib.d/aux-streams.js auxStreamRegistry): a panel (PiP; later a subagent's
+// preview) streams another session next to the open one's stream and the list's feed. A feature declares its kind once,
+// next to its own code, with App.auxStream("<kind>", { state, open, down, closed, on }) at the top level, on one line,
+// and opens / closes with App.openAux(kind, id) -> handle / handle.close(). Its states go only to its own `state`: the
+// main view's drawing, the "state" hook and the SSE registry never see them (no session / list / both handler runs on
+// an aux stream). At most 2 per tab (HTTP/1.1 shares 6 connections per host across tabs; a third throws "aux_full");
+// parked while the tab is hidden for a minute, reopened when it shows. docs/aux-streams.md.
+Object.assign(App, window.PiaynLib.auxStreamRegistry({
+  open: (url) => new EventSource(url),
+  probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"), // (both declared below; called only after a stream failed)
+  later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id), hidden: () => document.hidden,
+}));
+document.addEventListener("visibilitychange", () => App.auxVisibility());
+addEventListener("online", () => App.auxWake());
+App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { login: 67 } }); // the login form: every aux stream ends (owners reopen theirs)
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")

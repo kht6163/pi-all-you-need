@@ -78,6 +78,11 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   `sessions` 10, `providers` 20, `title` 30 (both), `logout` 40 (one per stream: each closes its own), `gone` 50
   (session). A new event needs only this line (in the feature's fragment) and the server's `notify(data, "<event>")`. Its
   test checks the line with `sseFns(appSource(), "session", "<event>")`; `tests/ui-sse.test.ts` pins today's handlers.
+- A panel that streams another session beside the open one (Stage 3.3d, D96: PiP, a preview) does not open its own
+  EventSource and never calls `render` / `fillItem` with that state: it declares its kind once, `App.auxStream("<kind>",
+  { state: (s, h) => ..., open, down, closed });` (one line at column 0), and opens with `App.openAux("<kind>", id)` ->
+  handle (`h.close()` when the panel closes). At most 2 per tab (a third throws `code: "aux_full"`); `gone` / `logout`
+  / the login form end it (`closed(h, why)`); hidden a minute, parked and reopened on show. Notes: `docs/aux-streams.md`.
 - A settings tab of its own (Stage 3.1a): the name in lib's `SETTINGS_TABS` (`api.registerSettingsTab("<tab>")` in the
   feature's lib.d fragment: before general), its tab button and empty panel in index.html (`#st-tab-<tab>` /
   `#st-<tab>`, before general's; `tests/ui-providers.test.ts` checks the markup of every tab), its name
