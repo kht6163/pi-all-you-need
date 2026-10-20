@@ -11,7 +11,7 @@ import { childArgs, MAX_BACKOFF_MS, nextStep, RESTART_CODE, STABLE_MS, supervise
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { spawnServe } from "./helpers/server.ts";
-import { appSource, htmlSource } from "./helpers/source.ts";
+import { appSource, htmlSource, loadLib } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -204,8 +204,7 @@ describe("POST /api/restart without --supervise", () => {
 describe("Settings > General > Restart server", () => {
   for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
   require("../public/i18n.js");
-  require("../public/lib.js");
-  const UI = (globalThis as any).PiaynLib;
+  const UI = loadLib();
   const I18N = (globalThis as any).PiaynI18n;
 
   test("restartedServer: an ok answer with another boot id", () => {

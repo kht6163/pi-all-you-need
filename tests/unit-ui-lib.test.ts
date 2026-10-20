@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, htmlSource, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -20,8 +20,7 @@ const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 // the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 
 describe("Stage 2.0 UI (public/lib.js)", () => {
@@ -743,7 +742,9 @@ describe("i18n (web UI languages)", () => {
 
   test("no hardcoded Hangul outside the dictionaries (app.js, lib.js, i18n.js, theme.js, index.html, app.css; server messages English)", () => {
     for (const f of ["public/app.js", "public/lib.js", "public/i18n.js", "public/theme.js", "public/index.html", "public/app.css", "src/server.ts", "src/provider.ts", "src/upload.ts", "src/agent.ts"]) {
-      const hits = readFileSync(join(ROOT, f), "utf8").split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l));
+      // public/ files as served (app.js, lib.js and app.css with their fragments: tests/helpers/source.ts)
+      const src = f.startsWith("public/") ? publicSource(f.slice("public/".length)) : readFileSync(join(ROOT, f), "utf8");
+      const hits = src.split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l));
       expect([f, hits]).toEqual([f, []]);
     }
   });
@@ -757,7 +758,7 @@ describe("i18n (web UI languages)", () => {
     const NAMESPACES = new Set(Object.keys(KO).map((k) => k.split(".")[0]));
     const isKey = (x: string) => /^[a-z]\w*\.[\w.]+$/.test(x) && NAMESPACES.has(x.split(".")[0]);
     for (const f of ["public/app.js", "public/lib.js"]) {
-      const lits = [...readFileSync(join(ROOT, f), "utf8").matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter(isKey);
+      const lits = [...publicSource(f.slice("public/".length)).matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter(isKey);
       expect(lits.length).toBeGreaterThan(20);
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }

@@ -1,0 +1,208 @@
+// Fragment directories (Stage 3.0h, src/static.ts assetBody / fragmentFiles): app.js, lib.js and app.css are served
+// with public/app.d/*.js, lib.d/*.js and css.d/*.css appended in the byte order of their names; without fragments the
+// asset is the file's bytes. The guards on the real public/: every script parses, no top-level name is declared twice
+// across the page's scripts and their fragments (git merges two branches that each add one without a conflict), a
+// lib.d fragment declares no top-level names. Run:
+//   bun test tests/fragments.test.ts
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync, brotliDecompressSync } from "node:zlib";
+import { assetBody, FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, loadStatic } from "../src/static.ts";
+import { ROOT, tmpHome } from "./helpers/env.ts";
+import { appSource, libSource, loadLib, publicSource } from "./helpers/source.ts";
+
+const PUBLIC = join(ROOT, "public");
+const tmp = tmpHome("piayn-frag-");
+
+/** A copy of public/ without any fragment directory. */
+function publicCopy(name: string): string {
+  const dir = join(tmp, name);
+  cpSync(PUBLIC, dir, { recursive: true });
+  for (const d of Object.values(FRAGMENT_DIRS)) rmSync(join(dir, d), { recursive: true, force: true });
+  return dir;
+}
+/** The served asset for a public/ file name (loadStatic is slow: brotli at 11 over every asset, so one per state). */
+async function served(serve: ReturnType<typeof loadStatic>, name: string, enc = "") {
+  const page = await serve(new Request("http://x/"), "/")!.text();
+  const dot = name.lastIndexOf(".");
+  const url = new RegExp(`/assets/${name.slice(0, dot)}\\.[0-9a-f]{12}\\${name.slice(dot)}`).exec(page)![0];
+  const r = serve(new Request(`http://x${url}`, { headers: enc ? { "accept-encoding": enc } : {} }), url)!;
+  return { url, r, bytes: Buffer.from(await r.arrayBuffer()) };
+}
+const hash12 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex").slice(0, 12);
+
+describe("serving (src/static.ts)", () => {
+  test("no fragments (no directory, or only a README.md): app.js, lib.js and app.css are served as the files' bytes", async () => {
+    const dir = publicCopy("none");
+    const serve = loadStatic(dir);
+    for (const name of Object.keys(FRAGMENT_DIRS)) {
+      const s = await served(serve, name);
+      const file = readFileSync(join(dir, name));
+      expect([name, s.bytes.equals(file), s.url.includes(`.${hash12(file)}.`)]).toEqual([name, true, true]);
+      expect(fragmentFiles(dir, name)).toEqual([]);
+    }
+    // a fragment directory with only its README.md: still the file's bytes (the same hash)
+    for (const d of Object.values(FRAGMENT_DIRS)) { mkdirSync(join(dir, d)); writeFileSync(join(dir, d, "README.md"), "# notes\n"); }
+    for (const name of Object.keys(FRAGMENT_DIRS)) {
+      expect(fragmentFiles(dir, name)).toEqual([]);
+      expect([name, assetBody(dir, name).equals(readFileSync(join(dir, name)))]).toEqual([name, true]);
+    }
+    // the real public/, whatever its fragments: the readers return the served bytes (tests/helpers.test.ts serves them)
+    expect(appSource()).toBe(assetBody(PUBLIC, "app.js").toString("utf8"));
+  }, 20000);
+
+  test("fragments: appended in the byte order of their names (not the locale's), a newline between parts that lack one and a \";\" line between scripts; other files, dot files, directories and dangling links ignored", async () => {
+    const dir = publicCopy("some");
+    for (const d of Object.values(FRAGMENT_DIRS)) mkdirSync(join(dir, d));
+    const w = (f: string, body: string) => writeFileSync(join(dir, f), body);
+    w("app.d/a.js", "// a\n");
+    w("app.d/B.js", "// B (uppercase sorts first)\n");
+    w("app.d/10-x.js", "// 10-x, no newline at the end");
+    w("app.d/9-y.js", "// 9-y\n");
+    w("app.d/notes.md", "not js\n");
+    w("app.d/a.css", "/* not for app.js */\n");
+    w("app.d/.hidden.js", "throw 1;\n");
+    symlinkSync(join(dir, "no-such-file"), join(dir, "app.d", ".#a.js")); // an editor's lock link: never read
+    mkdirSync(join(dir, "app.d", "x.js")); // a directory named like a fragment
+    symlinkSync(join(dir, "no-such-file"), join(dir, "app.d", "y.js")); // a dangling link
+    symlinkSync(join(dir, "app.d", "9-y.js"), join(dir, "app.d", "9-z.js")); // a link to a file: read
+    // a base file without a final newline gets one before its first fragment
+    const lib = readFileSync(join(dir, "lib.js"), "utf8").trimEnd();
+    w("lib.js", lib);
+    w("lib.d/x.js", "// x\n");
+    // app.css takes css.d/*.css, after its own rules
+    w("css.d/feature.css", ".feature{color:red}\n");
+    w("css.d/feature.js", "// not css\n");
+    expect(fragmentFiles(dir, "app.js")).toEqual(["app.d/10-x.js", "app.d/9-y.js", "app.d/9-z.js", "app.d/B.js", "app.d/a.js"]);
+    expect([fragmentFiles(dir, "lib.js"), fragmentFiles(dir, "app.css")]).toEqual([["lib.d/x.js"], ["css.d/feature.css"]]);
+    for (const name of ["theme.js", "i18n.js", "i18n/ko.js", "index.html"]) expect(fragmentFiles(dir, name)).toEqual([]); // no fragment directory
+    const base = readFileSync(join(dir, "app.js"));
+    const want = base.toString("utf8") + ";\n// 10-x, no newline at the end\n;\n// 9-y\n;\n// 9-y\n;\n// B (uppercase sorts first)\n;\n// a\n";
+    expect(assetBody(dir, "app.js").toString("utf8")).toBe(want);
+    const serve = loadStatic(dir);
+    const plain = await served(serve, "app.js");
+    expect(plain.bytes.toString("utf8")).toBe(want);
+    expect(plain.url).toBe(`/assets/app.${hash12(Buffer.from(want))}.js`); // the hash of the whole, not of app.js
+    expect(plain.url).not.toContain(hash12(base));
+    expect([plain.r.headers.get("etag"), plain.r.headers.get("cache-control")]).toEqual([`"${hash12(Buffer.from(want))}"`, "public, max-age=31536000, immutable"]);
+    // the compressed bodies are the same bytes
+    const gz = await served(serve, "app.js", "gzip"), br = await served(serve, "app.js", "br");
+    expect([gz.r.headers.get("content-encoding"), gunzipSync(gz.bytes).toString("utf8")]).toEqual(["gzip", want]);
+    expect([br.r.headers.get("content-encoding"), brotliDecompressSync(br.bytes).toString("utf8")]).toEqual(["br", want]);
+    expect((await served(serve, "lib.js")).bytes.toString("utf8")).toBe(lib + "\n;\n// x\n");
+    expect((await served(serve, "app.css")).bytes.toString("utf8")).toBe(readFileSync(join(dir, "app.css"), "utf8") + ".feature{color:red}\n");
+  }, 20000);
+
+  test("a fragment whose last statement has no semicolon does not run into the next one's leading \"(\" (the \";\" line)", () => {
+    const dir = publicCopy("asi");
+    mkdirSync(join(dir, "app.d"));
+    writeFileSync(join(dir, "app.js"), '"use strict";\nconst order = [];\nfunction featA() { order.push("a"); return 1; }\n');
+    writeFileSync(join(dir, "app.d", "a.js"), "const fa = featA()"); // no semicolon, no newline
+    writeFileSync(join(dir, "app.d", "b.js"), '(function () { order.push("b"); })()\n'); // an IIFE first
+    writeFileSync(join(dir, "app.d", "c.js"), '[1].forEach(() => order.push("c"))'); // an array literal first
+    writeFileSync(join(dir, "app.d", "d.js"), '`${order.push("d")}`\n'); // a template literal first
+    const body = assetBody(dir, "app.js").toString("utf8");
+    expect(new Function(`${body}\nreturn order;`)()).toEqual(["a", "b", "c", "d"]);
+    // joined with a newline only, featA's result would be called: the case the ";" line is for
+    expect(() => new Function(`${body.replaceAll("\n;\n", "\n")}\nreturn order;`)()).toThrow("is not a function");
+  });
+
+  test("loadLib: lib.js, then its lib.d fragments in order (each adds to PiaynLib)", () => {
+    const dir = publicCopy("lib");
+    mkdirSync(join(dir, "lib.d"));
+    const frag = (name: string) => `"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { fragOrder: (api.fragOrder || "") + "${name}" });\n})(typeof window !== "undefined" ? window : globalThis);\n`;
+    writeFileSync(join(dir, "lib.d", "b.js"), frag("b"));
+    writeFileSync(join(dir, "lib.d", "a.js"), frag("a"));
+    const prev = (globalThis as any).PiaynLib; // one process may run every test file: the real lib comes back after
+    try {
+      const lib = loadLib(dir);
+      expect(lib.fragOrder).toBe("ab");
+      expect(typeof lib.registerCommand).toBe("function"); // lib.js's own exports are there
+    } finally {
+      (globalThis as any).PiaynLib = prev;
+    }
+  });
+});
+
+// ---- the guards
+type Unit = { name: string; src: string };
+/** The page's scripts in index.html's order, each fragment its own unit (tests/unit-ui-lib.test.ts checks that order). */
+function pageScripts(dir = PUBLIC): Unit[] {
+  const units: Unit[] = [];
+  const add = (f: string) => units.push({ name: f, src: readFileSync(join(dir, f), "utf8") });
+  for (const f of ["theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js"]) add(f);
+  for (const base of ["lib.js", "app.js"]) { add(base); for (const f of fragmentFiles(dir, base)) add(f); }
+  return units;
+}
+const FUNCTION = /^(?:async\s+)?function\s*\*?\s*([\w$]+)/gm;
+const TOP_DECL = /^(?:(?:async\s+)?function\b|(?:const|let|var|class)\b)/m;
+const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
+/**
+ * The problems of a list of scripts that share one global scope: one that does not parse; a let/const/class name
+ * declared twice (all scripts up to it in one function body: JSC names the duplicate); a function declared twice
+ * (that parses: the later one silently wins), found by the declarations at column 0 (the code's style for top-level
+ * functions); a top-level var (it could shadow a function silently too); a lib.d fragment with a top-level declaration.
+ */
+function problems(units: Unit[]): string[] {
+  const out: string[] = [];
+  let acc = "";
+  const seen = new Map<string, string>();
+  for (const u of units) {
+    try { new Function(u.src); } catch (e: any) { out.push(`${u.name}: ${e.message}`); continue; }
+    try { new Function(acc + u.src); } catch (e: any) { out.push(`${u.name}: ${e.message} (with the scripts before it)`); }
+    acc += u.src + (u.src.endsWith("\n") ? "" : "\n") + ";\n"; // joined as assetBody joins them
+    for (const m of u.src.matchAll(FUNCTION)) {
+      const other = seen.get(m[1]!);
+      if (other !== undefined) out.push(`${u.name}: function ${m[1]} is declared in ${other} too`);
+      else seen.set(m[1]!, u.name);
+    }
+    if (/^var\s/m.test(u.src)) out.push(`${u.name}: a top-level var`);
+    if (u.name.startsWith("lib.d/") && TOP_DECL.test(u.src)) out.push(`${u.name}: a top-level declaration (a lib.d fragment is one IIFE)`);
+    // strict in the page (lib.js's "use strict" covers the whole asset); loadLib() runs a fragment as its own module
+    if (u.name.startsWith("lib.d/") && !STRICT.test(u.src)) out.push(`${u.name}: no "use strict" at the top (loadLib would run it sloppy)`);
+  }
+  return out;
+}
+
+describe("guards", () => {
+  test("public/: the page's scripts and their fragments parse, no top-level name twice, lib.d declares none", () => {
+    const units = pageScripts();
+    expect(units.map((u) => u.name)).toEqual(["theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js",
+      "lib.js", ...fragmentFiles(PUBLIC, "lib.js"), "app.js", ...fragmentFiles(PUBLIC, "app.js")]);
+    expect(problems(units)).toEqual([]);
+    // the served (concatenated) app.js and lib.js parse on their own too
+    expect(() => new Function(appSource())).not.toThrow();
+    expect(() => new Function(libSource())).not.toThrow();
+    expect(publicSource("app.css").length).toBeGreaterThan(0);
+  });
+
+  test("boot runs after every fragment: app.js ends with the queued boot, no immediately invoked one (without Chrome too)", () => {
+    // tests/e2e.test.ts checks it in a browser, but it is skipped when there is no Chrome
+    const base = readFileSync(join(PUBLIC, "app.js"), "utf8").trimEnd();
+    const boot = base.lastIndexOf("\nqueueMicrotask(async () => {");
+    expect(boot).toBeGreaterThan(0);
+    expect(base.endsWith("});")).toBe(true);
+    expect(base.slice(boot)).toContain('fetch("/api/me"');
+    expect(base.indexOf("\n});", boot)).toBe(base.length - 4); // its closing line is the file's last
+    expect(base).not.toMatch(/^\(async \(\) => \{/m);
+  });
+
+  test("problems(): catches a name declared twice across a base file and a fragment, across fragments, and across lib and app", () => {
+    const app = { name: "app.js", src: '"use strict";\nlet current = null;\nconst { a, b } = window.PiaynLib;\nfunction render() {}\n' };
+    expect(problems([app, { name: "app.d/x.js", src: "function helper() {}\n" }])).toEqual([]);
+    expect(problems([app, { name: "app.d/x.js", src: "let current;\n" }])).toEqual(["app.d/x.js: Cannot declare a let variable twice: 'current'. (with the scripts before it)"]);
+    expect(problems([app, { name: "app.d/x.js", src: "const { b } = window.PiaynLib;\n" }])[0]).toContain("'b'");
+    expect(problems([app, { name: "app.d/x.js", src: "function current() {}\n" }])[0]).toContain("'current'");
+    expect(problems([app, { name: "app.d/x.js", src: "async function render() {}\n" }])).toEqual(["app.d/x.js: function render is declared in app.js too"]);
+    expect(problems([app, { name: "app.d/x.js", src: "function f() {}\n" }, { name: "app.d/y.js", src: "function f() {}\n" }])).toEqual(["app.d/y.js: function f is declared in app.d/x.js too"]);
+    expect(problems([{ name: "lib.d/x.js", src: '"use strict";\nconst shared = 1;\n' }, app, { name: "app.d/z.js", src: "const shared = 2;\n" }]))
+      .toEqual(["lib.d/x.js: a top-level declaration (a lib.d fragment is one IIFE)", "app.d/z.js: Cannot declare a const variable twice: 'shared'. (with the scripts before it)"]);
+    const iife = '(function (root) {\n  const api = root.PiaynLib;\n  function inner() {}\n})(globalThis);\n';
+    expect(problems([{ name: "lib.d/x.js", src: `// x: a feature\n"use strict";\n${iife}` }])).toEqual([]);
+    expect(problems([{ name: "lib.d/x.js", src: iife }])).toEqual(['lib.d/x.js: no "use strict" at the top (loadLib would run it sloppy)']);
+    expect(problems([app, { name: "app.d/v.js", src: "var render;\n" }])).toEqual(["app.d/v.js: a top-level var"]);
+    expect(problems([app, { name: "app.d/bad.js", src: "function (\n" }])[0]).toStartWith("app.d/bad.js: ");
+  });
+});

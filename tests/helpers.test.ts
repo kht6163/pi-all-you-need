@@ -2,7 +2,8 @@
 // src/static.ts serves), fnBody / between, freePort, and startServer's port retry (a picked port taken before the
 // server binds is replaced; a fixed port or PIAYN_TEST_PORT never is); testSandbox and the fake DOM (Stage 3.0b);
 // spawnServe's port retry and the parallel run's setup (Stage 3.0c: package.json "test", tests/timings.json, no test
-// file picking its own server port). Run:
+// file picking its own server port); loadLib and the fragment-aware readers (Stage 3.0h: no test file runs or reads
+// public/lib.js / app.js / app.css by its own path, which would leave the fragments out). Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, spawnServe, startServer } from "./helpers/server.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, libSource, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, libSource, loadLib, publicSource } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { findChrome, snapWrapped } from "./helpers/browser.ts";
@@ -61,6 +62,26 @@ describe("source", () => {
     for (const name of ["theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)]) expect(await served(name)).toBe(publicSource(name));
     expect(htmlSource()).toContain("{{APP_JS}}");
     expect(page).not.toContain("{{");
+  });
+
+  test("no test file requires public/lib.js or reads app.js / lib.js / app.css by path (loadLib / appSource / libSource / cssSource add the fragments)", () => {
+    // a path string ending in public/app.js (also "../public/app.js") as a call's last argument, or as its first one
+    // (readFileSync("public/app.js", "utf8")); not a list of labels (["public/app.js", ...] read through publicSource)
+    const byPath = (src: string) => /public\/(?:app\.js|lib\.js|app\.css)["'`]\s*\)/.test(src)
+      || /\(\s*["'`][^"'`\n]*public\/(?:app\.js|lib\.js|app\.css)["'`]\s*,/.test(src) || /"public", "(?:app\.js|lib\.js|app\.css)"/.test(src);
+    for (const s of ['readFileSync(join(import.meta.dir, "../public/app.js"), "utf8")', 'join(ROOT, "../public/app.css")', "readFileSync('public/lib.js', 'utf8')",
+      'readFileSync(join(ROOT, "public/app.js"))', 'join(ROOT, "public", "lib.js")']) expect([s, byPath(s)]).toEqual([s, true]);
+    for (const s of ['for (const f of ["public/app.js", "public/lib.js", "public/index.html"]) {', "// served public/app.js (src/static.ts)", 'publicSource("app.js")'])
+      expect([s, byPath(s)]).toEqual([s, false]);
+    const bad: string[] = [];
+    for (const f of readdirSync(join(ROOT, "tests")).filter((f) => f.endsWith(".ts") && f !== "helpers.test.ts")) {
+      const src = readFileSync(join(ROOT, "tests", f), "utf8");
+      if (/require\([^)]*public\/lib\.js/.test(src)) bad.push(`${f}: require lib.js`);
+      if (byPath(src)) bad.push(`${f}: reads a file by path`);
+    }
+    expect(bad).toEqual([]);
+    expect(loadLib()).toBe((globalThis as any).PiaynLib);
+    expect(loadLib()).toBe(loadLib()); // once per file
   });
 
   test("fnBody: a function (also async) up to its closing brace at column 0; a missing function or brace throws", () => {

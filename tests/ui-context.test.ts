@@ -6,13 +6,12 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
-import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 

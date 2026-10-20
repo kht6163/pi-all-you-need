@@ -11,15 +11,14 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, htmlSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib } from "./helpers/source.ts";
 
 cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const LOCALES = (globalThis as any).PiaynLocales;
 const tmp = tmpHome("piayn-history-");
 const SECRET = "history-known-secret-value-8d2e41c07a9b";

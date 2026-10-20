@@ -15,13 +15,12 @@ import { ANSWER_CHARS, cleanTitle, LONG_WORDS, MAX_TITLE, READ_CHARS, TITLE_PROM
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, htmlSource, publicSource } from "./helpers/source.ts";
+import { appSource, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
 
 cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 
 const ROOT = join(import.meta.dir, "..");
 const ctx = A.context;

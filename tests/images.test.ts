@@ -13,15 +13,14 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
 
 cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const LOCALES = (globalThis as any).PiaynLocales;
 const tmp = tmpHome("piayn-images-");

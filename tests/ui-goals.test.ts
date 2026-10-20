@@ -4,13 +4,12 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 
 describe("lib.js goal helpers", () => {
   test("goalChip: none without a goal; the command and checks; checking only while the session works", () => {

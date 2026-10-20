@@ -107,7 +107,7 @@ if [ "$MODE" = off ]; then
 echo "== 3. no login (auth off): UI and API open directly; cross-site and rebinding defenses"
 H=$(hdr $B/api/me)
 check "GET /api/me without any credential -> 200, auth off, no cookie" bash -c "echo '$H' | head -1 | grep -q ' 200' && ! echo '$H' | grep -qi '^set-cookie' && [ \"\$(curl -s $B/api/me | jq -r .auth)\" = off ]"
-check "GET / (chat UI) -> 200, app.js decides from /api/me (no login screen)" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} $B/) = 200 ] && grep -q 'me.auth === \"off\"' public/app.js"
+check "GET / (chat UI) -> 200, app.js decides from /api/me (no login screen)" bash -c "[ \$(curl -s -o /dev/null -w %{http_code} $B/) = 200 ] && grep -rq --include='*.js' 'me.auth === \"off\"' public/app.js public/app.d"
 check "POST /api/sessions without a project -> 400 project_required" test "$(api -X POST "$B/api/sessions" | jq -r .code)" = project_required
 ensure_project; check "project added: $QH/workspace (POST /api/projects)" test -n "$PJ"
 H=$(hdr -X POST -H "$O" -H "$CT" -d "$(pjbody)" $B/api/sessions)
@@ -166,12 +166,12 @@ check "JS revalidation -> 304" test "$(code -H 'Accept-Encoding: gzip' -H "If-No
 check "CSS gzip" bash -c "curl -s -D - -o /dev/null -H 'Accept-Encoding: gzip' $B$CSS | grep -qi '^content-encoding: gzip'"
 check "favicon: /favicon.ico and /favicon.svg -> 200 image/svg+xml, linked from index.html" bash -c "curl -s -D - -o /dev/null $B/favicon.ico | grep -qi '^content-type: image/svg+xml' && [ \$(curl -s -o /dev/null -w %{http_code} $B/favicon.svg) = 200 ] && curl -s $B/ | grep -q 'rel=\"icon\"'"
 check "JS brotli when the client offers br (browsers do so only over https)" bash -c "curl -s -D - -o /dev/null -H 'Accept-Encoding: gzip, deflate, br' $B$JS | grep -qi '^content-encoding: br'"
-check "UI JS has no secure-context-only API without fallback (UUID: getRandomValues; clipboard: execCommand copy)" bash -c "! grep -nE 'crypto\.subtle|serviceWorker|Notification' public/*.js && grep -q 'getRandomValues' public/app.js && { ! grep -q 'navigator\.clipboard' public/*.js || grep -q 'execCommand(\"copy\")' public/app.js; }"
+check "UI JS has no secure-context-only API without fallback (UUID: getRandomValues; clipboard: execCommand copy)" bash -c "! grep -rnE --include='*.js' 'crypto\.subtle|serviceWorker|Notification' public/*.js public/app.d public/lib.d && grep -rq --include='*.js' 'getRandomValues' public/app.js public/app.d && { ! grep -rq --include='*.js' 'navigator\.clipboard' public/*.js public/app.d public/lib.d || grep -rq --include='*.js' 'execCommand(\"copy\")' public/app.js public/app.d; }"
 CSP_WANT="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 check "CSP header unchanged on / and on JS assets (self only, no inline script/style)" bash -c "[ \"\$(curl -s -D - -o /dev/null $B/ | grep -i '^content-security-policy:' | cut -d' ' -f2- | tr -d '\r')\" = \"\$1\" ] && [ \"\$(curl -s -D - -o /dev/null $B$JS | grep -i '^content-security-policy:' | cut -d' ' -f2- | tr -d '\r')\" = \"\$1\" ]" _ "$CSP_WANT"
 check "index.html: viewport-fit=cover, no external URLs, no inline script/style; every src/href is same-origin" bash -c "H=\$(curl -s $B/); echo \"\$H\" | grep -q 'viewport-fit=cover' && ! echo \"\$H\" | grep -qiE 'https?://|//[a-z0-9.-]+\\.[a-z]' && ! echo \"\$H\" | grep -qiE '<script>|<script [^>]*>[^<]|<style|style=|\son[a-z]+=' && ! echo \"\$H\" | grep -oE '(src|href)=\"[^\"]*\"' | grep -vqE '=\"(/|#)'"
 check "theme.js and lib.js are served (hashed, immutable) and loaded by index.html" bash -c "for n in theme lib; do u=\$(curl -s $B/ | grep -o \"/assets/\$n\\.[0-9a-f]*\\.js\"); [ -n \"\$u\" ] && curl -s -D - -o /dev/null $B\$u | grep -qi immutable || exit 1; done"
-check "UI never parses HTML from strings (no innerHTML/outerHTML/insertAdjacentHTML/document.write in public/*.js)" bash -c "! grep -nE 'innerHTML|outerHTML|insertAdjacentHTML|document\.write' public/*.js"
+check "UI never parses HTML from strings (no innerHTML/outerHTML/insertAdjacentHTML/document.write in public/*.js and the app.d / lib.d fragments)" bash -c "! grep -rnE --include='*.js' 'innerHTML|outerHTML|insertAdjacentHTML|document\.write' public/*.js public/app.d public/lib.d"
 # Stage 2.1 sessions: rename / archive / delete on a throwaway session (the global checks apply to the new routes; the
 # 403/415 requests need no credential: Origin and Content-Type are checked before auth)
 RS=$(newsess)

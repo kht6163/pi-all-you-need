@@ -6,13 +6,12 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
-import { appSource, fnBody, htmlSource } from "./helpers/source.ts";
+import { appSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 
 /** A browser history in miniature: pushState drops the forward entries, go(n) lands later (run()) with a popstate. */
 function fakeHistory(url = "http://x/#5") {

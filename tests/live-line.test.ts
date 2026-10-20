@@ -9,13 +9,12 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const ctx = A.context;
 const tmp = tmpHome("piayn-live-");

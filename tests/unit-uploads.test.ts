@@ -10,6 +10,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT } from "./helpers/server.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
+import { loadLib } from "./helpers/source.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -30,8 +31,7 @@ const { home, ws, helperJs, sandbox } = await testSandbox(tmp);
 // the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 // Every server test home gets TEST_PROJECT (startServer seedProject) and sessions are created in it (PJ).
 const PJ = JSON.stringify({ projectId: TEST_PROJECT });
 const J = { "content-type": "application/json" };

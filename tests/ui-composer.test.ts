@@ -3,11 +3,10 @@
 // and read, the ↑/↓ key before Enter sends, the desktop focus on open). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { appSource, fnBody } from "./helpers/source.ts";
+import { appSource, fnBody, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 
 class MemStorage {
   m = new Map<string, string>();

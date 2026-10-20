@@ -12,6 +12,7 @@ import { acquireToolLock, callPath, codemodeCalls, compactTarget, CODE_MODES, fi
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { loadLib } from "./helpers/source.ts";
 
 const ctx = A.context;
 const tmp = tmpHome("piayn-cm-");
@@ -63,8 +64,7 @@ describe("code mode: setting and resolution", () => {
     expect(compactTarget("read", '{"path":"deep/file.txt","off...')).toBe("deep/file.txt");
     expect(compactTarget("zzz", "not json")).toBe("not json");
     // the public/lib.js copy agrees
-    require("../public/lib.js");
-    const UI = (globalThis as any).PiaynLib;
+    const UI = loadLib();
     for (const [n, a] of [["bash", { command: "ls -la\necho 2" }], ["read", { path: "src/a.ts", offset: 10 }], ["other", { a: 1 }], ["bash", '{"command":"echo \\"hi\\"","timeout":5}'], ["read", '{"path":"deep/file.txt","off...'], ["zzz", "not json"]] as const) {
       expect(UI.compactTarget(n, a)).toBe(compactTarget(n, a));
     }

@@ -2,11 +2,13 @@
 // CDP (tests/helpers/browser.ts) against a stub server (PIAYN_STUB=1) with an empty home: the first project is made in
 // the folder picker, a message gets the stub answer, the language switches ko -> en in settings, the session menu
 // closes on Esc and an overlay on the browser's Back, and nothing reaches the console as an error. The steps share one
-// page and run in order (each starts from where the previous left it). Skipped when there is no Chrome (CHROME_BIN).
+// page and run in order (each starts from where the previous left it). Then a second server serves a copy of public/
+// with one fragment in each of app.d / lib.d / css.d (Stage 3.0h, PIAYN_PUBLIC_DIR): they load, and boot runs after the
+// app.d fragment. Skipped when there is no Chrome (CHROME_BIN).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, realpathSync } from "node:fs";
+import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { findChrome, launchBrowser, type Browser, type Page } from "./helpers/browser.ts";
 
@@ -19,25 +21,38 @@ if (!CHROME) {
   console.warn("tests/e2e.test.ts: skipped, no Chrome or Chromium found (set CHROME_BIN=/path/to/chrome to run it)");
   test.skip("browser e2e: no Chrome found (set CHROME_BIN)", () => {});
 } else describe("browser e2e (headless Chrome)", () => {
-  let srv: Srv | undefined, browser: Browser | undefined, page: Page, sid = "";
+  let srv: Srv | undefined, fragSrv: Srv | undefined, browser: Browser | undefined, page: Page, sid = "";
   // registered before tmpHome's own afterAll (hooks run in registration order): Chrome and the server stop first,
   // then their folders go
   afterAll(async () => {
     await browser?.close();
-    await srv?.stop();
+    await Promise.all([srv?.stop(), fragSrv?.stop()]);
   });
   const tmp = tmpHome("piayn-e2e-");
   const projDir = join(tmp, "e2e-proj");
 
+  // public/ with a fragment in each directory (fragment rules: public/app.d/README.md). The app.d one wraps fetch at
+  // load: boot's first request (/api/me) goes through it only when boot starts after the whole script has run.
+  const fragPublic = join(tmp, "public");
+  const fragments: Record<string, string> = {
+    "lib.d/zz-e2e.js": '"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { e2eLib: () => "lib.d" });\n})(typeof window !== "undefined" ? window : globalThis);\n',
+    "app.d/zz-e2e.js": '"use strict";\nconst e2eFetches = [];\nconst e2eFetch = window.fetch;\nwindow.fetch = (url, init) => { e2eFetches.push(String(url)); return e2eFetch(url, init); };\n'
+      + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp };\n",
+    "css.d/zz-e2e.css": ':root{--e2e-fragment:"css.d"}\n',
+  };
+
   beforeAll(async () => {
     mkdirSync(projDir);
-    // both settle before a failure is thrown, so afterAll stops whichever did start
-    const [s, b] = await Promise.allSettled([
+    cpSync(join(ROOT, "public"), fragPublic, { recursive: true });
+    for (const [f, body] of Object.entries(fragments)) { mkdirSync(join(fragPublic, f.split("/")[0]!), { recursive: true }); writeFileSync(join(fragPublic, f), body); }
+    // all settle before a failure is thrown, so afterAll stops whichever did start
+    const [s, f, b] = await Promise.allSettled([
       startServer({ home: join(tmp, "home") }).then((x) => (srv = x)),
+      startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: fragPublic } }).then((x) => (fragSrv = x)),
       // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile)
       launchBrowser(CHROME!, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
     ]);
-    for (const r of [s, b]) if (r.status === "rejected") throw r.reason;
+    for (const r of [s, f, b]) if (r.status === "rejected") throw r.reason;
     page = browser!.page;
   }, T);
 
@@ -126,6 +141,14 @@ if (!CHROME) {
     await page.send("Page.navigateToHistoryEntry", { entryId: nav.entries[nav.currentIndex - 1].id });
     await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed by Back");
     expect(await page.eval(`[${shown}, document.getElementById("col").textContent.includes("stub reply: hello e2e")]`)).toEqual([sid, true]);
+  }, T);
+
+  test("fragments (app.d, lib.d, css.d) load, and boot runs after the app.d one", async () => {
+    await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
+    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment`, "the app with the fragments");
+    const got = await page.eval(`(() => { const f = window.e2eFragment; return { first: f.fetches[0], lib: f.lib, app: f.app, css: getComputedStyle(document.documentElement).getPropertyValue("--e2e-fragment").trim() }; })()`);
+    expect(got).toEqual({ first: "/api/me", lib: "lib.d", app: "function", css: '"css.d"' });
+    expect(await page.eval(`document.querySelector("#new span").textContent`)).toBe("새 세션"); // the app itself still boots (its own origin: ko)
   }, T);
 
   test("no console errors", () => {

@@ -665,6 +665,13 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
 **Language** below). `index.html` loads `theme.js`
 (applies the saved theme before first paint), the dictionaries `i18n/<locale>.js`, the runtime `i18n.js`, `lib.js`
 (pure helpers, unit-tested under bun with a tiny fake DOM) and `app.js`; all are content-hashed `immutable` assets.
+`app.js`, `lib.js` and `app.css` may each have a fragment directory, `public/app.d/*.js`, `public/lib.d/*.js` and
+`public/css.d/*.css`: the server serves the file with its fragments appended (sorted by the bytes of their names) as one
+asset under the same `{{APP_JS}}`-style placeholder, hash, ETag and compression; with no fragments the asset is the file
+as is. A feature can live in a fragment of its own, so branches that add features rarely touch the same lines. The rules
+(shared top-level scope, no name declared twice, `app.js`'s boot runs after every fragment, a `lib.d` fragment is one
+IIFE adding to `PiaynLib`) are in `public/app.d/README.md` and `public/lib.d/README.md`; `tests/fragments.test.ts`
+checks them.
 
 - **Slash commands**: typing `/` at the start of the composer lists the app's commands (`/compact [what to keep]`,
   `/reset [handoff note]`, `/instructions` (opens the editor), `/model [name | default]`, `/thinking [level]`, `/stop`, `/changes`,
@@ -951,7 +958,8 @@ To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
 
 ## HTTP
 
-Static: `index.html` (`no-cache`, ETag/304, not compressed), `/assets/app.<hash>.js|css`, `/assets/i18n.<hash>.js`,
+Static: `index.html` (`no-cache`, ETag/304, not compressed), `/assets/app.<hash>.js|css` (with their `app.d` / `css.d`
+fragments; `/assets/lib.<hash>.js` with `lib.d`), `/assets/i18n.<hash>.js`,
 `/assets/i18n/<locale>.<hash>.js` (`immutable`, brotli or gzip, Vary), `/favicon.svg` and `/favicon.ico` (the same SVG). Browsers advertise `br` only over https, so on plain-http
 Tailscale/loopback they get gzip; curl with `Accept-Encoding: br` gets brotli.
 API and SSE responses are `Cache-Control: private, no-store`; SSE is never compressed.
@@ -1093,8 +1101,13 @@ bun test tests/projects.test.ts tests/server-projects.test.ts
                                 # shared helper budget
 bun test tests/e2e.test.ts      # the browser end-to-end smoke: headless Chrome over CDP runs app.js against a stub server
                                 # (first project from the folder picker, a session, a message and its stub answer, Esc and
-                                # Back closing overlays, ko -> en in settings, no console errors); about 2 s; skipped when
-                                # no Chrome is found (CHROME_BIN=/path/to/chrome picks one)
+                                # Back closing overlays, ko -> en in settings, then a copy of public/ with a fragment in
+                                # app.d / lib.d / css.d (PIAYN_PUBLIC_DIR, tests only): boot runs after them, no console
+                                # errors); about 2 s; skipped when no Chrome is found (CHROME_BIN=/path/to/chrome picks one)
+bun test tests/fragments.test.ts
+                                # the fragment directories: served bytes (none -> the file as is; byte order; newline
+                                # between parts), loadLib, and the guards (every page script parses, no top-level name
+                                # declared twice across app.js / lib.js / their fragments, lib.d fragments are IIFEs)
 scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
                                 # (default host: this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
                                 # by the unit-*.test.ts files, one after another, in step 1), once per auth mode (QA_MODES, default "off token": the
@@ -1110,7 +1123,8 @@ removed after the file; `TAG` for marker processes), `server.ts` (`startServer({
 seedProject })` runs `bin/piayn.ts serve` with `PIAYN_STUB=1` on a free loopback port and picks another one when the
 server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` is never swapped; `freePort()`), and
 `source.ts` (`appSource()`, `libSource()`, `cssSource()`, `htmlSource()`, `publicSource(name)`: the text the server
-serves; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks),
+serves, fragments included; `loadLib()` runs `lib.js` and its `lib.d` fragments and returns `PiaynLib`, so no test
+requires `public/lib.js` itself; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks),
 `sandbox.ts` (`testSandbox(root)`: a bash sandbox and fs helper like the server's, one per test file), `fakedom.ts`
 (`FakeNode`, `FakeEl`, `fakeDoc`, `ser`: the tiny fake DOM lib.js renders into) and `browser.ts` (`findChrome()`,
 `launchBrowser(chrome, args)`: headless Chrome with its own profile and DevTools port, a small CDP page client). Every test file builds its own temp

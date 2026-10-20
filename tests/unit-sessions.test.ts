@@ -9,7 +9,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT } from "./helpers/server.ts";
-import { appSource, htmlSource } from "./helpers/source.ts";
+import { appSource, htmlSource, loadLib } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -27,8 +27,7 @@ const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 // the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 // Every server test home gets TEST_PROJECT (startServer seedProject) and sessions are created in it (PJ).
 const PJ = JSON.stringify({ projectId: TEST_PROJECT });

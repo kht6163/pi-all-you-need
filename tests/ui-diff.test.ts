@@ -10,13 +10,12 @@ import { generateDiffString } from "../node_modules/@earendil-works/pi-durable/d
 import { I18N_LOCALES } from "../src/static.ts";
 import { clipItems, MAX_EDIT_DIFF, summarize } from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
-import { appSource, cssSource } from "./helpers/source.ts";
+import { appSource, cssSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 

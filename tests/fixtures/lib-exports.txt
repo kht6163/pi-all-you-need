@@ -177,6 +177,10 @@ readPastes
 readSeen
 readSent
 reconcile
+registerCommand
+registerErrors
+registerSettingsTab
+registerShortcut
 relTime
 rememberSent
 renderMarkdown

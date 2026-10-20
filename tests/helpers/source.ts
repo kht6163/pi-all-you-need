@@ -1,17 +1,30 @@
 // UI source text for the source-check tests (Stage 3.0a). Every reader goes through publicSource(), which returns the
-// bytes src/static.ts serves for that asset (today: the file in public/ as is; index.html is the template, before its
-// {{NAME_EXT}} placeholders are filled). When the served assets come to be assembled from several files, only this
-// module changes. tests/helpers.test.ts checks that the text equals what the server serves.
-import { readFileSync } from "node:fs";
+// bytes src/static.ts serves for that asset: app.js, lib.js and app.css with their fragment directories appended
+// (Stage 3.0h, assetBody: public/app.d, lib.d, css.d), every other file as is; index.html is the template, before its
+// {{NAME_EXT}} placeholders are filled. tests/helpers.test.ts checks that the text equals what the server serves.
+// loadLib() runs lib.js with its fragments, as the page does, for the tests that call PiaynLib.
 import { join } from "node:path";
+import { assetBody, fragmentFiles } from "../../src/static.ts";
 import { ROOT } from "./env.ts";
 
+const PUBLIC = join(ROOT, "public");
 const cache = new Map<string, string>();
-/** A public/ file's text, as served ("app.js", "i18n/ko.js", ...); read once per test file. */
+/** A public/ file's text, as served ("app.js" with public/app.d/*.js, "i18n/ko.js", ...); read once per test file. */
 export function publicSource(name: string): string {
   let s = cache.get(name);
-  if (s === undefined) cache.set(name, (s = readFileSync(join(ROOT, "public", name), "utf8")));
+  if (s === undefined) cache.set(name, (s = assetBody(PUBLIC, name).toString("utf8")));
   return s;
+}
+/**
+ * Runs public/lib.js, then its public/lib.d fragments in served order (each fragment is an IIFE that adds to PiaynLib),
+ * and returns globalThis.PiaynLib. Once per test file (require's cache): a second call returns the same object. The
+ * i18n runtime is the caller's to load first when the texts matter (see tests/unit-ui-lib.test.ts). `publicDir`: another
+ * copy of public/ (tests/fragments.test.ts).
+ */
+export function loadLib(publicDir = PUBLIC): any {
+  require(join(publicDir, "lib.js"));
+  for (const f of fragmentFiles(publicDir, "lib.js")) require(join(publicDir, f));
+  return (globalThis as any).PiaynLib;
 }
 export const appSource = () => publicSource("app.js");
 export const libSource = () => publicSource("lib.js");

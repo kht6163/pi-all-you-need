@@ -2,17 +2,13 @@
 // app.css that a browser-less test can make: the sidebar's Recent | Projects | Archived switch, project groups, the
 // new-session target, the topbar chip, the folder picker and settings > projects.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, htmlSource, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 const proj = (o: any) => ({ id: "p0000000001", name: "", defaultName: "app", path: "/home/u/app", display: "~/app", color: "blue", colorAuto: false, createdAt: 1, lastUsed: 1, available: true, ...o });
@@ -242,7 +238,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
       for (const re of [/기본 ?프로젝트/, /default project/i, /デフォルト ?プロジェクト/, /默认项目/]) expect([l, re.source, re.test(all)]).toEqual([l, re.source, false]);
     }
     for (const f of ["public/app.js", "public/lib.js", "public/index.html"]) {
-      const src = readFileSync(join(ROOT, f), "utf8");
+      const src = publicSource(f.slice("public/".length)); // as served (with the fragments)
       expect([f, /기본 ?프로젝트|isDefault\b(?! =)|project\.default\b|defaultNote|DEFAULT_PROJECT/.test(src.replace(/const isDefault = meDefault[^\n]*\n[^\n]*\n/, ""))]).toEqual([f, false]);
     }
   });

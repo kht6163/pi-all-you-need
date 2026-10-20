@@ -4,11 +4,10 @@
 // before a command or a send, where the pastes are dropped or moved, the folded bubble). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const LOCALES = ["ko", "en", "ja", "zh-CN"];
 for (const l of LOCALES) require(`../public/i18n/${l}.js`);
 const DICT = (globalThis as any).PiaynLocales;

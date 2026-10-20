@@ -3,8 +3,10 @@
 // manifest.webmanifest (no-cache). Strong ETags + 304. br (preferred)
 // or gzip only for JS/CSS (never HTML, SSE, or API responses); Vary: Accept-Encoding on everything compressible.
 // Note: browsers advertise br only over https, so plain-http clients get gzip.
+// app.js, lib.js and app.css are each served as one asset: the file followed by its fragment directory's files
+// (public/app.d/*.js, lib.d/*.js, css.d/*.css; Stage 3.0h, assetBody). No fragments: the asset is the file's bytes.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompressSync, constants as zc } from "node:zlib";
 
@@ -22,6 +24,47 @@ export const I18N_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
 /** index.html placeholder for a public/ file: "i18n/zh-CN.js" -> "I18N_ZH_CN_JS", "app.js" -> "APP_JS". */
 export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
 
+/**
+ * Fragment directories (Stage 3.0h): a feature can live in its own file, appended to the base file's asset, so two
+ * branches that add features do not edit the same lines. Rules (public/app.d/README.md): a fragment shares the base
+ * script's top-level scope (no top-level name declared twice: tests/fragments.test.ts); load-time references across
+ * fragments only through function calls; a lib.d fragment declares no top-level names (one IIFE adding to PiaynLib).
+ */
+export const FRAGMENT_DIRS: Readonly<Record<string, string>> = { "app.js": "app.d", "lib.js": "lib.d", "app.css": "css.d" };
+/**
+ * The fragments of a public/ file, as paths relative to publicDir ("app.d/plan.js"): the regular files (or links to
+ * one) in its fragment directory with its extension, dot files left out (an editor's lock or swap file), sorted by the
+ * bytes of their names (locale-independent: "B.js" < "a.js", "10-x.js" < "9-y.js"). A directory or a dangling link
+ * named like one is skipped (reading it would stop the server at start). No directory: none.
+ */
+export function fragmentFiles(publicDir: string, name: string): string[] {
+  const dir = FRAGMENT_DIRS[name];
+  if (!dir || !existsSync(join(publicDir, dir))) return [];
+  const ext = name.slice(name.lastIndexOf("."));
+  return readdirSync(join(publicDir, dir)).filter((f) => f.endsWith(ext) && !f.startsWith(".")
+    && statSync(join(publicDir, dir, f), { throwIfNoEntry: false })?.isFile() === true)
+    .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((f) => `${dir}/${f}`);
+}
+/**
+ * The bytes served for a public/ file: the file, then its fragments in order (fragmentFiles). A part that does not end
+ * in a newline gets one before the next part (a trailing line comment never swallows the next file's first line); in a
+ * script, a ";" line follows, so a part whose last statement has no semicolon never runs into the next one's leading
+ * "(" / "[" / "`" (no ASI there: `featA()\n(function () {})()` would call featA's result).
+ */
+export function assetBody(publicDir: string, name: string): Buffer {
+  const base = readFileSync(join(publicDir, name));
+  const frags = fragmentFiles(publicDir, name);
+  if (!frags.length) return base;
+  const parts: Buffer[] = [base];
+  const js = name.endsWith(".js");
+  for (const f of frags) {
+    if (parts[parts.length - 1]!.at(-1) !== 0x0a) parts.push(Buffer.from("\n"));
+    if (js) parts.push(Buffer.from(";\n"));
+    parts.push(readFileSync(join(publicDir, f)));
+  }
+  return Buffer.concat(parts);
+}
+
 export function loadStatic(publicDir: string) {
   const assets = new Map<string, Asset>();
   const hashed: Record<string, string> = {};
@@ -30,7 +73,7 @@ export function loadStatic(publicDir: string) {
   const files: [string, string][] = [["app.js", JS], ["lib.js", JS], ["theme.js", JS], ["i18n.js", JS], ["app.css", "text/css; charset=utf-8"]];
   for (const l of I18N_LOCALES) files.push([`i18n/${l}.js`, JS]);
   for (const [name, type] of files) {
-    const body = readFileSync(join(publicDir, name));
+    const body = assetBody(publicDir, name);
     const hash = createHash("sha256").update(body).digest("hex").slice(0, 12);
     const dot = name.lastIndexOf(".");
     const url = `/assets/${name.slice(0, dot)}.${hash}${name.slice(dot)}`;

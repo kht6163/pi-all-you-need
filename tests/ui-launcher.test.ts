@@ -6,13 +6,12 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, htmlSource, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const DICT = (globalThis as any).PiaynLocales;
 const app = appSource();
 const html = htmlSource();

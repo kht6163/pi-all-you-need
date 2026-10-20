@@ -5,7 +5,8 @@
   // The exports (globalThis.PiaynLib). Each section adds its own names with Object.assign(api, {…}) right after its code,
   // so a new feature adds a line next to its code instead of editing one shared export list (Stage 3.0e). A new
   // feature's section goes next to its nearest related section (below the registry declarations it calls), not at the
-  // end of the file: two branches that both append there conflict.
+  // end of the file: two branches that both append there conflict. Or it goes in a fragment of its own, public/lib.d/*.js
+  // (Stage 3.0h, appended after this file; see public/lib.d/README.md): the register* functions are exported for it.
   const api = {};
   // UI texts come from the i18n runtime (public/i18n.js + public/i18n/*.js), looked up at call time so a language
   // switch applies to everything built afterwards. Without the runtime (never in the page) a key shows as itself.
@@ -1714,7 +1715,8 @@
     const p = (x) => String(x).padStart(2, "0");
     return `paste-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${PASTE_EXT[mime] || "png"}`;
   }
-  Object.assign(api, { formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, uploadErrorText, requestErrorText, RETRYABLE, pasteName });
+  Object.assign(api, { formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, uploadErrorText, requestErrorText, RETRYABLE, pasteName,
+    registerErrors });
 
 
   // ---- provider page ---------------------------------------------------------------------------------------------------
@@ -2199,7 +2201,7 @@
   const themeChoice = (stored) => (stored === "light" || stored === "system" ? stored : "dark");
   /** Settings > General > Thinking: shown unless "0" is stored (nothing stored, or junk: shown, the default). */
   const thinkingChoice = (stored) => stored !== "0";
-  Object.assign(api, { SETTINGS_TABS, settingsRoute, themeChoice, thinkingChoice });
+  Object.assign(api, { SETTINGS_TABS, registerSettingsTab, settingsRoute, themeChoice, thinkingChoice });
 
   // ---- reading conveniences (Stage 2.2f) ------------------------------------------------------------------------
   /**
@@ -2580,7 +2582,7 @@
     }
     return out;
   }
-  Object.assign(api, { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands });
+  Object.assign(api, { COMMANDS, registerCommand, parseCommand, commandQuery, suggestCommands, commandText, serverCommands });
   // ---- plan mode (Stage 2.5f): the state's plan {on, at} (absent: off; POST /api/sessions/:id/plan) ---------------------
   /** What "/plan <arg>" asks for: "" toggles `on`, on / off (any case) set it; null for anything else. */
   function planToggle(arg, on) {
@@ -3276,7 +3278,7 @@
     return String(keys).split(" ").map((k) => (k === "…" ? [k, false] : [k === "Mod" ? (mac ? "⌘" : "Ctrl") : k, true]));
   }
   Object.assign(api, { APPEARANCE, appearanceChoice, fuzzy, LAUNCHER_PREFIX, LAUNCHER_MAX, LAUNCHER_RECENT, rankLauncher, markHits, isTyping,
-    shortcutAction, SHORTCUTS, shortcutKeys });
+    shortcutAction, SHORTCUTS, registerShortcut, shortcutKeys });
 
   root.PiaynLib = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -6569,7 +6569,10 @@ function relocalizeProviders() {
   if (!$("model-menu").hidden) { renderModelMenu(); if (modelMsg) setModelMsg(modelMsg.fn, modelMsg.kind); }
 }
 
-(async () => {
+// Boot, queued as a microtask: it starts once this whole script has run. src/static.ts serves this file with the
+// public/app.d/*.js fragments appended, so their top-level code (declarations, registrations) always comes first
+// (Stage 3.0h; before, boot started here and only its first await let the code after it load in time).
+queueMicrotask(async () => {
   const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
   if (r && r.ok) {
     const me = await r.json().catch(() => ({}));
@@ -6585,4 +6588,4 @@ function relocalizeProviders() {
     if (page === "settings" && !$("app").hidden) $(`st-tab-${settingsTab}`).focus();
   }
   else showLogin();
-})();
+});

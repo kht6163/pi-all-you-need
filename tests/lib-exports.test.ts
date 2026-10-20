@@ -9,15 +9,15 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { libSource } from "./helpers/source.ts";
+import { libSource, loadLib } from "./helpers/source.ts";
 
-require("../public/lib.js");
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8").split("\n").filter(Boolean);
 
 /**
- * A fresh copy of lib.js run against its own root, with the closure's registries and register functions handed out
- * as well (they are not exports): the page's PiaynLib, and this file's, are never changed by the tests below.
+ * A fresh copy of lib.js (as served: its lib.d fragments too) run against its own root, with the closure's
+ * REQUEST_ERRORS (not an export) and the register functions handed out: the page's PiaynLib, and this file's, are never
+ * changed by the tests below. (The register functions are exports too since Stage 3.0h, for the lib.d fragments.)
  */
 function freshLib() {
   const anchor = "root.PiaynLib = api;";
