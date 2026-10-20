@@ -3166,6 +3166,31 @@
   }
   Object.assign(api, { hookRegistry });
 
+  /**
+   * The log's item types (Stage 3.0n): what builds and fills a row of each `item.type`, registered by the feature that
+   * shows it instead of a branch in app.js's makeItem / fillItem. Returns { itemType(type, spec), itemTypeOf(type),
+   * itemTypes() }: spec is { fill(n, item), make?(item, key, parent) } (make returns the new node, filled; without one
+   * the row is a plain <div> filled by fill). itemTypeOf gives the spec of `type`, or the `fallback` type's spec for a
+   * type nobody registered (any value: a Map, so "constructor" or undefined is unknown too). Registering a type twice
+   * throws: two features (branches) taking the same type would otherwise override each other silently.
+   */
+  function itemTypeRegistry(fallback) {
+    const types = new Map(); // type -> { make, fill }
+    return {
+      itemType(type, spec) {
+        if (typeof type !== "string" || !type) throw new TypeError("item type: the type must be a non-empty string");
+        if (types.has(type)) throw new Error(`item type ${type}: registered twice`);
+        if (!spec || typeof spec.fill !== "function") throw new TypeError(`item type ${type}: fill must be a function`);
+        if (spec.make !== undefined && typeof spec.make !== "function") throw new TypeError(`item type ${type}: make must be a function`);
+        types.set(type, { make: spec.make, fill: spec.fill });
+      },
+      itemTypeOf: (type) => types.get(type) || types.get(fallback),
+      /** The registered types, in registration order (tests). */
+      itemTypes: () => [...types.keys()],
+    };
+  }
+  Object.assign(api, { itemTypeRegistry });
+
   // ---- appearance, global shortcuts, the Ctrl+K launcher (Stage 2.5u) ----------------------------------------------
   /**
    * Settings > General > Appearance: each kind's choices, the first being the default. Stored per browser

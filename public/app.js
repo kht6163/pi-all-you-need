@@ -25,6 +25,11 @@ addEventListener("popstate", () => backStack.onPop());
 // - "sessionOpen" (id): openSession, once the composer holds the new session's text: the old session's parts reset
 // - "relocalize" (): a language switch: every text built here is rebuilt in place
 const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize"]);
+// Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
+// spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
+// fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
+// <div>. A type nobody registered shows as a note line (its text), as before the registry.
+Object.assign(App, window.PiaynLib.itemTypeRegistry("note"));
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
@@ -1336,12 +1341,19 @@ function speedNode(speed) {
   n.title = v.title;
   return n;
 }
+// A log row (reconcile's make): its type's make, or a plain <div> filled by its type's fill (App.itemType, Stage 3.0n).
 function makeItem(item, key, parent) {
-  if (item.type === "working") { const n = el("div", "thinking live"); fillItem(n, item); return n; }
-  if (item.type === "group") return makeGroup(item, key, parent);
-  const n = item.type === "tool" || item.type === "thinking" ? el("details") : el("div");
-  // user toggled the card (its own summary, not a script call's error row): keep their choice
-  if (n.tagName === "DETAILS") n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });
+  const type = App.itemTypeOf(item.type);
+  if (type.make) return type.make(item, key, parent);
+  const n = el("div");
+  fillItem(n, item);
+  return n;
+}
+// A card that folds (tool, thinking): a <details> whose own summary, toggled by the user (not a script call's error
+// row), keeps their choice (dataset.user).
+function makeFoldCard(item) {
+  const n = el("details");
+  n.addEventListener("click", (e) => { const sm = e.target.closest("summary"); if (sm && sm.parentNode === n) n.dataset.user = "1"; });
   fillItem(n, item);
   return n;
 }
@@ -1398,59 +1410,60 @@ function fillItem(n, item) {
   // the stored entry it shows (find in session, Stage 2.5i: a match is placed by its entryId and type)
   if (typeof item.entryId === "number" && !item.queued) { n.dataset.eid = String(item.entryId); n.dataset.itype = item.type; }
   else if (n.dataset.eid !== undefined) { delete n.dataset.eid; delete n.dataset.itype; }
-  if (item.type === "working") return fillWorking(n);
-  if (item.type === "user") {
-    n.className = item.queued ? "msg-user queued" : "msg-user";
-    // attachments (references only; thumbnails are fetched from the server) above the bubble; an attachment-only
-    // message has no bubble. An unchanged item keeps its node (reconcile), so its <img> is not fetched again.
-    const atts = Array.isArray(item.attachments) ? item.attachments : [];
-    const kids = [];
-    if (atts.length) kids.push(attachmentList(document, current, atts));
-    const cmd = commandOfItem(item);
-    // a scheduled message (Stage 2.5k): a quiet mark above it
-    if (item.scheduled) { const mk = el("div", "sched-mark"); mk.append(icon("clock"), el("span", "", t("sched.mark"))); kids.push(mk); }
-    if (cmd) kids.push(commandBubble(cmd, item.text));
-    else if (item.text || !atts.length) kids.push(...userBubble(n, item.text || ""));
-    const when = item.queued ? null : timeNode(item.at);
-    // a stored message (Stage 2.3f): Edit (edit and send again in a new session) and Resend (its menu: this model,
-    // another one) in a quiet row with the time; the new session forks just before this message
-    // (__text: what ↑ recalls and Edit starts from; a template / skill: what was typed, not its expansion)
-    n.__entryId = item.entryId; n.__text = cmd ? cmd.typed : item.text || "";
-    if (!item.queued && typeof item.entryId === "number") {
-      const bar = el("div", "user-actions");
-      const edit = el("button", "msg-edit"), again = el("button", "msg-resend");
-      edit.type = again.type = "button";
-      edit.title = t("resend.edit"); edit.setAttribute("aria-label", t("resend.edit"));
-      edit.append(icon("pencil"));
-      again.title = t("resend.menu"); again.setAttribute("aria-label", t("resend.menu"));
-      again.setAttribute("aria-haspopup", "menu"); again.setAttribute("aria-expanded", "false");
-      again.append(icon("rotate-ccw"), el("span", "", t("resend.action")));
-      bar.append(edit, again);
-      if (when) bar.append(when);
-      kids.push(bar);
-    } else if (when) kids.push(when);
-    if (item.queued) {
-      // queued, not yet placed: its mode, and an x that withdraws it (not for a queued compaction/reset write)
-      const meta = el("div", "q-meta");
-      meta.append(icon("clock"), el("span", "", t(item.mode === "steer" ? "queue.metaSteer" : item.mode === "followUp" ? "queue.metaFollowUp" : "queue.metaOther")));
-      if (item.id && (item.mode === "steer" || item.mode === "followUp")) {
-        const x = el("button", "q-withdraw");
-        x.type = "button";
-        x.dataset.qid = item.id;
-        x.title = t("queue.withdraw");
-        x.setAttribute("aria-label", t("queue.withdraw"));
-        x.append(icon("x"));
-        meta.append(x);
-      }
-      kids.push(meta);
+  App.itemTypeOf(item.type).fill(n, item);
+}
+// A user message: its attachments, bubble (or the typed command), actions and time; queued: its mode and withdraw.
+function fillUser(n, item) {
+  n.className = item.queued ? "msg-user queued" : "msg-user";
+  // attachments (references only; thumbnails are fetched from the server) above the bubble; an attachment-only
+  // message has no bubble. An unchanged item keeps its node (reconcile), so its <img> is not fetched again.
+  const atts = Array.isArray(item.attachments) ? item.attachments : [];
+  const kids = [];
+  if (atts.length) kids.push(attachmentList(document, current, atts));
+  const cmd = commandOfItem(item);
+  // a scheduled message (Stage 2.5k): a quiet mark above it
+  if (item.scheduled) { const mk = el("div", "sched-mark"); mk.append(icon("clock"), el("span", "", t("sched.mark"))); kids.push(mk); }
+  if (cmd) kids.push(commandBubble(cmd, item.text));
+  else if (item.text || !atts.length) kids.push(...userBubble(n, item.text || ""));
+  const when = item.queued ? null : timeNode(item.at);
+  // a stored message (Stage 2.3f): Edit (edit and send again in a new session) and Resend (its menu: this model,
+  // another one) in a quiet row with the time; the new session forks just before this message
+  // (__text: what ↑ recalls and Edit starts from; a template / skill: what was typed, not its expansion)
+  n.__entryId = item.entryId; n.__text = cmd ? cmd.typed : item.text || "";
+  if (!item.queued && typeof item.entryId === "number") {
+    const bar = el("div", "user-actions");
+    const edit = el("button", "msg-edit"), again = el("button", "msg-resend");
+    edit.type = again.type = "button";
+    edit.title = t("resend.edit"); edit.setAttribute("aria-label", t("resend.edit"));
+    edit.append(icon("pencil"));
+    again.title = t("resend.menu"); again.setAttribute("aria-label", t("resend.menu"));
+    again.setAttribute("aria-haspopup", "menu"); again.setAttribute("aria-expanded", "false");
+    again.append(icon("rotate-ccw"), el("span", "", t("resend.action")));
+    bar.append(edit, again);
+    if (when) bar.append(when);
+    kids.push(bar);
+  } else if (when) kids.push(when);
+  if (item.queued) {
+    // queued, not yet placed: its mode, and an x that withdraws it (not for a queued compaction/reset write)
+    const meta = el("div", "q-meta");
+    meta.append(icon("clock"), el("span", "", t(item.mode === "steer" ? "queue.metaSteer" : item.mode === "followUp" ? "queue.metaFollowUp" : "queue.metaOther")));
+    if (item.id && (item.mode === "steer" || item.mode === "followUp")) {
+      const x = el("button", "q-withdraw");
+      x.type = "button";
+      x.dataset.qid = item.id;
+      x.title = t("queue.withdraw");
+      x.setAttribute("aria-label", t("queue.withdraw"));
+      x.append(icon("x"));
+      meta.append(x);
     }
-    n.replaceChildren(...kids);
-    return;
+    kids.push(meta);
   }
-  if (item.type === "tool") return fillTool(n, item);
-  if (item.type === "group") return fillGroup(n, item);
-  if (item.type === "assistant") return fillAnswer(n, item);
-  if (item.type === "thinking") return fillThinking(n, item);
+  n.replaceChildren(...kids);
+}
+App.itemType("user", { fill: fillUser });
+// A note: one quiet line (also every item type nobody registered: its text). A note's own parts (a server note's
+// translated code, a handoff, a compaction summary, a goal check's output, a Retry) only for type "note".
+function fillNote(n, item) {
   n.className = "note";
   // a note's time only as its tooltip: notes stay one quiet line
   if (item.at) n.title = fullTime(item.at); else n.removeAttribute("title");
@@ -1499,6 +1512,7 @@ function fillItem(n, item) {
   }
   n.textContent = shown;
 }
+App.itemType("note", { fill: fillNote });
 
 // An answer: its markdown (.md, below) and, once finished, a Copy button under it that copies its Markdown source (the
 // display-masked text the log shows).
@@ -1555,6 +1569,7 @@ function fillAnswer(n, item) {
   const f = bar.querySelector(".ans-fork");
   if (f) { f.title = t("fork.menu"); f.setAttribute("aria-label", t("fork.menu")); f.querySelector("span").textContent = t("fork.action"); }
 }
+App.itemType("assistant", { fill: fillAnswer });
 // Reasoning: a <details> open while it streams with nothing after it yet (PiaynLib.thinkingOpen, as item.open), folded
 // once the answer starts, unless the user toggled it. Settings > General > Thinking hides it altogether (a root class).
 function fillThinking(n, item) {
@@ -1566,6 +1581,7 @@ function fillThinking(n, item) {
   const body = n.querySelector(".reasoning-text") || n.appendChild(el("div", "reasoning-text"));
   if (body.textContent !== item.text) body.textContent = item.text;
 }
+App.itemType("thinking", { make: makeFoldCard, fill: fillThinking });
 
 // Answers are rendered as markdown built from DOM nodes (PiaynLib.renderMarkdown, no HTML string parsing). While an answer
 // streams, only blocks whose source changed are replaced, so finished paragraphs and code blocks stay untouched; code
@@ -1709,6 +1725,7 @@ function fillGroup(n, item, parent = n.parentNode) {
   adoptNodes(parent, item.memberKeys, n.lastChild);
   reconcile(n.lastChild, item.memberKeys, item.members, item.members.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
 }
+App.itemType("group", { make: makeGroup, fill: fillGroup }); // (fill gets (n, item): the group's parent is its own)
 
 // Tool card: <details> collapsed once completed, expanded while running and on failure (error / interrupted) unless
 // the user toggled it. Summary, diff and output are separate nodes, so streaming output only rewrites the output text.
@@ -1750,6 +1767,7 @@ function fillTool(n, item) {
   pre.hidden = out === "";
   syncFullButton(body, item);
 }
+App.itemType("tool", { make: makeFoldCard, fill: fillTool });
 // A clipped tool output (the server keeps its last 8000 characters: item.truncated) loads in full from the result's
 // entry (GET /api/sessions/:id/entry/<resultEntryId>, masked, at most 1 MiB) on "Show full output". The text is kept on
 // the card's body, so the state's ticks do not put the clipped one back.
@@ -1956,6 +1974,7 @@ function fillWorking(n) {
   const title = v.error ? t("live.retryTitle", { attempt: v.attempt, error: v.error }) : "";
   if (p.why.title !== title) p.why.title = title;
 }
+App.itemType("working", { make: (item) => { const n = el("div", "thinking live"); fillItem(n, item); return n; }, fill: fillWorking });
 /** Start or stop the 1 s tick with the working row (it refills only that row). */
 function syncLiveTimer() {
   const row = $("col").querySelector('[data-key="working"]');

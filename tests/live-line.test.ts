@@ -151,7 +151,7 @@ describe("the live line and the summary in the UI (source checks)", () => {
     expect(hookFns(app, "sessionOpen")).toContain("() => { liveSeen = undefined; syncLiveTimer(); }");
   });
   test("the compaction note: the summary folded in a <details>", () => {
-    const f = fnBody(app, "fillItem");
+    const f = fnBody(app, "fillNote");
     expect(f).toContain('el("details", "summary")');
     expect(f).toContain('t("note.compaction_summary")');
     expect(css).toContain(".note .summary-text{");

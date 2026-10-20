@@ -103,9 +103,8 @@ describe("message times in the UI", () => {
     const css = cssSource();
     const tn = fnBody(app, "timeNode");
     for (const s of ['el("time", "msg-time", msgTime(at))', "n.dateTime = d.toISOString()", "n.title = fullTime(at)", "if (!Number.isFinite(d.getTime())) return null;"]) expect(tn).toContain(s);
-    const fill = fnBody(app, "fillItem");
-    expect(fill).toContain("const when = item.queued ? null : timeNode(item.at);"); // a queued input has no time yet
-    expect(fill).toContain('if (item.at) n.title = fullTime(item.at); else n.removeAttribute("title");');
+    expect(fnBody(app, "fillUser")).toContain("const when = item.queued ? null : timeNode(item.at);"); // a queued input has no time yet
+    expect(fnBody(app, "fillNote")).toContain('if (item.at) n.title = fullTime(item.at); else n.removeAttribute("title");');
     const ans = fnBody(app, "fillAnswer");
     expect(ans.indexOf("if (item.live) { if (bar) bar.remove(); return; }")).toBeLessThan(ans.indexOf("timeNode(at)")); // only once finished
     expect(ans).toContain("if (bar && (bar.__at !== at || bar.__fork !== forkable || bar.__speed !== speedSig)) { bar.remove(); bar = null; }");

@@ -90,7 +90,7 @@ describe("scheduled messages in the page", () => {
     expect(fnBody(app, "syncSchedules")).toContain("cx.o.schedulesOf === current");
     expect(fnBody(app, "renderCtxDialog")).toContain("I18N.locale()");
     // a scheduled message's bubble has the mark
-    expect(fnBody(app, "fillItem")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
+    expect(fnBody(app, "fillUser")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
     // the chip is hidden when a session is left or another opened
     expect(app.match(/\$\("sched-chip"\)\.hidden = true;/g)?.length).toBe(2);
   });

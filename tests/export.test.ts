@@ -154,7 +154,7 @@ describe("UI wiring (source checks)", () => {
     expect(app).toContain('const ok = await copyText(a.closest(".msg-assistant").__text || "");');
     const th = fnBody(app, "fillThinking");
     for (const s of ["if (!n.dataset.user) n.open = !!item.open", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(th).toContain(s);
-    expect(app).toContain('const n = item.type === "tool" || item.type === "thinking" ? el("details") : el("div");');
+    expect(app).toContain('\nApp.itemType("thinking", { make: makeFoldCard, fill: fillThinking });\n'); // a <details> like a tool card (Stage 3.0n)
     expect(fnBody(app, "render")).toContain("thinkingOpen(state.items, i)");
     expect(hookFns(app, "state")).toContain("syncJump");
     expect(fnBody(app, "syncJump")).toContain('!stick && root.dataset.view === "chat" && !!current');

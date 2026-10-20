@@ -144,7 +144,7 @@ describe("tool-call group texts and wiring", () => {
     expect(app).toContain("showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n))));");
     // the log's cards move into a group's body before it is reconciled (a new group: from the log passed to make)
     expect(app).toContain("function makeItem(item, key, parent) {");
-    expect(app).toContain('if (item.type === "group") return makeGroup(item, key, parent);');
+    expect(app).toContain('\nApp.itemType("group", { make: makeGroup, fill: fillGroup });'); // (makeItem passes the parent on)
     expect(app).toContain("fillGroup(n, item, parent);");
     expect(app.indexOf("adoptNodes(parent, item.memberKeys, n.lastChild);")).toBeGreaterThan(0);
     expect(app.indexOf("adoptNodes(parent, item.memberKeys, n.lastChild);")).toBeLessThan(app.indexOf("reconcile(n.lastChild, item.memberKeys,"));

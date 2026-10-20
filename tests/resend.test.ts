@@ -329,8 +329,8 @@ describe("resend in the web UI (source checks of index.html / app.js / app.css; 
   const css = cssSource();
 
   test("app.js: user messages and retryable notes get the actions; the menu and the editor post /resend", () => {
-    const fill = fnBody(app, "fillItem");
-    for (const x of ["user-actions", "msg-resend", "msg-edit", "item.retryable", "note-retry"]) expect(fill).toContain(x);
+    for (const x of ["user-actions", "msg-resend", "msg-edit"]) expect(fnBody(app, "fillUser")).toContain(x);
+    for (const x of ["item.retryable", "note-retry"]) expect(fnBody(app, "fillNote")).toContain(x);
     const post = fnBody(app, "resendFrom");
     for (const x of ["`/api/sessions/${sid}/resend`", "requestId", 'err.code !== "worktree_unavailable"', "openSession(id)", "refreshSessions()", "sessionForks[id]"]) expect(post).toContain(x);
     const menu = fnBody(app, "openResendMenu");

@@ -24,4 +24,12 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   language switch: `fn()`). One line at column 0 each; the order is a number not yet taken in that hook, placed between
   the handlers it must follow and precede (`tests/hooks.test.ts` pins today's order; the feature's own test checks its
   registration with `hookFns`).
+- A new kind of log row (an `item.type` the server sends) is an item type (Stage 3.0n), not a branch in `makeItem` /
+  `fillItem`: define its `fill(n, item)` (fills the row and refills it when the item changes; set `n.className` and the
+  children yourself, as the row node is reused) and, when the row is not a plain `<div>`, a `make(item, key, parent)`
+  that builds it and fills it (`makeFoldCard` for a `<details>` card that keeps the user's toggle), then register it on
+  the line right after the fill function: `App.itemType("<type>", { make: makeX, fill: fillX });` (`make` optional;
+  one line at column 0). `fillItem` sets the entry marks (`data-eid`/`data-itype`) for every type first. A type
+  registered twice throws at load; a type nobody registered shows as a note line (`fillNote`: its text). Its test
+  checks the line with `itemTypeRegs` (`tests/helpers/source.ts`); `tests/ui-item-types.test.ts` pins today's types.
 - The source-check tests read the served bytes (`appSource()` in `tests/helpers/source.ts`), so they see fragments too.

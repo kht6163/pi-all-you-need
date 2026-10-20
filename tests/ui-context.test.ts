@@ -104,7 +104,7 @@ describe("the session's context in the UI", () => {
     // Stop shows during a compaction of an idle session too (it is not busy)
     expect(fnBody(app, "render")).toContain("compacting = !!state.compacting;");
     expect(fnBody(app, "syncComposer")).toContain('$("stop").hidden = !(busy || compacting);');
-    const fill = fnBody(app, "fillItem");
+    const fill = fnBody(app, "fillNote");
     expect(fill).toContain('el("div", "handoff", item.handoff)'); // textContent, never HTML
     expect(fill).not.toMatch(/innerHTML/);
   });

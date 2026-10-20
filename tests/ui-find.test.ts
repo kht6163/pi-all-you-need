@@ -87,7 +87,7 @@ describe("find texts and wiring", () => {
   test("app.js: items carry their entry; Ctrl+F / ⌘F guarded; Esc consumed; the menu opens it for the open session", () => {
     const fill = fnBody(app, "fillItem");
     expect(fill).toContain('n.dataset.eid = String(item.entryId); n.dataset.itype = item.type;');
-    expect(fill.indexOf("dataset.eid")).toBeLessThan(fill.indexOf('if (item.type === "working")'));
+    expect(fill.indexOf("dataset.eid")).toBeLessThan(fill.indexOf("App.itemTypeOf(item.type).fill(n, item);")); // (every type)
     expect(app).toContain('if ((e.key || "").toLowerCase() !== "f" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey)) return;');
     expect(app).toContain('if ($("app").hidden || $("app").inert || page === "settings" || pk || !current || root.dataset.view !== "chat") return;');
     expect(app).toContain('if (document.activeElement === $("find-q")) return;');
