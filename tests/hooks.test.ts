@@ -4,7 +4,7 @@
 // registers a handler (at a free number between the ones it must follow and precede) does not touch this file: its own
 // test checks its registration (hookFns from tests/helpers/source.ts).
 import { describe, expect, test } from "bun:test";
-import { HOOK_LINE, appSource, fnBody, hookFns, hooks, loadLib, missingFrom } from "./helpers/source.ts";
+import { HOOK_LINE, appSource, between, fnBody, hookFns, hooks, htmlSource, loadLib, menuEntries, menuEntry, missingFrom } from "./helpers/source.ts";
 
 const { hookRegistry } = loadLib();
 const app = appSource();
@@ -45,6 +45,26 @@ describe("hookRegistry", () => {
     expect(() => h.on("a", null)).toThrow("not a function");
     expect(() => h.on("a", () => {}, NaN)).toThrow("order must be a number");
     expect(() => h.on("a", () => {}, "1" as any)).toThrow("order must be a number");
+  });
+
+  test("first (Stage 3.0o): runs in order until a handler returns something truthy, returns it (not awaited); the rest do not run", () => {
+    const h = hookRegistry(["a"]), seen: string[] = [];
+    expect(h.first("a", 1)).toBeUndefined(); // no handler
+    h.on("a", (x: string) => { seen.push(`20:${x}`); return x === "take" && Promise.resolve("took"); }, 20);
+    h.on("a", (x: string) => { seen.push(`10:${x}`); return x === "ten" ? 10 : 0; }, 10);
+    h.on("a", (x: string) => { seen.push(`30:${x}`); return ""; }, 30);
+    expect(h.first("a", "msg")).toBeUndefined(); // none took it: every handler ran
+    expect(seen).toEqual(["10:msg", "20:msg", "30:msg"]);
+    seen.length = 0;
+    const p = h.first("a", "take");
+    expect(p).toBeInstanceOf(Promise);
+    expect(seen).toEqual(["10:take", "20:take"]); // 30 never ran
+    seen.length = 0;
+    expect(h.first("a", "ten")).toBe(10);
+    expect(seen).toEqual(["10:ten"]);
+    h.on("a", () => { throw new Error("boom"); }, 5);
+    expect(() => h.first("a", "x")).toThrow("boom");
+    expect(() => h.first("nope")).toThrow("unknown hook: nope");
   });
 });
 
@@ -154,10 +174,57 @@ describe("app.js registrations", () => {
     ])).toEqual([]);
   });
 
+  test("launcher (Stage 3.0o): launcherItems only emits; the entries run in the old list's order", () => {
+    expect(fnBody(app, "launcherItems")).toContain('App.emit("launcher", { add: (item) => items.push(item), act: (label, icon, run, more = {}) => items.push({ kind: "action", label, icon, run, ...more }) });');
+    // (each as a piece of its handler; the open session's ones only with a session open)
+    const fns = hookFns(app, "launcher");
+    const want = ["launcherSessions", 't("session.new")', 'if (current) L.act(t("find.open")', 'if (current) L.act(t("changes.open")', 'if (current) L.act(t("menu.export")',
+      'if (current) L.act(t("menu.instructions")', 't("project.newSession"', 't("project.add")', 't("settings.appearance")', "for (const tab of SETTINGS_TABS)", 't("keys.title")', 'kind: "project"'];
+    expect(missingFrom(fns, want, (f, w) => f.includes(w))).toEqual([]);
+  });
+
+  test("sessionMenu / headMenu (Stage 3.0o): the menus are built when they open (fillMenu); the entries in index.html's old order", () => {
+    expect(fnBody(app, "openMenu")).toContain('fillMenu(m, "sessionMenu", s);');
+    expect(fnBody(app, "openHeadMenu")).toContain('fillMenu(m, "headMenu", p);');
+    const html = htmlSource();
+    expect(html).toContain('<div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden></div>');
+    expect(html).toContain('<div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>');
+    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
+    expect(missingFrom(acts, ["rename", "archive", "find", "export", "changes", "worktree", "-", "instructions", "plan", "goal", "schedules", "compact", "reset", "-", "delete"])).toEqual([]);
+    const items = acts.filter((a) => a !== "-");
+    expect([items.at(-1), new Set(items).size]).toEqual(["delete", items.length]); // delete stays last; no act twice
+    const head = menuEntries(app, "headMenu").map((e) => e.act);
+    expect(missingFrom(head, ["model", "settings", "delete"])).toEqual([]);
+    expect(head.at(-1)).toBe("delete");
+    // the click runs the opened entry's run after the menu closed; rename keeps the focus it places (refocus: false)
+    expect(menuEntry(app, "sessionMenu", "rename")).toBe('(menu) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", run: renameInRow, refocus: false })');
+    const click = between(app, '$("session-menu").addEventListener("click"', "\n});\n");
+    expect(click).toContain("closeMenu(!r || r.refocus);");
+    expect(click.indexOf("closeMenu(")).toBeLessThan(click.indexOf("r.run(s, row)"));
+    const hclick = between(app, '$("project-head-menu").addEventListener("click"', "\n});\n");
+    expect(hclick.indexOf("closeHeadMenu(true);")).toBeLessThan(hclick.indexOf("r.run(p)"));
+    expect(fnBody(app, "fillMenu")).toContain('if (runs.has(act)) throw new Error(`${hook}: ${act} twice`);');
+  });
+
+  test("submit (Stage 3.0o): the composer asks the handlers first; slash commands are one; none took it: the message", () => {
+    const sub = between(app, '$("form").onsubmit = async (e) => {', "\n};\n");
+    expect(sub).toContain('const took = App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) });\n  if (took) { await took; return; }');
+    expect(sub.indexOf("App.first(")).toBeLessThan(sub.indexOf("if (sending) return;")); // (/stop while a message is on its way)
+    expect(hookFns(app, "submit")).toContain("submitCommand");
+    expect(fnBody(app, "submitCommand")).toContain("return command ? runCommand(command, value) : false;");
+  });
+
   test("a handler named by itself takes the hook's arguments as its own: only one whose parameters match them", () => {
-    // state handlers get (state), sessionOpen ones (id), relocalize ones nothing: a named function must take that or none
+    // state handlers get (state), sessionOpen ones (id), relocalize ones nothing, launcher ones (L), the menus' (menu, s)
+    // / (menu, p), submit ones ({ value, full }): a named function must take that (or a prefix of it) or none. Every
+    // declared hook is listed, so a new one gets its parameters here too.
     const params = (name: string) => /^\(([^)]*)\)/.exec(fnBody(app, name).replace(/^(async )?function \w+/, ""))![1];
-    const ok: Record<string, string[]> = { state: ["", "state"], sessionOpen: ["", "id", "sid"], relocalize: [""] };
+    const ok: Record<string, string[]> = {
+      state: ["", "state"], sessionOpen: ["", "id", "sid"], relocalize: [""], launcher: ["", "L"],
+      sessionMenu: ["", "menu", "menu, s"], headMenu: ["", "menu", "menu, p"], submit: ["", "{ value }", "{ value, full }"],
+    };
+    const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
+    expect(Object.keys(ok).sort()).toEqual([...declared].sort());
     for (const hook of Object.keys(ok)) {
       for (const fn of hookFns(app, hook).filter((f) => /^\w+$/.test(f))) expect([hook, fn, ok[hook]!.includes(params(fn))]).toEqual([hook, fn, true]);
     }

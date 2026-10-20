@@ -5,12 +5,15 @@
 // waits for them (Stage 3.0l), and nothing reaches the console as an error. The steps share one
 // page and run in order (each starts from where the previous left it). Then a second server serves a copy of public/
 // with one fragment in each of app.d / lib.d / css.d (Stage 3.0h, PIAYN_PUBLIC_DIR): they load, and boot runs after the
-// app.d fragment. Skipped when there is no Chrome (CHROME_BIN).
+// app.d fragment; the app.d one also registers a launcher entry, a session and a project header menu item (and a
+// hidden one the keys skip) and a submit handler (Stage 3.0o hooks), which show and run. Skipped when there is no Chrome
+// (CHROME_BIN).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { missingFrom } from "./helpers/source.ts";
 import { findChrome, launchBrowser, type Browser, type Page } from "./helpers/browser.ts";
 
 cleanEnv();
@@ -38,7 +41,14 @@ if (!CHROME) {
   const fragments: Record<string, string> = {
     "lib.d/zz-e2e.js": '"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { e2eLib: () => "lib.d" });\n})(typeof window !== "undefined" ? window : globalThis);\n',
     "app.d/zz-e2e.js": '"use strict";\nconst e2eFetches = [];\nconst e2eFetch = window.fetch;\nwindow.fetch = (url, init) => { e2eFetches.push(String(url)); return e2eFetch(url, init); };\n'
-      + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp };\n",
+      + "const e2eRan = [];\n"
+      + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp, ran: e2eRan };\n"
+      // (Stage 3.0o: a feature's entries from its own fragment, no app.js line touched)
+      + 'App.on("launcher", (L) => L.act("e2e launcher entry", "plus", () => e2eRan.push("launcher")), 115);\n'
+      + 'App.on("sessionMenu", (menu, s) => menu.item({ act: "e2e", icon: "plus", text: "e2e menu item", run: (s) => e2eRan.push(`menu:${s.id}`) }), 145);\n'
+      + 'App.on("headMenu", (menu, p) => menu.item({ act: "e2e", icon: "plus", text: "e2e head item", run: (p) => e2eRan.push(`head:${p.id}`) }), 25);\n'
+      + 'App.on("headMenu", (menu) => menu.item({ act: "e2e-hidden", icon: "plus", text: "e2e hidden item", hidden: true, run: () => e2eRan.push("hidden") }), 5);\n'
+      + 'App.on("submit", ({ value }) => value.startsWith("!") && e2eRan.push(`submit:${value}`) > 0, 50);\n',
     "css.d/zz-e2e.css": ':root{--e2e-fragment:"css.d"}\n',
   };
 
@@ -49,7 +59,7 @@ if (!CHROME) {
     // all settle before a failure is thrown, so afterAll stops whichever did start
     const [s, f, b] = await Promise.allSettled([
       startServer({ home: join(tmp, "home") }).then((x) => (srv = x)),
-      startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: fragPublic } }).then((x) => (fragSrv = x)),
+      startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: fragPublic }, seedProject: true }).then((x) => (fragSrv = x)),
       // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile)
       launchBrowser(CHROME!, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
     ]);
@@ -66,6 +76,15 @@ if (!CHROME) {
   const shown = `(document.querySelector("#sessions .s-row.active") || {dataset: {}}).dataset.id`;
   // the folder the picker lists: its last breadcrumb (the title is the full path)
   const listed = `(document.querySelector('#pk-crumbs .pk-crumb[aria-current="location"]') || {}).title`;
+  // a shared menu's entries as they show: data-act ("<act>:hidden" for a hidden one), "-" for a separator line
+  const menuActs = (id: string) => `[...document.getElementById(${JSON.stringify(id)}).children].map((n) => n.classList.contains("menu-sep") ? "-" : n.dataset.act + (n.hidden ? ":hidden" : ""))`;
+  // the Projects view, then the first project header's ⋯
+  const headMenu = async (p: Page) => {
+    await p.eval(`document.querySelector('#side-view [data-side="projects"]').click()`);
+    await p.until(`document.querySelector("#sessions .proj-more")`, "the Projects view");
+    await p.eval(`document.querySelector("#sessions .proj-more").click()`);
+    await p.until(`!document.getElementById("project-head-menu").hidden && ${layers(1)}`, "the project header menu");
+  };
 
   test("loads in Korean with no project yet", async () => {
     await page.send("Page.navigate", { url: `${srv!.base}/` });
@@ -108,6 +127,8 @@ if (!CHROME) {
     };
     await open();
     expect(await page.eval(`document.getElementById("session-menu").contains(document.activeElement)`)).toBe(true);
+    // its entries (Stage 3.0o: built when it opens), in the old order; find shows for the open session, worktree not
+    expect(missingFrom(await page.eval(menuActs("session-menu")), ["rename", "archive", "find", "export", "changes", "worktree:hidden", "-", "instructions", "plan", "goal", "schedules", "compact", "reset", "-", "delete"])).toEqual([]);
     await page.key("Escape", "Escape", 27);
     await page.until(`document.getElementById("session-menu").hidden && ${layers(0)}`, "the menu closed by Esc");
     expect(await page.eval(`location.hash`)).toBe(`#${sid}`);
@@ -117,6 +138,28 @@ if (!CHROME) {
     await page.send("Page.navigateToHistoryEntry", { entryId: nav.entries[nav.currentIndex - 1].id });
     await page.until(`document.getElementById("session-menu").hidden && ${layers(0)}`, "the menu closed by Back");
     expect(await page.eval(`[location.hash, ${shown}]`)).toEqual([`#${sid}`, sid]);
+  }, T);
+
+  test("launcher: opens with the sessions and the actions in their order; Esc closes it", async () => {
+    await page.eval(`document.getElementById("launch-btn").click()`);
+    await page.until(`!document.getElementById("launcher").hidden && ${layers(1)}`, "the launcher");
+    const rows = await page.eval(`[...document.querySelectorAll("#ln-list .ln-opt")].map((li) => [li.querySelector(".ln-label").textContent, li.querySelector(".ln-kind").textContent])`) as [string, string][];
+    const t = (k: string) => page.eval(`PiaynI18n.t(${JSON.stringify(k)})`) as Promise<string>;
+    expect(rows[0]![1]).toBe(await t("launcher.kindSession"));
+    const want = await Promise.all(["session.new", "find.open", "changes.open", "menu.export", "menu.instructions", "project.add", "settings.appearance", "keys.title"].map(t));
+    expect(missingFrom(rows.map((r) => r[0]), want)).toEqual([]);
+    expect(rows.at(-1)![1]).toBe(await t("launcher.kindProject"));
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("launcher").hidden && ${layers(0)}`, "the launcher closed");
+  }, T);
+
+  test("project header menu: opens with its entries in their order; Esc closes it", async () => {
+    await headMenu(page);
+    expect(missingFrom(await page.eval(menuActs("project-head-menu")), ["model", "settings", "delete"])).toEqual([]);
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("project-head-menu").hidden && ${layers(0)}`, "the menu closed");
+    await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
+    await page.until(`${shown} === ${JSON.stringify(sid)}`, "the recent list again");
   }, T);
 
   test("settings: open, switch the language to English, close", async () => {
@@ -201,6 +244,54 @@ if (!CHROME) {
     const got = await page.eval(`(() => { const f = window.e2eFragment; return { first: f.fetches[0], lib: f.lib, app: f.app, css: getComputedStyle(document.documentElement).getPropertyValue("--e2e-fragment").trim() }; })()`);
     expect(got).toEqual({ first: "/api/me", lib: "lib.d", app: "function", css: '"css.d"' });
     expect(await page.eval(`document.querySelector("#new span").textContent`)).toBe("새 세션"); // the app itself still boots (its own origin: ko)
+  }, T);
+
+  test("fragment entries (Stage 3.0o): the launcher entry, the session and project header menu items show in place and run; the submit handler takes its text, others still go", async () => {
+    const ran = () => page.eval(`window.e2eFragment.ran.slice()`) as Promise<string[]>;
+    // a session in the seeded project (the only one: New session opens it there)
+    await page.until(`!document.getElementById("new").disabled`, "New session ready");
+    await page.eval(`document.getElementById("new").click()`);
+    await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "a session open");
+    const fsid = await page.eval(`location.hash.slice(1)`) as string;
+    // the session menu: between reset and delete (order 145)
+    await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
+    await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the session menu");
+    expect(missingFrom(await page.eval(menuActs("session-menu")), ["reset", "-", "e2e", "delete"])).toEqual([]);
+    expect(await page.eval(`document.querySelector('#session-menu [data-act="e2e"]').textContent`)).toBe("e2e menu item");
+    await page.eval(`document.querySelector('#session-menu [data-act="e2e"]').click()`);
+    await page.until(`document.getElementById("session-menu").hidden && ${layers(0)}`, "the menu closed by its item");
+    expect(await ran()).toEqual([`menu:${fsid}`]);
+    // the launcher: after the shortcuts list, before the projects (order 115)
+    await page.eval(`document.getElementById("launch-btn").click()`);
+    await page.until(`!document.getElementById("launcher").hidden && ${layers(1)}`, "the launcher");
+    const labels = await page.eval(`[...document.querySelectorAll("#ln-list .ln-label")].map((n) => n.textContent)`) as string[];
+    expect(missingFrom(labels, [await page.eval(`PiaynI18n.t("keys.title")`), "e2e launcher entry"])).toEqual([]);
+    await page.eval(`[...document.querySelectorAll("#ln-list .ln-opt")].find((li) => li.textContent.includes("e2e launcher entry")).click()`);
+    await page.until(`document.getElementById("launcher").hidden && ${layers(0)}`, "the launcher closed by its row");
+    expect(await ran()).toEqual([`menu:${fsid}`, "launcher"]);
+    // the project header menu: between settings and delete (order 25); a hidden item (order 5, first) is in the menu but
+    // neither opening it nor the arrow keys focus it
+    await headMenu(page);
+    expect(missingFrom(await page.eval(menuActs("project-head-menu")), ["e2e-hidden:hidden", "model", "settings", "e2e", "delete"])).toEqual([]);
+    const focused = () => page.eval(`document.activeElement.dataset.act`);
+    expect(await focused()).toBe("model");
+    await page.key("ArrowUp", "ArrowUp", 38);
+    expect(await focused()).toBe("delete");
+    await page.key("ArrowDown", "ArrowDown", 40);
+    expect(await focused()).toBe("model");
+    await page.eval(`document.querySelector('#project-head-menu [data-act="e2e"]').click()`);
+    await page.until(`document.getElementById("project-head-menu").hidden && ${layers(0)}`, "the head menu closed by its item");
+    expect((await ran()).at(-1)).toBe(`head:${TEST_PROJECT}`);
+    await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
+    await page.until(`${shown} === ${JSON.stringify(fsid)}`, "the recent list again");
+    // submit: "!..." is the fragment's (nothing is sent, the text stays); anything else is still a message
+    const submit = (v: string) => page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(v)}; x.dispatchEvent(new Event("input")); document.getElementById("form").requestSubmit(); })()`);
+    await submit("!e2e");
+    await page.until(`window.e2eFragment.ran.includes("submit:!e2e")`, "the submit handler");
+    expect([await page.eval(`document.getElementById("text").value`), await page.eval(`window.e2eFragment.fetches.some((u) => u.includes("/messages"))`)]).toEqual(["!e2e", false]);
+    await submit("hello fragment");
+    await page.until(`document.getElementById("col").textContent.includes("stub reply: hello fragment")`, "the stub answer");
+    expect(await ran()).toEqual([`menu:${fsid}`, "launcher", `head:${TEST_PROJECT}`, "submit:!e2e"]);
   }, T);
 
   test("no console errors", () => {

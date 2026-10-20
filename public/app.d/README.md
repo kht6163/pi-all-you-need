@@ -24,6 +24,25 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   language switch: `fn()`). One line at column 0 each; the order is a number not yet taken in that hook, placed between
   the handlers it must follow and precede (`tests/hooks.test.ts` pins today's order; the feature's own test checks its
   registration with `hookFns`).
+- An entry in one of the app's lists is a registration on its hook too (Stage 3.0o), one line at column 0 next to the
+  feature's code, at a free order between the entries it must follow and precede (`tests/hooks.test.ts` pins today's
+  order as a subsequence):
+  - the Ctrl+K launcher: `App.on("launcher", (L) => L.act(t("<key>"), "<icon>", () => run(), { keys, keywords, detail }), order)`
+    (`L.add(item)` for a session or project row). Asked each time the launcher opens, so a condition (`if (current)`)
+    goes inside the handler.
+  - the session menu (a row's ⋯) and the project header menu: `App.on("sessionMenu", (menu, s) => menu.item({ act:
+    "<act>", icon: "<icon>", label: "<i18n key>", run: (s, row) => ... }), order)` (`headMenu`: `(menu, p)`, `run(p)`).
+    `text` instead of `label` for a text worked out when it opens, `hidden` to keep it in the menu but not shown
+    (in both menus the arrow keys and the first focus skip it),
+    `cls: "danger"`, `refocus: false` when `run` places the focus itself; `menu.sep()` is a separator line. The menu is
+    built from the hook each time it opens (`fillMenu`); an `act` taken twice throws. A feature's test checks its line
+    with `menuEntry(appSource(), "sessionMenu", "<act>")` (`tests/helpers/source.ts`).
+  - the composer's send: `App.on("submit", ({ value, full }) => ..., order)` runs before the message path (`App.first`):
+    return something truthy (the promise of what it does, or `true`) to take the text, so nothing after it runs and no
+    message is sent; return a falsy value to leave it to the next handler. `value` is the box's text, `full` the same
+    with its paste tokens put back. Slash commands are the handler at 100 (`submitCommand`); a handler for another
+    prefix ("!cmd") takes a free number before it. Emptying the box, the draft and the history is the handler's to do
+    (as `runCommand` does through `clearCommandText`).
 - A new kind of log row (an `item.type` the server sends) is an item type (Stage 3.0n), not a branch in `makeItem` /
   `fillItem`: define its `fill(n, item)` (fills the row and refills it when the item changes; set `n.className` and the
   children yourself, as the row node is reused) and, when the row is not a plain `<div>`, a `make(item, key, parent)`

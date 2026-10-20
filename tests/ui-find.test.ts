@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntries, menuEntry } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -79,9 +79,10 @@ describe("find texts and wiring", () => {
     expect(html.indexOf('id="find"')).toBeGreaterThan(html.indexOf('<header class="topbar">'));
     expect(html.indexOf('id="find"')).toBeLessThan(html.indexOf('<section id="log"'));
     expect(html).toContain('type="search" enterkeyhint="search" maxlength="200"');
-    expect(html).toContain('data-act="find"><svg class="i"><use href="#i-search"/></svg><span data-i18n="find.open"></span>');
+    // the session menu's entry, before export (Stage 3.0o: App.on("sessionMenu", ...) lines, built when the menu opens)
+    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
+    expect(acts.indexOf("find")).toBeLessThan(acts.indexOf("export"));
     // the export comment stays right above the export button
-    expect(html).toContain('(Stage 2.2f, GET /api/sessions/:id/export) -->\n      <button type="button" role="menuitem" data-act="export">');
   });
 
   test("app.js: items carry their entry; Ctrl+F / ⌘F guarded; Esc consumed; the menu opens it for the open session", () => {
@@ -93,10 +94,10 @@ describe("find texts and wiring", () => {
     expect(app).toContain('if (document.activeElement === $("find-q")) return;');
     // (an Esc that cancels an IME composition in the box does not close the bar)
     expect(app).toContain('if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); closeFind(true); return; }');
-    expect(app).toContain('else if (b.dataset.act === "find") openFind();');
+    expect(menuEntry(app, "sessionMenu", "find")).toContain("run: () => openFind()");
     // a phone: the menu is in the drawer, which would cover the bar
     expect(fnBody(app, "openFind")).toContain('if (document.body.classList.contains("drawer-open")) setDrawer(false);');
-    expect(fnBody(app, "openMenu")).toContain(`m.querySelector('[data-act="find"]').hidden = s.id !== current;`);
+    expect(menuEntry(app, "sessionMenu", "find")).toBe('(menu, s) => menu.item({ act: "find", icon: "search", label: "find.open", hidden: s.id !== current, run: () => openFind() })');
     // another session closes it; declared before resetEarlier can run
     expect(fnBody(app, "resetEarlier")).toContain("if (sid !== earlier.sid) closeFind(false);");
     expect(app.indexOf("let find = {")).toBeLessThan(app.indexOf("function resetEarlier("));

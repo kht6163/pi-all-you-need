@@ -15,7 +15,7 @@ import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -123,7 +123,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
 
   test("index.html: the branch icon, the hidden Remove worktree item, the header pill", () => {
     expect(html).toContain('<symbol id="i-git-branch"');
-    expect(html).toContain('<button type="button" role="menuitem" data-act="worktree" hidden><svg class="i"><use href="#i-git-branch"/></svg><span data-i18n="menu.removeWorktree"></span></button>');
+    // (the session menu's entry: an App.on("sessionMenu", ...) line, Stage 3.0o; app.js test below)
     expect(html).toMatch(/<span id="wt-pill" class="pill wt-pill" hidden>.*<span id="wt-branch" class="wt-branch"><\/span><\/span>/);
     expect(css).toContain(".wt-pill{");
     expect(css).toContain(".s-wt{");
@@ -149,9 +149,8 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(click.slice(0, 700).indexOf("return;")).toBeLessThan(click.slice(0, 700).indexOf("newSession(b.dataset.project)"));
     expect(app).toContain(`const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];`);
     expect(fnBody(app, "sessionRow")).toContain('icon("git-branch", "s-wt")');
-    expect(fnBody(app, "openMenu")).toContain(`m.querySelector('[data-act="worktree"]').hidden = !(s.worktree && s.worktree.branch)`);
+    expect(menuEntry(app, "sessionMenu", "worktree")).toBe('(menu, s) => menu.item({ act: "worktree", icon: "git-branch", label: "menu.removeWorktree", hidden: !(s.worktree && s.worktree.branch), run: (s) => removeWorktree(s) })');
     expect(fnBody(app, "menuItems")).toContain(".filter((b) => !b.hidden)");
-    expect(app).toContain('else if (b.dataset.act === "worktree") removeWorktree(s);');
     const rm = fnBody(app, "removeWorktree");
     for (const x of ["confirmDanger({", "`/api/sessions/${s.id}/worktree`, { method: \"DELETE\" }", "patchProjLists(s.id, r.session)", "renderSessions()", 't("worktree.removed"']) expect(rm).toContain(x);
     const hdr = fnBody(app, "syncHeader");

@@ -11,7 +11,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -137,7 +137,7 @@ describe("UI wiring (source checks)", () => {
   const css = cssSource();
 
   test("index.html: the menu entry, the jump button in the composer area, the thinking setting", () => {
-    expect(html).toContain('data-act="export"><svg class="i"><use href="#i-download"/></svg><span data-i18n="menu.export"></span>');
+    expect(menuEntry(app, "sessionMenu", "export")).toBe('(menu) => menu.item({ act: "export", icon: "download", label: "menu.export", run: (s) => exportSession(s) })'); // (Stage 3.0o)
     for (const s of ['<symbol id="i-download"', '<symbol id="i-arrow-down"']) expect(html).toContain(s);
     const wrap = html.slice(html.indexOf('<div class="composer-wrap">'));
     expect(wrap.slice(0, 600)).toContain('<button id="jump-latest" class="jump-latest" type="button"');
@@ -146,7 +146,6 @@ describe("UI wiring (source checks)", () => {
   });
 
   test("app.js: export, answer copy, jump to latest, foldable thinking and its setting", () => {
-    expect(app).toContain('else if (b.dataset.act === "export") exportSession(s);');
     const ex = fnBody(app, "exportSession");
     for (const s of ["/api/sessions/${s.id}/export", "URL.createObjectURL", "a.download = exportFileName(s.title, s.id)", "URL.revokeObjectURL", 't("export.failed"']) expect(ex).toContain(s);
     const ans = fnBody(app, "fillAnswer");

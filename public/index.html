@@ -124,38 +124,15 @@
       </div>
     </div>
     <nav id="sessions" class="sessions" data-i18n-aria-label="sessions.label"></nav>
-    <!-- one shared per-row menu (the ⋯ button of a row opens it; app.js positions it next to that button) -->
-    <div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden>
-      <button type="button" role="menuitem" data-act="rename"><svg class="i"><use href="#i-pencil"/></svg><span data-i18n="menu.rename"></span></button>
-      <button type="button" role="menuitem" data-act="archive"><svg class="i"><use href="#i-archive"/></svg><span></span></button>
-      <!-- only for the open session (Stage 2.5i): opens the find bar -->
-      <button type="button" role="menuitem" data-act="find"><svg class="i"><use href="#i-search"/></svg><span data-i18n="find.open"></span></button>
-      <!-- the whole transcript as a Markdown file (Stage 2.2f, GET /api/sessions/:id/export) -->
-      <button type="button" role="menuitem" data-act="export"><svg class="i"><use href="#i-download"/></svg><span data-i18n="menu.export"></span></button>
-      <!-- the session folder's uncommitted changes and the agent's edits (Stage 2.5a): opens #changes -->
-      <button type="button" role="menuitem" data-act="changes"><svg class="i"><use href="#i-file-diff"/></svg><span data-i18n="changes.open"></span></button>
-      <!-- only for a session in its own git worktree (Stage 2.3b, DELETE /api/sessions/:id/worktree) -->
-      <button type="button" role="menuitem" data-act="worktree" hidden><svg class="i"><use href="#i-git-branch"/></svg><span data-i18n="menu.removeWorktree"></span></button>
-      <!-- the session's context (Stage 2.2d): compact, a new context, its instructions; each opens #ctx-dialog -->
-      <div class="menu-sep" role="separator"></div>
-      <button type="button" role="menuitem" data-act="instructions"><svg class="i"><use href="#i-file"/></svg><span data-i18n="menu.instructions"></span></button>
-      <button type="button" role="menuitem" data-act="plan"><svg class="i"><use href="#i-list-checks"/></svg><span></span></button>
-      <button type="button" role="menuitem" data-act="goal"><svg class="i"><use href="#i-target"/></svg><span data-i18n="menu.goal"></span></button>
-      <button type="button" role="menuitem" data-act="schedules"><svg class="i"><use href="#i-clock"/></svg><span data-i18n="menu.schedules"></span></button>
-      <button type="button" role="menuitem" data-act="compact"><svg class="i"><use href="#i-shrink"/></svg><span data-i18n="menu.compact"></span></button>
-      <button type="button" role="menuitem" data-act="reset"><svg class="i"><use href="#i-rotate-ccw"/></svg><span data-i18n="menu.reset"></span></button>
-      <div class="menu-sep" role="separator"></div>
-      <button type="button" role="menuitem" data-act="delete" class="danger"><svg class="i"><use href="#i-trash"/></svg><span data-i18n="menu.delete"></span></button>
-    </div>
+    <!-- one shared per-row menu (the ⋯ button of a row opens it; app.js positions it next to that button). Its entries are
+         built each time it opens from App.on("sessionMenu", ...) registrations next to each feature (Stage 3.0o) -->
+    <div id="session-menu" class="menu" role="menu" data-i18n-aria-label="menu.label" hidden></div>
     <div id="project-menu" class="menu proj-menu" role="menu" data-i18n-aria-label="project.choose" hidden></div>
     <!-- an answer's Fork button opens it (Stage 2.3e): the "Own git worktree" option and "Fork from here"; app.js fills it -->
     <div id="fork-menu" class="menu fork-menu" role="menu" data-i18n-aria-label="fork.menu" hidden></div>
-    <!-- one shared menu for the project group headers of the Projects view (the header's ⋯ opens it) -->
-    <div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden>
-      <button type="button" role="menuitem" data-act="model"><svg class="i"><use href="#i-sparkle"/></svg><span class="hm-model"></span></button>
-      <button type="button" role="menuitem" data-act="settings"><svg class="i"><use href="#i-settings"/></svg><span data-i18n="project.openSettings"></span></button>
-      <button type="button" role="menuitem" data-act="delete" class="danger"><svg class="i"><use href="#i-trash"/></svg><span data-i18n="project.delete"></span></button>
-    </div>
+    <!-- one shared menu for the project group headers of the Projects view (the header's ⋯ opens it); its entries:
+         App.on("headMenu", ...) registrations, built each time it opens (Stage 3.0o) -->
+    <div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>
     <div class="side-foot">
       <button id="settings-btn" class="icon-btn" type="button" aria-haspopup="dialog" data-i18n-aria-label="settings.open" data-i18n-title="settings.open"><svg class="i"><use href="#i-settings"/></svg></button>
       <button id="logout" class="icon-btn" data-i18n-aria-label="logout" data-i18n-title="logout"><svg class="i"><use href="#i-log-out"/></svg></button>

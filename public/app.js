@@ -24,7 +24,13 @@ addEventListener("popstate", () => backStack.onPop());
 // - "state" (state): render, after the log is reconciled: the rest of the page follows the session's state
 // - "sessionOpen" (id): openSession, once the composer holds the new session's text: the old session's parts reset
 // - "relocalize" (): a language switch: every text built here is rebuilt in place
-const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize"]);
+// Stage 3.0o: the append-only lists are hooks too, each entry registered next to its feature:
+// - "launcher" (L): launcherItems, each time the launcher opens (or relocalizes): L.add(item), L.act(label, icon, run, more)
+// - "sessionMenu" (menu, s) / "headMenu" (menu, p): openMenu / openHeadMenu build the session's (a row's ⋯) and the
+//   project header's menu each time they open (fillMenu): menu.item({ act, icon, label | text, run, ... }), menu.sep()
+// - "submit" ({ value, full }): the composer's send, before the message path, through App.first: the first handler that
+//   returns a truthy value (a promise, or true) took the text and the rest, the message too, do not run (slash commands)
+const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit"]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
 // fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
@@ -940,6 +946,39 @@ $("project-menu").addEventListener("click", (e) => {
 $("sessions").addEventListener("scroll", () => closeProjectMenu(false), { passive: true });
 addEventListener("resize", () => closeProjectMenu(false));
 
+// A shared menu's entries (Stage 3.0o): openMenu / openHeadMenu rebuild #session-menu / #project-head-menu from their
+// hook each time they open; every feature registers its entry next to its own code, one line at column 0:
+// App.on("sessionMenu", (menu, s) => menu.item({ act, icon, label, run }), order) (headMenu: (menu, p)). An item is a
+// <button role="menuitem" data-act> with the icon and a <span>: `label` an i18n key (data-i18n: a language switch while
+// it shows relabels it), or `text` (worked out when it opens); cls ("danger"), labelClass, hidden (in the menu, not
+// shown: the arrow keys skip it); run(s, row) / run(p) after the menu closed; refocus: false when run places the focus
+// itself (the menu's opener gets it back otherwise). menu.sep() is a separator line. An act taken twice throws.
+function fillMenu(m, hook, arg) {
+  const kids = [], runs = new Map();
+  const menu = {
+    item({ act, icon: name, label, text, cls, labelClass, hidden, run, refocus = true }) {
+      if (runs.has(act)) throw new Error(`${hook}: ${act} twice`);
+      const b = el("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      b.dataset.act = act;
+      if (hidden) b.hidden = true;
+      if (cls) b.className = cls;
+      const svg = icon(name);
+      svg.removeAttribute("aria-hidden"); // (as the entries were written in index.html before)
+      const span = el("span", labelClass, label ? t(label) : text);
+      if (label) span.dataset.i18n = label;
+      b.append(svg, span);
+      kids.push(b);
+      runs.set(act, { run, refocus });
+    },
+    sep() { const d = el("div", "menu-sep"); d.setAttribute("role", "separator"); kids.push(d); },
+  };
+  App.emit(hook, menu, arg);
+  m.replaceChildren(...kids);
+  m.__runs = runs;
+}
+
 // One shared menu for every row. Arrow keys / Home / End move between its items; Esc or Tab closes it and returns focus
 // to the row's ⋯ button. It also closes on a pointer down outside it, a list scroll, the drawer closing and a resize.
 // Its state lives on the element (menu.__btn / __s), so closeMenu is safe before any other script state exists.
@@ -960,12 +999,7 @@ function openMenu(s, btn) {
   const m = $("session-menu");
   if (!m.hidden && m.__btn === btn) { closeMenu(true); return; } // the same ⋯ again: toggle
   closeMenu(false);
-  const arch = m.querySelector('[data-act="archive"]');
-  arch.querySelector("use").setAttribute("href", s.archived ? "#i-archive-restore" : "#i-archive");
-  arch.querySelector("span").textContent = t(s.archived ? "menu.unarchive" : "menu.archive");
-  m.querySelector('[data-act="find"]').hidden = s.id !== current; // (finds in the open session's log)
-  m.querySelector('[data-act="worktree"]').hidden = !(s.worktree && s.worktree.branch); // only a session in its own worktree
-  m.querySelector('[data-act="plan"] span').textContent = t(planOn(s.id) ? "menu.planOff" : "menu.planOn");
+  fillMenu(m, "sessionMenu", s); // (its entries are registered next to each feature)
   m.__btn = btn; m.__s = s;
   m.hidden = false;
   backStack.open("session-menu", () => closeMenu(false));
@@ -994,29 +1028,21 @@ $("session-menu").addEventListener("keydown", (e) => {
 $("session-menu").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"), m = $("session-menu");
   if (!b || !m.__s) return;
-  const s = m.__s, row = m.__btn && m.__btn.closest(".s-row");
-  closeMenu(b.dataset.act !== "rename"); // rename focuses its own input
-  if (b.dataset.act === "rename") renameInRow(s, row);
-  else if (b.dataset.act === "archive") archive(s, !s.archived);
-  else if (b.dataset.act === "find") openFind();
-  else if (b.dataset.act === "export") exportSession(s);
-  else if (b.dataset.act === "changes") openChanges(s.id);
-  else if (b.dataset.act === "worktree") removeWorktree(s);
-  else if (b.dataset.act === "delete") removeSession(s);
-  else if (b.dataset.act === "instructions") editInstructions(s.id);
-  else if (b.dataset.act === "compact") compactDialog(s.id);
-  else if (b.dataset.act === "reset") resetDialog(s.id);
-  else if (b.dataset.act === "plan") setPlan(s.id, !planOn(s.id)).catch(() => {});
-  else if (b.dataset.act === "goal") editGoal(s.id);
-  else if (b.dataset.act === "schedules") editSchedules(s.id);
+  const s = m.__s, row = m.__btn && m.__btn.closest(".s-row"), r = m.__runs && m.__runs.get(b.dataset.act);
+  closeMenu(!r || r.refocus); // (rename focuses its own input)
+  if (r) r.run(s, row);
 });
+// the context group and delete sit after a separator line each
+App.on("sessionMenu", (menu) => menu.sep(), 70);
+App.on("sessionMenu", (menu) => menu.sep(), 140);
 $("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
 addEventListener("resize", () => closeMenu(false));
 
 // One shared menu for the project headers of the Projects view (their ⋯): the project's default model (shown; opens
 // settings > projects with its model list), project settings, delete project. The same
-// keys and closing rules as the session menu; closeMenu closes it too (a list re-render, scroll, resize, the drawer).
-function headMenuItems() { return [...$("project-head-menu").querySelectorAll("button")]; }
+// keys and closing rules as the session menu (a hidden item skipped too); closeMenu closes it too (a list re-render,
+// scroll, resize, the drawer).
+function headMenuItems() { return [...$("project-head-menu").querySelectorAll("button")].filter((b) => !b.hidden); }
 function closeHeadMenu(refocus) {
   const m = $("project-head-menu");
   if (m.hidden) return;
@@ -1033,8 +1059,8 @@ function openHeadMenu(p, btn) {
   if (!m.hidden && m.__btn === btn) { closeHeadMenu(true); return; } // the same ⋯ again: toggle
   closeMenu(false);
   closeProjectMenu(false);
+  fillMenu(m, "headMenu", p); // (its entries are registered next to each feature)
   m.__btn = btn; m.__p = p;
-  m.querySelector(".hm-model").textContent = t("project.model.current", { model: projectModelText(p, modelRows) });
   m.hidden = false;
   backStack.open("head-menu", () => closeHeadMenu(false));
   const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
@@ -1060,12 +1086,11 @@ $("project-head-menu").addEventListener("keydown", (e) => {
 $("project-head-menu").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"), m = $("project-head-menu");
   if (!b || !m.__p || b.getAttribute("aria-disabled") === "true") return;
-  const p = m.__p;
+  const p = m.__p, r = m.__runs && m.__runs.get(b.dataset.act);
   closeHeadMenu(true); // the ⋯ is the opener settings and the confirmation return the focus to
-  if (b.dataset.act === "settings") openSettings("projects");
-  else if (b.dataset.act === "model") openProjectModel(p);
-  else if (b.dataset.act === "delete") deleteProject(p, "sidebar");
+  if (r) r.run(p);
 });
+App.on("headMenu", (menu) => menu.item({ act: "settings", icon: "settings", label: "project.openSettings", run: () => openSettings("projects") }), 20);
 
 /**
  * Edit a title in an <input>: Enter or leaving the field saves, Esc cancels (never during IME composition). `done`
@@ -1109,6 +1134,7 @@ function renameInRow(s, row) {
     if (focusRow) { const n = $("sessions").querySelector(`.s-row[data-id="${CSS.escape(s.id)}"] .session`); if (n) n.focus(); }
   });
 }
+App.on("sessionMenu", (menu) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", run: renameInRow, refocus: false }), 10); // (renameInRow focuses its own input)
 $("title-btn").onclick = () => {
   if (!current) return;
   const id = current, btn = $("title-btn"), input = $("title-input");
@@ -1155,6 +1181,7 @@ async function archive(s, archived, undo = true) {
     undoTimer = setTimeout(() => { if (noticeAction === action) notice(""); }, ARCHIVE_UNDO_MS);
   }
 }
+App.on("sessionMenu", (menu, s) => menu.item({ act: "archive", icon: s.archived ? "archive-restore" : "archive", text: t(s.archived ? "menu.unarchive" : "menu.archive"), run: (s) => archive(s, !s.archived) }), 20);
 // Export: GET /api/sessions/:id/export (the whole transcript as Markdown, display-masked) saved as a file named after
 // the session (PiaynLib.exportFileName) through a blob link; fetched, so a failure shows as a notice instead of a page.
 async function exportSession(s) {
@@ -1172,6 +1199,9 @@ async function exportSession(s) {
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   } catch (err) { notice(() => t("export.failed", { error: err.message })); }
 }
+// the whole transcript as a Markdown file (Stage 2.2f)
+App.on("sessionMenu", (menu) => menu.item({ act: "export", icon: "download", label: "menu.export", run: (s) => exportSession(s) }), 40);
+App.on("launcher", (L) => { if (current) L.act(t("menu.export"), "download", () => { leaveSettings(); exportSession(currentRow()); }, { keywords: "markdown" }); }, 50);
 let deleting = null; // the session this tab is deleting: its own `gone` event shows no notice
 async function removeSession(s) {
   const ok = await confirmDanger({
@@ -1186,6 +1216,7 @@ async function removeSession(s) {
   forgetSession(s.id);
   await refreshSessions().catch(() => {});
 }
+App.on("sessionMenu", (menu) => menu.item({ act: "delete", icon: "trash", label: "menu.delete", cls: "danger", run: (s) => removeSession(s) }), 150);
 /**
  * Remove the session's git worktree (DELETE /api/sessions/:id/worktree): after a confirmation (#confirm), since the folder goes
  * with any uncommitted changes in it; the branch stays. The server refuses while the session works (session_busy). The
@@ -1214,6 +1245,7 @@ async function removeWorktree(s) {
   renderSessions();
   notice(() => t("worktree.removed", { branch: r.branch || branch }), "info");
 }
+App.on("sessionMenu", (menu, s) => menu.item({ act: "worktree", icon: "git-branch", label: "menu.removeWorktree", hidden: !(s.worktree && s.worktree.branch), run: (s) => removeWorktree(s) }), 60); // only a session in its own git worktree (Stage 2.3b)
 /**
  * Drop a deleted session everywhere in this tab; if it is the open one, close it (the next refresh opens another).
  * render false: the caller re-renders the list once (a project delete forgets many sessions).
@@ -2095,6 +2127,9 @@ function openFind() {
   // (a reopened bar searches again: the session has new messages since)
   if (!reopen && q.value.trim()) runFind(false); else syncFind();
 }
+App.on("sessionMenu", (menu, s) => menu.item({ act: "find", icon: "search", label: "find.open", hidden: s.id !== current, run: () => openFind() }), 30); // (finds in the open session's log)
+// (opened over settings: the session shows first; openFind does nothing under settings)
+App.on("launcher", (L) => { if (current) L.act(t("find.open"), "search", () => { leaveSettings(); openFind(); }, { keys: "Mod F" }); }, 30);
 function closeFind(refocus) {
   const bar = $("find");
   clearTimeout(find.timer);
@@ -2993,13 +3028,25 @@ function clearCommandText(sid, typed) {
   setPastes(sid, {});
 }
 
+/**
+ * A known "/name" runs in the app instead of being sent (slash commands); anything else, "/usr/bin/x" too, is a message.
+ * The composer's first "submit" handler (Stage 3.0o), so before the sending check: /stop works while a message is on its
+ * way, the others say why they wait (runCommand). (`full`: the pasted text put back: "/schedule in 1h [Pasted #1: …]"
+ * schedules the text; `value`, the box's own text, is what clears it.)
+ */
+function submitCommand({ value, full }) {
+  const command = parseCommand(full);
+  return command ? runCommand(command, value) : false;
+}
+App.on("submit", submitCommand, 100);
+
 $("form").onsubmit = async (e) => {
   e.preventDefault();
-  // a known "/name" runs in the app instead of being sent (slash commands); anything else, "/usr/bin/x" too, is a message.
-  // Before the sending check: /stop works while a message is on its way, the others say why they wait (runCommand).
-  // (pasted text is put back first: "/schedule in 1h [Pasted #1: …]" schedules the text; the box's own text clears it)
-  const command = parseCommand(expandPastes(text.value, pastesOf(current)));
-  if (command) { await runCommand(command, text.value); return; }
+  // A "submit" handler may take the text before it goes to the model (App.first: the first to return something truthy,
+  // a promise awaited here; see the hook list at the top): value is the box's text, full the same with its paste tokens
+  // put back. Slash commands are one (submitCommand); none took it: the message path below.
+  const took = App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) });
+  if (took) { await took; return; }
   closeCommands(); // a template / skill typed out ("/review"): it is a message, sent as typed (the server expands it)
   if (sending) return;
   if (!providerReady) {
@@ -5357,6 +5404,7 @@ function openProjectModel(p) {
   renderSettingsProjects({ id: p.id, act: "m:" });
   loadModels().then(() => { if (page === "settings" && settingsTab === "projects" && spModel === p.id) renderSettingsProjects({ id: p.id, act: "m:" }); }).catch(() => {});
 }
+App.on("headMenu", (menu, p) => menu.item({ act: "model", icon: "sparkle", labelClass: "hm-model", text: t("project.model.current", { model: projectModelText(p, modelRows) }), run: (p) => openProjectModel(p) }), 10);
 /**
  * Saves a project's default model ({provider, modelId, thinkingLevel?} or {model: null}); the row is patched, the open
  * session's chip follows when it is in that project. `focus`: what keeps the keyboard after the re-render.
@@ -5498,6 +5546,7 @@ async function deleteProject(p, from) {
   else { const n = $("new"); if (n.getClientRects().length && !n.closest("[inert]")) n.focus(); } // its ⋯ is gone
   await refreshSessions().catch(() => {});
 }
+App.on("headMenu", (menu) => menu.item({ act: "delete", icon: "trash", label: "project.delete", cls: "danger", run: (p) => deleteProject(p, "sidebar") }), 30);
 
 // ---- the file viewer (Stage 2.4a; adapted from pi-pocket (MIT) web/sheets/file.js and ui.js openFile): GET
 // /api/sessions/:id/view?path= gives a FileView (src/view.ts): text (highlighted; Markdown rendered, with a Source
@@ -5720,6 +5769,8 @@ function openChanges(sid = current) {
   $("ch-close").focus();
   loadChanges();
 }
+App.on("sessionMenu", (menu) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", run: (s) => openChanges(s.id) }), 50);
+App.on("launcher", (L) => { if (current) L.act(t("changes.open"), "file-diff", () => { leaveSettings(); openChanges(current); }, { keywords: "diff git" }); }, 40);
 async function loadChanges() {
   const st = ch;
   if (!st) return;
@@ -5949,6 +6000,7 @@ async function setPlan(sid, on) {
   notice(() => t(on ? "plan.turnedOn" : "plan.turnedOff"), "info");
   refreshSessions().catch(() => {});
 }
+App.on("sessionMenu", (menu, s) => menu.item({ act: "plan", icon: "list-checks", text: t(planOn(s.id) ? "menu.planOff" : "menu.planOn"), run: (s) => setPlan(s.id, !planOn(s.id)).catch(() => {}) }), 90);
 /** The plan chip and bar for the open session's state. */
 function syncPlan() {
   const st = current ? lastState : null, on = !!(st && st.plan && st.plan.on);
@@ -6047,6 +6099,7 @@ async function editGoal(id) {
     },
   });
 }
+App.on("sessionMenu", (menu) => menu.item({ act: "goal", icon: "target", label: "menu.goal", run: (s) => editGoal(s.id) }), 100);
 const GOAL_MAX = 2000; // goals.ts MAX_GOAL_COMMAND
 $("goal-chip").onclick = () => { if (current) editGoal(current); };
 
@@ -6135,6 +6188,7 @@ async function editSchedules(id) {
   };
   openCtxDialog(o);
 }
+App.on("sessionMenu", (menu) => menu.item({ act: "schedules", icon: "clock", label: "menu.schedules", run: (s) => editSchedules(s.id) }), 110);
 $("sched-chip").onclick = () => { if (current) editSchedules(current); };
 
 // ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
@@ -6249,6 +6303,8 @@ async function editInstructions(id) {
     submit: (text) => saveInstructions(id, text),
   });
 }
+App.on("sessionMenu", (menu) => menu.item({ act: "instructions", icon: "file", label: "menu.instructions", run: (s) => editInstructions(s.id) }), 80);
+App.on("launcher", (L) => { if (current) L.act(t("menu.instructions"), "file", () => { leaveSettings(); editInstructions(current); }); }, 60);
 /** POST the session's instructions ("" clears them) and say so; the error's text when it failed (the dialog's submit, /instructions). */
 async function saveInstructions(id, text) {
   const name = sessionName(id);
@@ -6302,6 +6358,7 @@ function compactDialog(id) {
     submit: (text) => runCompact(id, text),
   });
 }
+App.on("sessionMenu", (menu) => menu.item({ act: "compact", icon: "shrink", label: "menu.compact", run: (s) => compactDialog(s.id) }), 120);
 /** POST /compact (optional instructions) and tell how it went; the error's text when the request failed (dialog, /compact). */
 async function runCompact(id, text) {
   let r;
@@ -6331,6 +6388,7 @@ function resetDialog(id) {
     submit: (text) => runReset(id, text),
   });
 }
+App.on("sessionMenu", (menu) => menu.item({ act: "reset", icon: "rotate-ccw", label: "menu.reset", run: (s) => resetDialog(s.id) }), 130);
 /** POST /reset (optional handoff note); the error's text when it failed (the dialog's submit, /reset). */
 async function runReset(id, text) {
   try { await api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) }); }
@@ -6452,37 +6510,41 @@ function syncLaunchBtn() {
 syncLaunchBtn();
 /** The session row of the open session, from the lists this tab has (a stand-in when it is in none). */
 const currentRow = () => knownSessions().find((s) => s.id === current) || { id: current, title: $("title").textContent };
+/**
+ * The launcher's entries, from its hook (Stage 3.0o): every feature registers its entries next to its own code, one line
+ * at column 0: App.on("launcher", (L) => ..., order). L.add(item) adds { kind: "session" | "project" | "action", label,
+ * icon, detail?, keywords?, keys?, run }; L.act(label, icon, run, more) an action. Asked each time the launcher opens
+ * (and on a language switch while it shows), so a handler decides then whether its entry shows (with a session open).
+ * The order with an empty query is the registration order (rankLauncher keeps it among equal ranks).
+ */
 function launcherItems() {
-  const items = [], ids = new Set();
+  const items = [];
+  App.emit("launcher", { add: (item) => items.push(item), act: (label, icon, run, more = {}) => items.push({ kind: "action", label, icon, run, ...more }) });
+  return items;
+}
+/** The sessions of the lists this tab has, each once: the active list (newest first), the projects' own lists (older ones), the archived last. */
+function launcherSessions(L) {
+  const ids = new Set();
   const sessionItem = (s, archived) => {
     if (!s || ids.has(s.id)) return;
     ids.add(s.id);
     const p = projectOfSession(s), label = sessionTitle(s.title);
-    items.push({ kind: "session", icon: "message", label, detail: [p ? projectLabel(p) : "", archived ? t("launcher.archived") : "", `#${s.id}`].filter(Boolean).join(" · "), keywords: p ? p.path : "", run: () => { leaveSettings(); openSession(s.id, label); setDrawer(false); } });
+    L.add({ kind: "session", icon: "message", label, detail: [p ? projectLabel(p) : "", archived ? t("launcher.archived") : "", `#${s.id}`].filter(Boolean).join(" · "), keywords: p ? p.path : "", run: () => { leaveSettings(); openSession(s.id, label); setDrawer(false); } });
   };
-  // the active list is newest first; a project's own list holds older ones; archived last
   for (const s of sessionList) sessionItem(s, false);
   for (const e of Object.values(projLists)) if (Array.isArray(e.rows)) for (const s of e.rows) sessionItem(s, false);
   for (const s of archivedList) sessionItem(s, true);
-  const act = (label, icon, run, more = {}) => items.push({ kind: "action", label, icon, run, ...more });
-  const target = projectById(newTarget());
-  act(t("session.new"), "plus", () => newSession(), { detail: target ? projectLabel(target) : "", keys: "Alt N" });
-  if (current) {
-    // (opened over settings: the session shows first; openFind does nothing under settings)
-    act(t("find.open"), "search", () => { leaveSettings(); openFind(); }, { keys: "Mod F" });
-    act(t("changes.open"), "file-diff", () => { leaveSettings(); openChanges(current); }, { keywords: "diff git" });
-    act(t("menu.export"), "download", () => { leaveSettings(); exportSession(currentRow()); }, { keywords: "markdown" });
-    act(t("menu.instructions"), "file", () => { leaveSettings(); editInstructions(current); });
-  }
-  for (const p of projects) if (p.available !== false) act(t("project.newSession", { name: projectLabel(p) }), "plus", () => newSession(p.id), { detail: p.display || p.path || "" });
-  act(t("project.add"), "folder-plus", () => { leaveSettings(); openPicker("new"); });
-  // (after the launcher's own Back entry is gone: openSettings would wait for it, and the card must be shown to scroll to)
-  act(t("settings.appearance"), "monitor", () => backStack.whenIdle(() => { openSettings("general"); $("sg-look-h").scrollIntoView({ block: "nearest" }); }), { keywords: "font text size width density theme" });
-  for (const tab of SETTINGS_TABS) act(t("launcher.settings", { tab: t(`settings.${tab}`) }), "settings", () => openSettings(tab));
-  act(t("keys.title"), "keyboard", () => openKeys(), { keys: "?" });
-  for (const p of projects) items.push({ kind: "project", icon: "folder", label: projectLabel(p), detail: p.display || p.path || "", run: () => { leaveSettings(); showProject(p.id); } });
-  return items;
 }
+App.on("launcher", launcherSessions, 10);
+App.on("launcher", (L) => { const target = projectById(newTarget()); L.act(t("session.new"), "plus", () => newSession(), { detail: target ? projectLabel(target) : "", keys: "Alt N" }); }, 20);
+// (30-60: the open session's find, Changes, export, instructions, next to their features)
+App.on("launcher", (L) => { for (const p of projects) if (p.available !== false) L.act(t("project.newSession", { name: projectLabel(p) }), "plus", () => newSession(p.id), { detail: p.display || p.path || "" }); }, 70);
+App.on("launcher", (L) => L.act(t("project.add"), "folder-plus", () => { leaveSettings(); openPicker("new"); }), 80);
+// (after the launcher's own Back entry is gone: openSettings would wait for it, and the card must be shown to scroll to)
+App.on("launcher", (L) => L.act(t("settings.appearance"), "monitor", () => backStack.whenIdle(() => { openSettings("general"); $("sg-look-h").scrollIntoView({ block: "nearest" }); }), { keywords: "font text size width density theme" }), 90);
+App.on("launcher", (L) => { for (const tab of SETTINGS_TABS) L.act(t("launcher.settings", { tab: t(`settings.${tab}`) }), "settings", () => openSettings(tab)); }, 100);
+// (110: the shortcuts list, next to openKeys)
+App.on("launcher", (L) => { for (const p of projects) L.add({ kind: "project", icon: "folder", label: projectLabel(p), detail: p.display || p.path || "", run: () => { leaveSettings(); showProject(p.id); } }); }, 120);
 const LAUNCHER_KIND = { session: "launcher.kindSession", project: "launcher.kindProject", action: "launcher.kindAction" };
 function renderLauncher() {
   if (!ln) return;
@@ -6609,6 +6671,7 @@ function openKeys() {
   $("app").inert = true;
   $("keys-close").focus();
 }
+App.on("launcher", (L) => L.act(t("keys.title"), "keyboard", () => openKeys(), { keys: "?" }), 110);
 function closeKeys() {
   if (!keysOpen) return;
   const { opener } = keysOpen;

@@ -78,6 +78,21 @@ export function itemTypeRegs(src: string): { type: string; make: string; fill: s
 }
 
 /**
+ * A shared menu's entries (Stage 3.0o: openMenu / openHeadMenu build #session-menu / #project-head-menu from the
+ * "sessionMenu" / "headMenu" hooks): the registrations of `hook` as they run, [{ act ("-" for a menu.sep() line), fn
+ * (the handler's source text), order }]. tests/hooks.test.ts pins today's order; a feature's test checks its own entry.
+ */
+export function menuEntries(src: string, hook: "sessionMenu" | "headMenu"): { act: string; fn: string; order: number }[] {
+  return hooks(src, hook).map((h) => ({ ...h, act: /menu\.sep\(\)/.test(h.fn) ? "-" : (/menu\.item\(\{ act: "([\w-]+)"/.exec(h.fn) ?? [, "?"])[1]! }));
+}
+/** The source text of the `hook` handler that adds the entry `act` (menuEntries); throws when there is none. */
+export function menuEntry(src: string, hook: "sessionMenu" | "headMenu", act: string): string {
+  const e = menuEntries(src, hook).find((x) => x.act === act);
+  if (!e) throw new Error(`menuEntry: no ${hook} entry ${act}`);
+  return e.fn;
+}
+
+/**
  * `want` is an ordered subsequence of `got` (by `same`): what is not found, in order (empty when it is). Stage 3.0k: the
  * append-only lists (COMMANDS, SETTINGS_TABS, SHORTCUTS, REQUEST_ERRORS, hook handlers, exports) are pinned this way, so
  * a feature that adds an entry keeps every pinned entry and its relative order without editing the shared test line.

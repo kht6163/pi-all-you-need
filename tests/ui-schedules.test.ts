@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -72,7 +72,9 @@ describe("scheduled messages in the page", () => {
 
   test("index.html: the header chip, the menu entry after the goal, the list in #ctx-dialog", () => {
     expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden>');
-    expect(html.indexOf('data-act="schedules"')).toBeGreaterThan(html.indexOf('data-act="goal"'));
+    // the session menu's entry, after the goal's (Stage 3.0o: an App.on("sessionMenu", ...) line, built when the menu opens)
+    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
+    expect(acts.indexOf("schedules")).toBeGreaterThan(acts.indexOf("goal"));
     const dlg = html.slice(html.indexOf('<div id="ctx-dialog"'), html.indexOf("</form>", html.indexOf('<div id="ctx-dialog"')));
     expect(dlg).toContain('<ul id="cx-list" class="cx-list" hidden></ul>');
     expect(css).toContain(".cx-list[hidden]{ display:none; }");
@@ -80,7 +82,7 @@ describe("scheduled messages in the page", () => {
   });
 
   test("app.js: the menu, the chip and /schedule open the list; it posts the browser's zone; Cancel deletes", () => {
-    expect(app).toContain('else if (b.dataset.act === "schedules") editSchedules(s.id);');
+    expect(menuEntry(app, "sessionMenu", "schedules")).toBe('(menu) => menu.item({ act: "schedules", icon: "clock", label: "menu.schedules", run: (s) => editSchedules(s.id) })');
     expect(app).toContain('$("sched-chip").onclick = () => { if (current) editSchedules(current); };');
     expect(app).toContain("if (!String(arg ?? \"\").trim()) { editSchedules(sid); return; }");
     expect(fnBody(app, "postSchedule")).toContain("JSON.stringify({ when: text, ...(zone ? { zone } : {}) })");

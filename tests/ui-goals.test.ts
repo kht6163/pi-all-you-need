@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -54,7 +54,9 @@ describe("goals in the page", () => {
   test("index.html: the header chip, the menu entry after plan mode, the icon", () => {
     expect(html).toContain('<button id="goal-chip" class="pill goal-chip" type="button" aria-haspopup="dialog" hidden>');
     expect(html).toContain('id="goal-chip-text"');
-    expect(html.indexOf('data-act="goal"')).toBeGreaterThan(html.indexOf('data-act="plan"'));
+    // the session menu's entry, after plan mode's (Stage 3.0o: an App.on("sessionMenu", ...) line, built when the menu opens)
+    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
+    expect(acts.indexOf("goal")).toBeGreaterThan(acts.indexOf("plan"));
     expect(html).toContain('<symbol id="i-target"');
   });
 
@@ -69,7 +71,7 @@ describe("goals in the page", () => {
     // another session's goal is fetched first (its menu entry); the display-masked command sent back unchanged is not posted
     expect(fnBody(app, "editGoal")).toContain("(await api(`/api/sessions/${id}/state`)).goal");
     expect(fnBody(app, "editGoal")).toContain("if (g && text.trim() === g.command) return;");
-    expect(app).toContain('else if (b.dataset.act === "goal") editGoal(s.id);');
+    expect(menuEntry(app, "sessionMenu", "goal")).toBe('(menu) => menu.item({ act: "goal", icon: "target", label: "menu.goal", run: (s) => editGoal(s.id) })');
     expect(app).toContain("until: async (arg, sid) => {");
     expect(app).toContain('$("goal-chip").onclick = () => { if (current) editGoal(current); };');
     // switching sessions hides it until the new state arrives

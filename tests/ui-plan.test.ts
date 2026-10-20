@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -70,7 +70,7 @@ describe("plan mode texts and wiring", () => {
     for (const id of ["plan-text", "plan-off", "plan-keep", "plan-approve"]) expect(html).toContain(`id="${id}"`);
     expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('<form id="form"'));
     expect(html.indexOf('id="plan-chip"')).toBeGreaterThan(html.indexOf('id="model-chip"'));
-    expect(html).toContain('data-act="plan"');
+    expect(menuEntry(app, "sessionMenu", "plan")).toContain('act: "plan", icon: "list-checks", text: t(planOn(s.id) ? "menu.planOff" : "menu.planOn")'); // (Stage 3.0o)
     expect(html).toContain('<symbol id="i-list-checks"');
   });
 
@@ -81,7 +81,7 @@ describe("plan mode texts and wiring", () => {
     expect(sync).toContain('$("plan-approve").hidden = !ready;');
     expect(app).toContain("JSON.stringify({ approve: true, requestId: uuid() })");
     expect(fnBody(app, "setPlan")).toContain("JSON.stringify({ on })");
-    expect(app).toContain('else if (b.dataset.act === "plan") setPlan(s.id, !planOn(s.id))');
+    expect(menuEntry(app, "sessionMenu", "plan")).toContain("run: (s) => setPlan(s.id, !planOn(s.id)).catch(() => {})");
     expect(app).toContain("plan: async (arg, sid) => {");
     expect(app).toContain("planKept.set(current, latestAnswerAt(lastState.items));");
     // declared before anything that may call syncHeader

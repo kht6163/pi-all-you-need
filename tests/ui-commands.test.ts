@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -181,7 +181,7 @@ describe("slash command wiring (source checks)", () => {
     expect(css).toContain(".cmd-expanded-text{");
     // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)
     const submit = app.slice(app.indexOf("$(\"form\").onsubmit"));
-    expect(submit.indexOf("closeCommands();")).toBeGreaterThan(submit.indexOf("if (command) { await runCommand(command, text.value); return; }"));
+    expect(submit.indexOf("closeCommands();")).toBeGreaterThan(submit.indexOf("if (took) { await took; return; }"));
     expect(submit.indexOf("closeCommands();")).toBeLessThan(submit.indexOf("if (sending) return;"));
   });
   test("keys: the command popup before the @ popup and the history; history leaves an open popup alone", () => {
@@ -200,10 +200,15 @@ describe("slash command wiring (source checks)", () => {
     expect(app).toContain("browsing = null; updateMention();");
   });
   test("submit: a known command runs before anything is sent; every command has a runner", () => {
+    // (Stage 3.0o: the composer's "submit" hook, before the message path; slash commands are its submitCommand handler)
     const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
-    expect(sub.indexOf("parseCommand(expandPastes(text.value, pastesOf(current)))")).toBeGreaterThan(0);
-    expect(sub.indexOf("runCommand(command, text.value)")).toBeLessThan(sub.indexOf("/messages`"));
-    expect(sub.indexOf("runCommand(command, text.value)")).toBeLessThan(sub.indexOf("providerReady"));
+    expect(sub.indexOf('App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) })')).toBeGreaterThan(0);
+    expect(sub.indexOf("App.first(")).toBeLessThan(sub.indexOf("/messages`"));
+    expect(sub.indexOf("App.first(")).toBeLessThan(sub.indexOf("providerReady"));
+    expect(hookFns(app, "submit")).toContain("submitCommand");
+    const sc = fnBody(app, "submitCommand");
+    expect(sc).toContain("const command = parseCommand(full);");
+    expect(sc).toContain("return command ? runCommand(command, value) : false;");
     const run = app.slice(app.indexOf("const COMMAND_RUN = {"), app.indexOf("async function runCommand("));
     for (const c of UI.COMMANDS) expect([c.name, run.includes(`\n  ${c.name}: `)]).toEqual([c.name, true]);
     // the dialogs and the commands share one request each
@@ -224,7 +229,7 @@ describe("slash command wiring (source checks)", () => {
   });
   test("while a message is being sent: commands are parsed first, /stop runs, the others say why they wait", () => {
     const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
-    expect(sub.indexOf("parseCommand(expandPastes(text.value, pastesOf(current)))")).toBeLessThan(sub.indexOf("if (sending) return;"));
+    expect(sub.indexOf('App.first("submit"')).toBeLessThan(sub.indexOf("if (sending) return;")); // (submitCommand parses it)
     const rc = app.slice(app.indexOf("async function runCommand("), app.indexOf("function clearCommandText("));
     expect(rc).toContain('if (cmd.name !== "stop") { notice(() => t("cmd.busy", { name: cmd.name }), "info"); return; }');
     expect(rc.indexOf("if (sending) {")).toBeLessThan(rc.indexOf("sending = true;"));

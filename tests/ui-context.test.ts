@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -21,12 +21,10 @@ describe("the session's context in the UI", () => {
   const css = cssSource();
 
   test("index.html: menu entries before delete, the meter is a button, the chip, #ctx-dialog outside #app", () => {
-    const m = html.slice(html.indexOf('<div id="session-menu"'), html.indexOf("</div>\n", html.indexOf('data-act="delete"')));
-    // (the entries as of Stage 3.0k, in order; a later feature's entry may come anywhere before delete)
-    const acts = [...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1]);
-    expect(missingFrom(acts, ["rename", "archive", "find", "export", "changes", "worktree", "instructions", "plan", "goal", "schedules", "compact", "reset", "delete"])).toEqual([]);
-    expect([acts.at(-1), new Set(acts).size]).toEqual(["delete", acts.length]);
-    expect(m).toContain('<use href="#i-shrink"/>');
+    // the context group's entries (Stage 3.0o: App.on("sessionMenu", ...) lines; the whole menu's order: tests/hooks.test.ts)
+    const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
+    expect(missingFrom(acts, ["-", "instructions", "compact", "reset", "-", "delete"])).toEqual([]);
+    expect(menuEntry(app, "sessionMenu", "compact")).toContain('icon: "shrink", label: "menu.compact"');
     expect(html).toContain('<symbol id="i-shrink"');
     expect(html).toMatch(/<button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden>/);
     for (const id of ["meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(html).toContain(`id="${id}"`);
@@ -43,8 +41,7 @@ describe("the session's context in the UI", () => {
   });
 
   test("app.js: menu clicks, meter and chip open the dialogs; the dialog traps focus, closes on Esc / login, re-renders on a language switch", () => {
-    const click = app.slice(app.indexOf('$("session-menu").addEventListener("click"'));
-    for (const s of ['"instructions") editInstructions(s.id)', '"compact") compactDialog(s.id)', '"reset") resetDialog(s.id)']) expect(click.slice(0, 900)).toContain(s);
+    for (const [act, run] of [["instructions", "editInstructions(s.id)"], ["compact", "compactDialog(s.id)"], ["reset", "resetDialog(s.id)"]]) expect(menuEntry(app, "sessionMenu", act!)).toContain(`run: (s) => ${run} })`);
     expect(app).toContain('$("meter").onclick = () => { if (current) compactDialog(current); };');
     expect(app).toContain('$("instr-chip").onclick = () => { if (current) editInstructions(current); };');
     const open = fnBody(app, "openCtxDialog");

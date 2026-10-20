@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, publicSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -250,12 +250,10 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   const css = cssSource();
 
   test("index.html: a shared header menu (default model, settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
-    const m = html.slice(html.indexOf('<div id="project-head-menu"'), html.indexOf("</div>", html.indexOf('<div id="project-head-menu"')));
-    expect(m).toContain('role="menu" data-i18n-aria-label="project.menuLabel" hidden');
-    const acts = [...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1]); // (as of Stage 3.0k; a later entry may come anywhere before delete)
-    expect(missingFrom(acts, ["model", "settings", "delete"])).toEqual([]);
-    expect([acts.at(-1), new Set(acts).size]).toEqual(["delete", acts.length]);
-    expect(m).toMatch(/data-act="delete" class="danger"/);
+    expect(html).toContain('<div id="project-head-menu" class="menu" role="menu" data-i18n-aria-label="project.menuLabel" hidden></div>');
+    // (its entries: App.on("headMenu", ...) lines, Stage 3.0o; their order is pinned in tests/hooks.test.ts)
+    expect(menuEntry(app, "headMenu", "delete")).toBe('(menu) => menu.item({ act: "delete", icon: "trash", label: "project.delete", cls: "danger", run: (p) => deleteProject(p, "sidebar") })');
+    expect(menuEntry(app, "headMenu", "settings")).toContain('label: "project.openSettings", run: () => openSettings("projects")');
     expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="picker"')); // outside #app: it can make #app inert
     const cf = html.slice(html.indexOf('<div id="confirm"'));
     expect(cf).toContain('role="alertdialog" aria-modal="true" aria-labelledby="cf-title" aria-describedby="cf-body"');
@@ -279,7 +277,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(keys.slice(0, 700)).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeHeadMenu\(true\); \}/);
     const click = app.slice(app.indexOf('$("project-head-menu").addEventListener("click"'));
     expect(click.slice(0, 600)).toContain('b.getAttribute("aria-disabled") === "true"');
-    expect(click.slice(0, 600)).toContain('deleteProject(p, "sidebar")');
+    expect(click.slice(0, 600)).toContain("if (r) r.run(p);");
   });
 
   test("deleteProject: counts from ?counts=1, the in-app confirmation (never window.confirm), {sessions: \"delete\"}, forgets the deleted sessions", () => {
@@ -477,10 +475,8 @@ describe("per-project default model (Stage 2.4d)", () => {
   });
 
   test("the header menu shows the project's model and opens settings > projects with its list", () => {
-    const m = html.slice(html.indexOf('<div id="project-head-menu"'), html.indexOf("</div>", html.indexOf('<div id="project-head-menu"')));
-    expect(m).toContain('data-act="model"><svg class="i"><use href="#i-sparkle"/></svg><span class="hm-model"></span>');
-    expect(fnBody(app, "openHeadMenu")).toContain('m.querySelector(".hm-model").textContent = t("project.model.current", { model: projectModelText(p, modelRows) });');
-    expect(app).toContain('else if (b.dataset.act === "model") openProjectModel(p);');
+    // its entry (Stage 3.0o: the menu is built when it opens, the text worked out then)
+    expect(menuEntry(app, "headMenu", "model")).toBe('(menu, p) => menu.item({ act: "model", icon: "sparkle", labelClass: "hm-model", text: t("project.model.current", { model: projectModelText(p, modelRows) }), run: (p) => openProjectModel(p) })');
     const o = fnBody(app, "openProjectModel");
     expect(o).toContain('openSettings("projects")');
     expect(o).toContain("spModel = p.id;");

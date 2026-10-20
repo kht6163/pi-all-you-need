@@ -3136,8 +3136,9 @@
   }
   Object.assign(api, { LAYER_POP_MS, layerStack });
 
-  // ---- UI hooks (Stage 3.0i): app.js's hub functions (render, openSession, relocalize) emit a named hook and every
-  // feature registers its part next to its own code (App.on in app.js), so two features never edit the hub's lines.
+  // ---- UI hooks (Stage 3.0i): app.js's hub functions (render, openSession, relocalize; since 3.0o also the launcher,
+  // the session and project header menus and the composer's submit) emit a named hook and every feature registers its
+  // part next to its own code (App.on in app.js), so two features never edit the hub's lines.
   // The handlers run by their order number, not by where they were registered (a fragment in public/app.d loads after
   // app.js): ascending, equal orders in registration order. A handler that throws stops the rest, as one function's
   // body did. Unknown names throw (a typo would otherwise never run).
@@ -3160,6 +3161,15 @@
       },
       /** Runs the handlers of `name` with `args`, in order; one added meanwhile runs from the next emit on. */
       emit(name, ...args) { for (const h of list(name).slice()) h.fn(...args); },
+      /**
+       * Runs the handlers of `name` with `args`, in order, until one returns a truthy value (it took the call: the rest
+       * do not run), and returns that value (not awaited: a handler decides at once, then may return its promise);
+       * undefined when none took it (Stage 3.0o: the composer's "submit").
+       */
+      first(name, ...args) {
+        for (const h of list(name).slice()) { const r = h.fn(...args); if (r) return r; }
+        return undefined;
+      },
       /** The orders of `name`'s handlers, as they run (tests). */
       orders: (name) => list(name).map((h) => h.order),
     };

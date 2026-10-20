@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, menuEntry } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -97,12 +97,11 @@ describe("the Changes view (index.html, app.js, app.css)", () => {
     for (const id of ["ch-backdrop", "ch-back", "ch-title", "ch-refresh", "ch-close", "ch-filter", "ch-open", "ch-revert", "ch-meta", "ch-body"]) expect(d).toContain(`id="${id}"`);
     expect(d).toContain('data-filter="pi"');
     expect(html).toMatch(/<button id="changes-btn" class="icon-btn changes-btn" type="button" aria-haspopup="dialog" data-i18n-title="changes.open" hidden>.*id="changes-count"/);
-    expect(html).toContain('<button type="button" role="menuitem" data-act="changes">');
+    expect(menuEntry(app, "sessionMenu", "changes")).toBe('(menu) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", run: (s) => openChanges(s.id) })'); // (Stage 3.0o)
     expect(html).toContain('<symbol id="i-file-diff"');
   });
   test("app.js: opened from the button and the menu; closed by Esc, a hash change, the login form, another session", () => {
     expect(app).toContain('$("changes-btn").onclick = () => openChanges();');
-    expect(app).toContain('else if (b.dataset.act === "changes") openChanges(s.id);');
     const hc = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(hc).toContain("closeChanges();");
     expect(app).toMatch(/function showLogin\(\) \{[^\n]*closeChanges\(\);/);

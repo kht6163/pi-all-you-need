@@ -3,7 +3,7 @@
 // alert / prompt; the new texts in all four locales. Source checks of app.js, browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { appSource, between, publicSource } from "./helpers/source.ts";
+import { appSource, between, menuEntry, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const app = appSource();
@@ -23,7 +23,7 @@ describe("Stage 2.5q: archive undo", () => {
     expect(a.indexOf("/archive`")).toBeLessThan(a.indexOf('t("archive.done"'));
     expect(a.indexOf('"unarchive.failed"')).toBeLessThan(a.indexOf('t("archive.done"'));
     // the menu still toggles with the default (undo shown when archiving)
-    expect(app).toContain('else if (b.dataset.act === "archive") archive(s, !s.archived);');
+    expect(menuEntry(app, "sessionMenu", "archive")).toBe('(menu, s) => menu.item({ act: "archive", icon: s.archived ? "archive-restore" : "archive", text: t(s.archived ? "menu.unarchive" : "menu.archive"), run: (s) => archive(s, !s.archived) })'); // (Stage 3.0o)
   });
   test("the notice's action button runs the action after clearing the notice", () => {
     const n = between(app, "function notice(msg, kind, action)", "\n}\n");

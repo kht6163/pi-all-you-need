@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -253,7 +253,8 @@ describe("Stage 2.5u: app.js wiring", () => {
     const run = between(app, "function runLauncher(i) {");
     expect(run.indexOf("closeLauncher(false);")).toBeLessThan(run.indexOf("r.item.run();"));
     // sessions, projects and the actions
-    const items = between(app, "function launcherItems() {");
+    // (Stage 3.0o: launcherItems emits "launcher"; every entry is an App.on("launcher", ...) line next to its feature)
+    const items = hookFns(app, "launcher").map((f) => (/^\w+$/.test(f) ? fnBody(app, f) : f)).join("\n"); // (a named handler: its body)
     for (const s of ['kind: "session"', 'kind: "project"', '"session.new"', '"project.newSession"', '"project.add"', '"find.open"', '"changes.open"', '"menu.export"', '"settings.appearance"', '"launcher.settings"', '"keys.title"', "showProject(p.id)"]) expect(items).toContain(s);
     expect(items).toContain("backStack.whenIdle(() => { openSettings(\"general\");");
     // the open session's actions leave settings first (openFind does nothing under settings)

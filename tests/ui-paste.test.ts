@@ -144,7 +144,7 @@ describe("i18n and app.js wiring", () => {
     expect(input).not.toContain("Pastes(");
     expect(app.split("keepPastes(").length - 1).toBe(2); // its definition and the send
     const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
-    expect(submit).toContain("const command = parseCommand(expandPastes(text.value, pastesOf(current)));");
+    expect(submit).toContain('App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) })'); // (a command: submitCommand parses `full`)
     expect(submit).toContain("const full = expandPastes(value, pastesOf(current));");
     expect(submit.indexOf("const full = expandPastes(")).toBeLessThan(submit.indexOf("await ensureSession("));
     expect(submit).toContain("const body = { text: full,");
