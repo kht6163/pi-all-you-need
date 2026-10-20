@@ -9,12 +9,26 @@
 // (`rowless`): their Rename edits the open session's header title, or another session's sidebar row while it shows, and
 // is hidden otherwise (a child is in no list, so its card offers none). Children are not in the session list (the server
 // leaves them out), so the header takes a child's own title (its name) from the state, not its first message.
-const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent } = window.PiaynLib;
-let saChildren = []; // the open session's children (state.subagents)
+// Agent Teams (Stage 3.3g, D97): a lead's team members (state.team, lib.d/teams.js teamMembers: kind "team") are linked
+// sessions too: their start cards (item "team-member", the same card with the link icon), the pill (which counts both
+// kinds), the list (one group per kind, the team's with its relay count and Continue) and the session menus' entries
+// are this file's; a member's line under the header (its lead, the other members) is #sa-parent's. This file alone draws
+// #sa-chip, #sa-list and #sa-parent; public/app.d/teams.js draws the team's own parts (message cards, the relay bar).
+const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, teamMembers, teamParent, teamStatusKey } = window.PiaynLib;
+let saChildren = []; // the open session's linked sessions: its children (state.subagents), then its team (kind "team")
+/** Whether an item of the list is a team member's (else a subagent's). */
+function saTeam(s) { return !!s && s.kind === "team"; }
+/** The icon of a kind. */
+function saIcon(team) { return team ? "link" : "sparkle"; }
+/** The list's (and its menu entries') name: subagents only, a team only, or both. */
+function saTitleKey() {
+  const team = saChildren.some(saTeam), sub = saChildren.some((s) => !saTeam(s));
+  return team && sub ? "team.listLinked" : team ? "team.list" : "sa.list";
+}
 let saOpen = null; // { opener } while the list shows
 
-function saBadge(status) {
-  const b = el("span", "badge sa-badge", t(subagentStatusKey(status)));
+function saBadge(status, team) {
+  const b = el("span", "badge sa-badge", t(team ? teamStatusKey(status) : subagentStatusKey(status)));
   b.dataset.status = status;
   return b;
 }
@@ -47,31 +61,35 @@ function saLabelMore(b, title) {
   b.setAttribute("aria-label", t("menu.rowLabel", { title }));
 }
 /**
- * A spawn's card: built by fill, its status line kept current by saSyncCards (the item itself never changes). A card whose
- * child is not in this session's list (a fork of the parent copies the cards, not the children) claims no status.
+ * A spawn's card (a team member's start: item "team-member", Stage 3.3g, the same card): built by fill, its status line
+ * kept current by saSyncCards (the item itself never changes). A card whose session is not in this session's list (a
+ * fork of the parent copies the cards, not the children nor the team) claims no status.
  */
 function fillSubagentCard(n, item) {
   n.className = "sa-card";
   n.dataset.sid = String(item.sessionId);
   n.dataset.name = String(item.name);
+  n.dataset.kind = item.type === "team-member" ? "team" : "subagent";
   saSyncCard(n);
 }
 App.itemType("subagent", { fill: fillSubagentCard });
+App.itemType("team-member", { fill: fillSubagentCard });
 function saSyncCard(n) {
-  const s = saChildren.find((x) => x.id === n.dataset.sid);
+  const team = n.dataset.kind === "team";
+  const s = saChildren.find((x) => x.id === n.dataset.sid && saTeam(x) === team);
   const status = s ? s.status : "";
   const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : ""]);
   if (n.__saSig === sig) return;
   n.__saSig = sig;
   if (status) n.dataset.status = status; else delete n.dataset.status;
   const head = el("div", "sa-head");
-  const label = el("span", "sa-label", t("sa.card", { name: n.dataset.name }));
-  head.append(icon("sparkle"), label);
-  if (status) head.append(saBadge(status));
+  const label = el("span", "sa-label", t(team ? "team.card" : "sa.card", { name: n.dataset.name }));
+  head.append(icon(saIcon(team)), label);
+  if (status) head.append(saBadge(status, team));
   if (status !== "deleted") {
     const open = el("a", "sa-open", t("sa.open"));
     open.href = `#${n.dataset.sid}`;
-    open.title = t("sa.openTitle");
+    open.title = t(team ? "team.openTitle" : "sa.openTitle");
     head.append(open);
   }
   // the child's session menu (delete frees its place): the same node every time, so an open menu keeps its button
@@ -128,10 +146,15 @@ function saSyncChip() {
   const n = current ? subagentCounts(saChildren) : null, b = saChipNode();
   b.hidden = !n;
   if (!n) return;
-  const txt = n.working ? t("sa.chipWorking", { working: n.working, count: n.count }) : t("sa.chip", { count: n.count });
+  // (Stage 3.3g: a team's members count too; the words and the icon say which kinds)
+  const key = saTitleKey(), team = key !== "sa.list";
+  const txt = n.working ? t("sa.chipWorking", { working: n.working, count: n.count }) : t(key === "sa.list" ? "sa.chip" : key === "team.list" ? "team.chip" : "team.chipLinked", { count: n.count });
   if (b.lastChild.textContent !== txt) b.lastChild.textContent = txt;
-  b.title = t("sa.chipTitle");
-  b.setAttribute("aria-label", `${t("sa.chipTitle")}: ${txt}`);
+  const use = b.firstChild && b.firstChild.firstChild;
+  if (use && use.getAttribute("href") !== `#i-${saIcon(team)}`) use.setAttribute("href", `#i-${saIcon(team)}`);
+  const title = t(team ? "team.chipTitle" : "sa.chipTitle");
+  b.title = title;
+  b.setAttribute("aria-label", `${title}: ${txt}`);
 }
 
 // a child's line under the header: whose subagent it is, a link to it
@@ -146,7 +169,8 @@ function saParentNode() {
 }
 let saOwn = ""; // the child's own title the header took last ("<id>\n<title>"): a cached state never undoes a rename
 function saSyncParent(state) {
-  const p = current ? subagentParent(state) : null, box = saParentNode();
+  // a subagent's parent, or a team member's lead (Stage 3.3g: kind "team", with the other members)
+  const p = current ? subagentParent(state) || teamParent(state) : null, box = saParentNode();
   if (!p) { saOwn = ""; if (!box.hidden) { box.hidden = true; box.replaceChildren(); box.__sig = ""; } return; }
   const sig = I18N.locale() + JSON.stringify(p);
   if (box.__sig === sig && !box.hidden) return;
@@ -158,13 +182,29 @@ function saSyncParent(state) {
     extraTitle[current] = rawTitle(p.ownTitle);
     syncHeader();
   }
+  const team = saTeam(p);
   const line = el("div", "forked-line sa-parent-line");
-  line.append(icon("corner-left-up"));
-  if (p.gone) line.append(el("span", "", t("sa.parentGone", { name: p.name })));
+  if (team) line.dataset.kind = "team";
+  line.append(icon(team ? "link" : "corner-left-up"));
+  if (p.gone) line.append(el("span", "", t(team ? "team.parentGone" : "sa.parentGone", { name: p.name })));
   else {
-    const a = el("a", "forked-link sa-parent-link", t("sa.parent", { name: p.name, title: p.title ? sessionTitle(p.title) : `#${p.sessionId}` }));
+    const a = el("a", "forked-link sa-parent-link", t(team ? "team.parent" : "sa.parent", { name: p.name, title: p.title ? sessionTitle(p.title) : `#${p.sessionId}` }));
     a.href = `#${p.sessionId}`;
     line.append(a);
+  }
+  // a member's other members (at most 3, then "+N"), each a link to its session
+  if (team && p.peers.length) {
+    const peers = el("span", "tm-peers");
+    peers.setAttribute("aria-label", t("team.peers"));
+    for (const m of p.peers.slice(0, 3)) {
+      const c = el("a", "chip tm-peer", m.name);
+      c.href = `#${m.id}`;
+      c.dataset.status = m.status;
+      c.title = `${m.name} · ${t(teamStatusKey(m.status))}`;
+      peers.append(c);
+    }
+    if (p.peers.length > 3) peers.append(el("span", "chip tm-peer-more", t("team.more", { count: p.peers.length - 3 })));
+    line.append(peers);
   }
   // (the open child: its header's title, as the export names its file)
   const more = box.__saMore || (box.__saMore = saMoreButton("sa-parent-more", () => currentRow()));
@@ -220,8 +260,10 @@ function buildSubagents() {
 }
 buildSubagents();
 function labelSubagents() {
-  document.querySelector("#sa-title .sa-title-text").textContent = t("sa.list");
-  $("sa-rows").setAttribute("aria-label", t("sa.listLabel"));
+  document.querySelector("#sa-title .sa-title-text").textContent = t(saTitleKey());
+  const use = document.querySelector("#sa-title .i use");
+  if (use) use.setAttribute("href", `#i-${saIcon(saTitleKey() !== "sa.list")}`);
+  $("sa-rows").setAttribute("aria-label", t(saTitleKey() === "sa.list" ? "sa.listLabel" : "team.listLabel"));
   $("sa-close").setAttribute("aria-label", t("sa.close"));
   $("sa-close").title = t("sa.close");
 }
@@ -229,32 +271,57 @@ labelSubagents();
 function renderSubagents() {
   if (!saOpen) return;
   // only when what it shows changed (states stream while a session works): the focused row stays where it is
-  const sig = I18N.locale() + JSON.stringify(saChildren);
+  const relay = saTeamRelay();
+  const sig = I18N.locale() + JSON.stringify([saChildren, relay]);
   if (saOpen.sig === sig) return;
   saOpen.sig = sig;
+  labelSubagents();
   const fa = document.activeElement && $("sa-rows").contains(document.activeElement) ? document.activeElement : null;
-  const focused = !fa ? null : fa.getAttribute("href") ? `a[href="${CSS.escape(fa.getAttribute("href"))}"]` : fa.dataset.sid ? `.sa-row-more[data-sid="${CSS.escape(fa.dataset.sid)}"]` : null;
-  const rows = saChildren.map((s) => {
+  const focused = !fa ? null : fa.getAttribute("href") ? `a[href="${CSS.escape(fa.getAttribute("href"))}"]` : fa.dataset.sid ? `.sa-row-more[data-sid="${CSS.escape(fa.dataset.sid)}"]` : fa.classList.contains("tm-resume") ? ".tm-resume" : null;
+  const row = (s) => {
+    const team = saTeam(s);
     const li = el("li", "sa-row");
     li.dataset.status = s.status;
+    if (team) li.dataset.kind = "team";
     const body = el("span", "ln-text");
     body.append(el("span", "ln-label", s.name));
     const detail = s.status === "failed" && s.error ? s.error : s.asked || "";
     if (detail) body.append(el("span", "ln-detail", detail));
-    if (s.status === "deleted") li.append(icon("sparkle"), body, saBadge(s.status));
+    if (s.status === "deleted") li.append(icon(saIcon(team)), body, saBadge(s.status, team));
     else {
       const a = el("a", "ln-opt sa-row-link");
       a.href = `#${s.id}`;
-      a.title = t("sa.openTitle");
-      a.append(icon("sparkle"), body, saBadge(s.status));
+      a.title = t(team ? "team.openTitle" : "sa.openTitle");
+      a.append(icon(saIcon(team)), body, saBadge(s.status, team));
       li.append(a, saRowMore(s)); // (its menu: delete, archive, compact, ...)
     }
     return li;
-  });
+  };
+  const subs = saChildren.filter((s) => !saTeam(s)), team = saChildren.filter(saTeam);
+  const rows = [];
+  // one group per kind when both are there (Stage 3.3g); the team's head says how many messages went without a person
+  if (subs.length && team.length) rows.push(el("li", "sa-group", t("sa.group")));
+  rows.push(...subs.map(row));
+  if (team.length) {
+    const head = el("li", "sa-group tm-group");
+    head.append(el("span", "", t("team.group")));
+    if (relay) {
+      const r = el("span", "tm-relay-count", t("team.relay", { sent: relay.sent, max: relay.max }));
+      if (relay.paused) r.dataset.paused = "true";
+      head.append(r);
+      if (relay.paused) head.append(teamResumeButton("tm-resume tm-resume-list"));
+    }
+    rows.push(head, ...team.map(row));
+  }
   if (!rows.length) rows.push(el("li", "ln-empty", t("sa.none")));
   $("sa-rows").replaceChildren(...rows);
   const again = focused && $("sa-rows").querySelector(focused);
   if (again) again.focus();
+}
+/** The open lead's relay count for the list's team group ({sent, max, paused}), or null (state.team, Stage 3.3g). */
+function saTeamRelay() {
+  const tm = current && lastState ? window.PiaynLib.teamOf(lastState) : null;
+  return tm && tm.role === "lead" ? tm.relay : null;
 }
 function openSubagents() {
   if (saOpen || !current) return;
@@ -282,13 +349,15 @@ function closeSubagents(refocus) {
 }
 App.overlay("subagents", { close: () => closeSubagents(), closeOn: { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 } });
 const hasSubagents = () => !!current && !!subagentCounts(saChildren);
-App.on("launcher", (L) => { if (hasSubagents()) L.act(t("sa.menu"), "sparkle", () => openSubagents()); }, 69);
-App.on("sessionMenu", (menu, s) => menu.item({ act: "subagents", icon: "sparkle", label: "sa.menu", hidden: s.id !== current || !hasSubagents(), run: () => openSubagents() }), 69); // the open session's, while it has children
-App.on("headMenu", (menu, p) => menu.item({ act: "subagents", icon: "sparkle", label: "sa.menu", hidden: !hasSubagents() || currentProjectId() !== p.id, run: () => openSubagents() }), 19);
+// (the entries name what the list holds: subagents, a team, or both, Stage 3.3g)
+const saMenuText = () => t(saTitleKey() === "sa.list" ? "sa.menu" : saTitleKey());
+App.on("launcher", (L) => { if (hasSubagents()) L.act(saMenuText(), saIcon(saTitleKey() !== "sa.list"), () => openSubagents()); }, 69);
+App.on("sessionMenu", (menu, s) => menu.item({ act: "subagents", icon: saIcon(saTitleKey() !== "sa.list"), text: saMenuText(), hidden: s.id !== current || !hasSubagents(), run: () => openSubagents() }), 69); // the open session's, while it has children or a team
+App.on("headMenu", (menu, p) => menu.item({ act: "subagents", icon: saIcon(saTitleKey() !== "sa.list"), text: saMenuText(), hidden: !hasSubagents() || currentProjectId() !== p.id, run: () => openSubagents() }), 19);
 
 /** The open session's state: its children (cards, pill, list) and, for a child, its parent's line. */
 function syncSubagents(state) {
-  saChildren = current ? subagentList(state) : [];
+  saChildren = current ? [...subagentList(state), ...teamMembers(state)] : [];
   saSyncCards();
   saSyncChip();
   saSyncParent(state);

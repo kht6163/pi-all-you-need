@@ -99,6 +99,16 @@ function reportMarkdown(item: any): string {
   return [`**Subagent reports**${who ? ` _(${who})_` : ""}`, "", fence(clipped(String(item.text ?? "")))].join("\n");
 }
 
+/**
+ * A team message to the session (Stage 3.3g, item type "team-message"): who sent it, then the whole message as sent (not
+ * clipped: the team tool caps a message at MAX_TEAM_MESSAGE, 20,000 characters, and the card's note "team.cut" sends the
+ * reader here for the rest). (A start's card, item "team-member", is display-only and left out, as the tool call says it.)
+ */
+function teamMessageMarkdown(item: any): string {
+  const from = String(item.from ?? "") || "?";
+  return [`**Team message from ${from}**${item.fromId ? ` _(session ${String(item.fromId)})_` : ""}`, "", fence(String(item.text ?? ""))].join("\n");
+}
+
 export function transcriptMarkdown(input: ExportInput): string {
   const when = input.exportedAt.toISOString().slice(0, 16).replace("T", " ");
   const sections: string[] = [
@@ -119,6 +129,7 @@ export function transcriptMarkdown(input: ExportInput): string {
     if (item?.type === "user") sections.push(userMarkdown(item));
     else if (item?.type === "shell") sections.push(shellMarkdown(item));
     else if (item?.type === "subagent-report") sections.push(reportMarkdown(item));
+    else if (item?.type === "team-message") sections.push(teamMessageMarkdown(item));
     else if (item?.type === "note") {
       // notes about the answer (an error, a cut-off) stay under its heading
       sections.push(noteMarkdown(item));

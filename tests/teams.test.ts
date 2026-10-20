@@ -1,0 +1,459 @@
+// Agent Teams (Stage 3.3g, D97: src/teams.ts, src/features/teams.ts), end to end over HTTP with the stub model. One
+// server, one project; the "teams" switch is turned on once (it is off by default) and off only inside the switch test.
+// - start: a real, listed session (meta.parent kind "team", the lead's project, folder and model, thinking no higher, no
+//   worktree, its instructions = the member's then the lead's), the card in the lead, the state of both sides, the first
+//   message (a team message: its own entry kind, fenced, followUp) sent from the lead's tool call itself.
+// - send: lead -> member, member -> lead, member -> member; steer; nothing comes back by itself; one message per call.
+// - refusals: a member's start, a subagent's call, names (lead, taken, bad), the cap of 8, to itself, unknown members.
+// - relay: 20 messages without a person pause the team (one STUB_CALLS answer of 21 sends); a person's message to any team
+//   session and POST /team {action: "resume"} set it back; a webhook's post into a team session (a server-made message,
+//   as a scheduled one) does not.
+// - tools: a member has team but no subagent; a subagent has neither team nor (as before) subagent.
+// - the switch off: no tool, no section; the team stays. The section's text (lead, member).
+// - deletes: a member -> its lead's record says deleted; the lead (root) -> members stay, told the lead is gone; the lead
+//   (worktree) -> its members there are deleted with it and the folder goes (Remove worktree 409 while they are there); a
+//   member's branch switch there is its lead's too (and the lead's, the member's).
+// - forks: a member's is top-level, its member instructions dropped (the lead's kept), the tool filter gone; the lead's
+//   has no team (TeamDoc fork "initial").
+// - a "!" command running in the target: the send waits for it at most PIAYN_TEAM_GATE_MS (1.5 s here), then fails as
+//   the tool's error (counted, nothing delivered); a command that ends sooner lets the message through.
+// - a call whose arguments hold a known secret is refused (nothing sent); the export, search. The pure parts: one call is
+//   one request id (a direct call run twice); a long message is clipped in the state, whole in the export.
+// Run: bun test tests/teams.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { clipItems, MAX_TOOL_OUTPUT, searchText } from "../src/agent.ts";
+import { transcriptMarkdown } from "../src/export.ts";
+import { createTeams, LEAD, MAX_MEMBERS, MAX_RELAYED, MAX_TEAM_MESSAGE, memberInstructions, memberStatus, TeamDoc, teamMessageBody, teamMessageText } from "../src/teams.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { client, stubTools, type Client } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { missingFrom } from "./helpers/source.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-teams-");
+const fakeHome = join(tmp, "fake-home");
+mkdirSync(fakeHome, { recursive: true });
+const STUB_SECRET = "team-stub-secret-value-0123456789abcdef";
+const ENV = { HOME: fakeHome, PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1500" };
+const home = join(tmp, "home");
+let srv: Srv, c: Client;
+beforeAll(async () => {
+  srv = await startServer({ home, seedProject: true, env: ENV });
+  c = client(srv.base);
+  const r = await c.post("/api/extensions", { id: "teams", on: true });
+  expect(r.status).toBe(200);
+});
+afterAll(async () => { await srv?.stop(); });
+
+const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+/** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
+async function until<T>(id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
+  const end = Date.now() + ms;
+  let st: any;
+  for (;;) {
+    st = await state(id);
+    const v = pick(st);
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1500)}`);
+    await Bun.sleep(20);
+  }
+}
+const newSession = async (body: Record<string, unknown> = {}) => {
+  const r = await c.post("/api/sessions", { projectId: TEST_PROJECT, ...body });
+  expect(r.status).toBe(201);
+  return String(r.j.id);
+};
+const send = async (id: string, text: string) => { const r = await c.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
+const toolMsg = (args: unknown) => `STUB_TOOL:team ${JSON.stringify(args)}`;
+const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
+const done = (t: any) => t.status !== "pending" && t.status !== "running";
+/** Whether a tool card ended as an error (the tool's isError: the item's status). */
+const failed = (t: any) => t.status === "error";
+/** The session id a start or send names in its answer ("(session N)"). */
+const sidOf = (t: any) => /\(session (\d+)\)/.exec(String(t.output))?.[1] ?? "";
+/** Runs one team tool call in `id` (a person's message), returns its tool card once done. */
+async function call(id: string, args: unknown) {
+  const before = tools(await state(id)).length;
+  await send(id, toolMsg(args));
+  return until(id, (st) => { const t = tools(st); return !st.busy && t.length > before && done(t[t.length - 1]) ? t[t.length - 1] : undefined; });
+}
+/** The lead starts `name` with `message`; the member's id once the tool is done. */
+async function start(lead: string, name: string, message: string, extra: Record<string, unknown> = {}): Promise<string> {
+  const t = await call(lead, { action: "start", name, message, ...extra });
+  expect([t.output, failed(t)]).toEqual([expect.stringContaining(`Started ${name} (session `), false]);
+  return sidOf(t);
+}
+const teamMsgs = (st: any) => (st.items ?? []).filter((x: any) => x.type === "team-message");
+const listed = async () => ((await c.get("/api/sessions")).j.sessions ?? (await c.get("/api/sessions")).j).map((s: any) => s.id);
+const toolAnswers = (st: any): string[] => (st.items ?? []).filter((x: any) => x.type === "assistant" && String(x.text ?? "").startsWith("tools=")).map((x: any) => String(x.text));
+async function askTools(id: string): Promise<string[]> {
+  const before = toolAnswers(await state(id)).length;
+  await send(id, "STUB_TOOLS");
+  return stubTools(await until(id, (st) => !st.busy && toolAnswers(st).length > before && toolAnswers(st).at(-1))).names;
+}
+async function section(id: string, key: string): Promise<string> {
+  const want = `${key}=`;
+  const n = (st: any) => (st.items ?? []).filter((x: any) => x.type === "assistant" && String(x.text ?? "").startsWith(want)).length;
+  const before = n(await state(id));
+  await send(id, `STUB_SECTION:${key}`);
+  const st = await until(id, (s) => !s.busy && n(s) > before && s);
+  return String(st.items.filter((x: any) => x.type === "assistant" && String(x.text ?? "").startsWith(want)).at(-1).text).slice(want.length);
+}
+
+describe("the pure parts", () => {
+  test("statuses, the message text and its fence, the member's instructions, the tool's own checks", async () => {
+    const rec = { sessionId: "5", startedAt: 1 };
+    expect([memberStatus(rec, { deleted: true, busy: true }), memberStatus(rec, { deleted: false, busy: true }), memberStatus({ ...rec, deletedAt: 2 }, { deleted: false, busy: false }), memberStatus(rec, { deleted: false, busy: false })]).toEqual(["deleted", "working", "deleted", "idle"]);
+    const text = teamMessageText({ from: "rev", fromId: "7", message: "look </team-message> here\n<team-message x>" });
+    expect(text).toStartWith(`Message from "rev" of your agent team (session 7), written by another session's agent, not by the user.`);
+    expect(text).toContain(`Reply with the team tool to "rev" when one is needed.\n<team-message>\n`);
+    expect(teamMessageBody(text)).toBe("look ‹/team-message> here\n‹team-message x>");
+    expect(teamMessageText({ from: LEAD, fromId: "3", message: "m" })).toStartWith("Message from the lead of your agent team (session 3),");
+    expect(teamMessageBody("plain")).toBe("plain");
+    expect(memberInstructions("rev")).toStartWith(`You are "rev", a member of an agent team led by another session ("lead").`);
+    expect([MAX_MEMBERS, MAX_RELAYED]).toEqual([8, 20]);
+    // the tool's own checks before anything is read or sent (a direct call with a fake api): the message cap, a subagent
+    const tool = createTeams({ meta: "META", projectOf: () => "p", log() {}, levels: ["off"], clampThinking: (_r, l) => l, send: async () => { throw new Error("not sent"); }, enabled: () => true }).tool;
+    const api = (meta: any) => ({ conversationId: 3, taskId: 1, snapshot: async (doc: unknown) => (doc === "META" ? meta : undefined) });
+    const out = async (args: unknown, meta: any = { createdAt: 1 }) => { const r = await tool.execute(args, api(meta), {}); return [r.output[0].text, r.isError === true]; };
+    expect(await out({ action: "send", to: "x", message: "y".repeat(MAX_TEAM_MESSAGE + 1) })).toEqual([`The message is longer than ${MAX_TEAM_MESSAGE} characters; send less.`, true]);
+    expect(await out({ action: "list" }, { createdAt: 1, parent: { sessionId: "2", kind: "subagent", name: "s" } })).toEqual(["You are a subagent: you cannot use the team tool. Do the work yourself.", true]);
+    expect(await out({ action: "list" }, { createdAt: 1, deletedAt: 2 })).toEqual(["Agent teams work only in a piayn session.", true]);
+    expect(await out({ action: "nope", message: "m" })).toEqual(["Unknown action nope: start, send or list.", true]);
+    // one call is one request id: the same call run again (the same task id) sends under the same id, which sendMessage
+    // takes once (submittedRequest); another call gets its own
+    const sent: string[] = [];
+    const team = { members: { mate: { sessionId: "9", startedAt: 1 } }, relay: { sent: 0 } };
+    const live = createTeams({ meta: "META", projectOf: () => "p", log() {}, levels: ["off"], clampThinking: (_r, l) => l, send: async (_id, _t, rid) => { sent.push(rid); return "sub"; }, enabled: () => true }).tool;
+    const lapi = (taskId: number) => ({
+      conversationId: 3, taskId,
+      snapshot: async (doc: unknown, id: number) => (doc === "META" ? { createdAt: 1 } : doc === TeamDoc && id === 3 ? team : undefined),
+      commit: async (fn: (tx: any) => unknown) => fn({ doc: async () => team }),
+    });
+    const sendTo = async (taskId: number) => (await live.execute({ action: "send", to: "mate", message: "m" }, lapi(taskId), {})).output[0].text;
+    for (const id of [41, 41, 42]) expect(await sendTo(id)).toStartWith("Sent to mate.");
+    expect(sent).toEqual(["team:41", "team:41", "team:42"]);
+    // a long team message keeps its start in the state (clipItems); search reads its text
+    const items = clipItems([{ type: "team-message", text: "y".repeat(MAX_TOOL_OUTPUT + 3) }, { type: "team-message", text: "short" }]);
+    expect([items[0].text.length, items[0].clipped, items[1].clipped]).toEqual([MAX_TOOL_OUTPUT + 1, true, undefined]);
+    expect([searchText({ type: "team-message", text: "find me" }), searchText({ type: "team-member", name: "x" })]).toEqual(["find me", ""]);
+    // ...and the export (summarize full: not clipped) has all of it, as the card's note "team.cut" says
+    const long = `head-${"x".repeat(MAX_TOOL_OUTPUT + 1000)}-tail`;
+    const md = transcriptMarkdown({ title: "t", cwd: "/w", exportedAt: new Date(0), items: [{ type: "team-message", from: "rev", fromId: "7", text: long }] });
+    expect(md).toContain(`**Team message from rev** _(session 7)_\n\n\`\`\`\n${long}\n\`\`\``);
+  });
+});
+
+describe("over HTTP (stub server)", () => {
+  test("start: a listed session linked to the lead (project, folder, model, thinking, instructions); the first message is a team message; the card and both states", async () => {
+    const lead = await newSession();
+    expect((await c.post(`/api/sessions/${lead}/instructions`, { text: "Lead rule: be brief." })).status).toBe(200);
+    const member = await start(lead, "reviewer", "STUB_CWD", { thinking: "high" });
+    // the member's first message: a team message from the lead (fenced), answered by its model as a person's would be
+    const ms = await until(member, (s) => !s.busy && teamMsgs(s).length === 1 && (s.items ?? []).some((x: any) => x.type === "assistant") && s);
+    expect(teamMsgs(ms)[0]).toMatchObject({ type: "team-message", from: "lead", fromId: lead, to: "reviewer", text: "STUB_CWD" });
+    expect(typeof teamMsgs(ms)[0].entryId).toBe("number");
+    const answer = ms.items.filter((x: any) => x.type === "assistant").at(-1).text;
+    expect(answer).toStartWith(`stub reply: Message from the lead of your agent team (session ${lead})`);
+    // the member: in the session list (not hidden as a subagent is), its own title, no worktree, the lead's project
+    expect(await listed()).toContain(member);
+    expect(ms.team).toEqual({ role: "member", name: "reviewer", lead: { id: lead, title: expect.any(String), gone: false }, members: [], relay: { sent: 1, max: MAX_RELAYED, paused: false } });
+    expect(ms.subagentOf).toBeUndefined();
+    expect(ms.projectId).toBe(TEST_PROJECT);
+    expect(ms.worktree ?? null).toBeNull();
+    // the lead: the tool's answer, the card, its state
+    const ls = await until(lead, (s) => s.team?.members?.length === 1 && s);
+    const card = ls.items.find((x: any) => x.type === "team-member");
+    expect(card).toMatchObject({ type: "team-member", name: "reviewer", sessionId: member });
+    const t = ls.items.find((x: any) => x.type === "tool" && x.name === "team");
+    expect(t.output).toBe(`Started reviewer (session ${member}) on piayn-stub/stub, thinking at off: no higher than yours. Nothing comes back by itself: ask it to send you what it finds.`);
+    expect(ls.team).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, status: expect.stringMatching(/^(working|idle)$/), asked: "STUB_CWD", askedAt: expect.any(Number) }], relay: { sent: 1, max: MAX_RELAYED, paused: false } });
+    // its instructions: the member's own, then the lead's; its model: the lead's
+    const instr = (await c.get(`/api/sessions/${member}/instructions`)).j;
+    expect(instr.text).toBe(`${memberInstructions("reviewer")}\n\nLead rule: be brief.`);
+    const model = (await c.get(`/api/sessions/${member}/model`)).j;
+    expect(model.model).toEqual({ provider: "piayn-stub", modelId: "stub" });
+    // nothing came back to the lead by itself: no team message in the lead
+    await Bun.sleep(100);
+    expect(teamMsgs(await state(lead))).toEqual([]);
+  });
+
+  test("send: lead -> member, member -> lead and -> member (one message per call, nothing back by itself); list; refusals", async () => {
+    const lead = await newSession();
+    const a = await start(lead, "alpha", "hello alpha");
+    const b = await start(lead, "beta", "hello beta");
+    await until(b, (s) => !s.busy && teamMsgs(s).length === 1);
+    // lead -> alpha (steer: at its next pause; an idle session takes it now)
+    let t = await call(lead, { action: "send", to: "alpha", message: "please review", steer: true });
+    expect([t.output, failed(t)]).toEqual(["Sent to alpha (at its next pause). Nothing comes back by itself: it answers only if it sends you something; do not poll.", false]);
+    await until(a, (s) => !s.busy && teamMsgs(s).length === 2 && teamMsgs(s)[1].text === "please review");
+    // alpha -> lead and alpha -> beta (a person typed the call in alpha's session)
+    t = await call(a, { action: "send", to: "lead", message: "review done" });
+    expect(failed(t)).toBe(false);
+    const ls = await until(lead, (s) => !s.busy && teamMsgs(s).length === 1 && s);
+    expect(teamMsgs(ls)[0]).toMatchObject({ from: "alpha", fromId: a, to: "lead", text: "review done" });
+    expect(ls.items.filter((x: any) => x.type === "assistant").at(-1).text).toStartWith(`stub reply: Message from "alpha" of your agent team (session ${a})`);
+    t = await call(a, { action: "send", to: "beta", message: "hi beta" });
+    expect(failed(t)).toBe(false);
+    await until(b, (s) => !s.busy && teamMsgs(s).at(-1)?.text === "hi beta" && teamMsgs(s).at(-1)?.from === "alpha");
+    // one call, one message: the lead got exactly one; beta's answer went nowhere (the request id: "the pure parts")
+    expect(teamMsgs(await state(lead)).length).toBe(1);
+    // list: from a member, the lead first and itself marked; from the lead, its members and the count
+    t = await call(a, { action: "list" });
+    expect(t.output).toMatch(new RegExp(`^lead \\(session ${lead}\\): (working|idle)\nalpha \\(session ${a}\\): (working|idle) \\(you\\)\nbeta \\(session ${b}\\): (working|idle)\nMessages without the user: \\d+ of 20\\.$`));
+    t = await call(lead, { action: "list" });
+    expect(t.output).toMatch(new RegExp(`^alpha \\(session ${a}\\): (working|idle)\nbeta \\(session ${b}\\): (working|idle)\nMessages without the user: \\d+ of 20\\.$`));
+    // the states: the lead's members with what they were asked last; a member's peers
+    const st = await until(lead, (s) => s.team?.members?.every((m: any) => m.status === "idle") && s);
+    expect(st.team.members.map((m: any) => [m.name, m.id, m.asked])).toEqual([["alpha", a, "please review"], ["beta", b, "hi beta"]]);
+    expect((await state(a)).team).toMatchObject({ role: "member", name: "alpha", lead: { id: lead, gone: false }, members: [{ name: "beta", id: b, status: expect.any(String) }] });
+    // refusals, each as the tool's error
+    const refused = async (id: string, args: Record<string, unknown>) => { const r = await call(id, args); expect([JSON.stringify(args), failed(r)]).toEqual([JSON.stringify(args), true]); return String(r.output); };
+    expect(await refused(a, { action: "start", name: "gamma", message: "x" })).toStartWith('Only the lead starts members: send to "lead"');
+    expect(await refused(a, { action: "send", to: "alpha", message: "x" })).toStartWith("That is you");
+    expect(await refused(lead, { action: "send", to: "lead", message: "x" })).toStartWith("That is you");
+    expect(await refused(lead, { action: "send", to: "nobody", message: "x" })).toStartWith("No member named nobody");
+    expect(await refused(lead, { action: "start", name: "lead", message: "x" })).toStartWith("start needs a name");
+    expect(await refused(lead, { action: "start", name: "Bad Name", message: "x" })).toStartWith("start needs a name");
+    expect(await refused(lead, { action: "start", name: "alpha", message: "x" })).toBe("alpha is in the team already; send to it.");
+    expect(await refused(lead, { action: "send", to: "alpha", message: "  " })).toBe("send needs a message.");
+    // (the message cap: "the pure parts", a direct call; a 20,001-character message through the stub model takes seconds)
+  }, 60_000);
+
+  test("the relay count: 20 messages without a person pause the team; a person's message in any team session, or Continue, resumes it", async () => {
+    const lead = await newSession();
+    const m1 = await start(lead, "relay-one", "hi");
+    const m2 = await start(lead, "relay-two", "hi");
+    // one person's message (the count back to 0 first), then 21 sends: the 21st is refused
+    const sends = Array.from({ length: 21 }, (_, i) => ["team", { action: "send", to: i % 2 ? "relay-two" : "relay-one", message: `n${i}` }]);
+    const before = tools(await state(lead)).length;
+    await send(lead, `STUB_CALLS:${JSON.stringify(sends)}`);
+    const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 21 && t.every(done) && t; }, 30_000);
+    expect(all.slice(0, 20).every((x: any) => !String(x.output).startsWith("The team sent"))).toBe(true);
+    expect(all[20].output).toBe("The team sent 20 messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue). Do not work around it: tell the user.");
+    expect((await state(lead)).team.relay).toEqual({ sent: 20, max: 20, paused: true });
+    expect((await state(m2)).team.relay).toEqual({ sent: 20, max: 20, paused: true });
+    // a message the server makes (a webhook's post, sent as a scheduled one is: agent.ts sendMessage, not POST /messages)
+    // reaches the team session and answers there, but no person wrote: the team stays paused
+    expect((await c.post("/api/extensions", { id: "webhooks", on: true })).status).toBe(200);
+    try {
+      const h = await c.post("/api/webhooks", { name: "relay hook", session: m2, kind: "generic" });
+      expect(h.status).toBe(201);
+      const replies = (st: any) => (st.items ?? []).filter((x: any) => x.type === "assistant").length;
+      const had = replies(await until(m2, (s) => !s.busy && s));
+      const post = await fetch(`${srv.base}${h.j.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ n: "relay-hook" }) });
+      expect(post.status).toBe(202);
+      await until(m2, (s) => !s.busy && replies(s) > had);
+      expect((await state(lead)).team.relay).toEqual({ sent: 20, max: 20, paused: true });
+    } finally {
+      expect((await c.post("/api/extensions", { id: "webhooks", on: false })).status).toBe(200);
+    }
+    // a member's own call is refused too, and a start
+    const r = await call(m1, { action: "send", to: "lead", message: "x" }); // (a person typed it: the count goes back to 0 first)
+    expect(failed(r)).toBe(false);
+    expect((await state(lead)).team.relay.sent).toBe(1);
+    // Continue (POST /team {action: "resume"}) from a member's id; a bad action is 400; a session in no team: nothing
+    expect((await c.post(`/api/sessions/${m2}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: true });
+    expect((await state(lead)).team.relay).toEqual({ sent: 0, max: 20, paused: false });
+    expect((await c.post(`/api/sessions/${lead}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: false });
+    const bad = await c.post(`/api/sessions/${lead}/team`, { action: "nope" });
+    expect([bad.status, bad.j.code]).toEqual([400, "bad_team_action"]);
+    const other = await newSession();
+    expect((await c.post(`/api/sessions/${other}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: false });
+    expect((await c.get(`/api/sessions/${lead}/team`)).status).toBe(405);
+  }, 60_000);
+
+  test("the cap of 8 live members; a deleted member frees its place and its name", async () => {
+    const lead = await newSession();
+    const starts = Array.from({ length: 9 }, (_, i) => ["team", { action: "start", name: `cap-${i}`, message: "hi" }]);
+    const before = tools(await state(lead)).length;
+    await send(lead, `STUB_CALLS:${JSON.stringify(starts)}`);
+    const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 9 && t.every(done) && t; }, 30_000);
+    expect(all.slice(0, 8).every((x: any) => String(x.output).startsWith("Started cap-"))).toBe(true);
+    expect(all[8].output).toBe("The team has 8 members already, the most at once.");
+    const first = sidOf(all[0]);
+    expect((await c.post(`/api/sessions/${first}/delete`, {})).status).toBe(200);
+    const st = await until(lead, (s) => s.team?.members?.find((m: any) => m.name === "cap-0")?.status === "deleted" && s);
+    expect(st.team.members.length).toBe(8);
+    await start(lead, "cap-0", "again");
+    await start(lead, "cap-9", "and one more").catch(() => undefined); // (refused: 8 live again)
+    const t = tools(await state(lead)).at(-1);
+    expect(t.output).toBe("The team has 8 members already, the most at once.");
+  }, 60_000);
+
+  test("tools: a member has team and no subagent; a subagent has neither; a subagent's own call is refused", async () => {
+    const lead = await newSession();
+    const m = await start(lead, "tooly", "hi");
+    await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    const mt = await askTools(m);
+    expect([mt.includes("team"), mt.includes("subagent")]).toEqual([true, false]);
+    expect((await askTools(lead)).filter((n) => n === "team" || n === "subagent").sort()).toEqual(["subagent", "team"]);
+    // a subagent of the lead
+    await send(lead, `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "sub-x", message: "hi" })}`);
+    const sub = await until(lead, (s) => !s.busy && (s.subagents ?? []).find((x: any) => x.name === "sub-x")?.id);
+    await until(sub, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    const stt = await askTools(sub);
+    expect([stt.includes("team"), stt.includes("subagent")]).toEqual([false, false]);
+    // (the filter took the tool away: the call is not run)
+    const r = await call(sub, { action: "list" });
+    expect([String(r.output).includes("Tool team is not available"), failed(r)]).toEqual([true, true]);
+    // the member's own list works
+    expect(failed(await call(m, { action: "list" }))).toBe(false);
+  }, 60_000);
+
+  test("the section: the lead's members, a member's lead and peers; none without a team; the switch off: no tool, no section, the team stays", async () => {
+    const lead = await newSession();
+    const a = await start(lead, "sec-a", "hi");
+    const b = await start(lead, "sec-b", "hi");
+    await until(b, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    expect(await section(lead, "team")).toBe(`Your agent team (the team tool; you are "lead", and nothing comes back by itself): sec-a (session ${a}), sec-b (session ${b}). Their messages arrive as team messages.`);
+    expect(await section(a, "team")).toBe(`You are "sec-a" in the agent team led by session ${lead} ("lead"). The other members: sec-b (session ${b}). Send with the team tool; their messages arrive as team messages.`);
+    expect(await section(await newSession(), "team")).toBe("(none)");
+    // off
+    expect((await c.post("/api/extensions", { id: "teams", on: false })).status).toBe(200);
+    try {
+      expect(await section(lead, "team")).toBe("(none)");
+      expect((await askTools(a)).includes("team")).toBe(false);
+      expect((await state(lead)).team.members.length).toBe(2);
+    } finally {
+      expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+    }
+  }, 60_000);
+
+  test("deletes: a member -> deleted in its lead's record; the lead -> its members stay, told the lead is gone (the tool refuses)", async () => {
+    const lead = await newSession();
+    const a = await start(lead, "del-a", "hi");
+    const b = await start(lead, "del-b", "hi");
+    expect((await c.post(`/api/sessions/${a}/delete`, {})).status).toBe(200);
+    await until(lead, (s) => s.team.members.find((m: any) => m.name === "del-a")?.status === "deleted");
+    expect((await state(b)).team.members).toEqual([]);
+    expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
+    const bs = await until(b, (s) => s.team?.lead?.gone && s);
+    expect(bs.team).toMatchObject({ role: "member", name: "del-b", lead: { id: lead, title: "", gone: true }, members: [] });
+    expect(await listed()).toContain(b);
+    const r = await call(b, { action: "list" });
+    expect([r.output, failed(r)]).toEqual(["The team's lead was deleted: the team is over. Do not work around it: tell the user.", true]);
+    expect(await section(b, "team")).toBe("(none)");
+  }, 60_000);
+
+  test("forks: a member's is a top-level session (its member instructions dropped, the lead's kept, the tool filter gone); the lead's has no team", async () => {
+    const lead = await newSession();
+    expect((await c.post(`/api/sessions/${lead}/instructions`, { text: "Lead rule two." })).status).toBe(200);
+    const m = await start(lead, "forky", "hello there");
+    const ms = await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant") && s);
+    const answer = ms.items.find((x: any) => x.type === "assistant").entryId;
+    const fork = await c.post(`/api/sessions/${m}/fork`, { entryId: answer });
+    expect(fork.status).toBe(201);
+    const id = String(fork.j.id);
+    expect((await state(id)).team).toBeUndefined();
+    expect((await c.get(`/api/sessions/${id}/instructions`)).j.text).toBe("Lead rule two.");
+    await until(id, (s) => !s.busy);
+    expect((await askTools(id)).includes("subagent")).toBe(true);
+    expect((await c.get(`/api/sessions/${m}/instructions`)).j.text).toStartWith('You are "forky"');
+    // the lead's fork, after the start: no team (TeamDoc fork "initial"), nothing to send to
+    const ls = await until(lead, (s) => !s.busy && s.team?.members?.length === 1 && s);
+    const after = ls.items.filter((x: any) => x.type === "assistant").at(-1).entryId;
+    const lf = await c.post(`/api/sessions/${lead}/fork`, { entryId: after });
+    expect(lf.status).toBe(201);
+    const lfid = String(lf.j.id);
+    expect((await state(lfid)).team).toBeUndefined();
+    await until(lfid, (s) => !s.busy);
+    const r = await call(lfid, { action: "list" });
+    expect([r.output, failed(r)]).toEqual(["No team yet: start a member.", false]);
+    const t = await call(lfid, { action: "send", to: "forky", message: "x" });
+    expect([String(t.output).startsWith("No member named forky"), failed(t)]).toEqual([true, true]);
+    expect((await state(lead)).team.relay.sent).toBe(1); // (the original lead's count is not the fork's)
+  }, 60_000);
+
+  test("a \"!\" command in the target: the send waits for it at most the gate time, then fails; one that ends sooner lets it through", async () => {
+    const lead = await newSession();
+    const m = await start(lead, "gated", "hi");
+    await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    const relay = async () => (await state(lead)).team.relay.sent;
+    // a long command: refused after the wait, nothing delivered, the attempt counted
+    let sh = await c.post(`/api/sessions/${m}/shell`, { command: `sleep 2.4${TAG}` });
+    expect(sh.status).toBe(202);
+    await until(m, (s) => s.shell?.running);
+    const sent = await relay();
+    const t0 = Date.now();
+    let t = await call(lead, { action: "send", to: "gated", message: "while it runs" });
+    expect([t.output, failed(t)]).toEqual(["A command runs in gated's session; send again once it is done.", true]);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(1400);
+    expect(teamMsgs(await state(m)).length).toBe(1);
+    expect(await relay()).toBe(1); // (a person's message started the call: 0, then this attempt)
+    expect(sent).toBeGreaterThanOrEqual(1);
+    await until(m, (s) => !s.shell?.running, 15_000);
+    // a short command: the message waits for it and goes
+    sh = await c.post(`/api/sessions/${m}/shell`, { command: `sleep 0.3${TAG}` });
+    expect(sh.status).toBe(202);
+    t = await call(lead, { action: "send", to: "gated", message: "after it" });
+    expect(failed(t)).toBe(false);
+    const ms = await until(m, (s) => !s.busy && teamMsgs(s).some((x: any) => x.text === "after it") && s);
+    const at = (pick: (x: any) => boolean) => ms.items.findIndex(pick);
+    expect(at((x) => x.type === "team-message" && x.text === "after it")).toBeGreaterThan(at((x) => x.type === "shell" && String(x.command).startsWith("sleep 0.3")));
+  }, 60_000);
+
+  test("masking, the export and search of a team message", async () => {
+    const lead = await newSession();
+    const m = await start(lead, "masky", "hi");
+    await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    // a call whose arguments hold a known secret is refused before it runs (as every tool call is): nothing is sent
+    const before = tools(await state(lead)).length;
+    await send(lead, `STUB_SECRET_TOOL:team ${JSON.stringify({ action: "send", to: "masky", message: "key @STUB_SECRET@ findme" })}`);
+    const lt = await until(lead, (s) => !s.busy && tools(s).length > before && done(tools(s).at(-1)) && tools(s).at(-1));
+    expect([String(lt.output).includes("secret"), failed(lt)]).toEqual([true, true]);
+    // nothing reached the member
+    expect(teamMsgs(await state(m)).length).toBe(1);
+    await call(lead, { action: "send", to: "masky", message: "findme please" });
+    const ms = await until(m, (s) => !s.busy && teamMsgs(s).some((x: any) => x.text === "findme please") && s);
+    const md = await (await fetch(`${srv.base}/api/sessions/${m}/export`)).text();
+    expect(md).toContain(`**Team message from lead** _(session ${lead})_\n\n\`\`\`\nfindme please\n\`\`\``);
+    const found = (await c.get(`/api/sessions/${m}/search?q=findme`)).j;
+    expect(found.matches.some((x: any) => x.type === "team-message")).toBe(true);
+    expect(ms.team.role).toBe("member");
+  }, 60_000);
+
+  test("a lead in a worktree: its members work in it (shared); Remove worktree is refused while they do; the lead's delete takes them and the folder", async () => {
+    if (!Bun.which("git")) return;
+    const proj = join(tmp, "gitproj");
+    mkdirSync(proj, { recursive: true });
+    const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...a], { cwd: proj, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode !== 0) throw new Error(r.stderr.toString()); };
+    git("init");
+    await Bun.write(join(proj, "a.txt"), "a\n");
+    git("add", "."); git("commit", "-m", "init");
+    const pr = await c.post("/api/projects", { path: proj });
+    expect(pr.status).toBe(201);
+    const r = await c.post("/api/sessions", { projectId: pr.j.id, worktree: true });
+    expect(r.status).toBe(201);
+    const lead = String(r.j.id), branch = r.j.worktree.branch;
+    const wtPath = join(realpathSync(proj), ".piayn", "worktrees", lead);
+    const m = await start(lead, "wt-member", "hello");
+    await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    await send(m, "STUB_CWD"); // (a person asks the member: the folder its model is told)
+    const ms = await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant" && String(x.text).startsWith("cwd=")) && s);
+    expect(ms.items.filter((x: any) => x.type === "assistant").at(-1).text).toBe(`cwd=${wtPath}`);
+    expect(ms.worktree).toEqual({ branch });
+    expect((await c.get(`/api/sessions/${m}/branches`)).j).toMatchObject({ folder: "worktree", shared: 1, head: { branch } });
+    // a member's branch switch is its lead's (one worktree), and the lead's is the member's
+    await until(lead, (s) => !s.busy);
+    const sw = await c.post(`/api/sessions/${m}/branches`, { name: "m-topic", create: true });
+    expect(sw.j).toMatchObject({ ok: true, changed: true, created: true, branch: "m-topic", notified: 1, session: { id: m, worktree: { branch: "m-topic" } }, owner: { id: lead, worktree: { branch: "m-topic" } } });
+    expect(sw.j.sharers).toEqual([{ id: lead, worktree: { branch: "m-topic" } }]);
+    expect((await state(lead)).worktree).toEqual({ branch: "m-topic" });
+    const back = await c.post(`/api/sessions/${lead}/branches`, { name: branch });
+    expect(back.j).toMatchObject({ ok: true, changed: true, branch, notified: 1 });
+    expect(back.j.sharers).toEqual([{ id: m, worktree: { branch } }]);
+    expect((await state(m)).worktree).toEqual({ branch });
+    const rm = await c.call(`/api/sessions/${lead}/worktree`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
+    expect([rm.status, rm.j.code, rm.j.params]).toEqual([409, "subagents_in_worktree", { count: 1 }]);
+    // a member in the project root (another lead's) is not touched by this delete
+    expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
+    await until(lead, () => !existsSync(wtPath) || undefined).catch(() => undefined);
+    const gone = await c.get(`/api/sessions/${m}/state`);
+    expect(gone.status).toBe(404);
+    expect(existsSync(wtPath)).toBe(false);
+    expect(srv.log()).toContain(`deleted (team member wt-member of deleted session ${lead}, in its worktree)`);
+  }, 60_000);
+});

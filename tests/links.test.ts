@@ -2,15 +2,17 @@
 // subagent's in the 3.2h code that used to read every meta.parent as a subagent's — the session list (a team member is
 // listed, a subagent and a link with no kind are not), the subagent tool's refusal (both refused, each in its own
 // words), the state's subagentOf (a subagent's only), a branch (a subagent's drops its instructions, a team member's
-// keeps them: no kind registered them yet), and a shared worktree (a linked session in its parent's worktree reads it
+// keeps instructions that are not its kind's; Stage 3.3g: src/teams.ts registers "team", withoutLinkInstructions keeps a
+// lead's instructions after a member's own), and a shared worktree (a linked session in its parent's worktree reads it
 // as shared, whatever the kind; worktreeSharers lists the parent's subagents there). In-process agent with the stub
 // model; team links are written into SessionMeta directly (Agent Teams makes them in 3.3g). Run:
 //   bun test tests/links.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { hiddenLink, LINK_NAME, linkInstructions, linkKind, registerLinkKind } from "../src/links.ts";
+import { hiddenLink, LINK_NAME, linkInstructions, linkKind, registerLinkKind, withoutLinkInstructions } from "../src/links.ts";
 import { childInstructions, SUBAGENT_NAME, SubagentsDoc } from "../src/subagents.ts";
+import { memberInstructions } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -22,9 +24,17 @@ describe("the helpers", () => {
     expect([hiddenLink({ sessionId: "1", kind: "subagent", name: "a" }), hiddenLink({ sessionId: "1", kind: "team", name: "a" }), hiddenLink({ sessionId: "1", name: "a" }), hiddenLink(undefined), hiddenLink(null)]).toEqual([true, false, true, false, false]);
     expect(linkInstructions({ sessionId: "1", kind: "subagent", name: "helper" })).toBe(childInstructions("helper"));
     expect(linkInstructions({ sessionId: "1", name: "helper" })).toBe(childInstructions("helper"));
-    expect([linkInstructions({ sessionId: "1", kind: "team", name: "helper" }), linkInstructions(undefined)]).toEqual([undefined, undefined]);
-    // subagents.ts registered "subagent" when it loaded
+    expect([linkInstructions({ sessionId: "1", kind: "team", name: "helper" }), linkInstructions(undefined)]).toEqual([memberInstructions("helper"), undefined]);
+    // subagents.ts registered "subagent", teams.ts "team" (Stage 3.3g) when they loaded
     expect(() => registerLinkKind("subagent", { instructions: () => "" })).toThrow("registered twice");
+    expect(() => registerLinkKind("team", { instructions: () => "" })).toThrow("registered twice");
+    // a branch's instructions (Stage 3.3g): the kind's own text dropped, what follows it after a blank line kept
+    const team = { sessionId: "1", kind: "team", name: "rev" };
+    expect([
+      withoutLinkInstructions(team, memberInstructions("rev")), withoutLinkInstructions(team, `${memberInstructions("rev")}\n\nLead rule.`),
+      withoutLinkInstructions(team, "a person's own"), withoutLinkInstructions(team, `${memberInstructions("rev")}Lead rule.`),
+      withoutLinkInstructions(undefined, "x"), withoutLinkInstructions(team, undefined), withoutLinkInstructions({ sessionId: "1", name: "s" }, childInstructions("s")),
+    ]).toEqual([null, "Lead rule.", "a person's own", `${memberInstructions("rev")}Lead rule.`, "x", undefined, null]);
     expect(SUBAGENT_NAME).toBe(LINK_NAME);
   });
 });
@@ -85,7 +95,7 @@ describe("a team link in the 3.2h code (in-process agent)", () => {
     expect(await loads.subagents(sessions.member)).toEqual({});
   });
 
-  test("a branch drops a subagent's instructions and keeps a team member's (no kind registered them)", async () => {
+  test("a branch drops a subagent's instructions and keeps a team member's that are not its kind's", async () => {
     await sessions.sub.configure({ instructions: childInstructions("sub") }, A.context);
     await sessions.member.configure({ instructions: childInstructions("member") }, A.context);
     const root = { id: "", path: dir };

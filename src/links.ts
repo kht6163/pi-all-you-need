@@ -33,9 +33,21 @@ export function registerLinkKind(kind: LinkKind, spec: { instructions: (name: st
 /**
  * The instructions the linked session was created with (agent.ts branchSession: its branch, a top-level session,
  * drops them while they are still these, and the tool filter with them). Undefined for no link or a kind that did not
- * register (Stage 3.3f: "team" until Agent Teams).
+ * register (src/subagents.ts registers "subagent", src/teams.ts "team": Stage 3.3g).
  */
 export function linkInstructions(link: unknown): string | undefined {
   if (!link) return undefined;
   return instructionsOf.get(linkKind(link))?.(String((link as any).name ?? ""));
+}
+/**
+ * A linked session's agent instructions without what its kind put there (agent.ts branchSession, Stage 3.3g): null when
+ * they are exactly the kind's text (nothing of a person's is left), the rest when the kind's text starts them followed by
+ * a blank line (a team member's: its lead's own instructions after its own, src/teams.ts), else `text` as it is (a
+ * person changed them, or no link). Not a string: as it is.
+ */
+export function withoutLinkInstructions(link: unknown, text: unknown): unknown {
+  const own = linkInstructions(link);
+  if (own === undefined || typeof text !== "string") return text;
+  if (text === own) return null;
+  return text.startsWith(`${own}\n\n`) ? text.slice(own.length + 2) : text;
 }

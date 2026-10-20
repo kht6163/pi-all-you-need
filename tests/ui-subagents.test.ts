@@ -91,7 +91,7 @@ describe("the page", () => {
     // (Stage 3.3e) a live row has its ⋯ beside its link (not inside it); a deleted one has neither; the focused ⋯ stays
     const render = fnBody(app, "renderSubagents");
     expect(render).toContain("li.append(a, saRowMore(s));");
-    expect(render).toContain('if (s.status === "deleted") li.append(icon("sparkle"), body, saBadge(s.status));');
+    expect(render).toContain('if (s.status === "deleted") li.append(icon(saIcon(team)), body, saBadge(s.status, team));'); // (3.3g: by kind)
     expect(render).toContain('`.sa-row-more[data-sid="${CSS.escape(fa.dataset.sid)}"]`');
   });
 
@@ -165,9 +165,9 @@ describe("the card and the reports on a fake DOM", () => {
   const t = (k: string, p: any = {}) => (texts[k] ?? k).replace(/\{(\w+)\}/g, (_m, n) => String(p[n]));
   const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
   const menus: any[] = [];
-  const make = (children: any[]) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "children",
-    `"use strict";\nlet saChildren = children;\n${["saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f)}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, saSyncCard };`)(
-    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", children);
+  const make = (children: any[]) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "children",
+    `"use strict";\nlet saChildren = children;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f)}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, saSyncCard };`)(
+    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", children);
 
   test("the spawn card: name, live status, what it was asked, Open; a deleted child has no link; a status change redraws it", () => {
     const f = make([{ name: "helper", id: "16", status: "working", asked: "run the tests" }]);

@@ -1,0 +1,179 @@
+/**
+ * Agent Teams in the server (Stage 3.3g, D97, src/teams.ts): the session state's field, live status, the relay count's
+ * resets, and the deletes. Registered by registerTeamRoutes with src/server.ts sessionRoute / registerState / refreshState.
+ *
+ * State (/state and the SSE state, order 82, hub):
+ * - a lead: {team: {role: "lead", members: [{name, id, status, asked?, askedAt?}], relay: {sent, max, paused}}} (status
+ *   working | idle | deleted; asked: the last message it was sent, display-masked, at most 300 characters), in start
+ *   order; absent for a session that never started one.
+ * - a member: {team: {role: "member", name, lead: {id, title, gone}, members: [{name, id, status}] (the others, not
+ *   deleted), relay}} (title: the lead's, display-masked; gone: the lead was deleted, the team is over).
+ * Pushed again to every session of the team when a member starts, a message is sent (src/agent.ts onTeams), the relay
+ * count is reset, a member is deleted, and when one of them starts or stops working (agent.activity: only for sessions a
+ * load has seen, so other sessions' activity costs nothing).
+ *
+ * The relay count (MAX_RELAYED messages without a person) goes back to 0 when a person writes in any session of the team
+ * (src/agent.ts onPersonMessage: POST /messages) and on POST /api/sessions/:id/team {action: "resume"} (the lead's or a
+ * member's id; 200 {ok, changed}).
+ * Deleting a member marks it deleted in its lead's record (its name can be used again). Deleting the lead deletes the
+ * members that work in its worktree (onSessionDeleted `after`, as a subagent's parent does: a worktree goes with its
+ * owner, so none is left shared with nobody owning it; their open streams end with `event: gone`); the others stay, as
+ * sessions of their own, their state saying the lead is gone (the tool refuses them).
+ */
+import { context, deleteSession, getSession, onPersonMessage, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
+import { linkKind } from "../links.ts";
+import { maskAll } from "../mask.ts";
+import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
+import type { Json, Log, SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+
+export type TeamRouteDeps = {
+  log: Log; agent: Agent; sessionRoute: SessionRouteFn; json: Json;
+  registerState: RegisterStateFn; refreshState: RefreshStateFn;
+  /** src/server.ts closeStreamsOf: a deleted session's open streams end with `event: gone`. */
+  closeStreamsOf: (id: string) => void;
+};
+
+const MAX_ASKED = 300;
+const ID = /^\d{1,15}$/;
+
+export function registerTeamRoutes({ log, agent, sessionRoute, json, registerState, refreshState, closeStreamsOf }: TeamRouteDeps): { changed: (leadId: string) => void } {
+  /** Team sessions a load has seen, by id: their lead's id (a lead maps to itself). */
+  const seen = new Map<string, string>();
+  let busyBefore = new Set<string>();
+  const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+  const teamOf = (id: unknown): Promise<TeamState | undefined> => agent.harness.snapshot(TeamDoc, Number(id) as any, context).catch(() => undefined) as any;
+  const alive = (m: any) => !!m?.createdAt && !m.deletedAt;
+  const relayOf = (doc: TeamState | undefined) => { const sent = Math.min(Number(doc?.relay?.sent) || 0, MAX_RELAYED); return { sent, max: MAX_RELAYED, paused: sent >= MAX_RELAYED }; };
+  const records = (doc: TeamState | undefined) => Object.entries((doc?.members ?? {}) as Record<string, TeamMember>).sort((a, b) => (a[1].startedAt ?? 0) - (b[1].startedAt ?? 0));
+
+  /** Pushes the state of every session of `leadId`'s team (the lead, its live members). */
+  const changed = (leadId: string) => {
+    void (async () => {
+      const lead = String(Number(leadId));
+      const ids = [lead];
+      for (const [, r] of records(await teamOf(lead))) if (!r.deletedAt) ids.push(String(r.sessionId));
+      for (const id of ids) await refreshState(id, "team").catch(() => {});
+    })().catch(() => {});
+  };
+  /** The lead of the team `id` is in (itself for a lead), or undefined. */
+  const leadOf = async (id: string): Promise<string | undefined> => {
+    const meta = await metaOf(id);
+    const link = meta?.parent;
+    if (link) return linkKind(link) === "team" && ID.test(String(link.sessionId)) ? String(Number(link.sessionId)) : undefined;
+    return records(await teamOf(id)).length ? String(Number(id)) : undefined;
+  };
+  /** Sets the relay count back to 0 (a person is in the loop again); true when it changed. */
+  const resume = async (leadId: string, why: string): Promise<boolean> => {
+    if (!((await teamOf(leadId))?.relay?.sent) || !alive(await metaOf(leadId))) return false; // (a team whose lead is gone: over)
+    const conv = await agent.harness.conversation(Number(leadId) as any, context).catch(() => undefined);
+    const done: boolean = conv ? await conv.commit(async (tx: any) => {
+      const doc: TeamState = await tx.doc(TeamDoc, conv.id);
+      if (!doc.relay?.sent) return false;
+      doc.relay = { sent: 0 };
+      return true;
+    }, context).catch(() => false) : false;
+    if (done) { log(`session ${leadId}: its team's relay count reset (${why})`); changed(leadId); }
+    return done;
+  };
+
+  registerState("team", {
+    order: 82, hub: true,
+    load: async (conv) => {
+      const id = String(Number(conv.id));
+      const meta = await metaOf(id);
+      const link = meta?.parent;
+      if (link && linkKind(link) !== "team") return {};
+      const leadId = link ? String(Number(link.sessionId)) : id;
+      if (link && !ID.test(String(link.sessionId))) return {};
+      const lm = link ? await metaOf(leadId) : meta;
+      const gone = !alive(lm);
+      const doc = gone ? undefined : await teamOf(leadId);
+      const recs = records(doc);
+      if (!link && !recs.length) return {};
+      seen.set(id, leadId);
+      const members = [];
+      for (const [name, r] of recs) {
+        const m = await metaOf(r.sessionId);
+        const deleted = !alive(m) || !!r.deletedAt;
+        if (!deleted) seen.set(String(r.sessionId), leadId);
+        if (link && (deleted || String(r.sessionId) === id)) continue; // a member sees the others still there
+        members.push({
+          name, id: String(r.sessionId), status: memberStatus(r, { deleted, busy: !deleted && agent.activity.field(String(r.sessionId)).busy === true }),
+          ...(!link && typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
+          ...(!link && r.askedAt ? { askedAt: r.askedAt } : {}),
+        });
+      }
+      if (!link) return { team: { role: "lead", members, relay: relayOf(doc) } };
+      return { team: { role: "member", name: String(link.name ?? ""), lead: { id: leadId, title: gone ? "" : maskAll(String(lm.title ?? "")), gone }, members, relay: relayOf(doc) } };
+    },
+  });
+
+  // a team session started or stopped working: every session of its team follows (the lead's cards, the others' lines)
+  agent.activity.onChange((e) => {
+    const busy = new Set(e.busy.filter((id) => seen.has(id)));
+    const touched = new Set<string>();
+    for (const id of busy) if (!busyBefore.has(id)) touched.add(seen.get(id)!);
+    for (const id of busyBefore) if (!busy.has(id) && seen.has(id)) touched.add(seen.get(id)!);
+    for (const id of Object.keys(e.ended ?? {})) if (seen.has(id)) touched.add(seen.get(id)!);
+    busyBefore = busy;
+    for (const lead of touched) changed(lead);
+  });
+
+  // a person wrote in a session of a team (POST /messages): its relay count starts again
+  onPersonMessage(async (cid) => {
+    const lead = await leadOf(String(Number(cid)));
+    if (lead) await resume(lead, `a person wrote in session ${Number(cid)}`);
+  });
+
+  onSessionDeleted(async (cid) => {
+    const id = String(Number(cid));
+    const link = (await metaOf(id))?.parent;
+    if (!link || linkKind(link) !== "team" || !ID.test(String(link.sessionId))) return;
+    // a member: marked deleted in its lead's record (its name can be used again)
+    seen.delete(id);
+    const lead = String(Number(link.sessionId));
+    const lconv = await agent.harness.conversation(Number(lead) as any, context).catch(() => undefined);
+    await lconv?.commit(async (tx: any) => {
+      const doc: TeamState = await tx.doc(TeamDoc, lconv.id);
+      const r = Object.hasOwn(doc.members, link.name) ? doc.members[link.name] : undefined;
+      if (r && r.sessionId === id) r.deletedAt = Date.now();
+    }, context).catch((e: any) => log(`session ${id}: its lead's team record not updated: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+    changed(lead);
+  });
+  // a lead: the members working in its worktree go with it (after its lock is released: deleteSession takes each
+  // member's); the others stay, told their lead is gone. A member has no team of its own.
+  onSessionDeleted(async (cid) => {
+    const id = String(Number(cid));
+    const meta = await metaOf(id);
+    if (meta?.parent) return;
+    const recs = records(await teamOf(id));
+    if (!recs.length) return;
+    seen.delete(id);
+    const wt = typeof meta?.worktree?.path === "string" ? meta.worktree.path : undefined;
+    for (const [name, r] of recs) {
+      if (r.deletedAt) continue;
+      const member = await getSession(agent, String(r.sessionId));
+      if (!member) continue;
+      const cwd = wt ? (await member.agent(context).catch(() => undefined))?.cwd : undefined;
+      if (wt && cwd === wt) {
+        try { await deleteSession(member); } catch (e) { if (!(e instanceof SessionGone)) { log(`session ${r.sessionId} (team member ${name} of ${id}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); continue; } }
+        closeStreamsOf(String(member.id));
+        log(`session ${member.id} deleted (team member ${name} of deleted session ${id}, in its worktree)`);
+      } else await refreshState(String(r.sessionId), "team").catch(() => {});
+    }
+  }, { after: true });
+
+  // Continue: the relay count back to 0 without a message (the lead's id or a member's)
+  sessionRoute("team", {}, async ({ req, smallJson, conv, id }) => {
+    if (req.method !== "POST") return;
+    const { body, error } = await smallJson(4096);
+    if (error) return error;
+    if (body?.action !== "resume") return json(400, { error: 'action must be "resume"', code: "bad_team_action" });
+    const lead = await leadOf(String(Number(conv.id)));
+    if (!lead) return json(200, { ok: true, changed: false });
+    return json(200, { ok: true, changed: await resume(lead, `Continue in session ${id}`) });
+  });
+
+  return { changed };
+}

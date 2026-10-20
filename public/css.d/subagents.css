@@ -43,3 +43,5 @@
 .sa-row-more{ width:32px; height:32px; flex:none; border-radius:var(--r-sm); }
 .sa-row-more .i{ color:var(--fg-muted); width:15px; height:15px; }
 .sa-row-more:hover, .sa-row-more:focus-visible{ color:var(--fg); background:var(--surface-2); }
+/* the list's group heads when it holds both kinds (Stage 3.3g: subagents, then the team with its relay count) */
+.sa-rows .sa-group{ list-style:none; display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); padding:var(--s-3) var(--s-4) var(--s-1); font-size:12px; font-weight:600; color:var(--fg-subtle); }

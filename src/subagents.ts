@@ -137,6 +137,8 @@ export type SubagentDeps = {
   onChange?: (parentId: string) => void;
   /** GATHER_MS (tests shorten it). */
   gatherMs?: number;
+  /** Other tools a child never gets (Stage 3.3g: the team tool), read at each spawn. */
+  removeTools?: () => any[];
 };
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
@@ -464,9 +466,9 @@ export function createSubagents(deps: SubagentDeps) {
         if (taken || n >= MAX_CHILDREN) return "";
         const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
         const cid = String(created.id);
-        // the parent's model and folder; never the subagent tool (a tool filter: a code mode change resets the
-        // extension selection, not this)
-        await configure(tx, created.id, { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel: thinking as any, ...(typeof parent?.cwd === "string" ? { cwd: parent.cwd } : {}), instructions: childInstructions(name), tools: { remove: [tool] } });
+        // the parent's model and folder; never the subagent tool, nor the team tool (Stage 3.3g) (a tool filter: a code
+        // mode change resets the extension selection, not this)
+        await configure(tx, created.id, { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel: thinking as any, ...(typeof parent?.cwd === "string" ? { cwd: parent.cwd } : {}), instructions: childInstructions(name), tools: { remove: [tool, ...(deps.removeTools?.() ?? [])] } });
         Object.assign(await tx.doc(deps.meta, created.id), {
           // its name is its title (set: no first-message or model-written title replaces it; a rename still may)
           title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,

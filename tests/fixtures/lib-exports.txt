@@ -216,6 +216,11 @@ stepIndex
 suggestCommands
 suggestFiles
 tabTitle
+teamMembers
+teamOf
+teamParent
+teamPaused
+teamStatusKey
 themeChoice
 thinkingChoice
 thinkingFor

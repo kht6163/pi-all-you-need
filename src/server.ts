@@ -49,9 +49,11 @@ import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes } from "./features/shell.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
+import { registerTeamRoutes } from "./features/teams.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
+import { notePersonMessage } from "./agent.ts"; // (a person's message taken: Agent Teams' relay count, Stage 3.3g)
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 
@@ -454,6 +456,7 @@ export async function serve(opts: ServeOptions) {
   const memory = new MemoryStore({ dir: join(paths.data, "memory"), log: (l) => log(l) });
   let memoryChanged = (_pid: string) => {};
   let subagentsChanged = (_id: string) => {}; // a session's subagents changed (Stage 3.2h): set once the hubs exist
+  let teamsChanged = (_id: string) => {}; // a lead's team changed (Stage 3.3g): set once the hubs exist
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (AGENTS 1c)
   const agent: Agent = await openAgent({
     commands,
@@ -472,6 +475,7 @@ export async function serve(opts: ServeOptions) {
     onModelResult: (r) => modelResult(r),
     onSchedule: (id) => schedulesChanged(id),
     onSubagents: (id) => subagentsChanged(id),
+    onTeams: (id) => teamsChanged(id),
     onTitle: (id, title) => titleWritten(id, title),
     pip: true,
     projectModel: (id) => projects.get(id)?.defaultModel,
@@ -484,6 +488,7 @@ export async function serve(opts: ServeOptions) {
     stub: opts.stub,
     stubProviders: opts.stubProviders,
     subagents: true,
+    teams: true,
     thinkingLevel: opts.thinkingLevel,
   });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
@@ -1240,6 +1245,7 @@ export async function serve(opts: ServeOptions) {
       const prepared = atts.length ? await (await uploadsFor(conv)).forMessage(id, atts, await imageInput(agent, conv, next), !!(await sessionWorktree(agent, conv))) : undefined;
       // a typed prompt template or skill is sent as the text it expands to (expandFor)
       expanded = await expandFor(conv, body.text);
+      await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage, Stage 3.3g: Agent Teams' relay count)
       const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, whenBusy, prepared, next, agent.chooseNext, expanded);
       return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
     } catch (e) {
@@ -1520,6 +1526,7 @@ export async function serve(opts: ServeOptions) {
   registerPrWatchRoutes({ sessionRoute, json, log, agent, extensions, folderOf, registerState: sessionState.register, refreshState }); // PR watch (Stage 3.3j)
   registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
+  teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
   // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
   sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {

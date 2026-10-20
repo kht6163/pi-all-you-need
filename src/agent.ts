@@ -28,7 +28,8 @@ import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GO
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
-import { hiddenLink, linkInstructions, type SessionLink } from "./links.ts";
+import { hiddenLink, linkInstructions, withoutLinkInstructions, type SessionLink } from "./links.ts";
+import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import type { Gh } from "./github.ts";
@@ -131,6 +132,10 @@ export type AgentOptions = {
    * session folder's remotes and its state pushes (Agent.prWatch.attach, src/features/pr-watch.ts).
    */
   prWatch?: { gh: Gh; timing?: Partial<PrWatchTiming> };
+  /** The `team` tool (Stage 3.3g, teams.ts; the server: on, behind the "teams" switch). Absent (tests of a bare agent): none. */
+  teams?: boolean;
+  /** A lead's team changed (Stage 3.3g, teams.ts: a member started, a message sent): the server pushes its sessions' state. */
+  onTeams?: (leadId: string) => void;
   /** Tests without envFor: the folder every conversation runs in when it has no cwd of its own. */
   workspace?: string;
   /**
@@ -616,17 +621,21 @@ export async function openAgent(opts: AgentOptions) {
   // on, as memory's tool); its reporter and courier tasks in another, always installed, so reports go on while the switch
   // is off. A child is a real piayn session; messages to it and reports to its parent go through sendMessage (the
   // session lock, its send gates waited for, the model a typed message would get, masking).
-  const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }): Promise<string | undefined> => {
+  // `how` (Stage 3.3g, teams.ts): a team message queues as a follow-up (whenBusy) and waits for a send gate at most
+  // `waitMs` (a tool call must not hang on a long command); subagents' messages and reports steer and wait for it.
+  const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how: { whenBusy?: WhenBusy; waitMs?: number } = {}): Promise<string | undefined> => {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     if (!conv) return undefined;
+    const end = how.waitMs !== undefined ? Date.now() + how.waitMs : Infinity;
     for (;;) {
-      try { return (await sendMessage(conv, text, requestId, undefined, "steer", undefined, undefined, chooseNext, undefined, undefined, entry)).id; }
+      try { return (await sendMessage(conv, text, requestId, undefined, how.whenBusy ?? "steer", undefined, undefined, chooseNext, undefined, undefined, entry)).id; }
       catch (e) {
         if (e instanceof SessionGone) return undefined;
         // a "!" command runs in the session (registerSendGate): the message waits for it, as a scheduled one does
-        if (!(e instanceof SendRefused) || !e.until || signal?.aborted) throw e;
+        if (!(e instanceof SendRefused) || !e.until || signal?.aborted || Date.now() >= end) throw e;
         await new Promise<void>((resolve) => {
-          const done = () => { signal?.removeEventListener("abort", done); resolve(); };
+          const timer = end === Infinity ? undefined : setTimeout(() => done(), Math.max(0, end - Date.now()));
+          const done = () => { if (timer) clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
           signal?.addEventListener("abort", done, { once: true });
           e.until!.then(done, done);
         });
@@ -639,6 +648,7 @@ export async function openAgent(opts: AgentOptions) {
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto, harness: () => harnessRef,
     stop: async (id) => { const c = await harnessRef?.conversation(Number(id) as any, context).catch(() => undefined); if (c) await stopSession(c); },
     enabled: () => !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), onChange: (id) => opts.onSubagents?.(id),
+    removeTools: () => (opts.teams ? [teams.tool] : []), // (a subagent never gets the team tool, Stage 3.3g)
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
@@ -664,6 +674,18 @@ export async function openAgent(opts: AgentOptions) {
     working: async (cid) => { const c = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined); return c ? sessionOccupied(c) : true; },
     send: sendPrReport, now: () => (opts.now ?? Date.now)(), timing: opts.prWatch.timing,
   }) : undefined;
+  // ---- agent teams (Stage 3.3g, teams.ts; adapted from pi-pocket (MIT) linked-sessions.ts / extensions/agent-teams.ts) ----
+  // The `team` tool in an extension of its own (in the default selection, installed while the "teams" switch is on, as
+  // subagents' tool). Members are real piayn sessions; every team message goes through sendInto (one path: the session
+  // lock, a send gate waited for at most 30 s, the model a typed message would get, masking), queued as a follow-up.
+  const teams = createTeams({
+    meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), log: opts.log, levels: THINKING_LEVELS,
+    clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto,
+    enabled: () => !!opts.teams && ext.isEnabled(TEAMS_EXTENSION), onChange: (id) => opts.onTeams?.(id),
+    removeTools: () => (opts.subagents ? [subagents.tool] : []), // (a member never starts subagents)
+  });
+  // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
+  prompt.register("team", { order: 72, render: teams.section });
   // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
   // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
   prompt.register("schedules", {
@@ -782,9 +804,13 @@ export async function openAgent(opts: AgentOptions) {
   const syncPrWatchTool = () => { if (!prWatch) return; if (ext.isEnabled(PR_WATCH_EXTENSION)) registry.install(prWatch.toolExtension); else registry.uninstall(prWatch.toolExtension); };
   syncPrWatchTool();
   ext.onChange?.((v) => { if (v.id === PR_WATCH_EXTENSION) syncPrWatchTool(); });
+  /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
+  const syncTeamTool = () => { if (opts.teams && ext.isEnabled(TEAMS_EXTENSION)) registry.install(teams.toolExtension); else registry.uninstall(teams.toolExtension); };
+  syncTeamTool();
+  ext.onChange?.((v) => { if (v.id === TEAMS_EXTENSION) syncTeamTool(); });
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
-  const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.subagents ? [subagents.toolExtension] : []), ...(prWatch ? [prWatch.toolExtension] : []), ...(opts.extraExtensions ?? [])];
+  const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.subagents ? [subagents.toolExtension] : []), ...(prWatch ? [prWatch.toolExtension] : []), ...(opts.teams ? [teams.toolExtension] : []), ...(opts.extraExtensions ?? [])];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,
@@ -998,6 +1024,21 @@ export function sendRefusal(conversationId: string): SendRefused | undefined {
  */
 export async function sessionOccupied(conv: any): Promise<boolean> {
   return !!sendRefusal(String(conv.id)) || await sessionWorking(conv);
+}
+/**
+ * Person-message hooks (Stage 3.3g): run when a person sends a typed message (POST /api/sessions/:id/messages awaits
+ * notePersonMessage once the message passed its checks, right before sendMessage, so what a hook changes is in place
+ * before the run it starts), not for messages the server sends on its own (scheduled, webhook, a plan's approval,
+ * subagents' reports, team messages) nor a resend. Agent Teams sets its relay count back to 0 (a person is in the loop
+ * again). A hook's failure is ignored. Returns the unregister function.
+ */
+const personHooks = new Set<(conversationId: string) => Promise<void> | void>();
+export function onPersonMessage(hook: (conversationId: string) => Promise<void> | void): () => void {
+  personHooks.add(hook);
+  return () => { personHooks.delete(hook); };
+}
+export async function notePersonMessage(conversationId: string): Promise<void> {
+  await Promise.allSettled([...personHooks].map((hook) => Promise.resolve().then(() => hook(String(conversationId)))));
 }
 /**
  * Session-deleted hooks (Stage 3.1c): run by deleteSessionLocked once the tombstone is committed (new requests already
@@ -1645,12 +1686,18 @@ export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionW
 }
 /**
  * The live linked sessions of session `ownerId` whose folder is `path` (its worktree, which they share; Stage 3.2h,
- * named for every link kind in 3.3f): its subagents, not deleted, by spawn order (Agent Teams adds its members). Its own
- * delete, Remove worktree and a branch switch there act on them too.
+ * named for every link kind in 3.3f): its subagents by spawn order, then its team's members by start order (Stage 3.3g),
+ * not deleted. Its own delete, Remove worktree and a branch switch there act on them too. One level: neither has linked
+ * sessions of its own.
  */
 export async function worktreeSharers(agent: Agent, ownerId: string, path: string): Promise<any[]> {
   const doc: any = await agent.harness.snapshot(SubagentsDoc, Number(ownerId) as any, context).catch(() => undefined);
-  const recs = Object.values((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a.spawnedAt ?? 0) - (b.spawnedAt ?? 0));
+  const team: any = await agent.harness.snapshot(TeamDoc, Number(ownerId) as any, context).catch(() => undefined);
+  const by = (a: { at: number }, b: { at: number }) => a.at - b.at;
+  const recs = [
+    ...Object.values((doc?.agents ?? {}) as Record<string, ChildRecord>).map((r) => ({ sessionId: r.sessionId, deletedAt: r.deletedAt, at: r.spawnedAt ?? 0 })).sort(by),
+    ...Object.values((team?.members ?? {}) as Record<string, TeamMember>).map((r) => ({ sessionId: r.sessionId, deletedAt: r.deletedAt, at: r.startedAt ?? 0 })).sort(by),
+  ];
   const out: any[] = [];
   for (const r of recs) {
     if (r.deletedAt) continue;
@@ -1864,6 +1911,23 @@ entryViews.register(PR_REPORT_ENTRY_KIND, {
     });
   },
 });
+// Agent Teams (Stage 3.3g, src/teams.ts): a start's card in the lead (item type "team-member": the member's name and
+// session; its status comes with the state's `team`), display-only, so its time is the data's own; and a team message
+// (item "team-message": who sent it to whom, the message as sent, without the lines around its fence).
+entryViews.register(MEMBER_ENTRY_KIND, {
+  view: (entry, { items }) => {
+    const d = entry.data;
+    if (!d || typeof d.name !== "string" || typeof d.sessionId !== "string") return;
+    items.push({ type: "team-member", name: d.name, sessionId: d.sessionId, ...stamp(entry, d) });
+  },
+});
+entryViews.register(MESSAGE_ENTRY_KIND, {
+  view: (entry, { items, message, src }) => {
+    const d = entry.data ?? {};
+    const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
+    items.push({ type: "team-message", from: str(d.from), fromId: /^\d{1,15}$/.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), text: teamMessageBody(textOf(message?.content)), ...src });
+  },
+});
 /** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`. */
 export async function noteShell(conv: any, d: ShellData, timeoutMs?: number): Promise<void> {
   const model = d.context ? { model: [{ role: "user", content: [{ type: "text", text: shellMessage(d, timeoutMs) }], timestamp: d.at }] } : {};
@@ -1956,21 +2020,24 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
   // a linked session's branch is a top-level session (meta.parent is not copied): its restrictions, which live in its
   // agent document (a subagent's: no subagent tool, its instructions, subagents.ts spawn), do not come along (Stage
   // 3.2h; links.ts linkInstructions per kind, 3.3f)
+  // (withoutLinkInstructions, Stage 3.3g: a team member's instructions are its own, then its lead's, which stay)
   const child = linkInstructions(meta.parent);
   if (at !== undefined) return src.fork(at, { ownership: { kind: "ownerless" }, agent: { cwd: root.path, ...model, ...(child !== undefined ? { tools: null } : {}) }, init: async (tx: any, id: any) => {
     await init(tx, id);
-    // the instructions as of the entry: cleared only when they are still the linked session's (a person's own stay)
+    // the instructions as of the entry: the linked session's part dropped while it is still there (a person's own stay)
     if (child !== undefined) {
       const a: any = await tx.doc(AgentDoc, id).catch(() => undefined);
-      if (a && a.instructions === child) await configure(tx, id, { instructions: null });
+      const rest = a ? withoutLinkInstructions(meta.parent, a.instructions) : undefined;
+      if (a && rest !== a.instructions) await configure(tx, id, { instructions: (rest as string | null) || null });
     }
   } }, context);
   const cur = await src.agent(context);
+  const kept = withoutLinkInstructions(meta.parent, cur?.instructions);
   return agent.harness.createConversation({
     ownership: { kind: "ownerless" },
     agent: {
       ...(cur?.model ? { model: cur.model } : {}), ...(cur?.thinkingLevel ? { thinkingLevel: cur.thinkingLevel } : {}),
-      ...(typeof cur?.instructions === "string" && cur.instructions && cur.instructions !== child ? { instructions: cur.instructions } : {}),
+      ...(typeof kept === "string" && kept ? { instructions: kept } : {}),
       cwd: root.path, ...model,
     },
     init,
@@ -2160,6 +2227,7 @@ export function searchText(item: any): string {
   if (item?.type === "subagent-report") return s(item.text); // (Stage 3.2h)
   if (item?.type === "pip-report") return s(item.text); // (Stage 3.3h)
   if (item?.type === "pr-event") return s(item.text); // (Stage 3.3j)
+  if (item?.type === "team-message") return s(item.text); // (Stage 3.3g)
   return "";
 }
 export type SearchMatch = { entryId: number; type: string; n: number; snippet: string; from: number; len: number; at?: number; name?: string };
@@ -2790,6 +2858,8 @@ export function clipItems(items: any[]) {
     else if (item.type === "pip-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     // a PR watch's message (Stage 3.3j) the same way: its start (the GitHub page has the rest)
     else if (item.type === "pr-event" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    // a team message (Stage 3.3g) the same way: the sender's tool call and the target's session hold all of it
+    else if (item.type === "team-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
     else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change

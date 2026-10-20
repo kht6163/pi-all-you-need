@@ -1,0 +1,28 @@
+/* teams (Stage 3.3g, public/app.d/teams.js): a team message's card (not a user bubble), the paused bar above the
+   composer (the shell bar's looks), the list group's relay count and Continue, a member's line's other members */
+.tm-msg{ max-width:100%; display:flex; flex-direction:column; gap:var(--s-1); padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:var(--r-md); background:var(--surface); min-width:0; }
+.tm-head{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); font-size:13px; color:var(--fg-muted); min-width:0; }
+.tm-head > .i{ width:15px; height:15px; flex:none; color:var(--accent); }
+.tm-from{ font-weight:600; color:var(--fg); overflow-wrap:anywhere; }
+a.tm-from{ text-decoration:underline; text-underline-offset:2px; border-radius:var(--r-sm); }
+a.tm-from:hover, a.tm-from:focus-visible{ color:var(--accent); }
+.tm-to{ overflow-wrap:anywhere; }
+.tm-head .msg-time{ margin-left:auto; font-size:12px; color:var(--fg-subtle); }
+.tm-body{ min-width:0; overflow-wrap:anywhere; }
+.tm-cut{ margin:0; font-size:12px; color:var(--fg-muted); }
+.tm-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--warning); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg-muted); min-width:0; }
+.tm-bar[hidden]{ display:none; }
+.tm-bar > .i{ width:15px; height:15px; flex:none; color:var(--warning); }
+.tm-bar-text{ flex:1; min-width:0; overflow-wrap:anywhere; }
+.tm-resume{ flex:none; }
+.sa-rows .tm-group .tm-relay-count{ font-weight:400; }
+.sa-rows .tm-group .tm-relay-count[data-paused=true]{ color:var(--warning); }
+.sa-rows .tm-group .tm-resume{ margin-left:auto; }
+/* a member's line wraps: the lead's link, then the others' chips in one row (on a phone, below the link) */
+.sa-parent-line[data-kind=team]{ flex-wrap:wrap; justify-content:center; row-gap:var(--s-1); }
+.sa-parent-line[data-kind=team] > .sa-parent-link{ max-width:calc(100% - 20px); }
+.tm-peers{ display:inline-flex; align-items:center; flex-wrap:nowrap; gap:var(--s-1); min-width:0; max-width:100%; overflow:hidden; }
+.tm-peer, .tm-peer-more{ font-size:12px; text-decoration:none; color:var(--fg-muted); }
+a.tm-peer:hover, a.tm-peer:focus-visible{ color:var(--fg); }
+.tm-peer[data-status=working]{ color:var(--accent); }
+@media (max-width: 599px){ .tm-msg{ padding:var(--s-2); } .tm-bar{ margin-left:var(--s-2); margin-right:var(--s-2); } }
