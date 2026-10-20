@@ -5,7 +5,7 @@
 // loadLib() runs lib.js with its fragments, as the page does, for the tests that call PiaynLib.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assetBody, fragmentFiles } from "../../src/static.ts";
+import { assetBody, fragmentFiles, placeholder, STATIC_ASSETS } from "../../src/static.ts";
 import { ROOT } from "./env.ts";
 
 const PUBLIC = join(ROOT, "public");
@@ -32,6 +32,48 @@ export const libSource = () => publicSource("lib.js");
 export const cssSource = () => publicSource("app.css");
 /** public/index.html as written (placeholders not filled). */
 export const htmlSource = () => publicSource("index.html");
+
+/**
+ * Derived lists for the source checks (Stage 3.0t): a lint loops over one of these instead of naming files, so a new
+ * asset or fragment is covered without editing the test, and nothing drops out of a check silently. `publicDir`: another
+ * copy of public/ (tests/ui-sources.test.ts). The UI's text sources as the browser gets them: every content-hashed asset
+ * (src/static.ts STATIC_ASSETS; app.js, lib.js and app.css with their fragments appended), then index.html (the template).
+ */
+export function uiSources(publicDir = PUBLIC): { name: string; src: string }[] {
+  const read = (n: string) => (publicDir === PUBLIC ? publicSource(n) : assetBody(publicDir, n).toString("utf8"));
+  return [...STATIC_ASSETS, "index.html"].map((name) => ({ name, src: read(name) }));
+}
+/** A language dictionary (public/i18n/<locale>.js): the one place UI text is written. */
+export const isDictionary = (name: string) => name.startsWith("i18n/");
+/** uiSources without the dictionaries: the UI's code, style and markup (no hard-coded text; text comes from t()). */
+export const uiCode = (publicDir = PUBLIC) => uiSources(publicDir).filter((s) => !isDictionary(s.name));
+/** The scripts among uiSources (dictionaries included), in STATIC_ASSETS order. */
+export const uiScripts = (publicDir = PUBLIC) => uiSources(publicDir).filter((s) => s.name.endsWith(".js"));
+/**
+ * The page's scripts in index.html's order: the asset names of its `<script src="{{NAME}}">` tags (placeholder of a
+ * STATIC_ASSETS name). Throws on a tag naming no asset (loadStatic would refuse the page too) or on a non-placeholder src.
+ */
+export function pageScripts(publicDir = PUBLIC): string[] {
+  const html = publicDir === PUBLIC ? htmlSource() : readFileSync(join(publicDir, "index.html"), "utf8");
+  const byPlaceholder = new Map(STATIC_ASSETS.map((n) => [placeholder(n), n]));
+  return [...html.matchAll(/<script\b[^>]*\bsrc="([^"]*)"/g)].map((m) => {
+    const name = byPlaceholder.get(/^\{\{(\w+)\}\}$/.exec(m[1]!)?.[1] ?? "");
+    if (!name) throw new Error(`pageScripts: <script src="${m[1]}"> names no asset of src/static.ts STATIC_ASSETS`);
+    return name;
+  });
+}
+/**
+ * The JS / CSS / HTML files under public/ (recursive; dot files and dot directories left out, as fragmentFiles leaves
+ * them out) that the server never sends: neither a STATIC_ASSETS file, a fragment of one, nor index.html. Such a file
+ * is in no check either; it must be added to STATIC_ASSETS (and index.html) or removed.
+ */
+export function unservedPublicFiles(publicDir = PUBLIC): string[] {
+  const served = new Set<string>(["index.html"]);
+  for (const n of STATIC_ASSETS) { served.add(n); for (const f of fragmentFiles(publicDir, n)) served.add(f); }
+  return (readdirSync(publicDir, { recursive: true }) as string[])
+    .filter((f) => /\.(js|css|html)$/.test(f) && !f.split("/").some((part) => part.startsWith(".")) && !served.has(f)).sort();
+}
+
 /** The server feature modules (Stage 3.0m / 3.0v), "src/features/<x>.ts", in name order: a new one is included. */
 export const serverFeatureFiles = (): string[] => readdirSync(join(ROOT, "src", "features")).filter((f) => f.endsWith(".ts")).sort().map((f) => `src/features/${f}`);
 /**

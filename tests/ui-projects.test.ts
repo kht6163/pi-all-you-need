@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, uiCode } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -237,8 +237,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
       const all = Object.values(d).join("\n");
       for (const re of [/기본 ?프로젝트/, /default project/i, /デフォルト ?プロジェクト/, /默认项目/]) expect([l, re.source, re.test(all)]).toEqual([l, re.source, false]);
     }
-    for (const f of ["public/app.js", "public/lib.js", "public/index.html"]) {
-      const src = publicSource(f.slice("public/".length)); // as served (with the fragments)
+    for (const { name: f, src } of uiCode()) { // every asset but the dictionaries, and index.html, as served (with the fragments)
       expect([f, /기본 ?프로젝트|isDefault\b(?! =)|project\.default\b|defaultNote|DEFAULT_PROJECT/.test(src.replace(/const isDefault = meDefault[^\n]*\n[^\n]*\n/, ""))]).toEqual([f, false]);
     }
   });

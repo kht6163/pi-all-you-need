@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
 import { assetBody, FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, libSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, libSource, loadLib, pageScripts, publicSource } from "./helpers/source.ts";
 
 const PUBLIC = join(ROOT, "public");
 const tmp = tmpHome("piayn-frag-");
@@ -128,13 +128,13 @@ describe("serving (src/static.ts)", () => {
 
 // ---- the guards
 type Unit = { name: string; src: string };
-/** The page's scripts in index.html's order, each fragment its own unit (tests/unit-ui-lib.test.ts checks that order). */
-function pageScripts(dir = PUBLIC): Unit[] {
-  const units: Unit[] = [];
-  const add = (f: string) => units.push({ name: f, src: readFileSync(join(dir, f), "utf8") });
-  for (const f of ["theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js"]) add(f);
-  for (const base of ["lib.js", "app.js"]) { add(base); for (const f of fragmentFiles(dir, base)) add(f); }
-  return units;
+/**
+ * The page's scripts in index.html's order (derived: tests/helpers/source.ts pageScripts, Stage 3.0t), each followed by
+ * its fragments, each fragment its own unit (tests/unit-ui-lib.test.ts pins that order; tests/ui-sources.test.ts checks
+ * that it holds every script asset).
+ */
+function pageUnits(dir = PUBLIC): Unit[] {
+  return pageScripts(dir).flatMap((base) => [base, ...fragmentFiles(dir, base)]).map((f) => ({ name: f, src: readFileSync(join(dir, f), "utf8") }));
 }
 const FUNCTION = /^(?:async\s+)?function\s*\*?\s*([\w$]+)/gm;
 const TOP_DECL = /^(?:(?:async\s+)?function\b|(?:const|let|var|class)\b)/m;
@@ -168,7 +168,7 @@ function problems(units: Unit[]): string[] {
 
 describe("guards", () => {
   test("public/: the page's scripts and their fragments parse, no top-level name twice, lib.d declares none", () => {
-    const units = pageScripts();
+    const units = pageUnits();
     expect(units.map((u) => u.name)).toEqual(["theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js",
       "lib.js", ...fragmentFiles(PUBLIC, "lib.js"), "app.js", ...fragmentFiles(PUBLIC, "app.js")]);
     expect(problems(units)).toEqual([]);

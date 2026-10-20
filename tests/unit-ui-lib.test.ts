@@ -3,12 +3,12 @@
 // Run: bun test tests/unit-ui-lib.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and sandbox).
 import { describe, expect, test } from "bun:test";
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, missingFrom, publicSource, serverFeatureFiles } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, missingFrom, publicSource, serverFeatureFiles, uiCode, uiScripts } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -122,7 +122,8 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(performance.now() - t0).toBeLessThan(3000);
   });
   test("public/*.js never parse HTML strings; index.html loads only same-origin assets and has viewport-fit=cover", () => {
-    for (const f of ["app.js", "lib.js", "theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)]) expect(publicSource(f)).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    // every script asset as served (src/static.ts STATIC_ASSETS, fragments included: tests/helpers/source.ts uiScripts)
+    for (const { name, src } of uiScripts()) expect([name, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(src)]).toEqual([name, false]);
     const html = htmlSource();
     expect(html).toContain("viewport-fit=cover");
     expect(html).not.toMatch(/https?:\/\//);
@@ -741,16 +742,21 @@ describe("i18n (web UI languages)", () => {
     expect(withLocale("zh-CN", () => UI.providerStatus({ modelCount: 1, fetchedAt: new Date(2025, 11, 31).getTime() }, now).meta)).toContain("2025/12/31 加载");
   });
 
-  test("no hardcoded Hangul outside the dictionaries (app.js, lib.js, i18n.js, theme.js, index.html, app.css; server messages English)", () => {
-    for (const f of ["public/app.js", "public/lib.js", "public/i18n.js", "public/theme.js", "public/index.html", "public/app.css", "src/server.ts", ...serverFeatureFiles(), "src/provider.ts", "src/upload.ts", "src/agent.ts"]) {
-      // public/ files as served (app.js, lib.js and app.css with their fragments: tests/helpers/source.ts)
-      const src = f.startsWith("public/") ? publicSource(f.slice("public/".length)) : readFileSync(join(ROOT, f), "utf8");
-      const hits = src.split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l));
+  test("no hardcoded Hangul outside the dictionaries (every UI asset but the dictionaries, index.html; server and CLI messages English)", () => {
+    // public/: every asset as served (fragments included) but i18n/<locale>.js, and index.html (helpers/source.ts uiCode);
+    // server: every src/**/*.ts and bin/*.ts (derived: a new module is covered). The one exception: src/legacy.ts names
+    // the old default project's Korean name in a comment (a comment line there; any other line still fails).
+    const server = [...(readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => `src/${f}`),
+      ...readdirSync(join(ROOT, "bin")).filter((f) => f.endsWith(".ts")).map((f) => `bin/${f}`)].sort();
+    expect(server).toEqual(expect.arrayContaining(["src/server.ts", ...serverFeatureFiles(), "src/provider.ts", "src/upload.ts", "src/agent.ts"]));
+    const files = [...uiCode().map((s) => ({ f: `public/${s.name}`, src: s.src })), ...server.map((f) => ({ f, src: readFileSync(join(ROOT, f), "utf8") }))];
+    for (const { f, src } of files) {
+      const hits = src.split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l) && !(f === "src/legacy.ts" && /^\s*\/\//.test(l)));
       expect([f, hits]).toEqual([f, []]);
     }
   });
 
-  test("every key the UI names exists: data-i18n* in index.html, dotted key literals in app.js / lib.js", () => {
+  test("every key the UI names exists: data-i18n* in index.html, dotted key literals in every UI script but the dictionaries", () => {
     const html = htmlSource();
     const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
     expect(htmlKeys.length).toBeGreaterThan(50);
@@ -758,9 +764,10 @@ describe("i18n (web UI languages)", () => {
     // a dotted literal whose first segment is a dictionary namespace (derived from ko's keys: a new namespace is covered)
     const NAMESPACES = new Set(Object.keys(KO).map((k) => k.split(".")[0]));
     const isKey = (x: string) => /^[a-z]\w*\.[\w.]+$/.test(x) && NAMESPACES.has(x.split(".")[0]);
-    for (const f of ["public/app.js", "public/lib.js"]) {
-      const lits = [...publicSource(f.slice("public/".length)).matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter(isKey);
-      expect(lits.length).toBeGreaterThan(20);
+    // every UI script but the dictionaries, as served (helpers/source.ts uiCode: a new asset or fragment is covered)
+    for (const { name: f, src } of uiCode().filter((s) => s.name.endsWith(".js"))) {
+      const lits = [...src.matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter(isKey);
+      if (f === "app.js" || f === "lib.js") expect([f, lits.length > 20]).toEqual([f, true]);
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }
     // every slot a rich text names is in the HTML (pv.help.p1 keeps its <code>)

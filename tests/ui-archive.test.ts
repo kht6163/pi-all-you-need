@@ -3,7 +3,7 @@
 // alert / prompt; the new texts in all four locales. Source checks of app.js, browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { appSource, between, menuEntry, publicSource } from "./helpers/source.ts";
+import { appSource, between, menuEntry, uiCode } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const app = appSource();
@@ -33,9 +33,8 @@ describe("Stage 2.5q: archive undo", () => {
 
 describe("Stage 2.5q: in-app confirmations", () => {
   test("no window.confirm / alert / prompt anywhere in public/*.js", () => {
-    for (const f of ["app.js", "lib.js", "theme.js"]) {
-      let src = "";
-      try { src = publicSource(f); } catch { continue; }
+    // every UI script but the dictionaries, as served (fragments included; tests/helpers/source.ts uiCode, Stage 3.0t)
+    for (const { name: f, src } of uiCode().filter((s) => s.name.endsWith(".js"))) {
       // strip line comments so a mention in prose does not count
       const code = src.split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
       expect([f, code.match(/(^|[^\w.$])(window\.)?(confirm|alert|prompt)\(/g)]).toEqual([f, null]);

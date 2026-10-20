@@ -23,6 +23,13 @@ export { SECURITY_HEADERS };
 export const I18N_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
 /** index.html placeholder for a public/ file: "i18n/zh-CN.js" -> "I18N_ZH_CN_JS", "app.js" -> "APP_JS". */
 export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
+/**
+ * The content-hashed assets, as public/ file names (index.html names each by its placeholder). The one list: loadStatic
+ * serves these, and the source checks loop over it (tests/helpers/source.ts uiSources / pageScripts, Stage 3.0t), so a
+ * new asset is linted without editing a test's list. A JS/CSS file under public/ that is neither one of these nor a
+ * fragment of one fails tests/ui-sources.test.ts.
+ */
+export const STATIC_ASSETS: readonly string[] = ["app.js", "lib.js", "theme.js", "i18n.js", "app.css", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
 
 /**
  * Fragment directories (Stage 3.0h): a feature can live in its own file, appended to the base file's asset, so two
@@ -70,9 +77,8 @@ export function loadStatic(publicDir: string) {
   const hashed: Record<string, string> = {};
   const JS = "text/javascript; charset=utf-8";
   // the UI's language dictionaries (public/i18n/<locale>.js, see public/i18n/ko.js) are served like the other scripts
-  const files: [string, string][] = [["app.js", JS], ["lib.js", JS], ["theme.js", JS], ["i18n.js", JS], ["app.css", "text/css; charset=utf-8"]];
-  for (const l of I18N_LOCALES) files.push([`i18n/${l}.js`, JS]);
-  for (const [name, type] of files) {
+  for (const name of STATIC_ASSETS) {
+    const type = name.endsWith(".css") ? "text/css; charset=utf-8" : JS;
     const body = assetBody(publicDir, name);
     const hash = createHash("sha256").update(body).digest("hex").slice(0, 12);
     const dot = name.lastIndexOf(".");

@@ -957,7 +957,9 @@ To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
    path upper-cased with every other character as `_`: `i18n/zh-CN.js` → `{{I18N_ZH_CN_JS}}`).
 3. Run `bun test tests/unit-ui-lib.test.ts`: the tests load every locale of `I18N_LOCALES`, check that the two lists agree,
    that the new dictionary has exactly ko's keys (as a set), the same sections with the same keys, no key written twice,
-   the same placeholders and an `other` form in every plural, and that `index.html` loads it in order.
+   the same placeholders and an `other` form in every plural, and that `index.html` loads it in order. Run
+   `bun test tests/ui-sources.test.ts` too: it fails while `public/i18n/fr.js` is on disk but missing from
+   `I18N_LOCALES`, or while `index.html` does not load it (exactly once, before `{{I18N_JS}}`).
 
 ## HTTP
 

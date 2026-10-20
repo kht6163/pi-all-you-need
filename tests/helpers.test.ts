@@ -10,7 +10,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { I18N_LOCALES, loadStatic } from "../src/static.ts";
+import { loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { client, waitReply } from "./helpers/http.ts";
@@ -62,7 +62,7 @@ describe("source", () => {
     expect(await served("app.js")).toBe(appSource());
     expect(await served("lib.js")).toBe(libSource());
     expect(await served("app.css")).toBe(cssSource());
-    for (const name of ["theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)]) expect(await served(name)).toBe(publicSource(name));
+    for (const name of STATIC_ASSETS) expect([name, await served(name)]).toEqual([name, publicSource(name)]); // every hashed asset (src/static.ts)
     expect(htmlSource()).toContain("{{APP_JS}}");
     expect(page).not.toContain("{{");
   });
