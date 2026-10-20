@@ -14,8 +14,9 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, reportText, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { missingFrom } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-subagents-");
@@ -59,6 +60,20 @@ async function spawn(parent: string, name: string, message: string, extra: Recor
   return until(parent, (st) => !st.busy && (st.subagents ?? []).find((s: any) => s.name === name)?.id);
 }
 const lastTool = (st: any) => [...(st.items ?? [])].reverse().find((x: any) => x.type === "tool");
+/** piayn's four, then remember (memory is on by default), in this order among whatever else is offered. */
+const BASE_TOOLS = ["read", "write", "edit", "bash", "remember"];
+/** The session's answers to STUB_TOOLS ("tools=... codemode=..."), oldest first. */
+const toolAnswers = (st: any): string[] => (st.items ?? []).filter((x: any) => x.type === "assistant" && String(x.text ?? "").startsWith("tools=")).map((x: any) => String(x.text));
+/** Sends STUB_TOOLS to `id` and waits for that answer (one more than before): the offered tools' names. Stage 3.3c: tests
+ * check the tools they know (in order) and subagent's presence or absence, never the exact list (another feature may add
+ * a tool anywhere). */
+async function askTools(id: string): Promise<string[]> {
+  const before = toolAnswers(await state(id)).length;
+  await send(id, "STUB_TOOLS");
+  const t = stubTools(await until(id, (st) => !st.busy && toolAnswers(st).length > before && toolAnswers(st).at(-1)));
+  expect([missingFrom(t.names, BASE_TOOLS), t.codemode]).toEqual([[], false]);
+  return t.names;
+}
 /** Runs one subagent tool call in `parent` and returns its tool card once done. */
 async function call(parent: string, args: unknown) {
   const before = (await state(parent)).items.filter((x: any) => x.type === "tool").length;
@@ -189,21 +204,24 @@ describe("over HTTP (stub server)", () => {
     const parent = await newSession();
     const child = await spawn(parent, "nested", "STUB_TOOLS");
     const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);
-    expect(reports(st)[0].text).toBe("[subagent nested answered, no reply needed] tools=read,write,edit,bash,remember codemode=no");
+    const head = "[subagent nested answered, no reply needed] ";
+    expect(reports(st)[0].text.startsWith(head)).toBe(true);
+    const offered = stubTools(reports(st)[0].text.slice(head.length));
+    expect([missingFrom(offered.names, BASE_TOOLS), offered.names.includes("subagent"), offered.codemode]).toEqual([[], false, false]);
     // the user typing in the child: still no tool (its model is kept too)
-    await send(child, "STUB_TOOLS");
-    await until(child, (s) => !s.busy && s.items[s.items.length - 1]?.text === "tools=read,write,edit,bash,remember codemode=no");
+    expect(await askTools(child)).not.toContain("subagent");
     await send(child, toolMsg(spawnArgs("deeper", "x")));
     const deeper = await until(child, (s) => !s.busy && lastTool(s)?.status !== "pending" && lastTool(s));
     expect(deeper.status).toBe("error");
-    // the switch
-    const ask = async (id: string) => { await send(id, "STUB_TOOLS"); return until(id, (s) => !s.busy && String(s.items[s.items.length - 1]?.text ?? "").startsWith("tools=") && s.items[s.items.length - 1].text); };
-    expect(await ask(parent)).toContain(",subagent ");
+    // the switch (subagent after piayn's tools and remember; off takes subagent alone out, on puts it back)
+    expect(missingFrom(await askTools(parent), [...BASE_TOOLS, "subagent"])).toEqual([]);
     let r = await c.post("/api/extensions", { id: "subagents", on: false });
     expect([r.status, r.j.extension]).toEqual([200, { id: "subagents", on: false, default: true, set: true }]);
-    expect(await ask(parent)).toBe("tools=read,write,edit,bash,remember codemode=no");
+    const off = await askTools(parent);
+    expect(off).not.toContain("subagent");
     r = await c.post("/api/extensions", { id: "subagents", on: null });
-    expect(await ask(parent)).toBe("tools=read,write,edit,bash,remember,subagent codemode=no");
+    const on = await askTools(parent);
+    expect([missingFrom(on, [...BASE_TOOLS, "subagent"]), on.filter((n) => n !== "subagent")]).toEqual([[], off]);
   }, 60_000);
 
   test("the section lists a parent's live children (none: no section); a child's section is none", async () => {
@@ -269,8 +287,7 @@ describe("over HTTP (stub server)", () => {
       expect((await state(id)).subagentOf).toBeUndefined();
       expect((await c.get(`/api/sessions/${id}/instructions`)).j.text).toBe("");
       await until(id, (s) => !s.busy);
-      await send(id, "STUB_TOOLS");
-      expect(await until(id, (s) => !s.busy && String(s.items[s.items.length - 1]?.text ?? "").startsWith("tools=") && s.items[s.items.length - 1].text)).toContain(",subagent ");
+      expect(await askTools(id)).toContain("subagent");
     }
     // the child itself keeps its restrictions
     expect((await c.get(`/api/sessions/${child}/instructions`)).j.text).toContain('You are the subagent "forkme"');

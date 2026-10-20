@@ -130,7 +130,7 @@ describe("over HTTP (stub server)", () => {
     expect(r.status).toBe(405);
     r = await c.post("/api/extensions", { id: "context-files", on: false }, { origin: "http://evil.example", "content-type": "application/json" });
     expect(r.status).toBe(403);
-    expect((await c.get("/api/extensions")).j.extensions[0].on).toBe(true);
+    expect((await c.get("/api/extensions")).j.extensions.find((e: any) => e.id === "context-files").on).toBe(true);
     expect(existsSync(join(home, "data", "extensions.json"))).toBe(false);
   });
 
@@ -175,7 +175,7 @@ describe("over HTTP (stub server)", () => {
       await until(() => got.list!.length >= 2 && got.session!.length >= 2);
       const want3 = { extensions: r3.j.extensions, rev: r3.j.rev, boot: r3.j.boot };
       expect([got.list, got.session]).toEqual([[want1, want3], [want1, want3]]);
-      expect(want3.extensions[0]).toEqual({ id: "context-files", on: true, default: true, set: false });
+      expect(want3.extensions.find((e: any) => e.id === "context-files")).toEqual({ id: "context-files", on: true, default: true, set: false });
       // ids and booleans only
       expect([Object.keys(want3).sort(), want3.boot]).toEqual([["boot", "extensions", "rev"], r1.j.boot]);
     } finally { ac.abort(); }
@@ -185,7 +185,9 @@ describe("over HTTP (stub server)", () => {
     const on = await section(sid);
     expect(on).toContain(`<file path="${realpathSync(join(home, "workspace"))}/AGENTS.md">\nExtension test rules: say hello.`);
     let r = await c.post("/api/extensions", { id: "context-files", on: false });
-    expect([r.status, r.j.ok, r.j.extension, r.j.extensions.slice(0, 2), r.j.rev, r.j.boot]).toEqual([200, true, { id: "context-files", on: false, default: true, set: true }, [{ id: "context-files", on: false, default: true, set: true }, { id: "memory", on: true, default: true, set: false }], ...(({ rev, boot }) => [rev, boot])((await c.get("/api/extensions")).j)]);
+    expect([r.status, r.j.ok, r.j.extension, r.j.rev, r.j.boot]).toEqual([200, true, { id: "context-files", on: false, default: true, set: true }, ...(({ rev, boot }) => [rev, boot])((await c.get("/api/extensions")).j)]);
+    // the whole list comes back: the known rows in their order (other features' switches anywhere: Stage 3.3c)
+    expect(missingFrom(r.j.extensions, [{ id: "context-files", on: false, default: true, set: true }, { id: "memory", on: true, default: true, set: false }], (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b))).toEqual([]);
     expect(statSync(join(home, "data", "extensions.json")).mode & 0o777).toBe(0o600);
     expect(srv.log()).toContain("extension context-files: off");
     expect(await section(sid)).toBe("project_context=(none)");

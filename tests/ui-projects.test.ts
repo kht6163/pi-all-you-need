@@ -121,7 +121,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
     for (const sym of ["i-folder", "i-folder-plus", "i-home", "i-hard-drive", "i-corner-left-up", "i-link"]) expect((html.match(new RegExp(`id="${sym}"`, "g")) ?? []).length).toBe(1);
     // the tab order of settings follows SETTINGS_TABS
-    const order = [...html.matchAll(/id="st-tab-(\w+)"/g)].map((m) => m[1]);
+    const order = [...html.matchAll(/id="st-tab-([\w-]+)"/g)].map((m) => m[1]); // (a tab id may have a hyphen: Stage 3.3c)
     expect(order).toEqual(UI.SETTINGS_TABS);
     expect(html).not.toMatch(/\sstyle="/); // CSP style-src 'self': no inline style attributes
   });

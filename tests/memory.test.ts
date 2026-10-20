@@ -18,8 +18,9 @@ import { blockedInPlanMode } from "../src/plan.ts";
 import { ProjectStore } from "../src/projects.ts";
 import { flat, MAX_APPROVED, MAX_NOTE, MAX_PENDING, MAX_SECTION, MEMORY_EXTENSION, MemoryRefused, memorySection, MemoryStore, noteText } from "../src/memory.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
+import { client, runTools, stubTools, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { missingFrom } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-memory-");
@@ -201,9 +202,14 @@ describe("prompt bytes with an empty store (openAgent)", () => {
       expect(withStore.prompt).toBe(without.prompt);
       expect(without.prompt).not.toContain("memory");
       expect(without.prompt.length).toBeGreaterThan(200);
-      // the request's tools: the same, with remember after piayn's; "only" offers codemode alone (no proposals there, D84)
+      // the request's tools: the same, with remember once, after piayn's four and before codemode (Stage 3.3c: other
+      // features' tools are not pinned); "only" offers codemode alone (no proposals there, D84)
       if (mode === "only") expect([without.tools, withStore.tools]).toEqual([["codemode"], ["codemode"]]);
-      else expect(withStore.tools).toEqual([...without.tools.filter((n: string) => n !== "codemode"), "remember", ...without.tools.filter((n: string) => n === "codemode")]);
+      else {
+        expect(withStore.tools.filter((n: string) => n !== "remember")).toEqual(without.tools);
+        expect(withStore.tools.filter((n: string) => n === "remember")).toEqual(["remember"]);
+        expect(missingFrom(withStore.tools, ["read", "write", "edit", "bash", "remember", ...without.tools.filter((n: string) => n === "codemode")])).toEqual([]);
+      }
     }
     // (the comparison can see a difference: an approved note adds the section, after schedules' place)
     const store = new MemoryStore({ dir: join(tmp, "agent-mem-note") });
@@ -229,13 +235,20 @@ describe("over HTTP (stub server)", () => {
     return (await waitReply(c, id, want)).text;
   };
   const section = (id: string) => ask(id, "STUB_SECTION:memory", "memory=");
-  /** The offered tools without later features' own (Stage 3.2h: subagent): this file checks remember's place. */
-  const tools = (t: string) => t.replace(/,subagent\b/g, "");
+  /** The offered tools' names (STUB_TOOLS), piayn's four among them in order, code mode off. Stage 3.3c: this file checks
+   * remember's place (after the four) and absence, never the exact list: other features' tools (subagent, ...) may come
+   * between or after. */
+  const offered = async (id: string) => {
+    const t = stubTools(await ask(id, "STUB_TOOLS", "tools="));
+    expect([missingFrom(t.names, ["read", "write", "edit", "bash"]), t.codemode]).toEqual([[], false]);
+    return t.names;
+  };
+  const WITH_REMEMBER = ["read", "write", "edit", "bash", "remember"];
   const remember = async (id: string, text: string) => (await runTools(c, id, `STUB_TOOL:remember ${JSON.stringify({ text })}`))[0];
   const notes = async (pid = TEST_PROJECT) => (await c.get(`/api/memory/${pid}`)).j.notes;
 
   test("a proposal waits (not in the prompt, counted in the state); approve puts it in; edit, reject, delete, add", async () => {
-    expect(tools(await ask(sid, "STUB_TOOLS", "tools="))).toBe("tools=read,write,edit,bash,remember codemode=no");
+    expect(missingFrom(await offered(sid), WITH_REMEMBER)).toEqual([]);
     expect((await c.get(`/api/sessions/${sid}/state`)).j.memory).toBeUndefined(); // no notes: no key
     const t = await remember(sid, "Run the tests with bun test.");
     expect(t.status).toBe("done");
@@ -325,12 +338,15 @@ describe("over HTTP (stub server)", () => {
   test("the memory switch: off takes the tool and the section out (running session), notes kept; on brings them back", async () => {
     let r = await c.post("/api/extensions", { id: "memory", on: false });
     expect([r.status, r.j.extension]).toEqual([200, { id: "memory", on: false, default: true, set: true }]);
-    expect(tools(await ask(sid, "STUB_TOOLS", "tools="))).toBe("tools=read,write,edit,bash codemode=no");
+    const off = await offered(sid);
+    expect(off).not.toContain("remember");
     expect(await section(sid)).toBe("memory=(none)");
     r = await c.get(`/api/memory/${TEST_PROJECT}`);
     expect([r.j.enabled, r.j.notes.length > 0]).toEqual([false, true]);
     await c.post("/api/extensions", { id: "memory", on: null });
-    expect(tools(await ask(sid, "STUB_TOOLS", "tools="))).toBe("tools=read,write,edit,bash,remember codemode=no");
+    const on = await offered(sid);
+    expect(missingFrom(on, WITH_REMEMBER)).toEqual([]);
+    expect(on.filter((n) => n !== "remember")).toEqual(off); // the switch moves remember alone
     expect(await section(sid)).toContain("- [1] Run the tests");
   }, 60000);
 

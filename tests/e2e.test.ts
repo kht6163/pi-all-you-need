@@ -276,7 +276,7 @@ if (!CHROME) {
   test("settings > extensions: switch context files off and on again", async () => {
     const card = `document.querySelector('#se-list [data-ext="context-files"]')`;
     const checked = `${card}.querySelector('[aria-checked="true"]').dataset.extOpt`;
-    const server = `fetch("/api/extensions").then((r) => r.json()).then((j) => j.extensions[0].on)`;
+    const server = `fetch("/api/extensions").then((r) => r.json()).then((j) => j.extensions.find((e) => e.id === "context-files").on)`;
     await page.eval(`document.getElementById("settings-btn").click()`);
     await page.until(`!document.getElementById("settings").hidden`, "settings open");
     await page.eval(`document.getElementById("st-tab-extensions").click()`);

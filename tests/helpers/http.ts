@@ -63,3 +63,15 @@ export async function runTools(c: Client, id: string, text: string, ms = 20_000)
 export const sh = (c: Client, id: string, cmd: string) => runTools(c, id, `STUB_BASH:${cmd}`).then((t) => t[0]);
 /** One stub tool call (STUB_TOOL:<name> <args>) in session `id`: its tool item. */
 export const tool = (c: Client, id: string, name: string, args: unknown) => runTools(c, id, `STUB_TOOL:${name} ${JSON.stringify(args)}`).then((t) => t[0]);
+
+/**
+ * The stub model's STUB_TOOLS answer ("tools=<names, comma-separated> codemode=<yes|no>", src/models.ts) as the offered
+ * tool names and the code mode flag (Stage 3.3c). A test checks the tools it knows as an ordered subsequence
+ * (`missingFrom(names, [...])`, tests/helpers/source.ts) and the ones that must be absent, never the exact list: another
+ * feature's new tool does not break it. Anything else (a reply that is not such an answer) throws.
+ */
+export function stubTools(text: string): { names: string[]; codemode: boolean } {
+  const m = /^tools=(\S*) codemode=(yes|no)$/.exec(String(text).trim());
+  if (!m) throw new Error(`not a STUB_TOOLS answer: ${String(text).slice(0, 300)}`);
+  return { names: m[1] ? m[1].split(",") : [], codemode: m[2] === "yes" };
+}

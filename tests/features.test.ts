@@ -61,6 +61,8 @@ describe("server feature modules (Stage 3.0m)", () => {
   test("state contributors (Stage 3.0w): server.ts registers projectId, worktree, branch and forkedFrom (not in the hub), one state assembly", () => {
     const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
     const own = [...server.matchAll(/sessionState\.register\("([a-zA-Z]+)", \{ order: (\d+)(, hub: true)?/g)].map((m) => [m[1], Number(m[2]), !!m[3]]);
+    // exact on purpose (the hub rule): a feature's state goes through registerState in src/features/<x>.ts, never a
+    // sessionState.register line here, so no feature can grow this list
     expect(own).toEqual([["branch", 30, false], ["projectId", 10, false], ["forkedFrom", 70, false], ["worktree", 20, false]]);
     // every hub contributor comes after branch (the hub puts its own branch right after the summary)
     for (const r of [registerPlanRoutes, registerGoalRoutes, registerScheduleRoutes]) { registered(r); for (const [k, order, hub] of stateCalls) expect([k, hub && order > 30]).toEqual([k, true]); }

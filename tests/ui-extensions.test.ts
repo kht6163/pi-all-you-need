@@ -7,7 +7,7 @@
 // a real page and sends it an event and a stream open.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource, sseFns, sseRegs } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, publicSource, sseFns, sseRegs } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -76,7 +76,8 @@ describe("Settings > Extensions in the page", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     // (another feature's own switch texts, ext.<id>.title / .desc, are that feature's test's: memory, webhooks, ...)
     const keys = Object.keys(dicts.en!).filter((k) => (k.startsWith("ext.") && !(/^ext\.[a-z0-9-]+\.(title|desc)$/.test(k) && !k.startsWith("ext.context-files."))) || k === "settings.extensions" || k === "settings.extensions.lede" || k.endsWith("_extension"));
-    expect(keys.length).toBe(18);
+    // (Stage 3.3c: Extensions' own keys in their order, not a count: another feature's key may match the filter too)
+    expect(missingFrom(keys, ["settings.extensions", "settings.extensions.lede", "ext.on", "ext.off", "ext.stateOn", "ext.stateOff", "ext.note.default", "ext.note.changed", "ext.loading", "ext.loadFailed", "ext.none", "ext.saveFailed", "ext.savedOn", "ext.savedOff", "ext.context-files.title", "ext.context-files.desc", "err.unknown_extension", "err.bad_extension"])).toEqual([]);
     const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
     for (const loc of Object.keys(dicts)) for (const k of keys) expect([loc, k, holes(dicts[loc]![k] ?? "")]).toEqual([loc, k, holes(dicts.en![k]!)]);
   });
