@@ -10,16 +10,15 @@ import { maskAll, maskExec, registerSecret } from "../src/mask.ts";
 import { maskingModels } from "../src/models.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { freePort } from "./helpers/server.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
 cleanEnv();
 
-// Port for the `cli(["serve", ...])` checks that are refused before binding: PIAYN_TEST_PORT if set, else a free
-// loopback port picked once. No hardcoded port: a busy fixed port made runs fail at random.
-const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || freePort();
+// Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which
+// probes no port (a picked one could be taken by a parallel test worker, and the refusal would turn into exit 4).
+const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || 0;
 const tmp = tmpHome("piayn-qa-");
 const BUN = process.execPath;
 const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
@@ -392,26 +391,7 @@ describe("Stage 1.9 (PEM private-key display masking removed; streams hold only 
     console.log(`1.9 streams: ${report.join("; ")}`);
   }, 180000);
 
-  test("1 MiB of prose in 64-character chunks streams in < 1 s (StreamMasker and StreamingPrefix, exec and display masks)", async () => {
-    const { maskExec, maskAll, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
-    const prose = "the quick brown fox jumps over the lazy dog, then naps in the sun for a while\n".repeat(Math.ceil((1 << 20) / 80));
-    const out: string[] = [];
-    for (const mask of [maskExec, maskAll]) {
-      let t = performance.now();
-      const sm = new StreamMasker(() => {}, mask);
-      for (let i = 0; i < prose.length; i += 64) sm.push(prose.slice(i, i + 64));
-      sm.flush();
-      const a = performance.now() - t;
-      t = performance.now();
-      const sp = new StreamingPrefix(mask);
-      for (let i = 64; i <= prose.length; i += 64) sp.get(prose.slice(0, i));
-      const b = performance.now() - t;
-      out.push(`${mask === maskExec ? "exec" : "all"}: StreamMasker ${a.toFixed(0)}ms, StreamingPrefix ${b.toFixed(0)}ms`);
-      expect(a).toBeLessThan(1000);
-      expect(b).toBeLessThan(1000);
-    }
-    console.log(`1.9 1 MiB prose, 64-char steps: ${out.join("; ")}`);
-  }, 60000);
+  // "1 MiB of prose in 64-character chunks streams in < 1 s" runs serially: tests/timing.serial.test.ts (Stage 3.0c)
 
   test("live display = final display (summarize no longer hides trailing base64 runs while live)", async () => {
     const { summarize } = await import("../src/agent.ts");

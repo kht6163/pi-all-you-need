@@ -23,8 +23,12 @@ export function cleanEnv() {
   for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
 }
 
-/** Unique fractional suffix for marker sleeps ("sleep 71.0427") so concurrent test runs never count each other's. */
-export const TAG = String(Math.floor(Math.random() * 9000) + 1000);
+/**
+ * Unique fractional suffix for marker sleeps ("sleep 71.<TAG>") so concurrent test runs never count each other's: this
+ * process's pid (unique among live processes) then six random digits, digits only. The fixed width keeps it unique
+ * across pids of different lengths (12 + "345678" vs 123 + "45678x"); four random digits alone met 1 in 9000 per pair.
+ */
+export const TAG = `${process.pid}${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}`;
 
 /**
  * A fresh temp directory under the OS temp dir ($TMPDIR), realpath-normalized, removed after the file's tests: the

@@ -13,7 +13,7 @@ import { checkPort, listenError, PortInUse } from "../src/server.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { gitSha, pkgVersion, versionInfo, versionLine } from "../src/version.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { freePort } from "./helpers/server.ts";
+import { spawnServe } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -31,15 +31,6 @@ const env = (extra: Record<string, string> = {}) => {
 function cli(args: string[]) {
   const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: env(), stdout: "pipe", stderr: "pipe", timeout: 30000 });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
-}
-type Proc = { p: ReturnType<typeof Bun.spawn>; base: string; out: () => string };
-function spawnServe(home: string, port: number, extra: string[] = []): Proc {
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), ...extra], { env: env(), stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  (async () => { try { for await (const c of p.stdout as ReadableStream<Uint8Array>) out += dec.decode(c); } catch {} })();
-  (async () => { try { for await (const c of p.stderr as ReadableStream<Uint8Array>) out += dec.decode(c); } catch {} })();
-  return { p, base: `http://127.0.0.1:${port}`, out: () => out };
 }
 async function waitFor(what: string, cond: () => boolean, ms = 30000) {
   const until = Date.now() + ms;
@@ -153,7 +144,7 @@ describe("Stage 2.5v: the port", () => {
   test("serve on a port in use: exit 4 with a clear message, before anything starts; --supervise stops too", async () => {
     const held = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
     try {
-      const s = spawnServe(join(tmp, "home-busy"), held.port);
+      const s = await spawnServe({ home: join(tmp, "home-busy"), env: { HOME: testHome }, port: held.port });
       expect(await s.p.exited).toBe(4);
       await waitFor("the message", () => s.out().includes("already in use"), 5000);
       expect(s.out()).toContain(`piayn: port ${held.port} on 127.0.0.1 is already in use (is piayn already running? pick another with --port)`);
@@ -161,11 +152,11 @@ describe("Stage 2.5v: the port", () => {
       const logFile = join(tmp, "home-busy", "logs", "server.log");
       expect(existsSync(logFile) ? readFileSync(logFile, "utf8") : "").not.toContain("resum"); // the agent never opened
       // the lock was let go: the same home serves once the port is free (below, on another port)
-      const sv = spawnServe(join(tmp, "home-busy"), held.port, ["--supervise"]);
+      const sv = await spawnServe({ home: join(tmp, "home-busy"), env: { HOME: testHome }, port: held.port, args: ["--supervise"] });
       expect(await sv.p.exited).toBe(4);
       await waitFor("the supervisor's last line", () => sv.out().includes("(code 4); exiting"), 5000);
     } finally { held.stop(true); }
-    const ok = spawnServe(join(tmp, "home-busy"), freePort());
+    const ok = await spawnServe({ home: join(tmp, "home-busy"), env: { HOME: testHome } });
     try {
       await waitFor("the server", () => ok.out().includes("piayn listening"));
     } finally { ok.p.kill("SIGTERM"); await ok.p.exited; }
@@ -175,7 +166,7 @@ describe("Stage 2.5v: the port", () => {
 describe("Stage 2.5v: GET /api/version and SIGHUP", () => {
   test("version route (no paths, GET only), the listening line names the version, SIGHUP stops gracefully", async () => {
     const home = join(tmp, "home-ver");
-    const s = spawnServe(home, freePort());
+    const s = await spawnServe({ home, env: { HOME: testHome } });
     let code: number | null = null;
     try {
       await waitFor("the server", () => s.out().includes("piayn listening"));

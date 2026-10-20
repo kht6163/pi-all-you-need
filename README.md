@@ -1036,7 +1036,14 @@ serves that purpose).
 ## Tests
 
 ```bash
-bun test                        # every file below; no provider network calls anywhere
+bun run test                    # the whole suite, the usual way: every file below with --parallel (PIAYN_TEST_JOBS
+                                # workers, default 6; slowest files first from tests/timings.json), then the
+                                # *.serial.test.ts files (wall-clock guards) on their own; no provider network calls.
+                                # Both halves run the bun that ran the script (${npm_execpath:-bun}), not the first
+                                # bun on PATH, and the parallel half clears PIAYN_TEST_PORT (a pinned port is for
+                                # serial runs only: qa.sh)
+bun test                        # the same files in one process, one after another (slower; for a file or a filter:
+                                # bun test tests/<file>.test.ts, -t '<name>')
 bun test tests/unit-            # the unit-*.test.ts files (one area each; no model calls, pass offline):
                                 # unit-home (home rules, flock, CLI/bind refusals, DNS timeout, --thinking, thinking guard),
                                 # unit-sandbox (env allowlist, confinement, reaper, workspace safety), unit-fs-helper
@@ -1047,7 +1054,8 @@ bun test tests/unit-            # the unit-*.test.ts files (one area each; no mo
                                 # delete, cut-off wording), unit-uploads (slug names, magic sniffing, exclusive create,
                                 # secret refusal, routes), unit-provider. Internet tests (public HTTPS, allowlist 200s,
                                 # node fetch preload) run only with PIAYN_TEST_NET=1 (qa.sh sets it). Server tests listen on
-                                # PIAYN_TEST_PORT, else on a free loopback port picked at start (no fixed port).
+                                # PIAYN_TEST_PORT, else on a free loopback port picked at start (no fixed port;
+                                # one taken by a parallel worker first is picked again).
                                 # Provider page tests use a local fake CLIProxyAPI and a dummy key; with
                                 # CLIPROXY_SAMPLES_DIR=<dir with models-plain.json + models-pi.json> the mapping also
                                 # runs on lists saved from a real CLIProxyAPI

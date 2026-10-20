@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { freePort, startServer, TEST_PROJECT } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT } from "./helpers/server.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 
@@ -15,9 +15,9 @@ import { testSandbox } from "./helpers/sandbox.ts";
 // from the caller; ambient provider credentials are removed.
 cleanEnv();
 
-// Port for the `cli(["serve", ...])` checks that are refused before binding: PIAYN_TEST_PORT if set, else a free
-// loopback port picked once. No hardcoded port: a busy fixed port made runs fail at random.
-const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || freePort();
+// Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which
+// probes no port (a picked one could be taken by a parallel test worker, and the refusal would turn into exit 4).
+const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || 0;
 // Port for startServer: PIAYN_TEST_PORT pins it (scripts/qa.sh); otherwise none, so startServer picks a free port and
 // picks again when another process takes it first (exit 4). A running server's port is s.port.
 const SRV_PORT = process.env.PIAYN_TEST_PORT ? TEST_PORT : undefined;

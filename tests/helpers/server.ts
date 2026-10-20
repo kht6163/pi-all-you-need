@@ -97,3 +97,31 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const base = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
   return { srv: { base, port, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } } };
 }
+
+export type Proc = { p: ReturnType<typeof Bun.spawn>; port: number; base: string; out: () => string };
+
+/**
+ * `piayn serve` (PIAYN_STUB=1) as a raw child process, for tests that signal it, read its exit code or run --supervise:
+ * stdout and stderr together in out(). Resolves once it printed "piayn listening" or exited (or after `timeoutMs`;
+ * the caller's own wait then fails). Like startServer, a picked port that another process (a parallel test worker)
+ * takes before the bind (exit 4) is picked again; a fixed `port` (or PIAYN_TEST_PORT in the environment) is not.
+ */
+export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">): Promise<Proc> {
+  const retry = o.port === undefined && !process.env.PIAYN_TEST_PORT;
+  for (let attempt = 1; ; attempt++) {
+    const port = o.port ?? (o.pickPort ?? freePort)();
+    const e: Record<string, string> = {};
+    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...o.env })) if (v !== undefined) e[k] = v;
+    const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
+      { env: e, stdout: "pipe", stderr: "pipe" });
+    let out = "";
+    const dec = new TextDecoder();
+    for (const s of [p.stdout, p.stderr]) (async () => { try { for await (const c of s as ReadableStream<Uint8Array>) out += dec.decode(c); } catch {} })();
+    let code: number | null = null;
+    p.exited.then((c) => { code = c; });
+    const until = Date.now() + (o.timeoutMs ?? 30000);
+    while (code === null && !out.includes("piayn listening") && Date.now() < until) await Bun.sleep(20);
+    if (code === 4 && retry && attempt < ATTEMPTS) continue;
+    return { p, port, base: `http://127.0.0.1:${port}`, out: () => out };
+  }
+}

@@ -13,16 +13,16 @@ import { upstreamHead } from "../src/netproxy.ts";
 import { rotatingLog } from "../src/logfile.ts";
 import { bwrapPath, createConfinedEnv, SandboxFs } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { freePort, startServer } from "./helpers/server.ts";
+import { startServer } from "./helpers/server.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
 cleanEnv();
 
-// Port for the `cli(["serve", ...])` checks that are refused before binding: PIAYN_TEST_PORT if set, else a free
-// loopback port picked once. No hardcoded port: a busy fixed port made runs fail at random.
-const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || freePort();
+// Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which
+// probes no port (a picked one could be taken by a parallel test worker, and the refusal would turn into exit 4).
+const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || 0;
 const tmp = tmpHome("piayn-qa-");
 const BUN = process.execPath;
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
@@ -181,10 +181,13 @@ describe("misc", () => {
     const onUnhandled = () => { unhandled++; };
     process.on("unhandledRejection", onUnhandled);
     const late = (ok: boolean) => () => new Promise<any>((res, rej) => setTimeout(() => (ok ? res([{ address: "93.184.215.14", family: 4 }]) : rej(new Error("late"))), 300));
-    const t0 = Date.now();
-    expect(await resolveChecked("slow.example", late(true), 100)).toEqual({ ok: false, reason: "dns timeout" });
-    expect(await resolveChecked("slow2.example", late(false), 100)).toEqual({ ok: false, reason: "dns timeout" });
-    expect(Date.now() - t0).toBeLessThan(290);
+    // each lookup gives up at its 100 ms timeout, before the late (300 ms) answer: timed one by one, so a loaded
+    // machine (parallel test workers) only eats into each call's own margin
+    for (const [host, ok] of [["slow.example", true], ["slow2.example", false]] as const) {
+      const t0 = Date.now();
+      expect(await resolveChecked(host, late(ok), 100)).toEqual({ ok: false, reason: "dns timeout" });
+      expect(Date.now() - t0).toBeLessThan(290);
+    }
     await Bun.sleep(400);
     process.off("unhandledRejection", onUnhandled);
     expect(unhandled).toBe(0);

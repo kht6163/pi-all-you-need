@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { childArgs, MAX_BACKOFF_MS, nextStep, RESTART_CODE, STABLE_MS, supervise, type SuperviseState } from "../src/supervise.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { freePort } from "./helpers/server.ts";
+import { spawnServe } from "./helpers/server.ts";
 import { appSource, htmlSource } from "./helpers/source.ts";
 
 cleanEnv();
@@ -99,18 +99,8 @@ setTimeout(() => process.exit(n === 2 ? 1 : 0), 50);
 });
 
 // ---- a real server ----------------------------------------------------------------------------------------------
-type Proc = { p: ReturnType<typeof Bun.spawn>; base: string; out: () => string };
-function spawnServe(home: string, extra: string[], env: Record<string, string> = {}): Proc {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), ...extra], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  (async () => { try { for await (const c of p.stdout as ReadableStream<Uint8Array>) out += dec.decode(c); } catch {} })();
-  (async () => { try { for await (const c of p.stderr as ReadableStream<Uint8Array>) out += dec.decode(c); } catch {} })();
-  return { p, base: `http://127.0.0.1:${port}`, out: () => out };
-}
+/** `piayn serve` with a temp HOME and `extra` arguments (tests/helpers/server.ts spawnServe: a picked port, out() = stdout + stderr). */
+const serveProc = (home: string, extra: string[], env: Record<string, string> = {}) => spawnServe({ home, args: extra, env: { HOME: testHome, ...env } });
 async function waitFor(what: string, cond: () => boolean | Promise<boolean>, ms = 30000) {
   const until = Date.now() + ms;
   while (Date.now() < until) { if (await cond()) return; await Bun.sleep(50); }
@@ -125,7 +115,7 @@ const restart = (base: string, headers: Record<string, string> = { origin: base,
 
 describe("serve --supervise", () => {
   test("POST /api/restart, a SIGKILL and SIGTERM", async () => {
-    const s = spawnServe(join(tmp, "home-sv"), ["--supervise"], { PIAYN_SUPERVISE_BACKOFF_MS: "50" });
+    const s = await serveProc(join(tmp, "home-sv"), ["--supervise"], { PIAYN_SUPERVISE_BACKOFF_MS: "50" });
     try {
       await waitFor("the first start", () => listening(s.out()).length === 1);
       const first = (await me(s.base))!;
@@ -156,7 +146,7 @@ describe("serve --supervise", () => {
   }, 90000);
 
   test("SIGUSR2 to the supervisor restarts the server", async () => {
-    const s = spawnServe(join(tmp, "home-usr2"), ["--supervise"]);
+    const s = await serveProc(join(tmp, "home-usr2"), ["--supervise"]);
     try {
       await waitFor("the first start", () => listening(s.out()).length === 1);
       s.p.kill("SIGUSR2");
@@ -167,7 +157,7 @@ describe("serve --supervise", () => {
   }, 60000);
 
   test("bad settings exit 2 in the supervisor, before any child", async () => {
-    const s = spawnServe(join(tmp, "home-bad"), ["--supervise", "--thinking", "bogus"]);
+    const s = await serveProc(join(tmp, "home-bad"), ["--supervise", "--thinking", "bogus"]);
     expect(await s.p.exited).toBe(2);
     await waitFor("the usage error", () => s.out().includes("--thinking must be one of"), 5000);
     expect(s.out()).not.toContain("[supervisor");
@@ -175,10 +165,10 @@ describe("serve --supervise", () => {
 
   test("a held lock (exit 3) ends supervision", async () => {
     const home = join(tmp, "home-lock");
-    const a = spawnServe(home, []);
+    const a = await serveProc(home, []);
     try {
       await waitFor("the plain server", () => listening(a.out()).length === 1);
-      const b = spawnServe(home, ["--supervise"]);
+      const b = await serveProc(home, ["--supervise"]);
       expect(await b.p.exited).toBe(3);
       await waitFor("the supervisor's last line", () => b.out().includes("the server cannot start (code 3); exiting"), 5000);
     } finally { a.p.kill("SIGTERM"); await a.p.exited; }
@@ -187,7 +177,7 @@ describe("serve --supervise", () => {
 
 describe("POST /api/restart without --supervise", () => {
   test("409 not_supervised; the usual Origin / content-type / method checks", async () => {
-    const s = spawnServe(join(tmp, "home-plain"), []);
+    const s = await serveProc(join(tmp, "home-plain"), []);
     try {
       await waitFor("the server", () => listening(s.out()).length === 1);
       expect((await me(s.base))!.supervised).toBe(false);
@@ -201,7 +191,7 @@ describe("POST /api/restart without --supervise", () => {
   }, 60000);
 
   test("PIAYN_SUPERVISED=1 alone (no IPC channel, no supervisor): not supervised, 409, still running", async () => {
-    const s = spawnServe(join(tmp, "home-flag"), [], { PIAYN_SUPERVISED: "1" });
+    const s = await serveProc(join(tmp, "home-flag"), [], { PIAYN_SUPERVISED: "1" });
     try {
       await waitFor("the server", () => listening(s.out()).length === 1);
       expect((await me(s.base))!.supervised).toBe(false);

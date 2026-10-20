@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "PIAYN_TEST_PORT= ${npm_execpath:-bun} test --parallel=${PIAYN_TEST_JOBS:-6} --timings=tests/timings.json --path-ignore-patterns='**/*.serial.test.ts' && ${npm_execpath:-bun} test .serial.test.ts",
     "serve": "bun bin/piayn.ts serve",
     "token": "bun bin/piayn.ts token",
     "smoke": "bun scripts/smoke.ts",
