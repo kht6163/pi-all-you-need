@@ -1132,6 +1132,37 @@
     "flow.answered": "입력함", // SHORT
     "flow.secret_hint": "이 값은 서버에만 저장되고 다시 표시되지 않아요",
 
+    // ---- subagents
+    // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
+    // parent line; the "subagents" switch in Settings > Extensions
+    "sa.card": "서브에이전트 {name}",
+    "sa.open": "열기",
+    "sa.openTitle": "서브에이전트의 세션 열기",
+    "sa.status.working": "작업 중",
+    "sa.status.idle": "대기",
+    "sa.status.failed": "실패",
+    "sa.status.stopped": "중지됨",
+    "sa.status.deleted": "삭제됨",
+    "sa.asked": "요청: {text}",
+    "sa.report": "{count, plural, other {서브에이전트 보고 #개}}",
+    "sa.reportStatus.answered": "답함",
+    "sa.reportStatus.failed": "실패",
+    "sa.reportStatus.stopped": "중지됨",
+    "sa.reportCut": "앞부분만 보여요. 나머지는 서브에이전트의 세션에 있어요",
+    "sa.chip": "{count, plural, other {서브에이전트 #개}}",
+    "sa.chipWorking": "{count}개 중 {working}개 작업 중",
+    "sa.chipTitle": "이 세션의 서브에이전트",
+    "sa.parent": "서브에이전트 “{name}” · 시작한 세션: {title}",
+    "sa.parentGone": "서브에이전트 “{name}”: 이것을 시작한 세션은 삭제됐어요",
+    "sa.list": "서브에이전트",
+    "sa.listLabel": "이 세션의 서브에이전트",
+    "sa.close": "닫기",
+    "sa.none": "이 세션에는 서브에이전트가 없어요",
+    "sa.menu": "서브에이전트",
+    "err.subagents_in_worktree": "{count, plural, other {이 세션의 서브에이전트 #개가}} 워크트리에서 일하고 있어요. 먼저 삭제해 주세요",
+    "ext.subagents.title": "서브에이전트",
+    "ext.subagents.desc": "에이전트가 subagent 도구로 같은 프로젝트에 백그라운드 도우미 세션을 시작할 수 있어요. 답은 에이전트에게 돌아가요. 끄면 도구가 빠져요 (실행 중인 서브에이전트는 계속 보고해요).",
+
     // ---- thinking
     // thinking levels
     "think.off": "끔", // SHORT

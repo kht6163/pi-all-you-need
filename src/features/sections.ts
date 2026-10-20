@@ -11,8 +11,8 @@
  * restarts the provider's prompt cache, so an order is fixed once given.
  *
  * Orders (the old inline order; a new key takes a free number between them):
- *   preamble 0, project_context 10, plan_mode 20, goal 30, schedules 40, memory 50, skills 90, cwd 100.
- * (memory: Stage 3.1b, src/memory.ts memorySection; the free numbers are 60-80.)
+ *   preamble 0, project_context 10, plan_mode 20, goal 30, schedules 40, memory 50, subagents 60, skills 90, cwd 100.
+ * (memory: Stage 3.1b, src/memory.ts memorySection; subagents: Stage 3.2h, src/subagents.ts; the free numbers are 70-80.)
  * tests/prompt-sections.test.ts pins the bytes of the assembled sections.
  */
 import { section, type PromptSection } from "@earendil-works/pi-durable";

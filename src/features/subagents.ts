@@ -1,0 +1,109 @@
+/**
+ * Subagents in the server (Stage 3.2h, src/subagents.ts): the session state's field, live status, and the deletes.
+ * Registered by registerSubagentRoutes with src/server.ts registerState / refreshState.
+ *
+ * State (/state and the SSE state, order 89, hub):
+ * - a parent: {subagents: [{name, id, status, asked?, askedAt?, answeredAt?, error?}]} (status working | idle | failed |
+ *   stopped | deleted; asked: what it was asked last, display-masked, at most 300 characters), in spawn order; absent
+ *   for a session that never had one.
+ * - a child: {subagentOf: {sessionId, name, title, ownTitle, gone}} (title: the parent's, display-masked; ownTitle: the
+ *   child's own, its name until a rename, which the header shows: children are in no list; gone: the parent deleted).
+ * Pushed again when a child is spawned, messaged, stopped or reports (src/agent.ts onSubagents), and when one starts or
+ * stops working (agent.activity: only for children a load has seen, so other sessions' activity costs nothing).
+ * Deleting a parent deletes its children (onSessionDeleted `after`: once the parent's lock is released and it is aborted,
+ * before its delete returns, so its worktree folder goes only after them; a child's lock is never taken while the
+ * parent's is held; each child's open streams end with `event: gone`); deleting a child marks it deleted in its parent's
+ * record (a running one's reporter reports it stopped). Children are left out of GET /api/sessions unless `?all=1`
+ * (agent.ts listSessions).
+ */
+import { context, deleteSession, getSession, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
+import { maskAll } from "../mask.ts";
+import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import type { Log } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+
+export type SubagentRouteDeps = {
+  log: Log; agent: Agent;
+  registerState: RegisterStateFn; refreshState: RefreshStateFn;
+  /** src/server.ts closeStreamsOf: a deleted session's open streams end with `event: gone`. */
+  closeStreamsOf: (id: string) => void;
+};
+
+const MAX_ASKED = 300;
+
+export function registerSubagentRoutes({ log, agent, registerState, refreshState, closeStreamsOf }: SubagentRouteDeps): { changed: (parentId: string) => void } {
+  /** Children a load has seen, by id: their parent's id (activity changes push only those parents). */
+  const parents = new Map<string, string>();
+  let busyBefore = new Set<string>();
+  const changed = (parentId: string) => { void refreshState(String(Number(parentId)), "subagents").catch(() => {}); };
+  const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+
+  registerState("subagents", {
+    order: 89, hub: true,
+    load: async (conv) => {
+      const meta = await metaOf(conv.id);
+      const link = meta?.parent;
+      if (link && typeof link.sessionId === "string") {
+        const pm = await metaOf(link.sessionId);
+        const gone = !pm?.createdAt || !!pm.deletedAt;
+        return { subagentOf: { sessionId: link.sessionId, name: String(link.name ?? ""), title: gone ? "" : maskAll(String(pm.title ?? "")), ownTitle: maskAll(String(meta.title ?? "")), gone } };
+      }
+      const doc: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
+      const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));
+      if (!recs.length) return {};
+      const subagents = [];
+      for (const [name, r] of recs) {
+        const m = await metaOf(r.sessionId);
+        const deleted = !m?.createdAt || !!m.deletedAt;
+        if (!deleted) parents.set(String(r.sessionId), String(conv.id));
+        subagents.push({
+          name, id: String(r.sessionId), status: childStatus(r, { deleted, busy: !deleted && agent.activity.field(String(r.sessionId)).busy === true }),
+          ...(typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
+          ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
+          ...(r.status === "failed" && r.error ? { error: maskAll(r.error).slice(0, 300) } : {}),
+        });
+      }
+      return { subagents };
+    },
+  });
+
+  // a child started or stopped working: its parent's cards and list follow
+  agent.activity.onChange((e) => {
+    const busy = new Set(e.busy.filter((id) => parents.has(id)));
+    const touched = new Set<string>();
+    for (const id of busy) if (!busyBefore.has(id)) touched.add(parents.get(id)!);
+    for (const id of busyBefore) if (!busy.has(id) && parents.has(id)) touched.add(parents.get(id)!);
+    for (const id of Object.keys(e.ended ?? {})) if (parents.has(id)) touched.add(parents.get(id)!);
+    busyBefore = busy;
+    for (const p of touched) changed(p);
+  });
+
+  onSessionDeleted(async (cid) => {
+    const meta = await metaOf(cid);
+    const link = meta?.parent;
+    if (link && typeof link.sessionId === "string" && /^\d{1,15}$/.test(link.sessionId)) {
+      // a child: marked deleted in its parent's record (its name can be used again)
+      parents.delete(String(Number(cid)));
+      const pconv = await agent.harness.conversation(Number(link.sessionId) as any, context).catch(() => undefined);
+      await pconv?.commit(async (tx: any) => {
+        const doc = await tx.doc(SubagentsDoc, pconv.id);
+        const r = Object.hasOwn(doc.agents, link.name) ? doc.agents[link.name] : undefined;
+        if (r && r.sessionId === String(Number(cid))) r.deletedAt = Date.now();
+      }, context).catch((e: any) => log(`session ${cid}: its parent's record not updated: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+      changed(link.sessionId);
+    }
+  });
+  // a parent: its children go with it (after its lock is released: deleteSession takes each child's)
+  onSessionDeleted(async (cid) => {
+    if ((await metaOf(cid))?.parent) return;
+    const doc: any = await agent.harness.snapshot(SubagentsDoc, Number(cid) as any, context).catch(() => undefined);
+    for (const r of Object.values((doc?.agents ?? {}) as Record<string, ChildRecord>)) {
+      const child = await getSession(agent, String(r.sessionId));
+      if (!child) continue;
+      try { await deleteSession(child); } catch (e) { if (!(e instanceof SessionGone)) { log(`session ${r.sessionId} (subagent of ${cid}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); continue; } }
+      closeStreamsOf(String(child.id));
+      log(`session ${child.id} deleted (a subagent of deleted session ${cid})`);
+    }
+  }, { after: true });
+  return { changed };
+}

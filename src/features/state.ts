@@ -7,7 +7,8 @@
  * again for the session's open hubs and pushes them. Nothing here imports src/server.ts.
  *
  * Orders (the keys' old place in /state; a new key takes a free number between them):
- *   projectId 10, worktree 20, branch 30, plan 40, goal 50, schedules 60, forkedFrom 70, memory 80 (Stage 3.1b).
+ *   projectId 10, worktree 20, branch 30, plan 40, goal 50, schedules 60, forkedFrom 70, memory 80 (Stage 3.1b),
+ *   subagents 89 (Stage 3.2h, src/features/subagents.ts).
  * The hub places its own branch (head tracking, src/branch.ts) right after the summary, so a `hub` contributor's order
  * must be above branch's (30) for the SSE state's keys to stay in /state's order.
  */

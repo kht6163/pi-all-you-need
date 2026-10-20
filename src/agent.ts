@@ -1,7 +1,7 @@
 // The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { AgentDoc, configure, createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
@@ -26,6 +26,7 @@ import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
+import { childInstructions, createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus, type SessionLink } from "./subagents.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 
@@ -74,13 +75,20 @@ export const context = BACKGROUND_CONTEXT;
 // - goal: the session's "done when" check (Stage 2.5j, goals.ts) {command, tries, max, at, counted?, checking?}: after
 //   each final answer the goal hook runs it (AgentOptions.runGoalCheck). Removed when it passes, after MAX_CHECKS
 //   failed checks, by Stop, or by the user (setGoal / clearGoal). A fork starts without one.
+// - parent: the session this one works for (Stage 3.2h, subagents.ts SessionLink {sessionId, kind: "subagent", name}):
+//   a subagent the parent's `subagent` tool made (same project and folder, no worktree of its own). Left out of the
+//   session list (listSessions, unless `all`); deleting the parent deletes it. Absent: a top-level session.
 // - titleTried: when the model-written title (Stage 2.5r, titles.ts; writeTitle in openAgent) looked at the session
 //   after its first answer: set once, whether it then asked the model or not, so it never asks twice (also not after a
 //   restart that cut the request off). Absent: not looked at yet. A fork copies no meta field but its own (forkSession).
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
-export type SessionWorktree = { path: string; branch: string; source: string };
+/**
+ * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
+ * the id of the session whose worktree it is (meta.worktree is that one's).
+ */
+export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -104,6 +112,10 @@ export type AgentOptions = {
   memory?: MemoryStore;
   /** The agent proposed a note in a project (the server pushes the sessions' memory state). */
   onMemory?: (projectId: string) => void;
+  /** The `subagent` tool and its tasks (Stage 3.2h; the server: on). Absent (tests of a bare agent): neither. */
+  subagents?: boolean;
+  /** A session's subagents changed (Stage 3.2h, subagents.ts: spawned, messaged, stopped, reported): the server pushes its state. */
+  onSubagents?: (parentId: string) => void;
   /** Tests without envFor: the folder every conversation runs in when it has no cwd of its own. */
   workspace?: string;
   /**
@@ -584,6 +596,37 @@ export async function openAgent(opts: AgentOptions) {
       projectOf: async (api: any) => memoryProject(await api?.snapshot?.(SessionMeta, api.conversationId, context).catch(() => undefined)),
     }) as any],
   }) : undefined;
+  // ---- subagents (Stage 3.2h, subagents.ts; adapted from pi-pocket (MIT) extensions/subagents.ts) ----
+  // The `subagent` tool in an extension of its own (in the default selection, installed while the "subagents" switch is
+  // on, as memory's tool); its reporter and courier tasks in another, always installed, so reports go on while the switch
+  // is off. A child is a real piayn session; messages to it and reports to its parent go through sendMessage (the
+  // session lock, its send gates waited for, the model a typed message would get, masking).
+  const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }): Promise<string | undefined> => {
+    const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
+    if (!conv) return undefined;
+    for (;;) {
+      try { return (await sendMessage(conv, text, requestId, undefined, "steer", undefined, undefined, chooseNext, undefined, undefined, entry)).id; }
+      catch (e) {
+        if (e instanceof SessionGone) return undefined;
+        // a "!" command runs in the session (registerSendGate): the message waits for it, as a scheduled one does
+        if (!(e instanceof SendRefused) || !e.until || signal?.aborted) throw e;
+        await new Promise<void>((resolve) => {
+          const done = () => { signal?.removeEventListener("abort", done); resolve(); };
+          signal?.addEventListener("abort", done, { once: true });
+          e.until!.then(done, done);
+        });
+        if (signal?.aborted) throw e;
+      }
+    }
+  };
+  const subagents = createSubagents({
+    meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), log: opts.log, levels: THINKING_LEVELS,
+    clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto, harness: () => harnessRef,
+    stop: async (id) => { const c = await harnessRef?.conversation(Number(id) as any, context).catch(() => undefined); if (c) await stopSession(c); },
+    enabled: () => !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), onChange: (id) => opts.onSubagents?.(id),
+  });
+  // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
+  prompt.register("subagents", { order: 60, render: subagents.section });
   // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
   // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
   prompt.register("schedules", {
@@ -649,9 +692,14 @@ export async function openAgent(opts: AgentOptions) {
   };
   syncMemoryTool();
   ext.onChange?.((v) => { if (v.id === MEMORY_EXTENSION) syncMemoryTool(); });
+  /** The subagent tool follows its switch the same way (Stage 3.2h); its tasks stay installed. */
+  if (opts.subagents) registry.install(subagents.taskExtension);
+  const syncSubagentTool = () => { if (opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION)) registry.install(subagents.toolExtension); else registry.uninstall(subagents.toolExtension); };
+  syncSubagentTool();
+  ext.onChange?.((v) => { if (v.id === SUBAGENTS_EXTENSION) syncSubagentTool(); });
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
-  const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.extraExtensions ?? [])];
+  const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.subagents ? [subagents.toolExtension] : []), ...(opts.extraExtensions ?? [])];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,
@@ -840,11 +888,17 @@ function checkSendGates(conversationId: string): void {
  * 404), before the session is aborted, so work of its own (a "!" command) ends before the server removes its worktree
  * folder. Every delete path goes through deleteSessionLocked (the session route, a project's delete, a new session
  * whose worktree failed). A hook's failure is ignored. Returns the unregister function.
+ * `after` (Stage 3.2h): run by deleteSession once the session's lock is released (the session already aborted), before
+ * it returns: for work that takes OTHER sessions' locks (a parent's delete deletes its subagents), which must never be
+ * taken while this one's is held (a lock-order cycle with a caller holding several, src/features/branches.ts). A caller
+ * of deleteSessionLocked itself runs none of them (a session made moments ago, whose worktree failed, has no such work).
  */
 const deleteHooks = new Set<(conversationId: string) => Promise<void>>();
-export function onSessionDeleted(hook: (conversationId: string) => Promise<void>): () => void {
-  deleteHooks.add(hook);
-  return () => { deleteHooks.delete(hook); };
+const afterDeleteHooks = new Set<(conversationId: string) => Promise<void>>();
+export function onSessionDeleted(hook: (conversationId: string) => Promise<void>, opts: { after?: boolean } = {}): () => void {
+  const set = opts.after ? afterDeleteHooks : deleteHooks;
+  set.add(hook);
+  return () => { set.delete(hook); };
 }
 
 /** The server's title rule (public/lib.js normalizeTitle is the same, for the UI): throws TitleInvalid. */
@@ -893,7 +947,8 @@ export const projectOf = (m: any, legacy?: string): string => (isLegacySession(m
 // global list is full) scans without the cap: otherwise a project whose sessions are older than 1000 conversations
 // would look empty.
 const LIST_MAX = 200, SCAN_MAX = 1000;
-export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string } = {}) {
+/** `all`: also subagents (meta.parent, Stage 3.2h), which the list leaves out by default (their parent shows them). */
+export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string; all?: boolean } = {}) {
   const out = [];
   let cursor: any, scanned = 0;
   const status = statusOf(agent);
@@ -907,6 +962,7 @@ export async function listSessions(agent: Agent, opts: { archived?: boolean; pro
       const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
       // not created through piayn (getSession 404s these), deleted, or in the other list
       if (!meta?.createdAt || meta.deletedAt || !!meta.archivedAt !== !!opts.archived) continue;
+      if (meta.parent && !opts.all) continue;
       if (opts.projectId !== undefined && agent.projectOf(meta) !== opts.projectId) continue;
       out.push(rowOf(agent.projectOf, String(c.id), meta, status));
     }
@@ -1089,8 +1145,9 @@ export function checkSendable(text: string): void {
  * its expansion folded (userItem's `command`).
  * `scheduled`: a scheduled message going out (Stage 2.5k, schedules.ts): the model gets the text after SCHEDULED_PREFIX,
  * the entry (piayn.user) marks it, so the transcript shows the text alone with a "scheduled" mark (userItem).
+ * `input`: the input's entry kind and data instead (Stage 3.2h: subagents' reports to their parent, subagents.ts).
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string }) {
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string }, input?: { kind: string; data: Record<string, unknown> }) {
   const refs = attachments?.refs ?? [];
   checkSendable(text);
   // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
@@ -1140,7 +1197,8 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
       : scheduled ? scheduledContent(text) : maskExec(text);
     const cmd = command ? { command: { kind: command.kind, name: command.name, typed: maskExec(command.typed) } } : {};
     const sched = scheduled ? { scheduled: { id: String(scheduled.id) } } : {};
-    const entry = refs.length || command || scheduled ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
+    // `input`: an entry of a feature's own kind (Stage 3.2h: a subagent report), its text the content
+    const entry = input ? { entry: { kind: input.kind, data: input.data } } : refs.length || command || scheduled ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
     const sub = await conv.submit({ type: "input", content, requestId, whenBusy, ...entry }, context);
     return { id: String(sub.id) };
   });
@@ -1412,6 +1470,8 @@ export async function archiveSession(conv: any, archived: boolean, agent?: Pick<
  */
 export async function deleteSession(conv: any): Promise<void> {
   await withSessionLock(String(conv.id), () => deleteSessionLocked(conv));
+  // (outside the lock: onSessionDeleted's `after` hooks take other sessions' locks)
+  for (const hook of afterDeleteHooks) await hook(String(conv.id)).catch(() => {});
 }
 /** deleteSession's work, for a caller that already holds the session's lock (a new session whose worktree failed). */
 export async function deleteSessionLocked(conv: any): Promise<void> {
@@ -1453,7 +1513,30 @@ entryViews.register(WORKTREE_ENTRY_KIND, {
 export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionWorktree | undefined> {
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
   const w = meta?.worktree;
-  return w && typeof w.path === "string" && typeof w.branch === "string" ? { path: w.path, branch: w.branch, source: String(w.source ?? "") } : undefined;
+  if (w && typeof w.path === "string" && typeof w.branch === "string") return { path: w.path, branch: w.branch, source: String(w.source ?? "") };
+  // a subagent working in its parent's worktree (Stage 3.2h): that one, marked shared (its delete, Remove worktree and
+  // the like never act on it: the parent owns it); only while the child's folder is that worktree
+  const p = meta?.parent;
+  if (!p || typeof p.sessionId !== "string" || !/^\d{1,15}$/.test(p.sessionId)) return undefined;
+  const pw: any = (await agent.harness.snapshot(SessionMeta, Number(p.sessionId) as any, context).catch(() => undefined) as any)?.worktree;
+  if (!pw || typeof pw.path !== "string" || typeof pw.branch !== "string") return undefined;
+  const cwd = (await conv.agent(context).catch(() => undefined))?.cwd;
+  return cwd === pw.path ? { path: pw.path, branch: pw.branch, source: String(pw.source ?? ""), shared: true, owner: String(Number(p.sessionId)) } : undefined;
+}
+/**
+ * The live subagents of session `ownerId` whose folder is `path` (Stage 3.2h: its worktree, which they share): not
+ * deleted, by spawn order. Its own delete, Remove worktree and a branch switch there act on them too.
+ */
+export async function worktreeSubagents(agent: Agent, ownerId: string, path: string): Promise<any[]> {
+  const doc: any = await agent.harness.snapshot(SubagentsDoc, Number(ownerId) as any, context).catch(() => undefined);
+  const recs = Object.values((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a.spawnedAt ?? 0) - (b.spawnedAt ?? 0));
+  const out: any[] = [];
+  for (const r of recs) {
+    if (r.deletedAt) continue;
+    const c = await getSession(agent, String(r.sessionId));
+    if (c && (await c.agent(context).catch(() => undefined))?.cwd === path) out.push(c);
+  }
+  return out;
 }
 /**
  * A new session moves into its worktree: the conversation's cwd becomes its path, meta.worktree is stored and the note
@@ -1603,6 +1686,24 @@ entryViews.register(SHELL_ENTRY_KIND, {
     });
   },
 });
+// Subagents (Stage 3.2h, src/subagents.ts): a spawn's card in the parent (item type "subagent": the child's name and
+// session; its status comes with the state's `subagents`), display-only, so its time is the data's own; and the parent's
+// batched report message (item "subagent-report": who reported what, the message's text folded under it).
+const REPORT_STATUSES: readonly ReportStatus[] = ["answered", "failed", "stopped"];
+entryViews.register(SUBAGENT_ENTRY_KIND, {
+  view: (entry, { items }) => {
+    const d = entry.data;
+    if (!d || typeof d.name !== "string" || typeof d.sessionId !== "string") return;
+    items.push({ type: "subagent", name: d.name, sessionId: d.sessionId, ...stamp(entry, d) });
+  },
+});
+entryViews.register(REPORT_ENTRY_KIND, {
+  view: (entry, { items, message, src }) => {
+    const reports = (Array.isArray(entry.data?.reports) ? entry.data.reports : []).slice(0, 50).filter((r: any) => typeof r?.name === "string")
+      .map((r: any) => ({ name: r.name, sessionId: String(r.sessionId ?? ""), status: REPORT_STATUSES.includes(r.status) ? r.status : "answered" }));
+    items.push({ type: "subagent-report", reports, text: textOf(message?.content), ...src });
+  },
+});
 /** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`. */
 export async function noteShell(conv: any, d: ShellData, timeoutMs?: number): Promise<void> {
   const model = d.context ? { model: [{ role: "user", content: [{ type: "text", text: shellMessage(d, timeoutMs) }], timestamp: d.at }] } : {};
@@ -1692,13 +1793,23 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
       sm.resends = [...(Array.isArray(sm.resends) ? sm.resends : []), { requestId: o.requestId, id: String(id) }].slice(-RESENDS_KEEP);
     }
   };
-  if (at !== undefined) return src.fork(at, { ownership: { kind: "ownerless" }, agent: { cwd: root.path, ...model }, init }, context);
+  // a subagent's branch is a top-level session (meta.parent is not copied): its restrictions, which live in its agent
+  // document (no subagent tool, the subagent's instructions: subagents.ts spawn), do not come along (Stage 3.2h)
+  const child = meta.parent ? childInstructions(String(meta.parent.name ?? "")) : undefined;
+  if (at !== undefined) return src.fork(at, { ownership: { kind: "ownerless" }, agent: { cwd: root.path, ...model, ...(child !== undefined ? { tools: null } : {}) }, init: async (tx: any, id: any) => {
+    await init(tx, id);
+    // the instructions as of the entry: cleared only when they are still the subagent's (a person's own stay)
+    if (child !== undefined) {
+      const a: any = await tx.doc(AgentDoc, id).catch(() => undefined);
+      if (a && a.instructions === child) await configure(tx, id, { instructions: null });
+    }
+  } }, context);
   const cur = await src.agent(context);
   return agent.harness.createConversation({
     ownership: { kind: "ownerless" },
     agent: {
       ...(cur?.model ? { model: cur.model } : {}), ...(cur?.thinkingLevel ? { thinkingLevel: cur.thinkingLevel } : {}),
-      ...(typeof cur?.instructions === "string" && cur.instructions ? { instructions: cur.instructions } : {}),
+      ...(typeof cur?.instructions === "string" && cur.instructions && cur.instructions !== child ? { instructions: cur.instructions } : {}),
       cwd: root.path, ...model,
     },
     init,
@@ -1885,6 +1996,7 @@ export function searchText(item: any): string {
   }
   if (item?.type === "note") return [s(item.summary), s(item.handoff)].filter(Boolean).join("\n");
   if (item?.type === "shell") return [s(item.command), s(item.output)].filter(Boolean).join("\n"); // (Stage 3.1c)
+  if (item?.type === "subagent-report") return s(item.text); // (Stage 3.2h)
   return "";
 }
 export type SearchMatch = { entryId: number; type: string; n: number; snippet: string; from: number; len: number; at?: number; name?: string };
@@ -2503,6 +2615,8 @@ export function clipItems(items: any[]) {
     // a command's card (Stage 3.1c) the same way, marked clipped (its own truncated: run() kept only the end); GET
     // /shell/<entryId> has all that was kept
     else if (item.type === "shell" && typeof item.output === "string" && item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.clipped = true; }
+    // subagents' reports (Stage 3.2h) keep their start: the children's sessions hold the whole answers
+    else if (item.type === "subagent-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
     else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change

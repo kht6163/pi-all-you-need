@@ -1,0 +1,343 @@
+// Subagents (Stage 3.2h, src/subagents.ts, src/features/subagents.ts), end to end over HTTP with the stub model: spawn
+// makes a real piayn session (meta.parent, the parent's project, folder and model, thinking no higher, no worktree of
+// its own), its answer reaches the parent as one report message (several children's answers batched into one), the
+// spawn card and the state's subagents / subagentOf fields, message / stop / list, the cap of 8, no tool in a child,
+// the "subagents" switch, the session list (left out, ?all=1), deletes (a parent takes its children; a running child's
+// delete is reported stopped), the parent's Stop leaving its children running, a parent working in a worktree (the child
+// works there too; the worktree stays the parent's), masking of reports, a restart while a child works (the report
+// arrives once), a "!" command in the parent holding a report back (send gate), Remove worktree refused while children
+// work in it, a fork or resend of a child being a top-level session, and the pure helpers. Run:
+//   bun test tests/subagents.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, reportText, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { client, type Client } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-subagents-");
+const fakeHome = join(tmp, "fake-home");
+mkdirSync(fakeHome, { recursive: true });
+const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET };
+const home = join(tmp, "home");
+let srv: Srv, c: Client;
+beforeAll(async () => {
+  srv = await startServer({ home, seedProject: true, env: ENV });
+  c = client(srv.base);
+});
+afterAll(async () => { await srv?.stop(); });
+
+const spawnArgs = (name: string, message: string, extra: Record<string, unknown> = {}) => ({ action: "spawn", name, message, ...extra });
+const toolMsg = (args: unknown) => `STUB_TOOL:subagent ${JSON.stringify(args)}`;
+const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+/** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
+async function until<T>(id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
+  const end = Date.now() + ms;
+  let st: any;
+  for (;;) {
+    st = await state(id);
+    const v = pick(st);
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1200)}`);
+    await Bun.sleep(20);
+  }
+}
+const reports = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report");
+const newSession = async (body: Record<string, unknown> = {}) => {
+  const r = await c.post("/api/sessions", { projectId: TEST_PROJECT, ...body });
+  expect(r.status).toBe(201);
+  return String(r.j.id);
+};
+const send = async (id: string, text: string) => { const r = await c.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
+/** The parent spawns `name` with `message` and waits until its tool card is done; the child's id. */
+async function spawn(parent: string, name: string, message: string, extra: Record<string, unknown> = {}): Promise<string> {
+  await send(parent, toolMsg(spawnArgs(name, message, extra)));
+  return until(parent, (st) => !st.busy && (st.subagents ?? []).find((s: any) => s.name === name)?.id);
+}
+const lastTool = (st: any) => [...(st.items ?? [])].reverse().find((x: any) => x.type === "tool");
+/** Runs one subagent tool call in `parent` and returns its tool card once done. */
+async function call(parent: string, args: unknown) {
+  const before = (await state(parent)).items.filter((x: any) => x.type === "tool").length;
+  await send(parent, toolMsg(args));
+  return until(parent, (st) => { const t = st.items.filter((x: any) => x.type === "tool"); return !st.busy && t.length > before && t[t.length - 1].status !== "pending" && t[t.length - 1].status !== "running" ? t[t.length - 1] : undefined; });
+}
+
+describe("the pure parts", () => {
+  test("names, statuses, report texts, why a child did not answer, model failures", () => {
+    expect(["helper", "test-runner", "a1", "9-x"].every((n) => SUBAGENT_NAME.test(n))).toBe(true);
+    expect(["", "Helper", "-x", "a b", "x".repeat(41), "ü"].some((n) => SUBAGENT_NAME.test(n))).toBe(false);
+    const rec = { sessionId: "5", reported: [], spawnedAt: 1 };
+    expect([childStatus(rec, { deleted: true, busy: true }), childStatus(rec, { deleted: false, busy: true }), childStatus({ ...rec, status: "failed" }, { deleted: false, busy: false }), childStatus({ ...rec, status: "stopped" }, { deleted: false, busy: false }), childStatus({ ...rec, status: "answered" }, { deleted: false, busy: false })])
+      .toEqual(["deleted", "working", "failed", "stopped", "idle"]);
+    expect(reportText({ name: "a", status: "answered", answer: "done" })).toBe("[subagent a answered, no reply needed] done");
+    expect(reportText({ name: "a", status: "answered", answer: "x".repeat(MAX_REPORT + 5) })).toEndWith("x\n… (cut: the rest is in its session)");
+    expect(reportText({ name: "a", status: "stopped" })).toBe("[subagent a was stopped and did not answer]");
+    expect(reportText({ name: "a", status: "failed", why: "boom", modelFailed: true })).toBe(`[subagent a failed: boom] ${MODEL_FAILED}`);
+    expect([whyUnanswered("aborted", undefined), whyUnanswered("no_model", undefined), whyUnanswered("model_error", "bad ]\n request")]).toEqual(["it was stopped", "its model is not available here", "bad ) request"]);
+    expect(whyUnanswered("model_error", `key ${STUB_SECRET}`)).toContain(STUB_SECRET); // (only known secrets: the server registers its own)
+    expect([modelFailure("no_model", undefined), modelFailure("model_error", "401 Unauthorized"), modelFailure("model_error", "context too long"), modelFailure("aborted", "quota")]).toEqual([true, true, false, false]);
+    expect(MAX_CHILDREN).toBe(8);
+  });
+});
+
+describe("over HTTP (stub server)", () => {
+  test("spawn: a real session (parent link, project, folder, model, no worktree); its answer comes back as a report; the card and the state", async () => {
+    const parent = await newSession();
+    const child = await spawn(parent, "helper", "STUB_CWD", { thinking: "high" });
+    // the parent's transcript: the tool's card, the spawn card, then (a moment later) one report message
+    const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);
+    const card = st.items.find((x: any) => x.type === "subagent");
+    expect(card).toMatchObject({ type: "subagent", name: "helper", sessionId: child });
+    expect(typeof card.entryId).toBe("number");
+    const tool = st.items.find((x: any) => x.type === "tool" && x.name === "subagent");
+    expect(tool.output).toBe(`Started helper (session ${child}) on piayn-stub/stub, thinking at off: no higher than yours. Its answer comes back to you as a message; do not poll.`);
+    const rep = reports(st)[0];
+    const cwd = realpathSync(join(home, "workspace"));
+    expect(rep).toMatchObject({ reports: [{ name: "helper", sessionId: child, status: "answered" }], text: `[subagent helper answered, no reply needed] cwd=${cwd}` });
+    // the parent's model read the report (the stub echoes it), after the report in the transcript
+    expect(st.items[st.items.length - 1]).toMatchObject({ type: "assistant", text: `stub reply: [subagent helper answered, no reply needed] cwd=${cwd}` });
+    expect(st.subagents).toEqual([{ name: "helper", id: child, status: "idle", asked: "STUB_CWD", askedAt: expect.any(Number), answeredAt: expect.any(Number) }]);
+    // the child: a session of the same project, linked to its parent, on its model, thinking no higher (off), no worktree
+    const cs = await state(child);
+    expect([cs.projectId, cs.model, cs.thinking, cs.worktree, cs.subagentOf]).toEqual([TEST_PROJECT, "piayn-stub/stub", "off", undefined, { sessionId: parent, name: "helper", title: expect.any(String), ownTitle: "helper", gone: false }]);
+    expect(cs.items.find((x: any) => x.type === "user").text).toBe("STUB_CWD");
+    expect((await c.get(`/api/sessions/${child}/model`)).j).toMatchObject({ model: { provider: "piayn-stub", modelId: "stub" }, modelSet: true });
+    expect((await c.get(`/api/sessions/${child}/instructions`)).j.text).toContain('You are the subagent "helper"');
+    // a report is no message of the user's: not offered for a resend, and no row of its own
+    expect((await c.post(`/api/sessions/${parent}/resend`, { entryId: rep.entryId })).j.code).toBe("not_resendable");
+    expect(srv.log()).toContain(`session ${parent}: subagent helper started as session ${child} (piayn-stub/stub, thinking off)`);
+    // the export has the report the model read (Stage 3.2h, export.ts reportMarkdown)
+    const md = await (await fetch(`${srv.base}/api/sessions/${parent}/export`)).text();
+    expect(md).toContain(`**Subagent reports** _(helper answered)_\n\n\`\`\`\n[subagent helper answered, no reply needed] cwd=${cwd}\n\`\`\``);
+  }, 30_000);
+
+  test("the session list leaves children out (?all=1 lists them); the child is openable by id", async () => {
+    const parent = await newSession();
+    const child = await spawn(parent, "lister", "hello");
+    const ids = (r: any) => r.j.sessions.map((s: any) => s.id);
+    expect(ids(await c.get("/api/sessions"))).toContain(parent);
+    expect(ids(await c.get("/api/sessions"))).not.toContain(child);
+    expect(ids(await c.get(`/api/sessions?project=${TEST_PROJECT}`))).not.toContain(child);
+    expect(ids(await c.get("/api/sessions?all=1"))).toEqual(expect.arrayContaining([parent, child]));
+    expect((await c.get(`/api/sessions/${child}/state`)).status).toBe(200);
+    // archived: still not in the archived list (unless all)
+    await c.post(`/api/sessions/${child}/archive`, { archived: true });
+    expect(ids(await c.get("/api/sessions?archived=1"))).not.toContain(child);
+    expect(ids(await c.get("/api/sessions?archived=1&all=1"))).toContain(child);
+    // the project's counts include it (a project delete deletes it too)
+    expect((await c.get("/api/projects")).j.projects.find((p: any) => p.id === TEST_PROJECT)).toBeDefined();
+  }, 30_000);
+
+  test("children that answer together reach the parent as ONE message; list, message and stop actions", async () => {
+    const parent = await newSession();
+    // two spawns and a bash call in one answer: both children answer while the parent's tool round still runs
+    await send(parent, `STUB_CALLS:${JSON.stringify([["subagent", spawnArgs("one", "first job")], ["subagent", spawnArgs("two", "second job")], ["bash", { command: `sleep 1.${TAG}`, timeout: 30 }]])}`);
+    const st = await until(parent, (s) => !s.busy && reports(s).length >= 1 && s);
+    await Bun.sleep(300);
+    const after = await state(parent);
+    expect(reports(after).map((r: any) => r.reports.map((x: any) => x.name).sort())).toEqual([["one", "two"]]);
+    expect(reports(after)[0].text).toContain("[subagent one answered, no reply needed] stub reply: first job");
+    expect(reports(after)[0].text).toContain("[subagent two answered, no reply needed] stub reply: second job");
+    expect(st.subagents.map((s: any) => s.name)).toEqual(["one", "two"]);
+    // list
+    let t = await call(parent, { action: "list" });
+    expect(t.output).toMatch(/^one \(session \d+\): idle\ntwo \(session \d+\): idle$/);
+    // message: more work, reported again
+    t = await call(parent, { action: "message", name: "one", message: "more work" });
+    expect(t.output).toBe("Sent to one. Its answer comes back to you as a message; do not poll.");
+    await until(parent, (s) => !s.busy && reports(s).some((r: any) => r.text.includes("stub reply: more work")));
+    // errors the model sees
+    expect((await call(parent, { action: "message", name: "nobody", message: "x" })).output).toBe("No subagent named nobody.");
+    expect((await call(parent, { action: "spawn", name: "one", message: "x" })).output).toBe("one exists already; use message to give it more work.");
+    expect((await call(parent, { action: "spawn", name: "Bad Name", message: "x" })).output).toStartWith("spawn needs a name");
+    expect((await call(parent, { action: "spawn", name: "three", message: "  " })).output).toBe("spawn needs a message.");
+    // stop: a child at work is stopped; the parent hears it did not answer
+    const one = st.subagents[0].id;
+    t = await call(parent, { action: "message", name: "one", message: `STUB_BASH:sleep 30.${TAG}` });
+    await until(one, (s) => s.busy);
+    expect((await state(parent)).subagents[0].status).toBe("working");
+    t = await call(parent, { action: "stop", name: "one" });
+    expect(t.output).toBe("Stopped one. Its current work is aborted; message it to give it more.");
+    await until(parent, (s) => !s.busy && reports(s).some((r: any) => r.reports[0]?.status === "stopped"));
+    expect((await state(one)).busy).toBe(false);
+    expect(lastTool(await state(one))).toMatchObject({ name: "bash", status: "aborted" }); // its command was stopped
+    expect((await state(parent)).subagents[0].status).toBe("stopped");
+  }, 60_000);
+
+  test("at most 8 live children; a deleted one frees its place (and its name)", async () => {
+    const parent = await newSession();
+    const names = Array.from({ length: MAX_CHILDREN + 1 }, (_, i) => `c${i}`);
+    await send(parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", spawnArgs(n, `job ${n}`)]))}`);
+    const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === MAX_CHILDREN && s);
+    const tools = st.items.filter((x: any) => x.type === "tool");
+    expect(tools[MAX_CHILDREN].output).toBe(`You have ${MAX_CHILDREN} subagents already, the most at once. Message one of them, or stop and finish with fewer.`);
+    expect(tools.slice(0, MAX_CHILDREN).every((t: any) => t.output.startsWith("Started c"))).toBe(true);
+    // a child deleted by the user: marked deleted in the parent, its place free again
+    const c0 = st.subagents[0].id;
+    expect((await c.post(`/api/sessions/${c0}/delete`, {})).status).toBe(200);
+    await until(parent, (s) => s.subagents[0].status === "deleted");
+    const again = await spawn(parent, "c0", "back again");
+    expect(again).not.toBe(c0);
+    await until(parent, (s) => !s.busy && reports(s).some((r: any) => r.text.includes("stub reply: back again")));
+  }, 60_000);
+
+  test("a child has no subagent tool; the switch takes the tool out of the parent and puts it back", async () => {
+    const parent = await newSession();
+    const child = await spawn(parent, "nested", "STUB_TOOLS");
+    const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);
+    expect(reports(st)[0].text).toBe("[subagent nested answered, no reply needed] tools=read,write,edit,bash,remember codemode=no");
+    // the user typing in the child: still no tool (its model is kept too)
+    await send(child, "STUB_TOOLS");
+    await until(child, (s) => !s.busy && s.items[s.items.length - 1]?.text === "tools=read,write,edit,bash,remember codemode=no");
+    await send(child, toolMsg(spawnArgs("deeper", "x")));
+    const deeper = await until(child, (s) => !s.busy && lastTool(s)?.status !== "pending" && lastTool(s));
+    expect(deeper.status).toBe("error");
+    // the switch
+    const ask = async (id: string) => { await send(id, "STUB_TOOLS"); return until(id, (s) => !s.busy && String(s.items[s.items.length - 1]?.text ?? "").startsWith("tools=") && s.items[s.items.length - 1].text); };
+    expect(await ask(parent)).toContain(",subagent ");
+    let r = await c.post("/api/extensions", { id: "subagents", on: false });
+    expect([r.status, r.j.extension]).toEqual([200, { id: "subagents", on: false, default: true, set: true }]);
+    expect(await ask(parent)).toBe("tools=read,write,edit,bash,remember codemode=no");
+    r = await c.post("/api/extensions", { id: "subagents", on: null });
+    expect(await ask(parent)).toBe("tools=read,write,edit,bash,remember,subagent codemode=no");
+  }, 60_000);
+
+  test("the section lists a parent's live children (none: no section); a child's section is none", async () => {
+    const parent = await newSession();
+    const ask = async (id: string) => { await send(id, "STUB_SECTION:subagents"); return until(id, (s) => !s.busy && String(s.items[s.items.length - 1]?.text ?? "").startsWith("subagents=") && s.items[s.items.length - 1].text); };
+    expect(await ask(parent)).toBe("subagents=(none)");
+    const child = await spawn(parent, "sec", "STUB_SECTION:subagents");
+    await until(parent, (s) => !s.busy && reports(s).length === 1);
+    expect(reports(await state(parent))[0].text).toBe("[subagent sec answered, no reply needed] subagents=(none)");
+    expect(await ask(parent)).toBe(`subagents=Your subagents (the subagent tool's list action says which work now): sec (session ${child}).`);
+  }, 60_000);
+
+  test("the parent's Stop leaves its children working; deleting the parent deletes them; a running child's delete reports it stopped", async () => {
+    const parent = await newSession();
+    const child = await spawn(parent, "worker", `STUB_BASH:sleep 1.5${TAG}; echo worked`);
+    await until(child, (s) => s.busy);
+    expect((await c.post(`/api/sessions/${parent}/abort`, {})).status).toBe(200);
+    await Bun.sleep(200);
+    expect((await state(child)).busy).toBe(true);
+    await until(parent, (s) => !s.busy && reports(s).some((r: any) => r.text.includes("worked")), 20_000);
+    // a running child deleted: its parent hears it stopped
+    const other = await spawn(parent, "doomed", `STUB_BASH:sleep 30.${TAG}`);
+    await until(other, (s) => s.busy);
+    expect((await c.post(`/api/sessions/${other}/delete`, {})).status).toBe(200);
+    await until(parent, (s) => !s.busy && reports(s).some((r: any) => r.reports.some((x: any) => x.name === "doomed" && x.status === "stopped")));
+    expect((await state(parent)).subagents.find((s: any) => s.name === "doomed").status).toBe("deleted");
+    // the parent deleted: its children go too
+    expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
+    expect((await c.get(`/api/sessions/${child}/state`)).status).toBe(404);
+    expect(srv.log()).toContain(`session ${child} deleted (a subagent of deleted session ${parent})`);
+    // the child's open link: its parent is gone
+  }, 60_000);
+
+  test("a \"!\" command in the parent holds a report back until it ends (the send gate, not a retry)", async () => {
+    const parent = await newSession();
+    // the child answers while the parent's command runs: the courier's send waits for the gate (agent.ts sendInto)
+    const child = await spawn(parent, "gated", `STUB_BASH:sleep 0.6${TAG}; echo gated-done`);
+    const sh = await c.post(`/api/sessions/${parent}/shell`, { command: `sleep 1.5${TAG}` });
+    expect(sh.status).toBe(202);
+    await until(child, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant" && !x.live));
+    const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s, 20_000);
+    const at = (type: string) => st.items.findIndex((x: any) => x.type === type);
+    expect(at("shell")).toBeGreaterThan(-1);
+    expect(at("subagent-report")).toBeGreaterThan(at("shell"));
+    expect(st.items[at("shell")].status).not.toBe("running");
+    expect(reports(st)[0].text).toContain("gated-done");
+    // delivered when the command ended, not by the courier's retry after a refusal
+    expect(srv.log()).not.toContain(`subagent reports of session ${parent} wait`);
+  }, 30_000);
+
+  test("a fork or a resend of a child is a top-level session: listed, with the subagent tool and no subagent instructions", async () => {
+    const parent = await newSession();
+    const child = await spawn(parent, "forkme", "hello there");
+    const cs = await until(child, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant") && s);
+    const answer = cs.items.find((x: any) => x.type === "assistant").entryId, first = cs.items.find((x: any) => x.type === "user").entryId;
+    const fork = await c.post(`/api/sessions/${child}/fork`, { entryId: answer });
+    expect(fork.status).toBe(201);
+    const resend = await c.post(`/api/sessions/${child}/resend`, { entryId: first });
+    expect(resend.status).toBe(201);
+    const listed = (await c.get("/api/sessions")).j.sessions.map((s: any) => s.id);
+    for (const id of [String(fork.j.id), String(resend.j.id)]) {
+      expect([id, listed.includes(id)]).toEqual([id, true]);
+      expect((await state(id)).subagentOf).toBeUndefined();
+      expect((await c.get(`/api/sessions/${id}/instructions`)).j.text).toBe("");
+      await until(id, (s) => !s.busy);
+      await send(id, "STUB_TOOLS");
+      expect(await until(id, (s) => !s.busy && String(s.items[s.items.length - 1]?.text ?? "").startsWith("tools=") && s.items[s.items.length - 1].text)).toContain(",subagent ");
+    }
+    // the child itself keeps its restrictions
+    expect((await c.get(`/api/sessions/${child}/instructions`)).j.text).toContain('You are the subagent "forkme"');
+  }, 60_000);
+
+  test("a child's answer is masked in the report", async () => {
+    const parent = await newSession();
+    await spawn(parent, "leaky", "STUB_SECRET");
+    const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);
+    expect(JSON.stringify(st)).not.toContain(STUB_SECRET);
+    expect(reports(st)[0].text).toContain("[REDACTED]");
+  }, 30_000);
+
+  test("a parent in a worktree: the child works in it; the worktree stays the parent's", async () => {
+    if (!Bun.which("git")) return;
+    // a git project of its own
+    const proj = join(tmp, "gitproj");
+    mkdirSync(proj, { recursive: true });
+    const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...a], { cwd: proj, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode !== 0) throw new Error(r.stderr.toString()); };
+    git("init");
+    writeFileSync(join(proj, "a.txt"), "a\n");
+    git("add", "."); git("commit", "-m", "init");
+    const pr = await c.post("/api/projects", { path: proj });
+    expect(pr.status).toBe(201);
+    const pid = pr.j.id;
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
+    expect(r.status).toBe(201);
+    const parent = String(r.j.id), branch = r.j.worktree.branch;
+    const child = await spawn(parent, "wt", "STUB_CWD");
+    const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);
+    const wtPath = join(realpathSync(proj), ".piayn", "worktrees", parent);
+    expect(reports(st)[0].text).toBe(`[subagent wt answered, no reply needed] cwd=${wtPath}`);
+    // the child's state shows the parent's branch; its "Remove worktree" finds none of its own
+    expect((await state(child)).worktree).toEqual({ branch });
+    expect((await c.call(`/api/sessions/${child}/worktree`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j.code).toBe("no_worktree");
+    // Remove worktree on the parent: refused while a child works in it (its folder would go under it)
+    const rm = await c.call(`/api/sessions/${parent}/worktree`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
+    expect([rm.status, rm.j.code, rm.j.params]).toEqual([409, "subagents_in_worktree", { count: 1 }]);
+    expect(existsSync(wtPath)).toBe(true);
+    // the child deleted: the worktree stays
+    expect((await c.post(`/api/sessions/${child}/delete`, {})).status).toBe(200);
+    expect(existsSync(wtPath)).toBe(true);
+    // the parent deleted: the worktree goes with it
+    expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
+    for (let i = 0; i < 100 && existsSync(wtPath); i++) await Bun.sleep(20);
+    expect(existsSync(wtPath)).toBe(false);
+  }, 60_000);
+});
+
+describe("a restart while a child works", () => {
+  test("the report arrives once, after the restart", async () => {
+    const h2 = join(tmp, "home-restart");
+    let s2 = await startServer({ home: h2, seedProject: true, env: ENV });
+    try {
+      let c2 = client(s2.base);
+      const parent = String((await c2.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(spawnArgs("slow", "STUB_LONG:400")) });
+      const wait = async (cl: Client, id: string, pick: (s: any) => any, ms = 20_000) => { const end = Date.now() + ms; for (;;) { const s = (await cl.get(`/api/sessions/${id}/state`)).j; const v = pick(s); if (v) return v; if (Date.now() > end) throw new Error(JSON.stringify(s).slice(-800)); await Bun.sleep(20); } };
+      const child = await wait(c2, parent, (s) => (s.subagents ?? [])[0]?.id);
+      await wait(c2, child, (s) => s.busy && s.items.some((x: any) => x.type === "assistant" && x.live));
+      await s2.stop();
+      s2 = await startServer({ home: h2, env: ENV });
+      c2 = client(s2.base);
+      const st = await wait(c2, parent, (s) => !s.busy && reports(s).length >= 1 && s, 30_000);
+      await Bun.sleep(500);
+      const after = (await c2.get(`/api/sessions/${parent}/state`)).j;
+      expect(reports(after).length).toBe(1);
+      expect(reports(st)[0].text).toStartWith("[subagent slow answered, no reply needed] w1 w2");
+    } finally { await s2.stop(); }
+  }, 90_000);
+});

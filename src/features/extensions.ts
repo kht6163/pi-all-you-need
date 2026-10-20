@@ -15,6 +15,7 @@
  * Orders (the list's order in Settings > Extensions; a new switch takes a free number):
  *   context-files 10, memory 20 (src/memory.ts, Stage 3.1b).
  *   webhooks 30 (src/webhooks.ts, Stage 3.2g).
+ *   subagents 40 (src/subagents.ts, Stage 3.2h).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
  * tool) registers onChange(fn) on the settings (Stage 3.1b).
  *

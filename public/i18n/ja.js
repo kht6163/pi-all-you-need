@@ -1110,6 +1110,37 @@
     "flow.answered": "入力済み",
     "flow.secret_hint": "この値はサーバーにだけ保存され、再表示されません",
 
+    // ---- subagents
+    // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
+    // parent line; the "subagents" switch in Settings > Extensions
+    "sa.card": "サブエージェント {name}",
+    "sa.open": "開く",
+    "sa.openTitle": "サブエージェントのセッションを開く",
+    "sa.status.working": "作業中",
+    "sa.status.idle": "待機",
+    "sa.status.failed": "失敗",
+    "sa.status.stopped": "停止済み",
+    "sa.status.deleted": "削除済み",
+    "sa.asked": "依頼: {text}",
+    "sa.report": "{count, plural, other {サブエージェントの報告 # 件}}",
+    "sa.reportStatus.answered": "回答",
+    "sa.reportStatus.failed": "失敗",
+    "sa.reportStatus.stopped": "停止",
+    "sa.reportCut": "冒頭だけを表示しています。残りはサブエージェントのセッションにあります",
+    "sa.chip": "{count, plural, other {サブエージェント # 件}}",
+    "sa.chipWorking": "{count} 件中 {working} 件が作業中",
+    "sa.chipTitle": "このセッションのサブエージェント",
+    "sa.parent": "サブエージェント「{name}」· 親: {title}",
+    "sa.parentGone": "サブエージェント「{name}」: これを始めたセッションは削除されました",
+    "sa.list": "サブエージェント",
+    "sa.listLabel": "このセッションのサブエージェント",
+    "sa.close": "閉じる",
+    "sa.none": "このセッションにサブエージェントはありません",
+    "sa.menu": "サブエージェント",
+    "err.subagents_in_worktree": "{count, plural, other {このセッションのサブエージェント # 件}}がワークツリーで作業しています。先に削除してください",
+    "ext.subagents.title": "サブエージェント",
+    "ext.subagents.desc": "エージェントが subagent ツールで同じプロジェクトにバックグラウンドの補助セッションを始められます。回答はエージェントに戻ります。オフにするとツールが外れます（実行中のサブエージェントは報告を続けます）。",
+
     // ---- thinking
     // thinking levels
     "think.off": "オフ",

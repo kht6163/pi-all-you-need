@@ -457,6 +457,7 @@ export function responseSpeed(message: any): ResponseSpeed | undefined {
 // Stub model for tests (PIAYN_STUB=1): no network, deterministic replies driven by the last message.
 //   "STUB_BASH:<cmd>"  -> calls bash with <cmd>, then summarizes the result
 //   "STUB_TOOL:<name> <json args>" -> calls any tool (read/write/edit) with those arguments
+//   "STUB_CALLS:<json [[name, args], ...]>" -> one answer that calls several tools at once (Stage 3.2h: subagents spawned together)
 //   "STUB_READ_EDIT:<path>" -> read, then edit the first line exactly as the read result showed it
 //   "STUB_LONG:<n>"    -> streams n numbered words (paced)
 //   "STUB_SECRET"      -> streams text containing $PIAYN_STUB_SECRET and a fake key, split across chunks
@@ -529,6 +530,8 @@ function stubReply(context: any, options?: any) {
     const args = JSON.parse(stool[2].split("@STUB_SECRET@").join(JSON.stringify(process.env.PIAYN_STUB_SECRET ?? "").slice(1, -1)));
     return fauxAssistantMessage(fauxToolCall(stool[1], args), { stopReason: "toolUse" });
   }
+  const calls = /^STUB_CALLS:([\s\S]+)$/.exec(input.trim());
+  if (calls) return fauxAssistantMessage((JSON.parse(calls[1]) as [string, any][]).map(([name, args]) => fauxToolCall(name, args)), { stopReason: "toolUse" });
   const tool = /^STUB_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
   if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
   const long = /^STUB_LONG:(\d+)$/.exec(input.trim());

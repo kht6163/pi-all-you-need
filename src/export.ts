@@ -90,6 +90,15 @@ function shellMarkdown(item: any): string {
   return lines.join("\n");
 }
 
+/**
+ * Subagents' reports to the session (Stage 3.2h, item type "subagent-report"): who reported how, then the message the
+ * agent read. (A spawn's card, item "subagent", is display-only and left out, as the tool call says it.)
+ */
+function reportMarkdown(item: any): string {
+  const who = (Array.isArray(item.reports) ? item.reports : []).map((r: any) => `${String(r?.name ?? "")} ${String(r?.status ?? "")}`).join(", ");
+  return [`**Subagent reports**${who ? ` _(${who})_` : ""}`, "", fence(clipped(String(item.text ?? "")))].join("\n");
+}
+
 export function transcriptMarkdown(input: ExportInput): string {
   const when = input.exportedAt.toISOString().slice(0, 16).replace("T", " ");
   const sections: string[] = [
@@ -109,6 +118,7 @@ export function transcriptMarkdown(input: ExportInput): string {
     }
     if (item?.type === "user") sections.push(userMarkdown(item));
     else if (item?.type === "shell") sections.push(shellMarkdown(item));
+    else if (item?.type === "subagent-report") sections.push(reportMarkdown(item));
     else if (item?.type === "note") {
       // notes about the answer (an error, a cut-off) stay under its heading
       sections.push(noteMarkdown(item));

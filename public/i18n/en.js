@@ -1110,6 +1110,37 @@
     "flow.answered": "Answered",
     "flow.secret_hint": "Stored only on the server and never shown again",
 
+    // ---- subagents
+    // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
+    // parent line; the "subagents" switch in Settings > Extensions
+    "sa.card": "Subagent {name}",
+    "sa.open": "Open",
+    "sa.openTitle": "Open the subagent's session",
+    "sa.status.working": "Working",
+    "sa.status.idle": "Idle",
+    "sa.status.failed": "Failed",
+    "sa.status.stopped": "Stopped",
+    "sa.status.deleted": "Deleted",
+    "sa.asked": "Asked: {text}",
+    "sa.report": "{count, plural, one {# subagent report} other {# subagent reports}}",
+    "sa.reportStatus.answered": "answered",
+    "sa.reportStatus.failed": "failed",
+    "sa.reportStatus.stopped": "stopped",
+    "sa.reportCut": "Only the start is shown; the subagents' sessions have the rest",
+    "sa.chip": "{count, plural, one {# subagent} other {# subagents}}",
+    "sa.chipWorking": "{working} of {count} working",
+    "sa.chipTitle": "This session's subagents",
+    "sa.parent": "Subagent “{name}” of {title}",
+    "sa.parentGone": "Subagent “{name}”; the session that started it was deleted",
+    "sa.list": "Subagents",
+    "sa.listLabel": "This session's subagents",
+    "sa.close": "Close",
+    "sa.none": "This session has no subagents",
+    "sa.menu": "Subagents",
+    "err.subagents_in_worktree": "{count, plural, one {# subagent of this session works} other {# subagents of this session work}} in its worktree: delete them first",
+    "ext.subagents.title": "Subagents",
+    "ext.subagents.desc": "The agent can start background helper sessions in the same project with the subagent tool; their answers come back to it. Off: the tool is taken away (running subagents still report).",
+
     // ---- thinking
     // thinking levels
     "think.off": "Off",

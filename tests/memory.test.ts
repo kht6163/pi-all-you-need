@@ -229,11 +229,13 @@ describe("over HTTP (stub server)", () => {
     return (await waitReply(c, id, want)).text;
   };
   const section = (id: string) => ask(id, "STUB_SECTION:memory", "memory=");
+  /** The offered tools without later features' own (Stage 3.2h: subagent): this file checks remember's place. */
+  const tools = (t: string) => t.replace(/,subagent\b/g, "");
   const remember = async (id: string, text: string) => (await runTools(c, id, `STUB_TOOL:remember ${JSON.stringify({ text })}`))[0];
   const notes = async (pid = TEST_PROJECT) => (await c.get(`/api/memory/${pid}`)).j.notes;
 
   test("a proposal waits (not in the prompt, counted in the state); approve puts it in; edit, reject, delete, add", async () => {
-    expect(await ask(sid, "STUB_TOOLS", "tools=")).toBe("tools=read,write,edit,bash,remember codemode=no");
+    expect(tools(await ask(sid, "STUB_TOOLS", "tools="))).toBe("tools=read,write,edit,bash,remember codemode=no");
     expect((await c.get(`/api/sessions/${sid}/state`)).j.memory).toBeUndefined(); // no notes: no key
     const t = await remember(sid, "Run the tests with bun test.");
     expect(t.status).toBe("done");
@@ -323,12 +325,12 @@ describe("over HTTP (stub server)", () => {
   test("the memory switch: off takes the tool and the section out (running session), notes kept; on brings them back", async () => {
     let r = await c.post("/api/extensions", { id: "memory", on: false });
     expect([r.status, r.j.extension]).toEqual([200, { id: "memory", on: false, default: true, set: true }]);
-    expect(await ask(sid, "STUB_TOOLS", "tools=")).toBe("tools=read,write,edit,bash codemode=no");
+    expect(tools(await ask(sid, "STUB_TOOLS", "tools="))).toBe("tools=read,write,edit,bash codemode=no");
     expect(await section(sid)).toBe("memory=(none)");
     r = await c.get(`/api/memory/${TEST_PROJECT}`);
     expect([r.j.enabled, r.j.notes.length > 0]).toEqual([false, true]);
     await c.post("/api/extensions", { id: "memory", on: null });
-    expect(await ask(sid, "STUB_TOOLS", "tools=")).toBe("tools=read,write,edit,bash,remember codemode=no");
+    expect(tools(await ask(sid, "STUB_TOOLS", "tools="))).toBe("tools=read,write,edit,bash,remember codemode=no");
     expect(await section(sid)).toContain("- [1] Run the tests");
   }, 60000);
 

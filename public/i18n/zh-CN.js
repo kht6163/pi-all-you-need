@@ -1111,6 +1111,37 @@
     "flow.answered": "已填写",
     "flow.secret_hint": "此值仅保存在服务器上，不会再次显示",
 
+    // ---- subagents
+    // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
+    // parent line; the "subagents" switch in Settings > Extensions
+    "sa.card": "子代理 {name}",
+    "sa.open": "打开",
+    "sa.openTitle": "打开子代理的会话",
+    "sa.status.working": "工作中",
+    "sa.status.idle": "空闲",
+    "sa.status.failed": "失败",
+    "sa.status.stopped": "已停止",
+    "sa.status.deleted": "已删除",
+    "sa.asked": "请求：{text}",
+    "sa.report": "{count, plural, other {# 个子代理报告}}",
+    "sa.reportStatus.answered": "已回答",
+    "sa.reportStatus.failed": "失败",
+    "sa.reportStatus.stopped": "已停止",
+    "sa.reportCut": "只显示开头；其余内容在子代理的会话中",
+    "sa.chip": "{count, plural, other {# 个子代理}}",
+    "sa.chipWorking": "{count} 个中 {working} 个工作中",
+    "sa.chipTitle": "此会话的子代理",
+    "sa.parent": "子代理“{name}” · 来自 {title}",
+    "sa.parentGone": "子代理“{name}”：启动它的会话已删除",
+    "sa.list": "子代理",
+    "sa.listLabel": "此会话的子代理",
+    "sa.close": "关闭",
+    "sa.none": "此会话没有子代理",
+    "sa.menu": "子代理",
+    "err.subagents_in_worktree": "{count, plural, other {此会话的 # 个子代理}}正在其工作树中工作：请先删除它们",
+    "ext.subagents.title": "子代理",
+    "ext.subagents.desc": "代理可以用 subagent 工具在同一项目中启动后台辅助会话；它们的回答会返回给代理。关闭后工具会被移除（正在运行的子代理仍会报告）。",
+
     // ---- thinking
     // thinking levels
     "think.off": "关闭",

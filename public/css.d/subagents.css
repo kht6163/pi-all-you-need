@@ -1,0 +1,39 @@
+/* subagents (Stage 3.2h, public/app.d/subagents.js): a spawn's card, the reports card, the header pill, the child's
+   parent line (the fork line's looks), and the list (the branch picker's panel: .launcher, .ln-panel, .ln-list) */
+.sa-card{ max-width:100%; display:flex; flex-direction:column; gap:4px; padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); font-size:13px; min-width:0; }
+.sa-head{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.sa-head > .i{ width:15px; height:15px; flex:none; color:var(--accent); }
+.sa-label{ font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sa-open{ margin-left:auto; flex:none; color:var(--accent); text-decoration:underline; text-underline-offset:2px; padding:2px 4px; border-radius:var(--r-sm); }
+.sa-open:hover, .sa-open:focus-visible{ color:var(--fg); background:var(--surface-2); }
+.sa-asked, .sa-error{ margin:0; color:var(--fg-muted); overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.sa-error{ color:var(--danger); }
+.sa-badge{ color:var(--fg-muted); background:var(--surface-2); }
+.sa-badge[data-status=working]{ color:var(--accent); }
+.sa-badge[data-status=failed]{ color:var(--danger); background:var(--danger-soft); }
+.sa-badge[data-status=stopped]{ color:var(--warning); }
+.sa-badge[data-status=deleted]{ opacity:.7; text-decoration:line-through; }
+.sa-card[data-status=working] .sa-head > .i{ animation:spin 2s linear infinite; }
+.tool.sa-report .ti{ color:var(--accent); }
+.tool.sa-report .sa-report-title{ flex:none; }
+.tool.sa-report .sa-report-who{ font-family:inherit; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tool.sa-report .sa-report-who[data-status=failed]{ color:var(--danger); }
+.tool.sa-report .sa-report-who[data-status=stopped]{ color:var(--warning); }
+.tool.sa-report .tool-body .msg-time{ display:block; padding:2px var(--s-2); font-size:12px; color:var(--fg-subtle); text-align:right; }
+.tool.sa-report .sa-report-text{ white-space:pre-wrap; overflow-wrap:anywhere; }
+.sa-cut{ margin:0; padding:var(--s-2) var(--s-3); font-size:12px; color:var(--fg-muted); }
+.sa-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--accent); }
+.sa-chip .i{ width:12px; height:12px; flex:none; }
+.sa-chip:hover, .sa-chip:focus-visible{ color:var(--fg); }
+.sa-parent[hidden]{ display:none; }
+.sa-rows .sa-row{ list-style:none; }
+.sa-rows .sa-row > .i, .sa-rows .sa-row-link > .i{ width:15px; height:15px; flex:none; color:var(--fg-muted); }
+.sa-rows .sa-row:not(:has(a)){ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-2) var(--s-4); opacity:.7; }
+.sa-rows .sa-row-link{ display:flex; align-items:center; gap:var(--s-3); color:inherit; text-decoration:none; }
+.sa-rows .sa-row-link:focus-visible, .sa-rows .sa-row-link:hover{ background:var(--surface-2); outline:none; }
+.sa-rows .ln-detail{ white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+@media (max-width: 599px){ .sa-chip-text{ display:none; } .sa-chip{ padding:4px 6px; } .sa-card{ padding:var(--s-2); } }
+.sa-head .sa-more, .sa-parent-more{ width:28px; height:28px; flex:none; border-radius:var(--r-sm); }
+.sa-head .sa-label + .sa-more{ margin-left:auto; }
+.sa-more:hover, .sa-more:focus-visible, .sa-parent-more:hover, .sa-parent-more:focus-visible{ color:var(--fg); background:var(--surface-2); }
+.sa-head .sa-more .i, .sa-parent-more .i{ color:var(--fg-muted); width:15px; height:15px; }

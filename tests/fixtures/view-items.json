@@ -1116,6 +1116,66 @@
      }
     },
     {
+     "id": 160,
+     "kind": "piayn.subagent",
+     "data": {
+      "name": "helper",
+      "sessionId": "16",
+      "at": 1760000060000
+     }
+    },
+    {
+     "id": 161,
+     "kind": "piayn.subagent",
+     "data": {
+      "sessionId": "17"
+     }
+    },
+    {
+     "id": 162,
+     "kind": "piayn.subagent-report",
+     "data": {
+      "reports": [
+       {
+        "name": "helper",
+        "sessionId": "16",
+        "status": "answered"
+       },
+       {
+        "name": "other",
+        "sessionId": "17",
+        "status": "odd"
+       },
+       {
+        "status": "failed"
+       }
+      ]
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[subagent helper answered, no reply needed] done\n\n[subagent other failed: no]"
+        }
+       ],
+       "timestamp": 1760000061000
+      }
+     ]
+    },
+    {
+     "id": 163,
+     "kind": "piayn.subagent-report",
+     "model": [
+      {
+       "role": "user",
+       "content": "[subagent x was stopped and did not answer]",
+       "timestamp": 1760000062000
+      }
+     ]
+    },
+    {
      "id": 56,
      "kind": "pi.unknown-kind",
      "model": [
@@ -2182,6 +2242,38 @@
     "ms": 0,
     "output": "",
     "entryId": 64
+   },
+   {
+    "type": "subagent",
+    "name": "helper",
+    "sessionId": "16",
+    "entryId": 160,
+    "at": 1760000060000
+   },
+   {
+    "type": "subagent-report",
+    "reports": [
+     {
+      "name": "helper",
+      "sessionId": "16",
+      "status": "answered"
+     },
+     {
+      "name": "other",
+      "sessionId": "17",
+      "status": "answered"
+     }
+    ],
+    "text": "[subagent helper answered, no reply needed] done\n\n[subagent other failed: no]",
+    "entryId": 162,
+    "at": 1760000061000
+   },
+   {
+    "type": "subagent-report",
+    "reports": [],
+    "text": "[subagent x was stopped and did not answer]",
+    "entryId": 163,
+    "at": 1760000062000
    },
    {
     "type": "tool",

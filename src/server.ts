@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSubagents, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
@@ -46,6 +46,7 @@ import { registerScheduleRoutes } from "./features/schedules.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes } from "./features/shell.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
+import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
@@ -399,8 +400,11 @@ export async function serve(opts: ServeOptions) {
    * After a session is deleted: its worktree folder goes (forced; git prunes its record), its branch stays. Best effort:
    * a failure (project gone or unavailable, git refusing) is logged, never the delete's failure.
    */
-  const dropWorktree = async (sid: string, pid: string, wt: { path: string; branch: string } | undefined) => {
-    if (!wt) return;
+  const dropWorktree = async (sid: string, pid: string, wt: { path: string; branch: string; shared?: true } | undefined) => {
+    if (!wt || wt.shared) return; // (a subagent's: its parent's worktree, Stage 3.2h)
+    // a subagent its delete did not take still works in it (logged there): the folder stays with it
+    const left = (await worktreeSubagents(agent, sid, wt.path).catch(() => [])).length;
+    if (left) { log(`session ${sid}: its worktree ${maskAll(wt.path)} kept: ${left} subagent(s) still work in it`); return; }
     try {
       const p = projects.resolveFor({ conversationId: sid, projectId: pid || null });
       await removeWorktree(sandboxes.get(p), p.path, wt);
@@ -447,6 +451,7 @@ export async function serve(opts: ServeOptions) {
   // Project memory (Stage 3.1b, src/memory.ts): data/memory/<projectId>.json (600); a proposal pushes the sessions' state
   const memory = new MemoryStore({ dir: join(paths.data, "memory"), log: (l) => log(l) });
   let memoryChanged = (_pid: string) => {};
+  let subagentsChanged = (_id: string) => {}; // a session's subagents changed (Stage 3.2h): set once the hubs exist
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (AGENTS 1c)
   const agent: Agent = await openAgent({
     commands,
@@ -464,6 +469,7 @@ export async function serve(opts: ServeOptions) {
     onMemory: (pid) => memoryChanged(pid),
     onModelResult: (r) => modelResult(r),
     onSchedule: (id) => schedulesChanged(id),
+    onSubagents: (id) => subagentsChanged(id),
     onTitle: (id, title) => titleWritten(id, title),
     projectModel: (id) => projects.get(id)?.defaultModel,
     provider,
@@ -473,6 +479,7 @@ export async function serve(opts: ServeOptions) {
     spillDir: paths.spill,
     stub: opts.stub,
     stubProviders: opts.stubProviders,
+    subagents: true,
     thinkingLevel: opts.thinkingLevel,
   });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
@@ -1223,7 +1230,8 @@ export async function serve(opts: ServeOptions) {
   });
   // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
   // body. Under the session lock: refused while the session works (409 session_busy: its tools would lose their
-  // folder), 404 no_worktree, 409 project_unavailable. The folder goes (forced: uncommitted changes in it too) and
+  // folder), 409 subagents_in_worktree {count} while subagents of it work there (Stage 3.2h), 404 no_worktree, 409
+  // project_unavailable. The folder goes (forced: uncommitted changes in it too) and
   // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
   // -> 200 {ok, branch, session (the list row)}; 500 worktree_remove_failed (nothing changed in the session).
   sessionState.register("worktree", { order: 20, load: async (conv) => worktreeField({ worktree: await sessionWorktree(agent, conv) }) }); // in /state
@@ -1233,8 +1241,12 @@ export async function serve(opts: ServeOptions) {
     try {
       const wt = await withSessionLock(String(conv.id), async () => {
         const wt = await sessionWorktree(agent, conv);
-        if (!wt) throw new WorktreeError(404, "no_worktree", "this session has no worktree");
+        if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: its parent's, Stage 3.2h)
         if (await sessionWorking(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
+        // its subagents working in it (Stage 3.2h): their folder would go under them; moving them out would take their
+        // locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
+        const kids = (await worktreeSubagents(agent, String(conv.id), wt.path)).length;
+        if (kids) throw new WorktreeError(409, "subagents_in_worktree", "subagents of this session work in its worktree: delete them first", { count: kids });
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
         try { await removeWorktree(sandboxes.get(p), p.path, wt); } catch (e: any) {
           log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
@@ -1430,6 +1442,7 @@ export async function serve(opts: ServeOptions) {
   registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
+  subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
   // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
   sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {
@@ -1621,7 +1634,8 @@ export async function serve(opts: ServeOptions) {
       if (url.pathname === "/api/sessions" && req.method === "GET") {
         const pid = url.searchParams.get("project");
         if (pid !== null && (!PROJECT_ID.test(pid) || !projects.get(pid))) return json(404, { error: "no such project", code: "no_such_project" });
-        return json(200, { sessions: await listSessions(agent, { archived: url.searchParams.get("archived") === "1", ...(pid !== null ? { projectId: pid } : {}) }), now: Date.now() });
+        // ?all=1: subagents too (Stage 3.2h; left out by default: their parent shows them)
+        return json(200, { sessions: await listSessions(agent, { archived: url.searchParams.get("archived") === "1", all: url.searchParams.get("all") === "1", ...(pid !== null ? { projectId: pid } : {}) }), now: Date.now() });
       }
       // The list's own feed (Stage 2.5c): only `event: sessions` (first the current activity, then each change), for a
       // tab with no session open (no session stream carries them then). Ends with `event: logout` as the session streams.

@@ -1,0 +1,505 @@
+/**
+ * Subagents (Stage 3.2h; adapted from pi-pocket (MIT) src/server/extensions/subagents.ts, subagent-runs.ts, after Pi
+ * Durable's example 23). One `subagent` tool starts named background helpers, messages them, stops them, and lists them.
+ * Each one is a REAL piayn session (its own SessionMeta, made in the tool's commit together with the conversation): the
+ * same project and folder as the session that started it (its parent: inside the parent's worktree when it has one; a
+ * child never gets a worktree of its own), the parent's model, thinking no harder than the parent. A person can open it,
+ * watch it work and talk to it. Its meta links it to the parent (`parent: {sessionId, kind: "subagent", name}`, a shape
+ * Agent Teams can extend with another kind), and the session list leaves it out (agent.ts listSessions; `?all=1` lists it).
+ *
+ * Its answer goes back to the parent at the parent's next pause: after a tool call (steered into the running answer), or,
+ * when the parent is idle, a moment after (GATHER_MS), so subagents that finish together cost the parent one turn. The
+ * reports that wait go as ONE message (entry kind piayn.subagent-report); the next batch goes only once that one has
+ * left the parent's queue. Everything is durable: the reporter (one per message to a child) and the courier (one per
+ * parent while reports wait) are background tasks of the parent conversation, and request ids keep a restart from
+ * delivering a message or a report twice. Background tasks are a boundary: the parent's Stop does not reach them, nor
+ * its children (ownerless sessions); the tool's stop action and the child's own Stop do. A batch the person withdrew
+ * (Stop, the queue's ×) is dropped, never sent again.
+ *
+ * Models are the user's: a model failure is reported as such and the parent is told to stop and tell the user, never to
+ * switch models (pi-pocket's MODEL_FAILED). Children never get the tool (their agent's tool filter removes it, and the
+ * tool refuses a caller whose meta has a parent). At most MAX_CHILDREN live children per parent.
+ *
+ * Nothing here imports src/agent.ts (it imports this): what the tool and tasks need from it comes in SubagentDeps.
+ */
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { Type } from "@earendil-works/pi-ai";
+import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
+import { registerExtension } from "./features/extensions.ts";
+import { maskAll, maskExec } from "./mask.ts";
+
+/** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20, subagents 40). */
+export const SUBAGENTS_EXTENSION = "subagents";
+registerExtension(SUBAGENTS_EXTENSION, { order: 40, default: true });
+
+/** The tool's name. */
+export const SUBAGENT_TOOL = "subagent";
+/** Live (not deleted) children a session may have at once. */
+export const MAX_CHILDREN = 8;
+/** A child's name: kebab-case, as the tool asks for. */
+export const SUBAGENT_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** Longest message to a child (characters; the message route's own cap is 200 KB). */
+export const MAX_SUBAGENT_MESSAGE = 100_000;
+/** Longest answer text a report carries (the rest stays in the child's session). */
+export const MAX_REPORT = 20_000;
+/** What the parent's report message starts with, per report. */
+export const REPORT_PREFIX = "[subagent ";
+/** How long a courier waits, for a parent that is idle, for more reports to go with the first (PIAYN_SUBAGENT_GATHER_MS in tests). */
+export const GATHER_MS = 2_000;
+/** How long a courier that met something unexpected waits before it looks again. */
+const RETRY_MS = 5_000;
+/** The spawn card in the parent's transcript (display-only: no model message). */
+export const SUBAGENT_ENTRY_KIND = "piayn.subagent";
+/** The batched reports to the parent (an input entry: its content is what the parent's model reads). */
+export const REPORT_ENTRY_KIND = "piayn.subagent-report";
+
+/** How a session links to the one it works for: Stage 3.2h's subagents ("subagent"); Agent Teams may add kinds. */
+export type SessionLink = { sessionId: string; kind: "subagent"; name: string };
+export type ReportStatus = "answered" | "failed" | "stopped";
+export type PendingReport = { name: string; sessionId: string; status: ReportStatus; text: string };
+/** One child as its parent keeps it. `reported`: the child's answer entries already reported (a rerun reports none twice). */
+export type ChildRecord = {
+  sessionId: string; reported: number[]; spawnedAt: number;
+  asked?: string; askedAt?: number; answeredAt?: number; status?: ReportStatus; error?: string; deletedAt?: number;
+};
+/** The parent's subagents: its children by name, the reports that wait, the batch on its way, the courier. */
+export type SubagentsState = {
+  agents: Record<string, ChildRecord>;
+  outbox?: PendingReport[];
+  sending?: { request: string; reports: PendingReport[] };
+  batches?: number;
+  courier?: number;
+};
+export const SubagentsDoc = defineDoc<SubagentsState>({
+  kind: "piayn.subagents",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial", // a fork of the parent starts with no children
+  initial: () => ({ agents: {} }),
+});
+
+/** Why a child did not answer, in a line (pi-pocket subagent-runs.ts whyUnanswered). */
+export function whyUnanswered(reason: string, detail: unknown): string {
+  if (reason === "aborted") return "it was stopped";
+  if (reason === "no_model") return "its model is not available here";
+  const text = typeof detail === "string" && detail.trim() !== "" ? detail : reason;
+  // one line, and no "]", which ends a report's head
+  return maskExec(text).replace(/\s+/g, " ").replace(/]/g, ")").trim().slice(0, 200);
+}
+/** What a provider says when the model or its account is the problem (pi-pocket PROVIDER_TROUBLE). */
+const PROVIDER_TROUBLE = /oauth|sign.?in|auth|api.?key|unauthori[sz]ed|forbidden|permission|\b(401|402|403|404|429|503|529)\b|not found|does not exist|no such model|not available|not configured|unsupported model|quota|rate.?limit|insufficient|billing|credit|usage limit|overloaded/i;
+/** Whether a run ended unanswered because of its model or provider. */
+export function modelFailure(reason: string, detail: unknown): boolean {
+  return reason === "no_model" || (reason === "model_error" && typeof detail === "string" && PROVIDER_TROUBLE.test(detail));
+}
+/** What a report of a child whose model failed tells the parent (pi-pocket MODEL_FAILED). */
+export const MODEL_FAILED = "Its model or provider failed. Do not start it again on another model, and do not work around it: stop, and tell the user what failed and why. Only the user chooses models, and signs in again.";
+/** A report's text: its head line, then the answer. */
+export function reportText(r: { name: string; status: ReportStatus; why?: string; answer?: string; modelFailed?: boolean }): string {
+  if (r.status === "answered") {
+    let a = r.answer ?? "";
+    if (a.length > MAX_REPORT) a = `${a.slice(0, MAX_REPORT)}\n… (cut: the rest is in its session)`;
+    return `${REPORT_PREFIX}${r.name} answered, no reply needed] ${a}`;
+  }
+  if (r.status === "stopped") return `${REPORT_PREFIX}${r.name} was stopped and did not answer]`;
+  return `${REPORT_PREFIX}${r.name} failed: ${r.why ?? "unknown"}]${r.modelFailed ? ` ${MODEL_FAILED}` : ""}`;
+}
+/** Why a report says its child went idle: its run ended without taking the message. */
+const IDLE = "it went idle without taking the message; send it again";
+
+export const SUBAGENT_GUIDE = `Delegate to background subagents. A subagent is a separate session (same project and folder as yours) with its own transcript that works while you go on; its answer comes back to you at your next pause (after a tool call, or when you are done) as a message starting with "${REPORT_PREFIX}<name> answered". Answers that arrive together come in one message. Use them for independent, self-contained work (research, long builds, test runs, a second opinion). Give each message everything the subagent needs: it does not see this conversation. Do not poll: wait for the report. The user can open a subagent and talk to it. A subagent runs on your model, thinking as hard as you or less; never ask for another model. If one fails because of its model or provider, stop and tell the user. Actions: spawn (name, message; thinking optional), message (name, message: more work for it), stop (name: aborts its current work), list. At most ${MAX_CHILDREN} at once.`;
+
+export type SubagentDeps = {
+  /** agent.ts SessionMeta (the doc token). */
+  meta: any;
+  /** The session's project id from its meta ("" when it has none). */
+  projectOf: (meta: any) => string;
+  log: (...a: unknown[]) => void;
+  /** Thinking levels, lowest first (agent.ts THINKING_LEVELS). */
+  levels: readonly string[];
+  /** The level a request to `ref` uses for `level` (agent.ts clampThinking). */
+  clampThinking: (ref: { provider: string; modelId: string }, level: string) => string;
+  /**
+   * Sends `text` into session `id` as its next message (agent.ts sendMessage under the session lock, model chosen as a
+   * typed message's, send gates waited for), steered while it works; `entry`: the input's entry (the parent's reports).
+   * The submission id, or undefined when the session is gone. Throws a refusal (queue_full, ...) with its code.
+   */
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }) => Promise<string | undefined>;
+  /** Stops session `id` (agent.ts stopSession: its transcript says "Stopped."). */
+  stop: (id: string) => Promise<void>;
+  /** The open harness. */
+  harness: () => any;
+  /** The switch: off, no section (the tool is uninstalled by agent.ts). */
+  enabled: () => boolean;
+  /** A parent's children changed (spawned, messaged, reported): the server pushes its state. */
+  onChange?: (parentId: string) => void;
+  /** GATHER_MS (tests shorten it). */
+  gatherMs?: number;
+};
+
+const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
+const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
+const textOf = (content: any): string => typeof content === "string" ? content : (content ?? []).filter((p: any) => p?.type === "text").map((p: any) => p.text).join("");
+const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
+/** Wait `ms` or until `signal` ends the wait (then throw its reason). */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => { clearTimeout(timer); reject(signal!.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
+  const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
+  return s.length ? AbortSignal.any(s) : undefined;
+};
+
+/** The child's instructions (its own `instructions` section): who it works for, and that its final answer is the report. */
+export const childInstructions = (name: string) => `You are the subagent "${name}". You work for another agent, not directly for a person, although a person may open your conversation and talk to you. Answer requests completely but concisely: your final answer is what gets reported back.`;
+
+/** A child's status for the browser and the list action. */
+export type ChildStatus = "working" | "idle" | "failed" | "stopped" | "deleted";
+export function childStatus(rec: ChildRecord, live: { deleted: boolean; busy: boolean }): ChildStatus {
+  if (live.deleted || rec.deletedAt) return "deleted";
+  if (live.busy) return "working";
+  if (rec.status === "failed") return "failed";
+  if (rec.status === "stopped") return "stopped";
+  return "idle";
+}
+
+export function createSubagents(deps: SubagentDeps) {
+  const gatherMs = deps.gatherMs ?? (Number(process.env.PIAYN_SUBAGENT_GATHER_MS) > 0 ? Number(process.env.PIAYN_SUBAGENT_GATHER_MS) : GATHER_MS);
+  const rank = (level: unknown) => deps.levels.indexOf(String(level));
+  const changed = (id: unknown) => { try { deps.onChange?.(String(id)); } catch {} };
+  const metaOf = (read: any, id: unknown, context: any) => read.snapshot(deps.meta, Number(id), context).catch(() => undefined);
+
+  // ---- the courier: the reports that wait, to the parent, one batch at a time ----
+  type CourierState = { phase: "gather" } | { phase: "next" } | { phase: "send" };
+  /** Settles the batch that was on its way (`record`: its submission): gone once the parent took it or a person
+   * withdrew it (reason "aborted": Stop, the queue's ×); otherwise (a reset, say) its reports wait again, first. */
+  const settleBatch = (state: SubagentsState, record: any) => {
+    const s = state.sending;
+    if (!s || !record || record.status === "queued") return;
+    if (record.status === "unanswered" && record.entry === undefined && record.reason !== "aborted") state.outbox = [...s.reports, ...(state.outbox ?? [])];
+    delete state.sending;
+  };
+  /** Waits until submission `id` has left the parent's queue (placed, withdrawn or aborted). */
+  const leftQueue = async (runtime: any, parentId: any, id: number, context: any) => {
+    const queued = (v: any) => (v?.items ?? []).some((it: any) => Number(it.id) === id);
+    const watch = await runtime.watchDoc(InboxDoc, parentId, context);
+    if (!watch || !queued(watch.value)) { await watch?.stop(); return; }
+    try {
+      await new Promise<void>((resolve, reject) => {
+        watch.start(async (v: any) => { if (!queued(v)) resolve(); });
+        void watch.closed.then(() => reject(new Error("the queue's watch ended")), reject);
+      });
+    } finally { await watch.stop(); }
+  };
+  const told = new Set<string>();
+  /** A phase that meets something unexpected says so once, waits, and starts over from "gather" (no report is lost). */
+  const orRetry = async (courier: any, runtime: any, context: any, phase: () => Promise<void>) => {
+    try { await phase(); } catch (e: any) {
+      const signal = signalOf(runtime, context);
+      if (signal?.aborted) throw e;
+      if (!told.has(String(courier.id))) { told.add(String(courier.id)); deps.log(`subagent reports of session ${runtime.conversationId} wait: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+      await pause(RETRY_MS, signal);
+      await runtime.commit(() => ({ status: "running", checkpoint: { phase: "gather" } }), context);
+    }
+  };
+  const Courier = defineTask<null, CourierState, null>({
+    name: "piayn.subagent-courier",
+    version: 1,
+    initial: () => ({ phase: "gather" }),
+    phases: {
+      // an idle parent would start a turn for the first report alone: children started together often finish a moment
+      // apart, so it waits that moment; a busy parent takes the batch at its next pause
+      gather: async (_courier, runtime, context) => {
+        const live: any = await runtime.snapshot(LiveDoc, runtime.conversationId, context);
+        if (live?.run === undefined) await pause(gatherMs, signalOf(runtime, context));
+        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "next" } }), context);
+      },
+      next: (courier, runtime, context) => orRetry(courier, runtime, context, async () => {
+        await runtime.commit(async (tx: any) => {
+          // reads first: a commit reads the tables only before it writes one
+          const state: SubagentsState = await tx.doc(SubagentsDoc, runtime.conversationId);
+          const meta = await tx.doc(deps.meta, runtime.conversationId);
+          const record = state.sending ? await tx.submissionByRequest(runtime.conversationId, state.sending.request) : undefined;
+          // the parent was deleted: what waits goes with it
+          if (!meta.createdAt || meta.deletedAt) { delete state.sending; state.outbox = []; delete state.courier; return terminal; }
+          if (record?.status === "queued") return { status: "running", checkpoint: { phase: "send" } };
+          settleBatch(state, record);
+          if (state.sending === undefined && (state.outbox ?? []).length === 0) { delete state.courier; return terminal; }
+          if (state.sending === undefined) {
+            const batch = (state.batches ?? 0) + 1;
+            state.batches = batch;
+            state.sending = { request: `subagent-reports:${courier.id}:${batch}`, reports: state.outbox ?? [] };
+            state.outbox = [];
+          }
+          return { status: "running", checkpoint: { phase: "send" } };
+        }, context);
+      }),
+      send: (courier, runtime, context) => orRetry(courier, runtime, context, async () => {
+        const parentId = runtime.conversationId;
+        const sending = ((await runtime.snapshot(SubagentsDoc, parentId, context)) as any)?.sending as SubagentsState["sending"];
+        if (sending) {
+          // under its own request id: a batch sent before is not sent again (pi-durable keeps one submission per id)
+          const reports = sending.reports.map((r) => ({ name: r.name, sessionId: r.sessionId, status: r.status }));
+          const sub = await deps.send(String(parentId), sending.reports.map((r) => r.text).join("\n\n"), sending.request, signalOf(runtime, context), { kind: REPORT_ENTRY_KIND, data: { reports } });
+          if (sub !== undefined) await leftQueue(runtime, parentId, Number(sub), context);
+          else deps.log(`session ${parentId}: subagent reports dropped (the session is gone)`);
+        }
+        await runtime.commit(async (tx: any) => {
+          const state: SubagentsState = await tx.doc(SubagentsDoc, parentId);
+          const record = sending ? await tx.submissionByRequest(parentId, sending.request) : undefined;
+          if (state.sending && state.sending.request === sending?.request) {
+            if (record === undefined) delete state.sending; // (the parent is gone: nothing was admitted)
+            else settleBatch(state, record);
+          }
+          return { status: "running", checkpoint: { phase: "next" } };
+        }, context);
+        changed(parentId);
+      }),
+    },
+    // stopped with its conversation (a background abort): what waits, and the batch it took, stay for the next courier
+    abort: (_courier, runtime, context) => runtime.commit(async (tx: any) => {
+      delete (await tx.doc(SubagentsDoc, runtime.conversationId)).courier;
+      return { status: "terminal", outcome: { status: "aborted" } };
+    }, context),
+  });
+
+  // ---- the reporter: one message to a child, its answer (or why none came) into the parent's outbox ----
+  type ReporterInput = { name: string; sessionId: string; message: string; requestId: string };
+  const Reporter = defineTask<ReporterInput, { phase: "deliver" }, null>({
+    name: "piayn.subagent-reporter",
+    version: 1,
+    initial: () => ({ phase: "deliver" }),
+    phases: {
+      deliver: async (reporter, runtime, context) => {
+        const { name, sessionId, message, requestId } = reporter.input;
+        const signal = signalOf(runtime, context);
+        let report: { status: ReportStatus; why?: string; answer?: string; answerId?: number; modelFailed?: boolean };
+        try {
+          const subId = await deps.send(sessionId, message, requestId, signal);
+          if (subId === undefined) report = { status: "stopped" }; // the child was deleted
+          else {
+            const sub = await deps.harness().submission(Number(subId), context);
+            // pi-durable leaves a failed run's inbox alone: a message still queued once the child is idle would wait for
+            // a boundary that never comes, so it is withdrawn (pi-pocket's reporter does the same)
+            const watch: any = await runtime.watchDoc(LiveDoc, Number(sessionId) as any, context);
+            let withdrawn = false, withdrawing: Promise<unknown> = Promise.resolve();
+            let settled: any;
+            try {
+              if (watch) {
+                const strand = async (live: any) => {
+                  if (live !== null && live?.run === undefined) {
+                    const abort = sub.abort(context);
+                    withdrawing = abort;
+                    if ((await abort) === "aborted") withdrawn = true;
+                  }
+                };
+                await strand(watch.value);
+                watch.start(strand);
+              }
+              settled = await sub.wait(context);
+            } finally {
+              await watch?.stop();
+              await withdrawing.catch(() => {});
+            }
+            if (settled.status === "unanswered") {
+              const failed = !withdrawn && modelFailure(settled.reason, settled.detail);
+              report = withdrawn ? { status: "failed", why: IDLE } : settled.reason === "aborted" ? { status: "stopped" } : { status: "failed", why: whyUnanswered(settled.reason, settled.detail), modelFailed: failed };
+              if (failed) {
+                const c: any = await deps.harness().conversation(Number(sessionId), context).catch(() => undefined);
+                const ran: any = c ? await c.agent(context).catch(() => undefined) : undefined;
+                if (ran?.model) report.why = `${ran.model.provider}/${ran.model.modelId}: ${report.why}`;
+              }
+            } else {
+              const conv = await deps.harness().conversation(Number(sessionId), context);
+              const page = await conv.entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, context);
+              report = { status: "answered", answer: maskExec(textOf(page.items?.[0]?.model?.[0]?.content)), answerId: Number(settled.answer) };
+            }
+          }
+        } catch (e: any) {
+          if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart (same request id)
+          const code = typeof e?.code === "string" ? e.code : "";
+          // (shell_running: a fallback; deps.send waits for a send gate that says when it is done, as a "!" command's does)
+          report = { status: "failed", why: code === "queue_full" ? "its queue of messages is full; wait for it" : code === "shell_running" ? "a command runs in its session" : whyUnanswered("error", String(e?.message ?? e)) };
+        }
+        if (report.status === "failed") deps.log(`session ${runtime.conversationId}: subagent ${name} (session ${sessionId}) failed: ${maskAll(report.why ?? "").slice(0, 200)}`);
+        await runtime.commit(async (tx: any) => {
+          // reads first (the courier's task record is a table read)
+          const state: SubagentsState = await tx.doc(SubagentsDoc, runtime.conversationId);
+          const meta = await tx.doc(deps.meta, runtime.conversationId);
+          const courierTask = state.courier !== undefined ? await tx.task(state.courier) : undefined;
+          const queued = state.sending ? await tx.submissionByRequest(runtime.conversationId, state.sending.request) : undefined;
+          if (!meta.createdAt || meta.deletedAt) return terminal; // the parent is gone
+          const rec = own(state.agents, name) as ChildRecord | undefined;
+          const mine = rec !== undefined && rec.sessionId === sessionId;
+          if (report.answerId !== undefined && mine && rec!.reported.includes(report.answerId)) return terminal; // reported already
+          if (mine) {
+            rec!.answeredAt = Date.now();
+            rec!.status = report.status;
+            if (report.answerId !== undefined) rec!.reported = [...rec!.reported, report.answerId].slice(-50);
+            if (report.status === "failed") rec!.error = report.why; else delete rec!.error;
+          }
+          // a batch still waiting in the parent's queue takes this one too: taken back out (as a withdrawal) and sent
+          // again with it, so the queue holds one message of reports, with all of them (pi-pocket's unqueue)
+          let taken: PendingReport[] = [];
+          if (queued?.status === "queued" && state.sending) {
+            const items = (await tx.doc(InboxDoc, runtime.conversationId)).items;
+            const at = items.findIndex((it: any) => it.id === queued.id);
+            if (at !== -1) items.splice(at, 1);
+            tx.settleSubmission(queued.id, { status: "unanswered", reason: "merged" });
+            taken = state.sending.reports;
+            delete state.sending;
+          }
+          state.outbox = [...taken, ...(state.outbox ?? []), { name, sessionId, status: report.status, text: reportText({ name, ...report }) }];
+          const st = courierTask?.state?.status;
+          if (!(st === "pending" || st === "running" || st === "waiting")) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(runtime.conversationId)));
+          return terminal;
+        }, context);
+        changed(runtime.conversationId);
+      },
+    },
+    abort: (_r, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+  });
+
+  // ---- the tool ----
+  const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
+  const tool: any = defineTool({
+    name: SUBAGENT_TOOL,
+    description: SUBAGENT_GUIDE,
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("spawn"), Type.Literal("message"), Type.Literal("stop"), Type.Literal("list")]),
+      name: Type.Optional(Type.String({ description: "Short kebab-case name, for example test-runner." })),
+      message: Type.Optional(Type.String({ description: "spawn / message: the work, with everything it needs." })),
+      thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "spawn only: its thinking level, yours or lower." })),
+    }),
+    // not run again after a crash: a repeated spawn or stop could do it twice; the model sees the interruption and lists
+    replay: "unsafe",
+    // the model only (as memory's remember, D84): code mode's section, which lists what scripts may call, stays as it was
+    callers: ["model"],
+    execute: async (args: any, api: any, context: any) => {
+      const parentId = String(api.conversationId);
+      const meta: any = await metaOf(api, api.conversationId, context);
+      if (!meta?.createdAt || meta.deletedAt) return reply("Subagents work only in a piayn session.", true);
+      if (meta.parent) return reply("You are a subagent: you cannot start or manage subagents of your own. Do the work yourself.", true);
+      const doc: SubagentsState = ((await api.snapshot(SubagentsDoc, api.conversationId, context).catch(() => undefined)) as any) ?? { agents: {} };
+      const action = String(args?.action ?? "");
+      const isLive = async (rec: ChildRecord) => { const m: any = await metaOf(api, rec.sessionId, context); return !!m?.createdAt && !m.deletedAt && !rec.deletedAt; };
+      if (action === "list") {
+        const lines: string[] = [];
+        for (const [name, rec] of Object.entries(doc.agents)) {
+          const live = await isLive(rec);
+          const busy = live && ((await api.snapshot(LiveDoc, Number(rec.sessionId), context).catch(() => undefined)) as any)?.run !== undefined;
+          lines.push(`${name} (session ${rec.sessionId}): ${childStatus(rec, { deleted: !live, busy })}${rec.status === "failed" && rec.error ? ` (${rec.error})` : ""}`);
+        }
+        return reply(lines.length ? lines.join("\n") : "No subagents.");
+      }
+      const name = typeof args?.name === "string" ? args.name.trim() : "";
+      if (!SUBAGENT_NAME.test(name)) return reply(`${action || "That action"} needs a name: lower-case letters, digits and "-", up to 40 characters.`, true);
+      const rec = own(doc.agents, name) as ChildRecord | undefined;
+      const recLive = rec ? await isLive(rec) : false;
+      if (action !== "spawn" && !recLive) return reply(`No subagent named ${name}${rec ? " (it was deleted)" : ""}.`, true);
+      if (action === "stop") {
+        await deps.stop(rec!.sessionId);
+        deps.log(`session ${parentId}: subagent ${name} (session ${rec!.sessionId}) stopped by the agent`);
+        changed(parentId);
+        return reply(`Stopped ${name}. Its current work is aborted; message it to give it more.`, false, { action, name, sessionId: rec!.sessionId });
+      }
+      if (action !== "spawn" && action !== "message") return reply(`Unknown action ${action}: spawn, message, stop or list.`, true);
+      const message = typeof args?.message === "string" ? args.message : "";
+      if (!message.trim()) return reply(`${action} needs a message.`, true);
+      if (message.length > MAX_SUBAGENT_MESSAGE) return reply(`The message is longer than ${MAX_SUBAGENT_MESSAGE} characters; send less.`, true);
+      const parent: any = await api.agent(context);
+      const most = String(parent?.thinkingLevel ?? "off");
+      const requestId = `subagent:${String(api.taskId)}`;
+      if (action === "message") {
+        // thinking no harder than the parent now (lowered, never raised, as the work is sent)
+        const cm: any = await metaOf(api, rec!.sessionId, context);
+        const lower = cm?.ownModel && rank(cm.ownModel.thinkingLevel) > rank(most) ? most : undefined;
+        await api.commit(async (tx: any) => {
+          const state: SubagentsState = await tx.doc(SubagentsDoc, api.conversationId);
+          const r = own(state.agents, name) as ChildRecord;
+          if (lower !== undefined) { const m = await tx.doc(deps.meta, Number(r.sessionId)); if (m.ownModel) m.ownModel = { ...m.ownModel, thinkingLevel: lower }; }
+          r.asked = maskExec(message.trim()).slice(0, 300);
+          r.askedAt = Date.now();
+          await tx.createTask(Reporter, { name, sessionId: r.sessionId, message, requestId }, BACKGROUND(api.conversationId));
+        }, context);
+        changed(parentId);
+        return reply(`Sent to ${name}${lower !== undefined ? `, thinking at ${lower} now: no higher than yours` : ""}. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId: rec!.sessionId });
+      }
+      // spawn
+      if (recLive) return reply(`${name} exists already; use message to give it more work.`, true);
+      const pid = deps.projectOf(meta);
+      if (!pid) return reply("This session belongs to no project: a subagent could not work.", true);
+      const model = parent?.model;
+      if (!model) return reply("This session has no model yet: a subagent could not run.", true);
+      let live = 0;
+      for (const r of Object.values(doc.agents)) if (await isLive(r)) live++;
+      if (live >= MAX_CHILDREN) return reply(`You have ${MAX_CHILDREN} subagents already, the most at once. Message one of them, or stop and finish with fewer.`, true);
+      const asked = typeof args?.thinking === "string" && rank(args.thinking) >= 0 ? args.thinking : undefined;
+      const wanted = asked !== undefined && rank(asked) < rank(most) ? asked : most;
+      let thinking = deps.clampThinking(model, wanted);
+      if (rank(thinking) > rank(most) || rank(thinking) < 0) thinking = most;
+      const now = Date.now();
+      const sessionId: string = await api.commit(async (tx: any) => {
+        // reads first: the parent's record, and its children's meta for the cap (another call may have spawned meanwhile)
+        const state: SubagentsState = await tx.doc(SubagentsDoc, api.conversationId);
+        let n = 0, taken = false;
+        for (const [k, r] of Object.entries(state.agents)) {
+          const m = await tx.doc(deps.meta, Number(r.sessionId));
+          const alive = !!m.createdAt && !m.deletedAt && !r.deletedAt;
+          if (alive) n++;
+          if (k === name && alive) taken = true;
+        }
+        if (taken || n >= MAX_CHILDREN) return "";
+        const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
+        const cid = String(created.id);
+        // the parent's model and folder; never the subagent tool (a tool filter: a code mode change resets the
+        // extension selection, not this)
+        await configure(tx, created.id, { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel: thinking as any, ...(typeof parent?.cwd === "string" ? { cwd: parent.cwd } : {}), instructions: childInstructions(name), tools: { remove: [tool] } });
+        Object.assign(await tx.doc(deps.meta, created.id), {
+          // its name is its title (set: no first-message or model-written title replaces it; a rename still may)
+          title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,
+          parent: { sessionId: parentId, kind: "subagent", name } satisfies SessionLink,
+          modelSet: true, ownModel: { provider: model.provider, modelId: model.modelId, thinkingLevel: thinking },
+        });
+        state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now };
+        // its card in the parent's transcript (display-only: the tool's result tells the model)
+        await tx.appendEntry(api.conversationId, { kind: SUBAGENT_ENTRY_KIND, data: { name, sessionId: cid, at: now } });
+        await tx.createTask(Reporter, { name, sessionId: cid, message, requestId }, BACKGROUND(api.conversationId));
+        return cid;
+      }, context);
+      if (!sessionId) return reply(`${name} exists already, or you have ${MAX_CHILDREN} subagents: list them.`, true);
+      deps.log(`session ${parentId}: subagent ${name} started as session ${sessionId} (${model.provider}/${model.modelId}, thinking ${thinking})`);
+      changed(parentId);
+      const note = asked !== undefined && rank(asked) > rank(most) ? `, thinking at ${thinking}: no higher than yours` : "";
+      return reply(`Started ${name} (session ${sessionId}) on ${model.provider}/${model.modelId}${note}. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId });
+    },
+  });
+
+  /** The tool, in an extension of its own (installed while the switch is on; D84's pattern). */
+  const toolExtension = defineExtension({ name: "piayn-subagents", tools: [tool] });
+  /** The tasks, always installed (not selected: pi-durable resolves task definitions from every installed extension),
+   * so reports keep going while the switch is off. */
+  const taskExtension = defineExtension({ name: "piayn-subagent-tasks", tasks: [Reporter as any, Courier as any] });
+  /**
+   * The parent's section (order 60): the names of its live children, so it knows them after a compaction. Names only
+   * (statuses would patch the prompt on every change); no children, a child, or the switch off: no section.
+   */
+  const section = async (input: any): Promise<string | undefined> => {
+    if (!deps.enabled()) return undefined;
+    const doc: any = await input?.read?.snapshot?.(SubagentsDoc, input.conversationId, BACKGROUND_CONTEXT).catch(() => undefined);
+    const names: string[] = [];
+    for (const [name, rec] of Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>)) {
+      if (rec.deletedAt) continue;
+      const m: any = await input.read.snapshot(deps.meta, Number(rec.sessionId), BACKGROUND_CONTEXT).catch(() => undefined);
+      if (m?.createdAt && !m.deletedAt) names.push(`${name} (session ${rec.sessionId})`);
+    }
+    return names.length ? `Your subagents (the subagent tool's list action says which work now): ${names.join(", ")}.` : undefined;
+  };
+  return { tool, toolExtension, taskExtension, section, Reporter, Courier };
+}
