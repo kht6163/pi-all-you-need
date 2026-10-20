@@ -855,7 +855,7 @@ export async function serve(opts: ServeOptions) {
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
   registerSettingsRoutes({ route, json, codedError, provider });
-  registerExtensionRoutes({ route, json, log, settings: extensions });
+  registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature

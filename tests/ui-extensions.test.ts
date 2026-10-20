@@ -1,10 +1,13 @@
 // Settings > Extensions in the UI (Stage 3.1a): lib.d/extensions.js (the tab before general, its error codes,
 // extensionRows / extensionChoice / extensionNote), the texts in every language, and source checks of index.html (the tab
 // and its panel), app.js (App.settingsPane: selectTab and catchUp load a registered tab) and app.d/extensions.js (its
-// registration lines). Browser-less; tests/e2e.test.ts switches one in a real page.
+// registration lines). Stage 3.2e: extensionRev / extensionNewer (a restarted server's lower revisions under another
+// boot are taken), and the live list (`event: extensions` replaces the list and re-renders the tab, no request; the newest
+// revision stays; a stream that (re)opens reloads the tab when it shows). Browser-less; tests/e2e.test.ts switches one in
+// a real page and sends it an event and a stream open.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource, sseFns, sseRegs } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -44,6 +47,28 @@ describe("lib.d/extensions.js", () => {
     expect([UI.extensionNote(row), UI.extensionNote({ ...row, on: false }), UI.extensionNote({ id: "m", on: false, default: false })])
       .toEqual(["Default: on", "Changed (default: on)", "Default: off"]);
   });
+
+  test("extensionRev: an answer's or an event's {rev, boot} (else null); extensionNewer: within a boot an event must be newer, an answer may equal; another boot always", () => {
+    expect([UI.extensionRev({ rev: 5, boot: "a" }), UI.extensionRev('{"extensions":[],"rev":7,"boot":"b"}'), UI.extensionRev({}), UI.extensionRev({ rev: 5 }), UI.extensionRev({ rev: 5, boot: "" }), UI.extensionRev({ rev: 5, boot: 1 }), UI.extensionRev({ rev: "5", boot: "a" }), UI.extensionRev({ rev: NaN, boot: "a" }), UI.extensionRev("{bad"), UI.extensionRev(null)])
+      .toEqual([{ rev: 5, boot: "a" }, { rev: 7, boot: "b" }, null, null, null, null, null, null, null, null]);
+    const m = (rev: number, boot = "a") => ({ rev, boot });
+    expect([UI.extensionNewer(m(5), m(5), true), UI.extensionNewer(m(6), m(5), true), UI.extensionNewer(m(4), m(5), true), UI.extensionNewer(m(5), m(5), false), UI.extensionNewer(m(4), m(5), false), UI.extensionNewer(m(1), null, true), UI.extensionNewer(null, m(9), true)])
+      .toEqual([false, true, false, true, false, true, true]);
+    // the page's sequence (app.d takeExtensions: a taken list's revision becomes the one shown) across a server restart
+    // whose revisions start over below the one held (no wall clock in them): the new server's GET answer and events are
+    // taken, its old revisions are not compared with the new ones
+    let shown: any = null;
+    const take = (body: unknown, event: boolean) => {
+      const got = UI.extensionRev(body);
+      if (!UI.extensionNewer(got, shown, event)) return false;
+      if (got) shown = got;
+      return true;
+    };
+    // (a5 answer, its own event; restart: b1 answer, its own event, a newer event, a late older answer)
+    expect([take({ rev: 5, boot: "a" }, false), take('{"rev":5,"boot":"a"}', true), take({ rev: 1, boot: "b" }, false), take('{"rev":1,"boot":"b"}', true), take('{"rev":2,"boot":"b"}', true), take({ rev: 1, boot: "b" }, false)])
+      .toEqual([true, false, true, false, true, false]);
+    expect(shown).toEqual({ rev: 2, boot: "b" });
+  });
 });
 
 describe("Settings > Extensions in the page", () => {
@@ -80,15 +105,19 @@ describe("Settings > Extensions in the page", () => {
     const app = appSource();
     const load = fnBody(app, "loadExtensions");
     expect(load).toContain('const r = await api("/api/extensions");');
-    expect(load).toContain("extList = extensionRows(r);");
-    // a fresh list clears the last save's line (it may contradict a switch changed in another tab), and the line is hidden
-    expect(load).toContain("extMsg = null;");
+    // a fresh list (not older than the one shown) clears the last save's line (it may contradict a switch changed in
+    // another tab), and the line is hidden
+    expect(load).toContain("if (takeExtensions(r, false)) extMsg = null;");
     expect(fnBody(app, "renderExtensions")).toContain("setExtMsg(extMsg && extMsg.fn, extMsg && extMsg.kind);");
     // a load that a save overtook does not overwrite the save's answer
     expect(load).toContain("if (seq !== extSeq) return;");
     const save = fnBody(app, "saveExtension");
     expect(save).toContain('api("/api/extensions", { method: "POST", body: JSON.stringify(extensionChoice(row, on)) })');
-    expect(save).toContain("extList = prev;");
+    // a failure puts back the last list the server sent (an event during the save may have changed it); an answer older
+    // than an event seen meanwhile leaves that event's list and shows no saved line
+    expect(save).toContain("extList = extServer;");
+    expect(save).toContain("else { extList = extServer; setExtMsg(null); }");
+    expect(save).not.toContain("prev");
     // a click on the state shown still POSTs (the card may be stale: changed from another tab)
     expect(save).toContain("if (extBusy || !row) return;");
     expect(save).not.toContain("row.on === on");
@@ -96,5 +125,32 @@ describe("Settings > Extensions in the page", () => {
     expect(fnBody(app, "extCard")).toContain('radioGroup(seg, (b) => saveExtension(row.id, b.dataset.extOpt === "on"));');
     expect(hookFns(app, "relocalize")).toContain('() => { if (page === "settings" && settingsTab === "extensions") renderExtensions(); }');
     expect(cssSource()).toContain(".se-list{ display:flex; flex-direction:column;");
+  });
+
+  test("live (3.2e): event: extensions on both streams replaces the list, re-renders the tab, sends no request", () => {
+    const app = appSource();
+    const reg = sseRegs(app).filter((r) => r.event === "extensions");
+    expect(reg.map((r) => [r.fn, r.stream])).toEqual([["onExtensionsEvent", "both"]]);
+    expect(reg[0]!.order % 10).toBe(3); // (track 3.2e's digit)
+    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "extensions")).toEqual(["onExtensionsEvent"]);
+    const take = fnBody(app, "takeExtensions");
+    expect(take).toContain("if (!extensionNewer(rev, extRev, event)) return false;\n  if (rev) extRev = rev;");
+    expect(take).toContain("extList = extServer = extensionRows(body);");
+    const on = fnBody(app, "onExtensionsEvent");
+    // nothing new (its own save's event after the answer, a repeat): nothing re-rendered, the saved line kept
+    expect(on).toContain("if (!takeExtensions(body, true)) return;");
+    // a GET started before the change is left out (the stale-GET guard)
+    expect(on).toContain("extSeq++;");
+    expect(on).toContain('if (page === "settings" && settingsTab === "extensions") renderExtensions();');
+    expect(on).not.toMatch(/\bapi\(|fetch\(|loadExtensions\(/);
+    // the save's answer goes through the same revision check
+    expect(fnBody(app, "saveExtension")).toContain("if (takeExtensions(r, false)) setExtMsg(");
+    // a stream that opens or reconnects (EventSource's own `open`) reloads the tab when it shows: an event sent while it
+    // was down is not replayed
+    const open = sseRegs(app).filter((r) => r.event === "open" && r.fn === "onExtensionsStreamOpen");
+    expect(open.map((r) => r.stream)).toEqual(["both"]);
+    expect(open[0]!.order % 10).toBe(3);
+    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "open")).toContain("onExtensionsStreamOpen");
+    expect(fnBody(app, "onExtensionsStreamOpen")).toEndWith('{\n  if (page === "settings" && settingsTab === "extensions") loadExtensions();');
   });
 });

@@ -305,9 +305,21 @@ if (!CHROME) {
     await page.eval(`${card}.querySelector('[data-ext-opt="on"]').click()`);
     await page.until(`${checked} === "on" && !${card}.querySelector("button").disabled`, "switched on");
     expect(await page.eval(server)).toBe(true);
-    // another tab switches it off: this card still shows On, and a click on On is sent anyway (not swallowed)
-    await page.eval(`fetch("/api/extensions", { method: "POST", headers: { "content-type": "application/json" }, body: '{"id":"context-files","on":false}' }).then((r) => r.ok)`);
+    // another tab switches it off (Stage 3.2e; its POST outside the page's own fetch): this card follows live (event:
+    // extensions) with no request of the page's, and the last save's line goes
+    await page.eval(`(() => { const f = window.fetch.bind(window); window.e2eExt = { n: 0, f, orig: window.fetch }; window.fetch = (u, i) => { if (String(u).includes("/api/extensions")) window.e2eExt.n++; return f(u, i); }; })()`);
+    await page.eval(`window.e2eExt.f("/api/extensions", { method: "POST", headers: { "content-type": "application/json" }, body: '{"id":"context-files","on":false}' }).then((r) => r.ok)`);
+    await page.until(`${checked} === "off" && document.getElementById("se-msg").hidden`, "the card follows the other tab's change");
+    expect(await page.eval(`(() => { const n = window.e2eExt.n; window.e2eExt.n = 0; return n; })()`)).toBe(0);
+    // the stream reconnects (EventSource's own open): an event sent while it was down is not replayed, so the tab loads
+    // again, one GET of its own, and a card left stale (made stale here by hand) follows the server
+    await page.eval(`(() => { extList = extList.map((r) => (r.id === "context-files" ? { ...r, on: true } : r)); renderExtensions(); })()`);
+    expect(await page.eval(checked)).toBe("on");
+    await page.eval(`events.dispatchEvent(new Event("open"))`);
+    await page.until(`${checked} === "off"`, "the tab loads again when its stream opens");
+    expect(await page.eval(`(() => { const n = window.e2eExt.n; window.fetch = window.e2eExt.orig; return n; })()`)).toBe(1);
     expect(await page.eval(server)).toBe(false);
+    // a click on On is sent (also from a card left stale)
     await page.eval(`${card}.querySelector('[data-ext-opt="on"]').click()`);
     for (const end = Date.now() + 8000; !(await page.eval(server)) && Date.now() < end;) await Bun.sleep(15);
     expect(await page.eval(server)).toBe(true);

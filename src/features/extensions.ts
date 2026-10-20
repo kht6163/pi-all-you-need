@@ -16,8 +16,16 @@
  *   context-files 10, memory 20 (src/memory.ts, Stage 3.1b).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
  * tool) registers onChange(fn) on the settings (Stage 3.1b).
+ *
+ * Live in every open tab (Stage 3.2e, D91): a change that changes the list bumps the settings' `rev` and goes to every open
+ * SSE stream (a session's and the list's own feed) as `event: extensions` {extensions, rev, boot}: a global setting, so a
+ * global event like `providers` / `title`, not a per-session state field. GET and POST answer the same `rev` and `boot`; a
+ * browser keeps the newest list it saw (an older answer that arrives late is left out). `rev` counts within one server
+ * process (`boot`, a random id per settings instance): a list from another `boot` (a restarted server) is always taken.
+ * A repeat of the choice in effect bumps nothing and sends nothing.
  * Nothing here imports src/agent.ts or src/server.ts (they import this).
  */
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll } from "../mask.ts";
@@ -63,6 +71,14 @@ export type ExtensionSettings = {
   list: () => ExtensionView[];
   /** Calls `fn` after every saved choice (Stage 3.1b: memory's tool follows its switch). */
   onChange: (fn: (v: ExtensionView) => void) => void;
+  /**
+   * The list's revision (Stage 3.2e): 1 when the settings are made, +1 after every choice that changed the list (a
+   * repeat leaves it). Comparable only with the same `boot` (no wall clock: a clock stepped back across a restart must
+   * not freeze a browser on its old revision).
+   */
+  rev: () => number;
+  /** This settings instance's random id (one per server process): a browser holding another one takes the next list. */
+  boot: string;
 };
 
 /** A request the settings refuse: {error, code} with this status. */
@@ -95,15 +111,19 @@ export function extensionSettings({ file, log, table = extensions }: { file: str
   };
   const view = (s: ExtensionSpec): ExtensionView => ({ id: s.id, on: chosen.get(s.id) ?? s.default, default: s.default, set: chosen.has(s.id) });
   const listeners = new Set<(v: ExtensionView) => void>();
+  let rev = 1;
+  const boot = randomUUID();
   return {
     isEnabled: (id) => view(spec(id)).on,
     set: (id, on) => {
       const s = spec(id);
+      const changed = on === null ? chosen.has(id) : chosen.get(id) !== on;
       const next = new Map(chosen);
       if (on === null) next.delete(id); else next.set(id, on);
       writeFileAtomic(file, `${JSON.stringify({ version: 1, on: Object.fromEntries([...next].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) }, null, 2)}\n`);
       chosen.clear();
       for (const [k, v] of next) chosen.set(k, v);
+      if (changed) rev++;
       const v = view(s);
       for (const fn of listeners) {
         try { fn(v); } catch (e: any) { log?.(`extension ${id}: a listener failed (${maskAll(String(e?.message ?? e)).slice(0, 200)})`); }
@@ -112,6 +132,8 @@ export function extensionSettings({ file, log, table = extensions }: { file: str
     },
     list: () => table.list().map(view),
     onChange: (fn) => { listeners.add(fn); },
+    rev: () => rev,
+    boot,
   };
 }
 
@@ -124,15 +146,28 @@ export const extensionDefaults: Pick<ExtensionSettings, "isEnabled"> = {
   },
 };
 
-export type ExtensionRouteDeps = { route: RouteFn; json: Json; log: Log; settings: ExtensionSettings };
+export type ExtensionRouteDeps = {
+  route: RouteFn; json: Json; log: Log; settings: ExtensionSettings;
+  /** Sends `data` as `event: <ev>` on every open SSE stream (server.ts's streams; Stage 3.2e). */
+  notify?: (data: string, ev: string) => void;
+};
 
-export function registerExtensionRoutes({ route, json, log, settings }: ExtensionRouteDeps): void {
+export function registerExtensionRoutes({ route, json, log, settings, notify }: ExtensionRouteDeps): void {
+  // `event: extensions` {extensions, rev, boot} on every open stream when the list changed (Stage 3.2e, D91), whoever set it.
+  // Ids and booleans only (no text to mask). A repeat of the choice in effect sends nothing (rev unchanged).
+  let sent = settings.rev();
+  settings.onChange(() => {
+    const rev = settings.rev();
+    if (rev === sent) return;
+    sent = rev;
+    notify?.(JSON.stringify({ extensions: settings.list(), rev, boot: settings.boot }), "extensions");
+  });
   // Settings > Extensions (Stage 3.1a).
-  // - GET -> 200 {extensions: [{id, on, default, set}]} in the list's order.
-  // - POST {id, on: true | false | null (follow the default)} -> 200 {ok, extension, extensions}; 400 bad_extension
+  // - GET -> 200 {extensions: [{id, on, default, set}], rev, boot} in the list's order (rev / boot: Stage 3.2e).
+  // - POST {id, on: true | false | null (follow the default)} -> 200 {ok, extension, extensions, rev, boot}; 400 bad_extension
   //   (no id or on of that type), 404 unknown_extension. Applies from each session's next model request.
   route("/api/extensions", {}, async ({ req, smallJson }) => {
-    if (req.method === "GET") return json(200, { extensions: settings.list() });
+    if (req.method === "GET") return json(200, { extensions: settings.list(), rev: settings.rev(), boot: settings.boot });
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     const { body, error } = await smallJson(1024);
     if (error) return error;
@@ -142,7 +177,7 @@ export function registerExtensionRoutes({ route, json, log, settings }: Extensio
     try {
       const extension = settings.set(body.id, body.on);
       log(`extension ${extension.id}: ${body.on === null ? "follows its default" : body.on ? "on" : "off"}`);
-      return json(200, { ok: true, extension, extensions: settings.list() });
+      return json(200, { ok: true, extension, extensions: settings.list(), rev: settings.rev(), boot: settings.boot });
     } catch (e) {
       if (e instanceof ExtensionRefused) return json(e.status, { error: e.message, code: e.code });
       throw e;

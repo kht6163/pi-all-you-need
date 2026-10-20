@@ -27,5 +27,21 @@
   const extensionChoice = (row, on) => ({ id: row.id, on: on === row.default ? null : on });
   /** The line under a switch: its default, and whether the owner changed it. */
   const extensionNote = (row) => t(row.on === row.default ? "ext.note.default" : "ext.note.changed", { state: t(row.default ? "ext.stateOn" : "ext.stateOff") });
-  Object.assign(api, { extensionRows, extensionChoice, extensionNote });
+  /**
+   * The revision of a list the server sent (GET, POST, `event: extensions`; Stage 3.2e): {rev, boot} (`rev` counts within
+   * the server process `boot`), or null when there is none. A string is an event's data, parsed here.
+   */
+  function extensionRev(body) {
+    if (typeof body === "string") { try { body = JSON.parse(body); } catch { return null; } }
+    return body && typeof body.rev === "number" && Number.isFinite(body.rev) && typeof body.boot === "string" && body.boot
+      ? { rev: body.rev, boot: body.boot } : null;
+  }
+  /**
+   * Whether a list with revision `got` ({rev, boot} or null) replaces the one shown at `shown` (null: none yet). Within one
+   * `boot` an event must be newer (its own save's event after the save's answer changes nothing) and an answer may equal
+   * it. Another `boot` (the server restarted: its revisions start over, maybe below the one shown) always does, as does a
+   * list without a revision.
+   */
+  const extensionNewer = (got, shown, event) => !got || !shown || got.boot !== shown.boot || (event ? got.rev > shown.rev : got.rev >= shown.rev);
+  Object.assign(api, { extensionRows, extensionChoice, extensionNote, extensionRev, extensionNewer });
 })(typeof window !== "undefined" ? window : globalThis);

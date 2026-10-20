@@ -4,8 +4,21 @@
 // (a radiogroup, as Settings > Models' session titles), and a line with its default. A choice is saved at once (POST
 // /api/extensions; back at the default it follows the default again) and applies from each session's next message. The
 // buttons are disabled while a save is in flight; a failed save puts the switch back and says so.
-const { extensionRows, extensionChoice, extensionNote } = window.PiaynLib;
-let extList = null, extBusy = false, extMsg = null, extLoadFailed = false, extSeq = 0;
+// Live (Stage 3.2e, D91): a change from any tab or device comes as `event: extensions` {extensions, rev, boot} on this
+// page's stream and replaces the list (re-rendered when the tab shows), with no request. Every list the server sends
+// carries its revision; the newest one seen (extRev, {rev, boot}) stays: a GET or save answer older than an event is left
+// out, and a list from a restarted server (another boot) is taken. When a stream (re)opens while the tab shows, the tab
+// loads again (an event sent while it was down is not replayed).
+const { extensionRows, extensionChoice, extensionNote, extensionRev, extensionNewer } = window.PiaynLib;
+let extList = null, extBusy = false, extMsg = null, extLoadFailed = false, extSeq = 0, extRev = null, extServer = null;
+/** Takes a list the server sent (an answer, or an event: `event`) when it is not older than the one shown; whether it did. */
+function takeExtensions(body, event) {
+  const rev = extensionRev(body);
+  if (!extensionNewer(rev, extRev, event)) return false;
+  if (rev) extRev = rev;
+  extList = extServer = extensionRows(body);
+  return true;
+}
 function setExtMsg(fn, kind) {
   extMsg = fn ? { fn, kind } : null;
   const m = $("se-msg");
@@ -58,10 +71,9 @@ async function loadExtensions() {
     const r = await api("/api/extensions");
     // (a save started meanwhile: its answer is newer than this list)
     if (seq !== extSeq) return;
-    extList = extensionRows(r);
     extLoadFailed = false;
     // (a fresh list, e.g. changed in another tab: the last save's line may no longer match the switches)
-    extMsg = null;
+    if (takeExtensions(r, false)) extMsg = null;
   } catch (err) { if (err.message === "unauthorized" || seq !== extSeq) return; extLoadFailed = !extList; }
   renderExtensions();
 }
@@ -72,16 +84,18 @@ async function saveExtension(id, on) {
   if (extBusy || !row) return;
   extBusy = true;
   extSeq++;
-  const prev = extList, refocus = $("se-list").contains(document.activeElement);
+  const refocus = $("se-list").contains(document.activeElement);
   extList = extList.map((r) => (r.id === id ? { ...r, on } : r));
   renderExtensions();
   try {
     const r = await api("/api/extensions", { method: "POST", body: JSON.stringify(extensionChoice(row, on)) });
-    extList = extensionRows(r);
     // (its title in the language shown when the message is drawn again)
-    setExtMsg(() => t(on ? "ext.savedOn" : "ext.savedOff", { name: ((extList || []).find((x) => x.id === id) || row).title }), "ok");
+    if (takeExtensions(r, false)) setExtMsg(() => t(on ? "ext.savedOn" : "ext.savedOff", { name: ((extList || []).find((x) => x.id === id) || row).title }), "ok");
+    // (an event newer than this answer came meanwhile, a later change from elsewhere: its list stays, no saved line)
+    else { extList = extServer; setExtMsg(null); }
   } catch (err) {
-    extList = prev;
+    // (the last list the server sent: an event during the save may have changed it)
+    extList = extServer;
     if (!(err.message === "unauthorized" && !err.code)) setExtMsg(() => (err.code ? requestErrorText(err.code, err.message, err.params) : t("ext.saveFailed")), "error");
   }
   extBusy = false;
@@ -90,3 +104,27 @@ async function saveExtension(id, on) {
   if (refocus) $("se-list").querySelector(`[data-ext="${CSS.escape(id)}"] [aria-checked="true"]`)?.focus();
 }
 App.on("relocalize", () => { if (page === "settings" && settingsTab === "extensions") renderExtensions(); }, 185);
+/**
+ * `event: extensions` {extensions, rev, boot} (Stage 3.2e): the list changed (here or in another tab or device). A newer list
+ * replaces the one kept, a GET started before it is left out (extSeq), and the tab re-renders when it shows. No request.
+ * A save in flight keeps its disabled buttons; its answer, if older, does not undo this list.
+ */
+function onExtensionsEvent(ev) {
+  let body;
+  try { body = JSON.parse(ev.data); } catch { return; }
+  if (!takeExtensions(body, true)) return; // (nothing new: e.g. this tab's own save, its answer already taken)
+  extSeq++;
+  extLoadFailed = false;
+  extMsg = null; // (the last save's line may no longer match the switches)
+  if (page === "settings" && settingsTab === "extensions") renderExtensions();
+}
+App.onSse("extensions", onExtensionsEvent, { stream: "both", order: 63 }); // a switch changed anywhere (Stage 3.2e)
+/**
+ * A stream opened or reconnected (EventSource's own `open`; Stage 3.2e): an `event: extensions` sent while it was down
+ * (a network drop, a restarting server) is not sent again, so the tab, when it shows, loads the list again. One GET,
+ * only then; loadExtensions leaves it to a save in flight.
+ */
+function onExtensionsStreamOpen() {
+  if (page === "settings" && settingsTab === "extensions") loadExtensions();
+}
+App.onSse("open", onExtensionsStreamOpen, { stream: "both", order: 73 }); // a stream (re)opened: events may have been missed (Stage 3.2e)

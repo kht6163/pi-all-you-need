@@ -2,7 +2,10 @@
 // data/extensions.json (600, kept across a restart, a bad file read as none, unknown ids kept), GET / POST
 // /api/extensions (shape, 400 / 404 / 405, cross-origin refused), and the first switch end to end: "context-files" off
 // leaves the project_context section out of the next request (a running session gets the removal as a prompt patch),
-// on puts it back. The stub model reports the section in effect (STUB_SECTION:project_context); no network. Run:
+// on puts it back. The stub model reports the section in effect (STUB_SECTION:project_context); no network.
+// Stage 3.2e (live): the list's revision (bumped only by a change; counted per settings instance, its `boot`), and
+// `event: extensions` {extensions, rev, boot} on every open stream of every client (a session's stream and the list's
+// own feed), none for a repeat. Run:
 //   bun test tests/extensions.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -10,6 +13,7 @@ import { join } from "node:path";
 import { CONTEXT_FILES_EXTENSION } from "../src/context-files.ts";
 import { EXTENSION_ID, extensionDefaults, ExtensionRefused, extensions, extensionSettings, extensionTable } from "../src/features/extensions.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { missingFrom } from "./helpers/source.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
@@ -57,6 +61,24 @@ describe("the switch table and the owner's choices", () => {
     expect([code(() => s2.isEnabled("nope")), code(() => s2.set("nope", true)), code(() => s2.set("__proto__", true))]).toEqual(["404 unknown_extension", "404 unknown_extension", "404 unknown_extension"]);
   });
 
+  test("rev: greater after a change (also back to the default), the same after a repeat; listeners still hear every save; a new instance has another boot", () => {
+    const t = extensionTable();
+    t.register("one", { order: 1, default: true });
+    const s = extensionSettings({ file: join(tmp, "ext-rev.json"), table: t });
+    const heard: boolean[] = [];
+    s.onChange((v) => heard.push(v.on));
+    const r0 = s.rev();
+    expect([r0, typeof s.boot, s.boot.length > 0]).toEqual([1, "string", true]);
+    const revs = [false, false, null, null, true, null].map((on) => { s.set("one", on as boolean | null); return s.rev(); });
+    // off (changed), off again (same), default (changed), default again (same), on = the default but chosen (changed), default (changed)
+    expect([revs[0]! > r0, revs[1] === revs[0], revs[2]! > revs[1]!, revs[3] === revs[2], revs[4]! > revs[3]!, revs[5]! > revs[4]!]).toEqual([true, true, true, true, true, true]);
+    expect(heard).toEqual([false, false, true, true, true, true]);
+    // a restarted server (same file): its revisions start over, below the ones a browser may still hold (no wall clock:
+    // a clock stepped back must not matter), under another boot (the browser takes its lists: ui-extensions extensionNewer)
+    const again = extensionSettings({ file: join(tmp, "ext-rev.json"), table: t });
+    expect([again.rev(), again.rev() < s.rev(), again.boot === s.boot, again.isEnabled("one")]).toEqual([1, true, false, true]);
+  });
+
   test("a bad file is read as no choice (logged, masked) and replaced by the next choice", () => {
     const t = extensionTable();
     t.register("one", { order: 1, default: true });
@@ -91,8 +113,9 @@ describe("over HTTP (stub server)", () => {
 
   test("GET lists the switches; POST checks its body and method; another origin is refused", async () => {
     let r = await c.get("/api/extensions");
-    // (memory: Stage 3.1b's switch, tests/memory.test.ts)
-    expect([r.status, r.j]).toEqual([200, { extensions: [{ id: "context-files", on: true, default: true, set: false }, { id: "memory", on: true, default: true, set: false }] }]);
+    // (memory: Stage 3.1b's switch, tests/memory.test.ts; other features add theirs: the known ones in order)
+    expect([r.status, Object.keys(r.j).sort(), typeof r.j.rev, typeof r.j.boot]).toEqual([200, ["boot", "extensions", "rev"], "number", "string"]);
+    expect(missingFrom(r.j.extensions, [{ id: "context-files", on: true, default: true, set: false }, { id: "memory", on: true, default: true, set: false }], (a, b) => JSON.stringify(a) === JSON.stringify(b))).toEqual([]);
     for (const body of [{}, { id: "context-files" }, { id: "context-files", on: "off" }, { id: 5, on: true }, [], "null"]) {
       r = await c.post("/api/extensions", body);
       expect([JSON.stringify(body), r.status, r.j.code]).toEqual([JSON.stringify(body), 400, "bad_extension"]);
@@ -111,11 +134,58 @@ describe("over HTTP (stub server)", () => {
     expect(existsSync(join(home, "data", "extensions.json"))).toBe(false);
   });
 
+  test("live: a change from one client reaches every open stream of another (list feed, session stream); a repeat sends nothing", async () => {
+    const ac = new AbortController();
+    const got: Record<string, any[]> = { list: [], session: [] };
+    // `event: extensions` payloads of one stream, in order (a second client: its own connection, no cookie needed: auth off)
+    const listen = async (path: string, into: any[]) => {
+      const r = await fetch(`${srv.base}${path}`, { signal: ac.signal });
+      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      void (async () => {
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) return;
+            buf += dec.decode(value, { stream: true });
+            const parts = buf.split("\n\n");
+            buf = parts.pop() ?? "";
+            for (const p of parts) if (/^event: extensions$/m.test(p)) into.push(JSON.parse(/^data: (.*)$/m.exec(p)![1]!));
+          }
+        } catch {}
+      })();
+    };
+    const until = async (ok: () => boolean) => { for (const end = Date.now() + 5000; !ok() && Date.now() < end; ) await Bun.sleep(10); };
+    try {
+      await listen("/api/sessions/events", got.list!);
+      await listen(`/api/sessions/${sid}/events`, got.session!);
+      // both streams are registered once each answers its first bytes; a GET in between proves the server took them
+      for (const end = Date.now() + 5000; (await c.get("/api/debug/streams")).j.streams < 2 && Date.now() < end; ) await Bun.sleep(10);
+      const a = client(srv.base);
+      const r1 = await a.post("/api/extensions", { id: "context-files", on: false });
+      await until(() => got.list!.length >= 1 && got.session!.length >= 1);
+      const want1 = { extensions: r1.j.extensions, rev: r1.j.rev, boot: r1.j.boot };
+      expect([got.list, got.session]).toEqual([[want1], [want1]]);
+      // the same choice again: same revision, no event; the next real change is the next event on both
+      const r2 = await a.post("/api/extensions", { id: "context-files", on: false });
+      expect([r2.status, r2.j.rev, r2.j.boot]).toEqual([200, r1.j.rev, r1.j.boot]);
+      const r3 = await a.post("/api/extensions", { id: "context-files", on: null });
+      expect(r3.j.rev).toBeGreaterThan(r1.j.rev);
+      await until(() => got.list!.length >= 2 && got.session!.length >= 2);
+      const want3 = { extensions: r3.j.extensions, rev: r3.j.rev, boot: r3.j.boot };
+      expect([got.list, got.session]).toEqual([[want1, want3], [want1, want3]]);
+      expect(want3.extensions[0]).toEqual({ id: "context-files", on: true, default: true, set: false });
+      // ids and booleans only
+      expect([Object.keys(want3).sort(), want3.boot]).toEqual([["boot", "extensions", "rev"], r1.j.boot]);
+    } finally { ac.abort(); }
+  });
+
   test("context-files: on by default; off leaves project_context out (patch in a running session, none in a new one); on again", async () => {
     const on = await section(sid);
     expect(on).toContain(`<file path="${realpathSync(join(home, "workspace"))}/AGENTS.md">\nExtension test rules: say hello.`);
     let r = await c.post("/api/extensions", { id: "context-files", on: false });
-    expect([r.status, r.j.ok, r.j.extension, r.j.extensions]).toEqual([200, true, { id: "context-files", on: false, default: true, set: true }, [{ id: "context-files", on: false, default: true, set: true }, { id: "memory", on: true, default: true, set: false }]]);
+    expect([r.status, r.j.ok, r.j.extension, r.j.extensions.slice(0, 2), r.j.rev, r.j.boot]).toEqual([200, true, { id: "context-files", on: false, default: true, set: true }, [{ id: "context-files", on: false, default: true, set: true }, { id: "memory", on: true, default: true, set: false }], ...(({ rev, boot }) => [rev, boot])((await c.get("/api/extensions")).j)]);
     expect(statSync(join(home, "data", "extensions.json")).mode & 0o777).toBe(0o600);
     expect(srv.log()).toContain("extension context-files: off");
     expect(await section(sid)).toBe("project_context=(none)");
