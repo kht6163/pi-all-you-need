@@ -6,8 +6,9 @@
 // the reaper and the proxy socket are the same for every project.
 // run() / git() (below) run one argv-based command in a project's sandbox for the server itself (git status, branch,
 // file lists): infrastructure for worktrees, the branch display and @ mentions.
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import type { Subprocess } from "bun";
 import { bwrapPath, commandBwrapArgs, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
 export type SandboxProject = { id: string; path: string };
@@ -159,6 +160,8 @@ export type RunResult = { code: number | null; stdout: string; stderr: string; t
 
 export const RUN_TIMEOUT_MS = 10_000;
 export const RUN_MAX_BYTES = 1024 * 1024;
+/** A killed run waits this long after bwrap's exit for its output's end of file, then drops the rest (killSandbox). */
+export const RUN_KILL_GRACE_MS = 1000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const hasNul = (s: string) => s.includes("\0");
 
@@ -167,8 +170,10 @@ const hasNul = (s: string) => s.includes("\0");
  * scratch HOME, the allowlisted environment, private namespaces, entry.sh so umask is 022) but with no network unless
  * opts.net. argv is passed as it is (bwrap -> entry.sh -> `exec "$@"`): no shell ever parses it. The cwd is checked on
  * the host (realpath inside the project root, an existing folder) and passed to bwrap's --chdir.
- * The command is bwrap's direct child (bwrap is this process's child): killing bwrap ends every process in the
- * sandbox (--die-with-parent + the private pid namespace), so no pidfile is needed.
+ * The command runs under bwrap (this process's child) and its child, the sandbox's pid 1. Timeout, abort and the
+ * sandbox stopping all kill through killSandbox(): the outer bwrap and its child, so the whole pid namespace goes even
+ * while bwrap is still setting up (before --die-with-parent is armed); no pidfile is needed. A killed run waits at most
+ * RUN_KILL_GRACE_MS after bwrap's exit for the pipes' end of file, then drops the rest of the output.
  *
  * The output is RAW: anything shown in the browser or written to a log must go through maskAll (display) or maskExec
  * first; never hand stdout/stderr to a log line as they are.
@@ -203,18 +208,25 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
   if (opts.signal?.aborted) throw new Error("aborted");
   const stdin = opts.stdin === undefined ? "ignore" : typeof opts.stdin === "string" ? new TextEncoder().encode(opts.stdin) : opts.stdin;
   const proc = Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
-  let timedOut = false, killed = false;
-  const kill = () => { killed = true; try { proc.kill("SIGKILL"); } catch {} };
+  let timedOut = false, killed = false, onKilled = () => {};
+  const killedP = new Promise<void>((r) => { onKilled = r; });
+  const kill = () => { if (killed) return; killed = true; killSandbox(proc); onKilled(); };
   sb.running.add(kill);
   const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
   const onAbort = () => kill();
   opts.signal?.addEventListener("abort", onAbort);
   let truncated = false;
+  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   const collect = async (stream: ReadableStream<Uint8Array>) => {
     const parts: Uint8Array[] = [];
     let kept = 0;
+    // a reader (not for-await) so a killed run can stop waiting for the end of file (reader.cancel(), below)
+    const reader = stream.getReader();
+    readers.push(reader);
     // keeps draining past the cap, so the command never blocks on a full pipe and its exit status stays meaningful
-    for await (const chunk of stream) {
+    for (;;) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
       if (opts.keepTail) {
         // the newest chunks, dropping whole old ones while the rest still holds maxBytes (cut exactly below)
         parts.push(chunk);
@@ -233,14 +245,78 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
     // decoded once, from bytes: a cut multi-byte character becomes U+FFFD at the cut only
     return new TextDecoder().decode(bytes);
   };
+  let grace: ReturnType<typeof setTimeout> | undefined;
   try {
-    const [stdout, stderr, code] = await Promise.all([collect(proc.stdout as ReadableStream<Uint8Array>), collect(proc.stderr as ReadableStream<Uint8Array>), proc.exited]);
+    const output = Promise.all([collect(proc.stdout as ReadableStream<Uint8Array>), collect(proc.stderr as ReadableStream<Uint8Array>)]);
+    output.catch(() => {}); // awaited below; a read error must not be reported as unhandled meanwhile
+    const code = await proc.exited;
+    // killed and bwrap gone: the pipes close at once unless something outside the killed tree still holds them (a
+    // bwrap child bwrap's own kill missed); never wait for it forever. A run that ended by itself never gets here.
+    const late = Promise.all([killedP, proc.exited]).then(() => new Promise<"late">((r) => { grace = setTimeout(() => r("late"), RUN_KILL_GRACE_MS); }));
+    if ((await Promise.race([output, late])) === "late") for (const r of readers) r.cancel().catch(() => {});
+    const [stdout, stderr] = await output;
     return { code: killed ? null : code, stdout, stderr, truncated, timedOut };
   } finally {
     clearTimeout(timer);
+    clearTimeout(grace);
     opts.signal?.removeEventListener("abort", onAbort);
     sb.running.delete(kill);
   }
+}
+
+/**
+ * Kills a run()'s sandbox: the outer bwrap and every child of it. Killing the outer bwrap alone is not enough while it
+ * is still setting up (the first few ms after spawn, longer under load): its child, already pid 1 of the new pid
+ * namespace and leading its own session (bwrap's --new-session, so not in the outer's process group), has not armed
+ * --die-with-parent yet and would be left with PPID 1, holding the stdout/stderr pipes, waiting forever for the dead
+ * parent or running the command (and fwd.py). So: SIGSTOP the outer bwrap, wait until it has really stopped
+ * (waitStopped), read its children, SIGKILL them, then SIGKILL it. The wait matters: since Linux 5.0 only a fatal
+ * signal aborts a clone() in progress, so a bwrap inside its clone() when the SIGSTOP comes finishes it (the new child
+ * attaches to its children list) and only stops on the way back to user mode; a list read before that could miss the
+ * child. A stopped task is not inside clone(), so the list read after the stop is complete, and a stopped bwrap reaps
+ * nothing, so a child's pid is not reused under us. Killing that child (pid 1) ends everything in the namespace.
+ * Only while the outer bwrap has not been reaped (Bun's kill() checks that; the raw process.kill() below only runs
+ * after the same check).
+ */
+function killSandbox(proc: Subprocess): void {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  try { proc.kill("SIGSTOP"); } catch {}
+  if (proc.exitCode === null && proc.signalCode === null) {
+    waitStopped(proc.pid);
+    for (const pid of childPids(proc.pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+  }
+  try { proc.kill("SIGKILL"); } catch {}
+}
+/**
+ * How long killSandbox() waits for the SIGSTOPped bwrap to stop before it reads the children anyway (blocking: the
+ * stop normally lands within a millisecond; the cap only bounds a task stuck in the kernel, e.g. uninterruptible
+ * sleep). Past it a child cloned meanwhile can be missed: the run still ends (RUN_KILL_GRACE_MS), that child leaks.
+ */
+const KILL_STOP_WAIT_MS = 100;
+/** Blocks until every thread of pid is stopped (state T or t), a zombie or gone; at most KILL_STOP_WAIT_MS. */
+function waitStopped(pid: number): void {
+  const until = performance.now() + KILL_STOP_WAIT_MS;
+  for (let i = 0; !isStopped(pid) && performance.now() < until; i++) if (i >= 20) Bun.sleepSync(1);
+}
+function isStopped(pid: number): boolean {
+  let tids: string[];
+  try { tids = readdirSync(`/proc/${pid}/task`); } catch { return true; }
+  for (const tid of tids) {
+    let stat: string;
+    try { stat = readFileSync(`/proc/${pid}/task/${tid}/stat`, "utf8"); } catch { continue; } // that thread is gone
+    if (!/^[TtZX]$/.test(stat.charAt(stat.lastIndexOf(")") + 2))) return false;
+  }
+  return true;
+}
+/** The children of pid (every thread's /proc/<pid>/task/<tid>/children); [] when they cannot be read. */
+function childPids(pid: number): number[] {
+  const out: number[] = [];
+  try {
+    for (const tid of readdirSync(`/proc/${pid}/task`)) {
+      try { for (const c of readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8").split(" ")) if (/^\d+$/.test(c)) out.push(Number(c)); } catch {}
+    }
+  } catch {}
+  return out;
 }
 
 /**
