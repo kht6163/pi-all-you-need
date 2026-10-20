@@ -25,7 +25,7 @@ export const MAX_SCHEDULES = 50;
 export const MAX_SCHEDULE_TEXT = 4000;
 /** How often a sleeping schedule looks at itself again (a cancel, a delete, a clock jump). */
 export const SCHEDULE_TICK_MS = 60_000;
-/** The transcript entry of a scheduled message that could not be sent (agent.ts viewItems shows it as a note). */
+/** The transcript entry of a scheduled message that could not be sent (agent.ts registers its entry view: a note). */
 export const SCHEDULE_ENTRY_KIND = "piayn.schedule";
 /** The schedules prompt section (pi-pocket's GUIDE): present once the session has had a schedule. */
 export const SCHEDULE_GUIDE = `Messages that start with "${SCHEDULED_PREFIX.trim()}" were set up earlier by the user and arrive at their time. Nobody may be watching when one arrives: do the work, then end with a short summary that stands on its own.`;

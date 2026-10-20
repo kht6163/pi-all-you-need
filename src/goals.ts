@@ -23,7 +23,7 @@ export const CHECK_MAX_BYTES = 256 * 1024;
 export const MAX_GOAL_COMMAND = 2000;
 /** How a message about a check starts: the transcript shows these user messages as check notes (goalCheckNote). */
 export const GOAL_PREFIX = "[goal] ";
-/** The transcript entry of a goal set, dropped, met or given up (agent.ts viewItems shows it as a note). */
+/** The transcript entry of a goal set, dropped, met or given up (agent.ts registers its entry view: a note). */
 export const GOAL_ENTRY_KIND = "piayn.goal";
 
 /**
@@ -96,6 +96,8 @@ export function goalContinue(check: GoalCheck, tries: number, max: number): stri
 
 /** The transcript note of a goal entry (GOAL_ENTRY_KIND data), and the model's message for met / gave_up. */
 export type GoalEvent = "set" | "dropped" | "met" | "gave_up";
+/** The events a goal entry records (agent.ts shows each as note goal_<event>; another one reads as "set"). */
+export const GOAL_EVENTS: readonly GoalEvent[] = ["set", "dropped", "met", "gave_up"];
 export function goalEntryText(event: GoalEvent, command: string, tries: number, max: number, code?: number): string {
   const cmd = maskExec(command);
   if (event === "met") return `${GOAL_PREFIX}\`${cmd}\` passes (check ${tries} of ${max}): the goal is met.`;
@@ -106,6 +108,8 @@ export function goalEntryText(event: GoalEvent, command: string, tries: number, 
 
 // what goalContinue writes, read back (pi-pocket web/transcript.js's pattern, with piayn's two kinds)
 const CHECK_TEXT = /^\[goal\] `([\s\S]*?)` (still fails|was cut off by a server restart) \((?:exit code (-?\d+), )?check (\d+) of (\d+)\)\. ([\s\S]*)$/;
+/** The note codes goalCheckNote gives (agent.ts declares them on the pi.user entry view). */
+export const GOAL_CHECK_NOTES = ["goal_failed", "goal_cut_off"] as const;
 /**
  * A check's user message as a transcript note: {code: goal_failed | goal_cut_off, params, output?} (output: the end of
  * the check's output, shown folded), or undefined for any other text.

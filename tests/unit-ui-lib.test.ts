@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, missingFrom, publicSource, serverFeatureFiles, uiCode, uiScripts } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -726,15 +726,9 @@ describe("i18n (web UI languages)", () => {
     expect(withLocale("en", () => UI.requestErrorText("project_unavailable", "x", { reason: "project_missing" }))).toBe("The project folder can't be used: Folder not found");
     for (const l of I18N_LOCALES) withLocale(l, () => {
       for (const c of ["message_too_large", "text_required", "bad_json_body", "input_unscannable", "queue_full", "title_required", "title_too_long", "title_unscannable"]) expect([l, c, UI.requestErrorText(c, "server", { max: 1 })]).not.toEqual([l, c, "server"]);
-      for (const c of ["model_error", "aborted", "resumed", "cut_off", "compaction", "reset"]) expect([l, c, I18N.has(`note.${c}`)]).toEqual([l, c, true]);
     });
-    // every note summarize() emits carries a code the dictionaries know
-    const agentSrc = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
-    const noteCodes = [...agentSrc.matchAll(/type: "note", code: "([a-z_]+)"/g)].map((m) => m[1]);
-    // (the codes as of Stage 3.0k, sorted; a later feature's code may sort anywhere, the loop below checks its texts)
-    expect(missingFrom(noteCodes.sort(), ["aborted", "compaction", "cut_off", "model_error", "reset", "resumed", "worktree_created", "worktree_created_skipped", "worktree_removed"])).toEqual([]);
-    for (const l of I18N_LOCALES) withLocale(l, () => { for (const c of noteCodes) expect([l, c, I18N.has(`note.${c}`)]).toEqual([l, c, true]); });
-    expect(agentSrc).not.toMatch(/type: "note", text:/);
+    // server chat notes: every note code the transcript emits is declared by its entry view and has a text in every
+    // dictionary (tests/entry-views.test.ts, Stage 3.0y: registry-based, no hand-kept list)
     // yesterday: its own wording (not "loaded Yesterday 11:20 PM"); ko text unchanged
     const now = new Date(2026, 9, 18, 9, 30).getTime(), y = new Date(2026, 9, 17, 23, 20).getTime();
     expect(UI.providerStatus({ modelCount: 1, fetchedAt: y }, now).meta).toBe("모델 1개 · 어제 오후 11:20에 불러옴");

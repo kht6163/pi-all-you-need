@@ -1,0 +1,2402 @@
+[
+ {
+  "name": "every kind and branch",
+  "value": {
+   "entries": [
+    {
+     "id": 1,
+     "kind": "pi.compaction",
+     "head": 0,
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "The conversation history before this point was compacted into the following summary:\n\n<summary>\nearlier work\n</summary>"
+        }
+       ],
+       "timestamp": 1760000001000
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "kind": "pi.compaction",
+     "model": [
+      {
+       "role": "user",
+       "content": "an unwrapped summary"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "kind": "pi.user",
+     "model": [
+      {
+       "role": "user",
+       "content": "plain typed text",
+       "timestamp": 1760000002000
+      }
+     ]
+    },
+    {
+     "id": 4,
+     "kind": "pi.user",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[goal] `bun test` still fails (exit code 1, check 2 of 5). The end of its output:\n\n```\n1 fail\n```\n\nKeep working until it passes."
+        }
+       ],
+       "timestamp": 1760000003000
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "kind": "pi.user",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[goal] `bun test` still fails (exit code 2, check 3 of 5). It printed nothing.\n\nKeep working until it passes."
+        }
+       ],
+       "timestamp": 1760000004000
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "kind": "pi.user",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[goal] `make` was cut off by a server restart (check 1 of 5). Whether it passes is not known; it runs again after your next answer."
+        }
+       ],
+       "timestamp": 1760000005000
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "kind": "pi.user",
+     "model": [
+      {
+       "role": "user",
+       "content": "[goal] `bun test` still fails (exit code 1, check 2 of 5). typed as a plain string",
+       "timestamp": 1760000006000
+      }
+     ]
+    },
+    {
+     "id": 8,
+     "kind": "pi.user",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "first"
+        },
+        {
+         "type": "text",
+         "text": "second"
+        }
+       ],
+       "timestamp": 1760000007000
+      }
+     ]
+    },
+    {
+     "id": 9,
+     "kind": "piayn.user",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "look at this"
+        },
+        {
+         "type": "text",
+         "text": "note for the model"
+        },
+        {
+         "type": "image",
+         "data": "AAAA",
+         "mimeType": "image/png"
+        }
+       ],
+       "timestamp": 1760000008000
+      }
+     ],
+     "data": {
+      "userText": true,
+      "attachments": [
+       {
+        "name": "a.png",
+        "display": "shot.png",
+        "size": 120,
+        "mime": "image/png",
+        "image": true,
+        "sent": true,
+        "path": "uploads/12/a.png"
+       },
+       {
+        "name": "b.txt",
+        "size": 3,
+        "mime": "text/plain"
+       }
+      ]
+     }
+    },
+    {
+     "id": 10,
+     "kind": "piayn.user",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "/fix the bug\nexpanded template"
+        }
+       ],
+       "timestamp": 1760000009000
+      }
+     ],
+     "data": {
+      "userText": true,
+      "command": {
+       "kind": "template",
+       "name": "fix",
+       "typed": "/fix the bug"
+      }
+     }
+    },
+    {
+     "id": 11,
+     "kind": "piayn.user",
+     "model": [
+      {
+       "role": "user",
+       "content": "[scheduled] wake up",
+       "timestamp": 1760000010000
+      }
+     ],
+     "data": {
+      "userText": true,
+      "scheduled": true
+     }
+    },
+    {
+     "id": 12,
+     "kind": "piayn.user",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "only for the model"
+        }
+       ]
+      }
+     ],
+     "data": {
+      "attachments": []
+     }
+    },
+    {
+     "id": 13,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "thinking",
+         "thinking": "let me think"
+        },
+        {
+         "type": "text",
+         "text": "calling tools"
+        },
+        {
+         "type": "toolCall",
+         "id": "c1",
+         "name": "read",
+         "arguments": {
+          "path": "a.ts"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c2",
+         "name": "bash",
+         "arguments": {
+          "command": "ls"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c3",
+         "name": "bash",
+         "arguments": {
+          "command": "sleep 9"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c4",
+         "name": "bash",
+         "arguments": {
+          "command": "x"
+         }
+        }
+       ],
+       "stopReason": "toolUse",
+       "timestamp": 1760000011000
+      }
+     ],
+     "byTaskId": 100
+    },
+    {
+     "id": 14,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c1",
+       "content": [
+        {
+         "type": "text",
+         "text": "file body"
+        },
+        {
+         "type": "image",
+         "data": "AAAA",
+         "mimeType": "image/png"
+        },
+        {
+         "type": "image",
+         "data": "BBBB",
+         "mimeType": "image/png"
+        }
+       ],
+       "isError": false,
+       "timestamp": 1760000012000
+      }
+     ]
+    },
+    {
+     "id": 15,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c2",
+       "content": [
+        {
+         "type": "text",
+         "text": "boom"
+        }
+       ],
+       "isError": true,
+       "timestamp": 1760000013000
+      }
+     ],
+     "data": {
+      "diagnostics": [
+       {
+        "code": "interrupted"
+       }
+      ]
+     }
+    },
+    {
+     "id": 16,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c3",
+       "content": [
+        {
+         "type": "text",
+         "text": "stopped"
+        }
+       ],
+       "isError": true,
+       "timestamp": 1760000014000
+      }
+     ],
+     "data": {
+      "diagnostics": [
+       {
+        "code": "aborted"
+       }
+      ]
+     }
+    },
+    {
+     "id": 17,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c4",
+       "content": [
+        {
+         "type": "text",
+         "text": "the tool was interrupted"
+        }
+       ],
+       "isError": true,
+       "timestamp": 1760000015000
+      }
+     ]
+    },
+    {
+     "id": 18,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "toolCall",
+         "id": "c5",
+         "name": "bash",
+         "arguments": {
+          "command": "false"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c6",
+         "name": "edit",
+         "arguments": {
+          "path": "a.ts"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c7",
+         "name": "edit",
+         "arguments": {
+          "path": "b.ts"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c8",
+         "name": "codemode",
+         "arguments": {
+          "code": "1"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c9",
+         "name": "bash",
+         "arguments": {
+          "command": "y"
+         }
+        }
+       ],
+       "stopReason": "toolUse",
+       "timestamp": 1760000016000
+      }
+     ],
+     "byTaskId": 100
+    },
+    {
+     "id": 19,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c5",
+       "content": [
+        {
+         "type": "text",
+         "text": "exit 1"
+        }
+       ],
+       "isError": true,
+       "timestamp": 1760000017000
+      }
+     ],
+     "data": {
+      "diagnostics": []
+     }
+    },
+    {
+     "id": 20,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c6",
+       "content": [
+        {
+         "type": "text",
+         "text": "edited"
+        }
+       ],
+       "isError": false,
+       "timestamp": 1760000018000,
+       "details": {
+        "diff": "-1 old\n+1 new"
+       }
+      }
+     ]
+    },
+    {
+     "id": 21,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c7",
+       "content": [
+        {
+         "type": "text",
+         "text": "edit failed"
+        }
+       ],
+       "isError": true,
+       "timestamp": 1760000019000,
+       "details": {
+        "diff": "-1 x"
+       }
+      }
+     ]
+    },
+    {
+     "id": 22,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c8",
+       "content": [
+        {
+         "type": "text",
+         "text": "script done"
+        }
+       ],
+       "isError": false,
+       "timestamp": 1760000020000,
+       "details": {
+        "calls": [
+         {
+          "id": "n1",
+          "name": "read",
+          "args": {
+           "path": "z.ts"
+          },
+          "status": "ok",
+          "durationMs": 4
+         },
+         {
+          "id": "n2",
+          "name": "bash",
+          "args": {
+           "command": "ls"
+          },
+          "status": "error",
+          "error": "bad"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "id": 23,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c-orphan",
+       "content": [
+        {
+         "type": "text",
+         "text": "nobody called me"
+        }
+       ],
+       "isError": false,
+       "timestamp": 1760000021000
+      }
+     ]
+    },
+    {
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c9",
+       "content": [
+        {
+         "type": "text",
+         "text": "no entry id"
+        }
+       ],
+       "isError": true
+      }
+     ],
+     "data": {
+      "diagnostics": [
+       {
+        "code": "abandoned"
+       }
+      ]
+     }
+    },
+    {
+     "id": 25,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "final answer"
+        },
+        {
+         "type": "text",
+         "text": ""
+        }
+       ],
+       "stopReason": "stop",
+       "timestamp": 1760000022000,
+       "piaynTiming": {
+        "startedAt": 0,
+        "firstTokenAt": 250,
+        "endedAt": 2250
+       },
+       "usage": {
+        "input": 10,
+        "output": 40,
+        "totalTokens": 50
+       }
+      }
+     ],
+     "byTaskId": 100
+    },
+    {
+     "id": 26,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "it broke"
+        }
+       ],
+       "stopReason": "error",
+       "timestamp": 1760000023000,
+       "errorMessage": "rate limited"
+      }
+     ],
+     "byTaskId": 101
+    },
+    {
+     "id": 27,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "x"
+        }
+       ],
+       "stopReason": "error",
+       "timestamp": 1760000024000
+      }
+     ]
+    },
+    {
+     "id": 28,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000025000
+      }
+     ]
+    },
+    {
+     "id": 29,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half by a live run"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000026000
+      }
+     ],
+     "byTaskId": 200
+    },
+    {
+     "id": 30,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, answered later"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000027000
+      }
+     ],
+     "byTaskId": 201
+    },
+    {
+     "id": 31,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "the later answer"
+        }
+       ],
+       "stopReason": "stop",
+       "timestamp": 1760000028000
+      }
+     ],
+     "byTaskId": 201
+    },
+    {
+     "id": 32,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, stopped"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000029000
+      }
+     ],
+     "byTaskId": 202
+    },
+    {
+     "id": 33,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, nobody"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000030000
+      }
+     ],
+     "byTaskId": 203
+    },
+    {
+     "id": 34,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, later task"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000031000
+      }
+     ],
+     "byTaskId": 204
+    },
+    {
+     "id": 35,
+     "kind": "pi.assistant"
+    },
+    {
+     "id": 36,
+     "kind": "piayn.worktree",
+     "data": {
+      "event": "created",
+      "branch": "piayn/7",
+      "at": 1760000032000
+     }
+    },
+    {
+     "id": 37,
+     "kind": "piayn.worktree",
+     "data": {
+      "event": "created",
+      "branch": "piayn/8",
+      "skipped": 2
+     }
+    },
+    {
+     "id": 38,
+     "kind": "piayn.worktree",
+     "data": {
+      "event": "removed",
+      "branch": "piayn/7",
+      "at": 1760000033000
+     }
+    },
+    {
+     "id": 39,
+     "kind": "piayn.worktree",
+     "data": {
+      "event": "created",
+      "branch": 7
+     }
+    },
+    {
+     "id": 40,
+     "kind": "piayn.worktree"
+    },
+    {
+     "id": 41,
+     "kind": "piayn.revert",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] reverted"
+        }
+       ],
+       "timestamp": 1760000034000
+      }
+     ],
+     "data": {
+      "path": "src/a.ts",
+      "kind": "restored"
+     }
+    },
+    {
+     "id": 42,
+     "kind": "piayn.revert",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] deleted"
+        }
+       ],
+       "timestamp": 1760000035000
+      }
+     ],
+     "data": {
+      "path": "new.ts",
+      "kind": "deleted"
+     }
+    },
+    {
+     "id": 43,
+     "kind": "piayn.revert",
+     "data": {
+      "kind": "deleted"
+     }
+    },
+    {
+     "id": 44,
+     "kind": "piayn.goal",
+     "data": {
+      "event": "set",
+      "command": "bun test",
+      "max": 5,
+      "at": 1760000036000
+     }
+    },
+    {
+     "id": 45,
+     "kind": "piayn.goal",
+     "data": {
+      "event": "dropped",
+      "command": "bun test"
+     }
+    },
+    {
+     "id": 46,
+     "kind": "piayn.goal",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[goal] met"
+        }
+       ],
+       "timestamp": 1760000037000
+      }
+     ],
+     "data": {
+      "event": "met",
+      "command": "bun test",
+      "tries": 2,
+      "max": 5
+     }
+    },
+    {
+     "id": 47,
+     "kind": "piayn.goal",
+     "data": {
+      "event": "gave_up",
+      "command": "make",
+      "tries": 5,
+      "max": 5,
+      "code": 2,
+      "tail": "last lines"
+     }
+    },
+    {
+     "id": 48,
+     "kind": "piayn.goal",
+     "data": {
+      "event": "weird",
+      "command": "make",
+      "tail": ""
+     }
+    },
+    {
+     "id": 49,
+     "kind": "piayn.goal",
+     "data": {
+      "event": "set"
+     }
+    },
+    {
+     "id": 50,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "failed",
+      "code": "queue_full",
+      "at": 1760000038000
+     }
+    },
+    {
+     "id": 51,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "failed",
+      "code": "secret"
+     }
+    },
+    {
+     "id": 52,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "failed"
+     }
+    },
+    {
+     "id": 53,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "sent"
+     }
+    },
+    {
+     "id": 54,
+     "kind": "pi.reset",
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "handoff: keep going"
+        }
+       ],
+       "timestamp": 1760000039000
+      }
+     ]
+    },
+    {
+     "id": 55,
+     "kind": "pi.reset"
+    },
+    {
+     "id": 56,
+     "kind": "pi.unknown-kind",
+     "model": [
+      {
+       "role": "user",
+       "content": "ignored"
+      }
+     ]
+    },
+    {
+     "id": 57,
+     "kind": "toString"
+    },
+    {
+     "id": 58,
+     "kind": "__proto__"
+    },
+    {
+     "id": 59,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "toolCall",
+         "id": "c10",
+         "name": "bash",
+         "arguments": {
+          "command": "watch"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c11",
+         "name": "codemode",
+         "arguments": {
+          "code": "2"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "c12",
+         "name": "read",
+         "arguments": {
+          "path": "q"
+         }
+        }
+       ],
+       "stopReason": "toolUse",
+       "timestamp": 1760000040000
+      }
+     ],
+     "byTaskId": 200
+    },
+    {
+     "id": 60,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "c12",
+       "content": [
+        {
+         "type": "text",
+         "text": "read done"
+        }
+       ],
+       "isError": false,
+       "timestamp": 1760000041000
+      }
+     ]
+    }
+   ],
+   "docs": {
+    "pi.live": {
+     "run": {
+      "taskId": 200
+     },
+     "generation": {
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "thinking",
+         "thinking": "live thought"
+        },
+        {
+         "type": "text",
+         "text": "streaming"
+        },
+        {
+         "type": "toolCall",
+         "id": "c13",
+         "name": "bash",
+         "arguments": {
+          "command": "live"
+         }
+        }
+       ]
+      }
+     },
+     "tools": [
+      {
+       "callId": "c10",
+       "status": "running",
+       "output": "partial out"
+      },
+      {
+       "callId": "c12",
+       "status": "done",
+       "output": "ignored"
+      },
+      {
+       "callId": "c13",
+       "status": "pending"
+      },
+      {
+       "callId": "c-none",
+       "status": "running",
+       "output": "x"
+      }
+     ],
+     "nestedTools": [
+      {
+       "parentCallId": "c11",
+       "callId": "nn1",
+       "name": "read",
+       "arguments": {
+        "path": "w.ts"
+       },
+       "status": "running",
+       "output": "o"
+      },
+      {
+       "parentCallId": "c11",
+       "callId": "nn2",
+       "name": "bash",
+       "arguments": {
+        "command": "ls"
+       },
+       "status": "done",
+       "summary": {
+        "isError": true,
+        "durationMs": 3,
+        "error": "e"
+       }
+      }
+     ]
+    },
+    "pi.inbox": {
+     "items": [
+      {
+       "id": 7,
+       "mode": "steer",
+       "content": "queued text"
+      },
+      {
+       "id": 8,
+       "mode": "followUp",
+       "entry": {
+        "kind": "piayn.user",
+        "data": {
+         "userText": true,
+         "attachments": [
+          {
+           "name": "c.png",
+           "image": true
+          }
+         ]
+        }
+       },
+       "content": [
+        {
+         "type": "text",
+         "text": "queued with file"
+        }
+       ]
+      },
+      {
+       "id": 9,
+       "mode": "write",
+       "entry": {
+        "kind": "pi.reset",
+        "model": [
+         {
+          "role": "user",
+          "content": [
+           {
+            "type": "text",
+            "text": "queued reset"
+           }
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "id": 10,
+       "mode": "steer"
+      }
+     ]
+    }
+   }
+  },
+  "opts": {
+   "stopped": [
+    202
+   ]
+  },
+  "items": [
+   {
+    "type": "note",
+    "code": "compaction",
+    "text": "Older messages were summarized.",
+    "summary": "earlier work",
+    "entryId": 1,
+    "at": 1760000001000
+   },
+   {
+    "type": "note",
+    "code": "compaction",
+    "text": "Older messages were summarized.",
+    "summary": "an unwrapped summary",
+    "entryId": 2
+   },
+   {
+    "type": "user",
+    "text": "plain typed text",
+    "entryId": 3,
+    "at": 1760000002000
+   },
+   {
+    "type": "note",
+    "code": "goal_failed",
+    "params": {
+     "command": "bun test",
+     "code": 1,
+     "tries": 2,
+     "max": 5
+    },
+    "text": "`bun test` failed (exit code 1, check 2 of 5).",
+    "output": "1 fail",
+    "entryId": 4,
+    "at": 1760000003000
+   },
+   {
+    "type": "note",
+    "code": "goal_failed",
+    "params": {
+     "command": "bun test",
+     "code": 2,
+     "tries": 3,
+     "max": 5
+    },
+    "text": "`bun test` failed (exit code 2, check 3 of 5).",
+    "entryId": 5,
+    "at": 1760000004000
+   },
+   {
+    "type": "note",
+    "code": "goal_cut_off",
+    "params": {
+     "command": "make",
+     "tries": 1,
+     "max": 5
+    },
+    "text": "`make` was cut off by a server restart (check 1 of 5).",
+    "entryId": 6,
+    "at": 1760000005000
+   },
+   {
+    "type": "user",
+    "text": "[goal] `bun test` still fails (exit code 1, check 2 of 5). typed as a plain string",
+    "entryId": 7,
+    "at": 1760000006000
+   },
+   {
+    "type": "user",
+    "text": "firstsecond",
+    "entryId": 8,
+    "at": 1760000007000
+   },
+   {
+    "type": "user",
+    "text": "look at this",
+    "attachments": [
+     {
+      "name": "a.png",
+      "display": "shot.png",
+      "size": 120,
+      "mime": "image/png",
+      "image": true,
+      "sent": true,
+      "owner": "12"
+     },
+     {
+      "name": "b.txt",
+      "display": "b.txt",
+      "size": 3,
+      "mime": "text/plain",
+      "image": false,
+      "sent": false
+     }
+    ],
+    "entryId": 9,
+    "at": 1760000008000
+   },
+   {
+    "type": "user",
+    "text": "/fix the bug\nexpanded template",
+    "attachments": [],
+    "command": {
+     "kind": "template",
+     "name": "fix",
+     "typed": "/fix the bug"
+    },
+    "entryId": 10,
+    "at": 1760000009000
+   },
+   {
+    "type": "user",
+    "text": "wake up",
+    "attachments": [],
+    "scheduled": true,
+    "entryId": 11,
+    "at": 1760000010000
+   },
+   {
+    "type": "user",
+    "text": "",
+    "attachments": [],
+    "entryId": 12
+   },
+   {
+    "type": "thinking",
+    "text": "let me think",
+    "live": false,
+    "entryId": 13,
+    "at": 1760000011000
+   },
+   {
+    "type": "assistant",
+    "text": "calling tools",
+    "live": false,
+    "entryId": 13,
+    "at": 1760000011000
+   },
+   {
+    "type": "tool",
+    "id": "c1",
+    "name": "read",
+    "args": {
+     "path": "a.ts"
+    },
+    "status": "done",
+    "output": "file body",
+    "entryId": 13,
+    "at": 1760000011000,
+    "resultEntryId": 14,
+    "images": 2
+   },
+   {
+    "type": "tool",
+    "id": "c2",
+    "name": "bash",
+    "args": {
+     "command": "ls"
+    },
+    "status": "interrupted",
+    "output": "boom",
+    "entryId": 13,
+    "at": 1760000011000,
+    "resultEntryId": 15
+   },
+   {
+    "type": "tool",
+    "id": "c3",
+    "name": "bash",
+    "args": {
+     "command": "sleep 9"
+    },
+    "status": "aborted",
+    "output": "stopped",
+    "entryId": 13,
+    "at": 1760000011000,
+    "resultEntryId": 16
+   },
+   {
+    "type": "tool",
+    "id": "c4",
+    "name": "bash",
+    "args": {
+     "command": "x"
+    },
+    "status": "interrupted",
+    "output": "the tool was interrupted",
+    "entryId": 13,
+    "at": 1760000011000,
+    "resultEntryId": 17
+   },
+   {
+    "type": "tool",
+    "id": "c5",
+    "name": "bash",
+    "args": {
+     "command": "false"
+    },
+    "status": "error",
+    "output": "exit 1",
+    "entryId": 18,
+    "at": 1760000016000,
+    "resultEntryId": 19
+   },
+   {
+    "type": "tool",
+    "id": "c6",
+    "name": "edit",
+    "args": {
+     "path": "a.ts"
+    },
+    "status": "done",
+    "output": "edited",
+    "entryId": 18,
+    "at": 1760000016000,
+    "diff": "-1 old\n+1 new",
+    "resultEntryId": 20
+   },
+   {
+    "type": "tool",
+    "id": "c7",
+    "name": "edit",
+    "args": {
+     "path": "b.ts"
+    },
+    "status": "error",
+    "output": "edit failed",
+    "entryId": 18,
+    "at": 1760000016000,
+    "resultEntryId": 21
+   },
+   {
+    "type": "tool",
+    "id": "c8",
+    "name": "codemode",
+    "args": {
+     "code": "1"
+    },
+    "status": "done",
+    "output": "script done",
+    "entryId": 18,
+    "at": 1760000016000,
+    "resultEntryId": 22,
+    "calls": [
+     {
+      "id": "n1",
+      "name": "read",
+      "target": "z.ts",
+      "path": "z.ts",
+      "status": "ok",
+      "durationMs": 4
+     },
+     {
+      "id": "n2",
+      "name": "bash",
+      "target": "$ ls",
+      "status": "error",
+      "error": "bad"
+     }
+    ]
+   },
+   {
+    "type": "tool",
+    "id": "c9",
+    "name": "bash",
+    "args": {
+     "command": "y"
+    },
+    "status": "interrupted",
+    "output": "no entry id",
+    "entryId": 18,
+    "at": 1760000016000
+   },
+   {
+    "type": "assistant",
+    "text": "final answer",
+    "live": false,
+    "entryId": 25,
+    "at": 1760000022000,
+    "forkable": true,
+    "speed": {
+     "ttftMs": 250,
+     "tokensPerSec": 20,
+     "output": 40
+    }
+   },
+   {
+    "type": "assistant",
+    "text": "it broke",
+    "live": false,
+    "entryId": 26,
+    "at": 1760000023000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "model_error",
+    "params": {
+     "message": "rate limited"
+    },
+    "text": "Model error: rate limited",
+    "entryId": 26,
+    "at": 1760000023000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "x",
+    "live": false,
+    "entryId": 27,
+    "at": 1760000024000,
+    "forkable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half",
+    "live": false,
+    "entryId": 28,
+    "at": 1760000025000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 28,
+    "at": 1760000025000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half by a live run",
+    "live": false,
+    "entryId": 29,
+    "at": 1760000026000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "resumed",
+    "text": "Answer was cut off by a server restart; it was requested again.",
+    "entryId": 29,
+    "at": 1760000026000
+   },
+   {
+    "type": "assistant",
+    "text": "half, answered later",
+    "live": false,
+    "entryId": 30,
+    "at": 1760000027000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "resumed",
+    "text": "Answer was cut off by a server restart; it was requested again.",
+    "entryId": 30,
+    "at": 1760000027000
+   },
+   {
+    "type": "assistant",
+    "text": "the later answer",
+    "live": false,
+    "entryId": 31,
+    "at": 1760000028000,
+    "forkable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, stopped",
+    "live": false,
+    "entryId": 32,
+    "at": 1760000029000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "aborted",
+    "text": "Stopped.",
+    "entryId": 32,
+    "at": 1760000029000
+   },
+   {
+    "type": "assistant",
+    "text": "half, nobody",
+    "live": false,
+    "entryId": 33,
+    "at": 1760000030000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 33,
+    "at": 1760000030000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, later task",
+    "live": false,
+    "entryId": 34,
+    "at": 1760000031000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 34,
+    "at": 1760000031000,
+    "retryable": true
+   },
+   {
+    "type": "note",
+    "code": "worktree_created",
+    "params": {
+     "branch": "piayn/7"
+    },
+    "text": "Working in its own git worktree on branch piayn/7.",
+    "entryId": 36,
+    "at": 1760000032000
+   },
+   {
+    "type": "note",
+    "code": "worktree_created_skipped",
+    "params": {
+     "branch": "piayn/8",
+     "count": 2
+    },
+    "text": "Working in its own git worktree on branch piayn/8. 2 new file(s) were too big to copy.",
+    "entryId": 37
+   },
+   {
+    "type": "note",
+    "code": "worktree_removed",
+    "params": {
+     "branch": "piayn/7"
+    },
+    "text": "Removed the worktree; the branch piayn/7 stays, and the session works in the project folder again.",
+    "entryId": 38,
+    "at": 1760000033000
+   },
+   {
+    "type": "note",
+    "code": "file_reverted",
+    "params": {
+     "path": "src/a.ts"
+    },
+    "text": "Reverted src/a.ts to the last commit.",
+    "entryId": 41,
+    "at": 1760000034000
+   },
+   {
+    "type": "note",
+    "code": "file_reverted_deleted",
+    "params": {
+     "path": "new.ts"
+    },
+    "text": "Reverted new.ts: it was new since the last commit and is deleted.",
+    "entryId": 42,
+    "at": 1760000035000
+   },
+   {
+    "type": "note",
+    "code": "goal_set",
+    "params": {
+     "command": "bun test",
+     "tries": 0,
+     "max": 5,
+     "code": -1
+    },
+    "text": "Goal set: keep going until `bun test` passes, checked after each answer (5 checks at most).",
+    "entryId": 44,
+    "at": 1760000036000
+   },
+   {
+    "type": "note",
+    "code": "goal_dropped",
+    "params": {
+     "command": "bun test",
+     "tries": 0,
+     "max": 5,
+     "code": -1
+    },
+    "text": "The goal `bun test` was dropped.",
+    "entryId": 45
+   },
+   {
+    "type": "note",
+    "code": "goal_met",
+    "params": {
+     "command": "bun test",
+     "tries": 2,
+     "max": 5,
+     "code": -1
+    },
+    "text": "`bun test` passes (check 2 of 5): the goal is met.",
+    "entryId": 46,
+    "at": 1760000037000
+   },
+   {
+    "type": "note",
+    "code": "goal_gave_up",
+    "params": {
+     "command": "make",
+     "tries": 5,
+     "max": 5,
+     "code": 2
+    },
+    "text": "`make` still fails after 5 checks (exit code 2): stopped checking. The goal is dropped.",
+    "output": "last lines",
+    "entryId": 47
+   },
+   {
+    "type": "note",
+    "code": "goal_set",
+    "params": {
+     "command": "make",
+     "tries": 0,
+     "max": 5,
+     "code": -1
+    },
+    "text": "Goal set: keep going until `make` passes, checked after each answer (5 checks at most).",
+    "entryId": 48
+   },
+   {
+    "type": "note",
+    "code": "schedule_queue_full",
+    "params": {
+     "reason": "queue_full"
+    },
+    "text": "A scheduled message could not be sent (queue_full).",
+    "entryId": 50,
+    "at": 1760000038000
+   },
+   {
+    "type": "note",
+    "code": "schedule_failed",
+    "params": {
+     "reason": "secret"
+    },
+    "text": "A scheduled message could not be sent (secret).",
+    "entryId": 51
+   },
+   {
+    "type": "note",
+    "code": "schedule_failed",
+    "params": {
+     "reason": "send_failed"
+    },
+    "text": "A scheduled message could not be sent (send_failed).",
+    "entryId": 52
+   },
+   {
+    "type": "note",
+    "code": "reset",
+    "text": "Started a fresh context.",
+    "handoff": "handoff: keep going",
+    "entryId": 54,
+    "at": 1760000039000
+   },
+   {
+    "type": "note",
+    "code": "reset",
+    "text": "Started a fresh context.",
+    "entryId": 55
+   },
+   {
+    "type": "tool",
+    "id": "c10",
+    "name": "bash",
+    "args": {
+     "command": "watch"
+    },
+    "status": "running",
+    "output": "partial out",
+    "entryId": 59,
+    "at": 1760000040000
+   },
+   {
+    "type": "tool",
+    "id": "c11",
+    "name": "codemode",
+    "args": {
+     "code": "2"
+    },
+    "status": "pending",
+    "output": "",
+    "entryId": 59,
+    "at": 1760000040000,
+    "calls": [
+     {
+      "id": "nn1",
+      "name": "read",
+      "target": "w.ts",
+      "path": "w.ts",
+      "status": "running",
+      "output": "o"
+     },
+     {
+      "id": "nn2",
+      "name": "bash",
+      "target": "$ ls",
+      "status": "error",
+      "durationMs": 3,
+      "error": "e"
+     }
+    ]
+   },
+   {
+    "type": "tool",
+    "id": "c12",
+    "name": "read",
+    "args": {
+     "path": "q"
+    },
+    "status": "done",
+    "output": "read done",
+    "entryId": 59,
+    "at": 1760000040000,
+    "resultEntryId": 60
+   },
+   {
+    "type": "thinking",
+    "text": "live thought",
+    "live": true
+   },
+   {
+    "type": "assistant",
+    "text": "streaming",
+    "live": true
+   },
+   {
+    "type": "tool",
+    "id": "c13",
+    "name": "bash",
+    "args": {
+     "command": "live"
+    },
+    "status": "pending",
+    "output": ""
+   },
+   {
+    "type": "user",
+    "text": "queued text",
+    "queued": true,
+    "id": "7",
+    "mode": "steer"
+   },
+   {
+    "type": "user",
+    "text": "queued with file",
+    "attachments": [
+     {
+      "name": "c.png",
+      "display": "c.png",
+      "size": 0,
+      "mime": "",
+      "image": true,
+      "sent": false
+     }
+    ],
+    "queued": true,
+    "id": "8",
+    "mode": "followUp"
+   },
+   {
+    "type": "user",
+    "text": "queued reset",
+    "queued": true,
+    "id": "9",
+    "mode": "write"
+   }
+  ]
+ },
+ {
+  "name": "a later page's task resumed its cut-off answer (historyItems laterTasks)",
+  "value": {
+   "entries": [
+    {
+     "id": 27,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "x"
+        }
+       ],
+       "stopReason": "error",
+       "timestamp": 1760000024000
+      }
+     ]
+    },
+    {
+     "id": 28,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000025000
+      }
+     ]
+    },
+    {
+     "id": 29,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half by a live run"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000026000
+      }
+     ],
+     "byTaskId": 200
+    },
+    {
+     "id": 30,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, answered later"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000027000
+      }
+     ],
+     "byTaskId": 201
+    },
+    {
+     "id": 31,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "the later answer"
+        }
+       ],
+       "stopReason": "stop",
+       "timestamp": 1760000028000
+      }
+     ],
+     "byTaskId": 201
+    },
+    {
+     "id": 32,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, stopped"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000029000
+      }
+     ],
+     "byTaskId": 202
+    },
+    {
+     "id": 33,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, nobody"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000030000
+      }
+     ],
+     "byTaskId": 203
+    },
+    {
+     "id": 34,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, later task"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000031000
+      }
+     ],
+     "byTaskId": 204
+    },
+    {
+     "id": 35,
+     "kind": "pi.assistant"
+    }
+   ],
+   "docs": {}
+  },
+  "opts": {
+   "stopped": [
+    202
+   ],
+   "laterTasks": [
+    204
+   ]
+  },
+  "items": [
+   {
+    "type": "assistant",
+    "text": "x",
+    "live": false,
+    "entryId": 27,
+    "at": 1760000024000,
+    "forkable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half",
+    "live": false,
+    "entryId": 28,
+    "at": 1760000025000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 28,
+    "at": 1760000025000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half by a live run",
+    "live": false,
+    "entryId": 29,
+    "at": 1760000026000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 29,
+    "at": 1760000026000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, answered later",
+    "live": false,
+    "entryId": 30,
+    "at": 1760000027000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "resumed",
+    "text": "Answer was cut off by a server restart; it was requested again.",
+    "entryId": 30,
+    "at": 1760000027000
+   },
+   {
+    "type": "assistant",
+    "text": "the later answer",
+    "live": false,
+    "entryId": 31,
+    "at": 1760000028000,
+    "forkable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, stopped",
+    "live": false,
+    "entryId": 32,
+    "at": 1760000029000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "aborted",
+    "text": "Stopped.",
+    "entryId": 32,
+    "at": 1760000029000
+   },
+   {
+    "type": "assistant",
+    "text": "half, nobody",
+    "live": false,
+    "entryId": 33,
+    "at": 1760000030000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 33,
+    "at": 1760000030000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, later task",
+    "live": false,
+    "entryId": 34,
+    "at": 1760000031000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "resumed",
+    "text": "Answer was cut off by a server restart; it was requested again.",
+    "entryId": 34,
+    "at": 1760000031000
+   }
+  ]
+ },
+ {
+  "name": "no live run, nothing stopped",
+  "value": {
+   "entries": [
+    {
+     "id": 27,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "x"
+        }
+       ],
+       "stopReason": "error",
+       "timestamp": 1760000024000
+      }
+     ]
+    },
+    {
+     "id": 28,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000025000
+      }
+     ]
+    },
+    {
+     "id": 29,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half by a live run"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000026000
+      }
+     ],
+     "byTaskId": 200
+    },
+    {
+     "id": 30,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, answered later"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000027000
+      }
+     ],
+     "byTaskId": 201
+    },
+    {
+     "id": 31,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "the later answer"
+        }
+       ],
+       "stopReason": "stop",
+       "timestamp": 1760000028000
+      }
+     ],
+     "byTaskId": 201
+    },
+    {
+     "id": 32,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, stopped"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000029000
+      }
+     ],
+     "byTaskId": 202
+    },
+    {
+     "id": 33,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, nobody"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000030000
+      }
+     ],
+     "byTaskId": 203
+    },
+    {
+     "id": 34,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "half, later task"
+        }
+       ],
+       "stopReason": "aborted",
+       "timestamp": 1760000031000
+      }
+     ],
+     "byTaskId": 204
+    },
+    {
+     "id": 35,
+     "kind": "pi.assistant"
+    }
+   ]
+  },
+  "opts": {},
+  "items": [
+   {
+    "type": "assistant",
+    "text": "x",
+    "live": false,
+    "entryId": 27,
+    "at": 1760000024000,
+    "forkable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half",
+    "live": false,
+    "entryId": 28,
+    "at": 1760000025000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 28,
+    "at": 1760000025000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half by a live run",
+    "live": false,
+    "entryId": 29,
+    "at": 1760000026000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 29,
+    "at": 1760000026000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, answered later",
+    "live": false,
+    "entryId": 30,
+    "at": 1760000027000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "resumed",
+    "text": "Answer was cut off by a server restart; it was requested again.",
+    "entryId": 30,
+    "at": 1760000027000
+   },
+   {
+    "type": "assistant",
+    "text": "the later answer",
+    "live": false,
+    "entryId": 31,
+    "at": 1760000028000,
+    "forkable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, stopped",
+    "live": false,
+    "entryId": 32,
+    "at": 1760000029000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 32,
+    "at": 1760000029000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, nobody",
+    "live": false,
+    "entryId": 33,
+    "at": 1760000030000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 33,
+    "at": 1760000030000,
+    "retryable": true
+   },
+   {
+    "type": "assistant",
+    "text": "half, later task",
+    "live": false,
+    "entryId": 34,
+    "at": 1760000031000,
+    "forkable": true
+   },
+   {
+    "type": "note",
+    "code": "cut_off",
+    "text": "Answer was cut off; it was not retried.",
+    "entryId": 34,
+    "at": 1760000031000,
+    "retryable": true
+   }
+  ]
+ }
+]

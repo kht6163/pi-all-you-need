@@ -17,13 +17,24 @@ import { buildRegistry, createStubProviders, resolveThinking } from "./registry.
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import { createContextFiles } from "./context-files.ts";
 import { sectionTable } from "./features/sections.ts";
+import { entryViewTable, type EntryViewContext, type Stamp } from "./features/entry-views.ts";
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
-import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
+import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
+
+/**
+ * The transcript's entry kind -> item converters (Stage 3.0y, src/features/entry-views.ts): viewItems hands each entry
+ * to its kind's converter. A feature registers its kind beside its own code below, with the note codes it emits.
+ */
+const entryViews = entryViewTable();
+/** The kinds the transcript shows (tests: the fixture covers each). */
+export const entryViewKinds = (): string[] => entryViews.kinds();
+/** Every note code the transcript can emit (tests: each has a `note.<code>` text in every dictionary). */
+export const noteCodes = (): string[] => entryViews.noteCodes();
 
 export const context = BACKGROUND_CONTEXT;
 
@@ -1221,6 +1232,25 @@ export async function cancelSchedule(agent: Pick<Agent, "harness">, conv: any, i
   await conv.commit(async (tx: any) => { delete (await tx.doc(ScheduleDoc, conv.id)).items[id]; }, context);
   return true;
 }
+// A scheduled message that could not be sent (Stage 2.5k): a note with the reason's code
+entryViews.register(SCHEDULE_ENTRY_KIND, {
+  notes: ["schedule_queue_full", "schedule_failed"],
+  view: (entry, { items, message }) => {
+    if (entry.data?.event !== "failed") return;
+    const code = String(entry.data.code ?? "send_failed");
+    items.push({ type: "note", code: code === "queue_full" ? "schedule_queue_full" : "schedule_failed", params: { reason: code }, text: scheduleNoteText(code), ...stamp(entry, message ?? entry.data) });
+  },
+});
+// A goal set, dropped, met or given up (Stage 2.5j): a note; a given-up one has the last check's output folded
+entryViews.register(GOAL_ENTRY_KIND, {
+  notes: GOAL_EVENTS.map((e) => `goal_${e}`),
+  view: (entry, { items, message }) => {
+    if (!entry.data || typeof entry.data.command !== "string") return;
+    const d = entry.data, event: GoalEvent = GOAL_EVENTS.includes(d.event) ? d.event : "set";
+    const params = { command: d.command, tries: Number(d.tries) || 0, max: Number(d.max) || MAX_CHECKS, code: Number(d.code ?? -1) };
+    items.push({ type: "note", code: `goal_${event}`, params, text: goalEntryText(event, d.command, params.tries, params.max, params.code).replace(GOAL_PREFIX, ""), ...(typeof d.tail === "string" && d.tail ? { output: d.tail } : {}), ...stamp(entry, message ?? d) });
+  },
+});
 /** A goal set / dropped note (display-only: the goal section tells the model). */
 async function goalNote(conv: any, event: GoalEvent, g: GoalState): Promise<void> {
   await conv.submit({ type: "write", entry: { kind: GOAL_ENTRY_KIND, data: { event, command: maskExec(g.command), tries: g.tries, max: g.max, at: Date.now() } } }, context);
@@ -1296,6 +1326,19 @@ export async function deleteSessionLocked(conv: any): Promise<void> {
  * its new folder from the cwd section, which pi-durable patches into the context when it changes.
  */
 export const WORKTREE_ENTRY_KIND = "piayn.worktree";
+// its note: the session moved into its own worktree, or out of it (Remove worktree; the branch stays). No model message,
+// so its time is the data's own (at, written since Stage 2.3c; older notes have none)
+entryViews.register(WORKTREE_ENTRY_KIND, {
+  notes: ["worktree_created", "worktree_created_skipped", "worktree_removed"],
+  view: (entry, { items }) => {
+    if (!entry.data || typeof entry.data.branch !== "string") return;
+    const d = entry.data, branch = d.branch, skipped = Number(d.skipped) || 0;
+    const w = stamp(entry, d);
+    if (d.event === "removed") items.push({ type: "note", code: "worktree_removed", params: { branch }, text: `Removed the worktree; the branch ${branch} stays, and the session works in the project folder again.`, ...w });
+    else if (skipped) items.push({ type: "note", code: "worktree_created_skipped", params: { branch, count: skipped }, text: `Working in its own git worktree on branch ${branch}. ${skipped} new file(s) were too big to copy.`, ...w });
+    else items.push({ type: "note", code: "worktree_created", params: { branch }, text: `Working in its own git worktree on branch ${branch}.`, ...w });
+  },
+});
 /** The session's worktree (meta.worktree), if it has one. */
 export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionWorktree | undefined> {
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
@@ -1375,6 +1418,15 @@ export async function sessionEdits(conv: any): Promise<{ path: string; entryId: 
  * checked the session is not working.
  */
 export const REVERT_ENTRY_KIND = "piayn.revert";
+// its note: a file reverted from the Changes view (Stage 2.5a); its model message tells the agent
+entryViews.register(REVERT_ENTRY_KIND, {
+  notes: ["file_reverted", "file_reverted_deleted"],
+  view: (entry, { items, src }) => {
+    if (!entry.data || typeof entry.data.path !== "string") return;
+    const path = entry.data.path, deleted = entry.data.kind === "deleted";
+    items.push({ type: "note", code: deleted ? "file_reverted_deleted" : "file_reverted", params: { path }, text: deleted ? `Reverted ${path}: it was new since the last commit and is deleted.` : `Reverted ${path} to the last commit.`, ...src });
+  },
+});
 export async function noteRevert(conv: any, path: string, kind: "restored" | "deleted"): Promise<void> {
   const shown = maskExec(path);
   const text = kind === "deleted"
@@ -2000,8 +2052,6 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   };
 }
 
-/** Where a transcript item came from: entryId, the pi-durable entry (none for the live answer or a queued input). */
-type Stamp = { entryId?: number; at?: number };
 /**
  * An item's origin (Stage 2.3c): the pi-durable entry id it came from and its time `at` (ms): the message timestamp
  * pi-durable / pi-ai stamp on every user, assistant and tool-result message (for a display-only entry without one,
@@ -2062,73 +2112,11 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
     else if (why === "aborted") items.push({ type: "note", code: "aborted", text: "Stopped.", ...src });
     else items.push({ type: "note", code: "cut_off", text: "Answer was cut off; it was not retried.", ...src, ...retry });
   };
+  // each entry goes to its kind's converter (entryViews; registered beside each feature's code); other kinds show nothing
   (value.entries ?? []).forEach((entry: any, i: number) => {
     const message = entry.model?.[0];
-    const src = stamp(entry, message);
-    // a goal check's message to the agent (goals.ts goalContinue) reads as a check note, its output folded under it. Only
-    // the hook's own message (content parts: goalYield); typed text is a plain string, so text that reads like one
-    // (a pasted check message) stays the user's message.
-    const check = entry.kind === "pi.user" && isGoalContinue(message?.content) ? goalCheckNote(message.content[0].text) : undefined;
-    if (check) items.push({ type: "note", ...check, ...src });
-    else if (entry.kind === "pi.user" || entry.kind === ATTACH_ENTRY_KIND) items.push({ ...userItem(message?.content, entry), ...src });
-    else if (entry.kind === "pi.assistant" && message) assistant(message, false, message.stopReason === "aborted" ? cutOff(entry, i) : undefined, src);
-    else if (entry.kind === "pi.tool-result" && message) {
-      const tool = tools.get(message.toolCallId);
-      const output = textOf(message.content);
-      // Status from the structured diagnostics pi-durable stores with the entry (code "interrupted"/"abandoned" after a
-      // restart, "aborted" on stop); the text match is only a fallback for entries without data.
-      const codes: string[] = (entry.data?.diagnostics ?? []).map((d: any) => d?.code);
-      const status = !message.isError ? "done"
-        : codes.includes("interrupted") || codes.includes("abandoned") ? "interrupted"
-        : codes.includes("aborted") ? "aborted"
-        : entry.data?.diagnostics === undefined && /was interrupted/i.test(output) ? "interrupted"
-        : "error";
-      // resultEntryId: the entry holding the whole result (GET /entry/<id>: the full output of a clipped card)
-      const rid = Number(entry.id);
-      // diff: an edit's real diff (Stage 2.4b), as pi-durable's edit tool writes it to details.diff (`+12 text` added at
-      // new line 12, `-12 text` removed from old line 12, ` 12 text` unchanged, a `...` line for left-out lines; the
-      // client's PiaynLib.parseEditDiff reads it). Only a successful edit has one; never details.patch (the same again).
-      const diff = tool?.name === "edit" && !message.isError && typeof message.details?.diff === "string" && message.details.diff !== "" ? { diff: message.details.diff } : {};
-      // images (Stage 2.5m): how many image parts the result holds (a read of a png); only the count goes into the state,
-      // the bytes come from GET /image/<resultEntryId>/<n> (toolResultImage). Only with a result entry id to load them by.
-      const imgs = Array.isArray(message.content) ? Math.min(MAX_TOOL_IMAGES, message.content.filter((p: any) => p?.type === "image").length) : 0;
-      const ids = entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid, ...(imgs ? { images: imgs } : {}) } : {};
-      if (tool) Object.assign(tool, { status, output }, diff, ids, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
-    } else if (entry.kind === "pi.compaction") {
-      // the summary the model now sees in place of the older messages: shown folded under the note
-      const summary = compactionSummary(entry);
-      items.push({ type: "note", code: "compaction", text: "Older messages were summarized.", ...(summary ? { summary } : {}), ...src });
-    }
-    else if (entry.kind === WORKTREE_ENTRY_KIND && entry.data && typeof entry.data.branch === "string") {
-      // the session moved into its own worktree, or out of it (Remove worktree; the branch stays). No model message, so
-      // its time is the data's own (at, written since Stage 2.3c; older notes have none)
-      const d = entry.data, branch = d.branch, skipped = Number(d.skipped) || 0;
-      const w = stamp(entry, d);
-      if (d.event === "removed") items.push({ type: "note", code: "worktree_removed", params: { branch }, text: `Removed the worktree; the branch ${branch} stays, and the session works in the project folder again.`, ...w });
-      else if (skipped) items.push({ type: "note", code: "worktree_created_skipped", params: { branch, count: skipped }, text: `Working in its own git worktree on branch ${branch}. ${skipped} new file(s) were too big to copy.`, ...w });
-      else items.push({ type: "note", code: "worktree_created", params: { branch }, text: `Working in its own git worktree on branch ${branch}.`, ...w });
-    }
-    else if (entry.kind === REVERT_ENTRY_KIND && entry.data && typeof entry.data.path === "string") {
-      // a file reverted from the Changes view (Stage 2.5a): its model message tells the agent; shown as a note
-      const path = entry.data.path, deleted = entry.data.kind === "deleted";
-      items.push({ type: "note", code: deleted ? "file_reverted_deleted" : "file_reverted", params: { path }, text: deleted ? `Reverted ${path}: it was new since the last commit and is deleted.` : `Reverted ${path} to the last commit.`, ...src });
-    }
-    else if (entry.kind === GOAL_ENTRY_KIND && entry.data && typeof entry.data.command === "string") {
-      // a goal set, dropped, met or given up (Stage 2.5j): a note; a given-up one has the last check's output folded
-      const d = entry.data, event = ["set", "dropped", "met", "gave_up"].includes(d.event) ? d.event : "set";
-      const params = { command: d.command, tries: Number(d.tries) || 0, max: Number(d.max) || MAX_CHECKS, code: Number(d.code ?? -1) };
-      items.push({ type: "note", code: `goal_${event}`, params, text: goalEntryText(event, d.command, params.tries, params.max, params.code).replace(GOAL_PREFIX, ""), ...(typeof d.tail === "string" && d.tail ? { output: d.tail } : {}), ...stamp(entry, message ?? d) });
-    }
-    else if (entry.kind === SCHEDULE_ENTRY_KIND && entry.data?.event === "failed") {
-      // a scheduled message that could not be sent (Stage 2.5k): a note with the reason's code
-      const code = String(entry.data.code ?? "send_failed");
-      items.push({ type: "note", code: code === "queue_full" ? "schedule_queue_full" : "schedule_failed", params: { reason: code }, text: scheduleNoteText(code), ...stamp(entry, message ?? entry.data) });
-    }
-    else if (entry.kind === "pi.reset") {
-      // a reset with a handoff note carries it as its user message (resetSession): shown under the note
-      const handoff = message ? textOf(message.content) : "";
-      items.push({ type: "note", code: "reset", text: "Started a fresh context.", ...(handoff ? { handoff } : {}), ...src });
-    }
+    const view = entryViews.get(entry.kind);
+    if (view) view(entry, { items, tools, message, src: stamp(entry, message), index: i, assistant, cutOff });
   });
   if (live.generation?.message) assistant(live.generation.message, true);
   for (const running of live.tools ?? []) {
@@ -2155,6 +2143,68 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
   }
   return items;
 }
+// The core kinds' entry views (pi-durable's own entries and an attachment message; src/features/entry-views.ts).
+// A goal check's message to the agent (goals.ts goalContinue) reads as a check note, its output folded under it. Only
+// the hook's own message (content parts: goalYield); typed text is a plain string, so text that reads like one (a pasted
+// check message) stays the user's message.
+entryViews.register("pi.user", {
+  notes: GOAL_CHECK_NOTES,
+  view: (entry, { items, message, src }) => {
+    const check = isGoalContinue(message?.content) ? goalCheckNote(message.content[0].text) : undefined;
+    if (check) items.push({ type: "note", ...check, ...src });
+    else items.push({ ...userItem(message?.content, entry), ...src });
+  },
+});
+entryViews.register(ATTACH_ENTRY_KIND, { view: (entry, { items, message, src }) => { items.push({ ...userItem(message?.content, entry), ...src }); } });
+// an answer: its text, thinking and tool cards, then its error or cut-off note (viewItems's assistant; the live answer too)
+entryViews.register("pi.assistant", {
+  notes: ["model_error", "resumed", "aborted", "cut_off"],
+  view: (entry, { message, src, index, assistant, cutOff }) => {
+    if (message) assistant(message, false, message.stopReason === "aborted" ? cutOff(entry, index) : undefined, src);
+  },
+});
+entryViews.register("pi.tool-result", {
+  view: (entry, { message, tools }) => {
+    if (!message) return;
+    const tool = tools.get(message.toolCallId);
+    const output = textOf(message.content);
+    // Status from the structured diagnostics pi-durable stores with the entry (code "interrupted"/"abandoned" after a
+    // restart, "aborted" on stop); the text match is only a fallback for entries without data.
+    const codes: string[] = (entry.data?.diagnostics ?? []).map((d: any) => d?.code);
+    const status = !message.isError ? "done"
+      : codes.includes("interrupted") || codes.includes("abandoned") ? "interrupted"
+      : codes.includes("aborted") ? "aborted"
+      : entry.data?.diagnostics === undefined && /was interrupted/i.test(output) ? "interrupted"
+      : "error";
+    // resultEntryId: the entry holding the whole result (GET /entry/<id>: the full output of a clipped card)
+    const rid = Number(entry.id);
+    // diff: an edit's real diff (Stage 2.4b), as pi-durable's edit tool writes it to details.diff (`+12 text` added at
+    // new line 12, `-12 text` removed from old line 12, ` 12 text` unchanged, a `...` line for left-out lines; the
+    // client's PiaynLib.parseEditDiff reads it). Only a successful edit has one; never details.patch (the same again).
+    const diff = tool?.name === "edit" && !message.isError && typeof message.details?.diff === "string" && message.details.diff !== "" ? { diff: message.details.diff } : {};
+    // images (Stage 2.5m): how many image parts the result holds (a read of a png); only the count goes into the state,
+    // the bytes come from GET /image/<resultEntryId>/<n> (toolResultImage). Only with a result entry id to load them by.
+    const imgs = Array.isArray(message.content) ? Math.min(MAX_TOOL_IMAGES, message.content.filter((p: any) => p?.type === "image").length) : 0;
+    const ids = entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid, ...(imgs ? { images: imgs } : {}) } : {};
+    if (tool) Object.assign(tool, { status, output }, diff, ids, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+  },
+});
+// the summary the model now sees in place of the older messages: shown folded under the note
+entryViews.register("pi.compaction", {
+  notes: ["compaction"],
+  view: (entry, { items, src }) => {
+    const summary = compactionSummary(entry);
+    items.push({ type: "note", code: "compaction", text: "Older messages were summarized.", ...(summary ? { summary } : {}), ...src });
+  },
+});
+// a reset with a handoff note carries it as its user message (resetSession): shown under the note
+entryViews.register("pi.reset", {
+  notes: ["reset"],
+  view: (_entry, { items, message, src }) => {
+    const handoff = message ? textOf(message.content) : "";
+    items.push({ type: "note", code: "reset", text: "Started a fresh context.", ...(handoff ? { handoff } : {}), ...src });
+  },
+});
 /**
  * UI summary of a conversation view. Every string is masked before it leaves the server (display level, maskAll). Live
  * texts (the answer still streaming, a running tool's output) are execution-masked partials (known secrets never
