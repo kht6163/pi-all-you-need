@@ -1,7 +1,8 @@
 // Browser end-to-end smoke (Stage 3.0g): the one test that runs public/app.js in a real browser. Headless Chrome over
 // CDP (tests/helpers/browser.ts) against a stub server (PIAYN_STUB=1) with an empty home: the first project is made in
 // the folder picker, a message gets the stub answer, the language switches ko -> en in settings, the session menu
-// closes on Esc and an overlay on the browser's Back, and nothing reaches the console as an error. The steps share one
+// closes on Esc and an overlay on the browser's Back, New session clicked before the project and session lists arrive
+// waits for them (Stage 3.0l), and nothing reaches the console as an error. The steps share one
 // page and run in order (each starts from where the previous left it). Then a second server serves a copy of public/
 // with one fragment in each of app.d / lib.d / css.d (Stage 3.0h, PIAYN_PUBLIC_DIR): they load, and boot runs after the
 // app.d fragment. Skipped when there is no Chrome (CHROME_BIN).
@@ -141,6 +142,57 @@ if (!CHROME) {
     await page.send("Page.navigateToHistoryEntry", { entryId: nav.entries[nav.currentIndex - 1].id });
     await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed by Back");
     expect(await page.eval(`[${shown}, document.getElementById("col").textContent.includes("stub reply: hello e2e")]`)).toEqual([sid, true]);
+  }, T);
+
+  // Stage 3.0l: "New session" right after the app shows, before /api/projects and /api/sessions have answered, once
+  // opened the first-project picker (no projects known yet). A script that runs before the page's own holds both
+  // requests until the test releases them (no timing guess). After the wait showApp's refreshSessions has already
+  // auto-opened the most recent session (it awaits both requests first), so the new one goes into that session's
+  // project, as a click after the load does. A second project, newer than the first (its lastUsed), is the target by
+  // the projects alone: a wait for the projects only would pick it. Nothing shows while the lists load, so a second
+  // click meanwhile is dropped (one session, not one per click).
+  test("new session before the project and session lists arrive: waits for them (no picker, the open session's project, one session)", async () => {
+    const projDir2 = join(tmp, "e2e-proj2");
+    mkdirSync(projDir2);
+    const p1 = (await (await fetch(`${srv!.base}/api/projects`)).json() as any).projects[0].id;
+    const p2 = (await page.eval(`fetch("/api/projects", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ path: projDir2 }))} }).then((r) => r.json())`)).id;
+    const sessionsNow = async () => (await (await fetch(`${srv!.base}/api/sessions`)).json() as any).sessions as any[];
+    const before = (await sessionsNow()).length;
+    // the precondition that makes the session-list wait matter: by the projects alone the target is the second project
+    expect(await page.eval(`fetch("/api/projects").then((r) => r.json()).then((p) => PiaynLib.newSessionTarget(null, p.projects, []))`)).toBe(p2);
+    const hold = `(() => {
+      const real = window.fetch, held = [], hashes = [];
+      window.e2eHold = { held, hashes, posts: 0, off: false, release() { this.off = true; for (const go of held.splice(0)) go(); } };
+      window.fetch = (url, init) => {
+        const u = String(url);
+        if (u === "/api/sessions" && init && init.method === "POST") window.e2eHold.posts++;
+        if (window.e2eHold.off || (u !== "/api/projects" && u !== "/api/sessions")) return real(url, init);
+        return new Promise((go) => held.push(() => go(real(url, init))));
+      };
+      for (const k of ["pushState", "replaceState"]) {
+        const f = history[k].bind(history);
+        history[k] = (st, title, url) => { if (url !== undefined) hashes.push(String(url)); return f(st, title, url); };
+      }
+    })();`;
+    const { identifier } = await page.send("Page.addScriptToEvaluateOnNewDocument", { source: hold });
+    try {
+      await page.send("Page.navigate", { url: `${srv!.base}/` });
+      await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eHold && e2eHold.held.length === 2`, "the app with both lists held");
+      // the click must not open the picker (it did at once, before any await); the second one is dropped
+      expect(await page.eval(`(() => { document.getElementById("new").click(); document.getElementById("new-top").click(); return document.getElementById("picker").hidden; })()`)).toBe(true);
+      expect(await page.eval(`[location.hash, e2eHold.posts]`)).toEqual(["", 0]); // nothing created yet: it waits for the lists
+      await page.eval(`e2eHold.release()`);
+      await page.until(`/^#\\d+$/.test(location.hash) && location.hash.slice(1) !== ${JSON.stringify(sid)} && ${shown} === location.hash.slice(1)`, "a new session open, its row active");
+      expect(await page.eval(`[document.getElementById("picker").hidden, ${layers(0)}, e2eHold.posts]`)).toEqual([true, true, 1]);
+      const opened = await page.eval(`location.hash.slice(1)`);
+      // the most recent session opened first (refreshSessions), then the new one
+      expect(await page.eval(`e2eHold.hashes`)).toEqual([`#${sid}`, `#${opened}`]);
+      const rows = await sessionsNow();
+      expect(rows.length).toBe(before + 1);
+      expect(rows.find((s: any) => s.id === opened)?.projectId).toBe(p1);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    }
   }, T);
 
   test("fragments (app.d, lib.d, css.d) load, and boot runs after the app.d one", async () => {

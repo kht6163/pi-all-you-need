@@ -361,6 +361,35 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(fnBody(app, "newSession")).toContain("return String(r.id);");
   });
 
+  test("the new-session target waits for the projects and the session list still loading after the app shows (Stage 3.0l)", () => {
+    // targetReady: null once both lists answered (no extra await), else both in-flight requests (settled, not raced)
+    const tr = fnBody(app, "targetReady");
+    expect(tr).toContain("if (projectsLoaded && sessionsLoaded) return null;");
+    expect(tr).toContain("Promise.allSettled([projectsLoaded ? null : loadProjects(), sessionsLoaded ? null : sessionsLoading])");
+    const rs = fnBody(app, "refreshSessions");
+    expect(rs).toContain("if (!sessionsLoaded) sessionsLoading = lp;");
+    expect(rs).toContain("sessionList = listed.sessions; sessionsLoaded = true;");
+    expect(rs.indexOf("sessionsLoading = lp")).toBeLessThan(rs.indexOf("await lp"));
+    // newSession with no project named (the buttons, Alt N, the launcher's "New session") waits before newTarget();
+    // a named project does not wait; a 401 meanwhile (login shown) opens no picker
+    const ns = fnBody(app, "newSession");
+    expect(ns).toContain('const wait = typeof projectId === "string" ? null : targetReady();');
+    // nothing shows while it waits: a repeated call meanwhile (a second click, Alt N) is dropped, not a second session
+    expect(app).toContain("let newWaiting = false;");
+    expect(ns).toContain('if (wait) {\n    if (newWaiting) return;\n    newWaiting = true; await wait; newWaiting = false;\n    if ($("app").hidden) return;\n  }');
+    expect(ns.indexOf("targetReady()")).toBeLessThan(ns.indexOf("newTarget()"));
+    expect(ns.indexOf("targetReady()")).toBeLessThan(ns.indexOf("askForProject()"));
+    // ensureSession (a first message, attachment or model change with no session) too
+    const es = fnBody(app, "ensureSession");
+    expect(es.indexOf("const wait = targetReady();")).toBeGreaterThan(-1);
+    expect(es.indexOf("const wait = targetReady();")).toBeLessThan(es.indexOf("newTarget()"));
+    expect(es).toContain('if ($("app").hidden) throw new Error("unauthorized");');
+    expect(es).toContain("if (current) return current;");
+    // every other new-session entry without a project goes through newSession()
+    expect(app).toContain('if (act === "new") newSession();');
+    expect(app).toContain('act(t("session.new"), "plus", () => newSession()');
+  });
+
   test("chipFor (attachment chips) does not shadow t() with a local named t: it once did, and every chip threw", () => {
     const c = fnBody(app, "chipFor");
     expect(c).not.toMatch(/\b(const|let|var) t\s*=/);

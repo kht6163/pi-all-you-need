@@ -316,6 +316,21 @@ function currentProjectId() {
 }
 /** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session (null: none). */
 const newTarget = () => newSessionTarget(currentProjectId(), projects, sessionList);
+// newTarget() reads the projects and the active session list, and right after the app shows (showApp) both may still be
+// on the way: a "New session" then asked for a first project that exists, or picked one by the projects alone (Stage
+// 3.0l). After the wait, showApp's refreshSessions (it awaits both requests first) has already auto-opened the most
+// recent session, so the target is that session's project, as for a click after the load, and a first message
+// (ensureSession) goes into that session. sessionsLoaded: GET /api/sessions has answered once; sessionsLoading:
+// refreshSessions' request until then.
+let sessionsLoaded = false, sessionsLoading = null;
+/**
+ * Waits for whichever of the two lists has not arrived yet (the requests already in flight; a failure leaves what is
+ * known). null when both are known: the caller goes on in the same task (newSession's history / drawer order).
+ */
+function targetReady() {
+  if (projectsLoaded && sessionsLoaded) return null;
+  return Promise.allSettled([projectsLoaded ? null : loadProjects(), sessionsLoaded ? null : sessionsLoading]);
+}
 /**
  * No project can take a new session: the folder picker opens with a line saying why (#pk-lead: none added yet ->
  * project.addFirst, only unusable ones -> project.noneUsable); Open there adds the folder and starts the session in it.
@@ -534,8 +549,10 @@ async function sessionUsable(id) {
 }
 async function refreshSessions() {
   const pl = loadProjects().catch(() => {}); // in parallel; the list renders with whatever projects are known
-  const listed = await api("/api/sessions");
-  sessionList = listed.sessions;
+  const lp = api("/api/sessions");
+  if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
+  const listed = await lp;
+  sessionList = listed.sessions; sessionsLoaded = true;
   if (since === null && typeof listed.now === "number") since = seenSince(store(), listed.now); // (rows render with it)
   if (sessionListFull(sessionList)) projListGen++; else projLists = {}; // see ensureProjectList
   await pl;
@@ -740,12 +757,21 @@ addEventListener("hashchange", () => {
     else if (r === "missing" && current) syncHash(); // no such session (404): stay (#current, once our go(-n) has landed)
   }).catch(() => {});
 });
+let newWaiting = false; // newSession: a call with no project named is waiting for the lists (targetReady)
 /** A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none). */
 async function newSession(projectId) {
   // the drawer closes in the same task as openSession (below), as a row tap: its history entry then stays as the new
   // session's, and Back returns to the one before (closed before the await, its go(-1) would land first and the new
   // #id would replace the previous session's entry)
   leaveSettings(); closeProjectMenu(false);
+  // no project named: the target needs the projects and the session list (targetReady); a 401 meanwhile shows the login.
+  // Nothing shows while they load, so a repeated click or Alt N meanwhile is dropped: one session, not one per call.
+  const wait = typeof projectId === "string" ? null : targetReady();
+  if (wait) {
+    if (newWaiting) return;
+    newWaiting = true; await wait; newWaiting = false;
+    if ($("app").hidden) return;
+  }
   const pid = typeof projectId === "string" ? projectId : newTarget();
   if (!pid) { setDrawer(false); askForProject(); return; }
   let r;
@@ -3149,6 +3175,12 @@ const touched = (sid) => { if (sid === current) renderAttachments(); };
 function ensureSession(title, ask) {
   if (current) return Promise.resolve(current);
   creating ??= (async () => {
+    const wait = targetReady(); // the lists may still be loading (as newSession)
+    if (wait) {
+      await wait;
+      if ($("app").hidden) throw new Error("unauthorized"); // a 401 meanwhile: the login shows (as api() throws it), no picker
+      if (current) return current; // a session opened meanwhile
+    }
     const pid = newTarget();
     if (!pid) { askForProject(ask); throw Object.assign(new Error("project_required"), { askedForProject: true }); }
     const { id, projectId, worktree } = await postSession(pid);
