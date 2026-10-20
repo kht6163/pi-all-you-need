@@ -14,9 +14,11 @@
  * before its delete returns, so its worktree folder goes only after them; a child's lock is never taken while the
  * parent's is held; each child's open streams end with `event: gone`); deleting a child marks it deleted in its parent's
  * record (a running one's reporter reports it stopped). Children are left out of GET /api/sessions unless `?all=1`
- * (agent.ts listSessions).
+ * (agent.ts listSessions). Only links of kind "subagent" are children here (src/links.ts linkKind, Stage 3.3f): a team
+ * member (kind "team") gets no subagentOf, is in no SubagentsDoc and has no subagents of its own (Agent Teams).
  */
 import { context, deleteSession, getSession, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
+import { linkKind } from "../links.ts";
 import { maskAll } from "../mask.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import type { Log } from "./route.ts";
@@ -43,7 +45,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
     load: async (conv) => {
       const meta = await metaOf(conv.id);
       const link = meta?.parent;
-      if (link && typeof link.sessionId === "string") {
+      if (link && linkKind(link) === "subagent" && typeof link.sessionId === "string") {
         const pm = await metaOf(link.sessionId);
         const gone = !pm?.createdAt || !!pm.deletedAt;
         return { subagentOf: { sessionId: link.sessionId, name: String(link.name ?? ""), title: gone ? "" : maskAll(String(pm.title ?? "")), ownTitle: maskAll(String(meta.title ?? "")), gone } };
@@ -81,7 +83,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
   onSessionDeleted(async (cid) => {
     const meta = await metaOf(cid);
     const link = meta?.parent;
-    if (link && typeof link.sessionId === "string" && /^\d{1,15}$/.test(link.sessionId)) {
+    if (link && linkKind(link) === "subagent" && typeof link.sessionId === "string" && /^\d{1,15}$/.test(link.sessionId)) {
       // a child: marked deleted in its parent's record (its name can be used again)
       parents.delete(String(Number(cid)));
       const pconv = await agent.harness.conversation(Number(link.sessionId) as any, context).catch(() => undefined);
@@ -93,7 +95,8 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
       changed(link.sessionId);
     }
   });
-  // a parent: its children go with it (after its lock is released: deleteSession takes each child's)
+  // a parent: its children go with it (after its lock is released: deleteSession takes each child's). A linked session
+  // (a subagent, a team member) starts no subagents (subagents.ts tool), so it has none to delete.
   onSessionDeleted(async (cid) => {
     if ((await metaOf(cid))?.parent) return;
     const doc: any = await agent.harness.snapshot(SubagentsDoc, Number(cid) as any, context).catch(() => undefined);

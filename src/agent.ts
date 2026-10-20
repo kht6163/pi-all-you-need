@@ -26,7 +26,8 @@ import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
-import { childInstructions, createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus, type SessionLink } from "./subagents.ts";
+import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
+import { hiddenLink, linkInstructions, type SessionLink } from "./links.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 
@@ -75,9 +76,10 @@ export const context = BACKGROUND_CONTEXT;
 // - goal: the session's "done when" check (Stage 2.5j, goals.ts) {command, tries, max, at, counted?, checking?}: after
 //   each final answer the goal hook runs it (AgentOptions.runGoalCheck). Removed when it passes, after MAX_CHECKS
 //   failed checks, by Stop, or by the user (setGoal / clearGoal). A fork starts without one.
-// - parent: the session this one works for (Stage 3.2h, subagents.ts SessionLink {sessionId, kind: "subagent", name}):
-//   a subagent the parent's `subagent` tool made (same project and folder, no worktree of its own). Left out of the
-//   session list (listSessions, unless `all`); deleting the parent deletes it. Absent: a top-level session.
+// - parent: the session this one works for (src/links.ts SessionLink {sessionId, kind, name}, Stage 3.2h / 3.3f): kind
+//   "subagent", one the parent's `subagent` tool made (same project and folder, no worktree of its own; left out of the
+//   session list (listSessions, unless `all`); deleting the parent deletes it); kind "team", a member of the parent's
+//   agent team (listed). A link with no known kind reads as a subagent's. Absent: a top-level session.
 // - titleTried: when the model-written title (Stage 2.5r, titles.ts; writeTitle in openAgent) looked at the session
 //   after its first answer: set once, whether it then asked the model or not, so it never asks twice (also not after a
 //   restart that cut the request off). Absent: not looked at yet. A fork copies no meta field but its own (forkSession).
@@ -968,7 +970,7 @@ export const projectOf = (m: any, legacy?: string): string => (isLegacySession(m
 // global list is full) scans without the cap: otherwise a project whose sessions are older than 1000 conversations
 // would look empty.
 const LIST_MAX = 200, SCAN_MAX = 1000;
-/** `all`: also subagents (meta.parent, Stage 3.2h), which the list leaves out by default (their parent shows them). */
+/** `all`: also subagents (meta.parent, Stage 3.2h; links.ts hiddenLink: every link but a team member's), which the list leaves out by default (their parent shows them). */
 export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string; all?: boolean } = {}) {
   const out = [];
   let cursor: any, scanned = 0;
@@ -983,7 +985,7 @@ export async function listSessions(agent: Agent, opts: { archived?: boolean; pro
       const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
       // not created through piayn (getSession 404s these), deleted, or in the other list
       if (!meta?.createdAt || meta.deletedAt || !!meta.archivedAt !== !!opts.archived) continue;
-      if (meta.parent && !opts.all) continue;
+      if (hiddenLink(meta.parent) && !opts.all) continue;
       if (opts.projectId !== undefined && agent.projectOf(meta) !== opts.projectId) continue;
       out.push(rowOf(agent.projectOf, String(c.id), meta, status));
     }
@@ -1535,8 +1537,9 @@ export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionW
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
   const w = meta?.worktree;
   if (w && typeof w.path === "string" && typeof w.branch === "string") return { path: w.path, branch: w.branch, source: String(w.source ?? "") };
-  // a subagent working in its parent's worktree (Stage 3.2h): that one, marked shared (its delete, Remove worktree and
-  // the like never act on it: the parent owns it); only while the child's folder is that worktree
+  // a linked session (a subagent, Stage 3.2h, or a team member, links.ts: one level, neither has linked sessions of its
+  // own) working in its parent's worktree: that one, marked shared (its delete, Remove worktree and the like never act
+  // on it: the parent owns it); only while the linked session's folder is that worktree
   const p = meta?.parent;
   if (!p || typeof p.sessionId !== "string" || !/^\d{1,15}$/.test(p.sessionId)) return undefined;
   const pw: any = (await agent.harness.snapshot(SessionMeta, Number(p.sessionId) as any, context).catch(() => undefined) as any)?.worktree;
@@ -1545,10 +1548,11 @@ export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionW
   return cwd === pw.path ? { path: pw.path, branch: pw.branch, source: String(pw.source ?? ""), shared: true, owner: String(Number(p.sessionId)) } : undefined;
 }
 /**
- * The live subagents of session `ownerId` whose folder is `path` (Stage 3.2h: its worktree, which they share): not
- * deleted, by spawn order. Its own delete, Remove worktree and a branch switch there act on them too.
+ * The live linked sessions of session `ownerId` whose folder is `path` (its worktree, which they share; Stage 3.2h,
+ * named for every link kind in 3.3f): its subagents, not deleted, by spawn order (Agent Teams adds its members). Its own
+ * delete, Remove worktree and a branch switch there act on them too.
  */
-export async function worktreeSubagents(agent: Agent, ownerId: string, path: string): Promise<any[]> {
+export async function worktreeSharers(agent: Agent, ownerId: string, path: string): Promise<any[]> {
   const doc: any = await agent.harness.snapshot(SubagentsDoc, Number(ownerId) as any, context).catch(() => undefined);
   const recs = Object.values((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a.spawnedAt ?? 0) - (b.spawnedAt ?? 0));
   const out: any[] = [];
@@ -1816,12 +1820,13 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
       sm.resends = [...(Array.isArray(sm.resends) ? sm.resends : []), { requestId: o.requestId, id: String(id) }].slice(-RESENDS_KEEP);
     }
   };
-  // a subagent's branch is a top-level session (meta.parent is not copied): its restrictions, which live in its agent
-  // document (no subagent tool, the subagent's instructions: subagents.ts spawn), do not come along (Stage 3.2h)
-  const child = meta.parent ? childInstructions(String(meta.parent.name ?? "")) : undefined;
+  // a linked session's branch is a top-level session (meta.parent is not copied): its restrictions, which live in its
+  // agent document (a subagent's: no subagent tool, its instructions, subagents.ts spawn), do not come along (Stage
+  // 3.2h; links.ts linkInstructions per kind, 3.3f)
+  const child = linkInstructions(meta.parent);
   if (at !== undefined) return src.fork(at, { ownership: { kind: "ownerless" }, agent: { cwd: root.path, ...model, ...(child !== undefined ? { tools: null } : {}) }, init: async (tx: any, id: any) => {
     await init(tx, id);
-    // the instructions as of the entry: cleared only when they are still the subagent's (a person's own stay)
+    // the instructions as of the entry: cleared only when they are still the linked session's (a person's own stay)
     if (child !== undefined) {
       const a: any = await tx.doc(AgentDoc, id).catch(() => undefined);
       if (a && a.instructions === child) await configure(tx, id, { instructions: null });

@@ -26,6 +26,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "@earendil-works/pi-ai";
 import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
+import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20, subagents 40). */
@@ -36,8 +37,8 @@ registerExtension(SUBAGENTS_EXTENSION, { order: 40, default: true });
 export const SUBAGENT_TOOL = "subagent";
 /** Live (not deleted) children a session may have at once. */
 export const MAX_CHILDREN = 8;
-/** A child's name: kebab-case, as the tool asks for. */
-export const SUBAGENT_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** A child's name: kebab-case, as the tool asks for (src/links.ts LINK_NAME, the rule every link kind's names follow). */
+export const SUBAGENT_NAME = LINK_NAME;
 /** Longest message to a child (characters; the message route's own cap is 200 KB). */
 export const MAX_SUBAGENT_MESSAGE = 100_000;
 /** Longest answer text a report carries (the rest stays in the child's session). */
@@ -53,8 +54,8 @@ export const SUBAGENT_ENTRY_KIND = "piayn.subagent";
 /** The batched reports to the parent (an input entry: its content is what the parent's model reads). */
 export const REPORT_ENTRY_KIND = "piayn.subagent-report";
 
-/** How a session links to the one it works for: Stage 3.2h's subagents ("subagent"); Agent Teams may add kinds. */
-export type SessionLink = { sessionId: string; kind: "subagent"; name: string };
+/** How a session links to the one it works for: src/links.ts (kind "subagent" here, "team" for Agent Teams). */
+export type { SessionLink } from "./links.ts";
 export type ReportStatus = "answered" | "failed" | "stopped";
 export type PendingReport = { name: string; sessionId: string; status: ReportStatus; text: string };
 /** One child as its parent keeps it. `reported`: the child's answer entries already reported (a rerun reports none twice). */
@@ -158,6 +159,8 @@ const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
 
 /** The child's instructions (its own `instructions` section): who it works for, and that its final answer is the report. */
 export const childInstructions = (name: string) => `You are the subagent "${name}". You work for another agent, not directly for a person, although a person may open your conversation and talk to you. Answer requests completely but concisely: your final answer is what gets reported back.`;
+// a child's branch drops them (agent.ts branchSession, src/links.ts linkInstructions)
+registerLinkKind("subagent", { instructions: childInstructions });
 
 /** A child's status for the browser and the list action. */
 export type ChildStatus = "working" | "idle" | "failed" | "stopped" | "deleted";
@@ -385,7 +388,10 @@ export function createSubagents(deps: SubagentDeps) {
       const parentId = String(api.conversationId);
       const meta: any = await metaOf(api, api.conversationId, context);
       if (!meta?.createdAt || meta.deletedAt) return reply("Subagents work only in a piayn session.", true);
-      if (meta.parent) return reply("You are a subagent: you cannot start or manage subagents of your own. Do the work yourself.", true);
+      // no linked session starts subagents: a subagent's are one level deep, a team member's work goes through its team
+      if (meta.parent) return reply(linkKind(meta.parent) === "team"
+        ? "You are a member of an agent team: you cannot start or manage subagents. Do the work yourself."
+        : "You are a subagent: you cannot start or manage subagents of your own. Do the work yourself.", true);
       const doc: SubagentsState = ((await api.snapshot(SubagentsDoc, api.conversationId, context).catch(() => undefined)) as any) ?? { agents: {} };
       const action = String(args?.action ?? "");
       const isLive = async (rec: ChildRecord) => { const m: any = await metaOf(api, rec.sessionId, context); return !!m?.createdAt && !m.deletedAt && !rec.deletedAt; };

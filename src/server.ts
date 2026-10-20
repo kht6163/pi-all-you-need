@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSubagents, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
@@ -402,8 +402,8 @@ export async function serve(opts: ServeOptions) {
    */
   const dropWorktree = async (sid: string, pid: string, wt: { path: string; branch: string; shared?: true } | undefined) => {
     if (!wt || wt.shared) return; // (a subagent's: its parent's worktree, Stage 3.2h)
-    // a subagent its delete did not take still works in it (logged there): the folder stays with it
-    const left = (await worktreeSubagents(agent, sid, wt.path).catch(() => [])).length;
+    // a linked session (a subagent) its delete did not take still works in it (logged there): the folder stays with it
+    const left = (await worktreeSharers(agent, sid, wt.path).catch(() => [])).length;
     if (left) { log(`session ${sid}: its worktree ${maskAll(wt.path)} kept: ${left} subagent(s) still work in it`); return; }
     try {
       const p = projects.resolveFor({ conversationId: sid, projectId: pid || null });
@@ -1270,9 +1270,9 @@ export async function serve(opts: ServeOptions) {
         const wt = await sessionWorktree(agent, conv);
         if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: its parent's, Stage 3.2h)
         if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
-        // its subagents working in it (Stage 3.2h): their folder would go under them; moving them out would take their
-        // locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
-        const kids = (await worktreeSubagents(agent, String(conv.id), wt.path)).length;
+        // its linked sessions (subagents, Stage 3.2h) working in it: their folder would go under them; moving them out would
+        // take their locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
+        const kids = (await worktreeSharers(agent, String(conv.id), wt.path)).length;
         if (kids) throw new WorktreeError(409, "subagents_in_worktree", "subagents of this session work in its worktree: delete them first", { count: kids });
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
         try { await removeWorktree(sandboxes.get(p), p.path, wt); } catch (e: any) {

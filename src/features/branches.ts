@@ -24,7 +24,7 @@
  *   has none) and, for a subagent's switch, its owner's (`owner`), so the UI names the new branch in both; `sharers` (Stage
  *   3.3e) lists every other session working in that worktree as {id, worktree} (the open tabs' cached worktrees follow).
  */
-import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSubagents, type Agent } from "../agent.ts";
+import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSharers, type Agent } from "../agent.ts";
 import { BranchError, headLabel, listBranches, switchBranch } from "../branches.ts";
 import { maskAll } from "../mask.ts";
 import type { ProjectSandbox } from "../project-sandbox.ts";
@@ -80,13 +80,13 @@ export function folderSharing(agent: Agent, sharedProjects: BranchRouteDeps["sha
   };
   /**
    * The other sessions that work in the worktree `f.cwd` (Stage 3.2i, D94): its owner (the session itself, or the parent
-   * of a subagent sharing it) and the owner's live subagents working there, but `except`. A switch from any of them
-   * changes the folder for all, so it is the same as the owner's.
+   * of a linked session sharing it) and the owner's live linked sessions working there (agent.ts worktreeSharers), but
+   * `except`. A switch from any of them changes the folder for all, so it is the same as the owner's.
    */
   const worktreeSessions = async (f: BranchFolder, except: string): Promise<{ pids: string[]; sessions: any[] }> => {
     const owner = f.owner ?? except, sessions: any[] = [];
     if (owner !== except) { const o = await getSession(agent, owner); if (o) sessions.push(o); }
-    for (const c of await worktreeSubagents(agent, owner, f.cwd)) if (String(c.id) !== except) sessions.push(c);
+    for (const c of await worktreeSharers(agent, owner, f.cwd)) if (String(c.id) !== except) sessions.push(c);
     return { pids: [f.pid], sessions };
   };
   return (f, except) => f.worktree ? worktreeSessions(f, except) : rootSessions(f, except);
