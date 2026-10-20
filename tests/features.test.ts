@@ -1,6 +1,7 @@
 // Stage 3.0m: server feature modules (src/features/*.ts). Each register function adds exactly its own session verbs
 // (with the trailing-segment shape the verb takes) through the sessionRoute it is given; src/server.ts calls them where
 // the handlers used to be. What the routes answer is pinned by plan / goals / schedules / session-routes tests.
+// Stage 3.0v: the same for global paths (providers, projects, settings) through route (src/features/route.ts routeTable).
 // Run: bun test tests/features.test.ts
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -8,8 +9,12 @@ import { join } from "node:path";
 import { cleanEnv, ROOT } from "./helpers/env.ts";
 import { registerGoalRoutes } from "../src/features/goals.ts";
 import { registerPlanRoutes } from "../src/features/plan.ts";
-import { ID_SUB, type SessionRouteFn, type SessionRouteOpts } from "../src/features/route.ts";
+import { registerProjectRoutes } from "../src/features/projects.ts";
+import { registerProviderRoutes } from "../src/features/providers.ts";
+import { ID_SUB, routeTable, type RouteFn, type RouteHandler, type RouteOpts, type SessionRouteFn, type SessionRouteOpts } from "../src/features/route.ts";
 import { registerScheduleRoutes } from "../src/features/schedules.ts";
+import { registerSettingsRoutes } from "../src/features/settings.ts";
+import { INLINE_AREAS } from "../src/server.ts";
 
 cleanEnv();
 
@@ -41,5 +46,58 @@ describe("server feature modules (Stage 3.0m)", () => {
       expect([call, server.split(call).length - 1]).toEqual([call, 1]);
     }
     for (const verb of ["plan", "goal", "schedules"]) expect(server).not.toContain(`sessionRoute("${verb}"`);
+  });
+});
+
+/** The paths and options one register call adds through route (the handlers are not run; deps are never touched). */
+function routed(register: (deps: any) => void): { paths: string[]; opts: RouteOpts }[] {
+  const calls: { paths: string[]; opts: RouteOpts }[] = [];
+  const route: RouteFn = (paths, opts, handle) => {
+    expect(typeof handle).toBe("function");
+    calls.push({ paths: typeof paths === "string" ? [paths] : paths, opts });
+  };
+  const unused = new Proxy({}, { get: () => { throw new Error("not used while registering"); } });
+  register(new Proxy({ route }, { get: (t: any, k) => (k in t ? t[k] : unused) }));
+  return calls;
+}
+
+describe("global routes (Stage 3.0v)", () => {
+  test("providers, projects and settings register exactly their old paths (trees where fetch() matched a prefix)", () => {
+    expect(routed(registerProviderRoutes)).toEqual([{ paths: ["/api/providers", "/api/models"], opts: { tree: true } }, { paths: ["/api/provider"], opts: { tree: true } }]);
+    expect(routed(registerProjectRoutes)).toEqual([{ paths: ["/api/projects", "/api/fs"], opts: { tree: true } }]);
+    expect(routed(registerSettingsRoutes)).toEqual(["codemode", "titles", "favorites"].map((x) => ({ paths: [`/api/settings/${x}`], opts: {} })));
+  });
+
+  test("routeTable: exact and tree paths, nearest tree above; bad, inline and overlapping paths throw", async () => {
+    const { route, find } = routeTable(INLINE_AREAS);
+    const h = (name: string): RouteHandler => async () => new Response(name);
+    route(["/api/providers", "/api/provider"], { tree: true }, h("tree"));
+    route("/api/settings/codemode", {}, h("exact"));
+    route("/api/a-b/c1", { tree: true }, h("deep"));
+    const name = async (p: string) => { const r = find(p); return r ? await (await r({} as any)).text() : undefined; };
+    const cases: [string, string | undefined][] = [
+      ["/api/providers", "tree"], ["/api/providers/", "tree"], ["/api/providers/x/login", "tree"], ["/api/providers//x", "tree"], ["/api/provider/model", "tree"],
+      ["/api/providersx", undefined], ["/api//providers", undefined], ["/api/Providers", undefined], ["/api", undefined], ["/api/", undefined],
+      ["/api/settings/codemode", "exact"], ["/api/settings/codemode/", undefined], ["/api/settings/codemode/x", undefined], ["/api/settings", undefined],
+      ["/api/a-b/c1/d", "deep"], ["/api/a-b", undefined], ["/api/a-b/c", undefined],
+    ];
+    for (const [p, want] of cases) expect([p, await name(p)]).toEqual([p, want]);
+    for (const [p, o] of [
+      ["/api/providers", {}], ["/api/providers/check", {}], ["/api/providers/x", { tree: true }], ["/api/settings/codemode", { tree: true }], ["/api/settings", { tree: true }], ["/api/a-b", { tree: true }],
+      ["/api/login", {}], ["/api/sessions/x", { tree: true }], ["/api/me", {}], ["/api/debug/x", {}], ["/api/restart", {}],
+      ["/api/X", {}], ["api/x", {}], ["/api/x/", {}], ["/api//x", {}], ["/api", {}], ["/api/x/../y", {}], ["/x/y", {}],
+    ] as [string, RouteOpts][]) expect([p, o, (() => { try { route(p, o, h("x")); return "added"; } catch { return "threw"; } })()]).toEqual([p, o, "threw"]);
+    route("/api/settings/titles", {}, h("other")); // a sibling of an exact path is free
+    expect(await name("/api/settings/titles")).toBe("other");
+  });
+
+  test("src/server.ts: one table, the three register calls, no inline block left; every /api path it answers itself is an inline area", () => {
+    const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
+    for (const call of ["routeTable(INLINE_AREAS)", "registerProviderRoutes({ route,", "registerProjectRoutes({ route,", "registerSettingsRoutes({ route,", "findRoute(url.pathname)"]) {
+      expect([call, server.split(call).length - 1]).toEqual([call, 1]);
+    }
+    for (const gone of ["function providerRoutes", "function projectRoutes", '"/api/settings/', '"/api/provider', '"/api/projects', '"/api/fs', '"/api/models']) expect([gone, server.includes(gone)]).toEqual([gone, false]);
+    const areas = new Set([...server.matchAll(/"\/api\/([a-z][a-z0-9-]*)/g), ...server.matchAll(/\^\\\/api\\\/([a-z][a-z0-9-]*)/g)].map((m) => m[1]));
+    expect([...areas].sort()).toEqual([...INLINE_AREAS].sort());
   });
 });

@@ -12,7 +12,7 @@ import { branchField, HEAD_FRESH_MS, HEAD_WAIT_MS, HeadCache, headOf, headWithin
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, publicSource, serverSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -22,7 +22,6 @@ const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(
 
 cleanEnv();
 
-const ROOT = join(import.meta.dir, "..");
 const tmp = tmpHome("piayn-branch-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
@@ -181,7 +180,7 @@ describe("PiaynLib.branchPill and the header wiring", () => {
     expect(app).toContain("window.PiaynLib.branchPill(state, wt)");
     expect(app).toContain('pill.classList.toggle("detached"');
     // /state and the hub's first state wait for the head at most HEAD_WAIT_MS (src/branch.ts headWithin)
-    const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
+    const server = serverSource();
     expect(server).toContain("await headWithin(headFor(conv))");
     expect(server).toContain("await headWithin(firstHead)");
     expect(server).not.toMatch(/branchField\(await headFor/);

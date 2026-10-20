@@ -3,6 +3,7 @@
 // (Stage 3.0h, assetBody: public/app.d, lib.d, css.d), every other file as is; index.html is the template, before its
 // {{NAME_EXT}} placeholders are filled. tests/helpers.test.ts checks that the text equals what the server serves.
 // loadLib() runs lib.js with its fragments, as the page does, for the tests that call PiaynLib.
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetBody, fragmentFiles } from "../../src/static.ts";
 import { ROOT } from "./env.ts";
@@ -31,6 +32,13 @@ export const libSource = () => publicSource("lib.js");
 export const cssSource = () => publicSource("app.css");
 /** public/index.html as written (placeholders not filled). */
 export const htmlSource = () => publicSource("index.html");
+/** The server feature modules (Stage 3.0m / 3.0v), "src/features/<x>.ts", in name order: a new one is included. */
+export const serverFeatureFiles = (): string[] => readdirSync(join(ROOT, "src", "features")).filter((f) => f.endsWith(".ts")).sort().map((f) => `src/features/${f}`);
+/**
+ * src/server.ts followed by every src/features/*.ts: for a check of server code that may sit in fetch() or in a feature
+ * module a route moved to (a string check then survives the move).
+ */
+export const serverSource = (): string => ["src/server.ts", ...serverFeatureFiles()].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");
 
 /**
  * The text of `function name(` (or `async function name(`) up to its closing "\n}\n" (a top-level function: the brace

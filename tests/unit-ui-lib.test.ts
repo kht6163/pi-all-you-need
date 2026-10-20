@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, missingFrom, publicSource, serverFeatureFiles } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -742,7 +742,7 @@ describe("i18n (web UI languages)", () => {
   });
 
   test("no hardcoded Hangul outside the dictionaries (app.js, lib.js, i18n.js, theme.js, index.html, app.css; server messages English)", () => {
-    for (const f of ["public/app.js", "public/lib.js", "public/i18n.js", "public/theme.js", "public/index.html", "public/app.css", "src/server.ts", "src/features/plan.ts", "src/features/goals.ts", "src/features/schedules.ts", "src/provider.ts", "src/upload.ts", "src/agent.ts"]) {
+    for (const f of ["public/app.js", "public/lib.js", "public/i18n.js", "public/theme.js", "public/index.html", "public/app.css", "src/server.ts", ...serverFeatureFiles(), "src/provider.ts", "src/upload.ts", "src/agent.ts"]) {
       // public/ files as served (app.js, lib.js and app.css with their fragments: tests/helpers/source.ts)
       const src = f.startsWith("public/") ? publicSource(f.slice("public/".length)) : readFileSync(join(ROOT, f), "utf8");
       const hits = src.split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l));

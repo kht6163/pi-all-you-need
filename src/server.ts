@@ -5,16 +5,16 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, countByProject, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, sessionGoal, clearGoal, sessionSchedules, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
-import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore, type Project, type ProjectRow } from "./projects.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionWorking, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, sessionPlan, sessionGoal, clearGoal, sessionSchedules, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { PROJECT_ID, ProjectError, ProjectStore, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, worktreeRootOf, WorktreeError } from "./worktrees.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
-import { FLOW_ID, LoginFlows, type FlowSnapshot } from "./login-flow.ts";
-import { HIDDEN_PROVIDERS, preferredDefault, ProviderDirectory } from "./registry.ts";
+import { LoginFlows } from "./login-flow.ts";
+import { preferredDefault, ProviderDirectory } from "./registry.ts";
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
@@ -33,7 +33,10 @@ import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 import type { PlanState } from "./plan.ts";
-import { ID_SUB, type SessionCtx, type SessionRoute, type SessionRouteFn, type SmallJson } from "./features/route.ts";
+import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
+import { registerProviderRoutes } from "./features/providers.ts";
+import { registerProjectRoutes } from "./features/projects.ts";
+import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
@@ -66,8 +69,11 @@ const LOGIN_STATUS: Record<string, number> = {
   login_busy: 409, env_managed: 409,
   credentials_corrupt: 500, credentials_fs: 500,
 };
-/** Route ids of the providers routes. */
-const PROVIDER_ROUTE_ID = /^[a-z0-9-]{1,64}$/;
+/**
+ * The /api/<area> paths fetch() still answers itself, ahead of the global route table (login, logout, version, me) or
+ * after it (restart, debug, the session list, feed and routes); src/features/route.ts routeTable refuses them.
+ */
+export const INLINE_AREAS: readonly string[] = ["login", "logout", "version", "me", "restart", "debug", "sessions"];
 export type AuthMode = "off" | "token";
 /** Parses --auth / PIAYN_AUTH: "off" (alias "none") or "token"; undefined/empty means "off". Throws on anything else. */
 export function parseAuthMode(v: string | undefined): AuthMode {
@@ -738,103 +744,6 @@ export async function serve(opts: ServeOptions) {
     if (info.state === "needs_sign_in") return { refuse: json(409, { error: "sign-in expired; sign in again under Providers", code: "needs_sign_in", params: { provider: next!.provider } }) };
     return { next };
   };
-  /** A flow snapshot for the browser: display-masked, except the event URLs (validated when the event was taken). */
-  const flowJson = (snap: FlowSnapshot) => {
-    const out: any = maskDeep(snap);
-    snap.events.forEach((ev: any, i: number) => {
-      const o = out.events[i];
-      if (ev.kind !== "event") return;
-      if (ev.type === "auth_url") o.url = ev.url;
-      if (ev.type === "device_code") o.verificationUri = ev.verificationUri;
-      if (ev.type === "info" && Array.isArray(ev.links)) ev.links.forEach((l: any, j: number) => { o.links[j].url = l.url; });
-    });
-    if (snap.defaultSet) out.default = maskDeep(defaultInfo());
-    return out;
-  };
-  const providersBody = async (sweep: { at: number | null; running: boolean; timedOut?: boolean }) => {
-    const rows = await directory.list();
-    return maskDeep({ providers: rows, sweep, anyConfigured: rows.some((r) => r.configured) });
-  };
-  /** /api/providers*, /api/models* (see the route table in README "HTTP"). */
-  async function providerRoutes(url: URL, req: Request, smallJson: SmallJson): Promise<Response> {
-    const p = url.pathname, method = req.method;
-    const post = async (max: number) => {
-      const r = await smallJson(max);
-      if (r.error) return { error: r.error };
-      return { body: r.body && typeof r.body === "object" && !Array.isArray(r.body) ? r.body : {} };
-    };
-    if (p === "/api/providers") {
-      if (method !== "GET") return json(405, { error: "method not allowed" });
-      directory.maybeSweep();
-      return json(200, await providersBody(directory.sweepStatus()));
-    }
-    if (p === "/api/providers/check") {
-      if (method !== "POST") return json(405, { error: "method not allowed" });
-      const { error } = await post(1024);
-      if (error) return error;
-      const sweep = await directory.sweep({ budgetMs: 20_000 });
-      return json(200, await providersBody(sweep));
-    }
-    const flow = /^\/api\/providers\/login\/([^/]+)(?:\/(answer|cancel))?$/.exec(p);
-    if (flow) {
-      if (!FLOW_ID.test(flow[1])) return json(404, { error: "This sign-in has ended", code: "flow_gone" });
-      if (flow[2] === undefined) {
-        if (method !== "GET") return json(405, { error: "method not allowed" });
-        const a = Number(url.searchParams.get("after") ?? 0);
-        const after = Number.isSafeInteger(a) && a >= 0 ? a : 0;
-        return json(200, flowJson(await flows.wait(flow[1], after, 25_000)));
-      }
-      if (method !== "POST") return json(405, { error: "method not allowed" });
-      if (flow[2] === "answer") {
-        const { body, error } = await post(8192);
-        if (error) return error;
-        flows.answer(flow[1], typeof body.promptId === "string" ? body.promptId : "", body.value);
-        return json(200, { ok: true });
-      }
-      const { error } = await post(1024);
-      if (error) return error;
-      flows.cancel(flow[1]);
-      return json(200, { ok: true });
-    }
-    const act = /^\/api\/providers\/([^/]+)\/(login|logout)$/.exec(p);
-    if (act) {
-      if (method !== "POST") return json(405, { error: "method not allowed" });
-      const pid = act[1];
-      const { body, error } = await post(1024);
-      if (error) return error;
-      if (!PROVIDER_ROUTE_ID.test(pid) || HIDDEN_PROVIDERS.includes(pid) || !agent.registry.getProvider(pid)) return json(404, { error: "Unknown provider", code: "unknown_provider" });
-      if (act[2] === "login") {
-        if (body.type !== "api_key" && body.type !== "oauth") return json(400, { error: "This provider does not support that sign-in method", code: "login_unsupported" });
-        return json(202, flows.start(pid, body.type));
-      }
-      // logout: only a credential stored here; a key from the server's environment or local credentials stays
-      if (pid === PROVIDER_ID) return json(404, { error: "Nothing is stored for this provider (CLIProxyAPI is set on its own page)", code: "not_stored" });
-      if (await credentials.read(pid)) {
-        await credentials.delete(pid);
-        directory.markSignedIn(pid);
-        const still = await directory.isConfigured(pid);
-        log(`logout ${pid}${still ? " (an environment key is used instead)" : ""}`);
-        return json(200, { ok: true, ...(still ? { warnings: ["env_fallback"] } : {}) });
-      }
-      if (await directory.isConfigured(pid)) return json(409, { error: "Set by a server environment variable or local credentials; cannot log out here", code: "env_managed" });
-      return json(404, { error: "Nothing is stored for this provider", code: "not_stored" });
-    }
-    if (p === "/api/models") {
-      if (method !== "GET") return json(405, { error: "method not allowed" });
-      // codeMode: the setting (Settings > Models); codeModePinned: set by --code-mode (the setting is read-only then)
-      return json(200, maskDeep({ models: await directory.availableModels(), default: defaultInfo(), pinned: provider.pinned, thinkingDefault: agent.thinkingLevel, codeMode: agent.codeModeSetting(), codeModePinned: provider.codeModePinned, autoTitles: provider.autoTitles(), favorites: provider.favorites() }));
-    }
-    if (p === "/api/models/default") {
-      if (method !== "POST") return json(405, { error: "method not allowed" });
-      const { body, error } = await post(1024);
-      if (error) return error;
-      const r = "model" in body && body.model === null ? await provider.setDefault(null, async () => true)
-        : await provider.setDefault({ provider: body.provider, modelId: body.modelId, thinkingLevel: body.thinkingLevel }, (id) => id === "piayn-stub" && !!opts.stub ? Promise.resolve(true) : directory.isConfigured(id));
-      return json(200, maskDeep({ ok: true, ...r, default: defaultInfo() }));
-    }
-    return json(404, { error: "not found" });
-  }
-
   /**
    * Deletes every session of a project (remove {sessions: "delete"}; inside the store's exclusive section, so none can be
    * created meanwhile). `expect` ({active, archived}, the counts the user confirmed): when the project's sessions no
@@ -874,111 +783,16 @@ export async function serve(opts: ServeOptions) {
     }
     return deleted;
   };
-  /** Session counts per project (one scan); undefined when the scan hit its cap (remove then refuses). */
-  const sessionCounts = async () => { const r = await countByProject(agent); return r; };
-  /**
-   * /api/projects*, /api/fs* (README "HTTP"): the project list, add / rename / recolor / remove, and the folder picker's
-   * browse and mkdir (host-side). Behind every global check; small bodies; responses display-masked.
-   */
-  /**
-   * A project row with defaultModelState when it has a default model: refState of it ("ok", or the send gate's code;
-   * model_unavailable: the registry does not know it, so its sessions follow the global default, agent.ts projectRef).
-   */
-  const withModelState = async (row: ProjectRow): Promise<ProjectRow & { defaultModelState?: string }> => row.defaultModel ? { ...row, defaultModelState: await refState(row.defaultModel) } : row;
-  async function projectRoutes(url: URL, req: Request, smallJson: SmallJson): Promise<Response> {
-    const p = url.pathname, method = req.method;
-    const body = async (max: number) => {
-      const r = await smallJson(max);
-      if (r.error) return { error: r.error };
-      return { body: r.body && typeof r.body === "object" && !Array.isArray(r.body) ? r.body : {} };
-    };
-    if (p === "/api/projects") {
-      if (method === "GET") {
-        const withCounts = url.searchParams.get("counts") === "1";
-        const counts = withCounts ? await sessionCounts() : undefined;
-        const rows = await Promise.all(projects.list().map((x) => withModelState(projects.row(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
-        return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable, ...(counts ? { countsComplete: counts.complete } : {}) }));
-      }
-      if (method !== "POST") return json(405, { error: "method not allowed" });
-      const { body: b, error } = await body(8192);
-      if (error) return error;
-      const added = await projects.add({ path: b.path, name: b.name, color: b.color });
-      log(`project ${added.id} added: ${added.path}`);
-      return json(201, maskDeep(projects.row(added)));
-    }
-    // A project's prompt templates and skills (Stage 2.5e, prompts.ts), for the slash popup before a session exists (a
-    // first message in the project): those of its root, as GET /api/sessions/:id/commands has them (display-masked).
-    const cmds = /^\/api\/projects\/([^/]+)\/commands$/.exec(p);
-    if (cmds) {
-      if (!PROJECT_ID.test(cmds[1])) return json(404, { error: "no such project", code: "no_such_project" });
-      if (method !== "GET") return json(405, { error: "method not allowed" });
-      const proj = projects.resolveChecked(cmds[1]);
-      return json(200, maskDeep({ commands: commandRows(commands.find(proj.path, proj.path)) }));
-    }
-    const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
-    if (act) {
-      if (!PROJECT_ID.test(act[1])) return json(404, { error: "no such project", code: "no_such_project" });
-      if (method !== "POST") return json(405, { error: "method not allowed" });
-      const id = act[1];
-      if (act[2] === "rename") {
-        const { body: b, error } = await body(4096);
-        if (error) return error;
-        return json(200, maskDeep(projects.row(projects.rename(id, b.name))));
-      }
-      if (act[2] === "recolor") {
-        const { body: b, error } = await body(1024);
-        if (error) return error;
-        if (!("color" in b)) throw new ProjectError(400, "bad_color", "color is required");
-        return json(200, maskDeep(projects.row(projects.recolor(id, b.color))));
-      }
-      // The project's default model (Stage 2.4d): {provider, modelId, thinkingLevel?} checked like a session's own pick
-      // (checkModelChoice: model_pinned 409 under --model, unknown_model 400, bad_thinking 400, provider_unconfigured /
-      // needs_sign_in 409), the level clamped to the model and stored only when given; {model: null} clears it (back to
-      // the global default). Applies from each following session's next message.
-      if (act[2] === "model") {
-        const { body: b, error } = await body(1024);
-        if (error) return error;
-        if (!projects.get(id)) throw new ProjectError(404, "no_such_project", "no such project");
-        let next: { provider: string; modelId: string; thinkingLevel?: string } | null = null;
-        if (!("model" in b && b.model === null)) {
-          const { ref, thinkingLevel } = await checkModelChoice(agent, { provider: b.provider, modelId: b.modelId, thinkingLevel: b.thinkingLevel }, directory);
-          next = { ...ref, ...(typeof b.thinkingLevel === "string" ? { thinkingLevel } : {}) };
-        } else if (agent.pinnedRef()) throw new ProviderError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
-        const row = await withModelState(projects.row(projects.setDefaultModel(id, next)));
-        log(`project ${id}: default model ${next ? `${next.provider}/${next.modelId}${next.thinkingLevel ? ` (thinking ${next.thinkingLevel})` : ""}` : "cleared (global default)"}`);
-        return json(200, maskDeep(row));
-      }
-      // {} : only a project without sessions (409 project_in_use); {sessions: "delete"}: together with its sessions;
-      // + expect {active, archived} (optional): only when the project still has exactly those (409 project_changed)
-      const { body: b, error } = await body(1024);
-      if (error) return error;
-      if (b.sessions !== undefined && b.sessions !== "delete") throw new ProjectError(400, "bad_remove_mode", 'sessions must be "delete" or absent');
-      const n = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
-      const ex = b.expect;
-      if (ex !== undefined && (b.sessions !== "delete" || !ex || typeof ex !== "object" || !n(ex.active) || !n(ex.archived))) throw new ProjectError(400, "bad_remove_mode", 'expect must be {active, archived} (non-negative integers) with sessions "delete"');
-      const deleted = await projects.remove(id, async () => { const r = await sessionCounts(); return r.complete ? (r.counts.get(id) ?? { active: 0, archived: 0 }) : undefined; },
-        b.sessions === "delete" ? (pid) => purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived }) : undefined);
-      uploadsCache.delete(id);
-      sandboxes.release(id);
-      log(`project ${id} removed from the list${deleted?.length ? ` with ${deleted.length} session(s)` : ""} (its folder is kept)`);
-      return json(200, { ok: true, deleted: deleted ?? [] });
-    }
-    if (/^\/api\/projects\/[^/]+$/.test(p)) return json(404, { error: "not found" });
-    if (p === "/api/fs") {
-      if (method !== "GET") return json(405, { error: "method not allowed" });
-      const path = url.searchParams.get("path");
-      return json(200, maskDeep(browseDirs(path ?? undefined, url.searchParams.get("hidden") === "1", projects.byPath())));
-    }
-    if (p === "/api/fs/mkdir") {
-      if (method !== "POST") return json(405, { error: "method not allowed" });
-      const { body: b, error } = await body(8192);
-      if (error) return error;
-      const r = makeDir(b.path, projects.byPath());
-      log(`folder created: ${r.path}`);
-      return json(201, maskDeep(r));
-    }
-    return json(404, { error: "not found" });
-  }
+  // Global routes (Stage 3.0v): /api/<area>[/...] paths outside the session routes, one handler per exact path or path
+  // tree (src/features/route.ts routeTable). A feature registers its paths from src/features/<x>.ts (providers, projects
+  // and settings below) instead of adding a block to fetch(); fetch() looks the path up once, where the providers block
+  // used to be: after the security preflight, the 413 / 415 / auth checks and the login / logout / version / me routes,
+  // which stay ahead of every route.
+  // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
+  const { route, find: findRoute } = routeTable(INLINE_AREAS);
+  registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
+  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
+  registerSettingsRoutes({ route, json, codedError, provider });
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches
@@ -1697,55 +1511,9 @@ export async function serve(opts: ServeOptions) {
           providers: { configured: sum.configured, needsSignIn: sum.needsSignIn },
         }));
       }
-      // Built-in providers, sign-in flows and models (registry.ts, login-flow.ts): behind the Host, peer, Origin, 415 and
-      // auth checks like every /api route; small bodies (smallJson caps); request bodies are never logged; every response
-      // is display-masked except the sign-in event URLs (validated instead, see login-flow.ts safeEventUrl).
-      if (url.pathname === "/api/providers" || url.pathname.startsWith("/api/providers/") || url.pathname === "/api/models" || url.pathname.startsWith("/api/models/")) {
-        try { return await providerRoutes(url, req, smallJson); } catch (e) { return codedError(e); }
-      }
-      // Provider page (src/provider.ts): behind the Host, peer, Origin, 415 and auth checks like every /api route. The
-      // key is never returned (only whether one is stored); request bodies are never logged.
-      if (url.pathname === "/api/provider" || url.pathname.startsWith("/api/provider/")) {
-        const sub = url.pathname.slice("/api/provider".length);
-        const status = () => maskDeep(provider.publicStatus());
-        const fail = (e: unknown) => {
-          if (e instanceof ProviderError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
-          throw e;
-        };
-        if (sub === "" && req.method === "GET") return json(200, status());
-        if (req.method !== "POST" || !["", "/refresh", "/model"].includes(sub)) return json(sub === "" || sub === "/refresh" || sub === "/model" ? 405 : 404, { error: sub === "" || sub === "/refresh" || sub === "/model" ? "method not allowed" : "not found" });
-        const { body, error } = await smallJson(sub === "" ? 4096 : 1024);
-        if (error) return error;
-        try {
-          if (sub === "") { const r = await provider.save({ baseUrl: body?.baseUrl, apiKey: body?.apiKey }); directory.invalidate(); return json(200, { ok: true, ...status(), ...r }); }
-          if (sub === "/refresh") { const r = await provider.refresh(); directory.invalidate(); return json(200, { ok: true, ...status(), ...r }); }
-          if (!body || !("model" in body)) return json(400, { error: "model is required", code: "unknown_model" });
-          const r = await provider.setModel(body.model);
-          return json(200, { ok: true, model: provider.modelRef()?.modelId ?? null, ...r });
-        } catch (e) { return fail(e); }
-      }
-      // Settings > Models' code mode {mode: off|on|only|auto}: data/provider.json; applies from each session's next message.
-      if (url.pathname === "/api/settings/codemode") {
-        if (req.method !== "POST") return json(405, { error: "method not allowed" });
-        const { body, error } = await smallJson(256);
-        if (error) return error;
-        try { return json(200, { ok: true, codeMode: provider.setCodeMode(body?.mode) }); } catch (e) { return codedError(e); }
-      }
-      // Settings > Models' session titles by the model (Stage 2.5r, titles.ts) {on: boolean}: data/provider.json; applies
-      // from the next first answer (a session already past its first answer keeps its title).
-      if (url.pathname === "/api/settings/titles") {
-        if (req.method !== "POST") return json(405, { error: "method not allowed" });
-        const { body, error } = await smallJson(256);
-        if (error) return error;
-        try { return json(200, { ok: true, autoTitles: provider.setAutoTitles(body?.on) }); } catch (e) { return codedError(e); }
-      }
-      // Every model menu's favorites (Stage 2.5s) {favorites: [...]} or {model: "provider/modelId", on}: data/provider.json.
-      if (url.pathname === "/api/settings/favorites") {
-        if (req.method !== "POST") return json(405, { error: "method not allowed" });
-        const { body, error } = await smallJson(64 * 1024);
-        if (error) return error;
-        try { return json(200, maskDeep({ ok: true, favorites: provider.setFavorites(body) })); } catch (e) { return codedError(e); }
-      }
+      // The global routes (routeTable, registered above Bun.serve: src/features/{providers,projects,settings}.ts).
+      const global = findRoute(url.pathname);
+      if (global) return global({ req, url, smallJson });
       // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).
       // Answers first, then the usual shutdown with exit 75 (RESTART_CODE); the supervisor starts a new process, which
       // resumes what the shutdown leaves (as after a SIGTERM). Behind the Host, peer, Origin, 415 and auth checks.
@@ -1758,9 +1526,6 @@ export async function serve(opts: ServeOptions) {
       }
       if (url.pathname === "/api/debug/streams" && req.method === "GET" && opts.stub) return json(200, { streams: streams.size, ...hubStats() });
       if (url.pathname === "/api/debug/sandboxes" && req.method === "GET" && opts.stub) return json(200, { pools: sandboxes.pools, helpers: sandboxes.helpers, budget: sandboxes.budget.used, pids: sandboxes.helperPids(), codemode: agent.codemode.stats() });
-      if (url.pathname === "/api/projects" || url.pathname.startsWith("/api/projects/") || url.pathname === "/api/fs" || url.pathname.startsWith("/api/fs/")) {
-        try { return await projectRoutes(url, req, smallJson); } catch (e) { return codedError(e); }
-      }
       // ?archived=1: archived sessions only; anything else: active only. ?project=<id>: that project's only. Deleted
       // sessions are never listed. Every row carries projectId (the legacy project for sessions of the old default project; "" when
       // a session belongs to no project). busy: true while a session works, endedAt: when its last run ended (this

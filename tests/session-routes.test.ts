@@ -103,3 +103,61 @@ describe("session routes by verb (Stage 3.0f)", () => {
     expect((await call("GET", `/api/sessions/0${sid}/state`, { auth: true })).status).toBe(200);
   });
 });
+
+// Stage 3.0v: the global routes (providers, projects, settings) moved from fetch()'s inline blocks to a path table that
+// src/features/{providers,projects,settings}.ts register (src/features/route.ts routeTable). Pins what the table keeps:
+// 413 -> 415 -> auth ahead of any route, each route's own 404 / 405 and codes, and 404 "not found" for a path nobody
+// registered (also one next to a registered one).
+describe("global routes by path (Stage 3.0v)", () => {
+  const P = TEST_PROJECT;
+  test("413 (declared body size) before 415 (content type) before auth, for registered and unknown paths", async () => {
+    const big = "x".repeat(MiB + 1);
+    const paths = ["/api/providers", "/api/providers/check", "/api/providers/x/login", "/api/models/default", "/api/provider", "/api/provider/model",
+      "/api/settings/codemode", "/api/settings/favorites", "/api/projects", `/api/projects/${P}/rename`, "/api/fs/mkdir", "/api/settings/nosuch", "/api/nosuch", "/api/providersx"];
+    for (const p of paths) {
+      const a = await call("POST", p, { type: "text/plain", body: big });
+      expect([p, a.status, a.j?.code]).toEqual([p, 413, "too_large"]);
+      expect([p, (await call("POST", p, { type: "text/plain", body: "x" })).status]).toEqual([p, 415]);
+      expect([p, (await call("POST", p, { body: "{}" })).status]).toEqual([p, 401]);
+      expect([p, (await call("GET", p)).status]).toEqual([p, 401]);
+    }
+  });
+
+  test("a method the path does not take: 405 method not allowed (each route's own check, before its body is read)", async () => {
+    const cases: [string, string][] = [
+      ["POST", "/api/providers"], ["GET", "/api/providers/check"], ["GET", "/api/providers/x/login"], ["DELETE", "/api/providers/x/logout"],
+      ["POST", "/api/models"], ["GET", "/api/models/default"], ["DELETE", "/api/provider"], ["GET", "/api/provider/refresh"], ["PUT", "/api/provider/model"],
+      ["GET", "/api/settings/codemode"], ["GET", "/api/settings/titles"], ["DELETE", "/api/settings/favorites"],
+      ["PUT", "/api/projects"], [`GET`, `/api/projects/${P}/rename`], ["POST", `/api/projects/${P}/commands`], ["DELETE", `/api/projects/${P}/remove`],
+      ["POST", "/api/fs"], ["GET", "/api/fs/mkdir"],
+    ];
+    for (const [method, path] of cases) {
+      const r = await call(method, path, { auth: true, ...(method === "GET" ? {} : { body: "{}" }) });
+      expect([method, path, r.status, r.j?.error]).toEqual([method, path, 405, "method not allowed"]);
+    }
+  });
+
+  test("a path no route takes: 404 not found; a route's own 404 codes; the routes still answer", async () => {
+    for (const path of ["/api/settings", "/api/settings/nosuch", "/api/settings/codemode/x", "/api/settings/codemode/", "/api/providers/", "/api/providers/x",
+      "/api/providers/x/y/login", "/api/providersx", "/api/provider/", "/api/provider/x", "/api/models/x", "/api/modelsx", `/api/projects/${P}`, `/api/projects/${P}/nosuch`,
+      "/api/projectsx", "/api/fs/x", "/api/fsx", "/api/nosuch", "/api/nosuch/x", "/api", "/api/"]) {
+      for (const method of ["GET", "POST"]) {
+        const r = await call(method, path, { auth: true, ...(method === "POST" ? { body: "{}" } : {}) });
+        expect([method, path, r.status, r.j?.error]).toEqual([method, path, 404, "not found"]);
+      }
+    }
+    expect(await call("GET", "/api/providers/login/x")).toEqual({ status: 401, j: { error: "unauthorized" } });
+    expect((await call("GET", "/api/providers/login/x", { auth: true })).j?.code).toBe("flow_gone");
+    expect((await call("POST", "/api/providers/no-such/login", { auth: true, body: '{"type":"api_key"}' })).j).toEqual({ error: "Unknown provider", code: "unknown_provider" });
+    expect((await call("GET", "/api/projects/BAD!/commands", { auth: true })).j).toEqual({ error: "no such project", code: "no_such_project" });
+    // coded errors (codedError / the provider page's own) and a body over the route's own cap
+    expect(await call("POST", "/api/settings/codemode", { auth: true, body: '{"mode":"nope"}' })).toEqual({ status: 400, j: { error: "unknown code mode", code: "bad_code_mode" } });
+    expect(await call("POST", "/api/settings/titles", { auth: true, body: "x".repeat(300) })).toEqual({ status: 413, j: { error: "request too large", code: "too_large" } });
+    expect(await call("POST", "/api/settings/titles", { auth: true, body: "{" })).toEqual({ status: 400, j: { error: "invalid JSON", code: "bad_json_body" } });
+    expect((await call("POST", "/api/provider/model", { auth: true, body: "{}" })).j).toEqual({ error: "model is required", code: "unknown_model" });
+    for (const path of ["/api/providers", "/api/models", "/api/provider", "/api/projects", "/api/projects?counts=1", `/api/projects/${P}/commands`]) {
+      expect([path, (await call("GET", path, { auth: true })).status]).toEqual([path, 200]);
+    }
+    expect((await call("POST", "/api/settings/titles", { auth: true, body: '{"on":true}' })).j).toEqual({ ok: true, autoTitles: true });
+  });
+});
