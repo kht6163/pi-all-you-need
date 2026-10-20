@@ -1,0 +1,202 @@
+// The system prompt's sections (Stage 3.0x, src/features/sections.ts): the piayn extension's sections are assembled
+// from a registry (key, order, render) instead of an inline list. Pins the exact bytes the model is sent — every
+// section's key, its place and its text, also the sections piayn does not own (codemode: its own extension, after cwd;
+// instructions: pi-durable appends it last) — for representative sessions: plain, project context files + skills +
+// net note + code mode on, code mode only, plan mode, a goal, a scheduled message, per-session instructions, all at once,
+// and the patches when plan mode / a goal / instructions arrive after the first turn. The expected values were captured
+// from the code before the refactor (a capture extension's GenerationTask beforeRequest hook sees the request's system
+// messages); only the temp folder is interpolated. Also the registry itself (orders, duplicates, freezing). Run:
+//   bun test tests/prompt-sections.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
+import * as A from "../src/agent.ts";
+import { sectionTable } from "../src/features/sections.ts";
+import { PLANNING } from "../src/plan.ts";
+import { createCommandSources } from "../src/prompts.ts";
+import { SCHEDULE_GUIDE } from "../src/schedules.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+
+cleanEnv();
+
+const ctx = A.context;
+const tmp = tmpHome("piayn-prompt-");
+type Opened = Awaited<ReturnType<typeof A.openAgent>>;
+
+// ---- the expected sections (literal text; the feature constants PLANNING and SCHEDULE_GUIDE are imported) ----
+const PRE = "You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.\nbash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.";
+const CODEMODE_HINT = "Prefer one codemode script that batches independent tool calls (`await Promise.allSettled([...])`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check `exitCode` of `tools.bash`.";
+const NET = "Network: off in this test.";
+/** A plain agent's preamble: the two lines, then the empty net note (the join leaves a trailing newline). */
+const PLAIN_PREAMBLE = `${PRE}\n`;
+const projectContext = (ws: string) => `<project_context>\nProject instructions from the project's context files (AGENTS.md / CLAUDE.md), the project root's first and a deeper folder's after it (the deeper one wins where they disagree). Follow them for work in this project unless the user says otherwise.\n\n<file path="${ws}/AGENTS.md">\nUse tabs.\n</file>\n</project_context>`;
+const skills = (ws: string) => `<skills>\nThe following skills provide specialized instructions for specific tasks.\nRead a skill's file (the read tool) when the task matches its description.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<available_skills>\n  <skill>\n    <name>demo</name>\n    <description>A demo skill</description>\n    <location>${ws}/.pi/skills/demo/SKILL.md</location>\n  </skill>\n</available_skills>\n</skills>`;
+const PLAN = `<plan_mode>\n${PLANNING}\n</plan_mode>`;
+const GOAL = "<goal>\nThis session has a goal: `test -f done.txt` must pass. It runs in the working directory after each of your final answers; while it fails, you get the end of its output and keep going, for 5 checks at most.\n</goal>";
+const SCHEDULES = `<schedules>\n${SCHEDULE_GUIDE}\n</schedules>`;
+const INSTRUCTIONS = "<instructions>\nAnswer in one line.\n</instructions>";
+const cwd = (ws: string) => `<cwd>\n${ws}\n</cwd>`;
+
+// ---- the capture: every request's system messages, by conversation ----
+const seen = new Map<string, any[][]>();
+const capture = defineExtension({
+  name: "prompt-capture",
+  hooks: [hook(GenerationTask, {
+    beforeRequest: (async (r: any, runtime: any) => {
+      const id = String(runtime.conversationId);
+      seen.set(id, [...(seen.get(id) ?? []), r.messages.filter((m: any) => m?.role === "system")]);
+      return undefined;
+    }) as any,
+  })],
+});
+/** The system messages of a session's last request: [content, [key, text][]] each (the sections in their order). */
+const lastSystem = (c: any) => (seen.get(String(c.id))?.at(-1) ?? []).map((m: any) => [m.content, Object.entries(m.sections ?? {})]);
+/** The codemode section (codemode.ts, its own extension) is not piayn's assembly: its key and place are, its text is checked by its start. */
+const stripCodemode = (msgs: any[]) => msgs.map(([content, s]: any) => [content, s.map(([k, v]: [string, any]) => [k, k === "codemode" && v?.startsWith?.("<codemode>\nTools scripts can call (`await tools.<name>(args)`):\n") ? "<codemode …>" : v])]);
+
+async function turn(agent: Opened, c: any, text = "hello") {
+  await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  await c.waitForIdle(ctx);
+}
+async function schedule(agent: Opened, c: any) {
+  const s = await A.addSchedule(agent, c, { next: Date.now() + 86_400_000, zone: "UTC", text: "later" });
+  expect(await A.cancelSchedule(agent, c, s.id)).toBe(true); // the guide stays: the session has had a schedule
+}
+
+let plain: Opened, full: Opened;
+let plainWs: string, fullWs: string;
+let mode: "on" | "only" = "on";
+beforeAll(async () => {
+  // a plain agent: code mode off, no net note, no skills, a workspace without context files
+  plainWs = join(tmp, "plain");
+  mkdirSync(plainWs, { recursive: true });
+  plain = await A.openAgent({ stub: true, dbPath: join(tmp, "plain.sqlite"), workspace: plainWs, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", extraExtensions: [capture as any] });
+  plain.harness.resume();
+  // the full agent: AGENTS.md, a project skill, a net note, code mode on (or "only", switched per session)
+  fullWs = join(tmp, "full");
+  mkdirSync(join(fullWs, ".pi/skills/demo"), { recursive: true });
+  writeFileSync(join(fullWs, "AGENTS.md"), "Use tabs.\n");
+  writeFileSync(join(fullWs, ".pi/skills/demo/SKILL.md"), "---\nname: demo\ndescription: A demo skill\n---\nDo it.\n");
+  mkdirSync(join(tmp, "home"), { recursive: true });
+  full = await A.openAgent({ stub: true, dbPath: join(tmp, "full.sqlite"), workspace: fullWs, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: () => mode, netNote: NET, commands: createCommandSources(join(tmp, "home")), extraExtensions: [capture as any] });
+  full.harness.resume();
+});
+afterAll(async () => {
+  for (const a of [plain, full]) {
+    await a?.harness.close(ctx).catch(() => {});
+    await a?.codemode.close().catch(() => {});
+  }
+});
+
+describe("the system prompt's sections are byte-identical to the pre-registry assembly", () => {
+  test("plain: preamble and cwd only", async () => {
+    const c: any = await A.createSession(plain, plainWs);
+    await turn(plain, c);
+    expect(lastSystem(c)).toEqual([["", [["preamble", PLAIN_PREAMBLE], ["cwd", cwd(plainWs)]]]]);
+  });
+
+  test("each meta-driven section alone, in its place (plan mode, goal, a schedule, instructions)", async () => {
+    const plan: any = await A.createSession(plain, plainWs);
+    await A.setPlanMode(plan, true, plain);
+    const goal: any = await A.createSession(plain, plainWs);
+    await A.setGoal(goal, "test -f done.txt", plain);
+    const sched: any = await A.createSession(plain, plainWs);
+    await schedule(plain, sched);
+    const instr: any = await A.createSession(plain, plainWs);
+    await A.setSessionInstructions(instr, "Answer in one line.");
+    await Promise.all([plan, goal, sched, instr].map((c) => turn(plain, c)));
+    expect(lastSystem(plan)).toEqual([["", [["preamble", PLAIN_PREAMBLE], ["plan_mode", PLAN], ["cwd", cwd(plainWs)]]]]);
+    expect(lastSystem(goal)).toEqual([["", [["preamble", PLAIN_PREAMBLE], ["goal", GOAL], ["cwd", cwd(plainWs)]]]]);
+    expect(lastSystem(sched)).toEqual([["", [["preamble", PLAIN_PREAMBLE], ["schedules", SCHEDULES], ["cwd", cwd(plainWs)]]]]);
+    expect(lastSystem(instr)).toEqual([["", [["preamble", PLAIN_PREAMBLE], ["cwd", cwd(plainWs)], ["instructions", INSTRUCTIONS]]]]);
+  });
+
+  test("patches after the first turn: a section between others re-adds all in order; instructions append; removal is null", async () => {
+    const c: any = await A.createSession(plain, plainWs);
+    await turn(plain, c);
+    await A.setPlanMode(c, true, plain);
+    await turn(plain, c, "second");
+    await A.setSessionInstructions(c, "Answer in one line.");
+    await turn(plain, c, "third");
+    await A.setPlanMode(c, false, plain);
+    await turn(plain, c, "fourth");
+    const base: any = ["preamble", PLAIN_PREAMBLE], here = ["cwd", cwd(plainWs)];
+    expect(lastSystem(c)).toEqual([
+      ["", [base, here]],
+      // plan_mode goes between preamble and cwd: a minimal patch would append it, so every section is removed and re-added
+      ["", [["preamble", null], ["cwd", null]]],
+      ["", [base, ["plan_mode", PLAN], here]],
+      ["", [["instructions", INSTRUCTIONS]]],
+      ["", [["plan_mode", null]]],
+    ]);
+  });
+
+  test("context files, skills, net note and code mode on; then code mode only", async () => {
+    mode = "on";
+    const on: any = await A.createSession(full, fullWs);
+    await turn(full, on);
+    mode = "only";
+    const only: any = await A.createSession(full, fullWs);
+    await turn(full, only);
+    mode = "on";
+    const rest = (preamble: string) => [["", [["preamble", preamble], ["project_context", projectContext(fullWs)], ["skills", skills(fullWs)], ["cwd", cwd(fullWs)], ["codemode", "<codemode …>"]]]];
+    expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`));
+    expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\nAll tool use goes through codemode. ${CODEMODE_HINT}\n${NET}`));
+  });
+
+  test("everything at once: every section in its order, codemode after cwd, instructions last", async () => {
+    mode = "on";
+    const c: any = await A.createSession(full, fullWs);
+    await A.setPlanMode(c, true, full);
+    await A.setGoal(c, "test -f done.txt", full);
+    await schedule(full, c);
+    await A.setSessionInstructions(c, "Answer in one line.");
+    await turn(full, c);
+    expect(stripCodemode(lastSystem(c))).toEqual([["", [
+      ["preamble", `${PRE}\n${CODEMODE_HINT}\n${NET}`],
+      ["project_context", projectContext(fullWs)],
+      ["plan_mode", PLAN],
+      ["goal", GOAL],
+      ["schedules", SCHEDULES],
+      ["skills", skills(fullWs)],
+      ["cwd", cwd(fullWs)],
+      ["codemode", "<codemode …>"],
+      ["instructions", INSTRUCTIONS],
+    ]]]);
+  });
+});
+
+describe("the section table (src/features/sections.ts)", () => {
+  test("sections in ascending order whatever the registration order; tag only on an untagged one; frozen once built", async () => {
+    const t = sectionTable();
+    t.register("cwd", { order: 100, render: () => "c" });
+    t.register("preamble", { order: 0, tag: false, render: () => "p" });
+    t.register("goal", { order: 30, render: async () => undefined });
+    expect(t.list().map((s) => [s.key, s.order])).toEqual([["preamble", 0], ["goal", 30], ["cwd", 100]]);
+    const built = t.sections();
+    // pi-durable's section(): {key, render} for a tagged one, {key, render, tag: false} for an untagged one
+    expect(built.map((s: any) => Object.keys(s))).toEqual([["key", "render", "tag"], ["key", "render"], ["key", "render"]]);
+    expect([built[0].tag, await built[1].render({} as any, {} as any), built[2].render({} as any, {} as any)]).toEqual([false, undefined, "c"]);
+    expect(() => t.register("late", { order: 50, render: () => "x" })).toThrow(/registered after the extension's sections were built/);
+  });
+
+  test("a key or an order taken twice throws", () => {
+    const t = sectionTable();
+    t.register("plan_mode", { order: 20, render: () => "x" });
+    expect(() => t.register("plan_mode", { order: 21, render: () => "y" })).toThrow(/plan_mode: key or order 21 registered twice/);
+    expect(() => t.register("memory", { order: 20, render: () => "y" })).toThrow(/memory: key or order 20 registered twice/);
+    expect(t.list().map((s) => s.key)).toEqual(["plan_mode"]);
+  });
+
+  test("src/agent.ts: the piayn extension takes the table's sections, no inline section list; each key registered once with the documented order", () => {
+    const src = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
+    expect(src).not.toMatch(/\bsection\(/);
+    expect(src.match(/sections: prompt\.sections\(\)/g)?.length).toBe(1);
+    const regs = [...src.matchAll(/prompt\.register\("(\w+)", \{\s*order: (\d+),/g)].map((m) => [m[1], Number(m[2])] as const).sort((a, b) => a[1] - b[1]);
+    // every register call must be one the pattern above parsed (a differently formatted one would otherwise slip past)
+    expect(src.match(/prompt\.register\(/g)?.length).toBe(regs.length);
+    const documented = /Orders \(the old inline order[^\n]*\n \*   ([^\n]+)\./.exec(readFileSync(join(ROOT, "src/features/sections.ts"), "utf8"))![1];
+    expect(regs.map(([k, o]) => `${k} ${o}`).join(", ")).toBe(documented);
+  });
+});

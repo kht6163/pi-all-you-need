@@ -65,7 +65,7 @@ export function goalCommand(raw: unknown): string {
   return t;
 }
 
-/** The goal prompt section while a session has one (agent.ts section("goal"); pi-pocket's wording). */
+/** The goal prompt section while a session has one (agent.ts prompt.register("goal", …), order 30, see src/features/sections.ts; pi-pocket's wording). */
 export function goalSection(goal: Pick<GoalState, "command" | "max">): string {
   return `This session has a goal: \`${maskExec(goal.command)}\` must pass. It runs in the working directory after each of your final answers; while it fails, you get the end of its output and keep going, for ${goal.max} checks at most.`;
 }

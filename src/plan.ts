@@ -12,7 +12,7 @@
  * (piayn has none of those tools).
  */
 
-/** The plan_mode prompt section while plan mode is on (agent.ts section("plan_mode")). */
+/** The plan_mode prompt section while plan mode is on (agent.ts prompt.register("plan_mode", …), order 20; see src/features/sections.ts). */
 export const PLANNING = "Plan mode is on. Read and explore, then propose a plan; change nothing yet. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Writing, editing, and other commands are blocked until the user approves the plan. End your answer with the plan as a short numbered list.";
 /** The message an approval sends (pi-pocket's PLAN_APPROVED). */
 export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out.";

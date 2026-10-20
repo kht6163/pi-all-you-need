@@ -1,7 +1,7 @@
 // The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, section, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
@@ -16,6 +16,7 @@ import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts"
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import { createContextFiles } from "./context-files.ts";
+import { sectionTable } from "./features/sections.ts";
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
@@ -221,6 +222,71 @@ export async function openAgent(opts: AgentOptions) {
   const maxNested = opts.codemode?.maxNestedCalls ?? MAX_NESTED_CALLS;
   const ct = new Map<string, any>(CodingTools.tools!.map((t: any) => [t.name, t]));
   const contextFiles = createContextFiles();
+  // ---- the system prompt's sections (Stage 3.0x, src/features/sections.ts) ----
+  // One table, built into the piayn extension below (the one durable extension): a feature registers its section next
+  // to its own block with an explicit order (the orders are listed in features/sections.ts), instead of editing a list.
+  const prompt = sectionTable();
+  /** The session's meta for a section (pi-durable's section input; a subagent without piayn meta: undefined). */
+  const sectionMeta = (input: any): Promise<any> => input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
+  prompt.register("preamble", {
+    order: 0,
+    tag: false,
+    render: (input: any) => {
+      const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
+      const only = cm && (input?.agent?.tools ?? []).every((t: any) => t?.name === CODEMODE_TOOL_NAME);
+      return [
+        "You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.",
+        "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
+        ...(cm ? [
+          `${only ? "All tool use goes through codemode. " : ""}Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+        ] : []),
+        opts.netNote ?? "",
+      ].join("\n");
+    },
+  });
+  // The project's AGENTS.md / CLAUDE.md files (context-files.ts), from the cwd up to the project root (env.piaynRoot,
+  // sandbox.ts), read on the host and masked; cached on mtime so the text is the same between turns. None: no section.
+  prompt.register("project_context", {
+    order: 10,
+    render: (input: any) => {
+      const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
+      if (!cwd) return undefined;
+      // piaynContextRoot: a worktree session's top folder (the walk stops there; the root's file fills in for it)
+      const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
+      try { return contextFiles(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
+        opts.log(`project context files for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
+        return undefined;
+      }
+    },
+  });
+  // Plan mode (Stage 2.5f, plan.ts PLANNING): present while the session's meta.plan is on; turning it off removes the
+  // section (a prompt patch), so the next request knows it may change things again.
+  prompt.register("plan_mode", {
+    order: 20,
+    render: async (input: any) => {
+      const meta: any = await sectionMeta(input);
+      return meta?.plan?.on === true ? PLANNING : undefined;
+    },
+  });
+  // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
+  // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
+  // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)
+  // are outside the tools' reach: /skill:name only.
+  prompt.register("skills", {
+    order: 90,
+    render: (input: any) => {
+      const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
+      if (!cwd || !opts.commands) return undefined;
+      const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
+      try { return opts.commands.skillsSection(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
+        opts.log(`skills for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
+        return undefined;
+      }
+    },
+  });
+  // the folder the tools actually run in (the env built for this request: the session's project), not the stored
+  // conversation cwd, which may name a folder the session is no longer bound to
+  prompt.register("cwd", { order: 100, render: (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "") });
   // ---- "done when" goals (Stage 2.5j, goals.ts; adapted from pi-pocket (MIT) extensions/goals.ts onYield) ----
   // The harness is opened below (the extension must exist first); the hook only runs once it is.
   let harnessRef: any;
@@ -332,6 +398,15 @@ export async function openAgent(opts: AgentOptions) {
     // as content parts: a typed pi.user message is plain text (sendMessage), so the transcript can tell them apart (viewItems)
     return { continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] };
   };
+  // The session's goal (Stage 2.5j, goals.ts goalSection): present while it has one, so the model knows its answers
+  // are checked; clearing it removes the section (a prompt patch).
+  prompt.register("goal", {
+    order: 30,
+    render: async (input: any) => {
+      const meta: any = await sectionMeta(input);
+      return meta?.goal?.command ? goalSection({ command: meta.goal.command, max: Number(meta.goal.max) || MAX_CHECKS }) : undefined;
+    },
+  });
   // ---- model-written titles (Stage 2.5r, titles.ts; adapted from pi-pocket (MIT) src/server/titles.ts writeTitle) ----
   // After a final answer (the generation hook, beside the goal's): a session whose title is still its first message's
   // (not renamed, not a fork's) and was never looked at gets one request to its own model, NOT awaited by the hook (the
@@ -433,6 +508,15 @@ export async function openAgent(opts: AgentOptions) {
     }
   };
   const scheduleTask = createScheduleTask({ send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs });
+  // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
+  // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
+  prompt.register("schedules", {
+    order: 40,
+    render: async (input: any) => {
+      const doc: any = await input?.read?.snapshot?.(ScheduleDoc, input.conversationId, context).catch(() => undefined);
+      return (Number(doc?.nextId) || 1) > 1 ? SCHEDULE_GUIDE : undefined;
+    },
+  });
   const piayn = defineExtension({
     name: "piayn",
     tasks: [scheduleTask as any],
@@ -477,66 +561,8 @@ export async function openAgent(opts: AgentOptions) {
         return cutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
       },
     }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); return goalYield(answer, api, hookCtx); }) as any })],
-    sections: [
-      section("preamble", (input: any) => {
-        const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
-        const only = cm && (input?.agent?.tools ?? []).every((t: any) => t?.name === CODEMODE_TOOL_NAME);
-        return [
-          "You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.",
-          "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
-          ...(cm ? [
-            `${only ? "All tool use goes through codemode. " : ""}Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
-          ] : []),
-          opts.netNote ?? "",
-        ].join("\n");
-      }, { tag: false }),
-      // The project's AGENTS.md / CLAUDE.md files (context-files.ts), from the cwd up to the project root (env.piaynRoot,
-      // sandbox.ts), read on the host and masked; cached on mtime so the text is the same between turns. None: no section.
-      section("project_context", (input: any) => {
-        const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
-        if (!cwd) return undefined;
-        // piaynContextRoot: a worktree session's top folder (the walk stops there; the root's file fills in for it)
-        const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
-        try { return contextFiles(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
-          opts.log(`project context files for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
-          return undefined;
-        }
-      }),
-      // Plan mode (Stage 2.5f, plan.ts PLANNING): present while the session's meta.plan is on; turning it off removes the
-      // section (a prompt patch), so the next request knows it may change things again.
-      section("plan_mode", async (input: any) => {
-        const meta: any = await input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
-        return meta?.plan?.on === true ? PLANNING : undefined;
-      }),
-      // The session's goal (Stage 2.5j, goals.ts goalSection): present while it has one, so the model knows its answers
-      // are checked; clearing it removes the section (a prompt patch).
-      section("goal", async (input: any) => {
-        const meta: any = await input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
-        return meta?.goal?.command ? goalSection({ command: meta.goal.command, max: Number(meta.goal.max) || MAX_CHECKS }) : undefined;
-      }),
-      // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
-      // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
-      section("schedules", async (input: any) => {
-        const doc: any = await input?.read?.snapshot?.(ScheduleDoc, input.conversationId, context).catch(() => undefined);
-        return (Number(doc?.nextId) || 1) > 1 ? SCHEDULE_GUIDE : undefined;
-      }),
-      // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
-      // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
-      // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)
-      // are outside the tools' reach: /skill:name only.
-      section("skills", (input: any) => {
-        const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
-        if (!cwd || !opts.commands) return undefined;
-        const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
-        try { return opts.commands.skillsSection(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
-          opts.log(`skills for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
-          return undefined;
-        }
-      }),
-      // the folder the tools actually run in (the env built for this request: the session's project), not the stored
-      // conversation cwd, which may name a folder the session is no longer bound to
-      section("cwd", (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "")),
-    ],
+    // the system prompt's sections: the table above, in order (src/features/sections.ts)
+    sections: prompt.sections(),
   });
   registry.install(piayn);
   for (const e of opts.extraExtensions ?? []) registry.install(e);
