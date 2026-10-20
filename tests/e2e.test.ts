@@ -1,0 +1,134 @@
+// Browser end-to-end smoke (Stage 3.0g): the one test that runs public/app.js in a real browser. Headless Chrome over
+// CDP (tests/helpers/browser.ts) against a stub server (PIAYN_STUB=1) with an empty home: the first project is made in
+// the folder picker, a message gets the stub answer, the language switches ko -> en in settings, the session menu
+// closes on Esc and an overlay on the browser's Back, and nothing reaches the console as an error. The steps share one
+// page and run in order (each starts from where the previous left it). Skipped when there is no Chrome (CHROME_BIN).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { findChrome, launchBrowser, type Browser, type Page } from "./helpers/browser.ts";
+
+cleanEnv();
+const CHROME = findChrome();
+const T = 20000;
+
+// no Chrome: one skipped test that says so (and a line in the output), not a failure
+if (!CHROME) {
+  console.warn("tests/e2e.test.ts: skipped, no Chrome or Chromium found (set CHROME_BIN=/path/to/chrome to run it)");
+  test.skip("browser e2e: no Chrome found (set CHROME_BIN)", () => {});
+} else describe("browser e2e (headless Chrome)", () => {
+  let srv: Srv | undefined, browser: Browser | undefined, page: Page, sid = "";
+  // registered before tmpHome's own afterAll (hooks run in registration order): Chrome and the server stop first,
+  // then their folders go
+  afterAll(async () => {
+    await browser?.close();
+    await srv?.stop();
+  });
+  const tmp = tmpHome("piayn-e2e-");
+  const projDir = join(tmp, "e2e-proj");
+
+  beforeAll(async () => {
+    mkdirSync(projDir);
+    // both settle before a failure is thrown, so afterAll stops whichever did start
+    const [s, b] = await Promise.allSettled([
+      startServer({ home: join(tmp, "home") }).then((x) => (srv = x)),
+      // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile)
+      launchBrowser(CHROME!, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
+    ]);
+    for (const r of [s, b]) if (r.status === "rejected") throw r.reason;
+    page = browser!.page;
+  }, T);
+
+  // The steps wait on what a person could see (the DOM, the URL, the history), not on app.js's variables, so a refactor
+  // that renames or moves them does not break this test. Every open overlay is a history entry (public/lib.js
+  // layerStack: history.state.piaynLayers is the depth of the current entry); the next step waits until the entries are
+  // written, or a Back sent too early leaves the session.
+  const layers = (n: number) => `((history.state && history.state.piaynLayers) || 0) === ${n}`;
+  // the session the app shows: the active row in the list (its data-id)
+  const shown = `(document.querySelector("#sessions .s-row.active") || {dataset: {}}).dataset.id`;
+  // the folder the picker lists: its last breadcrumb (the title is the full path)
+  const listed = `(document.querySelector('#pk-crumbs .pk-crumb[aria-current="location"]') || {}).title`;
+
+  test("loads in Korean with no project yet", async () => {
+    await page.send("Page.navigate", { url: `${srv!.base}/` });
+    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib`, "the app");
+    expect(await page.eval(`document.documentElement.lang`)).toBe("ko");
+    expect(await page.eval(`document.querySelector("#new span").textContent`)).toBe("새 세션");
+    expect(await page.eval(`document.getElementById("sessions").querySelectorAll(".s-row").length`)).toBe(0);
+  }, T);
+
+  test("new session with no project: the folder picker adds one and opens a session in it", async () => {
+    await page.eval(`document.getElementById("new").click()`);
+    await page.until(`!document.getElementById("picker").hidden && ${listed}`, "the folder picker");
+    expect(await page.eval(`document.getElementById("pk-lead").hidden`)).toBe(false); // "add your first project"
+    await page.eval(`document.getElementById("pk-type").click()`);
+    await page.eval(`(() => { const i = document.getElementById("pk-path"); i.value = ${JSON.stringify(projDir)}; document.getElementById("pk-path-form").requestSubmit(); })()`);
+    await page.until(`${listed} === ${JSON.stringify(realpathSync(projDir))}`, "the typed folder listed");
+    await page.until(`!document.getElementById("pk-open").disabled`, "Open enabled");
+    await page.eval(`document.getElementById("pk-open").click()`);
+    await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "the new session open, its row active");
+    await page.until(`document.getElementById("picker").hidden && ${layers(0)}`, "the picker closed");
+    sid = await page.eval(`location.hash.slice(1)`);
+    const projects = await (await fetch(`${srv!.base}/api/projects`)).json() as any;
+    expect(projects.projects.map((p: any) => p.path)).toEqual([realpathSync(projDir)]);
+  }, T);
+
+  test("a message gets the stub answer", async () => {
+    await page.eval(`document.getElementById("text").focus()`);
+    await page.send("Input.insertText", { text: "hello e2e" });
+    await page.until(`!document.getElementById("send").disabled`, "Send enabled");
+    await page.eval(`document.getElementById("send").click()`);
+    await page.until(`document.getElementById("col").textContent.includes("stub reply: hello e2e")`, "the stub answer");
+    await page.until(`document.getElementById("stop").hidden`, "the turn over");
+    expect(await page.eval(`document.getElementById("text").value`)).toBe("");
+  }, T);
+
+  test("session menu: Esc closes it, then the browser's Back closes it without leaving the session", async () => {
+    const open = async () => {
+      await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
+      await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the session menu");
+    };
+    await open();
+    expect(await page.eval(`document.getElementById("session-menu").contains(document.activeElement)`)).toBe(true);
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("session-menu").hidden && ${layers(0)}`, "the menu closed by Esc");
+    expect(await page.eval(`location.hash`)).toBe(`#${sid}`);
+    expect(await page.eval(`document.activeElement && document.activeElement.classList.contains("s-more")`)).toBe(true); // focus back on ⋯
+    await open();
+    const nav = await page.send("Page.getNavigationHistory");
+    await page.send("Page.navigateToHistoryEntry", { entryId: nav.entries[nav.currentIndex - 1].id });
+    await page.until(`document.getElementById("session-menu").hidden && ${layers(0)}`, "the menu closed by Back");
+    expect(await page.eval(`[location.hash, ${shown}]`)).toEqual([`#${sid}`, sid]);
+  }, T);
+
+  test("settings: open, switch the language to English, close", async () => {
+    await page.eval(`document.getElementById("settings-btn").click()`);
+    await page.until(`!document.getElementById("settings").hidden && location.hash.startsWith("#settings/")`, "settings open");
+    expect(await page.eval(`document.getElementById("st-title").textContent`)).toBe("설정");
+    await page.eval(`document.getElementById("st-tab-general").click()`);
+    await page.until(`location.hash === "#settings/general" && !document.getElementById("st-general").hidden`, "the General tab");
+    await page.eval(`(() => { const s = document.getElementById("lang-select"); s.value = "en"; s.dispatchEvent(new Event("change")); })()`);
+    await page.until(`document.documentElement.lang === "en"`, "the English UI");
+    expect(await page.eval(`[document.getElementById("st-title").textContent, document.querySelector("#new span").textContent, document.querySelector("#st-tab-general span").textContent]`))
+      .toEqual(["Settings", "New session", "General"]);
+    expect(await page.eval(`localStorage.getItem("piayn-lang")`)).toBe("en");
+    await page.eval(`document.getElementById("st-close").click()`);
+    await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed");
+    expect(await page.eval(shown)).toBe(sid);
+  }, T);
+
+  test("settings closes on the browser's Back too", async () => {
+    await page.eval(`document.getElementById("settings-btn").click()`);
+    await page.until(`!document.getElementById("settings").hidden && location.hash.startsWith("#settings/")`, "settings open");
+    const nav = await page.send("Page.getNavigationHistory");
+    await page.send("Page.navigateToHistoryEntry", { entryId: nav.entries[nav.currentIndex - 1].id });
+    await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed by Back");
+    expect(await page.eval(`[${shown}, document.getElementById("col").textContent.includes("stub reply: hello e2e")]`)).toEqual([sid, true]);
+  }, T);
+
+  test("no console errors", () => {
+    expect(page.errors).toEqual([]);
+  });
+});

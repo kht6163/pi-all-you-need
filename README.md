@@ -1091,6 +1091,10 @@ bun test tests/projects.test.ts tests/server-projects.test.ts
                                 # none -> nothing, missing folder -> unavailable, recorded cwd, delete with its sessions,
                                 # corrupt projects.json), counts / remove / ?project= past 1000 conversations, and the
                                 # shared helper budget
+bun test tests/e2e.test.ts      # the browser end-to-end smoke: headless Chrome over CDP runs app.js against a stub server
+                                # (first project from the folder picker, a session, a message and its stub answer, Esc and
+                                # Back closing overlays, ko -> en in settings, no console errors); about 2 s; skipped when
+                                # no Chrome is found (CHROME_BIN=/path/to/chrome picks one)
 scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
                                 # (default host: this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
                                 # by the unit-*.test.ts files, one after another, in step 1), once per auth mode (QA_MODES, default "off token": the
@@ -1107,6 +1111,7 @@ seedProject })` runs `bin/piayn.ts serve` with `PIAYN_STUB=1` on a free loopback
 server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` is never swapped; `freePort()`), and
 `source.ts` (`appSource()`, `libSource()`, `cssSource()`, `htmlSource()`, `publicSource(name)`: the text the server
 serves; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks),
-`sandbox.ts` (`testSandbox(root)`: a bash sandbox and fs helper like the server's, one per test file) and `fakedom.ts`
-(`FakeNode`, `FakeEl`, `fakeDoc`, `ser`: the tiny fake DOM lib.js renders into). Every test file builds its own temp
+`sandbox.ts` (`testSandbox(root)`: a bash sandbox and fs helper like the server's, one per test file), `fakedom.ts`
+(`FakeNode`, `FakeEl`, `fakeDoc`, `ser`: the tiny fake DOM lib.js renders into) and `browser.ts` (`findChrome()`,
+`launchBrowser(chrome, args)`: headless Chrome with its own profile and DevTools port, a small CDP page client). Every test file builds its own temp
 root, ports and sandbox, so a file passes when run alone.

@@ -1,0 +1,147 @@
+// Headless Chrome over the DevTools protocol for browser end-to-end tests (Stage 3.0g, tests/e2e.test.ts): no npm
+// dependency, one WebSocket to the first page target. findChrome() is null on a machine without a usable Chrome: the
+// caller registers one test.skip with a CHROME_BIN hint instead of failing (tests/e2e.test.ts).
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+
+/**
+ * A snap Chromium (Ubuntu's `chromium`/`chromium-browser`): /snap/bin/chromium (a link to /usr/bin/snap) or the
+ * transitional /usr/bin/chromium-browser script that runs it. A snap gets a private /tmp, so the profile launchBrowser
+ * makes under tmpdir() is not the one it writes DevToolsActivePort into: the start would only time out.
+ */
+export function snapWrapped(path: string): boolean {
+  if (path.startsWith("/snap/")) return true;
+  try {
+    if (basename(realpathSync(path)) === "snap") return true;
+    const fd = openSync(path, "r"), head = Buffer.alloc(4096);
+    try {
+      const s = head.toString("latin1", 0, readSync(fd, head, 0, head.length, 0));
+      return s.startsWith("#!") && s.includes("/snap/bin/"); // a shell script that execs the snap
+    } finally { closeSync(fd); }
+  } catch { return false; }
+}
+
+/**
+ * The Chrome / Chromium binary: $CHROME_BIN (trusted as given), else the usual names on PATH that are not a snap
+ * (snapWrapped); null when there is none.
+ */
+export function findChrome(): string | null {
+  const env = process.env.CHROME_BIN;
+  if (env) return existsSync(env) ? env : null;
+  for (const name of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
+    const p = Bun.which(name);
+    if (p && !snapWrapped(p)) return p;
+  }
+  return null;
+}
+
+export type Page = {
+  /** A CDP command on the page; rejects with the protocol error. */
+  send: (method: string, params?: Record<string, unknown>) => Promise<any>;
+  /** Evaluates `expr` in the page (promises awaited) and returns its value; a thrown exception rejects. */
+  eval: <T = any>(expr: string) => Promise<T>;
+  /** Polls `expr` every 15 ms until it is truthy; rejects with `what` after `ms`. */
+  until: (expr: string, what: string, ms?: number) => Promise<void>;
+  /** A real key press (keyDown + keyUp) on the focused element. */
+  key: (key: string, code: string, keyCode: number) => Promise<void>;
+  /** Uncaught exceptions, console.error / console.assert calls and error log entries (failed loads, CSP) so far. */
+  errors: string[];
+};
+
+export type Browser = { page: Page; close: () => Promise<void> };
+
+/**
+ * Starts headless Chrome with its own profile (a fresh temp dir, removed by close()) at a desktop window size and
+ * connects to its blank page. The DevTools port is picked by Chrome (--remote-debugging-port=0, read back from the
+ * profile's DevToolsActivePort): no port race with parallel test files. `args` are extra Chrome flags (e.g. --lang=ko).
+ */
+export async function launchBrowser(chrome: string, args: string[] = [], timeoutMs = 15000): Promise<Browser> {
+  const profile = mkdtempSync(join(tmpdir(), "piayn-chrome-"));
+  // --password-store=basic: without it the first http load waits 25 s (the D-Bus timeout) for the desktop keyring that
+  // encrypts the cookie store; data: URLs never notice
+  const flags = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+    "--password-store=basic", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--disable-background-networking",
+    "--disable-sync", "--disable-component-update", "--mute-audio", "--window-size=1280,900", ...args];
+  if (process.getuid?.() === 0) flags.push("--no-sandbox"); // Chrome refuses its sandbox as root (a CI container)
+  const proc = Bun.spawn([chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore" });
+  let ws: WebSocket | null = null, page: Page | null = null;
+  // Browser.close shuts Chrome down with its helper processes (a SIGTERM to the browser alone leaves the network
+  // process writing into the profile after it is removed); SIGTERM, then SIGKILL, when that does not end it
+  const close = async () => {
+    const gone = (ms: number) => Promise.race([proc.exited.then(() => true), Bun.sleep(ms).then(() => false)]);
+    if (page) page.send("Browser.close").catch(() => {});
+    if (!page || !(await gone(3000))) { proc.kill("SIGTERM"); if (!(await gone(3000))) { proc.kill("SIGKILL"); await proc.exited; } }
+    try { ws?.close(); } catch {}
+    rmSync(profile, { recursive: true, force: true });
+  };
+  try {
+    const until = Date.now() + timeoutMs;
+    let target: any;
+    while (!target) {
+      if (Date.now() > until || proc.exitCode !== null) throw new Error(`chrome did not start (${chrome}, exit ${proc.exitCode})`);
+      try {
+        const port = Number(readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
+        // a DevTools endpoint that stalls gives up at the deadline too (the signal also covers the body)
+        const signal = AbortSignal.timeout(Math.max(100, until - Date.now()));
+        const list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal })).json() as any[];
+        target = list.find((t) => t.type === "page");
+      } catch {}
+      if (!target) await Bun.sleep(30);
+    }
+    ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws!.onopen = res; ws!.onerror = () => rej(new Error("devtools websocket failed")); });
+    const p = (page = connect(ws));
+    await p.send("Runtime.enable");
+    await p.send("Log.enable");
+    await p.send("Page.enable");
+    return { page: p, close };
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}
+
+function connect(ws: WebSocket): Page {
+  let id = 0;
+  const pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void; method: string }>();
+  const errors: string[] = [];
+  ws.onmessage = (m) => {
+    const d = JSON.parse(String(m.data));
+    if (d.id && pending.has(d.id)) {
+      const p = pending.get(d.id)!;
+      pending.delete(d.id);
+      if (d.error) p.rej(new Error(`${p.method}: ${d.error.message}`)); else p.res(d.result);
+      return;
+    }
+    if (d.method === "Runtime.exceptionThrown") { const x = d.params.exceptionDetails; errors.push(`exception: ${x.exception?.description || x.text}`); }
+    else if (d.method === "Runtime.consoleAPICalled" && (d.params.type === "error" || d.params.type === "assert")) errors.push(`console.${d.params.type}: ${d.params.args.map((a: any) => a.value ?? a.description).join(" ")}`);
+    else if (d.method === "Log.entryAdded" && d.params.entry.level === "error") errors.push(`log (${d.params.entry.source}): ${d.params.entry.text} ${d.params.entry.url || ""}`.trim());
+  };
+  ws.onclose = () => { for (const p of pending.values()) p.rej(new Error(`${p.method}: devtools connection closed`)); pending.clear(); };
+  const send = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((res, rej) => {
+    const i = ++id;
+    pending.set(i, { res, rej, method });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  const evaluate = async (expr: string) => {
+    const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(`eval ${expr.slice(0, 80)}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+    return r.result.value;
+  };
+  return {
+    send, errors,
+    eval: evaluate,
+    async until(expr, what, ms = 8000) {
+      const end = Date.now() + ms;
+      for (;;) {
+        if (await evaluate(`!!(${expr})`)) return;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what} (${expr})`);
+        await Bun.sleep(15);
+      }
+    },
+    async key(key, code, keyCode) {
+      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode });
+    },
+  };
+}

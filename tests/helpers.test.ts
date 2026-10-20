@@ -5,7 +5,7 @@
 // file picking its own server port). Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
@@ -13,6 +13,7 @@ import { freePort, spawnServe, startServer } from "./helpers/server.ts";
 import { appSource, between, cssSource, fnBody, htmlSource, libSource, publicSource } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
+import { findChrome, snapWrapped } from "./helpers/browser.ts";
 
 cleanEnv();
 
@@ -195,5 +196,35 @@ describe("sandbox and fake DOM (Stage 3.0b)", () => {
     expect(el.nodeName).toBe("DIV");
     expect(ser(el)).toBe('<div title="t" class="c">a&lt;b<span></span></div>');
     expect(el.textContent).toBe("a<b");
+  });
+});
+
+describe("browser (Stage 3.0g)", () => {
+  test("findChrome: $CHROME_BIN when it exists, null when it does not (tests/e2e.test.ts then skips)", () => {
+    const before = process.env.CHROME_BIN;
+    const fake = join(tmp, "fake-chrome");
+    writeFileSync(fake, "");
+    try {
+      process.env.CHROME_BIN = fake;
+      expect(findChrome()).toBe(fake);
+      process.env.CHROME_BIN = join(tmp, "no-such-chrome");
+      expect(findChrome()).toBeNull();
+    } finally {
+      if (before === undefined) delete process.env.CHROME_BIN; else process.env.CHROME_BIN = before;
+    }
+  });
+
+  test("snapWrapped: a snap Chromium is not picked from PATH (its private /tmp hides the profile)", () => {
+    const dir = join(tmp, "snapcheck");
+    mkdirSync(dir);
+    const w = (name: string, body: string) => { writeFileSync(join(dir, name), body); return join(dir, name); };
+    expect(snapWrapped("/snap/bin/chromium")).toBe(true); // by path, without touching the disk
+    const snapBin = w("snap", "");
+    symlinkSync(snapBin, join(dir, "chromium-link"));
+    expect(snapWrapped(join(dir, "chromium-link"))).toBe(true); // /snap/bin/chromium -> /usr/bin/snap
+    expect(snapWrapped(w("chromium-browser", "#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n"))).toBe(true); // Ubuntu's transitional script
+    expect(snapWrapped(w("google-chrome", "#!/bin/bash\nexec -a \"$0\" \"$HERE/chrome\" \"$@\"\n"))).toBe(false); // Chrome's own wrapper
+    expect(snapWrapped(w("chromium", "\x7fELF..."))).toBe(false);
+    expect(snapWrapped(join(dir, "missing"))).toBe(false);
   });
 });
