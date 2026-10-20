@@ -13,7 +13,8 @@ const UI = loadLib();
 
 describe("lib.d/extensions.js", () => {
   test("the tab comes right before general (and opens by its URL); its error codes have texts", () => {
-    expect(UI.SETTINGS_TABS.slice(-2)).toEqual(["extensions", "general"]);
+    // (another feature's tab may come between them: memory, Stage 3.1b)
+    expect([UI.SETTINGS_TABS.filter((t: string) => t === "extensions" || t === "general"), UI.SETTINGS_TABS.at(-1)]).toEqual([["extensions", "general"], "general"]);
     expect(UI.settingsRoute("settings/extensions")).toBe("extensions");
     for (const code of ["unknown_extension", "bad_extension"]) expect(UI.requestErrorText(code, "server text")).toBe(I18N.t(`err.${code}`));
   });
@@ -48,7 +49,7 @@ describe("lib.d/extensions.js", () => {
 describe("Settings > Extensions in the page", () => {
   test("every language has the texts, with the same placeholders as English", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("ext.") || k === "settings.extensions" || k === "settings.extensions.lede" || k.endsWith("_extension"));
+    const keys = Object.keys(dicts.en!).filter((k) => (k.startsWith("ext.") && !k.startsWith("ext.memory.")) || k === "settings.extensions" || k === "settings.extensions.lede" || k.endsWith("_extension"));
     expect(keys.length).toBe(18);
     const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
     for (const loc of Object.keys(dicts)) for (const k of keys) expect([loc, k, holes(dicts[loc]![k] ?? "")]).toEqual([loc, k, holes(dicts.en![k]!)]);
@@ -71,7 +72,7 @@ describe("Settings > Extensions in the page", () => {
     const reg = between(app, "App.settingsPane = ", "\n};\n");
     expect(reg).toContain("settingsPanes.has(tab) || !SETTINGS_TABS.includes(tab) || !$(`st-tab-${tab}`) || !$(`st-${tab}`)");
     // one registration per tab, on one line at column 0, from the feature's fragment
-    expect([...app.matchAll(/^App\.settingsPane\("([\w-]+)", \{ load: (\w+) \}\);$/gm)].map((m) => [m[1], m[2]])).toEqual([["extensions", "loadExtensions"]]);
+    expect([...app.matchAll(/^App\.settingsPane\("([\w-]+)", \{ load: (\w+) \}\);$/gm)].map((m) => [m[1], m[2]])).toContainEqual(["extensions", "loadExtensions"]);
     expect(publicSource("app.js").indexOf("App.settingsPane(\"extensions\"")).toBeGreaterThan(app.indexOf("// ---- Settings > Extensions"));
   });
 

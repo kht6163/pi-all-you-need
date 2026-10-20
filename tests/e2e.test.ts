@@ -1,7 +1,8 @@
 // Browser end-to-end smoke (Stage 3.0g): the one test that runs public/app.js in a real browser. Headless Chrome over
 // CDP (tests/helpers/browser.ts) against a stub server (PIAYN_STUB=1) with an empty home: the first project is made in
 // the folder picker, a message gets the stub answer, a "!" command shows its card (Stage 3.1c), the language switches
-// ko -> en in settings, a switch of Settings > Extensions goes off and on (Stage 3.1a), the session menu
+// ko -> en in settings, a switch of Settings > Extensions goes off and on (Stage 3.1a), a memory proposal shows as the
+// header pill and is approved in Settings > Memory (Stage 3.1b), the session menu
 // closes on Esc and an overlay on the browser's Back, New session clicked before the project and session lists arrive
 // waits for them (Stage 3.0l), the branch pill of a session in git opens the branch picker and a pick switches the
 // folder (Stage 3.1e), and nothing reaches the console as an error. The steps share one
@@ -351,6 +352,23 @@ if (!CHROME) {
     expect(await page.eval(`[document.getElementById("ft-q").value, document.getElementById("ft-tree").hidden, document.getElementById("ft-found").hidden, document.getElementById("files").hidden]`)).toEqual(["", false, true, false]);
     await page.key("Escape", "Escape", 27);
     await page.until(`document.getElementById("files").hidden && ${layers(0)}`, "the tile closed again");
+  }, T);
+
+  // Stage 3.1b: the agent proposes a memory note (the stub calls remember); the header pill shows it waiting and opens
+  // Settings > Memory on the session's project; Approve moves it to the approved notes and the pill goes
+  test("memory: a proposal shows as the header pill; approved in Settings > Memory", async () => {
+    const pending = `document.querySelector('#sme-list .sme-pending[data-note="1"]')`;
+    await page.eval(`fetch("/api/sessions/${sid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text: 'STUB_TOOL:remember {"text": "E2E note: run the tests with bun test."}' }))} }).then((r) => r.status)`);
+    await page.until(`!document.getElementById("mem-chip").hidden`, "the memory pill");
+    expect(await page.eval(`[document.querySelector("#mem-chip .mem-chip-text").textContent, document.getElementById("mem-chip").previousElementSibling.id]`)).toEqual(["1 to approve", "sched-chip"]);
+    await page.eval(`document.getElementById("mem-chip").click()`);
+    await page.until(`location.hash === "#settings/memory" && !document.getElementById("st-memory").hidden && !!${pending}`, "Settings > Memory with the proposal");
+    expect(await page.eval(`${pending}.querySelector(".sme-text").textContent`)).toBe("E2E note: run the tests with bun test.");
+    await page.eval(`${pending}.querySelector('[data-mem-act="approve"]').click()`);
+    await page.until(`!!document.querySelector('#sme-list .sme-approved[data-note="1"]') && !document.getElementById("sme-msg").hidden && document.getElementById("mem-chip").hidden`, "approved, the pill gone");
+    expect(await page.eval(`fetch("/api/memory").then((r) => r.json()).then((j) => j.projects[0])`)).toMatchObject({ pending: 0, approved: 1 });
+    await page.eval(`document.getElementById("st-close").click()`);
+    await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed");
   }, T);
 
   // Stage 3.0l: "New session" right after the app shows, before /api/projects and /api/sessions have answered, once

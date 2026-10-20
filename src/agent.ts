@@ -17,6 +17,7 @@ import { buildRegistry, createStubProviders, resolveThinking } from "./registry.
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
+import { createRememberTool, MEMORY_EXTENSION, memorySection, type MemoryStore } from "./memory.ts";
 import { sectionTable } from "./features/sections.ts";
 import { entryViewTable, type EntryViewContext, type Stamp } from "./features/entry-views.ts";
 import type { CommandSources, Expanded } from "./prompts.ts";
@@ -96,7 +97,13 @@ export type AgentOptions = {
    * The owner's extension switches (Stage 3.1a, src/features/extensions.ts extensionSettings: data/extensions.json).
    * Absent (tests): every switch is at its default (extensionDefaults).
    */
-  extensions?: Pick<ExtensionSettings, "isEnabled">;
+  extensions?: Pick<ExtensionSettings, "isEnabled"> & Partial<Pick<ExtensionSettings, "onChange">>;
+  /**
+   * Project memory (Stage 3.1b, src/memory.ts): the notes' store. Absent (tests): no remember tool and no memory section.
+   */
+  memory?: MemoryStore;
+  /** The agent proposed a note in a project (the server pushes the sessions' memory state). */
+  onMemory?: (projectId: string) => void;
   /** Tests without envFor: the folder every conversation runs in when it has no cwd of its own. */
   workspace?: string;
   /**
@@ -544,6 +551,39 @@ export async function openAgent(opts: AgentOptions) {
     }
   };
   const scheduleTask = createScheduleTask({ send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs });
+  // ---- project memory (Stage 3.1b, memory.ts; adapted from pi-pocket (MIT) extensions/memory.ts) ----
+  // The approved notes of the session's project (opts.memory), fenced as the owner's approved background (memorySection).
+  // None approved, no store, a session without a project, or the "memory" switch off: no section (a patch removes it),
+  // so a session without notes keeps the prompt bytes it had before memory.
+  /** The project of a session's meta (a piayn session; a subagent or a session in none: undefined). */
+  const memoryProject = (meta: any): string | undefined => {
+    if (!meta?.createdAt || meta.deletedAt) return undefined;
+    const pid = projectOf(meta, opts.legacyProject?.());
+    return pid || undefined;
+  };
+  prompt.register("memory", {
+    order: 50,
+    render: async (input: any) => {
+      if (!opts.memory || !ext.isEnabled(MEMORY_EXTENSION, String(input?.conversationId ?? ""))) return undefined;
+      const pid = memoryProject(await sectionMeta(input));
+      if (!pid) return undefined;
+      try { return memorySection(opts.memory.approved(pid)); } catch (e: any) {
+        opts.log(`memory of project ${pid}: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+        return undefined;
+      }
+    },
+  });
+  // The agent's `remember` tool (proposals wait for the owner) in an extension of its own with no sections (D84: the
+  // sections stay piayn's, D81): it is in the default selection, and installed only while the switch is on. A selected
+  // extension that is not installed is skipped (pi-durable selectExtensions), so turning the switch off takes the tool out
+  // of every session's next request, and on puts it back.
+  const memoryExt = opts.memory ? defineExtension({
+    name: "piayn-memory",
+    tools: [createRememberTool({
+      store: opts.memory, log: opts.log, onChange: (pid) => opts.onMemory?.(pid),
+      projectOf: async (api: any) => memoryProject(await api?.snapshot?.(SessionMeta, api.conversationId, context).catch(() => undefined)),
+    }) as any],
+  }) : undefined;
   // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
   // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
   prompt.register("schedules", {
@@ -601,9 +641,17 @@ export async function openAgent(opts: AgentOptions) {
     sections: prompt.sections(),
   });
   registry.install(piayn);
+  /** Memory's tool follows its switch (Settings > Extensions; at once, for every session's next request). */
+  const syncMemoryTool = () => {
+    if (!memoryExt) return;
+    if (ext.isEnabled(MEMORY_EXTENSION)) registry.install(memoryExt);
+    else registry.uninstall(memoryExt);
+  };
+  syncMemoryTool();
+  ext.onChange?.((v) => { if (v.id === MEMORY_EXTENSION) syncMemoryTool(); });
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
-  const defaultExtensions = [CodingTools, piayn, ...(opts.extraExtensions ?? [])];
+  const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.extraExtensions ?? [])];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,

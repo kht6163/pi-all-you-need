@@ -483,6 +483,53 @@
     "login.invalidToken": "令牌无效",
     "login.tooMany": "尝试次数过多，请 1 分钟后再试",
 
+    // ---- memory
+    // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
+    // proposals wait for approval; the header's #mem-chip; the "memory" switch in Settings > Extensions
+    "settings.memory": "记忆", // SHORT
+    "settings.memory.lede": "项目的会话会在系统提示中收到的笔记。代理提出笔记，只有你批准的提议才会进入会话。",
+    "mem.project": "项目",
+    "mem.projectPending": "{name}（{count} 条待批准）",
+    "mem.off": "记忆已在 设置 > 扩展 中关闭：代理不能提议笔记，会话也不会收到笔记。笔记会保留。",
+    "mem.loading": "正在加载…",
+    "mem.loadFailed": "无法加载笔记。",
+    "mem.noProjects": "请先添加项目：笔记属于项目。",
+    "mem.pending": "等待批准（{count}）",
+    "mem.pendingNone": "没有等待中的提议。",
+    "mem.approved": "已批准的笔记（{count}/{max}）",
+    "mem.approvedNone": "还没有已批准的笔记。",
+    "mem.byAgent": "代理提议 · {when}",
+    "mem.byUser": "你添加的 · {when}",
+    "mem.approve": "批准", // SHORT
+    "mem.edit": "编辑", // SHORT
+    "mem.reject": "拒绝", // SHORT
+    "mem.delete": "删除", // SHORT
+    "mem.save": "保存", // SHORT
+    "mem.cancel": "取消", // SHORT
+    "mem.editLabel": "笔记内容（Ctrl+Enter 保存，Esc 取消）",
+    "mem.deleteTitle": "删除这条笔记？",
+    "mem.approved.done": "已批准。此项目的会话从下一条消息起会收到它。",
+    "mem.rejected.done": "已拒绝。",
+    "mem.deleted.done": "已删除。",
+    "mem.saved": "已保存。",
+    "mem.added": "已添加。此项目的会话从下一条消息起会收到它。",
+    "mem.saveFailed": "无法保存，请重试。",
+    "mem.addLabel": "添加笔记",
+    "mem.addPlaceholder": "例如：用 bun test 运行测试",
+    "mem.addHint": "一两句话。你自己添加的笔记会立即批准。",
+    "mem.add": "添加", // SHORT
+    "mem.open": "记忆",
+    "mem.chip": "待批 {count}", // SHORT
+    "mem.chipTitle": "有 {count} 条记忆笔记等待你的批准。点击查看。",
+    "ext.memory.title": "记忆（项目笔记）",
+    "ext.memory.desc": "代理可以提议项目笔记；你在 设置 > 记忆 中批准的笔记会加入该项目会话的系统提示。",
+    "err.bad_memory": "请填写笔记内容。",
+    "err.memory_too_long": "笔记最多 {max} 个字符。",
+    "err.no_such_memory": "该笔记已不存在。",
+    "err.too_many_memories": "每个项目最多保留 {max} 条已批准的笔记。请先删除一条。",
+    "err.too_many_proposals": "已有 {max} 条提议在等待。",
+    "err.memory_exists": "项目中已有这条笔记。",
+
     // ---- meter
     // usage meter (top bar)
     "meter.text": "输入 {input} · 输出 {output}",

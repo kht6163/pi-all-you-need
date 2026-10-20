@@ -13,7 +13,9 @@
  * extension, D81).
  *
  * Orders (the list's order in Settings > Extensions; a new switch takes a free number):
- *   context-files 10. (Memory, Stage 3.1b, takes 20.)
+ *   context-files 10, memory 20 (src/memory.ts, Stage 3.1b).
+ * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
+ * tool) registers onChange(fn) on the settings (Stage 3.1b).
  * Nothing here imports src/agent.ts or src/server.ts (they import this).
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -59,6 +61,8 @@ export type ExtensionSettings = {
   /** Saves the owner's choice (null: follow the default again); unknown_extension for an unregistered id. */
   set: (id: string, on: boolean | null) => ExtensionView;
   list: () => ExtensionView[];
+  /** Calls `fn` after every saved choice (Stage 3.1b: memory's tool follows its switch). */
+  onChange: (fn: (v: ExtensionView) => void) => void;
 };
 
 /** A request the settings refuse: {error, code} with this status. */
@@ -90,6 +94,7 @@ export function extensionSettings({ file, log, table = extensions }: { file: str
     return s;
   };
   const view = (s: ExtensionSpec): ExtensionView => ({ id: s.id, on: chosen.get(s.id) ?? s.default, default: s.default, set: chosen.has(s.id) });
+  const listeners = new Set<(v: ExtensionView) => void>();
   return {
     isEnabled: (id) => view(spec(id)).on,
     set: (id, on) => {
@@ -99,9 +104,14 @@ export function extensionSettings({ file, log, table = extensions }: { file: str
       writeFileAtomic(file, `${JSON.stringify({ version: 1, on: Object.fromEntries([...next].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) }, null, 2)}\n`);
       chosen.clear();
       for (const [k, v] of next) chosen.set(k, v);
-      return view(s);
+      const v = view(s);
+      for (const fn of listeners) {
+        try { fn(v); } catch (e: any) { log?.(`extension ${id}: a listener failed (${maskAll(String(e?.message ?? e)).slice(0, 200)})`); }
+      }
+      return v;
     },
     list: () => table.list().map(view),
+    onChange: (fn) => { listeners.add(fn); },
   };
 }
 

@@ -44,6 +44,8 @@ import { extensionSettings, registerExtensionRoutes } from "./features/extension
 import { registerBranchRoutes } from "./features/branches.ts";
 import { registerShellRoutes } from "./features/shell.ts";
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
+import { registerMemoryRoutes } from "./features/memory.ts";
+import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
 
@@ -439,7 +441,10 @@ export async function serve(opts: ServeOptions) {
   const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
   // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
-  const agent: Agent = await openAgent({ extensions, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), onModelResult: (r) => modelResult(r), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), onTitle: (id, title) => titleWritten(id, title), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
+  // Project memory (Stage 3.1b, src/memory.ts): data/memory/<projectId>.json (600); a proposal pushes the sessions' state
+  const memory = new MemoryStore({ dir: join(paths.data, "memory"), log: (l) => log(l) });
+  let memoryChanged = (_pid: string) => {};
+  const agent: Agent = await openAgent({ extensions, memory, onMemory: (pid) => memoryChanged(pid), ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), scheduleTickMs, onSchedule: (id) => schedulesChanged(id), onModelResult: (r) => modelResult(r), runGoalCheck, goalTimeoutMs, onGoal: (id) => goalChanged(id), onTitle: (id, title) => titleWritten(id, title), commands, dbPath, envFor, legacyProject: () => projects.legacyId, projectModel: (id) => projects.get(id)?.defaultModel, ready, provider, log, spillDir: paths.spill, stub: opts.stub, netNote, thinkingLevel: opts.thinkingLevel, credentials, stubProviders: opts.stubProviders });
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
@@ -600,6 +605,13 @@ export async function serve(opts: ServeOptions) {
   const headsChanged = (pid: string) => {
     heads.forget(`${pid}\0`);
     for (const p of hubs.values()) void p.then((h) => h.retrackHead?.(), () => {});
+  };
+  /**
+   * refreshState for every open session's stream (Stage 3.1b): a change that concerns many sessions (a project's memory
+   * notes). Each hub loads `key` again; one whose state did not change pushes nothing (push compares).
+   */
+  const refreshStateAll = async (key: string) => {
+    for (const id of new Set([...hubs.keys()].map((k) => String(Number(k))))) await refreshState(id, key);
   };
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
@@ -815,6 +827,7 @@ export async function serve(opts: ServeOptions) {
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
   registerSettingsRoutes({ route, json, codedError, provider });
   registerExtensionRoutes({ route, json, log, settings: extensions });
+  memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches

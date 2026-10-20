@@ -91,7 +91,8 @@ describe("over HTTP (stub server)", () => {
 
   test("GET lists the switches; POST checks its body and method; another origin is refused", async () => {
     let r = await c.get("/api/extensions");
-    expect([r.status, r.j]).toEqual([200, { extensions: [{ id: "context-files", on: true, default: true, set: false }] }]);
+    // (memory: Stage 3.1b's switch, tests/memory.test.ts)
+    expect([r.status, r.j]).toEqual([200, { extensions: [{ id: "context-files", on: true, default: true, set: false }, { id: "memory", on: true, default: true, set: false }] }]);
     for (const body of [{}, { id: "context-files" }, { id: "context-files", on: "off" }, { id: 5, on: true }, [], "null"]) {
       r = await c.post("/api/extensions", body);
       expect([JSON.stringify(body), r.status, r.j.code]).toEqual([JSON.stringify(body), 400, "bad_extension"]);
@@ -114,7 +115,7 @@ describe("over HTTP (stub server)", () => {
     const on = await section(sid);
     expect(on).toContain(`<file path="${realpathSync(join(home, "workspace"))}/AGENTS.md">\nExtension test rules: say hello.`);
     let r = await c.post("/api/extensions", { id: "context-files", on: false });
-    expect([r.status, r.j.ok, r.j.extension, r.j.extensions]).toEqual([200, true, { id: "context-files", on: false, default: true, set: true }, [{ id: "context-files", on: false, default: true, set: true }]]);
+    expect([r.status, r.j.ok, r.j.extension, r.j.extensions]).toEqual([200, true, { id: "context-files", on: false, default: true, set: true }, [{ id: "context-files", on: false, default: true, set: true }, { id: "memory", on: true, default: true, set: false }]]);
     expect(statSync(join(home, "data", "extensions.json")).mode & 0o777).toBe(0o600);
     expect(srv.log()).toContain("extension context-files: off");
     expect(await section(sid)).toBe("project_context=(none)");

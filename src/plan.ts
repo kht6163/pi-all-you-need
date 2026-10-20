@@ -17,8 +17,11 @@ export const PLANNING = "Plan mode is on. Read and explore, then propose a plan;
 /** The message an approval sends (pi-pocket's PLAN_APPROVED). */
 export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out.";
 
-/** Tools that change nothing, or whose own calls are checked one by one (codemode's nested calls). */
-const ALWAYS_ALLOWED = new Set(["read", "codemode"]);
+/**
+ * Tools that change nothing, or whose own calls are checked one by one (codemode's nested calls). remember (Stage 3.1b,
+ * memory.ts) only adds a proposal to the project's memory queue, which the owner approves: the project stays as it is.
+ */
+const ALWAYS_ALLOWED = new Set(["read", "codemode", "remember"]);
 
 type ArgsCheck = (args: readonly string[]) => boolean;
 const anyArgs: ArgsCheck = () => true;

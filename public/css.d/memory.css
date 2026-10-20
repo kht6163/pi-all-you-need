@@ -1,0 +1,18 @@
+/* Settings > Memory (Stage 3.1b, public/app.d/memory.js): the project chooser, the waiting proposals and the approved
+   notes (one card each, stacked like the other tabs' cards), the form for the owner's own note; the header's #mem-chip.
+   Long notes wrap at phone width; the buttons wrap under the text. */
+.sme-list{ display:flex; flex-direction:column; gap:var(--s-4); min-width:0; }
+.sme-group{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.sme-group > .card-title{ margin:0; }
+.sme-notes{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.sme-note{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.sme-pending{ border-left:3px solid var(--accent); }
+.sme-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.sme-meta, .sme-empty{ margin:0; overflow-wrap:anywhere; }
+.sme-actions{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.sme-text-input{ width:100%; min-height:3.5em; resize:vertical; font:inherit; }
+.sme-add{ display:flex; flex-direction:column; gap:var(--s-2); }
+.mem-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--accent); }
+.mem-chip .i{ width:12px; height:12px; flex:none; }
+.mem-chip:hover, .mem-chip:focus-visible{ color:var(--fg); }
+@media (max-width: 599px){ .mem-chip-text{ display:none; } .mem-chip{ padding:4px 6px; } }

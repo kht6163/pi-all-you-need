@@ -504,6 +504,53 @@
     "login.invalidToken": "토큰이 올바르지 않아요",
     "login.tooMany": "시도가 너무 많아요. 1분 뒤에 다시 시도하세요",
 
+    // ---- memory
+    // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
+    // proposals wait for approval; the header's #mem-chip; the "memory" switch in Settings > Extensions
+    "settings.memory": "메모리", // SHORT
+    "settings.memory.lede": "프로젝트의 세션이 시스템 프롬프트로 받는 메모예요. 에이전트가 메모를 제안하고, 승인한 제안만 세션에 들어가요.",
+    "mem.project": "프로젝트",
+    "mem.projectPending": "{name} ({count}개 대기)",
+    "mem.off": "설정 > 확장에서 메모리가 꺼져 있어요. 에이전트가 메모를 제안할 수 없고 세션도 메모를 받지 않아요. 메모는 그대로 남아 있어요.",
+    "mem.loading": "불러오는 중…",
+    "mem.loadFailed": "메모를 불러오지 못했어요.",
+    "mem.noProjects": "먼저 프로젝트를 추가하세요. 메모는 프로젝트에 속해요.",
+    "mem.pending": "승인 대기 ({count})",
+    "mem.pendingNone": "기다리는 제안이 없어요.",
+    "mem.approved": "승인된 메모 ({count}/{max})",
+    "mem.approvedNone": "아직 승인된 메모가 없어요.",
+    "mem.byAgent": "에이전트 제안 · {when}",
+    "mem.byUser": "직접 추가 · {when}",
+    "mem.approve": "승인", // SHORT
+    "mem.edit": "편집", // SHORT
+    "mem.reject": "거절", // SHORT
+    "mem.delete": "삭제", // SHORT
+    "mem.save": "저장", // SHORT
+    "mem.cancel": "취소", // SHORT
+    "mem.editLabel": "메모 내용 (Ctrl+Enter 저장, Esc 취소)",
+    "mem.deleteTitle": "이 메모를 삭제할까요?",
+    "mem.approved.done": "승인했어요. 이 프로젝트의 세션은 다음 메시지부터 받아요.",
+    "mem.rejected.done": "거절했어요.",
+    "mem.deleted.done": "삭제했어요.",
+    "mem.saved": "저장했어요.",
+    "mem.added": "추가했어요. 이 프로젝트의 세션은 다음 메시지부터 받아요.",
+    "mem.saveFailed": "저장하지 못했어요. 다시 시도하세요.",
+    "mem.addLabel": "메모 추가",
+    "mem.addPlaceholder": "예: 테스트는 bun test로 실행",
+    "mem.addHint": "한두 문장으로 쓰세요. 직접 추가한 메모는 바로 승인돼요.",
+    "mem.add": "추가", // SHORT
+    "mem.open": "메모리",
+    "mem.chip": "승인 {count}", // SHORT
+    "mem.chipTitle": "메모리 메모 {count}개가 승인을 기다리고 있어요. 눌러서 확인하세요.",
+    "ext.memory.title": "메모리 (프로젝트 메모)",
+    "ext.memory.desc": "에이전트가 프로젝트 메모를 제안할 수 있어요. 설정 > 메모리에서 승인한 메모는 프로젝트 세션의 시스템 프롬프트에 들어가요.",
+    "err.bad_memory": "메모 내용을 쓰세요.",
+    "err.memory_too_long": "메모는 {max}자까지예요.",
+    "err.no_such_memory": "그 메모는 이제 없어요.",
+    "err.too_many_memories": "프로젝트에는 승인된 메모를 {max}개까지 둘 수 있어요. 먼저 하나를 삭제하세요.",
+    "err.too_many_proposals": "제안 {max}개가 이미 기다리고 있어요.",
+    "err.memory_exists": "프로젝트에 이미 같은 메모가 있어요.",
+
     // ---- meter
     // usage meter (top bar)
     "meter.text": "입력 {input} · 출력 {output}",

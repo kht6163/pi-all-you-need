@@ -482,6 +482,53 @@
     "login.invalidToken": "トークンが正しくありません",
     "login.tooMany": "試行回数が多すぎます。1分後にもう一度お試しください",
 
+    // ---- memory
+    // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
+    // proposals wait for approval; the header's #mem-chip; the "memory" switch in Settings > Extensions
+    "settings.memory": "メモリ", // SHORT
+    "settings.memory.lede": "プロジェクトのセッションがシステムプロンプトで受け取るメモです。エージェントがメモを提案し、承認した提案だけがセッションに入ります。",
+    "mem.project": "プロジェクト",
+    "mem.projectPending": "{name}（{count} 件待ち）",
+    "mem.off": "設定 > 拡張機能でメモリがオフです。エージェントはメモを提案できず、セッションもメモを受け取りません。メモは残っています。",
+    "mem.loading": "読み込み中…",
+    "mem.loadFailed": "メモを読み込めませんでした。",
+    "mem.noProjects": "先にプロジェクトを追加してください。メモはプロジェクトに属します。",
+    "mem.pending": "承認待ち（{count}）",
+    "mem.pendingNone": "待っている提案はありません。",
+    "mem.approved": "承認済みのメモ（{count}/{max}）",
+    "mem.approvedNone": "承認済みのメモはまだありません。",
+    "mem.byAgent": "エージェントの提案 · {when}",
+    "mem.byUser": "自分で追加 · {when}",
+    "mem.approve": "承認", // SHORT
+    "mem.edit": "編集", // SHORT
+    "mem.reject": "却下", // SHORT
+    "mem.delete": "削除", // SHORT
+    "mem.save": "保存", // SHORT
+    "mem.cancel": "キャンセル", // SHORT
+    "mem.editLabel": "メモの内容（Ctrl+Enter で保存、Esc でキャンセル）",
+    "mem.deleteTitle": "このメモを削除しますか？",
+    "mem.approved.done": "承認しました。このプロジェクトのセッションは次のメッセージから受け取ります。",
+    "mem.rejected.done": "却下しました。",
+    "mem.deleted.done": "削除しました。",
+    "mem.saved": "保存しました。",
+    "mem.added": "追加しました。このプロジェクトのセッションは次のメッセージから受け取ります。",
+    "mem.saveFailed": "保存できませんでした。もう一度お試しください。",
+    "mem.addLabel": "メモを追加",
+    "mem.addPlaceholder": "例: テストは bun test で実行",
+    "mem.addHint": "1〜2 文で書いてください。自分で追加したメモはすぐに承認されます。",
+    "mem.add": "追加", // SHORT
+    "mem.open": "メモリ",
+    "mem.chip": "承認 {count}", // SHORT
+    "mem.chipTitle": "メモリのメモ {count} 件が承認を待っています。クリックして確認。",
+    "ext.memory.title": "メモリ（プロジェクトのメモ）",
+    "ext.memory.desc": "エージェントがプロジェクトのメモを提案できます。設定 > メモリで承認したメモがプロジェクトのセッションのシステムプロンプトに入ります。",
+    "err.bad_memory": "メモの内容を書いてください。",
+    "err.memory_too_long": "メモは {max} 文字までです。",
+    "err.no_such_memory": "そのメモはもうありません。",
+    "err.too_many_memories": "承認済みのメモはプロジェクトごとに {max} 件までです。先に 1 件削除してください。",
+    "err.too_many_proposals": "提案がすでに {max} 件待っています。",
+    "err.memory_exists": "プロジェクトに同じメモがすでにあります。",
+
     // ---- meter
     // usage meter (top bar)
     "meter.text": "入力 {input} · 出力 {output}",

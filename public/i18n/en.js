@@ -482,6 +482,53 @@
     "login.invalidToken": "The token is not valid",
     "login.tooMany": "Too many attempts. Try again in a minute",
 
+    // ---- memory
+    // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
+    // proposals wait for approval; the header's #mem-chip; the "memory" switch in Settings > Extensions
+    "settings.memory": "Memory", // SHORT
+    "settings.memory.lede": "Notes about a project that its sessions get in their system prompt. The agent proposes notes; a proposal reaches the sessions only once you approve it.",
+    "mem.project": "Project",
+    "mem.projectPending": "{name} ({count} waiting)",
+    "mem.off": "Memory is turned off in Settings > Extensions: the agent cannot propose notes and sessions do not get them. The notes are kept.",
+    "mem.loading": "Loading…",
+    "mem.loadFailed": "Could not load the notes.",
+    "mem.noProjects": "Add a project first: notes belong to a project.",
+    "mem.pending": "Waiting for approval ({count})",
+    "mem.pendingNone": "No proposals wait.",
+    "mem.approved": "Approved notes ({count} of {max})",
+    "mem.approvedNone": "No approved notes yet.",
+    "mem.byAgent": "Proposed by the agent · {when}",
+    "mem.byUser": "Added by you · {when}",
+    "mem.approve": "Approve", // SHORT
+    "mem.edit": "Edit", // SHORT
+    "mem.reject": "Reject", // SHORT
+    "mem.delete": "Delete", // SHORT
+    "mem.save": "Save", // SHORT
+    "mem.cancel": "Cancel", // SHORT
+    "mem.editLabel": "Note text (Ctrl+Enter saves, Esc cancels)",
+    "mem.deleteTitle": "Delete this note?",
+    "mem.approved.done": "Approved. Sessions of this project get it from their next message.",
+    "mem.rejected.done": "Rejected.",
+    "mem.deleted.done": "Deleted.",
+    "mem.saved": "Saved.",
+    "mem.added": "Added. Sessions of this project get it from their next message.",
+    "mem.saveFailed": "Could not save. Please try again.",
+    "mem.addLabel": "Add a note",
+    "mem.addPlaceholder": "For example: run the tests with bun test",
+    "mem.addHint": "One or two sentences. Your own notes are approved at once.",
+    "mem.add": "Add", // SHORT
+    "mem.open": "Memory",
+    "mem.chip": "{count} to approve", // SHORT
+    "mem.chipTitle": "{count, plural, one {# memory note waits} other {# memory notes wait}} for your approval. Click to review.",
+    "ext.memory.title": "Memory (project notes)",
+    "ext.memory.desc": "The agent can propose notes about the project; the ones you approve in Settings > Memory are added to the system prompt of the project's sessions.",
+    "err.bad_memory": "Write the note's text.",
+    "err.memory_too_long": "A note is {max} characters at most.",
+    "err.no_such_memory": "That note no longer exists.",
+    "err.too_many_memories": "A project keeps {max} approved notes at most. Delete one first.",
+    "err.too_many_proposals": "{max} proposals are already waiting.",
+    "err.memory_exists": "The project has this note already.",
+
     // ---- meter
     // usage meter (top bar)
     "meter.text": "In {input} · Out {output}",

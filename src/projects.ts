@@ -132,18 +132,28 @@ const newId = () => {
 
 export class ProjectStore {
   private stored: Project[] = [];
+  /** Ids of entries load() skipped for a bad path (still in projects.json until the next save writes the list): knownIds. */
+  private skipped = new Set<string>();
   /** The name / color an old {id:"default"} entry gave the default project (carried over by adoptLegacy, never saved). */
   private oldDefault: { name: string; color: ProjectColor | null } = { name: "", color: null };
   /** projects.json exists but cannot be used: no projects are listed, every mutation is refused (503). */
   unreadable = false;
   private chain: Promise<unknown> = Promise.resolve();
   private loggedCwd = new Set<string>();
+  private removedFns = new Set<(id: string) => void>();
   constructor(private o: ProjectStoreOptions) {}
+  /**
+   * Calls `fn(id)` after a project was removed from the list (Stage 3.1b: its memory notes go, src/features/memory.ts).
+   * A feature registers next to its own code instead of the remove route growing a line per feature; a listener that
+   * throws is logged and does not undo the removal.
+   */
+  onRemoved(fn: (id: string) => void): void { this.removedFns.add(fn); }
   private now() { return this.o.now?.() ?? Date.now(); }
 
   /** Reads projects.json (missing = no projects). A corrupt file is logged once and never overwritten. */
   load(): void {
     this.stored = [];
+    this.skipped = new Set();
     this.oldDefault = { name: "", color: null };
     this.unreadable = false;
     if (!existsSync(this.o.file)) return;
@@ -166,7 +176,7 @@ export class ProjectStore {
       if (s.id === LEGACY_DEFAULT_ID) { seen.add(s.id); this.oldDefault = { name, color }; continue; }
       if (!PROJECT_ID.test(s.id)) continue;
       seen.add(s.id);
-      if (typeof s.path !== "string" || !isAbsolute(s.path) || CONTROL.test(s.path)) continue;
+      if (typeof s.path !== "string" || !isAbsolute(s.path) || CONTROL.test(s.path)) { this.skipped.add(s.id); continue; }
       // at most one project holds the old default's sessions (the first marked one)
       const legacy = s.legacy === LEGACY_DEFAULT_ID && !this.stored.some((x) => x.legacy);
       const defaultModel = readDefaultModel(s.defaultModel) ?? null;
@@ -178,6 +188,7 @@ export class ProjectStore {
     const projects: Stored[] = [];
     for (const p of this.stored) projects.push({ id: p.id, path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}) });
     writeFileAtomic(this.o.file, `${JSON.stringify({ v: 1, projects }, null, 2)}\n`);
+    this.skipped.clear(); // the file holds the listed projects only now
   }
   private writable(): void {
     if (this.unreadable) throw new ProjectError(503, "projects_unreadable", "the project list file cannot be read; fix or remove data/projects.json");
@@ -192,6 +203,11 @@ export class ProjectStore {
 
   /** The stored projects in stored order. */
   list(): Project[] { return this.stored.map(copy); }
+  /**
+   * Every project id projects.json holds: the listed ones and the entries load() skipped for a bad path (a hand edit the
+   * owner may still fix). Stage 3.1b's startup sweep keeps their memory notes (src/features/memory.ts).
+   */
+  knownIds(): string[] { return [...this.stored.map((p) => p.id), ...this.skipped]; }
   get(id: string): Project | undefined {
     const p = this.stored.find((x) => x.id === id);
     return p && copy(p);
@@ -332,6 +348,9 @@ export class ProjectStore {
       if (i < 0) throw new ProjectError(404, "no_such_project", "no such project");
       const [gone] = this.stored.splice(i, 1);
       try { this.save(); } catch (e) { this.stored.splice(i, 0, gone!); throw e; }
+      for (const fn of this.removedFns) {
+        try { fn(id); } catch (e: any) { this.o.log?.(`project ${id}: cleanup after its removal failed: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+      }
       return out;
     });
   }
