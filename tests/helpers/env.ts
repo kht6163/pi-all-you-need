@@ -14,8 +14,8 @@ export const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_
 /**
  * Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
  * PIAYN_SANDBOX_NET, ...) and ambient provider credentials must not change what a test sees. Every test sets the
- * variables it depends on explicitly; only PIAYN_TEST_NET (selects the network tests), PIAYN_TEST_PORT (unit.test.ts's
- * server port) and PIAYN_BWRAP (where bwrap lives) are taken from the caller. Call it at the top of a test file, after
+ * variables it depends on explicitly; only PIAYN_TEST_NET (selects the network tests), PIAYN_TEST_PORT (the
+ * unit-*.test.ts files' server port) and PIAYN_BWRAP (where bwrap lives) are taken from the caller. Call it at the top of a test file, after
  * the imports (as the per-file loops it replaces ran).
  */
 export function cleanEnv() {

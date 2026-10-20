@@ -1,0 +1,375 @@
+// PIAYN_HOME rules (init, --import-pi, empty values), the single-instance lock, CLI and bind refusals, DNS
+// timeout, rotating log, --thinking, and the Stage 1.5 regressions (thinking guard, partials, binary reader, login token).
+// Run: bun test tests/unit-home.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
+// builds its own temp root, ports and sandbox).
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { acquireLock, LockHeld } from "../src/lock.ts";
+import { maskExec, registerSecret } from "../src/mask.ts";
+import { maskingModels, needsThinkingOff } from "../src/models.ts";
+import { upstreamHead } from "../src/netproxy.ts";
+import { rotatingLog } from "../src/logfile.ts";
+import { bwrapPath, createConfinedEnv, SandboxFs } from "../src/sandbox.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { freePort, startServer } from "./helpers/server.ts";
+import { testSandbox } from "./helpers/sandbox.ts";
+
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
+// from the caller; ambient provider credentials are removed.
+cleanEnv();
+
+// Port for the `cli(["serve", ...])` checks that are refused before binding: PIAYN_TEST_PORT if set, else a free
+// loopback port picked once. No hardcoded port: a busy fixed port made runs fail at random.
+const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || freePort();
+const tmp = tmpHome("piayn-qa-");
+const BUN = process.execPath;
+const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
+const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) e[k] = v;
+  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: tmp });
+  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+};
+// A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
+// PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
+const { home, ws, layout, sh, helperJs, sandbox } = await testSandbox(tmp);
+
+describe("PIAYN_HOME", () => {
+  test("precedence --home > PIAYN_HOME > ~/.piayn, realpath-normalized, created 700", () => {
+    const envHome = join(tmp, "envhome");
+    const cliHome = join(tmp, "clihome");
+    const r1 = cli(["init", "--home", cliHome], { PIAYN_HOME: envHome });
+    expect(r1.out).toContain(`PIAYN_HOME: ${cliHome}`);
+    expect(existsSync(envHome)).toBe(false);
+    const r2 = cli(["init"], { PIAYN_HOME: envHome });
+    expect(r2.out).toContain(`PIAYN_HOME: ${envHome}`);
+    expect(mode(envHome)).toBe("700");
+    // relative path + symlink are normalized
+    mkdirSync(join(tmp, "real-home"), { mode: 0o700 });
+    symlinkSync(join(tmp, "real-home"), join(tmp, "link-home"));
+    const r3 = cli(["init", "--home", "./link-home/../link-home"]);
+    expect(r3.out).toContain(`PIAYN_HOME: ${join(tmp, "real-home")}`);
+    // default: ~/.piayn (HOME pointed at a temp dir so the real one is untouched)
+    const fakeHome = join(tmp, "fakehome"); mkdirSync(fakeHome);
+    const r4 = cli(["init"], { PIAYN_HOME: undefined, HOME: fakeHome });
+    expect(r4.out).toContain(`PIAYN_HOME: ${join(fakeHome, ".piayn")}`);
+    expect(mode(join(fakeHome, ".piayn"))).toBe("700");
+  });
+
+  test("broken models.json (plaintext key / bad JSON): serve still fails with a clear error, no fallback to ~/.pi", () => {
+    // (a MISSING models.json is no longer fatal: see "Stage 2.2 provider" in unit-provider.test.ts for the unconfigured
+    // start)
+    const h = join(tmp, "badmodels");
+    cli(["init", "--home", h]);
+    writeFileSync(join(h, "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions", apiKey: "DUMMY-PLAINTEXT-NOT-REAL-000", models: [{ id: "m" }] } } }));
+    const r = cli(["serve", "--home", h, "--port", String(TEST_PORT)]);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("must be an env reference");
+    expect(r.out).not.toContain("DUMMY-PLAINTEXT");
+    writeFileSync(join(h, "models.json"), "{ not json");
+    const r2 = cli(["serve", "--home", h, "--port", String(TEST_PORT)]);
+    expect([r2.code !== 0, r2.out.includes("cannot parse")]).toEqual([true, true]);
+  });
+
+  test("init --import-pi: 600 file, $ENV reference kept, literal keys replaced, refuses overwrite without --force", () => {
+    const fakeHome = join(tmp, "importhome");
+    mkdirSync(join(fakeHome, ".pi", "agent"), { recursive: true });
+    const literal = "DUMMY-NOT-A-REAL-KEY-0000000000"; // obviously fake
+    const hdrLiteral = "Bearer DUMMY-HEADER-NOT-REAL-000000";
+    writeFileSync(join(fakeHome, ".pi", "agent", "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: "http://x/v1", api: "openai-completions", apiKey: literal, headers: { Authorization: hdrLiteral, "X-Title": "piayn" }, models: [{ id: "m", apiKey: "$OTHER_KEY", headers: { "x-api-key": "DUMMY-NOT-REAL-1111" } }] } } }));
+    const h = join(tmp, "imported");
+    const r1 = cli(["init", "--home", h, "--import-pi"], { HOME: fakeHome });
+    expect(r1.code).toBe(0);
+    expect(r1.out).not.toContain(literal);
+    const file = join(h, "models.json");
+    expect(mode(file)).toBe("600");
+    expect(mode(h)).toBe("700");
+    const text = readFileSync(file, "utf8");
+    expect(text).not.toContain(literal);
+    const cfg = JSON.parse(text);
+    expect(cfg.providers.cliproxyapi.apiKey).toBe("$CLIPROXYAPI_API_KEY");
+    expect(cfg.providers.cliproxyapi.models[0].apiKey).toBe("$OTHER_KEY");
+    // secret-looking header literals become env references; harmless ones stay
+    expect(text).not.toContain("DUMMY-HEADER-NOT-REAL");
+    expect(text).not.toContain("DUMMY-NOT-REAL-1111");
+    expect(cfg.providers.cliproxyapi.headers.Authorization).toBe("$PIAYN_HDR_AUTHORIZATION");
+    expect(cfg.providers.cliproxyapi.headers["X-Title"]).toBe("piayn");
+    expect(cfg.providers.cliproxyapi.models[0].headers["x-api-key"]).toBe("$PIAYN_HDR_X_API_KEY");
+    expect(r1.out).not.toContain("DUMMY-HEADER");
+    const r2 = cli(["init", "--home", h, "--import-pi"], { HOME: fakeHome });
+    expect(r2.code).not.toBe(0);
+    expect(r2.out).toContain("already exists; refusing to overwrite (use --force)");
+    const r3 = cli(["init", "--home", h, "--import-pi", "--force"], { HOME: fakeHome });
+    expect(r3.code).toBe(0);
+  });
+
+  test("empty PIAYN_HOME counts as unset; empty --home is a clear error (no stack trace)", () => {
+    const fakeHome = join(tmp, "emptyhome-user");
+    mkdirSync(fakeHome, { recursive: true });
+    const r1 = cli(["init"], { HOME: fakeHome, PIAYN_HOME: "" });
+    expect(r1.code).toBe(0);
+    expect(r1.out).toContain(join(fakeHome, ".piayn"));
+    const r2 = cli(["init", "--home", ""], { HOME: fakeHome });
+    expect(r2.code).not.toBe(0);
+    expect(r2.out).toContain("non-empty");
+    expect(r2.out).not.toMatch(/\n\s+at /);
+  });
+});
+
+
+describe("single-instance lock (flock)", () => {
+  const lockPath = join(tmp, "test.lock");
+  const holderScript = join(tmp, "lock-holder.ts");
+  writeFileSync(holderScript, `import { acquireLock } from ${JSON.stringify(join(ROOT, "src", "lock.ts"))}; acquireLock(process.argv[2]); console.log("held"); await Bun.sleep(60000);`);
+  const holder = async () => {
+    const p = Bun.spawn([BUN, holderScript, lockPath], { stdout: "pipe" });
+    const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
+    await reader.read(); // "held"
+    return p;
+  };
+  test("live owner in another process => refused (LockHeld)", async () => {
+    const p = await holder();
+    expect(() => acquireLock(lockPath)).toThrow(LockHeld);
+    p.kill(9);
+    await p.exited;
+  });
+  test("stale lock after kill -9 never blocks a restart (kernel drops the flock)", async () => {
+    const p = await holder();
+    p.kill(9);
+    await p.exited;
+    expect(readFileSync(lockPath, "utf8").trim()).not.toBe(""); // the dead owner's file is still there
+    const l = acquireLock(lockPath);
+    expect(l.tookOverStale).toBe(true);
+    l.release();
+  });
+  test("a lock file naming a live, unrelated pid (e.g. a recycled PID) does not block", () => {
+    writeFileSync(lockPath, `${process.ppid} 1\n`);
+    const l = acquireLock(lockPath);
+    expect(() => acquireLock(lockPath)).toThrow(LockHeld); // second open file description, same process: refused too
+    l.release();
+  });
+});
+
+
+describe("misc", () => {
+  test("wildcard bind addresses are refused, also via PIAYN_ALLOW_HOST", async () => {
+    const { isWildcardHost } = await import("../src/server.ts");
+    for (const h of ["", "*", "0", "0x0", "00", "0.0.0.0", "0.0.0", "::", "[::]", "::0", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0", "*.example",
+      "::ffff:0:0", "0:0:0:0:0:ffff:0:0", "0000:0000:0000:0000:0000:ffff:0000:0000", "::0.0.0.0", "::ffff:0:0:0", "::%eth0", "[0::0]"]) expect([h, isWildcardHost(h)]).toEqual([h, true]);
+    for (const h of ["127.0.0.1", "::1", "100.101.102.103", "10.0.0.5", "localhost", "::ffff:127.0.0.1", "fe80::1%lo", "::ffff:1:0"]) expect([h, isWildcardHost(h)]).toEqual([h, false]);
+    const { canonicalHost } = await import("../src/server.ts");
+    expect(canonicalHost("0:0:0:0:0:0:0:1")).toBe(canonicalHost("::1")); // expanded spellings compare equal
+    const r6 = cli(["serve", "--home", join(tmp, "wild6"), "--host", "::ffff:0:0", "--port", String(TEST_PORT)]);
+    expect(r6.code).not.toBe(0);
+    expect(r6.out).toContain("binds all interfaces");
+    const r = cli(["serve", "--home", join(tmp, "wild"), "--host", "10.1.2.3", "--port", String(TEST_PORT), "--auth", "token"], { PIAYN_ALLOW_HOST: "0.0.0.0" });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("wildcard");
+  });
+  test("an invalid CLI command fails without creating the home directory", () => {
+    const h = join(tmp, "never-created");
+    const r = cli(["serv", "--home", h]);
+    expect(r.code).toBe(2);
+    expect(r.out).toContain("unknown command");
+    expect(existsSync(h)).toBe(false);
+  });
+  test("DNS: a lookup slower than the timeout fails as 'dns timeout'; the late answer is discarded", async () => {
+    const { resolveChecked } = await import("../src/netproxy.ts");
+    let unhandled = 0;
+    const onUnhandled = () => { unhandled++; };
+    process.on("unhandledRejection", onUnhandled);
+    const late = (ok: boolean) => () => new Promise<any>((res, rej) => setTimeout(() => (ok ? res([{ address: "93.184.215.14", family: 4 }]) : rej(new Error("late"))), 300));
+    const t0 = Date.now();
+    expect(await resolveChecked("slow.example", late(true), 100)).toEqual({ ok: false, reason: "dns timeout" });
+    expect(await resolveChecked("slow2.example", late(false), 100)).toEqual({ ok: false, reason: "dns timeout" });
+    expect(Date.now() - t0).toBeLessThan(290);
+    await Bun.sleep(400);
+    process.off("unhandledRejection", onUnhandled);
+    expect(unhandled).toBe(0);
+    expect(await resolveChecked("fast.example", async () => [{ address: "93.184.215.14", family: 4 }] as any, 100)).toEqual({ ok: true, ip: "93.184.215.14", family: 4 });
+    expect((await resolveChecked("int.example", async () => [{ address: "10.0.0.1", family: 4 }] as any, 100)).ok).toBe(false);
+  });
+  test("rotating log keeps at most 2 old files, each capped", () => {
+    const f = join(tmp, "rot", "p.log");
+    mkdirSync(join(tmp, "rot"), { recursive: true });
+    const w = rotatingLog(f, { maxBytes: 200, keep: 2 });
+    for (let i = 0; i < 100; i++) w(`line ${i} ${"x".repeat(20)}`);
+    expect(existsSync(f) && existsSync(`${f}.1`) && existsSync(`${f}.2`)).toBe(true);
+    expect(existsSync(`${f}.3`)).toBe(false);
+    for (const x of [f, `${f}.1`, `${f}.2`]) expect(statSync(x).size).toBeLessThanOrEqual(200);
+    expect(readFileSync(f, "utf8")).toContain("line 99");
+  });
+  test("one bwrap path for everything", () => {
+    expect(readFileSync(sh, "utf8")).toContain(bwrapPath());
+    expect(readFileSync(join(ROOT, "src", "sandbox.ts"), "utf8").match(/\/usr\/bin\/bwrap/g)).toBeNull();
+  });
+});
+
+
+describe("thinking level (serve --thinking / PIAYN_THINKING)", () => {
+  test("invalid values exit 2 with a clear message; flag > env", () => {
+    const h = join(tmp, "think-home");
+    const bad = cli(["serve", "--home", h, "--thinking", "huge"]);
+    expect(bad.code).toBe(2);
+    expect(bad.out).toContain("--thinking must be one of off|minimal|low|medium|high|xhigh|max (got huge)");
+    const badEnv = cli(["serve", "--home", h], { PIAYN_THINKING: "extreme" });
+    expect(badEnv.code).toBe(2);
+    expect(badEnv.out).toContain("(got extreme)");
+    const flagWins = cli(["serve", "--home", h, "--thinking", "bogus"], { PIAYN_THINKING: "low" });
+    expect(flagWins.code).toBe(2);
+    expect(flagWins.out).toContain("(got bogus)");
+    // valid flag: env ignored (the refused wildcard bind makes serve stop right after option parsing, with code 1)
+    const flagWins2 = cli(["serve", "--home", h, "--host", "0.0.0.0", "--thinking", "low"], { PIAYN_THINKING: "bogus" });
+    expect(flagWins2.code).not.toBe(2);
+  });
+  test("default off; flag and env reach the server (startup log shows the level)", async () => {
+    const h = join(tmp, "think-run");
+    expect(cli(["token", "--home", h]).code).toBe(0);
+    const level = async (args: string[], env: Record<string, string>) => {
+      const s = await startServer({ home: h, args, env, timeoutMs: 20000 });
+      try { return { log: /thinking (\w+)/.exec(s.log())?.[1] }; } finally { await s.stop(); }
+    };
+    const results = {
+      default: (await level([], {})).log,
+      flag: (await level(["--thinking", "high"], {})).log,
+      env: (await level([], { PIAYN_THINKING: "medium" })).log,
+      both: (await level(["--thinking", "low"], { PIAYN_THINKING: "high" })).log,
+    };
+    console.log(`thinking levels: ${JSON.stringify(results)}`);
+    expect(results).toEqual({ default: "off", flag: "high", env: "medium", both: "low" });
+  }, 90000);
+});
+
+
+describe("Stage 1.5", () => {
+  const unsigned = { role: "assistant", stopReason: "toolUse", content: [{ type: "thinking", thinking: "the key is [REDACTED]" }, { type: "toolCall", id: "u1", name: "bash", arguments: { command: "ls" } }] };
+  const tr1 = { role: "toolResult", toolCallId: "u1", content: [{ type: "text", text: "ok" }] };
+  const user = { role: "user", content: "go" };
+  test("thinking guard: an assistant message that ended in error is not a boundary (pi-ai drops it)", () => {
+    const err = { role: "assistant", stopReason: "error", errorMessage: "overloaded", content: [] };
+    expect(needsThinkingOff({ messages: [user, unsigned, tr1, err, { role: "user", content: "retry" }] })).toBe(true);
+  });
+  test("thinking guard: an aborted assistant message is not a boundary either", () => {
+    const aborted = { role: "assistant", stopReason: "aborted", content: [{ type: "text", text: "partial ans" }] };
+    expect(needsThinkingOff({ messages: [user, unsigned, tr1, aborted, { role: "user", content: "continue" }] })).toBe(true);
+    // and unsigned thinking inside a dropped message does not count on its own
+    const abortedThinking = { role: "assistant", stopReason: "aborted", content: [{ type: "thinking", thinking: "half a thought" }] };
+    expect(needsThinkingOff({ messages: [user, abortedThinking, { role: "user", content: "again" }] })).toBe(false);
+  });
+  test("partials: a completed tool call keeps its exact-masked arguments; an aborted message never carries {}", async () => {
+    registerSecret("completed-call-secret-13572468");
+    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
+    const c0 = { type: "toolCall", id: "a", name: "bash", arguments: { command: "echo completed-call-secret-13572468" } };
+    const c1full = { type: "toolCall", id: "b", name: "bash", arguments: { command: "ls -la /tmp" } };
+    const c1part = { type: "toolCall", id: "b", name: "bash", arguments: { command: "ls -l" } };
+    const fake = (abort: boolean) => ({
+      streamSimple: () => {
+        const s = createAssistantMessageEventStream();
+        (async () => {
+          s.push({ type: "toolcall_delta", contentIndex: 0, delta: "x", partial: { role: "assistant", content: [{ ...c0, arguments: { command: "echo comp" } }] } } as any);
+          s.push({ type: "toolcall_end", contentIndex: 0, toolCall: c0, partial: { role: "assistant", content: [c0] } } as any);
+          s.push({ type: "toolcall_start", contentIndex: 1, partial: { role: "assistant", content: [c0, { ...c1part, arguments: {} }] } } as any);
+          s.push({ type: "toolcall_delta", contentIndex: 1, delta: "y", partial: { role: "assistant", content: [c0, c1part] } } as any);
+          if (abort) {
+            const m: any = { role: "assistant", content: [c0, c1part], stopReason: "aborted" };
+            s.push({ type: "error", reason: "aborted", error: m } as any);
+            s.end(m);
+            return;
+          }
+          s.push({ type: "toolcall_end", contentIndex: 1, toolCall: c1full, partial: { role: "assistant", content: [c0, c1full] } } as any);
+          const m: any = { role: "assistant", content: [c0, c1full], stopReason: "toolUse" };
+          s.push({ type: "done", reason: "toolUse", message: m } as any);
+          s.end(m);
+        })();
+        return s;
+      },
+    });
+    const seen: any[] = [];
+    const st = (maskingModels(fake(false)) as any).streamSimple();
+    for await (const e of st) { expect(JSON.stringify(e)).not.toContain("completed-call-secret"); seen.push(e); }
+    const after0 = seen.filter((e) => e.partial && (e.type !== "toolcall_delta" || e.contentIndex === 1));
+    for (const e of after0) expect(e.partial.content[0].arguments).toEqual({ command: "echo [REDACTED]" }); // never back to {}
+    const d1 = seen.find((e) => e.type === "toolcall_delta" && e.contentIndex === 1);
+    expect(d1.partial.content[1].arguments).toEqual({}); // the call still streaming: no partial args
+    const ab = (maskingModels(fake(true)) as any).streamSimple();
+    const evs: any[] = [];
+    for await (const e of ab) evs.push(e);
+    const r: any = await ab.result();
+    const errEv = evs.find((e) => e.type === "error");
+    for (const m of [errEv.error, r]) {
+      expect(m.content[0].arguments).toEqual({ command: "echo [REDACTED]" });
+      expect(m.content[1].arguments).toEqual({ command: "ls -l" }); // exact-masked, not {}
+    }
+  });
+  test("thinking level on a model without reasoning: startup warning", async () => {
+    const { thinkingWarning } = await import("../src/models.ts");
+    const f = join(tmp, "think-models.json");
+    writeFileSync(f, JSON.stringify({ providers: { cliproxyapi: { baseUrl: "http://x", api: "openai-completions", apiKey: "$X", models: [{ id: "r", reasoning: true }, { id: "plain" }] } } }));
+    process.env.PIAYN_MODELS_JSON = f;
+    try {
+      expect(thinkingWarning("r", "high")).toBeUndefined();
+      expect(thinkingWarning("plain", "off")).toBeUndefined();
+      expect(thinkingWarning("plain", "medium")).toContain('model plain has no "reasoning": true');
+      expect(thinkingWarning("ghost", "low")).toContain("not in models.json");
+    } finally { delete process.env.PIAYN_MODELS_JSON; }
+  });
+  test("binary reader: reclaimed after idle time since LAST use (not since open), logged; closed reader says so", async () => {
+    writeFileSync(join(ws, "idle.txt"), "y".repeat(100));
+    const logs: string[] = [];
+    const pool = new SandboxFs(helperJs, layout, (l) => logs.push(l), 5000, { max: 2, maxIdle: 1, readerMs: 400 });
+    const o = await pool.openReader(join(ws, "idle.txt"), null);
+    expect(o.ok).toBe(true);
+    if (!o.ok) return;
+    for (let i = 0; i < 5; i++) { await Bun.sleep(200); expect((await o.lease.call("r.read", [o.lease.handle, 0, 5])).ok).toBe(true); } // 1 s after open, still alive
+    await Bun.sleep(700);
+    const r = await o.lease.call("r.read", [o.lease.handle, 0, 5]);
+    expect(r.ok).toBe(false);
+    expect(r.error.message).toBe("reader is closed (idle for 0.4s, reclaimed)");
+    expect(logs.some((l) => l === `fs binary reader ${o.lease.handle} idle for 0.4s, reclaimed`)).toBe(true);
+    expect(pool.restarts).toBe(0); // a reclaim is not a helper failure (no backoff)
+    const o2 = await pool.openReader(join(ws, "idle.txt"), null);
+    if (o2.ok) { await o2.lease.close(); expect((await o2.lease.call("r.info", [o2.lease.handle])).error.message).toBe("reader is closed"); }
+    // the same through the env's reader object
+    const env: any = createConfinedEnv(ws, sh, { fs: pool });
+    const b = await env.openBinaryReader("idle.txt", undefined, ctx);
+    await b.value.close(ctx);
+    const after = await b.value.read(0, 5, ctx);
+    expect(after.ok).toBe(false);
+    expect(after.error.message).toContain("reader is closed");
+    pool.stop();
+  }, 20000);
+  test("login token: a token rotated while running is masked at once (the hash source re-checks auth.json)", async () => {
+    const { setTokenHashSource } = await import("../src/mask.ts");
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const dir = join(tmp, "tokrot");
+    mkdirSync(dir, { recursive: true });
+    const t1 = createToken(dir);
+    const auth = new Auth(dir);
+    setTokenHashSource(() => auth.currentTokenHash());
+    try {
+      expect(maskExec(`a ${t1}`)).toBe("a [REDACTED]");
+      await Bun.sleep(20);
+      const t2 = createToken(dir); // like `piayn token` from another process; nothing else touches auth
+      await Bun.sleep(1100); // the masking path re-checks auth.json at most once per second (the server also fs.watches it)
+      expect(maskExec(`b x${t2}y`)).toBe("b x[REDACTED]y");
+      expect(maskExec(`c ${t1}`)).toBe("c [REDACTED]"); // an old token once seen stays masked (in memory only)
+    } finally { setTokenHashSource(undefined); }
+  });
+  test("plain HTTP: headers named in Connection are dropped too (never Content-Length)", () => {
+    const head = upstreamHead("POST", new URL("http://example.com/x"), "HTTP/1.1", ["Connection: close, X-Hop-Secret", "X-Hop-Secret: 1", "Connection: Content-Length", "Content-Length: 5", "X-Keep: yes"]);
+    expect(head).not.toContain("X-Hop-Secret");
+    expect(head).toContain("Content-Length: 5\r\n");
+    expect(head).toContain("X-Keep: yes\r\n");
+    expect(head.match(/^Connection:/gim)).toEqual(["Connection:"]);
+  });
+  test("invalid --sandbox-net / --thinking exit 2 without creating the home directory", () => {
+    for (const [args, env] of [[["--sandbox-net", "wide"], {}], [["--thinking", "huge"], {}], [[], { PIAYN_THINKING: "nope" }], [[], { PIAYN_SANDBOX_NET: "open" }]] as Array<[string[], Record<string, string>]>) {
+      const h = join(tmp, `never-${args.join("") || Object.keys(env)[0]}`);
+      const r = cli(["serve", "--home", h, ...args], env);
+      expect([args, r.code]).toEqual([args, 2]);
+      expect(existsSync(h)).toBe(false);
+    }
+  });
+});

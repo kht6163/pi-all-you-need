@@ -12,6 +12,9 @@ require("../public/i18n.js");
 require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const I18N = (globalThis as any).PiaynI18n;
+// English for one check, then the locale before it: bun runs every test file in one process, so a locale left set here
+// changes what later files see (unit-uploads.test.ts and unit-ui-lib.test.ts check the default ko texts).
+const inEnglish = <T,>(f: () => T): T => { const was = I18N.locale(); I18N.setLocale("en", { persist: false }); try { return f(); } finally { I18N.setLocale(was, { persist: false }); } };
 
 describe("lib.js schedule helpers", () => {
   // Monday, October 5, 2026, 08:00 in Seoul (Sunday 23:00 UTC)
@@ -38,8 +41,7 @@ describe("lib.js schedule helpers", () => {
 
   test("scheduleCount; the repeat texts read well", () => {
     expect([UI.scheduleCount(null), UI.scheduleCount({}), UI.scheduleCount({ schedules: [{}, {}] })]).toEqual([0, 0, 2]);
-    I18N.setLocale("en");
-    expect([I18N.t("sched.everyMinutes", { count: 30 }), I18N.t("sched.everyHours", { count: 1 }), I18N.t("sched.chipTitle", { count: 1 })])
+    expect(inEnglish(() => [I18N.t("sched.everyMinutes", { count: 30 }), I18N.t("sched.everyHours", { count: 1 }), I18N.t("sched.chipTitle", { count: 1 })]))
       .toEqual(["every 30 minutes", "every 1 hour", "1 scheduled message waits. Click to see or cancel them."]);
   });
 
@@ -49,8 +51,7 @@ describe("lib.js schedule helpers", () => {
     for (const code of ["bad_schedule", "bad_zone", "bad_when", "when_too_often", "when_too_far", "when_passed", "when_ambiguous", "schedule_text_required", "too_many_schedules", "no_such_schedule"]) {
       expect([code, UI.requestErrorText(code, "x", { min: 10, max: 50, at: "07:00" })]).not.toEqual([code, "x"]);
     }
-    I18N.setLocale("en");
-    expect(UI.requestErrorText("when_too_often", "x", { min: 10 })).toBe("A schedule can repeat at most every 10 minutes");
+    expect(inEnglish(() => UI.requestErrorText("when_too_often", "x", { min: 10 }))).toBe("A schedule can repeat at most every 10 minutes");
   });
 });
 

@@ -14,7 +14,7 @@
 // - "lang.name" is the language's own name in its own script (shown in the language picker) — never translated.
 // - Keys marked SHORT below are buttons, badges or status words that must fit narrow phone widths: keep them to about
 //   12 characters (6 CJK characters). pv.help.p1 must keep its {path} placeholder (the code element goes there).
-// - Tests (tests/unit.test.ts) check that every locale has exactly these keys and the same placeholders per key.
+// - Tests (tests/unit-ui-lib.test.ts) check that every locale has exactly these keys and the same placeholders per key.
 "use strict";
 (function (root) {
   (root.PiaynLocales = root.PiaynLocales || {}).ko = {

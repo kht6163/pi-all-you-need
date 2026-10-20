@@ -19,7 +19,7 @@ QH=$QROOT/unit; mkdir -p "$QH"
 TS_DEFAULT=$(tailscale ip -4 2>/dev/null | head -n1); TS_DEFAULT=${TS_DEFAULT:-127.0.0.1}
 HOST=${PIAYN_QA_HOST:-${QA_HOST:-$TS_DEFAULT}}; TS=${PIAYN_QA_TAILSCALE:-$TS_DEFAULT}
 # Port: PIAYN_QA_PORT / QA_PORT / PIAYN_TEST_PORT, else a free port picked on $HOST (no hardcoded default; the unit tests
-# in step 1 use the same port via PIAYN_TEST_PORT, one server at a time).
+# in step 1 use the same port via PIAYN_TEST_PORT, one file and one server at a time).
 PORT=${PIAYN_QA_PORT:-${QA_PORT:-${PIAYN_TEST_PORT:-$(python3 -c 'import socket,sys; s=socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET); s.bind((sys.argv[1], 0)); print(s.getsockname()[1])' "$HOST")}}}
 QTAG=$((RANDOM % 9000 + 1000))   # marker sleeps are "sleep 91.$QTAG" so another QA run on the box is never counted
 STUB_SECRET="stub-secret-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -59,7 +59,10 @@ echo "== setup: QA root=$QROOT bun=$BUN port=$PORT host=$HOST modes=[$QA_MODES]"
 if ss -ltn | grep -qE "$(echo "$HOST" | sed 's/\./\\./g'):$PORT |\]:$PORT "; then echo "port $HOST:$PORT is busy; stop that server first"; exit 1; fi
 
 echo "== 1. unit tests (home rules, sandbox, network isolation, TOCTOU race, pgid reaper, flock, masking)"
-if PIAYN_TEST_NET=1 PIAYN_TEST_PORT=$PORT setsid "$BUN" test tests/unit.test.ts > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
+# tests/unit-*.test.ts (split from unit.test.ts in Stage 3.0b): one bun test run, files one after another (never
+# --parallel: they all use the one pinned PIAYN_TEST_PORT).
+UNIT_FILES=("$REPO"/tests/unit-*.test.ts)
+if PIAYN_TEST_NET=1 PIAYN_TEST_PORT=$PORT setsid "$BUN" test "${UNIT_FILES[@]}" > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
 grep -E "^race |^peer check" "$QH/unit.log" | sed 's/^/   /'
 
 T=""; T_OLD=""

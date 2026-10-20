@@ -11,7 +11,7 @@ import { createStubProviders } from "../src/registry.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT } from "./helpers/server.ts";
 
-// Environment independence (as tests/unit.test.ts): piayn settings exported in the caller's shell never leak in.
+// Environment independence (as the unit-*.test.ts files): piayn settings exported in the caller's shell never leak in.
 cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");

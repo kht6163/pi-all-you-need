@@ -1,14 +1,16 @@
 // The shared test helpers (Stage 3.0a, tests/helpers/): cleanEnv, tmpHome, the source readers (the same bytes
 // src/static.ts serves), fnBody / between, freePort, and startServer's port retry (a picked port taken before the
-// server binds is replaced; a fixed port or PIAYN_TEST_PORT never is). Run:
+// server binds is replaced; a fixed port or PIAYN_TEST_PORT never is); testSandbox and the fake DOM (Stage 3.0b). Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, startServer } from "./helpers/server.ts";
 import { appSource, between, cssSource, fnBody, htmlSource, libSource, publicSource } from "./helpers/source.ts";
+import { testSandbox } from "./helpers/sandbox.ts";
+import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 
 cleanEnv();
 
@@ -111,4 +113,30 @@ describe("server", () => {
       if (prevPort === undefined) delete process.env.PIAYN_TEST_PORT; else process.env.PIAYN_TEST_PORT = prevPort;
     }
   }, 60000);
+});
+
+describe("sandbox and fake DOM (Stage 3.0b)", () => {
+  test("testSandbox: one sandbox per root (own home, workspace and fs helper); the home's marker stays outside", async () => {
+    const a = await testSandbox(join(tmp, "sb-a"));
+    const b = await testSandbox(join(tmp, "sb-b"));
+    expect([a.home, a.ws, a.helperJs]).toEqual([join(tmp, "sb-a", "sbhome"), join(tmp, "sb-a", "sbhome", "workspace"), join(tmp, "sb-a", "sbhome", "data", "run", "fs-helper.js")]);
+    expect(b.ws).not.toBe(a.ws);
+    expect(readFileSync(join(a.home, "models.json"), "utf8")).toBe('{"secret":"in-home"}');
+    writeFileSync(join(a.ws, "only-a.txt"), "a");
+    expect(a.sandbox("pwd; cat only-a.txt").out).toBe(`${a.ws}\na`);
+    const outside = a.sandbox("cat ../models.json");
+    expect([outside.code === 0, outside.out.includes("in-home")]).toEqual([false, false]);
+    expect(b.sandbox("cat only-a.txt").code).not.toBe(0); // b's workspace is its own
+    expect(existsSync(a.sh) && existsSync(b.sh)).toBe(true);
+  }, 30000);
+
+  test("fake DOM: elements, text escaped by ser, attributes and class in order", () => {
+    const el = fakeDoc.createElement("div") as FakeEl;
+    el.setAttribute("title", "t");
+    el.className = "c";
+    el.append("a<b", fakeDoc.createElement("span"));
+    expect(el.nodeName).toBe("DIV");
+    expect(ser(el)).toBe('<div title="t" class="c">a&lt;b<span></span></div>');
+    expect(el.textContent).toBe("a<b");
+  });
 });

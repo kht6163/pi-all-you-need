@@ -940,7 +940,7 @@ To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
 2. Add `"fr"` to `LOCALES` and to `normalize()` in `public/i18n.js`, to `I18N_LOCALES` in `src/static.ts`, and add
    `<script src="{{I18N_FR_JS}}" defer></script>` before `{{I18N_JS}}` in `public/index.html` (the placeholder is the
    path upper-cased with every other character as `_`: `i18n/zh-CN.js` → `{{I18N_ZH_CN_JS}}`).
-3. Run `bun test tests/unit.test.ts`: the tests load every locale of `I18N_LOCALES`, check that the two lists agree,
+3. Run `bun test tests/unit-ui-lib.test.ts`: the tests load every locale of `I18N_LOCALES`, check that the two lists agree,
    that the new dictionary has exactly ko's keys (same order) with the same placeholders and an `other` form in every
    plural, and that `index.html` loads it in order.
 
@@ -1037,10 +1037,15 @@ serves that purpose).
 
 ```bash
 bun test                        # every file below; no provider network calls anywhere
-bun test tests/unit.test.ts     # no model calls, passes offline: home rules, sandbox, network isolation, TOCTOU race,
-                                # reaper, flock, masking levels + look-alike fixtures, thinking guard, fs-helper pool,
-                                # uploads (slug names, magic sniffing, exclusive create, secret refusal, routes),
-                                # proxy framing/allowlist/DNS timeout. Internet tests (public HTTPS, allowlist 200s,
+bun test tests/unit-            # the unit-*.test.ts files (one area each; no model calls, pass offline):
+                                # unit-home (home rules, flock, CLI/bind refusals, DNS timeout, --thinking, thinking guard),
+                                # unit-sandbox (env allowlist, confinement, reaper, workspace safety), unit-fs-helper
+                                # (TOCTOU race, fs-helper pool), unit-netproxy (network isolation, proxy framing,
+                                # allowlist), unit-mask (masking levels + look-alike fixtures, signed thinking),
+                                # unit-token-scan, unit-mask-streams, unit-auth (bind/peer/Host/Origin checks),
+                                # unit-ui-lib (lib.js under a fake DOM, i18n), unit-sessions (queue, rename/archive/
+                                # delete, cut-off wording), unit-uploads (slug names, magic sniffing, exclusive create,
+                                # secret refusal, routes), unit-provider. Internet tests (public HTTPS, allowlist 200s,
                                 # node fetch preload) run only with PIAYN_TEST_NET=1 (qa.sh sets it). Server tests listen on
                                 # PIAYN_TEST_PORT, else on a free loopback port picked at start (no fixed port).
                                 # Provider page tests use a local fake CLIProxyAPI and a dummy key; with
@@ -1075,7 +1080,7 @@ bun test tests/projects.test.ts tests/server-projects.test.ts
                                 # shared helper budget
 scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a server on PIAYN_QA_HOST:PIAYN_QA_PORT
                                 # (default host: this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1; port PIAYN_QA_PORT/PIAYN_TEST_PORT or a free one, also used
-                                # by the unit tests in step 1), once per auth mode (QA_MODES, default "off token": the
+                                # by the unit-*.test.ts files, one after another, in step 1), once per auth mode (QA_MODES, default "off token": the
                                 # default no-login mode first, then --auth token): stub model for all HTTP tests
                                 # (PIAYN_STUB=1, no model calls), then ONE short real-model turn in the first mode
                                 # (QA_SKIP_REAL=1 skips it)
@@ -1088,4 +1093,7 @@ removed after the file; `TAG` for marker processes), `server.ts` (`startServer({
 seedProject })` runs `bin/piayn.ts serve` with `PIAYN_STUB=1` on a free loopback port and picks another one when the
 server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` is never swapped; `freePort()`), and
 `source.ts` (`appSource()`, `libSource()`, `cssSource()`, `htmlSource()`, `publicSource(name)`: the text the server
-serves; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks).
+serves; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks),
+`sandbox.ts` (`testSandbox(root)`: a bash sandbox and fs helper like the server's, one per test file) and `fakedom.ts`
+(`FakeNode`, `FakeEl`, `fakeDoc`, `ser`: the tiny fake DOM lib.js renders into). Every test file builds its own temp
+root, ports and sandbox, so a file passes when run alone.

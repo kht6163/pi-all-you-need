@@ -1,0 +1,779 @@
+// public/lib.js under a tiny fake DOM (keyed #log updates, markdown, relative time; syntax highlighting, folding,
+// usage meter) and the i18n runtime and dictionaries (public/i18n.js, public/i18n/<locale>.js).
+// Run: bun test tests/unit-ui-lib.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
+// builds its own temp root, ports and sandbox).
+import { describe, expect, test } from "bun:test";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { appSource, cssSource, htmlSource, publicSource } from "./helpers/source.ts";
+import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
+
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
+// from the caller; ambient provider credentials are removed.
+cleanEnv();
+
+const tmp = tmpHome("piayn-qa-");
+const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
+// the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+require("../public/lib.js");
+const UI = (globalThis as any).PiaynLib;
+const I18N = (globalThis as any).PiaynI18n;
+
+describe("Stage 2.0 UI (public/lib.js)", () => {
+  test("itemKeys: tool ids anchor the keys; a live answer keeps its key when stored; window slides keep tool-anchored keys", () => {
+    const live = [{ type: "user", text: "hi" }, { type: "tool", id: "a", name: "bash" }, { type: "thinking", text: "x", live: true }, { type: "assistant", text: "par", live: true }];
+    const done = [{ type: "user", text: "hi" }, { type: "tool", id: "a", name: "bash" }, { type: "thinking", text: "x" }, { type: "assistant", text: "partial and more" }, { type: "user", text: "next", queued: true }];
+    expect(UI.itemKeys(live)).toEqual(["s/0:user", "t:a", "t:a/0:thinking", "t:a/1:assistant"]);
+    expect(UI.itemKeys(done)).toEqual(["s/0:user", "t:a", "t:a/0:thinking", "t:a/1:assistant", "q:0"]);
+    expect(UI.itemKeys(done.slice(1)).slice(0, 3)).toEqual(["t:a", "t:a/0:thinking", "t:a/1:assistant"]); // first item dropped by the 400 window
+    const dup = UI.itemKeys([{ type: "tool", id: "a" }, { type: "tool", id: "a" }]);
+    expect(new Set(dup).size).toBe(2);
+  });
+
+  test("reconcile: only changed items are updated, unchanged nodes are the same objects, removals and order handled", () => {
+    const parent = fakeDoc.createElement("section");
+    let made = 0, updated = 0;
+    const make = (it: any) => { made++; const n = fakeDoc.createElement("div"); n.textContent = it.text ?? ""; return n; };
+    const update = (n: any, it: any) => { updated++; n.textContent = it.text ?? ""; };
+    const run = (items: any[]) => UI.reconcile(parent, UI.itemKeys(items), items, items.map((i) => JSON.stringify(i)), make, update);
+    const a = [{ type: "user", text: "q1" }, { type: "assistant", text: "a", live: true }];
+    expect(run(a)).toMatchObject({ created: 2, updated: 0, removed: 0 });
+    const first = parent.children[0];
+    const second = parent.children[1];
+    // streaming: only the live answer changes
+    expect(run([a[0], { type: "assistant", text: "ab", live: true }])).toMatchObject({ created: 0, updated: 1, kept: 1, placed: 0 });
+    expect(parent.children[0]).toBe(first);
+    expect(parent.children[1]).toBe(second);
+    expect(parent.textContent).toBe("q1ab");
+    // identical state again: nothing touched
+    expect(run([a[0], { type: "assistant", text: "ab", live: true }])).toMatchObject({ created: 0, updated: 0, kept: 2, placed: 0 });
+    // tool appended, then the queued input disappears and becomes a real user item
+    const b = [a[0], { type: "assistant", text: "ab" }, { type: "tool", id: "t1", name: "bash", status: "running" }, { type: "user", text: "more", queued: true }];
+    expect(run(b)).toMatchObject({ created: 2, updated: 1 });
+    const c = [a[0], { type: "assistant", text: "ab" }, { type: "tool", id: "t1", name: "bash", status: "done" }, { type: "user", text: "more" }];
+    expect(run(c)).toMatchObject({ created: 1, updated: 1, removed: 1 });
+    expect(parent.textContent).toBe("q1abmore");
+    expect(parent.children.map((n: any) => n.dataset.key)).toEqual(["s/0:user", "s/1:assistant", "t:t1", "t:t1/0:user"]);
+    expect(made).toBe(5);
+    expect(updated).toBe(3);
+    // switching to an unrelated list replaces everything; stray non-keyed children are dropped
+    parent.appendChild(fakeDoc.createElement("p"));
+    expect(run([{ type: "note", text: "n" }])).toMatchObject({ created: 1, removed: 4 });
+    expect(parent.children.length).toBe(1);
+  });
+  test("tool cards: line diff, edit/write hunks with +/- counts, summary rows, collapsed when completed / expanded on failure", () => {
+    expect(UI.lineDiff("a\nb\nc", "a\nB\nc")).toEqual([{ t: "ctx", s: "a" }, { t: "del", s: "b" }, { t: "add", s: "B" }, { t: "ctx", s: "c" }]);
+    expect(UI.lineDiff("x", "x")).toEqual([{ t: "ctx", s: "x" }]);
+    expect(UI.lineDiff("", "new")).toEqual([{ t: "del", s: "" }, { t: "add", s: "new" }]);
+    const edit = { type: "tool", id: "e", name: "edit", status: "done", args: { path: "src/a.ts", edits: [{ oldText: "a\nb", newText: "a\nc\nd" }, { oldText: "z", newText: "y" }] } };
+    const hunks = UI.toolHunks("edit", edit.args);
+    expect(hunks.map((h: any) => [h.header, h.add, h.del])).toEqual([["변경 1/2", 2, 1], ["변경 2/2", 1, 1]]);
+    expect(UI.toolHunks("edit", { path: "p", oldText: "q", newText: "r" })).toHaveLength(1); // single-replacement form
+    expect(UI.toolSummary(edit)).toMatchObject({ icon: "pencil", verb: "수정", target: "src/a.ts", count: { add: 3, del: 2 }, badge: "", statusIcon: "check" });
+    const big = UI.toolHunks("write", { path: "f", content: Array.from({ length: 450 }, (_, i) => `l${i}`).join("\n") + "\n" });
+    expect([big[0].lines.length, big[0].more, big[0].add, big[0].lines.every((l: any) => l.t === "add")]).toEqual([400, 50, 450, true]);
+    expect(UI.toolSummary({ name: "bash", status: "error", args: { command: "bun test\n  && echo ok" } })).toMatchObject({ target: "$ bun test ⏎ && echo ok", badge: "실패", tone: "danger", statusIcon: "alert", count: null });
+    expect(UI.toolSummary({ name: "read", status: "running", args: { path: "x", offset: 60, limit: 16 } })).toMatchObject({ chip: "L60–75", statusIcon: "loader" });
+    expect(UI.toolSummary({ name: "grep", status: "interrupted", args: { q: 1 } })).toMatchObject({ icon: "wrench", verb: "grep", target: '{"q":1}', badge: "중단됨" });
+    expect(["pending", "running", "done", "error", "interrupted", "aborted"].map((s) => UI.toolOpen(s))).toEqual([false, true, false, true, true, false]);
+  });
+  test("markdown: DOM nodes only (no HTML parsing), blocks, inline formatting, safe links, masked text literal", () => {
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(md("Hello **bold** and *it* and _em_ and ~~old~~ and `a<b>`")).toBe('<p>Hello <strong>bold</strong> and <em>it</em> and <em>em</em> and <del>old</del> and <code>a&lt;b></code></p>');
+    // model text that looks like HTML stays text (escaped in this serializer = it is a text node, not an element)
+    expect(md('<img src=x onerror="alert(1)"> <script>alert(1)</script>')).toBe('<p>&lt;img src=x onerror="alert(1)"> &lt;script>alert(1)&lt;/script></p>');
+    expect(md("# Title\n## Sub *x*\n###### six")).toBe("<h1>Title</h1><h2>Sub <em>x</em></h2><h6>six</h6>");
+    expect(md("#hashtag is not a heading")).toBe("<p>#hashtag is not a heading</p>");
+    expect(md("line one\nline two\n\nnext para")).toBe("<p>line one<br></br>line two</p><p>next para</p>");
+    expect(md("- a\n- **b**\n  - nested\n- c")).toBe("<ul><li>a</li><li><strong>b</strong><ul><li>nested</li></ul></li><li>c</li></ul>");
+    expect(md("3. three\n4. four")).toBe('<ol start="3"><li>three</li><li>four</li></ol>');
+    expect(md("> quoted **x**\n> more\n\nafter")).toBe("<blockquote><p>quoted <strong>x</strong><br></br>more</p></blockquote><p>after</p>");
+    expect(md("---")).toBe("<hr></hr>");
+    // fenced code: language, copy button, content verbatim (markdown inside is not interpreted)
+    const code = md("```ts\nconst a = **1** < 2;\n<b>x</b>\n```\nafter");
+    expect(code).toContain('<span class="cb-lang">ts</span>');
+    expect(code).toContain('class="cb-copy"');
+    // highlighted (ts -> js) but the code text is the source exactly, and no markdown inside it is interpreted
+    const cb = UI.renderMarkdown(fakeDoc, "```ts\nconst a = **1** < 2;\n<b>x</b>\n```\nafter")[0];
+    expect(cb.childNodes[1].childNodes[0].textContent).toBe("const a = **1** < 2;\n<b>x</b>");
+    expect(code).toContain('<code><span class="hl-kw">const</span>');
+    expect(code).not.toContain("<strong>");
+    expect(code.endsWith("<p>after</p>")).toBe(true);
+    // unclosed fence while streaming runs to the end; its source key changes once it is closed (block gets replaced)
+    const open = UI.renderMarkdown(fakeDoc, "```\nabc");
+    const closed = UI.renderMarkdown(fakeDoc, "```\nabc\n```");
+    expect([open.length, open[0].textContent.endsWith("abc"), open[0].__src === closed[0].__src]).toEqual([1, true, false]);
+    // links: http/https only, target=_blank, rel=noopener noreferrer; anything else stays literal text
+    expect(md("[docs](https://example.com/a?b=1)")).toBe('<p><a href="https://example.com/a?b=1" target="_blank" rel="noopener noreferrer">docs</a></p>');
+    expect(md("[x](javascript:alert(1)) [y](data:text/html,hi) [z](/relative)")).toBe("<p>[x](javascript:alert(1)) [y](data:text/html,hi) [z](/relative)</p>");
+    expect(md("see https://example.com/path_(x)). and <http://a.example/>")).toBe('<p>see <a href="https://example.com/path_(x)" target="_blank" rel="noopener noreferrer">https://example.com/path_(x)</a>). and <a href="http://a.example/" target="_blank" rel="noopener noreferrer">http://a.example/</a></p>');
+    expect(UI.safeHref("https://ok.example/x")).toBe("https://ok.example/x");
+    expect([UI.safeHref("javascript:alert(1)"), UI.safeHref("https://a b"), UI.safeHref("ftp://x")]).toEqual([undefined, undefined, undefined]);
+    // display-masked secrets and identifiers survive as-is
+    expect(md("key: [REDACTED] and [REDACTED](not-a-url) and snake_case_name and 2 * 3 * 4")).toBe("<p>key: [REDACTED] and [REDACTED](not-a-url) and snake_case_name and 2 * 3 * 4</p>");
+    expect(md("\\*not em\\* and `[REDACTED]`")).toBe("<p>*not em* and <code>[REDACTED]</code></p>");
+    // pathological input stays fast (bounded closer search)
+    const t0 = performance.now();
+    UI.renderMarkdown(fakeDoc, "*a _b ~~c `d [e ".repeat(20000));
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+  test("public/*.js never parse HTML strings; index.html loads only same-origin assets and has viewport-fit=cover", () => {
+    for (const f of ["app.js", "lib.js", "theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)]) expect(publicSource(f)).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    const html = htmlSource();
+    expect(html).toContain("viewport-fit=cover");
+    expect(html).not.toMatch(/https?:\/\//);
+    expect([...html.matchAll(/(?:src|href)="([^"]*)"/g)].map((m) => m[1]).filter((u) => !/^(\/|#|\{\{)/.test(u))).toEqual([]);
+  });
+  test("session list: title fallback, relative time (오늘/어제/date) and day groups in local time, search filter", () => {
+    expect([UI.sessionTitle("  fix   the\nbug "), UI.sessionTitle("(untitled)"), UI.sessionTitle(""), UI.sessionTitle(undefined)]).toEqual(["fix the bug", "새 세션", "새 세션", "새 세션"]);
+    const now = new Date(2026, 9, 18, 9, 30).getTime(); // local time, so the test holds in any TZ
+    const at = (...a: number[]) => new Date(...(a as [number, number, number, number, number])).getTime();
+    expect([
+      UI.relTime(now - 20_000, now), UI.relTime(now - 5 * 60_000, now), UI.relTime(at(2026, 9, 18, 0, 10), now),
+      UI.relTime(at(2026, 9, 17, 23, 20), now), UI.relTime(at(2026, 9, 17, 0, 5), now), UI.relTime(at(2026, 9, 17, 12, 0), now),
+      UI.relTime(at(2026, 9, 3, 8, 0), now), UI.relTime(at(2025, 11, 31, 8, 0), now), UI.relTime(0, now),
+    ]).toEqual(["방금", "5분 전", "9시간 전", "어제 오후 11:20", "어제 오전 12:05", "어제 오후 12:00", "10월 3일", "2025. 12. 31.", ""]);
+    // just after midnight: 23:59 yesterday is "어제", not "N분 전"
+    const early = at(2026, 9, 18, 0, 1);
+    expect([UI.relTime(at(2026, 9, 17, 23, 59), early), UI.dayGroup(at(2026, 9, 17, 23, 59), early)]).toEqual(["어제 오후 11:59", "어제"]);
+    expect([UI.dayGroup(now - 1000, now), UI.dayGroup(at(2026, 9, 17, 1, 0), now), UI.dayGroup(at(2026, 9, 13, 1, 0), now), UI.dayGroup(at(2026, 9, 1, 1, 0), now), UI.dayGroup(0, now)]).toEqual(["오늘", "어제", "지난 7일", "이전", "이전"]);
+    const list = [{ id: "1", title: "SSE 재연결 버그" }, { id: "2", title: "README auth" }, { id: "3", title: "" }];
+    expect(UI.filterSessions(list, "").map((s: any) => s.id)).toEqual(["1", "2", "3"]);
+    expect(UI.filterSessions(list, "readme").map((s: any) => s.id)).toEqual(["2"]);
+    expect(UI.filterSessions(list, "sse 버그").map((s: any) => s.id)).toEqual(["1"]);
+    expect(UI.filterSessions(list, "새 세션").map((s: any) => s.id)).toEqual(["3"]);
+    expect(UI.filterSessions(list, "nothing").length).toBe(0);
+  });
+  test("2.0b M1: a #id outside the 200-session list is checked via its state: only 404 drops it, errors keep it", async () => {
+    const list = [{ id: "5", title: "a" }];
+    const calls: string[] = [];
+    const fake = (status: number, body: any = {}) => async (u: string) => { calls.push(u); return { status, ok: status >= 200 && status < 300, json: async () => body } as any; };
+    expect(await UI.checkSession("5", list, fake(500))).toEqual({ status: "ok" }); // in the list: no request
+    expect(calls).toEqual([]);
+    const st = { items: [{ type: "user", text: "  오래된   세션 질문 " }, { type: "assistant", text: "x" }] };
+    expect(await UI.checkSession("3", list, fake(200, st))).toEqual({ status: "ok", state: st });
+    expect(calls).toEqual(["/api/sessions/3/state"]);
+    expect(await UI.checkSession("999", list, fake(404))).toEqual({ status: "missing" });
+    expect(await UI.checkSession("3", list, fake(401))).toEqual({ status: "login" });
+    expect(await UI.checkSession("3", list, fake(503))).toEqual({ status: "error", error: "HTTP 503" });
+    expect(await UI.checkSession("3", list, async () => { throw new Error("Failed to fetch"); })).toEqual({ status: "error", error: "Failed to fetch" });
+    expect([UI.titleFromState(st), UI.titleFromState({ items: [] }), UI.titleFromState(null)]).toEqual(["오래된 세션 질문", "새 세션", "새 세션"]);
+  });
+  test("2.0b R1: markdown stays linear on ')' x 80K after a URL and '[' x 400K (each < 500 ms, output correct)", () => {
+    const time = (t: string) => { const t0 = performance.now(); const b = UI.renderMarkdown(fakeDoc, t); return [performance.now() - t0, b] as const; };
+    const [ms1, b1] = time("see https://example.com/a" + ")".repeat(80000));
+    expect(ms1).toBeLessThan(500);
+    const a = (b1[0] as FakeEl).childNodes[1] as FakeEl; // "see " then the link (no closing parens in it), then the rest as text
+    expect([a.nodeName, a.attrs.href, (b1[0] as FakeNode).textContent.length]).toEqual(["A", "https://example.com/a", 25 + 80000]);
+    const [ms2, b2] = time("[".repeat(400000));
+    expect(ms2).toBeLessThan(500);
+    expect([b2.length, (b2[0] as FakeNode).textContent === "[".repeat(400000)]).toEqual([1, true]);
+    const [ms3, b3] = time("[".repeat(200000) + "x](https://e.example/)"); // only the innermost "[x](…)" is a link
+    expect(ms3).toBeLessThan(500);
+    const p3 = b3[0] as FakeEl, last = p3.childNodes[p3.childNodes.length - 1] as FakeEl;
+    expect([p3.textContent === "[".repeat(199999) + "x", last.nodeName, last.attrs.href]).toEqual([true, "A", "https://e.example/"]);
+    // balanced / unbalanced parentheses in bare URLs and normal links behave as before
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(md("https://en.wikipedia.org/wiki/Foo_(bar)), [a](https://x.example/(y)")).toBe('<p><a href="https://en.wikipedia.org/wiki/Foo_(bar)" target="_blank" rel="noopener noreferrer">https://en.wikipedia.org/wiki/Foo_(bar)</a>), <a href="https://x.example/(y" target="_blank" rel="noopener noreferrer">a</a></p>');
+    expect(md("[one](https://a.example/) and [two](https://b.example/x) [no]")).toBe('<p><a href="https://a.example/" target="_blank" rel="noopener noreferrer">one</a> and <a href="https://b.example/x" target="_blank" rel="noopener noreferrer">two</a> [no]</p>');
+  });
+  test("2.0c: header title follows the session title: list entry, else first message in state, else an earlier title", () => {
+    const st = { items: [{ type: "user", text: "titlecheck   first message" }, { type: "assistant", text: "stub reply" }] };
+    expect(UI.headerTitle(undefined, { items: [] }, undefined)).toBe("새 세션"); // brand-new session
+    expect(UI.headerTitle(undefined, st, undefined)).toBe("titlecheck first message"); // first send, list not refreshed yet
+    expect(UI.headerTitle({ id: "7", title: "" }, st, undefined)).toBe("titlecheck first message"); // listed before the first message
+    expect(UI.headerTitle({ id: "7", title: "titlecheck first message" }, null, undefined)).toBe("titlecheck first message"); // list refresh
+    expect(UI.headerTitle({ id: "7", title: "renamed  title" }, st, "old")).toBe("renamed title"); // the server's title wins
+    expect(UI.headerTitle(undefined, null, "오래된 세션 질문")).toBe("오래된 세션 질문"); // outside the 200 list
+    expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "queued", queued: true }] }, undefined)).toBe("새 세션");
+    // app.js wiring: header is synced from renderSessions() and render(state), not only from openSession()
+    const app = appSource();
+    expect(app).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*syncHeader\(\);/);
+    expect(app).toMatch(/function render\(state\) \{[\s\S]*?syncHeader\(state\);[\s\S]*?\n\}/);
+  });
+  test("2.0c: GFM tables: alignment, optional outer pipes, escaped \\|, inline markdown, cell count normalization", () => {
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(md("| 이름 | 수량 | 가격 | 메모 |\n|---|:---:|---:|:---|\n| **사과** | 3 | `1,000` | [링크](https://a.example/) |\n| 배 | 10 | 2,500 | a \\| b |")).toBe(
+      '<div class="table-wrap"><table><thead><tr><th>이름</th><th class="ta-center">수량</th><th class="ta-right">가격</th><th class="ta-left">메모</th></tr></thead>' +
+      '<tbody><tr><td><strong>사과</strong></td><td class="ta-center">3</td><td class="ta-right"><code>1,000</code></td><td class="ta-left"><a href="https://a.example/" target="_blank" rel="noopener noreferrer">링크</a></td></tr>' +
+      '<tr><td>배</td><td class="ta-center">10</td><td class="ta-right">2,500</td><td class="ta-left">a | b</td></tr></tbody></table></div>');
+    // no outer pipes, short / long rows padded / truncated to the header, escaped pipe inside code
+    expect(md("a | b\n--- | ---\n1\n1 | 2 | 3\n`x \\| y` | z")).toBe(
+      '<div class="table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td></td></tr><tr><td>1</td><td>2</td></tr><tr><td><code>x | y</code></td><td>z</td></tr></tbody></table></div>');
+    // header only; a table interrupts a paragraph and ends at a blank line / another block
+    expect(md("intro line\n| h |\n| - |\n\nafter")).toBe('<p>intro line</p><div class="table-wrap"><table><thead><tr><th>h</th></tr></thead></table></div><p>after</p>');
+    expect(md("| a | b |\n|---|---|\n| 1 | 2 |\n# Next")).toBe('<div class="table-wrap"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div><h1>Next</h1>');
+    // not tables: cell count mismatch, bad delimiter, no pipe in the header, pipes inside a code fence
+    expect(md("| a | b |\n|---|\n| 1 | 2 |")).toBe("<p>| a | b |<br></br>|---|<br></br>| 1 | 2 |</p>");
+    expect(md("| a | b |\n|-x-|---|")).toBe("<p>| a | b |<br></br>|-x-|---|</p>");
+    expect(md("a\n---")).not.toContain("table");
+    expect(md("```\n| a | b |\n|---|---|\n```")).not.toContain("<table>");
+    // literal markup in cells stays text (DOM nodes only)
+    expect(md("| x |\n|---|\n| <img src=x onerror=alert(1)> |")).toContain("<td>&lt;img src=x onerror=alert(1)></td>");
+  });
+  test("2.0c: a partially streamed table renders sanely at every prefix and ends as the full table", () => {
+    const full = "표입니다:\n\n| 항목 | 값 |\n|:--|--:|\n| **a** | 1 |\n| b | `2` |\n\n끝.";
+    for (let n = 0; n <= full.length; n++) {
+      const out = UI.renderMarkdown(fakeDoc, full.slice(0, n));
+      for (const b of out) expect(typeof (b as FakeNode).textContent).toBe("string");
+    }
+    const at = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(at("| 항목 | 값 |\n|:-")).toBe("<p>| 항목 | 값 |<br></br>|:-</p>"); // delimiter still incomplete: a paragraph, no crash
+    expect(at("| 항목 | 값 |\n|:--|--:|\n| **a")).toBe('<div class="table-wrap"><table><thead><tr><th class="ta-left">항목</th><th class="ta-right">값</th></tr></thead><tbody><tr><td class="ta-left">**a</td><td class="ta-right"></td></tr></tbody></table></div>');
+    expect(at(full)).toContain('<tr><td class="ta-left">b</td><td class="ta-right"><code>2</code></td></tr></tbody></table></div><p>끝.</p>');
+  });
+  test("2.0c: tables stay linear: 100K rows, a 1 MB row of pipes, many |/- lines without a delimiter (each < 500 ms)", () => {
+    const time = (t: string) => { const t0 = performance.now(); const b = UI.renderMarkdown(fakeDoc, t); return [performance.now() - t0, b] as const; };
+    const rows = "| a | b |\n|---|---|\n" + Array.from({ length: 100000 }, (_, i) => `| ${i} | x |`).join("\n");
+    const [ms1, b1] = time(rows);
+    expect(ms1).toBeLessThan(500);
+    const tb = ((b1[0] as FakeEl).childNodes[0] as FakeEl).childNodes[1] as FakeEl;
+    expect([b1.length, tb.nodeName, tb.childNodes.length, tb.childNodes[99999].textContent]).toEqual([1, "TBODY", 100000, "99999x"]);
+    const pipes = "|".repeat(1 << 20);
+    for (const t of [pipes, pipes + "\n|---|---|", "| a | b |\n|---|---|\n" + pipes, pipes + "\n" + "|-".repeat(1 << 19)]) {
+      const [ms, b] = time(t);
+      expect(ms).toBeLessThan(500);
+      expect(b.map((n: FakeNode) => n.textContent).join("").length).toBeGreaterThan(0);
+    }
+    const noDelim = Array.from({ length: 50000 }, (_, i) => (i % 2 ? "|-|-|-|-|x" : "| a | b | c |")).join("\n");
+    const [ms3, b3] = time(noDelim);
+    expect(ms3).toBeLessThan(500);
+    expect([b3.length, (b3[0] as FakeEl).nodeName]).toEqual([1, "P"]);
+    const dashes = Array.from({ length: 50000 }, (_, i) => (i % 2 ? "-|-|-|- -x" : "|||||||||")).join("\n");
+    const [ms4] = time(dashes);
+    expect(ms4).toBeLessThan(500);
+  });
+  test("2.0c: a fast double hash change never opens the earlier session (out-of-order list/state responses)", async () => {
+    let hash = "";
+    const deferred = () => { let resolve!: (v?: any) => void; const p = new Promise((r) => (resolve = r)); return { p, resolve }; };
+    // #10 then quickly #20: #10's list refresh resolves last
+    const list10 = deferred(), list20 = deferred();
+    hash = "10"; const r10 = UI.resolveHash("10", () => list10.p, async () => "ok", () => hash);
+    hash = "20"; const r20 = UI.resolveHash("20", () => list20.p, async () => "ok", () => hash);
+    list20.resolve(); expect(await r20).toBe("ok");
+    list10.resolve(); expect(await r10).toBe("stale");
+    // the id check (GET /state for an id outside the list) of the earlier change resolves last
+    const st1 = deferred(), st2 = deferred();
+    hash = "1"; const a = UI.resolveHash("1", async () => {}, () => st1.p, () => hash);
+    await Promise.resolve(); await Promise.resolve();
+    hash = "2"; const b = UI.resolveHash("2", async () => {}, () => st2.p, () => hash);
+    st2.resolve("ok"); st1.resolve("ok");
+    expect([await a, await b]).toEqual(["stale", "ok"]);
+    // nothing changed meanwhile: the check's own result
+    hash = "5";
+    for (const r of ["ok", "missing", "login"]) expect(await UI.resolveHash("5", async () => {}, async () => r, () => hash)).toBe(r);
+    // app.js wiring: the hashchange handler goes through resolveHash and only acts on its result
+    const app = appSource();
+    const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
+    expect(handler).toContain("resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1))");
+    expect(handler).toMatch(/if \(r === "ok"\) openSession\(h, ""\);/);
+    expect(handler).not.toMatch(/await sessionUsable/);
+  });
+  test("2.0c: a 401 from /state keeps the #hash and shows the login (both call sites)", async () => {
+    const fake = (status: number) => async () => ({ status, ok: false, json: async () => ({}) }) as any;
+    expect(await UI.checkSession("3", [], fake(401))).toEqual({ status: "login" });
+    const app = appSource();
+    const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
+    expect(usable).toContain('if (r.status === "login") { showLogin(); return "login"; }');
+    expect(usable).not.toContain("replaceState");
+    const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
+    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(usable === "missing" && current === checked\) \{[\s\S]*syncHash\(\);/); // (the dropped #id: through syncHash, Stage 2.5t)
+    const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
+    expect(handler).toMatch(/else if \(r === "login"\) current = h;/);
+    expect(handler).toMatch(/else if \(r === "missing" && current\) syncHash\(\);/); // (#current again, through syncHash: Stage 2.5t)
+    expect(app).toMatch(/if \(current && !\$\("app"\)\.hidden\) openSession\(current, ""\);/);
+  });
+  test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays linear and correct", () => {
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t);
+    const long = "https://e.example/" + "a".repeat(200000);
+    const t0 = performance.now(); const b = md("x " + long + " y"); const ms = performance.now() - t0;
+    expect(ms).toBeLessThan(500);
+    const p = b[0] as FakeEl, link = p.childNodes[1] as FakeEl;
+    expect([link.nodeName, link.attrs.href.length, link.attrs.href === long.slice(0, 8 + 2048), p.textContent === "x " + long + " y"]).toEqual(["A", 8 + 2048, true, true]); // "https://" + at most 2048
+    const many = ("https://" + "b".repeat(3000) + " ").repeat(300) + ("http://".repeat(100000));
+    const t1 = performance.now(); const b2 = md(many); const ms2 = performance.now() - t1;
+    expect(ms2).toBeLessThan(500);
+    expect((b2[0] as FakeNode).textContent).toBe(many.trimEnd());
+    // normal URLs unchanged; a quote ends a bare URL
+    const ser1 = (t: string) => md(t).map(ser).join("");
+    expect(ser1("see https://a.example/x?y=1.")).toBe('<p>see <a href="https://a.example/x?y=1" target="_blank" rel="noopener noreferrer">https://a.example/x?y=1</a>.</p>');
+    expect(ser1('src="https://a.example/i.png"')).toBe('<p>src="<a href="https://a.example/i.png" target="_blank" rel="noopener noreferrer">https://a.example/i.png</a>"</p>');
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Feature 5: syntax highlighting, folded long code blocks, the token / cost / context meter.
+describe("Feature 5: highlighting, folding, usage meter", () => {
+  const hl = (lang: string, code: string) => UI.highlight(lang, code) as [string, string][] | null;
+  const has = (segs: [string, string][] | null, cls: string, text: string) => !!segs && segs.some(([c, t]) => c === cls && t === text);
+  const joined = (segs: [string, string][] | null) => (segs ?? []).map((x) => x[1]).join("");
+
+  test("highlight: per-language samples, exact round-trip, aliases, extensions, caps", () => {
+    const ts = hl("ts", 'const a: Foo = await bar("x\\"y", `t\n${z}`) // c\n/* b */ 0x1F + 1.5e3');
+    for (const [c, t] of [["kw", "const"], ["type", "Foo"], ["kw", "await"], ["fn", "bar"], ["str", '"x\\"y"'], ["str", "`t\n${z}`"], ["com", "// c"], ["com", "/* b */"], ["num", "0x1F"], ["num", "1.5e3"]]) expect([c, t, has(ts, c, t)]).toEqual([c, t, true]);
+    const py = hl("python", 'def f(x):\n    """doc\n    """\n    return None  # hi\n@dec\nclass A: pass');
+    expect([has(py, "str", '"""doc\n    """'), has(py, "lit", "None"), has(py, "com", "# hi"), has(py, "meta", "@dec"), has(py, "kw", "def")]).toEqual([true, true, true, true, true]);
+    const sh = hl("bash", 'echo "$HOME/${X}" \'lit $x\' # c\nif [ -f a ]; then x=1; fi a#b');
+    expect([has(sh, "str", '"$HOME/${X}"'), has(sh, "str", "'lit $x'"), has(sh, "com", "# c"), has(sh, "kw", "then"), joined(sh).includes("a#b"), sh!.some(([c, t]) => c === "com" && t.includes("a#b"))]).toEqual([true, true, true, true, true, false]);
+    const rs = hl("rs", "fn f<'a>(x: &'a str) -> Option<i32> { let c = 'x'; println!(\"{}\", '\\n'); }");
+    expect([has(rs, "meta", "'a"), has(rs, "str", "'x'"), has(rs, "str", "'\\n'"), has(rs, "fn", "println"), has(rs, "type", "Option")]).toEqual([true, true, true, true, true]);
+    const js = hl("json", '{"a": 1, "b" : [true, null, "s"]}');
+    expect([has(js, "prop", '"a"'), has(js, "prop", '"b"'), has(js, "str", '"s"'), has(js, "lit", "true")]).toEqual([true, true, true, true]);
+    const ym = hl("yml", 'key: value\n- name: "x" # c\n  port: 80\nurl: http://a:b\nflag: true\nprice: $5');
+    expect([has(ym, "prop", "key"), has(ym, "prop", "name"), has(ym, "prop", "port"), has(ym, "prop", "url"), has(ym, "lit", "true"), has(ym, "com", "# c")]).toEqual([true, true, true, true, true, true]);
+    expect(ym!.filter(([c]) => c === "prop").map(([, t]) => t)).toEqual(["key", "name", "port", "url", "flag", "price"]); // "http://a:b" is no key
+    const df = hl("patch", "diff --git a b\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n ctx");
+    expect([has(df, "meta", "--- a"), has(df, "meta", "@@ -1 +1 @@"), has(df, "del", "-old"), has(df, "ins", "+new")]).toEqual([true, true, true, true]);
+    const sq = hl("sql", "SELECT a, 'x''y' FROM t where b = 1 -- c");
+    expect([has(sq, "kw", "SELECT"), has(sq, "kw", "where"), has(sq, "str", "'x''y'"), has(sq, "com", "-- c")]).toEqual([true, true, true, true]);
+    const ht = hl("html", '<!-- c --><div class="x" id=a>t &amp; <br/></div>');
+    expect([has(ht, "com", "<!-- c -->"), has(ht, "tag", "<div"), has(ht, "attr", "class"), has(ht, "str", '"x"')]).toEqual([true, true, true, true]);
+    const css = hl("scss", "@media (x) { .a:hover { color: #fff; } }");
+    expect([has(css, "kw", "@media"), has(css, "num", "#fff"), has(css, "prop", "color")]).toEqual([true, true, true]);
+    // every language round-trips exactly (the text nodes are the source)
+    const src = 'a = "b" # c\n/* d */ `e` \'f\' 1.5 $x ${y} <p q="r"> -- s\n+ t\n- u: v';
+    const src2 = "#x\n[a]\nk = 1\nt: d\n\t$(V) $@ --[[ c ]] [[s]] " + "'".repeat(3) + "x" + "'".repeat(3) + ' """y""" @z #include';
+    for (const l of ["js", "json", "py", "sh", "go", "rust", "css", "sql", "yaml", "html", "diff", "java", "kotlin", "c", "cpp", "csharp", "php", "ruby", "toml", "swift", "lua", "dockerfile", "makefile"]) {
+      expect([l, joined(hl(l, src))]).toEqual([l, src]);
+      expect([l, joined(hl(l, src2))]).toEqual([l, src2]);
+    }
+    expect(["TS", "tsx", "golang", "zsh", "yml", "svg", "patch", "jsonc"].map(UI.hlLang)).toEqual(["js", "js", "go", "sh", "yaml", "html", "diff", "json"]);
+    expect(["__proto__", "constructor", "toString", "weird", ""].map(UI.hlLang)).toEqual(["", "", "", "", ""]);
+    expect([UI.langFromPath("src/a.TS"), UI.langFromPath("Makefile"), UI.langFromPath("x.__proto__"), UI.langFromPath("a.yml")]).toEqual(["js", "makefile", "", "yaml"]);
+    expect(hl("weird", "x")).toBe(null);
+    expect(hl("js", "a".repeat(20001))).toBe(null);
+    expect(hl("js", "a\n".repeat(1000))).toBe(null); // 1001 lines
+    expect(hl("js", "a\n".repeat(999) + "a")).not.toBe(null);
+    expect(JSON.stringify(UI.splitLines([["kw", "a\nb"], ["", "c\n"]]))).toBe('[[["kw","a"]],[["kw","b"],["","c"]],[]]');
+  });
+
+  test("highlight (Stage 2.5p): java, kotlin, c, cpp, csharp, php, ruby, toml, swift, lua, dockerfile, makefile", () => {
+    const java = hl("java", '@Override public static void main(String[] a) { int x = 0x1F; System.out.println("hi"); } // c');
+    expect([has(java, "meta", "@Override"), has(java, "kw", "public"), has(java, "type", "void"), has(java, "fn", "main"), has(java, "num", "0x1F"), has(java, "str", '"hi"'), has(java, "com", "// c")]).toEqual([true, true, true, true, true, true, true]);
+    const kt = hl("kt", 'fun main() { val s: String = """a\nb"""; println(s) }');
+    expect([has(kt, "kw", "fun"), has(kt, "kw", "val"), has(kt, "type", "String"), has(kt, "str", '"""a\nb"""'), has(kt, "fn", "println")]).toEqual([true, true, true, true, true]);
+    const c = hl("c", "#include <stdio.h>\nint main(void) { char c = 'x'; return NULL; } /* b */\n  #define X 1\nx = a # b;");
+    expect([has(c, "meta", "#include <stdio.h>"), has(c, "meta", "#define X 1"), has(c, "type", "int"), has(c, "str", "'x'"), has(c, "lit", "NULL"), has(c, "com", "/* b */"), c!.some(([k, t]) => k === "meta" && t.includes("# b"))]).toEqual([true, true, true, true, true, true, false]);
+    const cpp = hl("c++", "template<typename T> class A : public B { std::vector<int> v = nullptr; };");
+    expect([has(cpp, "kw", "template"), has(cpp, "kw", "typename"), has(cpp, "type", "vector"), has(cpp, "lit", "nullptr")]).toEqual([true, true, true, true]);
+    const cs = hl("cs", '#region x\npublic class A { string s = "x"; var y = null; }');
+    expect([has(cs, "meta", "#region x"), has(cs, "kw", "class"), has(cs, "type", "string"), has(cs, "kw", "var"), has(cs, "lit", "null")]).toEqual([true, true, true, true, true]);
+    const php = hl("php", '<?php function f($a) { ECHO "x"; return NULL; } # c\n// d');
+    expect([has(php, "kw", "function"), has(php, "var", "$a"), has(php, "kw", "ECHO"), has(php, "lit", "NULL"), has(php, "com", "# c"), has(php, "com", "// d")]).toEqual([true, true, true, true, true, true]);
+    const attr = hl("php", '#[Route("/x")]\nclass A {} # c');
+    expect([has(attr, "meta", "#["), has(attr, "fn", "Route"), has(attr, "str", '"/x"'), has(attr, "kw", "class"), has(attr, "com", "# c"), attr!.some(([k, t]) => k === "com" && t.includes("Route"))]).toEqual([true, true, true, true, true, false]);
+    const rb = hl("rb", 'def f(x) @a = nil; puts "x" end # c\nclass Foo; end');
+    expect([has(rb, "kw", "def"), has(rb, "meta", "@a"), has(rb, "lit", "nil"), has(rb, "str", '"x"'), has(rb, "com", "# c"), has(rb, "type", "Foo")]).toEqual([true, true, true, true, true, true]);
+    const toml = hl("toml", '# c\n[server]\nport = 80\n"a b" = "x"\nok = true\n[[arr]]\nv = [1, 2]\nurl = "a = b"');
+    expect([has(toml, "com", "# c"), has(toml, "meta", "[server]"), has(toml, "meta", "[[arr]]"), has(toml, "prop", "port"), has(toml, "prop", '"a b"'), has(toml, "str", '"x"'), has(toml, "lit", "true"), has(toml, "num", "80")]).toEqual([true, true, true, true, true, true, true, true]);
+    expect(toml!.filter(([k]) => k === "prop").map(([, t]) => t)).toEqual(["port", '"a b"', "ok", "v", "url"]);
+    // a multi-line array's rows are not [table] headers (depth), nor is a "[" followed by more than a comment
+    const arr = hl("toml", "m = [\n  [1, 2],\n  [3]\n]\n[t] # c\n[x] = 1");
+    expect(arr!.filter(([k]) => k === "meta").map(([, t]) => t)).toEqual(["[t]"]);
+    expect([has(arr, "num", "1"), has(arr, "num", "3"), has(arr, "com", "# c")]).toEqual([true, true, true]);
+    const sw = hl("swift", '@objc func f() -> Int { let s = """\nx\n"""; return nil } // c');
+    expect([has(sw, "meta", "@objc"), has(sw, "kw", "func"), has(sw, "type", "Int"), has(sw, "str", '"""\nx\n"""'), has(sw, "lit", "nil"), has(sw, "com", "// c")]).toEqual([true, true, true, true, true, true]);
+    const lua = hl("lua", "local function f(x) --[[ block\n]] return nil end -- c\nlocal s = [[long\nstr]]");
+    expect([has(lua, "kw", "local"), has(lua, "com", "--[[ block\n]]"), has(lua, "com", "-- c"), has(lua, "str", "[[long\nstr]]"), has(lua, "lit", "nil"), has(lua, "fn", "f")]).toEqual([true, true, true, true, true, true]);
+    const dk = hl("Dockerfile", "FROM node:20 AS build\nRUN npm run build && echo $HOME ${X}\n# c\n  copy . .");
+    expect([has(dk, "kw", "FROM"), has(dk, "kw", "RUN"), has(dk, "kw", "copy"), has(dk, "var", "$HOME"), has(dk, "var", "${X}"), has(dk, "com", "# c"), has(dk, "kw", "run")]).toEqual([true, true, true, true, true, true, false]);
+    const mk = hl("make", ".PHONY: all\nCC := gcc\nall: main.o\n\t$(CC) -o $@ $^ # c\n\techo a: b\nifeq ($(X),1)\nendif");
+    expect([has(mk, "fn", ".PHONY"), has(mk, "var", "CC"), has(mk, "fn", "all"), has(mk, "var", "$(CC)"), has(mk, "var", "$@"), has(mk, "var", "$^"), has(mk, "com", "# c"), has(mk, "kw", "ifeq"), has(mk, "fn", "echo a")]).toEqual([true, true, true, true, true, true, true, true, false]);
+    const mk2 = hl("make", "export CC := gcc\noverride X = 1\nprivate Y += 2\nexport\n\texport Z=1");
+    expect([has(mk2, "kw", "export"), has(mk2, "var", "CC"), has(mk2, "kw", "override"), has(mk2, "var", "X"), has(mk2, "kw", "private"), has(mk2, "var", "Y"), mk2!.some(([k, t]) => t.includes("export CC"))]).toEqual([true, true, true, true, true, true, false]);
+    // aliases (fence infos) and paths (write cards, the file viewer): extensions and well-known file names
+    expect(["kt", "kts", "h", "c++", "cc", "hpp", "cs", "c#", "rb", "docker", "containerfile", "make", "mk", "psql", "java", "php", "toml", "swift", "lua", "dockerfile", "makefile", "sql"].map(UI.hlLang))
+      .toEqual(["kotlin", "kotlin", "c", "cpp", "cpp", "cpp", "csharp", "csharp", "ruby", "dockerfile", "dockerfile", "makefile", "makefile", "sql", "java", "php", "toml", "swift", "lua", "dockerfile", "makefile", "sql"]);
+    expect(["a/B.java", "x.kt", "m.c", "m.h", "m.cpp", "m.hxx", "P.cs", "i.php", "r.rb", "Cargo.toml", "a.swift", "a.lua", "q.sql", "/p/Dockerfile", "Dockerfile.dev", "app.dockerfile", "Containerfile", "/p/makefile", "GNUmakefile", "rules.mk", "Gemfile", "/p/Makefile.bak", "dockerfile/x"].map(UI.langFromPath))
+      .toEqual(["java", "kotlin", "c", "c", "cpp", "cpp", "csharp", "php", "ruby", "toml", "swift", "lua", "sql", "dockerfile", "dockerfile", "dockerfile", "dockerfile", "makefile", "makefile", "makefile", "ruby", "", ""]);
+  });
+
+  test("typeAhead: letters typed within TYPE_AHEAD_MS add up; a pause starts over; case-insensitive; -1 for no match", () => {
+    const names = ["Apps", "api", "build", "Bin", "docs"];
+    let s = UI.typeAhead(null, "b", 1000, names);
+    expect(s).toEqual({ text: "b", at: 1000, index: 2 });
+    s = UI.typeAhead(s, "I", 1000 + UI.TYPE_AHEAD_MS - 1, names);
+    expect([s.text, s.index]).toEqual(["bi", 3]);
+    s = UI.typeAhead(s, "x", s.at + 10, names);
+    expect([s.text, s.index]).toEqual(["bix", -1]);
+    s = UI.typeAhead(s, "a", s.at + UI.TYPE_AHEAD_MS, names); // the pause: a new search
+    expect([s.text, s.index]).toEqual(["a", 0]);
+    s = UI.typeAhead(s, "p", s.at + 100, names);
+    s = UI.typeAhead(s, "i", s.at + 100, names);
+    expect([s.text, s.index]).toEqual(["api", 1]);
+    expect(UI.typeAhead({ text: "zz", at: 5000 }, "d", 4000, names)).toEqual({ text: "d", at: 4000, index: 4 }); // a clock that went back
+    expect(UI.typeAhead(null, "a", 0, []).index).toBe(-1);
+    expect(UI.TYPE_AHEAD_MS).toBe(800);
+  });
+
+  test("highlight: pathological inputs stay linear and round-trip", () => {
+    const cases: [string, string][] = [
+      ["js", '"'.repeat(20000)], ["js", "/*".repeat(10000)], ["js", "`".repeat(20000)], ["py", "'''".repeat(6666)],
+      ["html", "<".repeat(20000)], ["html", "<a ".repeat(6666)], ["html", '<a "'.repeat(5000)], ["js", "9".repeat(20000)], ["js", "1.".repeat(10000)],
+      ["yaml", "a:".repeat(10000)], ["yaml", "a".repeat(19999) + ":"], ["yaml", ("a " + "b".repeat(50) + "\n").repeat(300)], ["yaml", "$".repeat(20000)],
+      ["yaml", "a b c d e f\n".repeat(999)], ["sh", "$".repeat(20000)], ["sh", "${".repeat(10000)], ["rust", "'".repeat(20000)],
+      ["css", "{".repeat(10000) + "a".repeat(10000)], ["css", "#".repeat(20000)], ["sql", "'".repeat(20000)], ["diff", "\n".repeat(999)],
+      ["json", '"a"' + " ".repeat(19990) + "x"], ["json", ('"a"' + " ".repeat(100)).repeat(190)], ["js", "a".repeat(20000)], ["py", "#".repeat(20000)],
+      // Stage 2.5p languages: line-start scans (C preprocessor, toml keys / tables, makefile targets) stop at the line's end
+      ["c", "#".repeat(20000)], ["c", ("#" + "a".repeat(18) + "\n").repeat(999)], ["toml", "[".repeat(20000)], ["toml", ("[" + "a".repeat(18) + "\n").repeat(999)], ["toml", "a".repeat(19999) + "="],
+      ["toml", ("a b ".repeat(4) + "\n").repeat(999)], ["toml", "'".repeat(20000)], ["makefile", "$(".repeat(10000)], ["makefile", "${".repeat(10000)], ["makefile", "a:".repeat(10000)],
+      ["makefile", ("a b ".repeat(4) + "\n").repeat(999)], ["makefile", "\t".repeat(19999) + "a"], ["makefile", ("\t".repeat(18) + "a\n").repeat(999)], ["lua", "--[[".repeat(5000)],
+      ["lua", "[[".repeat(10000)], ["lua", "-".repeat(20000)], ["dockerfile", "$".repeat(20000)], ["php", "$".repeat(20000)], ["ruby", "@".repeat(20000)],
+      ["swift", '"""'.repeat(6666)], ["kotlin", "@".repeat(20000)], ["java", '"'.repeat(20000)],
+    ];
+    let total = 0;
+    for (const [l, s] of cases) {
+      const t0 = performance.now();
+      const r = hl(l, s);
+      const ms = performance.now() - t0;
+      total += ms;
+      expect([l, s.slice(0, 6), r !== null && joined(r) === s, ms < 50]).toEqual([l, s.slice(0, 6), true, true]);
+    }
+    expect(total).toBeLessThan(200);
+    // a streaming open fence re-rendered on every tick: 20K characters of code in 200-character steps
+    const code = appSource().slice(0, 20000);
+    const t0 = performance.now();
+    for (let i = 200; i <= code.length; i += 200) UI.renderMarkdown(fakeDoc, "```ts\n" + code.slice(0, i));
+    expect(performance.now() - t0).toBeLessThan(3000);
+  }, 30000);
+
+  test("rendered code blocks: hl-* spans only, masked text stays text, unknown languages plain, no class from the input", () => {
+    const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");
+    expect(md('```js\n"[REDACTED]"\n```')).toContain('<code><span class="hl-str">"[REDACTED]"</span></code>');
+    expect(md("```weird\n<b>\n```")).toContain("<code>&lt;b></code>");
+    const all = md('```html\n<div class="hl-x evil" onclick="a">\n```\n```kw\nx\n```');
+    const classes = [...all.matchAll(/class="([^"]*)"/g)].map((m) => m[1]);
+    for (const c of classes) expect(["codeblock", "cb-head", "cb-lang", "cb-copy", "i", "hl-tag", "hl-attr", "hl-str"]).toContain(c);
+  });
+
+  test("fold: > 40 lines fold behind a button; setFold toggles; carryFold keeps an expanded block expanded", () => {
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `l${i}`).join("\n");
+    const [b41] = UI.renderMarkdown(fakeDoc, "```\n" + lines(41) + "\n```");
+    expect([b41.dataset.fold, b41.__fold.label.textContent, b41.__fold.button.getAttribute("aria-expanded"), b41.__fold.button.className]).toEqual(["closed", "전체 41줄 보기", "false", "cb-fold"]);
+    expect(b41.childNodes.length).toBe(3); // head, pre, fold button
+    const [b40] = UI.renderMarkdown(fakeDoc, "```\n" + lines(40) + "\n```");
+    expect([b40.__fold, b40.dataset.fold, b40.childNodes.length, UI.setFold(b40, true)]).toEqual([undefined, undefined, 2, false]);
+    expect(UI.setFold(b41, true)).toBe(true);
+    expect([b41.dataset.fold, b41.__fold.label.textContent, b41.__fold.button.getAttribute("aria-expanded")]).toEqual(["open", "접기", "true"]);
+    // streaming (unclosed) blocks are not folded (no 40 -> 20 line jump, progress stays visible); they fold once on close
+    const [live] = UI.renderMarkdown(fakeDoc, "```\n" + lines(50));
+    expect([live.dataset.fold, live.__fold.label.textContent]).toEqual(["open", "접기"]);
+    const [done] = UI.renderMarkdown(fakeDoc, "```\n" + lines(50) + "\n```");
+    expect(live.__src === done.__src).toBe(false);
+    UI.carryFold(live, done); // not set by hand: the closed block takes its own default
+    expect(done.dataset.fold).toBe("closed");
+    // a fold set by hand wins, open or closed, through ticks and the close
+    const [opened] = UI.renderMarkdown(fakeDoc, "```\n" + lines(50) + "\n```");
+    UI.setFold(live, true, true);
+    UI.carryFold(live, opened);
+    expect(opened.dataset.fold).toBe("open");
+    const [tick1] = UI.renderMarkdown(fakeDoc, "```\n" + lines(50));
+    UI.setFold(tick1, false, true); // the user collapsed the streaming block
+    const [tick2] = UI.renderMarkdown(fakeDoc, "```\n" + lines(51));
+    UI.carryFold(tick1, tick2);
+    expect([tick2.dataset.fold, tick2.__fold.user]).toEqual(["closed", true]);
+    const [closedNew] = UI.renderMarkdown(fakeDoc, "```\n" + lines(51) + "\n```");
+    UI.carryFold(tick2, closedNew);
+    expect(closedNew.dataset.fold).toBe("closed");
+    UI.carryFold(fakeDoc.createElement("p"), closedNew); // a non-block old node: no effect, no throw
+    expect(closedNew.dataset.fold).toBe("closed");
+  });
+
+  test("renderMarkdown with prev: unchanged code blocks are not rebuilt (no highlight per tick), the streaming one is", () => {
+    const fence = (n: number) => "```ts\n" + Array.from({ length: 30 }, (_, i) => `const v${n}_${i} = ${i};`).join("\n") + "\n```";
+    const done = [1, 2, 3, 4].map(fence).join("\n\n");
+    const first = UI.renderMarkdown(fakeDoc, done + "\n\n```ts\nlet x");
+    expect(first.map((b: any) => !!b.__same)).toEqual([false, false, false, false, false]);
+    const prev = first.map((b: any) => b.__src);
+    const next = UI.renderMarkdown(fakeDoc, done + "\n\n```ts\nlet x = 1;\n```\ntail", prev);
+    // the four finished blocks are stand-ins (same source), the closed fence and the new paragraph are built
+    expect(next.map((b: any) => !!b.__same)).toEqual([true, true, true, true, false, false]);
+    expect(next.slice(0, 4).every((b: any, i: number) => b.__src === prev[i] && b.nodeName === undefined)).toBe(true);
+    expect(next[4].className).toBe("codeblock");
+    // a shifted index (a block inserted before) is rebuilt, not mistaken for the shown one
+    const shifted = UI.renderMarkdown(fakeDoc, "intro\n\n" + done, prev);
+    expect(shifted.map((b: any) => !!b.__same)).toEqual([false, false, false, false, false]);
+    // without prev nothing changes: every block is a real node
+    expect(UI.renderMarkdown(fakeDoc, done).every((b: any) => !b.__same && b.className === "codeblock")).toBe(true);
+  });
+
+  test("write cards are highlighted by extension across lines; edit hunks are not", () => {
+    const [w] = UI.toolHunks("write", { path: "src/a.ts", content: "const s = `one\ntwo` + 1;\nx\n" });
+    expect(w.lang).toBe("js");
+    expect([w.add, w.del, w.lines.length]).toEqual([3, 0, 3]);
+    const segs = UI.hunkSegments(w);
+    expect(segs.length).toBe(w.lines.length);
+    expect(segs[1][0]).toEqual(["str", "two`"]); // the template literal opened on line 1 continues on line 2
+    expect(segs.map((l: any) => l.map((x: any) => x[1]).join(""))).toEqual(w.lines.map((l: any) => l.s));
+    expect(UI.hunkSegments(UI.toolHunks("write", { path: "README", content: "x" })[0])).toBe(null);
+    expect(UI.hunkSegments(UI.toolHunks("edit", { path: "a.ts", oldText: "a", newText: "b" })[0])).toBe(null);
+    const body = fakeDoc.createElement("span");
+    UI.appendSegs(fakeDoc, body, [["kw", "if"], ["", " <x>"], ["bogus", "y"]]);
+    expect(ser(body)).toBe('<span><span class="hl-kw">if</span> &lt;x>y</span>'); // unknown classes become text
+  });
+
+  test("summarize: usage totals (models + tools), context from the newest measured response plus estimates, thresholds", async () => {
+    const { summarize, usageSummary } = await import("../src/agent.ts");
+    const { estimateMessageTokens } = await import("@earendil-works/pi-ai/utils/estimate");
+    const usage = { input: 10, output: 5, cacheRead: 900, cacheWrite: 85, totalTokens: 1000, cost: { total: 0.5 } };
+    const tr = { role: "toolResult", toolCallId: "c", content: [{ type: "text", text: "y".repeat(400) }] };
+    const value = {
+      entries: [
+        { kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "hi" }] }] },
+        { kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "x" }], usage }] },
+        { kind: "pi.tool-result", model: [tr] },
+      ],
+      docs: {
+        "pi.agent": { model: { provider: "p", modelId: "m" } },
+        "pi.usage": { models: { "p/m": usage }, tools: { t: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { total: 0.25 } } } },
+      },
+    };
+    const est = estimateMessageTokens(tr as any);
+    expect(est).toBeGreaterThan(0);
+    const s = summarize(value, { contextWindow: (p: string, m: string) => (p === "p" && m === "m" ? 200000 : undefined) });
+    expect(s.usage).toEqual({ input: 11, output: 6, cacheRead: 900, cacheWrite: 85, cost: 0.75, context: 1000 + est, contextWindow: 200000, compactAt: 183616, compactBackgroundAt: 150848 });
+    expect(Object.values(s.usage).every((v) => typeof v === "number")).toBe(true); // numbers only, no per-model keys
+    expect(summarize(value).usage).toMatchObject({ contextWindow: 0, compactAt: 0, compactBackgroundAt: 0, context: 1000 + est });
+    // an errored response (0 usage) after the measured one is estimated, not taken as the measure
+    const errored = { role: "assistant", content: [{ type: "text", text: "z".repeat(40) }], stopReason: "error", usage: { ...usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } };
+    const v2 = { ...value, entries: [...value.entries, { kind: "pi.assistant", model: [errored] }] };
+    expect(usageSummary(v2).context).toBe(1000 + est + estimateMessageTokens(errored as any));
+    // after a compaction: a kept response from before the head marker (id <= marker id) is not the measure, only estimated
+    // (the marker's model message is a user message holding the summary, as compaction.js placeSummary writes it)
+    const summary = { role: "user", content: [{ type: "text", text: "s".repeat(200) }], timestamp: 0 };
+    const kept = { role: "assistant", content: [{ type: "text", text: "k" }], usage: { ...usage, totalTokens: 150000 } };
+    const ents = [{ id: 10, head: 3, kind: "pi.compaction", model: [summary] }, { id: 4, kind: "pi.assistant", model: [kept] }, { id: 5, kind: "pi.tool-result", model: [tr] }];
+    const estAll = (es: any[]) => es.reduce((n, e) => n + e.model.reduce((m: number, x: any) => m + estimateMessageTokens(x), 0), 0);
+    expect(usageSummary({ entries: ents }).context).toBe(estAll(ents));
+    expect(usageSummary({ entries: ents }).context).toBeLessThan(150000);
+    // a response appended after the marker measures again (and the kept one before it stays out)
+    const after = [...ents, { id: 11, kind: "pi.assistant", model: [{ ...kept, usage }] }, { id: 12, kind: "pi.tool-result", model: [tr] }];
+    expect(usageSummary({ entries: after }).context).toBe(1000 + est);
+    expect(usageSummary({})).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 });
+    // a throwing / garbage window callback and junk usage never break the state
+    expect(usageSummary(value, { contextWindow: () => NaN }).contextWindow).toBe(0);
+    expect(usageSummary({ docs: { "pi.usage": { models: { a: { input: "9", output: -1, cost: { total: Infinity } } } } } }).input).toBe(0);
+    // the existing items are unchanged by the new field
+    expect(s.items.map((i: any) => i.type)).toEqual(["user", "assistant"]);
+  });
+
+  test("meterView / fmtTokens / fmtCost", () => {
+    expect([UI.meterView(undefined), UI.meterView(null), UI.meterView({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, context: 0 })]).toEqual([null, null, null]);
+    expect([999, 1234, 9999, 10000, 12345, 999499, 1234567].map(UI.fmtTokens)).toEqual(["999", "1.2k", "10k", "10k", "12k", "999k", "1.2M"]);
+    expect([UI.fmtCost(0.0042), UI.fmtCost(1.234)]).toEqual(["$0.0042", "$1.23"]);
+    const base = { input: 1234, output: 56, cacheRead: 0, cacheWrite: 0, cost: 0, context: 1000, contextWindow: 200000, compactAt: 183616, compactBackgroundAt: 150848 };
+    const v = UI.meterView(base);
+    expect(v).toMatchObject({ text: "입력 1.2k · 출력 56", pct: 1, pctText: "1%", level: "" });
+    expect(v.title).toContain("컨텍스트 1,000 / 200,000 토큰 (1%)");
+    expect(v.title).toContain("자동 요약: 183,616 토큰부터");
+    expect(v.title).not.toContain("비용");
+    expect(UI.meterView({ ...base, cacheRead: 5000, cost: 0.0042 }).text).toBe("입력 1.2k · 출력 56 · 캐시 5k · $0.0042");
+    expect(UI.meterView({ ...base, cost: 1.23 }).title).toContain("비용 $1.23 (models.json 단가 기준)");
+    expect(UI.meterView({ ...base, context: 500 }).pctText).toBe("<1%");
+    expect(UI.meterView({ ...base, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 })).toMatchObject({ pct: null, level: "" });
+    expect(UI.meterView({ ...base, contextWindow: 0, compactAt: 0 }).title).toContain("모델 컨텍스트 크기를 모름");
+    expect(UI.meterView({ ...base, context: 150848 }).level).toBe("warn");
+    expect(UI.meterView({ ...base, context: 183616 }).level).toBe("high");
+    expect(UI.meterView({ ...base, context: 300000 }).pct).toBe(100);
+  });
+
+  test("index.html has the meter; app.css has the hl tokens in all three theme blocks", () => {
+    const html = htmlSource();
+    for (const id of ["meter", "meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(html).toContain(`id="${id}"`);
+    const css = cssSource();
+    expect((css.match(/--hl-kw:/g) ?? []).length).toBe(3);
+    expect(css).not.toMatch(/style=/);
+  });
+});
+
+
+// i18n: public/i18n.js (runtime) + public/i18n/<locale>.js (dictionaries; ko is the source). Locale list: src/static.ts.
+describe("i18n (web UI languages)", () => {
+  const dicts = (globalThis as any).PiaynLocales as Record<string, Record<string, string>>;
+  const KO = dicts.ko;
+  /** Placeholder names of a value: {name}, the variable of {x, plural, ...} and the {names} inside its forms. */
+  const placeholders = (v: string) => new Set([...v.matchAll(/\{\s*(\w+)\s*(?:,\s*plural\s*,|\})/g)].map((m) => m[1]));
+  /** Plural groups of a value: [variable, [categories]]. */
+  const plurals = (v: string) => [...v.matchAll(/\{\s*(\w+)\s*,\s*plural\s*,((?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => [m[1], [...m[2].matchAll(/(=\d+|zero|one|two|few|many|other)\s*\{/g)].map((c) => c[1])] as const);
+  const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
+
+  test("locales: one list (src/static.ts = public/i18n.js), every dictionary registered, lang.name in its own script", () => {
+    expect([...I18N_LOCALES]).toEqual(I18N.LOCALES);
+    expect(Object.keys(dicts).sort()).toEqual([...I18N_LOCALES].sort());
+    expect(I18N_LOCALES.map((l) => I18N.nameOf(l))).toEqual(["한국어", "English", "日本語", "简体中文"]);
+    expect(I18N.locale()).toBe("ko"); // the source locale under bun (no navigator.languages, no localStorage)
+  });
+
+  test("parity: every locale has exactly ko's keys (same order), string values, the same placeholders and valid plurals", () => {
+    const keys = Object.keys(KO);
+    expect(keys.length).toBeGreaterThan(200);
+    for (const l of I18N_LOCALES) {
+      const d = dicts[l];
+      expect(Object.keys(d)).toEqual(keys);
+      for (const k of keys) {
+        expect(typeof d[k]).toBe("string");
+        expect([l, k, [...placeholders(d[k])].sort()]).toEqual([l, k, [...placeholders(KO[k])].sort()]);
+        for (const [v, cats] of plurals(d[k])) {
+          expect([l, k, v, cats.includes("other")]).toEqual([l, k, v, true]);
+        }
+        expect([l, k, (d[k].match(/\{/g) ?? []).length]).toEqual([l, k, (d[k].match(/\}/g) ?? []).length]); // balanced braces
+        expect(d[k]).not.toMatch(/<[a-z/!]/i); // plain text only (values are never parsed as HTML anyway)
+      }
+    }
+    // en is a real translation: no Hangul left in it (ja / zh-CN hold English placeholders until translated)
+    for (const k of keys) if (k !== "lang.name") expect([k, /[가-힣]/.test(dicts.en[k])]).toEqual([k, false]);
+  });
+
+  test("t(): placeholders, numbers per locale, ICU-lite plurals, fallback (locale -> ko -> key)", () => {
+    expect(I18N.t("rename.failed", { error: "boom" })).toBe("이름을 바꾸지 못했어요: boom");
+    expect(I18N.t("rename.failed")).toBe("이름을 바꾸지 못했어요: {error}"); // a missing param stays visible
+    expect(I18N.t("pv.count", { count: 1234 })).toBe("모델 1,234개");
+    expect(I18N.t("no.such.key")).toBe("no.such.key");
+    expect(I18N.interpolate("{a} {b} {c}", { a: "x", b: 0 })).toBe("x 0 {c}");
+    expect(I18N.interpolate("{n, plural, =0 {none} one {# item} other {# items}}", { n: 0 })).toBe("none");
+    expect(I18N.interpolate("{n, plural, one {#} other {}}", {})).toBe(""); // no count: the other form
+    expect(I18N.interpolate("{x, plural, other {a {y} b}}", { x: 2, y: "Y" })).toBe("a Y b");
+    expect(I18N.interpolate("{unterminated", {})).toBe("{unterminated");
+    withLocale("en", () => {
+      expect(I18N.t("code.expand", { count: 1 })).toBe("Show all 1 line");
+      expect(I18N.t("code.expand", { count: 41 })).toBe("Show all 41 lines");
+      expect(I18N.t("pv.loaded", { count: 2, model: "M" })).toBe("Loaded 2 models. Default model: M");
+      expect(I18N.t("diff.more", { count: 1000 })).toBe("… 1,000 more lines");
+      // a key missing in en falls back to ko, then to the key
+      dicts.ko["test.only.ko"] = "한국어만";
+      try { expect(I18N.t("test.only.ko")).toBe("한국어만"); } finally { delete dicts.ko["test.only.ko"]; }
+      expect(I18N.t("test.only.ko")).toBe("test.only.ko");
+    });
+    withLocale("ja", () => expect(I18N.t("code.expand", { count: 1 })).toBe("全1行を表示")); // ja has only "other"
+    // linear on pathological values
+    const t0 = performance.now();
+    I18N.interpolate("{".repeat(50000) + "}".repeat(10), {});
+    I18N.interpolate("{x, plural, ".repeat(5000), { x: 1 });
+    expect(performance.now() - t0).toBeLessThan(2000);
+  });
+
+  test("locale choice: normalize / detect (ko, en, ja, zh -> zh-CN; nothing matching -> ko); setLocale ignores unknown tags", () => {
+    expect(["ko-KR", "EN-gb", "ja", "zh-TW", "zh-Hans-CN", "zh", "fr", "", undefined].map((x) => I18N.normalize(x))).toEqual(["ko", "en", "ja", "zh-CN", "zh-CN", "zh-CN", "", "", ""]);
+    expect([I18N.detect(["fr-FR", "ja-JP", "en"]), I18N.detect(["de"]), I18N.detect([]), I18N.detect(undefined)]).toEqual(["ja", "ko", "ko", "ko"]);
+    expect(I18N.setLocale("fr", { persist: false })).toBe(false);
+    expect(I18N.locale()).toBe("ko");
+  });
+
+  test("lib.js follows the locale at call time (dates via Intl, labels, error texts); ko output is unchanged", () => {
+    const now = new Date(2026, 9, 18, 9, 30).getTime();
+    const at = (...a: number[]) => new Date(...(a as [number, number, number, number, number])).getTime();
+    const sample = () => [UI.relTime(now - 10_000, now), UI.relTime(now - 5 * 60_000, now), UI.relTime(at(2026, 9, 17, 23, 20), now), UI.relTime(at(2026, 9, 3, 12, 0), now), UI.relTime(at(2025, 11, 31, 12, 0), now), UI.dayGroup(now, now), UI.sessionTitle(""), UI.toolSummary({ name: "edit", status: "error", args: {} }).verb, UI.uploadErrorText("secret"), UI.providerErrorText("unauthorized")];
+    expect(sample()).toEqual(["방금", "5분 전", "어제 오후 11:20", "10월 3일", "2025. 12. 31.", "오늘", "새 세션", "수정", "서버의 비밀 값이 들어 있어 거부됐어요", "API 키가 거부됐어요. 키를 확인하세요"]);
+    expect(withLocale("en", sample)).toEqual(["Just now", "5 minutes ago", "Yesterday 11:20 PM", "October 3", "12/31/2025", "Today", "New session", "Edit", "Refused: it contains a server secret", "The API key was rejected. Check the key"]);
+    expect(withLocale("zh-CN", () => [UI.relTime(now - 5 * 60_000, now), UI.relTime(at(2026, 9, 3, 12, 0), now)])).toEqual(["5分钟前", "10月3日"]);
+    // header titles: the "new session" text is never taken for a real title, in any language
+    expect(withLocale("en", () => UI.headerTitle({ title: "" }, { items: [] }, ""))).toBe("New session");
+    expect(UI.headerTitle({ title: "(untitled)" }, null, "kept")).toBe("kept");
+    // every error / tag code a table names has a text of its own in every locale
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      for (const c of ["too_large", "secret", "unscannable", "too_many", "too_many_attachments", "busy", "not_found", "not_plain", "bad_data", "bad_attachment", "exists", "network", "fs"]) expect([l, c, UI.uploadErrorText(c) === I18N.t("upload.failed", { detail: c }) || /^upload\./.test(UI.uploadErrorText(c))]).toEqual([l, c, false]);
+      for (const c of ["invalid_url", "key_required", "bad_key", "unreachable", "timeout", "unauthorized", "redirect", "http_error", "too_large", "bad_json", "bad_shape", "empty", "busy", "unconfigured", "managed_externally", "model_pinned", "unknown_model", "fs", "network"]) expect(UI.providerErrorText(c, "server")).not.toMatch(/^pv\.err|^server$/);
+    });
+  });
+
+  test("send / rename error codes, server chat notes and the provider fetched line are localized", () => {
+    // send-side codes have their own texts; a too_large on a send is "message too long", never "file too large"
+    expect(UI.requestErrorText("too_large", "request too large")).toBe(I18N.t("send.err.message_too_large"));
+    expect(UI.requestErrorText("message_too_large", "message too large")).not.toBe(UI.uploadErrorText("too_large"));
+    expect(withLocale("ja", () => UI.requestErrorText("queue_full", "queue full", { max: 10 }))).toContain("10");
+    expect(withLocale("en", () => UI.requestErrorText("title_too_long", "x", { max: 80 }))).toBe("The name is too long (max 80 characters)");
+    expect(UI.requestErrorText("not_found", "x")).toBe(UI.uploadErrorText("not_found")); // attachment codes keep theirs
+    expect(UI.requestErrorText("whatever", "server text")).toBe("server text");
+    expect(UI.requestErrorText("toString", "server text")).toBe("server text"); // no prototype keys
+    expect(UI.requestErrorText(undefined, "")).toBe(I18N.t("error.unknown"));
+    // project codes; params.reason (a deny code) is localized
+    expect(withLocale("en", () => UI.requestErrorText("project_in_use", "x", { active: 2, archived: 1 }))).toBe("Can't remove: it still has sessions (2 active, 1 archived)");
+    expect(withLocale("en", () => UI.requestErrorText("project_unavailable", "x", { reason: "project_missing" }))).toBe("The project folder can't be used: Folder not found");
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      for (const c of ["message_too_large", "text_required", "bad_json_body", "input_unscannable", "queue_full", "title_required", "title_too_long", "title_unscannable"]) expect([l, c, UI.requestErrorText(c, "server", { max: 1 })]).not.toEqual([l, c, "server"]);
+      for (const c of ["model_error", "aborted", "resumed", "cut_off", "compaction", "reset"]) expect([l, c, I18N.has(`note.${c}`)]).toEqual([l, c, true]);
+    });
+    // every note summarize() emits carries a code the dictionaries know
+    const agentSrc = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
+    const noteCodes = [...agentSrc.matchAll(/type: "note", code: "([a-z_]+)"/g)].map((m) => m[1]);
+    expect(noteCodes.sort()).toEqual(["aborted", "compaction", "cut_off", "model_error", "reset", "resumed", "worktree_created", "worktree_created_skipped", "worktree_removed"]);
+    for (const l of I18N_LOCALES) withLocale(l, () => { for (const c of noteCodes) expect([l, c, I18N.has(`note.${c}`)]).toEqual([l, c, true]); });
+    expect(agentSrc).not.toMatch(/type: "note", text:/);
+    // yesterday: its own wording (not "loaded Yesterday 11:20 PM"); ko text unchanged
+    const now = new Date(2026, 9, 18, 9, 30).getTime(), y = new Date(2026, 9, 17, 23, 20).getTime();
+    expect(UI.providerStatus({ modelCount: 1, fetchedAt: y }, now).meta).toBe("모델 1개 · 어제 오후 11:20에 불러옴");
+    expect(withLocale("en", () => UI.providerStatus({ modelCount: 1, fetchedAt: y }, now).meta)).toBe("1 model · loaded yesterday at 11:20 PM");
+    expect(withLocale("zh-CN", () => UI.providerStatus({ modelCount: 1, fetchedAt: new Date(2025, 11, 31).getTime() }, now).meta)).toContain("2025/12/31 加载");
+  });
+
+  test("no hardcoded Hangul outside the dictionaries (app.js, lib.js, i18n.js, theme.js, index.html, app.css; server messages English)", () => {
+    for (const f of ["public/app.js", "public/lib.js", "public/i18n.js", "public/theme.js", "public/index.html", "public/app.css", "src/server.ts", "src/provider.ts", "src/upload.ts", "src/agent.ts"]) {
+      const hits = readFileSync(join(ROOT, f), "utf8").split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l));
+      expect([f, hits]).toEqual([f, []]);
+    }
+  });
+
+  test("every key the UI names exists: data-i18n* in index.html, dotted key literals in app.js / lib.js", () => {
+    const html = htmlSource();
+    const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
+    expect(htmlKeys.length).toBeGreaterThan(50);
+    for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
+    const PREFIX = /^(login|sidebar|session|search|archived|sessions|group|time|menu|rename|archive|unarchive|delete|status|foot|model|provider|theme|topbar|pill|empty|chip|chat|queue|code|tool|diff|composer|send|stop|esc|setup|att|upload|error|meter|pv|lang|prov|flow|think|err|warn|project|picker|deny|color|settings|ctx|answer|thinking|log|export|live|note|worktree|fork|viewer|changes|cmd|plan|goal|sched)\.[\w.]+$/;
+    for (const f of ["public/app.js", "public/lib.js"]) {
+      const lits = [...readFileSync(join(ROOT, f), "utf8").matchAll(/"([a-z][\w.]*)"/g)].map((m) => m[1]).filter((x) => PREFIX.test(x));
+      expect(lits.length).toBeGreaterThan(20);
+      for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
+    }
+    // every slot a rich text names is in the HTML (pv.help.p1 keeps its <code>)
+    expect(html).toContain('<p data-i18n="pv.help.p1"><code data-slot="path">');
+  });
+
+  test("applyDom: text, attributes and slotted rich text; never HTML", () => {
+    const mk = (attrs: Record<string, string>, kids: any[] = []) => {
+      const n: any = { dataset: {} as Record<string, string>, attrs: {} as Record<string, string>, kids, textContent: "" };
+      for (const [k, v] of Object.entries(attrs)) n.dataset[k.replace(/^data-/, "").replace(/-(\w)/g, (_m: string, c: string) => c.toUpperCase())] = v;
+      n.setAttribute = (k: string, v: string) => { n.attrs[k] = v; };
+      n.querySelectorAll = (sel: string) => (sel === "[data-slot]" ? kids.filter((c) => c.dataset.slot) : []);
+      n.replaceChildren = (...parts: any[]) => { n.kids = parts; };
+      return n;
+    };
+    const code = mk({ "data-slot": "path" });
+    const p = mk({ "data-i18n": "pv.help.p1" }, [code]), b = mk({ "data-i18n": "login.submit" }), inp = mk({ "data-i18n-placeholder": "search.placeholder", "data-i18n-aria-label": "search.placeholder" });
+    const root = { querySelectorAll: (sel: string) => ({ "[data-i18n]": [p, b], "[data-i18n-placeholder]": [inp], "[data-i18n-title]": [], "[data-i18n-aria-label]": [inp] } as any)[sel] ?? [] };
+    withLocale("en", () => I18N.applyDom(root));
+    expect(b.textContent).toBe("Sign in");
+    expect(inp.attrs).toEqual({ placeholder: "Search sessions", "aria-label": "Search sessions" });
+    expect(p.kids[0]).toBe("The key is stored only in this server's ");
+    expect(p.kids[1]).toBe(code); // the <code> element itself is kept
+    expect(p.kids[2]).toStartWith(" file (mode 600)");
+    I18N.applyDom(root); // back in ko
+    expect([b.textContent, p.kids[0], p.kids[1]]).toEqual(["로그인", "키는 이 서버의 ", code]);
+  });
+
+  test("static: dictionaries and runtime are content-hashed immutable assets, in load order, with the CSP; no placeholder left", () => {
+    expect([placeholder("app.js"), placeholder("i18n/zh-CN.js"), placeholder("i18n.js")]).toEqual(["APP_JS", "I18N_ZH_CN_JS", "I18N_JS"]);
+    const serve = loadStatic(join(ROOT, "public"));
+    const get = (path: string, enc = "") => serve(new Request(`http://x${path}`, { headers: enc ? { "accept-encoding": enc } : {} }), path)!;
+    return (async () => {
+      const page = await get("/").text();
+      expect(page).not.toMatch(/\{\{|\}\}/);
+      const scripts = [...page.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
+      const order = scripts.map((u) => u.replace(/\.[0-9a-f]{12}\.js$/, ".js"));
+      expect(order).toEqual(["/assets/theme.js", ...I18N_LOCALES.map((l) => `/assets/i18n/${l}.js`), "/assets/i18n.js", "/assets/lib.js", "/assets/app.js"]);
+      for (const u of scripts) {
+        const r = get(u, "gzip");
+        expect([u, r.status, r.headers.get("content-type"), r.headers.get("cache-control"), r.headers.get("content-encoding")]).toEqual([u, 200, "text/javascript; charset=utf-8", "public, max-age=31536000, immutable", "gzip"]);
+        expect(r.headers.get("content-security-policy")).toContain("script-src 'self'");
+      }
+      const ko = await get(scripts.find((u) => u.startsWith("/assets/i18n/ko."))!).text();
+      expect(ko).toBe(readFileSync(join(ROOT, "public/i18n/ko.js"), "utf8"));
+      expect(get("/assets/i18n/ko.js")).toBeUndefined(); // only hashed names are served
+    })();
+  });
+});

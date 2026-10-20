@@ -154,7 +154,7 @@ describe("tool-call group texts and wiring", () => {
   });
 });
 
-// A tiny fake DOM (as in unit.test.ts): enough for reconcile and adoptNodes.
+// A tiny fake DOM (as tests/helpers/fakedom.ts): enough for reconcile and adoptNodes.
 class Node0 {
   parentNode: Node0 | null = null;
   childNodes: Node0[] = [];

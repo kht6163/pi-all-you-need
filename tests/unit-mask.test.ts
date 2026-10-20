@@ -1,0 +1,440 @@
+// Masking: pattern look-alikes survive the execution path byte-for-byte, execution vs display levels, model stream
+// masking (maskingModels, maskMessage, resolveHeaders), signed thinking.
+// Run: bun test tests/unit-mask.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
+// builds its own temp root, ports and sandbox).
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { maskAll, maskExec, maskExecDeep, registerSecret } from "../src/mask.ts";
+import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "../src/models.ts";
+import { createConfinedEnv } from "../src/sandbox.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { testSandbox } from "./helpers/sandbox.ts";
+
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
+// from the caller; ambient provider credentials are removed.
+cleanEnv();
+
+const tmp = tmpHome("piayn-qa-");
+// A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
+// PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
+const { home, ws, sh, sfs, sandbox } = await testSandbox(tmp);
+
+const FIXTURE = readFileSync(join(ROOT, "tests", "fixtures", "pattern-lookalikes.txt"), "utf8");
+const JWT_SAMPLE = FIXTURE.split("\n").find((l) => l.startsWith("eyJ"))!;
+
+describe("pattern look-alikes survive the execution path byte-for-byte (sk- classes, JWT, PEM fixture, AKIA, ghp_)", () => {
+  const lines = FIXTURE.split("\n").filter(Boolean);
+  test("maskExec / maskExecDeep leave every fixture line unchanged; display hides the key-shaped ones", () => {
+    expect(maskExec(FIXTURE)).toBe(FIXTURE);
+    for (const l of lines) expect(maskExec(l)).toBe(l);
+    const result = { content: [{ type: "text", text: FIXTURE }], details: { diff: FIXTURE } };
+    expect(maskExecDeep(result)).toEqual(result);
+    const shown = maskAll(FIXTURE);
+    for (const hidden of [JWT_SAMPLE, "AKIAIOSFODNN7EXAMPLE", "ghp_xxxxxxxxxxxx", "sk-proj-testfixture"]) expect(shown).not.toContain(hidden);
+    expect(shown).toContain("MIIBVAIBADANBgkqhkiG9w0"); // 1.9: PEM private-key blocks are no longer display-masked
+    for (const kept of [".sk-folding-cube", "--sk-spinner-color", "sk-video-processing"]) expect(shown).toContain(kept);
+  });
+  test("tool-call args, model text and errors keep the fixtures (maskMessage + maskingModels stream)", async () => {
+    const m: any = maskMessage({ content: [{ type: "toolCall", name: "write", arguments: { path: "f.txt", content: FIXTURE } }, { type: "text", text: FIXTURE }], errorMessage: JWT_SAMPLE } as any);
+    expect(m.content[0].arguments.content).toBe(FIXTURE);
+    expect(m.content[1].text).toBe(FIXTURE);
+    expect(m.errorMessage).toBe(JWT_SAMPLE);
+  });
+  test("write -> read -> edit (oldText = the JWT line) -> bash through the sandbox helper, with afterTool masking applied", async () => {
+    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const f = join(ws, "fixtures", "lookalikes.txt");
+    mkdirSync(dirname(f), { recursive: true });
+    const w = maskExecDeep({ path: f, content: FIXTURE }); // what the model's write args become
+    expect((await env.writeFile(w.path, w.content, ctx)).ok).toBe(true);
+    expect(readFileSync(f, "utf8")).toBe(FIXTURE);
+    const r: any = await env.readTextFile(f, ctx);
+    const seen = maskExecDeep(r.value) as string; // what the read result stored/shown to the model becomes
+    expect(seen).toBe(FIXTURE);
+    const edited = seen.replace(JWT_SAMPLE, `${JWT_SAMPLE} // checked`);
+    expect(seen.includes(JWT_SAMPLE)).toBe(true); // an edit whose oldText is the JWT line can match
+    expect((await env.writeFile(f, maskExec(edited), ctx)).ok).toBe(true);
+    expect(readFileSync(f, "utf8")).toBe(edited);
+    const out = sandbox(`cat ${JSON.stringify(f)} | sha256sum`).out;
+    const want = new Bun.CryptoHasher("sha256").update(edited).digest("hex");
+    expect(out.startsWith(want)).toBe(true);
+  });
+  test("real known secrets are still masked on the execution path", () => {
+    registerSecret("exact-exec-secret-55667788");
+    expect(maskExec(`a exact-exec-secret-55667788 b ${JWT_SAMPLE}`)).toBe(`a [REDACTED] b ${JWT_SAMPLE}`);
+  });
+});
+
+
+describe("masking levels (execution vs display)", () => {
+  const falsePositives = [
+    "const token = getToken();",
+    "password = input()",
+    "Authorization: Bearer ${t}",
+    "headers['Authorization'] = `Bearer ${token}`",
+    "export const API_KEY = process.env.API_KEY;",
+    "db_password=readFromVault('db')",
+    "curl -H \"Authorization: Bearer $TOKEN\" https://api.example.com/v1/items",
+    "config.apiKey = loadKey();",
+    "def check(password=default_password):",
+    "apiKey: process.env.OPENAI_API_KEY,",
+    "max_tokens = 4096",
+    "export GITHUB_TOKEN=$GH_TOKEN",
+    "grep -n 'token = getToken' src/*.ts; export PASSWORD=hunter22x",
+    "const password = form.password.value;",
+    "authorization = buildHeader(user)",
+    "if (pwd === confirmPwd) save();",
+  ];
+  // Code that the display level leaves alone (2.0a: there is no key=value guessing at all any more).
+  const displayKept = ["const token = getToken();", "config.apiKey = loadKey();", "def check(password=default_password):",
+    "apiKey: process.env.OPENAI_API_KEY,", "max_tokens = 4096", "export GITHUB_TOKEN=$GH_TOKEN", "const password = form.password.value;",
+    "authorization = buildHeader(user)", "if (pwd === confirmPwd) save();", "TOKEN_TTL=3600", "const author = getAuthor();"];
+  test("display level no longer swallows code punctuation", () => {
+    for (const t of displayKept) expect(maskAll(t)).toBe(t);
+    expect(maskAll("export PASSWORD=hunter22x")).toBe("export PASSWORD=hunter22x"); // 2.0a: no name-based guessing
+  });
+  test("execution level leaves code verbatim (no heuristics)", () => {
+    for (const t of falsePositives) expect(maskExec(t)).toBe(t);
+  });
+  test("execution level masks exact known secrets only; vendor-shaped strings are left to the display level", () => {
+    registerSecret("exact-exec-secret-55667788");
+    const vendor = `sk-ant-api03-${"A".repeat(30)} ghp_${"b".repeat(36)} AKIA${"C".repeat(16)} xoxb-1234567890-abcdef`;
+    expect(maskExec(`a exact-exec-secret-55667788 b ${vendor}`)).toBe(`a [REDACTED] b ${vendor}`);
+    const shown = maskAll(vendor);
+    for (const x of ["AAAAAAAAAA", "bbbbbbbbbb", "CCCCCCCCCC", "xoxb-1234567890"]) expect(shown).not.toContain(x);
+  });
+  test("display level additionally masks Bearer credentials (but no key=value guessing)", () => {
+    expect(maskAll('const token = "hunter2hunter2";')).toBe('const token = "hunter2hunter2";');
+    expect(maskAll("Authorization: Bearer abcdefghijklmnopqrstu")).not.toContain("abcdefghijklmnopqrstu");
+  });
+  test("tool-call arguments persisted/executed keep code verbatim; only a known secret in them is masked", () => {
+    const content = falsePositives.join("\n");
+    const m: any = maskMessage({ content: [{ type: "toolCall", name: "write", arguments: { path: "a.ts", content } }] } as any);
+    expect(m.content[0].arguments.content).toBe(content);
+    const k: any = maskMessage({ content: [{ type: "toolCall", arguments: { content: `key = "sk-ant-api03-${"Z".repeat(30)}" exact-exec-secret-55667788` } }] } as any);
+    expect(k.content[0].arguments.content).toBe(`key = "sk-ant-api03-${"Z".repeat(30)}" [REDACTED]`);
+    expect(k.content[0].piaynSecretRefused).toBe(true); // agent.ts beforeTool refuses this call
+    expect(m.content[0].piaynSecretRefused).toBeUndefined();
+  });
+  test("signed thinking is kept verbatim (signature intact); an exact known secret drops the signature and is masked", () => {
+    const signed: any = { type: "thinking", thinking: "maybe password = input() and token = abc123456789", thinkingSignature: "SIG123" };
+    const a: any = maskMessage({ content: [signed] } as any);
+    expect(a.content[0]).toEqual(signed);
+    registerSecret("thinking-known-secret-99887766");
+    const leaked: any = { type: "thinking", thinking: "the key is thinking-known-secret-99887766", thinkingSignature: "SIG456" };
+    const b: any = maskMessage({ content: [leaked] } as any);
+    expect(b.content[0].thinking).not.toContain("thinking-known-secret");
+    expect(b.content[0].thinkingSignature).toBeUndefined();
+  });
+  test("after a signature is dropped, the next request in that tool loop runs with thinking off (no Anthropic 400)", () => {
+    registerSecret("thinking-known-secret-99887766");
+    const leaked: any = maskMessage({ role: "assistant", content: [{ type: "thinking", thinking: "the key is thinking-known-secret-99887766", thinkingSignature: "SIG" }, { type: "toolCall", id: "t1", name: "bash", arguments: { command: "ls" } }] } as any);
+    const signed = { role: "assistant", content: [{ type: "thinking", thinking: "plan", thinkingSignature: "SIG" }, { type: "toolCall", id: "t0", name: "bash", arguments: {} }] };
+    const user = { role: "user", content: "go" };
+    const tr = (id: string) => ({ role: "toolResult", toolCallId: id, content: [{ type: "text", text: "ok" }] });
+    const calls: any[] = [];
+    const wrapped: any = maskingModels({ streamSimple: (...a: any[]) => { calls.push(a); return { async *[Symbol.asyncIterator]() {}, result: async () => ({ role: "assistant", content: [], stopReason: "stop" }) }; } });
+    const anthropic = { id: "claude-x", api: "anthropic-messages", reasoning: true };
+    const opts = { reasoning: "high", maxTokens: 1000 };
+    wrapped.streamSimple(anthropic, { messages: [user, leaked, tr("t1")] }, opts);           // loop with the unsigned block
+    wrapped.streamSimple(anthropic, { messages: [user, signed, tr("t0")] }, opts);           // normal signed loop
+    wrapped.streamSimple(anthropic, { messages: [user, leaked, tr("t1"), { role: "assistant", content: [{ type: "text", text: "done" }] }, { role: "user", content: "next" }] }, opts); // new user turn
+    wrapped.streamSimple({ ...anthropic, api: "openai-completions" }, { messages: [user, leaked, tr("t1")] }, opts); // other APIs untouched
+    expect(calls.map((c) => c[2].reasoning)).toEqual([undefined, "high", "high", "high"]);
+    expect(calls[0][2].maxTokens).toBe(1000);
+    expect(needsThinkingOff({ messages: [user, leaked] })).toBe(true);
+    // a user steer inserted after the tool result does not end the tool loop: the guard stays on
+    const steer = { role: "user", content: "also check the tests" };
+    expect(needsThinkingOff({ messages: [user, leaked, tr("t1"), steer] })).toBe(true);
+    expect(needsThinkingOff({ messages: [user, leaked, tr("t1"), steer, { role: "assistant", content: [{ type: "toolCall", id: "t2", name: "bash", arguments: {} }] }, tr("t2")] })).toBe(true);
+    wrapped.streamSimple(anthropic, { messages: [user, leaked, tr("t1"), steer] }, opts);
+    expect(calls.at(-1)[2].reasoning).toBeUndefined();
+    // the loop ends with an assistant message without a tool call; a new turn starts clean
+    expect(needsThinkingOff({ messages: [user, leaked, tr("t1"), steer, { role: "assistant", content: [{ type: "text", text: "done" }] }, { role: "user", content: "next" }] })).toBe(false);
+    // stream() (non-simple) gets thinkingEnabled: false instead
+    const c2: any[] = [];
+    const w2: any = maskingModels({ stream: (...a: any[]) => { c2.push(a); return { async *[Symbol.asyncIterator]() {}, result: async () => ({ role: "assistant", content: [] }) }; } });
+    w2.stream(anthropic, { messages: [user, leaked, tr("t1")] }, { thinkingEnabled: true });
+    expect(c2[0][2].thinkingEnabled).toBe(false);
+  });
+  test("a model stream that throws propagates as an error result (not swallowed)", async () => {
+    const wrapped: any = maskingModels({ streamSimple: () => ({ async *[Symbol.asyncIterator]() { yield { type: "start", partial: { role: "assistant", content: [] } }; throw new Error("upstream broke sk-ant-api03-" + "Q".repeat(30)); }, result: async () => { throw new Error("x"); } }) });
+    const s = wrapped.streamSimple();
+    const events: any[] = [];
+    for await (const e of s) events.push(e);
+    const r = await s.result();
+    expect(events.at(-1).type).toBe("error");
+    expect(r.stopReason).toBe("error");
+    expect(r.errorMessage).toContain("upstream broke");
+    expect(r.errorMessage).toContain("QQQQQQQQ"); // vendor-shaped text is kept on the execution path (display masks it)
+  });
+});
+
+
+describe("masking", () => {
+  test("PWD/OLDPWD and db_password=... are shown as is (2.0a: no key=value guessing)", () => {
+    expect(maskAll("PWD=/home/x/ws OLDPWD=/tmp")).toBe("PWD=/home/x/ws OLDPWD=/tmp");
+    expect(maskAll("db_password=hunter2xyz")).toBe("db_password=hunter2xyz");
+  });
+  test("streaming partials hold back the tail; a secret split across chunks never shows up", async () => {
+    registerSecret("exact-stream-secret-0987654321");
+    const { StreamMasker } = await import("../src/mask.ts");
+    const text = `${"a ".repeat(80)}exact-stream-secret-0987654321 and more ${"z ".repeat(80)}`;
+    for (const size of [1, 3, 7, 50]) {
+      let out = "";
+      const m = new StreamMasker((t) => { out += t; expect(t).not.toContain("exact-stream"); });
+      for (let i = 0; i < text.length; i += size) m.push(text.slice(i, i + size));
+      m.flush();
+      expect(out).not.toContain("exact-stream-secret");
+      expect(out.length).toBeGreaterThan(300);
+    }
+  });
+  test("maskingModels: every streamed partial and the final result are masked (what pi-durable persists)", async () => {
+    registerSecret("model-echo-secret-1122334455");
+    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
+    const full = `start ${"x ".repeat(70)}model-echo-secret-1122334455 ${"y ".repeat(70)}`;
+    const fake = {
+      streamSimple: () => {
+        const s = createAssistantMessageEventStream();
+        (async () => {
+          let acc = "";
+          for (const ch of full.match(/.{1,5}/gs)!) {
+            acc += ch;
+            s.push({ type: "text_delta", contentIndex: 0, delta: ch, partial: { role: "assistant", content: [{ type: "text", text: acc }] } } as any);
+            await Bun.sleep(0);
+          }
+          const message: any = { role: "assistant", content: [{ type: "text", text: full }], stopReason: "stop" };
+          s.push({ type: "done", reason: "stop", message } as any);
+          s.end(message);
+        })();
+        return s;
+      },
+    };
+    const wrapped: any = maskingModels(fake);
+    const stream = wrapped.streamSimple();
+    let partials = 0;
+    for await (const e of stream) {
+      const t = JSON.stringify(e);
+      expect(t).not.toContain("model-echo-secret");
+      partials++;
+    }
+    const result = await stream.result();
+    expect(JSON.stringify(result)).not.toContain("model-echo-secret");
+    expect(JSON.stringify(result)).toContain("[REDACTED]");
+    expect(partials).toBeGreaterThan(10);
+    expect(JSON.stringify(maskMessage({ content: [{ type: "toolCall", arguments: { command: "echo model-echo-secret-1122334455" } }] } as any))).not.toContain("model-echo");
+  });
+  test("models.json headers: literal secrets refused, $ENV references resolved and registered", () => {
+    expect(() => resolveHeaders({ Authorization: "Bearer abcdefghijklmnop123" }, "provider")).toThrow(/looks secret/);
+    expect(() => resolveHeaders({ "X-Api-Key": "whatever-value" }, "provider")).toThrow(/looks secret/);
+    expect(() => resolveHeaders({ "X-Custom": "sk-ant-api03-abcdefghijklmnopqrstuvwxyz" }, "provider")).toThrow(/looks secret/);
+    expect(resolveHeaders({ "X-Title": "piayn" }, "provider")).toEqual({ "X-Title": "piayn" });
+    process.env.PIAYN_TEST_HEADER_SECRET = "header-secret-value-5566778899";
+    expect(resolveHeaders({ Authorization: "$PIAYN_TEST_HEADER_SECRET" }, "provider")).toEqual({ Authorization: "header-secret-value-5566778899" });
+    expect(maskAll("x header-secret-value-5566778899 y")).not.toContain("header-secret");
+    expect(() => resolveHeaders({ Authorization: "$PIAYN_UNSET_VAR_XYZ" }, "provider")).toThrow(/not set/);
+  });
+  test("maskSecrets patterns + exact known secret", () => {
+    registerSecret("my-exact-secret-value-123");
+    const out = maskAll("a my-exact-secret-value-123 b OPENAI_API_KEY=abcdef123456 Authorization: Bearer abcdefghijklmnopq sk-ant-api03-abcdefghijklmnopqrstu");
+    expect(out).not.toContain("my-exact-secret-value-123");
+    expect(out).toContain("OPENAI_API_KEY=abcdef123456"); // 2.0a: a name alone never masks a value
+    expect(out).not.toContain("abcdefghijklmnopq");
+    expect(out).not.toContain("sk-ant-");
+  });
+  test("the secret check walks every string in tool arguments (a secret with \" or \\ is caught)", async () => {
+    const { containsKnownSecret, containsKnownSecretDeep } = await import("../src/mask.ts");
+    const odd = 'quo"te\\back\\slash-secret-7788';
+    expect(registerSecret(odd)).toBe(true);
+    const args = { path: "a.txt", content: `x = "${odd}"`, edits: [{ oldText: "a", newText: [odd] }] };
+    expect(containsKnownSecret(JSON.stringify(args))).toBe(false); // why stringify was wrong: the JSON text escapes " and \
+    expect(containsKnownSecretDeep(args)).toBe(true);
+    expect(containsKnownSecretDeep({ edits: [{ newText: odd }] })).toBe(true);
+    const m: any = maskMessage({ content: [{ type: "toolCall", name: "write", arguments: args }] } as any);
+    expect(m.content[0].piaynSecretRefused).toBe(true);
+    expect(JSON.stringify(m)).not.toContain("slash-secret");
+  });
+  test("exact-value masking needs >= 16 characters; shorter values only produce a startup warning (no value)", async () => {
+    const { takeShortSecretWarnings, MIN_SECRET_LENGTH } = await import("../src/mask.ts");
+    expect(MIN_SECRET_LENGTH).toBe(16);
+    takeShortSecretWarnings();
+    expect(registerSecret("short-val-15chr", "header X-Short ($SHORT_VAR)")).toBe(false); // 15 characters
+    expect(registerSecret("exactly-16-chars")).toBe(true);
+    expect(maskExec("a short-val-15chr b exactly-16-chars c")).toBe("a short-val-15chr b [REDACTED] c");
+    const w = takeShortSecretWarnings();
+    expect(w).toEqual(["header X-Short ($SHORT_VAR)"]);
+    expect(w.join(" ")).not.toContain("short-val-15chr");
+    expect(takeShortSecretWarnings()).toEqual([]);
+    // resolveHeaders labels the env reference, never the value
+    process.env.PIAYN_TEST_SHORT_HDR = "tiny-value";
+    resolveHeaders({ "X-Tiny": "$PIAYN_TEST_SHORT_HDR" }, "provider");
+    expect(takeShortSecretWarnings()).toEqual(["provider header X-Tiny ($PIAYN_TEST_SHORT_HDR)"]);
+    delete process.env.PIAYN_TEST_SHORT_HDR;
+  });
+  test("login token: found by sha256 sliding window, also glued to base64url text; only a real hash match masks", async () => {
+    const { setTokenHashSource, containsKnownSecret, findLoginTokens } = await import("../src/mask.ts");
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const dir = join(tmp, "tokhash");
+    mkdirSync(dir, { recursive: true });
+    createToken(dir);
+    const auth = new Auth(dir, 0); // no rate limit: every case rotates the token
+    setTokenHashSource(() => auth.currentTokenHash());
+    // every case uses a NEW token, so only the hash comparison can find it (a found token is remembered afterwards)
+    const fresh = async () => { await Bun.sleep(5); return createToken(dir); };
+    try {
+      let t = await fresh();
+      expect(maskExec(`login ${t} done`)).toBe("login [REDACTED] done");
+      t = await fresh();
+      expect(maskExec(`abc${t}def`)).toBe("abc[REDACTED]def"); // glued on both sides (QA r5)
+      t = await fresh();
+      expect(maskExec(`abc${t}`)).toBe("abc[REDACTED]");
+      t = await fresh();
+      expect(maskExec(`${t}-tail_x`)).toBe("[REDACTED]-tail_x");
+      t = await fresh();
+      const longRun = `${"Zq9_".repeat(500)}${t}${"-x7Y".repeat(500)}`; // inside a 4043-char base64url run
+      expect(maskExec(longRun)).toBe(`${"Zq9_".repeat(500)}[REDACTED]${"-x7Y".repeat(500)}`);
+      t = await fresh();
+      expect(maskExec(`${t}${t}`)).toBe("[REDACTED][REDACTED]");
+      t = await fresh();
+      expect(containsKnownSecret(`echo x${t}y`)).toBe(true);
+      t = await fresh();
+      expect(maskMessage({ content: [{ type: "toolCall", name: "bash", arguments: { command: `echo ${t}` } }] } as any).content[0].piaynSecretRefused).toBe(true);
+      // look-alikes (same shape, same alphabet) are untouched on the execution path
+      const look = ["A".repeat(43), "A".repeat(200), `x${"Q".repeat(43)}y`, "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLXNpZ25hdHVyZS1zaWc"];
+      for (const l of look) expect(maskExec(l)).toBe(l);
+      // runs of any length are scanned (no run cap since 1.6; only the hash budget bounds a call)
+      t = await fresh();
+      expect(findLoginTokens(`${"a".repeat(9000)}${t}`)).toEqual([[9000, 9043]]);
+    } finally {
+      setTokenHashSource(undefined);
+    }
+  });
+  test("login token: 0 false positives on a large random base64url corpus; throughput and 10 MiB worst cases", async () => {
+    const { setTokenHashSource, findLoginTokens, scanLoginTokens, setMaskLog, TOKEN_SCAN_BUDGET, UNSCANNED } = await import("../src/mask.ts");
+    const { randomBytes, createHash } = await import("node:crypto");
+    const hash = createHash("sha256").update(randomBytes(32).toString("base64url")).digest(); // token never appears
+    setTokenHashSource(() => hash);
+    setMaskLog(() => {});
+    try {
+      // corpus: 20 MiB of random base64url split into runs of random length 43..20000 (all scanned)
+      const runs: string[] = [];
+      let total = 0;
+      while (total < 20 * 1024 * 1024) {
+        const len = 43 + Math.floor(Math.random() * (20000 - 43));
+        runs.push(randomBytes(Math.ceil(len * 0.75) + 3).toString("base64url").slice(0, len));
+        total += len + 1;
+      }
+      const corpus = runs.join(" ");
+      let windows = 0;
+      for (const r of runs) windows += r.length - 42;
+      let t0 = performance.now();
+      let fp = 0;
+      for (let i = 0; i < corpus.length; i += 4 * 1024 * 1024) fp += findLoginTokens(corpus.slice(i, i + 4 * 1024 * 1024)).length;
+      const corpusMs = performance.now() - t0;
+      // worst cases at 10 MiB: (a) one random run, (b) random 8 KB runs, (c) runs made only of prefilter-passing
+      // characters (every window hashed). The budget bounds each call; past it the scan reports where it stopped.
+      const ten = 10 * 1024 * 1024;
+      const timed = (label: string, text: string) => { const t = performance.now(); const r = scanLoginTokens(text); const ms = performance.now() - t; return { label, ms: Math.round(ms), found: r.found.length, unscannedFrom: r.unscannedFrom }; };
+      const bigRun = randomBytes(Math.ceil(ten * 0.75)).toString("base64url").slice(0, ten);
+      const capRuns: string[] = []; let n = 0;
+      while (n < ten) { const r = randomBytes(6147).toString("base64url").slice(0, 8192); capRuns.push(r); n += r.length + 1; }
+      const adv: string[] = []; n = 0;
+      const alpha = "AEQgw048"; // all can end a token: every window is hashed
+      while (n < ten) { let r = ""; for (let i = 0; i < 8192; i++) r += alpha[(i * 7 + (n % 13)) & 3]; adv.push(r); n += r.length + 1; }
+      const res = [timed("10MiB single run", bigRun), timed("10MiB random 8K runs", capRuns.join(" ")), timed("10MiB adversarial 8K runs", adv.join(" "))];
+      t0 = performance.now();
+      const masked = maskExec(adv.join(" "));
+      const maskMs = Math.round(performance.now() - t0);
+      console.log(`token scan: no run cap, budget=${TOKEN_SCAN_BUDGET}; random corpus ${(corpus.length / 1048576).toFixed(1)} MiB, ${windows} windows, false positives=${fp}, ${Math.round(corpusMs)} ms (${(corpus.length / 1048576 / (corpusMs / 1000)).toFixed(0)} MiB/s); ${JSON.stringify(res)}; maskExec(10MiB adversarial)=${maskMs} ms, ${masked.split(UNSCANNED).length - 1} runs [UNSCANNED]`);
+      expect(fp).toBe(0);
+      for (const r of res) { expect(r.found).toBe(0); expect(r.ms).toBeLessThan(1000); expect(r.unscannedFrom).toBeGreaterThan(0); } // all exceed the budget
+      expect(maskMs).toBeLessThan(1500);
+      expect(masked.startsWith(adv[0]!)).toBe(true); // scanned part kept as is; the rest is fail-closed
+      expect(masked).toContain(UNSCANNED);
+    } finally {
+      setTokenHashSource(undefined);
+      setMaskLog(undefined);
+    }
+  }, 120000);
+  test("login token split across streaming chunks never shows up in a partial (hold-back keeps base64url runs whole)", async () => {
+    const { setTokenHashSource, StreamMasker } = await import("../src/mask.ts");
+    const { createToken, Auth } = await import("../src/auth.ts");
+    const dir = join(tmp, "tokstream");
+    mkdirSync(dir, { recursive: true });
+    const auth = new Auth(dir, 0);
+    setTokenHashSource(() => auth.currentTokenHash());
+    try {
+      for (const size of [1, 5, 17, 60]) {
+        await Bun.sleep(5);
+        const t = createToken(dir);
+        const text = `${"w ".repeat(90)}abc${t}def and ${"z ".repeat(90)}`;
+        let out = "";
+        const m = new StreamMasker((x) => { out += x; expect(x).not.toContain(t.slice(0, 20)); });
+        for (let i = 0; i < text.length; i += size) m.push(text.slice(i, i + size));
+        m.flush();
+        expect(out).toContain("abc[REDACTED]def");
+        // model partials: maskedStreamingPrefix of every growing prefix
+        await Bun.sleep(5);
+        const t2 = createToken(dir);
+        const text2 = `${"v ".repeat(90)}q${t2}r ${"y ".repeat(90)}`;
+        const { maskedStreamingPrefix } = await import("../src/mask.ts");
+        for (let i = 1; i <= text2.length; i += size) expect(maskedStreamingPrefix(text2.slice(0, i))).not.toContain(t2.slice(0, 20));
+        expect(maskExec(text2)).toContain("q[REDACTED]r");
+      }
+    } finally {
+      setTokenHashSource(undefined);
+    }
+  }, 30000);
+  test("streaming partials: thinking held back, tool arguments empty until the call is complete; final exact-masked", async () => {
+    registerSecret("partial-stream-secret-246813579");
+    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
+    const secret = "partial-stream-secret-246813579";
+    const think = `plan ${"p ".repeat(70)}${secret} more ${"q ".repeat(70)}`;
+    const argsJson = JSON.stringify({ command: `echo ${secret}` });
+    const fake = {
+      streamSimple: () => {
+        const s = createAssistantMessageEventStream();
+        (async () => {
+          let t = "";
+          for (const ch of think.match(/.{1,4}/gs)!) {
+            t += ch;
+            s.push({ type: "thinking_delta", contentIndex: 0, delta: ch, partial: { role: "assistant", content: [{ type: "thinking", thinking: t }] } } as any);
+            await Bun.sleep(0);
+          }
+          const thinking = { type: "thinking", thinking: think, thinkingSignature: "SIG" };
+          let j = "";
+          for (const ch of argsJson.match(/.{1,3}/gs)!) {
+            j += ch;
+            let parsed: any = {};
+            try { parsed = JSON.parse(j); } catch { const m = /"command":"([^"]*)/.exec(j); if (m) parsed = { command: m[1] }; }
+            s.push({ type: "toolcall_delta", contentIndex: 1, delta: ch, partial: { role: "assistant", content: [thinking, { type: "toolCall", id: "c1", name: "bash", arguments: parsed }] } } as any);
+            await Bun.sleep(0);
+          }
+          const call = { type: "toolCall", id: "c1", name: "bash", arguments: JSON.parse(argsJson) };
+          s.push({ type: "toolcall_end", contentIndex: 1, toolCall: call, partial: { role: "assistant", content: [thinking, call] } } as any);
+          const message: any = { role: "assistant", content: [thinking, call], stopReason: "toolUse" };
+          s.push({ type: "done", reason: "toolUse", message } as any);
+          s.end(message);
+        })();
+        return s;
+      },
+    };
+    const stream = (maskingModels(fake) as any).streamSimple();
+    let thinkingShown = 0, argsSeen = 0;
+    const prefix = secret.slice(0, 12);
+    for await (const e of stream) {
+      const t = JSON.stringify(e);
+      expect(t).not.toContain(prefix); // not even a prefix of the secret
+      if (e.type === "thinking_delta" && e.partial.content[0].thinking.length) thinkingShown++;
+      if (e.type === "toolcall_delta") expect(e.partial.content[1].arguments).toEqual({});
+      if (e.type === "toolcall_end") { argsSeen++; expect(e.partial.content[1].arguments.command).toBe("echo [REDACTED]"); }
+    }
+    const r: any = await stream.result();
+    expect(JSON.stringify(r)).not.toContain(prefix);
+    expect(r.content[1].arguments.command).toBe("echo [REDACTED]");
+    expect(r.content[1].piaynSecretRefused).toBe(true);
+    expect(thinkingShown).toBeGreaterThan(5); // the safe prefix still streams
+    expect(argsSeen).toBe(1);
+  });
+});

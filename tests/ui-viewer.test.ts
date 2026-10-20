@@ -14,7 +14,7 @@ const UI = (globalThis as any).PiaynLib;
 const I18N = (globalThis as any).PiaynI18n;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
-// a minimal DOM for renderMarkdown (as tests/unit.test.ts)
+// a minimal DOM for renderMarkdown (as tests/helpers/fakedom.ts)
 class N { childNodes: N[] = []; parentNode: N | null = null; attrs: Record<string, string> = {}; dataset: Record<string, string> = {}; className = ""; data = "";
   constructor(public nodeName: string, text = "") { this.data = text; }
   appendChild(n: N) { n.parentNode = this; this.childNodes.push(n); return n; }
