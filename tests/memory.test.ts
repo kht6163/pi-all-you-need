@@ -239,12 +239,12 @@ describe("over HTTP (stub server)", () => {
     expect(t.status).toBe("done");
     expect(JSON.stringify(t)).toContain("Proposed [1]");
     expect(await notes()).toEqual([{ id: 1, text: "Run the tests with bun test.", status: "pending", by: "agent", createdAt: expect.any(Number), session: String(sid) }]);
-    expect((await c.get(`/api/sessions/${sid}/state`)).j.memory).toEqual({ projectId: TEST_PROJECT, pending: 1, approved: 0 });
+    expect((await c.get(`/api/sessions/${sid}/state`)).j.memory).toEqual({ projectId: TEST_PROJECT, pending: 1, approved: 0, rev: expect.any(Number) });
     expect(await section(sid)).toBe("memory=(none)");
     let r = await c.post(`/api/memory/${TEST_PROJECT}/1`, { action: "approve" });
     expect([r.status, r.j.ok, r.j.note.status, r.j.enabled, r.j.limits]).toEqual([200, true, "approved", true, { text: MAX_NOTE, approved: MAX_APPROVED, pending: MAX_PENDING }]);
     expect(await section(sid)).toContain("- [1] Run the tests with bun test.");
-    expect((await c.get(`/api/sessions/${sid}/state`)).j.memory).toEqual({ projectId: TEST_PROJECT, pending: 0, approved: 1 });
+    expect((await c.get(`/api/sessions/${sid}/state`)).j.memory).toEqual({ projectId: TEST_PROJECT, pending: 0, approved: 1, rev: expect.any(Number) });
     // edit an approved note; a second proposal approved with the owner's edit; a third rejected; the owner's own note
     r = await c.post(`/api/memory/${TEST_PROJECT}/1`, { action: "edit", text: "Run the tests with `bun test` (not npm)." });
     expect(r.j.note.text).toBe("Run the tests with `bun test` (not npm).");

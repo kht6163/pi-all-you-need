@@ -544,6 +544,29 @@
     "err.too_many_memories": "A project keeps {max} approved notes at most. Delete one first.",
     "err.too_many_proposals": "{max} proposals are already waiting.",
     "err.memory_exists": "The project has this note already.",
+    // Stage 3.2f: changes proposed to notes in force (the tab), the part of the agent's remember card under the call
+    "mem.change.update": "New text proposed for note [{id}]",
+    "mem.change.remove": "Forgetting note [{id}] proposed",
+    "mem.change.removed": "Removed. Sessions of this project no longer get it.",
+    "mem.call.add": "The agent proposes this note for the project's later sessions:",
+    "mem.call.update": "The agent proposes new text for note [{id}] (the old text stays in force until you approve):",
+    "mem.call.remove": "The agent proposes forgetting note [{id}] (it stays in force until you approve):",
+    "mem.call.approved": "Approved: later sessions of this project get this note.",
+    "mem.call.edited": "Approved with your edits:",
+    "mem.call.applied": "Approved: the note has the new text.",
+    "mem.call.removed": "Removed from memory.",
+    "mem.call.kept": "Not applied: the note stays as it is.",
+    "mem.call.replaced": "A newer proposal for this note took its place.",
+    "mem.call.gone": "Rejected, or no longer in memory.",
+    "mem.call.badge.waiting": "Waiting", // SHORT
+    "mem.call.badge.approved": "Approved", // SHORT
+    "mem.call.badge.edited": "Approved, edited", // SHORT
+    "mem.call.badge.applied": "Applied", // SHORT
+    "mem.call.badge.removed": "Removed", // SHORT
+    "mem.call.badge.kept": "Not applied", // SHORT
+    "mem.call.badge.replaced": "Replaced", // SHORT
+    "mem.call.badge.gone": "Not in memory", // SHORT
+    "err.memory_changed": "This note changed since you looked. Check it again.",
 
     // ---- meter
     // usage meter (top bar)

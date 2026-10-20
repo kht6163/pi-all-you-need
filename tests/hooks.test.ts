@@ -261,6 +261,7 @@ describe("app.js registrations", () => {
       state: ["", "state"], sessionOpen: ["", "id", "sid"], relocalize: [""], launcher: ["", "L"],
       sessionMenu: ["", "menu", "menu, s"], headMenu: ["", "menu", "menu, p"], submit: ["", "{ value }", "{ value, full }"],
       sessionForget: ["", "id", "sid"], sessionClose: ["", "id", "sid"],
+      toolCard: ["", "n", "n, item", "n, item, body"], // (Stage 3.2f)
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());

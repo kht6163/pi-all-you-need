@@ -544,6 +544,29 @@
     "err.too_many_memories": "承認済みのメモはプロジェクトごとに {max} 件までです。先に 1 件削除してください。",
     "err.too_many_proposals": "提案がすでに {max} 件待っています。",
     "err.memory_exists": "プロジェクトに同じメモがすでにあります。",
+    // Stage 3.2f: changes proposed to notes in force (the tab), the part of the agent's remember card under the call
+    "mem.change.update": "メモ [{id}] の新しい内容の提案",
+    "mem.change.remove": "メモ [{id}] の削除の提案",
+    "mem.change.removed": "削除しました。このプロジェクトのセッションはこのメモを受け取らなくなります。",
+    "mem.call.add": "エージェントがこのプロジェクトの今後のセッション向けにこのメモを提案しています:",
+    "mem.call.update": "エージェントがメモ [{id}] の新しい内容を提案しています(承認するまで今の内容が有効です):",
+    "mem.call.remove": "エージェントがメモ [{id}] の削除を提案しています(承認するまで有効です):",
+    "mem.call.approved": "承認しました。このプロジェクトの今後のセッションがこのメモを受け取ります。",
+    "mem.call.edited": "編集して承認しました:",
+    "mem.call.applied": "承認しました。メモは新しい内容になりました。",
+    "mem.call.removed": "メモリから削除しました。",
+    "mem.call.kept": "反映されていません。メモはそのままです。",
+    "mem.call.replaced": "このメモへの新しい提案に置き換わりました。",
+    "mem.call.gone": "却下されたか、メモリにもうありません。",
+    "mem.call.badge.waiting": "承認待ち", // SHORT
+    "mem.call.badge.approved": "承認済み", // SHORT
+    "mem.call.badge.edited": "編集して承認", // SHORT
+    "mem.call.badge.applied": "反映済み", // SHORT
+    "mem.call.badge.removed": "削除済み", // SHORT
+    "mem.call.badge.kept": "未反映", // SHORT
+    "mem.call.badge.replaced": "置き換え済み", // SHORT
+    "mem.call.badge.gone": "メモリになし", // SHORT
+    "err.memory_changed": "このメモは確認後に変更されました。もう一度確認してください。",
 
     // ---- meter
     // usage meter (top bar)

@@ -545,6 +545,29 @@
     "err.too_many_memories": "每个项目最多保留 {max} 条已批准的笔记。请先删除一条。",
     "err.too_many_proposals": "已有 {max} 条提议在等待。",
     "err.memory_exists": "项目中已有这条笔记。",
+    // Stage 3.2f: changes proposed to notes in force (the tab), the part of the agent's remember card under the call
+    "mem.change.update": "笔记 [{id}] 的新内容提议",
+    "mem.change.remove": "删除笔记 [{id}] 的提议",
+    "mem.change.removed": "已删除。此项目的会话不再获得这条笔记。",
+    "mem.call.add": "代理为此项目之后的会话提议了这条笔记：",
+    "mem.call.update": "代理提议更新笔记 [{id}] 的内容（批准前旧内容仍然有效）：",
+    "mem.call.remove": "代理提议删除笔记 [{id}]（批准前仍然有效）：",
+    "mem.call.approved": "已批准：此项目之后的会话会获得这条笔记。",
+    "mem.call.edited": "已按你的修改批准：",
+    "mem.call.applied": "已批准：笔记已更新为新内容。",
+    "mem.call.removed": "已从记忆中删除。",
+    "mem.call.kept": "未应用：笔记保持不变。",
+    "mem.call.replaced": "此笔记有了更新的提议，已取代这一项。",
+    "mem.call.gone": "已拒绝，或已不在记忆中。",
+    "mem.call.badge.waiting": "待批准", // SHORT
+    "mem.call.badge.approved": "已批准", // SHORT
+    "mem.call.badge.edited": "修改后批准", // SHORT
+    "mem.call.badge.applied": "已应用", // SHORT
+    "mem.call.badge.removed": "已删除", // SHORT
+    "mem.call.badge.kept": "未应用", // SHORT
+    "mem.call.badge.replaced": "已被取代", // SHORT
+    "mem.call.badge.gone": "不在记忆中", // SHORT
+    "err.memory_changed": "这条笔记在你查看后已更改。请重新检查。",
 
     // ---- meter
     // usage meter (top bar)

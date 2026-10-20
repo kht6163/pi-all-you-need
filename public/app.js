@@ -33,7 +33,10 @@ addEventListener("popstate", () => backStack.onPop());
 // Stage 3.0p: the session's end:
 // - "sessionForget" (id): forgetSession, a session deleted (any, open or not): what each feature keeps for it goes
 // - "sessionClose" (id): forgetSession, after "sessionForget", only when it was the open one: the page shows no session
-const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit", "sessionForget", "sessionClose"]);
+// Stage 3.2f: a tool card's own parts:
+// - "toolCard" (n, item, body): fillTool, after it filled a (non-script) tool card: a feature adds what its tool's card
+//   shows beyond the call (memory: Approve / Edit / Reject under a remember call); it checks item.name itself
+const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit", "sessionForget", "sessionClose", "toolCard"]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
 // fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
@@ -1797,6 +1800,7 @@ function fillTool(n, item) {
   if (pre.textContent !== out) pre.textContent = out;
   pre.hidden = out === "";
   syncFullButton(body, item);
+  App.emit("toolCard", n, item, body);
 }
 App.itemType("tool", { make: makeFoldCard, fill: fillTool });
 // A clipped tool output (the server keeps its last 8000 characters: item.truncated) loads in full from the result's

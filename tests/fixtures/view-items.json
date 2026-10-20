@@ -1188,6 +1188,215 @@
        "timestamp": 1760000041000
       }
      ]
+    },
+    {
+     "id": 120,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "toolCall",
+         "id": "m1",
+         "name": "remember",
+         "arguments": {
+          "text": "Use bun test."
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "m2",
+         "name": "remember",
+         "arguments": {
+          "action": "update",
+          "id": 2,
+          "text": "New text."
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "m3",
+         "name": "remember",
+         "arguments": {
+          "action": "remove",
+          "id": 3
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "m4",
+         "name": "remember",
+         "arguments": {
+          "action": "update",
+          "text": "x"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "m5",
+         "name": "remember",
+         "arguments": {
+          "text": "Old note."
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "m6",
+         "name": "read",
+         "arguments": {
+          "path": "m"
+         }
+        }
+       ],
+       "stopReason": "toolUse",
+       "timestamp": 1760000050000
+      }
+     ],
+     "byTaskId": 300
+    },
+    {
+     "id": 121,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "m1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Proposed [1]: it waits."
+        }
+       ],
+       "isError": false,
+       "details": {
+        "memory": {
+         "id": 1,
+         "kind": "add",
+         "text": "Use bun test."
+        }
+       },
+       "timestamp": 1760000051121
+      }
+     ]
+    },
+    {
+     "id": 122,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "m2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Proposed new text for [2]."
+        }
+       ],
+       "isError": false,
+       "details": {
+        "memory": {
+         "id": 2,
+         "kind": "update",
+         "text": "New text."
+        }
+       },
+       "timestamp": 1760000051122
+      }
+     ]
+    },
+    {
+     "id": 123,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "m3",
+       "content": [
+        {
+         "type": "text",
+         "text": "Proposed forgetting [3]."
+        }
+       ],
+       "isError": false,
+       "details": {
+        "memory": {
+         "id": 3,
+         "kind": "remove"
+        }
+       },
+       "timestamp": 1760000051123
+      }
+     ]
+    },
+    {
+     "id": 124,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "m4",
+       "content": [
+        {
+         "type": "text",
+         "text": "Nothing was saved: update needs the note's id."
+        }
+       ],
+       "isError": true,
+       "details": {
+        "memory": {
+         "id": 4,
+         "kind": "add"
+        }
+       },
+       "timestamp": 1760000051124
+      }
+     ]
+    },
+    {
+     "id": 125,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "m5",
+       "content": [
+        {
+         "type": "text",
+         "text": "Proposed [9]: it waits."
+        }
+       ],
+       "isError": false,
+       "details": {
+        "memory": 9
+       },
+       "timestamp": 1760000051125
+      }
+     ]
+    },
+    {
+     "id": 126,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "m6",
+       "content": [
+        {
+         "type": "text",
+         "text": "read m"
+        }
+       ],
+       "isError": false,
+       "details": {
+        "memory": {
+         "id": 5,
+         "kind": "add"
+        }
+       },
+       "timestamp": 1760000051126
+      }
+     ]
     }
    ],
    "docs": {
@@ -2028,6 +2237,106 @@
     "entryId": 59,
     "at": 1760000040000,
     "resultEntryId": 60
+   },
+   {
+    "type": "tool",
+    "id": "m1",
+    "name": "remember",
+    "args": {
+     "text": "Use bun test."
+    },
+    "status": "done",
+    "output": "Proposed [1]: it waits.",
+    "entryId": 120,
+    "at": 1760000050000,
+    "resultEntryId": 121,
+    "memory": {
+     "id": 1,
+     "kind": "add",
+     "text": "Use bun test."
+    }
+   },
+   {
+    "type": "tool",
+    "id": "m2",
+    "name": "remember",
+    "args": {
+     "action": "update",
+     "id": 2,
+     "text": "New text."
+    },
+    "status": "done",
+    "output": "Proposed new text for [2].",
+    "entryId": 120,
+    "at": 1760000050000,
+    "resultEntryId": 122,
+    "memory": {
+     "id": 2,
+     "kind": "update",
+     "text": "New text."
+    }
+   },
+   {
+    "type": "tool",
+    "id": "m3",
+    "name": "remember",
+    "args": {
+     "action": "remove",
+     "id": 3
+    },
+    "status": "done",
+    "output": "Proposed forgetting [3].",
+    "entryId": 120,
+    "at": 1760000050000,
+    "resultEntryId": 123,
+    "memory": {
+     "id": 3,
+     "kind": "remove"
+    }
+   },
+   {
+    "type": "tool",
+    "id": "m4",
+    "name": "remember",
+    "args": {
+     "action": "update",
+     "text": "x"
+    },
+    "status": "error",
+    "output": "Nothing was saved: update needs the note's id.",
+    "entryId": 120,
+    "at": 1760000050000,
+    "resultEntryId": 124
+   },
+   {
+    "type": "tool",
+    "id": "m5",
+    "name": "remember",
+    "args": {
+     "text": "Old note."
+    },
+    "status": "done",
+    "output": "Proposed [9]: it waits.",
+    "entryId": 120,
+    "at": 1760000050000,
+    "resultEntryId": 125,
+    "memory": {
+     "id": 9,
+     "kind": "add"
+    }
+   },
+   {
+    "type": "tool",
+    "id": "m6",
+    "name": "read",
+    "args": {
+     "path": "m"
+    },
+    "status": "done",
+    "output": "read m",
+    "entryId": 120,
+    "at": 1760000050000,
+    "resultEntryId": 126
    },
    {
     "type": "thinking",

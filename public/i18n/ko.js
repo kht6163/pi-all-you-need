@@ -566,6 +566,29 @@
     "err.too_many_memories": "프로젝트에는 승인된 메모를 {max}개까지 둘 수 있어요. 먼저 하나를 삭제하세요.",
     "err.too_many_proposals": "제안 {max}개가 이미 기다리고 있어요.",
     "err.memory_exists": "프로젝트에 이미 같은 메모가 있어요.",
+    // Stage 3.2f: changes proposed to notes in force (the tab), the part of the agent's remember card under the call
+    "mem.change.update": "메모 [{id}]의 새 내용 제안",
+    "mem.change.remove": "메모 [{id}] 삭제 제안",
+    "mem.change.removed": "삭제했어요. 이 프로젝트의 세션은 이제 이 메모를 받지 않아요.",
+    "mem.call.add": "에이전트가 이 프로젝트의 이후 세션을 위해 이 메모를 제안했어요:",
+    "mem.call.update": "에이전트가 메모 [{id}]의 새 내용을 제안했어요 (승인할 때까지 기존 내용이 유지돼요):",
+    "mem.call.remove": "에이전트가 메모 [{id}] 삭제를 제안했어요 (승인할 때까지 유지돼요):",
+    "mem.call.approved": "승인했어요. 이 프로젝트의 이후 세션이 이 메모를 받아요.",
+    "mem.call.edited": "수정해서 승인했어요:",
+    "mem.call.applied": "승인했어요. 메모가 새 내용으로 바뀌었어요.",
+    "mem.call.removed": "메모리에서 삭제했어요.",
+    "mem.call.kept": "반영되지 않았어요. 메모는 그대로예요.",
+    "mem.call.replaced": "이 메모에 대한 새 제안으로 바뀌었어요.",
+    "mem.call.gone": "거절했거나 이제 메모리에 없어요.",
+    "mem.call.badge.waiting": "대기 중", // SHORT
+    "mem.call.badge.approved": "승인됨", // SHORT
+    "mem.call.badge.edited": "수정 후 승인", // SHORT
+    "mem.call.badge.applied": "반영됨", // SHORT
+    "mem.call.badge.removed": "삭제됨", // SHORT
+    "mem.call.badge.kept": "반영 안 됨", // SHORT
+    "mem.call.badge.replaced": "새 제안으로 바뀜", // SHORT
+    "mem.call.badge.gone": "메모리에 없음", // SHORT
+    "err.memory_changed": "그 사이 메모가 바뀌었어요. 다시 확인하세요.",
 
     // ---- meter
     // usage meter (top bar)

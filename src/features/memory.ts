@@ -5,10 +5,12 @@
  * the counts of the session's project (`memory`, a hub contributor: the header's pill shows the proposals that wait); a
  * change pushes every open session's state again (refreshStateAll: a project's notes concern all its sessions).
  * Removing a project removes its notes (ProjectStore.onRemoved); at startup the files of projects that are gone go.
+ * Stage 3.2f: changes the agent proposed to notes in force are approved (applied) or discarded here too, under the
+ * agent's call in the transcript as in the tab; the state's `rev` tells every client the notes changed.
  * Nothing here imports src/server.ts.
  */
 import { maskDeep } from "../mask.ts";
-import { MEMORY_LIMITS, MemoryRefused, type MemoryStore, type NoteView } from "../memory.ts";
+import { type Expect, MEMORY_LIMITS, MemoryRefused, type MemoryStore, type NoteView } from "../memory.ts";
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
@@ -28,17 +30,27 @@ export type MemoryRouteDeps = {
 
 /** The note's id as a trailing segment (as ID_SUB). */
 const NOTE_SUB = /^\d{1,15}$/;
+/** An approval's `expect` (Stage 3.2f): undefined (none), {text} / {forget: true}, or null (malformed). */
+function expectOf(x: unknown): Expect | undefined | null {
+  if (x === undefined) return undefined;
+  if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+  const e = x as Record<string, unknown>;
+  if (e.forget === true && e.text === undefined) return { forget: true };
+  if (typeof e.text === "string" && e.text.length <= 4096 && (e.forget === undefined || e.forget === false)) return { text: e.text };
+  return null;
+}
 
 export function registerMemoryRoutes({ route, json, log, store, projects, enabled, sessionProject, registerState, refreshStateAll }: MemoryRouteDeps): { changed: (pid: string) => void } {
-  // /state and the SSE state (Stage 3.0w order 80): {memory: {projectId, pending, approved}} while the session's project
-  // has notes (none: the key is absent, as before memory).
+  // /state and the SSE state (Stage 3.0w order 80): {memory: {projectId, pending, approved, rev}} while the session's
+  // project has notes (none: the key is absent, as before memory). pending counts proposed changes too; rev (Stage 3.2f)
+  // is the project's change count, so a change that keeps the counts (an edit) still reaches the open clients.
   registerState("memory", {
     order: 80, hub: true,
     load: async (conv) => {
       const pid = await sessionProject(conv).catch(() => "");
       if (!PROJECT_ID.test(pid)) return {};
       const c = store.counts(pid);
-      return c.pending || c.approved ? { memory: { projectId: pid, ...c } } : {};
+      return c.pending || c.approved ? { memory: { projectId: pid, ...c, rev: store.rev(pid) } } : {};
     },
   });
   const changed = (_pid: string) => { void refreshStateAll("memory").catch(() => {}); };
@@ -66,11 +78,15 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
   //   "pending" | "approved", by "agent" | "user", createdAt, updatedAt?, session?}]} (oldest first).
   // - POST /api/memory/<project> {text} -> 201 {ok, note, ...}: the owner's note, approved at once (a waiting proposal's
   //   text: that proposal approved, 200).
-  // - POST /api/memory/<project>/<id> {action: "approve", text?} (text: the owner's edit) | {action: "edit", text} ->
-  //   200 {ok, note, ...}.
+  // - POST /api/memory/<project>/<id> {action: "approve", text?, expect?} (text: the owner's edit of a proposed note) |
+  //   {action: "edit", text} | {action: "discard", expect?} (Stage 3.2f: what waits is turned down: a proposed note goes,
+  //   a change proposed to a note in force goes and the note stays) -> 200 {ok, note, ...}. A note in force with a
+  //   proposed change: approve applies it (its text; or the note goes: note.forgotten). expect {text?, forget?}: what the
+  //   owner saw waiting; something else waits now: 409 memory_changed.
   // - DELETE /api/memory/<project>/<id> -> 200 {ok, note, ...} (a proposal rejected, or a note deleted).
   // 400 bad_memory / memory_too_long {max}, 404 no_such_project / no_such_memory, 409 too_many_memories {max} /
-  // memory_exists (add, approve or edit to the text another note has). Every change pushes the open sessions' memory state.
+  // memory_exists (add, approve or edit to the text another note has) / memory_changed. Every change pushes the open
+  // sessions' memory state.
   route("/api/memory", { tree: true }, async ({ req, url, smallJson }) => {
     const parts = url.pathname.split("/").slice(3); // after "", "api", "memory"
     const method = req.method;
@@ -102,13 +118,21 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
       if (method !== "POST") return json(405, { error: "method not allowed" });
       const { body, error } = await smallJson(4096);
       if (error) return error;
-      if (!body || typeof body !== "object" || Array.isArray(body) || (body.action !== "approve" && body.action !== "edit") || (body.action === "edit" && body.text === undefined)) {
-        return json(400, { error: 'send {action: "approve", text?} or {action: "edit", text}', code: "bad_memory" });
+      if (!body || typeof body !== "object" || Array.isArray(body) || !["approve", "edit", "discard"].includes(body.action) || (body.action === "edit" && body.text === undefined)) {
+        return json(400, { error: 'send {action: "approve", text?, expect?}, {action: "edit", text} or {action: "discard", expect?}', code: "bad_memory" });
       }
+      const expect = expectOf(body.expect);
+      if (expect === null) return json(400, { error: "expect is {text} or {forget: true}", code: "bad_memory" });
       let note: NoteView;
       if (body.action === "approve") {
-        note = store.approve(pid, id, body.text);
-        log(`project ${pid}: memory note ${note.id} approved${body.text !== undefined ? " (edited)" : ""}`);
+        const { forgotten, ...n } = store.approve(pid, id, body.text, expect);
+        note = n;
+        log(`project ${pid}: memory note ${note.id} ${forgotten ? "removed (its proposed removal approved)" : `approved${body.text !== undefined ? " (edited)" : ""}`}`);
+        if (forgotten) { changed(pid); return json(200, answer(pid, { note: { ...note, forgotten: true } })); }
+      } else if (body.action === "discard") {
+        const { rejected, ...n } = store.discard(pid, id, expect);
+        note = n;
+        log(`project ${pid}: memory note ${note.id} ${rejected === "note" ? "rejected" : "kept (its proposed change rejected)"}`);
       } else {
         note = store.edit(pid, id, body.text);
         log(`project ${pid}: memory note ${note.id} edited`);

@@ -130,10 +130,11 @@ describe("Settings > Extensions in the page", () => {
 
   test("live (3.2e): event: extensions on both streams replaces the list, re-renders the tab, sends no request", () => {
     const app = appSource();
-    const reg = sseRegs(app).filter((r) => r.event === "extensions");
+    // (other features may listen too, e.g. memory's banner (3.2f): the tab's own handler, first, on both streams)
+    const reg = sseRegs(app).filter((r) => r.event === "extensions" && r.fn === "onExtensionsEvent");
     expect(reg.map((r) => [r.fn, r.stream])).toEqual([["onExtensionsEvent", "both"]]);
     expect(reg[0]!.order % 10).toBe(3); // (track 3.2e's digit)
-    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "extensions")).toEqual(["onExtensionsEvent"]);
+    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "extensions")[0]).toBe("onExtensionsEvent");
     const take = fnBody(app, "takeExtensions");
     expect(take).toContain("if (!extensionNewer(rev, extRev, event)) return false;\n  if (rev) extRev = rev;");
     expect(take).toContain("extList = extServer = extensionRows(body);");

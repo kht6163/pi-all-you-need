@@ -17,7 +17,7 @@ import { buildRegistry, createStubProviders, resolveThinking } from "./registry.
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
-import { createRememberTool, MEMORY_EXTENSION, memorySection, type MemoryStore } from "./memory.ts";
+import { createRememberTool, MEMORY_EXTENSION, memoryCall, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
 import { sectionTable } from "./features/sections.ts";
 import { entryViewTable, type EntryViewContext, type Stamp } from "./features/entry-views.ts";
 import type { CommandSources, Expanded } from "./prompts.ts";
@@ -2372,7 +2372,10 @@ entryViews.register("pi.tool-result", {
     // the bytes come from GET /image/<resultEntryId>/<n> (toolResultImage). Only with a result entry id to load them by.
     const imgs = Array.isArray(message.content) ? Math.min(MAX_TOOL_IMAGES, message.content.filter((p: any) => p?.type === "image").length) : 0;
     const ids = entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid, ...(imgs ? { images: imgs } : {}) } : {};
-    if (tool) Object.assign(tool, { status, output }, diff, ids, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    // memory (Stage 3.2f): what a remember call proposed ({id, kind, text?}, memory.ts memoryCall): its card offers the
+    // owner's decision under the call and says what became of it (public/app.d/memory.js)
+    const mem = tool?.name === REMEMBER_TOOL && !message.isError ? memoryCall(message.details) : undefined;
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

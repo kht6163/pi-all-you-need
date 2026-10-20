@@ -64,7 +64,7 @@ describe("Settings > Memory in the page", () => {
   test("every language has the texts, with the same placeholders as English", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("mem.") || k.startsWith("settings.memory") || k.startsWith("ext.memory.") || /^err\.(bad_memory|memory_|no_such_memory|too_many_memories|too_many_proposals)/.test(k));
-    expect(keys.length).toBe(43);
+    expect(keys.length).toBe(65); // (Stage 3.2f: 22 for changes and the card under the call)
     const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
     for (const loc of Object.keys(dicts)) {
       for (const k of keys) {
@@ -94,7 +94,7 @@ describe("Settings > Memory in the page", () => {
     expect(one("state").map((h) => [h.fn, h.order])).toEqual([["syncMemChip", 155]]);
     expect(one("sessionOpen").map((h) => h.order)).toEqual([195]);
     expect(one("sessionClose").map((h) => h.order)).toEqual([157]);
-    expect(one("relocalize").map((h) => [h.fn, h.order])).toEqual([['() => { if (page === "settings" && settingsTab === "memory") renderMemory(); syncMemChip(lastState); }', 187]]);
+    expect(one("relocalize").map((h) => [h.fn, h.order])).toEqual([['() => { if (page === "settings" && settingsTab === "memory") renderMemory(); syncMemChip(lastState); memCallsRender(); }', 187]]);
     expect(menuEntry(app, "headMenu", "memory")).toContain("run: (p) => openMemory(p.id)");
     // every ordered hook number is still unique in its hook (App.on would throw at load otherwise)
     for (const h of ["state", "sessionOpen", "sessionClose", "relocalize", "headMenu"]) {
@@ -115,7 +115,8 @@ describe("Settings > Memory in the page", () => {
     expect(load.indexOf("await loadProjects()")).toBeLessThan(load.indexOf("memoryPick("));
     expect(fnBody(app, "memStartEdit")).toContain("memSeq++;"); // a load on its way is dropped
     expect(load).toContain("memPid = memoryPick(projects.map((p) => p.id), { want: memWant, session: currentProjectId(), last: memPid, counts: memCounts });");
-    expect(fnBody(app, "memAct")).toContain('act === "approve" ? "POST" : "DELETE", act === "approve" ? { action: "approve" } : null');
+    // (Stage 3.2f: approve and discard say what the owner saw)
+    expect(fnBody(app, "memAct")).toContain('const body = act === "approve" || act === "discard" ? { action: act, expect: memoryExpect(n) } : null;\n  await memChange(memNotePath(n), body ? "POST" : "DELETE", body,');
     expect(fnBody(app, "memAct")).toContain("await confirmDanger({"); // deleting an approved note asks first
     expect(fnBody(app, "memSaveEdit")).toContain('{ action: "edit", text }');
     expect(fnBody(app, "memChange")).toContain("memBusy = true;");
