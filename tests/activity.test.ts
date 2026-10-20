@@ -13,7 +13,7 @@ import { busyConversations, ENDED_FIRST, ENDED_KEEP, PUSH_DELAY_MS, SessionActiv
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -151,7 +151,7 @@ describe("row status helpers (lib.js)", () => {
     const app = appSource();
     const html = htmlSource();
     const css = cssSource();
-    expect(app).toContain('events.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} });');
+    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "sessions")).toContain("(ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }");
     expect(app).toContain('const st = rowStatus(s, seen, since), mark = el("span", "s-state");');
     expect(hookFns(app, "state")).toContain("syncOwnRow");
     expect(app).toContain('document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });');

@@ -8,7 +8,9 @@
 // app.d fragment; the app.d one also registers a launcher entry, a session and a project header menu item (and a
 // hidden one the keys skip) and a submit handler (Stage 3.0o hooks), which show and run; deleting the open session runs
 // its sessionForget / sessionClose handlers and resets the page, and the login form runs its overlaysClose one after the
-// launcher closed (Stage 3.0p). Skipped when there is no Chrome (CHROME_BIN).
+// launcher closed (Stage 3.0p); its stream handlers (App.onSse, Stage 3.0r) run on the stream they were registered for:
+// the list's feed at load and after the delete, the session's stream while the session is open. Skipped when there is
+// no Chrome (CHROME_BIN).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,7 +45,13 @@ if (!CHROME) {
     "lib.d/zz-e2e.js": '"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { e2eLib: () => "lib.d" });\n})(typeof window !== "undefined" ? window : globalThis);\n',
     "app.d/zz-e2e.js": '"use strict";\nconst e2eFetches = [];\nconst e2eFetch = window.fetch;\nwindow.fetch = (url, init) => { e2eFetches.push(String(url)); return e2eFetch(url, init); };\n'
       + "const e2eRan = [];\n"
-      + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp, ran: e2eRan };\n"
+      + "const e2eSse = [];\n"
+      + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp, ran: e2eRan, sse: e2eSse };\n"
+      // (Stage 3.0r: handlers of the streams' `sessions` event, which each stream sends first when it opens: one on both
+      // streams says which it ran on, one on each stream alone runs right after it there)
+      + 'App.onSse("sessions", (ev) => e2eSse.push(ev.target === events ? "session" : ev.target === listEvents ? "list" : "?"), { stream: "both", order: 15 });\n'
+      + 'App.onSse("sessions", () => e2eSse.push("list-only"), { stream: "list", order: 16 });\n'
+      + 'App.onSse("sessions", () => e2eSse.push("session-only"), { stream: "session", order: 17 });\n'
       // (Stage 3.0o: a feature's entries from its own fragment, no app.js line touched)
       + 'App.on("launcher", (L) => L.act("e2e launcher entry", "plus", () => e2eRan.push("launcher")), 115);\n'
       + 'App.on("sessionMenu", (menu, s) => menu.item({ act: "e2e", icon: "plus", text: "e2e menu item", run: (s) => e2eRan.push(`menu:${s.id}`) }), 145);\n'
@@ -85,6 +93,10 @@ if (!CHROME) {
   // a shared menu's entries as they show: data-act ("<act>:hidden" for a hidden one), "-" for a separator line
   const menuActs = (id: string) => `[...document.getElementById(${JSON.stringify(id)}).children].map((n) => n.classList.contains("menu-sep") ? "-" : n.dataset.act + (n.hidden ? ":hidden" : ""))`;
   // the Projects view, then the first project header's ⋯
+  // the fragment's stream handlers (Stage 3.0r): each `sessions` event ran the both-streams one, then that stream's own;
+  // "" when every entry is such a pair, else the entries
+  const sseSeen = () => page.eval(`window.e2eFragment.sse.slice()`) as Promise<string[]>;
+  const ssePairs = (sse: string[]) => sse.join(",").replace(/(^|,)(session),session-only|(^|,)(list),list-only/g, "").replace(/^,+/, "");
   const headMenu = async (p: Page) => {
     await p.eval(`document.querySelector('#side-view [data-side="projects"]').click()`);
     await p.until(`document.querySelector("#sessions .proj-more")`, "the Projects view");
@@ -250,6 +262,9 @@ if (!CHROME) {
     const got = await page.eval(`(() => { const f = window.e2eFragment; return { first: f.fetches[0], lib: f.lib, app: f.app, css: getComputedStyle(document.documentElement).getPropertyValue("--e2e-fragment").trim() }; })()`);
     expect(got).toEqual({ first: "/api/me", lib: "lib.d", app: "function", css: '"css.d"' });
     expect(await page.eval(`document.querySelector("#new span").textContent`)).toBe("새 세션"); // the app itself still boots (its own origin: ko)
+    // no session yet: the list's own feed is open, its first `sessions` event ran the fragment's handlers for it
+    await page.until(`window.e2eFragment.sse.length >= 2`, "the list feed's first event");
+    expect((await sseSeen()).slice(0, 2)).toEqual(["list", "list-only"]);
   }, T);
 
   test("fragment entries (Stage 3.0o): the launcher entry, the session and project header menu items show in place and run; the submit handler takes its text, others still go", async () => {
@@ -259,6 +274,9 @@ if (!CHROME) {
     await page.eval(`document.getElementById("new").click()`);
     await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "a session open");
     const fsid = await page.eval(`location.hash.slice(1)`) as string;
+    // the session stream's first `sessions` event: the fragment's handlers for it ran (none of the list's)
+    await page.until(`window.e2eFragment.sse.includes("session")`, "the session stream's first event");
+    expect(ssePairs(await sseSeen())).toBe("");
     // the session menu: between reset and delete (order 145)
     await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
     await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the session menu");
@@ -318,6 +336,9 @@ if (!CHROME) {
     const ends = (await ran()).filter((r) => r.startsWith("forget:") || r.startsWith("close:"));
     expect(ends.slice(0, 2)).toEqual([`forget:${fsid}`, `close:${fsid}:null`]);
     expect(ends.slice(2).every((r) => r === `forget:${fsid}`)).toBe(true);
+    // no session open again: the list's feed came back, and its first event ran the list's handlers
+    await page.until(`window.e2eFragment.sse.lastIndexOf("list") > window.e2eFragment.sse.lastIndexOf("session")`, "the list feed again");
+    expect(ssePairs(await sseSeen())).toBe("");
     // the login form (every 401 lands in showLogin): the open launcher is closed before the fragment's handler runs
     await page.eval(`document.getElementById("launch-btn").click()`);
     await page.until(`!document.getElementById("launcher").hidden`, "the launcher");

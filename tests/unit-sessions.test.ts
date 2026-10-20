@@ -9,7 +9,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT } from "./helpers/server.ts";
-import { appSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -310,7 +310,9 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(refresh).toContain("const first = sessionList[0]; if (!current && first) openSession(first.id");
     expect(refresh).not.toMatch(/archivedList\[0\]/);
     expect(refresh).toContain('api("/api/sessions?archived=1")');
-    const gone = app.slice(app.indexOf('events.addEventListener("gone"'), app.indexOf("events.onerror"));
+    expect(sseFns(app, "session", "gone")).toContain("sessionGone");
+    expect(sseFns(app, "list", "gone")).toEqual([]);
+    const gone = fnBody(app, "sessionGone");
     expect(gone).toContain("forgetSession(id)");
     expect(gone).not.toContain("showLogin");
     const render = app.slice(app.indexOf("function renderSessions"), app.indexOf("function syncHeader"));

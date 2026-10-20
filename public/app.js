@@ -40,6 +40,11 @@ const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", 
 // fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
 // <div>. A type nobody registered shows as a note line (its text), as before the registry.
 Object.assign(App, window.PiaynLib.itemTypeRegistry("note"));
+// Server-sent events (Stage 3.0r; lib.js sseRegistry): the handlers of the session stream (openSession) and the list's
+// own feed (syncListFeed), registered next to the feature's code with App.onSse("<event>", fn, { stream, order }) at the
+// top level, on one line; each stream attaches its handlers (App.attachSse) when it opens. stream: "session", "list" or
+// "both"; order: ascending, the order the handlers are attached in (an event's handlers run in it).
+Object.assign(App, window.PiaynLib.sseRegistry());
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
@@ -680,6 +685,7 @@ function onActivity(ev) {
   if (fresh.length && !unknownTimer) unknownTimer = setTimeout(() => { unknownTimer = 0; refreshSessions().catch(() => {}); }, 300);
   syncRowStates();
 }
+App.onSse("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }, { stream: "both", order: 10 }); // every session's busy / ended
 /**
  * `event: title` {id, title} (Stage 2.5r): the model wrote a session's title; its rows (either list, a project's list)
  * and the header follow. The open session outside every list (opened via #id) keeps it as its extra title.
@@ -693,6 +699,7 @@ function onTitleEvent(data) {
     syncHeader();
   }
 }
+App.onSse("title", (ev) => onTitleEvent(ev.data), { stream: "both", order: 30 }); // the model wrote a session's title (Stage 2.5r)
 /** The open session's live state: its row works exactly while the state says so (before the `sessions` event lands). */
 function syncOwnRow(state) {
   const b = working(state);
@@ -710,15 +717,13 @@ function syncListFeed() {
   if (listEvents && listEvents.readyState !== EventSource.CLOSED) return;
   if (listEvents) listEvents.close();
   listEvents = new EventSource("/api/sessions/events");
-  listEvents.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} });
-  listEvents.addEventListener("providers", (ev) => onSignInChange(ev.data));
-  listEvents.addEventListener("title", (ev) => onTitleEvent(ev.data));
-  listEvents.addEventListener("logout", () => { if (listEvents) listEvents.close(); listEvents = null; showLogin(); });
+  App.attachSse(listEvents, "list");
   listEvents.onerror = async () => {
     const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
     if (r && r.status === 401) showLogin();
   };
 }
+App.onSse("logout", () => { if (listEvents) listEvents.close(); listEvents = null; showLogin(); }, { stream: "list", order: 40 }); // the server ended the feed: logged out or token rotated
 App.on("sessionClose", syncListFeed, 190); // its stream carried the list's events
 // another tab of this browser looked at a session (or the storage was cleared)
 addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen")) { seen = readSeen(store()); since = seenSince(store()) ?? since; syncRowStates(); } });
@@ -1299,27 +1304,26 @@ function openSession(id, title) {
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
   events = new EventSource(`/api/sessions/${id}/events`);
   events.onmessage = (ev) => render(JSON.parse(ev.data));
-  events.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }); // every session's busy / ended
+  App.attachSse(events, "session"); // (App.onSse: sessions, providers, title, logout, gone, ...)
   syncListFeed(); // (closes the list's own feed: this stream carries its events)
-  events.addEventListener("providers", (ev) => onSignInChange(ev.data)); // a provider's sign-in expired or works again
-  events.addEventListener("title", (ev) => onTitleEvent(ev.data)); // the model wrote a session's title (Stage 2.5r)
-  events.addEventListener("logout", () => { events.close(); showLogin(); }); // server closed the stream: logged out or token rotated
-  // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
-  // Without this, EventSource would keep retrying against a 404.
-  events.addEventListener("gone", () => {
-    const id = current;
-    if (events) events.close();
-    events = null;
-    if (id) { forgetSession(id); if (id !== deleting) notice(() => t("session.deleted")); } // (not for this tab's own delete)
-    else syncListFeed();
-    refreshSessions().catch(() => {});
-  });
   events.onerror = async () => {
     setStatus("status.reconnecting", false);
     const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
     if (r && r.status === 401) showLogin();
   };
 }
+App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session", order: 40 }); // server closed the stream: logged out or token rotated
+// The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.
+// Without this, EventSource would keep retrying against a 404.
+function sessionGone() {
+  const id = current;
+  if (events) events.close();
+  events = null;
+  if (id) { forgetSession(id); if (id !== deleting) notice(() => t("session.deleted")); } // (not for this tab's own delete)
+  else syncListFeed();
+  refreshSessions().catch(() => {});
+}
+App.onSse("gone", sessionGone, { stream: "session", order: 50 });
 /** The session list's rows: the open one (id) marked active. */
 function markOpenRow(id) {
   for (const a of $("sessions").querySelectorAll(".session")) {
@@ -4011,6 +4015,7 @@ function onSignInChange(data) {
   }
   if (!flowActive()) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
 }
+App.onSse("providers", (ev) => onSignInChange(ev.data), { stream: "both", order: 20 }); // a provider's sign-in expired or works again
 /** After a sign-in, logout or CLIProxyAPI change: the list, /api/me, the models and the open session's chip. */
 function afterProviderChange() {
   modelsAt = 0;

@@ -15,7 +15,7 @@ import { ANSWER_CHARS, cleanTitle, LONG_WORDS, MAX_TITLE, READ_CHARS, TITLE_PROM
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, htmlSource, loadLib, publicSource, sseFns } from "./helpers/source.ts";
 
 cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -311,8 +311,7 @@ describe("browser side", () => {
     expect(app).toContain('api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) })');
     expect(app).toContain('if (typeof r.autoTitles === "boolean" && !titlesBusy) autoTitlesState = r.autoTitles;');
     expect(app).toContain('radioGroup($("sm-titles"), (b) => saveAutoTitles(b.dataset.titlesOpt === "on"));');
-    expect(app).toContain('listEvents.addEventListener("title", (ev) => onTitleEvent(ev.data));');
-    expect(app).toContain('events.addEventListener("title", (ev) => onTitleEvent(ev.data));');
+    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "title")).toContain("(ev) => onTitleEvent(ev.data)");
     expect(app).toContain("applyTitle([knownSessions()], ev)) { renderSessions(); return; }");
     expect(app).toContain("extraTitle[current] = rawTitle(ev.title);");
   });

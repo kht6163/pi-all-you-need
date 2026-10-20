@@ -78,6 +78,28 @@ export function itemTypeRegs(src: string): { type: string; make: string; fill: s
 }
 
 /**
+ * The top-level `App.onSse("<event>", <fn>, { stream: "<session|list|both>", order: <n> });` registrations in app.js's
+ * served text (Stage 3.0r server-sent events), in source order: [{ event, fn (its source text), stream, order, line }].
+ * One line at column 0 each, every option written out (tests/ui-sse.test.ts checks that every App.onSse( is one).
+ */
+export const SSE_LINE = /^App\.onSse\("([\w-]+)", (.+?), \{ stream: "(session|list|both)", order: (\d+) \}\);(?: \/\/.*)?$/gm;
+export function sseRegs(src: string): { event: string; fn: string; stream: string; order: number; line: string }[] {
+  return [...src.matchAll(SSE_LINE)].map((m) => ({ event: m[1]!, fn: m[2]!, stream: m[3]!, order: Number(m[4]), line: m[0] }));
+}
+/**
+ * What `stream` ("session" or "list") attaches, in order, as lib.js sseRegistry does it with app.js's registrations:
+ * [{ event, fn (source text) }]. `event` given: only that event's handlers' texts.
+ */
+export function sseAttached(src: string, stream: "session" | "list"): { event: string; fn: string }[] {
+  const reg = loadLib().sseRegistry(), got: { event: string; fn: string }[] = [];
+  for (const r of sseRegs(src)) reg.onSse(r.event, Object.assign(() => {}, { src: r.fn }), { stream: r.stream, order: r.order });
+  reg.attachSse({ addEventListener: (event: string, fn: { src: string }) => got.push({ event, fn: fn.src }) }, stream);
+  return got;
+}
+/** The source texts of `event`'s handlers on `stream`, in the order they are attached (and run). */
+export const sseFns = (src: string, stream: "session" | "list", event: string) => sseAttached(src, stream).filter((h) => h.event === event).map((h) => h.fn);
+
+/**
  * A shared menu's entries (Stage 3.0o: openMenu / openHeadMenu build #session-menu / #project-head-menu from the
  * "sessionMenu" / "headMenu" hooks): the registrations of `hook` as they run, [{ act ("-" for a menu.sep() line), fn
  * (the handler's source text), order }]. tests/hooks.test.ts pins today's order; a feature's test checks its own entry.

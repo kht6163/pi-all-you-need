@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
-import { appSource, cssSource, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, missingFrom, publicSource, sseFns } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -409,8 +409,7 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
   });
   test("wiring: both streams listen; the notice links to Settings > Providers and goes with its mark", () => {
     const app = appSource();
-    expect(app).toContain('listEvents.addEventListener("providers", (ev) => onSignInChange(ev.data));');
-    expect(app).toContain('events.addEventListener("providers", (ev) => onSignInChange(ev.data));');
+    for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "providers")).toContain("(ev) => onSignInChange(ev.data)");
     expect(app).toContain('const signInAction = { label: () => t("prov.expired_link"), run: () => openSettings("providers") };');
     expect(app).toContain('const showSignIn = (p) => notice(() => t("prov.expired_notice", { name: p.name }), undefined, signInAction);');
     expect(app).toContain("const next = signInNext(signInMarks, c);");
