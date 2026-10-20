@@ -348,6 +348,29 @@
     "err.unknown_extension": "그런 확장이 없습니다.",
     "err.bad_extension": "확장 설정 요청이 올바르지 않습니다.",
 
+    // ---- files
+    // the Files tile (Stage 3.1d): tree, Go to file, Alt+E
+    "files.open": "파일", // SHORT
+    "files.title": "파일",
+    "files.goTo": "파일로 이동",
+    "files.showHidden": "숨김 표시", // SHORT
+    "files.fold": "모든 폴더 접기",
+    "files.refresh": "새로 고침",
+    "files.close": "닫기", // SHORT
+    "files.matches": "일치하는 파일",
+    "files.loading": "불러오는 중…",
+    "files.empty": "빈 폴더",
+    "files.more": "처음 {count}개만 보여요",
+    "files.failed": "폴더를 읽지 못했어요: {error}",
+    "files.listing": "파일 목록을 만드는 중…",
+    "files.listFailed": "파일 목록을 가져오지 못했어요",
+    "files.found": "{count}개 일치",
+    "files.noMatch": "일치하는 파일이 없어요",
+    "files.hidden": "숨김 항목 {count}개 (숨김 표시로 보기)",
+    "files.hiddenGit": "숨김·git 무시 항목 {count}개 (숨김 표시로 보기)",
+    "keys.files": "파일 트리 열기·닫기",
+    "err.not_a_folder": "폴더가 아니에요",
+
     // ---- find
     // 세션 내 찾기 (Stage 2.5i): #find, Ctrl+F / ⌘F, 세션 메뉴, GET /api/sessions/:id/search
     "find.open": "세션에서 찾기",

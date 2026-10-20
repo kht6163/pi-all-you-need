@@ -30,6 +30,7 @@ import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
+import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
@@ -895,6 +896,8 @@ export async function serve(opts: ServeOptions) {
       return codedError(e);
     }
   });
+  // The Files tile's folder listing (Stage 3.1d): src/features/files-tree.ts.
+  registerFilesTreeRoutes({ sessionRoute, json, codedError, agent, projects, sandboxes });
   // Prompt templates and skills of the session's folder and $PIAYN_HOME (Stage 2.5e, src/prompts.ts), for the composer's
   // slash popup: GET /commands -> {commands: [{name, kind: template | skill, description, argumentHint?, source:
   // project | global}]} (a skill's name is "skill:<name>"; display-masked). Sending "/name args" or

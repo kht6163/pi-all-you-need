@@ -326,6 +326,29 @@
     "err.unknown_extension": "その拡張機能はありません。",
     "err.bad_extension": "拡張機能の設定リクエストが正しくありません。",
 
+    // ---- files
+    // the Files tile (Stage 3.1d): tree, Go to file, Alt+E
+    "files.open": "ファイル", // SHORT
+    "files.title": "ファイル",
+    "files.goTo": "ファイルへ移動",
+    "files.showHidden": "隠し項目", // SHORT
+    "files.fold": "すべてのフォルダを閉じる",
+    "files.refresh": "再読み込み",
+    "files.close": "閉じる", // SHORT
+    "files.matches": "一致するファイル",
+    "files.loading": "読み込み中…",
+    "files.empty": "空のフォルダ",
+    "files.more": "最初の {count} 件のみ表示しています",
+    "files.failed": "フォルダを読めませんでした: {error}",
+    "files.listing": "ファイル一覧を作成中…",
+    "files.listFailed": "ファイル一覧を取得できませんでした",
+    "files.found": "{count} 件一致",
+    "files.noMatch": "一致するファイルはありません",
+    "files.hidden": "隠し項目 {count} 件(「隠し項目」で表示)",
+    "files.hiddenGit": "隠し・git 無視の項目 {count} 件(「隠し項目」で表示)",
+    "keys.files": "ファイルツリーを開く・閉じる",
+    "err.not_a_folder": "フォルダではありません",
+
     // ---- find
     // セッション内検索 (Stage 2.5i): #find, Ctrl+F / ⌘F, セッションメニュー, GET /api/sessions/:id/search
     "find.open": "セッション内を検索",

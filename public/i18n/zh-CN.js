@@ -327,6 +327,29 @@
     "err.unknown_extension": "没有这个扩展。",
     "err.bad_extension": "扩展设置请求无效。",
 
+    // ---- files
+    // the Files tile (Stage 3.1d): tree, Go to file, Alt+E
+    "files.open": "文件", // SHORT
+    "files.title": "文件",
+    "files.goTo": "转到文件",
+    "files.showHidden": "隐藏项", // SHORT
+    "files.fold": "折叠所有文件夹",
+    "files.refresh": "刷新",
+    "files.close": "关闭", // SHORT
+    "files.matches": "匹配的文件",
+    "files.loading": "正在加载…",
+    "files.empty": "空文件夹",
+    "files.more": "仅列出前 {count} 项",
+    "files.failed": "无法读取文件夹:{error}",
+    "files.listing": "正在列出文件…",
+    "files.listFailed": "无法获取文件列表",
+    "files.found": "{count} 个匹配",
+    "files.noMatch": "没有匹配的文件",
+    "files.hidden": "{count} 个隐藏项(打开“隐藏项”查看)",
+    "files.hiddenGit": "{count} 个隐藏或被 git 忽略的项(打开“隐藏项”查看)",
+    "keys.files": "打开或关闭文件树",
+    "err.not_a_folder": "不是文件夹",
+
     // ---- find
     // 会话内查找 (Stage 2.5i): #find, Ctrl+F / ⌘F, 会话菜单, GET /api/sessions/:id/search
     "find.open": "在会话中查找",

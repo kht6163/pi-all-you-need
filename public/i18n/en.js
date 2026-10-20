@@ -326,6 +326,29 @@
     "err.unknown_extension": "There is no such extension.",
     "err.bad_extension": "The extension request was not valid.",
 
+    // ---- files
+    // the Files tile (Stage 3.1d): tree, Go to file, Alt+E
+    "files.open": "Files", // SHORT
+    "files.title": "Files",
+    "files.goTo": "Go to file",
+    "files.showHidden": "Hidden", // SHORT
+    "files.fold": "Fold every folder",
+    "files.refresh": "Refresh",
+    "files.close": "Close", // SHORT
+    "files.matches": "Matching files",
+    "files.loading": "Loading…",
+    "files.empty": "Empty folder",
+    "files.more": "Only the first {count} are listed",
+    "files.failed": "Could not read the folder: {error}",
+    "files.listing": "Listing the files…",
+    "files.listFailed": "Could not get the file list",
+    "files.found": "{count, plural, one {# match} other {# matches}}",
+    "files.noMatch": "No matching files",
+    "files.hidden": "{count, plural, one {# hidden entry} other {# hidden entries}} (turn on Hidden to see)",
+    "files.hiddenGit": "{count, plural, one {# hidden or git-ignored entry} other {# hidden or git-ignored entries}} (turn on Hidden to see)",
+    "keys.files": "Open or close the file tree",
+    "err.not_a_folder": "Not a folder",
+
     // ---- find
     // find in session (Stage 2.5i): #find, Ctrl+F / ⌘F, the session menu, GET /api/sessions/:id/search
     "find.open": "Find in session",

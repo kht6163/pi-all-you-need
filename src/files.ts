@@ -33,6 +33,8 @@ const KEEP = 16;
 export const FILES_QUERY_MAX = 256;
 /** Folders a walk outside git skips (besides hidden ones): dependencies and build caches. */
 const SKIP = new Set(["node_modules", "__pycache__", "bower_components", "venv", "site-packages", "target", "dist-newstyle"]);
+/** (Stage 3.1d: the Files tree hides them by default outside git: src/tree.ts.) */
+export const WALK_SKIP: ReadonlySet<string> = SKIP;
 /** piayn's data folder inside a project (uploads, worktrees): never listed. */
 const DATA_DIR = ".piayn/";
 

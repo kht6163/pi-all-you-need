@@ -244,6 +244,53 @@ if (!CHROME) {
     await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "settings closed again");
   }, T);
 
+  // Stage 3.1d: the Files tile (public/app.d/files.js) from Alt+E: a folder opens in place, a file in the viewer; Esc
+  // closes the viewer (the focus back on the file's row), then the tile; reopened: the open folder remembered, Go to file
+  test("files tile: Alt+E opens it, a folder expands, a file opens in the viewer, Esc closes both; open folders remembered, Go to file", async () => {
+    mkdirSync(join(projDir, "fdir"));
+    writeFileSync(join(projDir, "fdir", "f.txt"), "files e2e\n");
+    const row = (p: string) => `[...document.querySelectorAll("#ft-tree .ft-row")].find((b) => b.dataset.path === ${JSON.stringify(p)})`;
+    await page.eval(`document.activeElement && document.activeElement.blur()`);
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "e", code: "KeyE", modifiers: 1, windowsVirtualKeyCode: 69 });
+    await page.until(`document.getElementById("files") && !document.getElementById("files").hidden && ${row("fdir")} && ${layers(1)}`, "the Files tile");
+    await page.eval(`${row("fdir")}.click()`);
+    await page.until(`${row("fdir/f.txt")} && ${row("fdir")}.getAttribute("aria-expanded") === "true"`, "the folder open");
+    await page.eval(`(() => { const b = ${row("fdir/f.txt")}; b.focus(); b.click(); })()`);
+    await page.until(`!document.getElementById("viewer").hidden && document.getElementById("fv-body").textContent.includes("files e2e") && ${layers(2)}`, "the file in the viewer");
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("viewer").hidden && ${layers(1)}`, "the viewer closed");
+    expect(await page.eval(`[document.activeElement.dataset.path, document.getElementById("files").hidden]`)).toEqual(["fdir/f.txt", false]);
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("files").hidden && ${layers(0)}`, "the tile closed");
+    expect(await page.eval(`location.hash`)).toBe(`#${sid}`);
+    // opened again: the folder opened before comes back open (piayn.files.open.<sid>); the panel sits inside #app, so
+    // a modal that makes #app inert covers it too
+    expect(await page.eval(`JSON.parse(localStorage.getItem("piayn.files.open.${sid}") || "[]")`)).toEqual(["fdir"]);
+    await page.eval(`document.activeElement && document.activeElement.blur()`);
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "e", code: "KeyE", modifiers: 1, windowsVirtualKeyCode: 69 });
+    await page.until(`!document.getElementById("files").hidden && ${row("fdir")} && ${row("fdir")}.getAttribute("aria-expanded") === "true" && ${row("fdir/f.txt")}`, "the remembered open folder");
+    expect(await page.eval(`document.getElementById("files").parentElement.id`)).toBe("app");
+    // Go to file: the filter hides the tree and ranks the @ list; Enter opens the first match in the viewer. (The server
+    // keeps a session's file list for a moment, src/files.ts FileLists: wait until it has the new file.)
+    for (const end = Date.now() + 8000; ;) {
+      if (String(await page.eval(`fetch("/api/sessions/${sid}/files").then((r) => r.text())`)).includes("fdir/f.txt")) break;
+      if (Date.now() > end) throw new Error("the file list never had fdir/f.txt");
+      await Bun.sleep(50);
+    }
+    await page.eval(`(() => { const q = document.getElementById("ft-q"); q.focus(); q.value = "f.txt"; q.dispatchEvent(new Event("input")); })()`);
+    await page.until(`document.getElementById("ft-tree").hidden && [...document.querySelectorAll("#ft-found .ft-hit")].some((b) => b.title === "fdir/f.txt")`, "the match");
+    expect(await page.eval(`document.querySelector("#ft-found .ft-hit").title`)).toBe("fdir/f.txt");
+    await page.key("Enter", "Enter", 13);
+    await page.until(`!document.getElementById("viewer").hidden && document.getElementById("fv-body").textContent.includes("files e2e") && ${layers(2)}`, "the match in the viewer");
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("viewer").hidden && ${layers(1)} && document.activeElement && document.activeElement.id === "ft-q"`, "back in the filter");
+    // the filter's first Esc empties it (the tree back), the next closes the tile
+    await page.key("Escape", "Escape", 27);
+    expect(await page.eval(`[document.getElementById("ft-q").value, document.getElementById("ft-tree").hidden, document.getElementById("ft-found").hidden, document.getElementById("files").hidden]`)).toEqual(["", false, true, false]);
+    await page.key("Escape", "Escape", 27);
+    await page.until(`document.getElementById("files").hidden && ${layers(0)}`, "the tile closed again");
+  }, T);
+
   // Stage 3.0l: "New session" right after the app shows, before /api/projects and /api/sessions have answered, once
   // opened the first-project picker (no projects known yet). A script that runs before the page's own holds both
   // requests until the test releases them (no timing guess). After the wait showApp's refreshSessions has already
