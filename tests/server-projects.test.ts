@@ -5,48 +5,23 @@
 // Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-sp-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-sp-");
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(join(testHome, ".ssh"), { recursive: true });
 writeFileSync(join(testHome, ".ssh", "id_test"), "SSH-PRIVATE-KEY-MATERIAL\n");
 const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string, env: Record<string, string> = {}, args: string[] = []): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)} ${(await new Response(p.stderr as any).text()).slice(0, 600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome };
 const J = { "content-type": "application/json" };
 function client(base: string) {
   const call = async (path: string, init: RequestInit = {}) => {
@@ -98,7 +73,7 @@ describe("projects over HTTP", () => {
   let a: any, b: any;
 
   test("start; GET /api/projects: no project at all (no default), the colors; no workspace folder is made", async () => {
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     const r = await c.get("/api/projects");
     expect(r.status).toBe(200);
@@ -307,7 +282,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
   const ids = async (archived = false) => (await c.get(`/api/sessions${archived ? "?archived=1" : ""}`)).j.sessions.map((x: any) => x.id);
 
   test("start; without the flag the old rule holds (409 project_in_use); a bad mode 400; \"default\" is no project (404)", async () => {
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     const d = (await c.post("/api/projects", { path: D })).j;
     const sd = (await c.post("/api/sessions", { projectId: d.id })).j.id;
@@ -407,7 +382,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     const h = join(tmp, "home-del-tok");
     const tok = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), "token", "--home", h], { env: { ...process.env, HOME: testHome } });
     expect(tok.exitCode).toBe(0);
-    const st = await startServer(h, {}, ["--auth", "token"]);
+    const st = await startServer({ home: h, env: SERVER_ENV, args: ["--auth", "token"] });
     try {
       const r = await client(st.base).post("/api/projects/pabcdefghij/remove", { sessions: "delete" });
       expect(r.status).toBe(401);
@@ -449,7 +424,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     mkdirSync(join(ws, "uploads", L.plain), { recursive: true });
     writeFileSync(join(ws, "uploads", L.plain, "old.png"), Buffer.from(PNG_1x1, "base64")); // stored by the old release
     expect(existsSync(projectsFile(home))).toBe(false);
-    let s = await startServer(home);
+    let s = await startServer({ home, env: SERVER_ENV });
     let pid = "";
     try {
       const c = client(s.base);
@@ -486,7 +461,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     } finally { await s.stop(); }
     // a second start: nothing to do, nothing written
     const before = readFileSync(projectsFile(home), "utf8"), mtime = statSync(projectsFile(home)).mtimeMs;
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     try {
       const c = client(s.base);
       expect((await c.get("/api/projects")).j.projects.map((p: any) => p.id)).toEqual([pid]);
@@ -506,7 +481,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
       expect(existsSync(join(ws, "uploads", L.plain, "old.png"))).toBe(true); // the folder and its files stay
     } finally { await s.stop(); }
     // and it stays gone: the deleted sessions are no reason to migrate again
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     try {
       expect((await client(s.base).get("/api/projects")).j.projects).toEqual([]);
       expect(s.log()).not.toContain("now belong");
@@ -517,7 +492,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     const home = join(tmp, "home-mig-none");
     mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
     await seedLegacy(home, realpathSync(join(home, "workspace")), { only: "deleted" });
-    const s = await startServer(home);
+    const s = await startServer({ home, env: SERVER_ENV });
     try {
       const c = client(s.base);
       expect((await c.get("/api/projects")).j.projects).toEqual([]);
@@ -532,7 +507,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     const ws = realpathSync(join(home, "workspace"));
     const L = await seedLegacy(home, ws);
     rmSync(ws, { recursive: true });
-    const s = await startServer(home);
+    const s = await startServer({ home, env: SERVER_ENV });
     try {
       const c = client(s.base);
       const pj = (await c.get("/api/projects?counts=1")).j.projects;
@@ -554,7 +529,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     mkdirSync(OLD, { recursive: true });
     writeFileSync(join(OLD, "marker.txt"), "old-ws\n");
     const L = await seedLegacy(home, realpathSync(OLD)); // the old release ran with PIAYN_WORKSPACE=OLD
-    const s = await startServer(home, { PIAYN_WORKSPACE: join(tmp, "elsewhere") });
+    const s = await startServer({ home, env: { ...SERVER_ENV, PIAYN_WORKSPACE: join(tmp, "elsewhere") } });
     try {
       const c = client(s.base);
       const pj = (await c.get("/api/projects")).j.projects;
@@ -577,7 +552,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     writeFileSync(join(OLD, "marker.txt"), "real-ws\n");
     mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
     const L = await seedLegacy(home, realpathSync(OLD));
-    let s = await startServer(home);
+    let s = await startServer({ home, env: SERVER_ENV });
     try {
       const c = client(s.base);
       expect((await c.get("/api/projects")).j.projects).toEqual([expect.objectContaining({ path: realpathSync(OLD), available: true })]);
@@ -590,7 +565,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     mkdirSync(join(home2, "workspace"), { recursive: true, mode: 0o700 });
     await seedLegacy(home2, realpathSync(GONE));
     rmSync(GONE, { recursive: true });
-    s = await startServer(home2);
+    s = await startServer({ home: home2, env: SERVER_ENV });
     try {
       expect((await client(s.base).get("/api/projects")).j.projects).toEqual([expect.objectContaining({ path: realpathSync(join(home2, "workspace")), available: true })]);
     } finally { await s.stop(); }
@@ -600,7 +575,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     const home = join(tmp, "home-cap");
     const P = join(tmp, "proj-cap"), Q = join(tmp, "proj-cap-q"), R = join(tmp, "proj-cap-r");
     for (const d of [P, Q, R]) mkdirSync(d, { recursive: true });
-    const s = await startServer(home);
+    const s = await startServer({ home, env: SERVER_ENV });
     try {
       const c = client(s.base);
       const p = (await c.post("/api/projects", { path: P })).j.id;
@@ -631,7 +606,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
     const L = await seedLegacy(home, realpathSync(join(home, "workspace")));
     writeFileSync(join(home, "data", "projects.json"), "{oops", { mode: 0o600 });
-    const s = await startServer(home);
+    const s = await startServer({ home, env: SERVER_ENV });
     try {
       const c = client(s.base);
       const r = await c.get("/api/projects");
@@ -660,7 +635,7 @@ describe("the production layout: PIAYN_HOME = ~/.piayn (inside $HOME)", () => {
     mkdirSync(join(piayn, "homes"), { recursive: true, mode: 0o700 });
     const ws = realpathSync(join(piayn, "workspace"));
     const L = await seedLegacy(piayn, ws);
-    const s = await startServer(piayn, { HOME: ph });
+    const s = await startServer({ home: piayn, env: { ...SERVER_ENV, HOME: ph } });
     try {
       const c = client(s.base);
       const pj = (await c.get("/api/projects")).j.projects;

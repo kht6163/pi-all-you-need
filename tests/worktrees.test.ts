@@ -6,14 +6,16 @@
 // Also createConfinedEnv's cwd (no sandbox needed) and the lib/i18n wiring. Servers run with PIAYN_STUB=1 on
 // 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/worktrees.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bwrapAvailable, createConfinedEnv } from "../src/sandbox.ts";
 import { worktreeRootOf } from "../src/worktrees.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -22,13 +24,10 @@ const UI = (globalThis as any).PiaynLib;
 const I18N = (globalThis as any).PiaynI18n;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-wt-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const tmp = tmpHome("piayn-wt-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
@@ -39,31 +38,7 @@ const hostGit = (cwd: string, ...args: string[]) => {
   return r.stdout.toString();
 };
 
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1" })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome };
 const J = { "content-type": "application/json" };
 function client(base: string) {
   const call = async (path: string, init: RequestInit = {}) => {
@@ -143,10 +118,9 @@ describe("createConfinedEnv cwd (a session's worktree inside the project root)",
 });
 
 describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of index.html / app.js / app.css)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: the branch icon, the hidden Remove worktree item, the header pill", () => {
     expect(html).toContain('<symbol id="i-git-branch"');
@@ -164,26 +138,26 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     // falls back to a normal session (and says why) where the project cannot have a worktree
     expect(app.match(/await postSession\(pid\)/g)?.length).toBe(2);
     expect(app.match(/api\("\/api\/sessions", \{ method: "POST"/g)?.length).toBe(2);
-    const post = fn("postSession");
+    const post = fnBody(app, "postSession");
     for (const x of ['body: newSessionBody(pid) })', 'if (!ownWorktree || err.code !== "worktree_unavailable") throw err;', 't("worktree.fallback", { error: requestErrorText(err.code, err.message, err.params) }), "info"', 'body: newSessionBody(pid, false) })']) expect(post).toContain(x);
     expect(app).not.toContain("JSON.stringify({ projectId: pid })");
-    expect(fn("syncNewTarget")).toContain('ownWorktree ? `${base} · ${t("worktree.option")}` : base');
+    expect(fnBody(app, "syncNewTarget")).toContain('ownWorktree ? `${base} · ${t("worktree.option")}` : base');
     expect(app).toContain('localStorage.getItem("piayn.ownWorktree") === "1"');
-    const menu = fn("openProjectMenu");
+    const menu = fnBody(app, "openProjectMenu");
     for (const x of ['setAttribute("role", "menuitemcheckbox")', 'setAttribute("aria-checked", String(ownWorktree))', 't("worktree.option")']) expect(menu).toContain(x);
     const click = app.slice(app.indexOf('$("project-menu").addEventListener("click"'));
     expect(click.slice(0, 700)).toContain('localStorage.setItem("piayn.ownWorktree", ownWorktree ? "1" : "0")');
     expect(click.slice(0, 700).indexOf("return;")).toBeLessThan(click.slice(0, 700).indexOf("newSession(b.dataset.project)"));
     expect(app).toContain(`const projectMenuItems = () => [...$("project-menu").querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];`);
-    expect(fn("sessionRow")).toContain('icon("git-branch", "s-wt")');
-    expect(fn("openMenu")).toContain(`m.querySelector('[data-act="worktree"]').hidden = !(s.worktree && s.worktree.branch)`);
-    expect(fn("menuItems")).toContain(".filter((b) => !b.hidden)");
+    expect(fnBody(app, "sessionRow")).toContain('icon("git-branch", "s-wt")');
+    expect(fnBody(app, "openMenu")).toContain(`m.querySelector('[data-act="worktree"]').hidden = !(s.worktree && s.worktree.branch)`);
+    expect(fnBody(app, "menuItems")).toContain(".filter((b) => !b.hidden)");
     expect(app).toContain('else if (b.dataset.act === "worktree") removeWorktree(s);');
-    const rm = fn("removeWorktree");
+    const rm = fnBody(app, "removeWorktree");
     for (const x of ["confirmDanger({", "`/api/sessions/${s.id}/worktree`, { method: \"DELETE\" }", "patchProjLists(s.id, r.session)", "renderSessions()", 't("worktree.removed"']) expect(rm).toContain(x);
-    const hdr = fn("syncHeader");
+    const hdr = fnBody(app, "syncHeader");
     expect(hdr.indexOf("syncWorktreePill(entry, current ? lastState : null)")).toBeLessThan(hdr.indexOf("if (!current) return;")); // hidden with no session open
-    expect(fn("syncWorktreePill")).toContain("pill.hidden = !b;"); // (Stage 2.5b: the branch of every session, tests/branch.test.ts)
+    expect(fnBody(app, "syncWorktreePill")).toContain("pill.hidden = !b;"); // (Stage 2.5b: the branch of every session, tests/branch.test.ts)
   });
 
   test("error texts and keys in every locale", () => {
@@ -220,7 +194,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     writeFileSync(join(P, "newdir", "new.txt"), "brand new\n");
     writeFileSync(join(P, "debug.log"), "ignored\n");
     hostGit(P, "worktree", "add", "-q", WT, "-b", "elsewhere");
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     for (const [path, set] of [[P, (x: string) => { pid = x; }], [Q, (x: string) => { qid = x; }]] as const) {
       const r = await c.post("/api/projects", { path });

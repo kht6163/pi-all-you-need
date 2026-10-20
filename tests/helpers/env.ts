@@ -1,0 +1,37 @@
+// Shared test environment (Stage 3.0a): one environment cleanup, temp roots and a unique marker for every test file.
+import { afterAll } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/** The repository root (tests/helpers/../..). */
+export const ROOT = join(import.meta.dir, "..", "..");
+
+// Provider credentials in the caller's environment (pi-ai's env-api-keys names, AWS/Google/Azure ambient auth) would mark
+// built-in providers configured in every spawned server and CLI; CLIProxyAPI's own variables are managed by the tests.
+export const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_ACCESS_KEY|_KEY_ID)$|^(AWS|AZURE|GOOGLE|GCLOUD|CLOUDFLARE|OPENAI|ANTHROPIC|GEMINI|XAI|GROQ|MISTRAL|OPENROUTER|COPILOT|VERTEX|BEDROCK)_/;
+
+/**
+ * Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
+ * PIAYN_SANDBOX_NET, ...) and ambient provider credentials must not change what a test sees. Every test sets the
+ * variables it depends on explicitly; only PIAYN_TEST_NET (selects the network tests), PIAYN_TEST_PORT (unit.test.ts's
+ * server port) and PIAYN_BWRAP (where bwrap lives) are taken from the caller. Call it at the top of a test file, after
+ * the imports (as the per-file loops it replaces ran).
+ */
+export function cleanEnv() {
+  for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
+  for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
+}
+
+/** Unique fractional suffix for marker sleeps ("sleep 71.0427") so concurrent test runs never count each other's. */
+export const TAG = String(Math.floor(Math.random() * 9000) + 1000);
+
+/**
+ * A fresh temp directory under the OS temp dir ($TMPDIR), realpath-normalized, removed after the file's tests: the
+ * root for a test file's PIAYN_HOMEs, fake HOME and projects. Call it at module scope (it registers an afterAll).
+ */
+export function tmpHome(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}

@@ -6,26 +6,26 @@
 // SSE listeners (source checks), the four locales. The stub model answers; no network. Run:
 //   bun test tests/titles.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { ProviderStore } from "../src/provider.ts";
 import { ANSWER_CHARS, cleanTitle, LONG_WORDS, MAX_TITLE, READ_CHARS, TITLE_PROMPT, titleRequest, wantsTitle } from "../src/titles.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { appSource, htmlSource, publicSource } from "./helpers/source.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
 const ctx = A.context;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-titles-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-titles-");
 const SECRET = "title-secret-value-0123456789abcdef";
 process.env.PIAYN_STUB_SECRET = SECRET; // the stub's STUB_TITLE_SECRET reply (read per reply)
 registerSecret(SECRET, "test");
@@ -220,33 +220,10 @@ describe("the setting (provider.json autoTitles)", () => {
   });
 });
 
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
 // (as tests/goals.test.ts) a stub server that knows SECRET as PIAYN_STUB_SECRET
-async function startServer(home: string): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: SECRET })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 
 describe("over HTTP", () => {
   const home = join(tmp, "home");
@@ -264,7 +241,7 @@ describe("over HTTP", () => {
   const post = (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: s!.base, "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 
   test("the setting: GET /api/models, POST /api/settings/titles; then a first answer brings `event: title`", async () => {
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     expect((await call("/api/models")).j.autoTitles).toBe(false);
     for (const [body, status] of [[{}, 400], [{ on: "yes" }, 400], ["null", 400]] as const) expect((await post("/api/settings/titles", body)).status).toBe(status);
     expect((await call("/api/settings/titles")).status).toBe(405);
@@ -312,8 +289,8 @@ describe("over HTTP", () => {
 });
 
 describe("browser side", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const app = appSource();
+  const html = htmlSource();
 
   test("applyTitle: the session's rows in both lists; nothing for a bad event or no change", () => {
     const active = [{ id: "1", title: "a" }, { id: "2", title: "b" }], archived = [{ id: "2", title: "b", archived: true }];
@@ -344,7 +321,7 @@ describe("browser side", () => {
   test("i18n: every key in the four locales", () => {
     const keys = ["settings.autoTitles", "settings.autoTitles.off", "settings.autoTitles.on", "settings.autoTitles.hint", "settings.autoTitles.savedOn", "settings.autoTitles.savedOff", "settings.autoTitles.error"];
     for (const f of I18N_LOCALES) {
-      const src = readFileSync(join(ROOT, `public/i18n/${f}.js`), "utf8");
+      const src = publicSource(`i18n/${f}.js`);
       for (const k of keys) expect([f, k, src.includes(`"${k}":`)]).toEqual([f, k, true]);
     }
   });

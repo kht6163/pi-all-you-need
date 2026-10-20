@@ -2,19 +2,18 @@
 // goes after ARCHIVE_UNDO_MS); every confirmation goes through #confirm (confirmDanger), none through window.confirm /
 // alert / prompt; the new texts in all four locales. Source checks of app.js, browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { appSource, between, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+const app = appSource();
 const LOCALES = ["ko", "en", "ja", "zh-CN"];
 for (const l of LOCALES) require(`../public/i18n/${l}.js`);
 const DICT = (globalThis as any).PiaynLocales;
-const fn = (start: string, end: string) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
 
 describe("Stage 2.5q: archive undo", () => {
   test("archive(): an info notice with an Undo action that unarchives without another notice; a timer clears only its own notice", () => {
-    const a = fn("async function archive(s, archived, undo = true)", "\n}\n");
+    const a = between(app, "async function archive(s, archived, undo = true)", "\n}\n");
     expect(app).toContain("const ARCHIVE_UNDO_MS = 6000;");
     expect(a).toContain("if (archived && undo) {");
     expect(a).toContain('const action = { label: () => t("archive.undo"), run: () => archive(s, false, false) };');
@@ -27,7 +26,7 @@ describe("Stage 2.5q: archive undo", () => {
     expect(app).toContain('else if (b.dataset.act === "archive") archive(s, !s.archived);');
   });
   test("the notice's action button runs the action after clearing the notice", () => {
-    const n = fn("function notice(msg, kind, action)", "\n}\n");
+    const n = between(app, "function notice(msg, kind, action)", "\n}\n");
     expect(n).toContain('b.onclick = () => { const run = noticeAction && noticeAction.run; notice(""); if (run) run(); };');
   });
 });
@@ -36,17 +35,17 @@ describe("Stage 2.5q: in-app confirmations", () => {
   test("no window.confirm / alert / prompt anywhere in public/*.js", () => {
     for (const f of ["app.js", "lib.js", "theme.js"]) {
       let src = "";
-      try { src = readFileSync(join(ROOT, "public", f), "utf8"); } catch { continue; }
+      try { src = publicSource(f); } catch { continue; }
       // strip line comments so a mention in prose does not count
       const code = src.split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
       expect([f, code.match(/(^|[^\w.$])(window\.)?(confirm|alert|prompt)\(/g)]).toEqual([f, null]);
     }
   });
   test("delete, hidden model, provider logout and restart ask through confirmDanger before acting", () => {
-    const del = fn("async function removeSession", "async function removeWorktree");
+    const del = between(app, "async function removeSession", "async function removeWorktree");
     expect(del).toContain('title: () => t("delete.title")');
     expect(del.indexOf("await confirmDanger(")).toBeLessThan(del.indexOf("/delete`"));
-    const pv = fn('$("pv-models").addEventListener("change", async', "\n});\n");
+    const pv = between(app, '$("pv-models").addEventListener("change", async', "\n});\n");
     expect(pv).toContain('title: () => t("pv.hiddenTitle")');
     expect(pv).toContain("plain: true");
     expect(pv.indexOf("await confirmDanger(")).toBeLessThan(pv.indexOf("/api/provider/model"));
@@ -55,15 +54,15 @@ describe("Stage 2.5q: in-app confirmations", () => {
     expect(recheck).toBeGreaterThan(pv.indexOf("await confirmDanger("));
     expect(recheck).toBeLessThan(pv.indexOf("/api/provider/model"));
     expect(pv).toContain('?.querySelector("input")?.focus()');
-    const lo = fn("async function logoutProvider", "\n}\n");
+    const lo = between(app, "async function logoutProvider", "\n}\n");
     expect(lo).toContain('title: () => t("prov.logout_title", { name: r.name })');
     expect(lo.indexOf("await confirmDanger(")).toBeLessThan(lo.indexOf("/logout`"));
-    const rs = fn('$("sg-restart").addEventListener("click"', "/api/restart");
+    const rs = between(app, '$("sg-restart").addEventListener("click"', "/api/restart");
     expect(rs).toContain('title: () => t("settings.restart.title")');
     expect(rs).toContain("if (!ok || restarting) return;");
   });
   test("renderConfirm: plain uses the primary button, otherwise the red one", () => {
-    const r = fn("function renderConfirm()", "\n}\n");
+    const r = between(app, "function renderConfirm()", "\n}\n");
     expect(r).toContain('$("cf-ok").className = cf.o.plain ? "btn btn-primary" : "btn sp-danger";');
   });
   test("the new texts exist in every locale (archive.done keeps {title}, prov.logout_title keeps {name})", () => {

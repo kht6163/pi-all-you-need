@@ -2,15 +2,14 @@
 // project root (never above), Pi's names and precedence, regular files inside the project only, size caps, masking,
 // and the mtime-keyed cache. Run:
 //   bun test tests/context-files.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTEXT_FILE_MAX, CONTEXT_TOTAL_MAX, createContextFiles, formatContextFiles, loadContextFiles, readCapped } from "../src/context-files.ts";
 import { registerSecret } from "../src/mask.ts";
+import { tmpHome } from "./helpers/env.ts";
 
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-ctx-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-ctx-");
 let n = 0;
 /** A fresh project folder inside a parent that holds its own AGENTS.md (which must never be read). */
 const project = () => {

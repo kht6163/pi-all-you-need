@@ -4,9 +4,9 @@
 // index.html with the home-screen metas.
 // Run: bun test tests/ui-back.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
+import { appSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -210,8 +210,7 @@ describe("layerStack (lib.js)", () => {
 });
 
 describe("app.js wiring", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const app = appSource();
 
   test("one stack, made before any close function runs; popstate goes to it", () => {
     const made = app.indexOf("const backStack = window.PiaynLib.layerStack({");
@@ -250,10 +249,10 @@ describe("app.js wiring", () => {
       ["openPicker", 'backStack.open("picker", () => closePicker());', ""],
       ["closePicker", 'backStack.close("picker");', ""],
     ];
-    for (const [name, code] of pairs) expect([name, fn(name).includes(code)]).toEqual([name, true]);
+    for (const [name, code] of pairs) expect([name, fnBody(app, name).includes(code)]).toEqual([name, true]);
     // a close takes the layer off only when it was open (after the early return of an already closed one)
     for (const [name, guard] of [["closeMenu", "if (m.hidden) return;"], ["closeModelMenu", "if (m.hidden) return;"], ["closeFind", "if (bar.hidden) return;"], ["closeFileViewer", "if (!fv) return;"], ["closeChanges", "if (!ch) return;"], ["closeConfirm", "if (!cf) return;"]]) {
-      const f = fn(name);
+      const f = fnBody(app, name);
       expect([name, f.indexOf(guard) < f.indexOf("backStack.close(")]).toEqual([name, true]);
     }
     // the project menu opens through openProjectMenu: registered right where it shows
@@ -262,25 +261,25 @@ describe("app.js wiring", () => {
   });
 
   test("settings stays a route: its entry carries the depth under it and takes over a layer entry just left", () => {
-    const f = fn("openSettings");
+    const f = fnBody(app, "openSettings");
     expect(f).toContain("setDrawer(false); closeMenu(false); closeModelMenu(false);");
     expect(f).toContain("reuse = !!(st && st.piaynLayers > n) && backStack.idle();");
     // the session route is written once our own go(-n) has landed (not onto the layer entry being left)
-    expect(fn("syncHash")).toMatch(/backStack\.whenIdle\(\(\) => \{\n    const want = [^\n]*\n    if \(location\.hash !== want\) history\.replaceState\(history\.state, /);
+    expect(fnBody(app, "syncHash")).toMatch(/backStack\.whenIdle\(\(\) => \{\n    const want = [^\n]*\n    if \(location\.hash !== want\) history\.replaceState\(history\.state, /);
     expect(f).toContain("const entry = { piaynSettings: 1, piaynLayers: n };");
     expect(f).toMatch(/if \(reuse\) history\.replaceState\(entry, "", `#settings\/\$\{tab\}`\); else history\.pushState\(entry, "", `#settings\/\$\{tab\}`\);/);
-    expect(fn("closeSettings")).toContain("if (history.state && history.state.piaynSettings) { history.back(); return; }");
+    expect(fnBody(app, "closeSettings")).toContain("if (history.state && history.state.piaynSettings) { history.back(); return; }");
     // route rewrites keep the entry's state (its depth), never null
     expect(app).not.toMatch(/replaceState\(null, "", location\.pathname/);
     expect(app).toContain("else if (r === \"missing\" && current) syncHash(); // no such session");
     // every route write after the load goes through syncHash (whenIdle) or openSettings (pushed only while idle): one
     // made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
     expect(app.match(/history\.(replaceState|pushState)\(/g)!.length).toBe(6); // the stack's push and replace, syncHash, openSettings (2), the load's
-    expect(fn("selectTab")).toContain("syncHash();");
-    expect(fn("refreshSessions")).not.toContain("history.");
+    expect(fnBody(app, "selectTab")).toContain("syncHash();");
+    expect(fnBody(app, "refreshSessions")).not.toContain("history.");
     // New session (the drawer's or the top bar's): the drawer closes in the same task as openSession, after the await,
     // so its entry stays as the new session's and Back returns to the one before (as a row tap)
-    const ns = fn("newSession"), open = ns.indexOf("openSession(r.id");
+    const ns = fnBody(app, "newSession"), open = ns.indexOf("openSession(r.id");
     expect(ns.indexOf("await postSession")).toBeLessThan(ns.lastIndexOf("setDrawer(false);\n  openSession(r.id"));
     expect(ns.lastIndexOf("setDrawer(false);\n  openSession(r.id")).toBe(open - "setDrawer(false);\n  ".length);
     expect(ns.slice(0, ns.indexOf("await postSession"))).not.toMatch(/setDrawer\(false\);(?! askForProject)/);
@@ -292,7 +291,7 @@ describe("app.js wiring", () => {
 });
 
 describe("PWA manifest", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const html = htmlSource();
   const serve = loadStatic(join(ROOT, "public"));
   const get = (path: string, init: RequestInit = {}) => serve(new Request(`http://x${path}`, init), path)!;
 
@@ -323,7 +322,7 @@ describe("PWA manifest", () => {
     for (const s of ['<link rel="manifest" href="/manifest.webmanifest">', '<meta name="mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-title" content="piayn">', '<meta name="apple-mobile-web-app-status-bar-style" content="black">', '<link rel="apple-touch-icon" href="/apple-touch-icon.png">']) expect(head).toContain(s);
     const touch = get("/apple-touch-icon.png"); // a PNG (iOS ignores an SVG one), 180 x 180
     expect([touch.status, touch.headers.get("content-type")]).toEqual([200, "image/png"]);
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const app = appSource();
     expect(app).not.toContain("serviceWorker");
   });
 });

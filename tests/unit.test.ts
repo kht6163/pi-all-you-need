@@ -1,8 +1,8 @@
 // Deterministic QA checks (no model calls): PIAYN_HOME rules, sandbox isolation, path confinement, process-group
 // reaping with PID-reuse guard, single-instance lock, masking. Run: bun test tests/unit.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { acquireLock, LockHeld } from "../src/lock.ts";
@@ -12,32 +12,24 @@ import { createAllowlist, startProxy, upstreamHead } from "../src/netproxy.ts";
 import { rotatingLog } from "../src/logfile.ts";
 import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { buildFsHelper, bwrapArgs, bwrapPath, createConfinedEnv, processStartTime, reapProcessGroups, SandboxFs, writeSandboxShell } from "../src/sandbox.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { freePort, startServer, TEST_PROJECT } from "./helpers/server.ts";
+import { appSource, cssSource, htmlSource, publicSource } from "./helpers/source.ts";
 
-// Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
-// PIAYN_SANDBOX_NET, ...) must not change what these tests see. Every test sets the variables it depends on explicitly;
-// only PIAYN_TEST_NET (selects the network tests), PIAYN_TEST_PORT (server port) and PIAYN_BWRAP (where bwrap lives)
-// are taken from the caller.
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
-// Provider credentials in the caller's environment (pi-ai's env-api-keys names, AWS/Google/Azure ambient auth) would mark
-// built-in providers configured in every spawned server and CLI; CLIProxyAPI's own variables are managed by the tests.
-const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_ACCESS_KEY|_KEY_ID)$|^(AWS|AZURE|GOOGLE|GCLOUD|CLOUDFLARE|OPENAI|ANTHROPIC|GEMINI|XAI|GROQ|MISTRAL|OPENROUTER|COPILOT|VERTEX|BEDROCK)_/;
-for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET (selects the network tests),
+// PIAYN_TEST_PORT (server port) and PIAYN_BWRAP (where bwrap lives) are taken from the caller; ambient provider
+// credentials are removed.
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-// Unique fractional suffix for marker sleeps ("sleep 71.0427") so concurrent test runs never count each other's.
-const TAG = String(Math.floor(Math.random() * 9000) + 1000);
 const BUN = process.execPath;
-// Port for every test that starts (or tries to start) a server: PIAYN_TEST_PORT if set, else a free loopback port
-// picked once (bind port 0, read it, close). No hardcoded port: a busy fixed port made runs fail at random.
-function pickFreePort(): number {
-  const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-  const p = l.port;
-  l.stop(true);
-  return p;
-}
-const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || pickFreePort();
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-qa-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+// Port for the `cli(["serve", ...])` checks that are refused before binding: PIAYN_TEST_PORT if set, else a free
+// loopback port picked once. No hardcoded port: a busy fixed port made runs fail at random.
+const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || freePort();
+// Port for startServer: PIAYN_TEST_PORT pins it (scripts/qa.sh); otherwise none, so startServer picks a free port and
+// picks again when another process takes it first (exit 4). A running server's port is s.port.
+const SRV_PORT = process.env.PIAYN_TEST_PORT ? TEST_PORT : undefined;
+const tmp = tmpHome("piayn-qa-");
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
   const e: Record<string, string> = {};
@@ -1320,32 +1312,9 @@ describe("thinking level (serve --thinking / PIAYN_THINKING)", () => {
   test("default off; flag and env reach the server (startup log shows the level)", async () => {
     const h = join(tmp, "think-run");
     expect(cli(["token", "--home", h]).code).toBe(0);
-    const freePort = () => new Promise<number>((res) => { const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
     const level = async (args: string[], env: Record<string, string>) => {
-      const port = await freePort();
-      const e: Record<string, string> = {};
-      for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v as string;
-      const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", h, "--host", "127.0.0.1", "--port", String(port), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
-      let out = "";
-      const dec = new TextDecoder();
-      const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-      const until = Date.now() + 20000;
-      // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-      // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-      let pending: Promise<any> | undefined;
-      while (!out.includes("piayn listening") && Date.now() < until) {
-        const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-        if (got === null) continue;
-        pending = undefined;
-        const { value, done } = got;
-        if (done) break;
-        if (value) out += dec.decode(value);
-      }
-      let me: any = {};
-      try { me = await (await fetch(`http://127.0.0.1:${port}/api/me`)).json(); } catch {}
-      p.kill("SIGTERM");
-      await p.exited;
-      return { log: /thinking (\w+)/.exec(out)?.[1], me };
+      const s = await startServer({ home: h, args, env, timeoutMs: 20000 });
+      try { return { log: /thinking (\w+)/.exec(s.log())?.[1] }; } finally { await s.stop(); }
     };
     const results = {
       default: (await level([], {})).log,
@@ -2127,47 +2096,14 @@ describe("Stage 1.9 (PEM private-key display masking removed; streams hold only 
 });
 const randomBytesHex = (n: number) => require("node:crypto").randomBytes(n).toString("hex").slice(0, n * 2);
 
-// A stub server on TEST_PORT (one at a time), shared by the Stage 1.8 and Stage 2.1 sessions server tests.
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-// There is no default project: every server test home gets one project, TEST_PROJECT = <home>/workspace (seeded in
-// data/projects.json before the start unless the test wrote its own), and sessions are created in it (PJ).
-const TEST_PROJECT = "ptestproj01";
+// A stub server on SRV_PORT (tests/helpers/server.ts startServer: a free port, picked again on exit 4, unless
+// PIAYN_TEST_PORT pins it), shared by the Stage 1.8 and Stage 2.1 sessions server tests. Every server test home gets
+// TEST_PROJECT (seedProject) and sessions are created in it (PJ).
 const PJ = JSON.stringify({ projectId: TEST_PROJECT });
-function seedTestProject(home: string) {
-  const file = join(home, "data", "projects.json");
-  if (existsSync(file)) return;
-  mkdirSync(join(home, "data"), { recursive: true, mode: 0o700 });
-  mkdirSync(join(home, "workspace"), { recursive: true });
-  writeFileSync(file, JSON.stringify({ v: 1, projects: [{ id: TEST_PROJECT, path: realpathSync(join(home, "workspace")), name: "", color: null, createdAt: 1, lastUsed: 1 }] }), { mode: 0o600 });
-}
-const startServer = async (home: string, host: string, args: string[] = [], env: Record<string, string> = {}, bin = BUN): Promise<Srv> => {
-  seedTestProject(home);
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...env })) if (v !== undefined) e[k] = v as string;
-  const p = Bun.spawn([bin, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", host, "--port", String(TEST_PORT), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${(await new Response(p.stderr as any).text()).slice(0, 400)}`); }
-  return { base: `http://${host.includes(":") ? `[${host}]` : host}:${TEST_PORT}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-};
 const J = { "content-type": "application/json" };
 
 describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type checks; --auth token keeps login)", () => {
-  const PORT = TEST_PORT; // the only port these server tests listen on (one server at a time)
+  const PORT = TEST_PORT; // the refused `serve` runs; a started server's own port is s.port
   const TS_IP = Object.values(require("node:os").networkInterfaces() as Record<string, any[]>).flat().find((a: any) => a?.family === "IPv4" && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address))?.address as string | undefined;
   const OTHER_IP = Object.values(require("node:os").networkInterfaces() as Record<string, any[]>).flat().find((a: any) => a?.family === "IPv4" && !a.internal && !/^100\./.test(a.address))?.address as string | undefined;
 
@@ -2239,7 +2175,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
 
   test("auth off: opens without login (no token ever created), no cookie, no lockout; Host/Origin/Content-Type checks", async () => {
     const h = join(tmp, "s18-off");
-    const s = await startServer(h, "127.0.0.1");
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true });
     try {
       const B = s.base, O = { origin: B };
       expect(existsSync(join(h, "data", "auth.json"))).toBe(false);
@@ -2262,7 +2198,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { origin: "http://evil.example", ...J } })).status).toBe(403);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: J })).status).toBe(403);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { origin: "null", ...J } })).status).toBe(403);
-      expect((await fetch(`${B}/api/sessions/${id}/abort`, { method: "POST", headers: { origin: `http://127.0.0.1:${PORT + 1}`, ...J } })).status).toBe(403);
+      expect((await fetch(`${B}/api/sessions/${id}/abort`, { method: "POST", headers: { origin: `http://127.0.0.1:${s.port + 1}`, ...J } })).status).toBe(403);
       for (const m of ["PUT", "PATCH", "DELETE"]) expect([m, (await fetch(`${B}/api/sessions`, { method: m, headers: J })).status]).toEqual([m, 403]);
       // foreign Origin on GET and SSE -> 403
       expect((await fetch(`${B}/api/sessions`, { headers: { origin: "http://evil.example" } })).status).toBe(403);
@@ -2276,23 +2212,23 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, ...J } })).status).toBe(400); // no project: project_required
       // foreign Host (DNS rebinding): GET, SSE, POST, static -> 421 (raw requests: fetch would not let us forge Host reliably)
       const raw = async (lines: string[]) => {
-        const sock = await Bun.connect({ hostname: "127.0.0.1", port: PORT, socket: { data(_s, d) { (sock as any).buf += d.toString(); }, open() {}, close() {}, error() {} } }) as any;
+        const sock = await Bun.connect({ hostname: "127.0.0.1", port: s.port, socket: { data(_s, d) { (sock as any).buf += d.toString(); }, open() {}, close() {}, error() {} } }) as any;
         sock.buf = "";
         sock.write(`${lines.join("\r\n")}\r\n\r\n`);
         for (let i = 0; i < 40 && !/^HTTP\/1\.1 \d+/.test(sock.buf); i++) await Bun.sleep(50);
         sock.end();
         return Number(/^HTTP\/1\.1 (\d+)/.exec(sock.buf)?.[1]);
       };
-      const evil = `evil.example:${PORT}`;
+      const evil = `evil.example:${s.port}`;
       expect(await raw(["GET /api/sessions HTTP/1.1", `Host: ${evil}`, "Connection: close"])).toBe(421);
       expect(await raw([`GET /api/sessions/${id}/events HTTP/1.1`, `Host: ${evil}`, "Connection: close"])).toBe(421);
       expect(await raw(["POST /api/sessions HTTP/1.1", `Host: ${evil}`, `Origin: http://${evil}`, "Content-Type: application/json", "Content-Length: 0", "Connection: close"])).toBe(421);
       expect(await raw(["GET / HTTP/1.1", `Host: ${evil}`, "Connection: close"])).toBe(421);
       expect(await raw(["GET /api/me HTTP/1.1", "Host: 127.0.0.1", "Connection: close"])).toBe(421); // wrong port
-      expect(await raw(["GET /api/me HTTP/1.1", `Host: localhost:${PORT}`, "Connection: close"])).toBe(200); // loopback bind: localhost ok
-      expect(await raw(["GET /api/me HTTP/1.1", `Host: 127.0.0.1:${PORT}`, "Connection: close"])).toBe(200);
+      expect(await raw(["GET /api/me HTTP/1.1", `Host: localhost:${s.port}`, "Connection: close"])).toBe(200); // loopback bind: localhost ok
+      expect(await raw(["GET /api/me HTTP/1.1", `Host: 127.0.0.1:${s.port}`, "Connection: close"])).toBe(200);
       // WebSocket-style upgrade without Origin is state-changing -> 403
-      expect(await raw(["GET /api/sessions HTTP/1.1", `Host: 127.0.0.1:${PORT}`, "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="])).toBe(403);
+      expect(await raw(["GET /api/sessions HTTP/1.1", `Host: 127.0.0.1:${s.port}`, "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="])).toBe(403);
       // Stage 2.1 queue routes: the global checks cover DELETE (Origin, JSON content-type); only /queue takes an id
       const Q = `${B}/api/sessions/${id}/queue`;
       expect((await fetch(`${Q}/abc`, { method: "DELETE", headers: { ...O, ...J } })).status).toBe(404);
@@ -2312,17 +2248,17 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
   test("auth off: --allowed-host / PIAYN_ALLOWED_HOSTS add Host + Origin names; peer address outside loopback/Tailscale -> 403", async () => {
     const host = TS_IP ?? "127.0.0.1";
     const h = join(tmp, "s18-peer");
-    const s = await startServer(h, host, ["--allowed-host", "piayn-test.tailnet.ts.net"], { PIAYN_ALLOWED_HOSTS: "other.tailnet.ts.net:9999" });
+    const s = await startServer({ home: h, host, port: SRV_PORT, seedProject: true, env: { PIAYN_ALLOWED_HOSTS: "other.tailnet.ts.net:9999" }, args: ["--allowed-host", "piayn-test.tailnet.ts.net"] });
     try {
       const curl = async (...a: string[]) => {
         const p = Bun.spawn(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", ...a], { stdout: "pipe" });
         const o = await new Response(p.stdout).text(); await p.exited; return o;
       };
       expect(await curl(`${s.base}/api/me`)).toBe("200");
-      expect(await curl("-H", `Host: piayn-test.tailnet.ts.net:${PORT}`, `${s.base}/api/me`)).toBe("200");
+      expect(await curl("-H", `Host: piayn-test.tailnet.ts.net:${s.port}`, `${s.base}/api/me`)).toBe("200");
       expect(await curl("-H", "Host: other.tailnet.ts.net:9999", `${s.base}/api/me`)).toBe("200");
-      expect(await curl("-H", `Host: other.tailnet.ts.net:${PORT}`, `${s.base}/api/me`)).toBe("421");
-      expect(await curl("-X", "POST", "-H", `Host: piayn-test.tailnet.ts.net:${PORT}`, "-H", `Origin: http://piayn-test.tailnet.ts.net:${PORT}`, "-H", "content-type: application/json", "--data", PJ, `${s.base}/api/sessions`)).toBe("201");
+      expect(await curl("-H", `Host: other.tailnet.ts.net:${s.port}`, `${s.base}/api/me`)).toBe("421");
+      expect(await curl("-X", "POST", "-H", `Host: piayn-test.tailnet.ts.net:${s.port}`, "-H", `Origin: http://piayn-test.tailnet.ts.net:${s.port}`, "-H", "content-type: application/json", "--data", PJ, `${s.base}/api/sessions`)).toBe("201");
       if (TS_IP && OTHER_IP) {
         // the server listens on the Tailscale IP; a local connection sourced from the LAN address arrives with that
         // peer address (as a LAN host routing to 100.x through this box would) and is refused
@@ -2357,7 +2293,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     expect([r.code, token.length]).toEqual([0, 43]);
     mkdirSync(join(h, "workspace"), { recursive: true });
     writeFileSync(join(h, "workspace", "tok.txt"), `${token}\n`);
-    const s = await startServer(h, "127.0.0.1");
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true });
     try {
       const O = { origin: s.base, ...J };
       const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O, body: PJ })).json()).id;
@@ -2379,7 +2315,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     const noTok = cli(["serve", "--home", h, "--host", "127.0.0.1", "--port", String(PORT), "--auth", "token"], { PIAYN_STUB: "1" });
     expect([noTok.code !== 0, noTok.out.includes("no login token yet")]).toEqual([true, true]);
     const T = cli(["token", "--home", h]).out.trim();
-    const s = await startServer(h, "127.0.0.1", ["--auth", "token"], { PIAYN_RATE_WINDOW_MS: "3000" });
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_RATE_WINDOW_MS: "3000" }, args: ["--auth", "token"] });
     try {
       const B = s.base, O = { origin: B, ...J };
       expect((await fetch(`${B}/`)).status).toBe(200); // static UI (login screen) is public
@@ -2434,7 +2370,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
   test("1.9a R2: missing/empty Host -> 400 (or 421), never 500; checked before the URL is parsed", async () => {
     const h = join(tmp, "s19a-tok-fwd");
     const T = cli(["token", "--home", h]).out.trim();
-    const s = await startServer(h, "127.0.0.1", ["--auth", "token"]);
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, args: ["--auth", "token"] });
     try {
       const bearer = { authorization: `Bearer ${T}` };
       expect((await fetch(`${s.base}/api/me`, { headers: bearer })).status).toBe(200);
@@ -2446,7 +2382,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
         "GET /api/me HTTP/1.1\r\nConnection: close\r\n\r\n",
         "GET http://evil.example/api/me HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n",
       ]) {
-        const c = await rawReq(PORT, payload);
+        const c = await rawReq(s.port, payload);
         expect([JSON.stringify(payload), [400, 421].includes(c)]).toEqual([JSON.stringify(payload), true]);
       }
       expect(s.log()).not.toContain("request error");
@@ -2621,8 +2557,8 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(performance.now() - t0).toBeLessThan(3000);
   });
   test("public/*.js never parse HTML strings; index.html loads only same-origin assets and has viewport-fit=cover", () => {
-    for (const f of ["app.js", "lib.js", "theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)]) expect(readFileSync(join(ROOT, "public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    for (const f of ["app.js", "lib.js", "theme.js", "i18n.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)]) expect(publicSource(f)).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    const html = htmlSource();
     expect(html).toContain("viewport-fit=cover");
     expect(html).not.toMatch(/https?:\/\//);
     expect([...html.matchAll(/(?:src|href)="([^"]*)"/g)].map((m) => m[1]).filter((u) => !/^(\/|#|\{\{)/.test(u))).toEqual([]);
@@ -2690,7 +2626,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.headerTitle(undefined, null, "오래된 세션 질문")).toBe("오래된 세션 질문"); // outside the 200 list
     expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "queued", queued: true }] }, undefined)).toBe("새 세션");
     // app.js wiring: header is synced from renderSessions() and render(state), not only from openSession()
-    const app = require("fs").readFileSync(require("path").join(__dirname, "../public/app.js"), "utf8");
+    const app = appSource();
     expect(app).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*syncHeader\(\);/);
     expect(app).toMatch(/function render\(state\) \{[\s\S]*?syncHeader\(state\);[\s\S]*?\n\}/);
   });
@@ -2766,7 +2702,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     hash = "5";
     for (const r of ["ok", "missing", "login"]) expect(await UI.resolveHash("5", async () => {}, async () => r, () => hash)).toBe(r);
     // app.js wiring: the hashchange handler goes through resolveHash and only acts on its result
-    const app = require("fs").readFileSync(require("path").join(__dirname, "../public/app.js"), "utf8");
+    const app = appSource();
     const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(handler).toContain("resolveHash(h, refreshSessions, sessionUsable, () => location.hash.slice(1))");
     expect(handler).toMatch(/if \(r === "ok"\) openSession\(h, ""\);/);
@@ -2775,7 +2711,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
   test("2.0c: a 401 from /state keeps the #hash and shows the login (both call sites)", async () => {
     const fake = (status: number) => async () => ({ status, ok: false, json: async () => ({}) }) as any;
     expect(await UI.checkSession("3", [], fake(401))).toEqual({ status: "login" });
-    const app = require("fs").readFileSync(require("path").join(__dirname, "../public/app.js"), "utf8");
+    const app = appSource();
     const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
     expect(usable).toContain('if (r.status === "login") { showLogin(); return "login"; }');
     expect(usable).not.toContain("replaceState");
@@ -2899,13 +2835,13 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
   }, 60000);
 
   test("UI wiring: whenBusy is sent, Esc-Esc ignores IME/repeat/consumed Escs, Stop warns about the queue", () => {
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const app = appSource();
     expect(app).toContain("whenBusy: busyMode");
     expect(app).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
     expect(app).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/);
     expect(app).toContain('t(queuedCount ? "stop.withQueue" : "stop")');
     expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지도 취소돼요)");
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    const html = htmlSource();
     expect((html.match(/id="i-x"/g) ?? []).length).toBe(1);
     expect(html).toContain('data-mode="followUp"');
   });
@@ -2999,7 +2935,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   test("server: rename (masked), archive, delete (SSE `event: gone`, 404 everywhere), validation, Origin/Content-Type", async () => {
     const secret = "stub-session-title-secret-8812";
     const h = join(tmp, "s21-srv");
-    const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB_SECRET: secret });
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_SECRET: secret } });
     try {
       const B = s.base, O = { origin: B }, OJ = { ...O, ...J };
       const post = (path: string, body?: unknown, headers: Record<string, string> = OJ) => fetch(`${B}${path}`, { method: "POST", headers, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) });
@@ -3075,7 +3011,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   });
 
   test("UI wiring: rows, menu, archived list, gone event, delete confirm, auto-open only active sessions", () => {
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const app = appSource();
     const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
     expect(refresh).toContain("const first = sessionList[0]; if (!current && first) openSession(first.id");
     expect(refresh).not.toMatch(/archivedList\[0\]/);
@@ -3090,7 +3026,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(app.slice(app.indexOf("async function removeSession"), app.indexOf("async function removeWorktree"))).toContain("await confirmDanger("); // Stage 2.5q: no window.confirm
     expect(app).toContain("/delete`, { method: \"POST\" }");
     expect(app).toContain("checkSession(id, knownSessions(), fetchState)");
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    const html = htmlSource();
     for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((html.match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
     for (const id of ["side-view", "session-menu", "title-btn", "title-input", "archived-pill"]) expect(html).toContain(`id="${id}"`);
     expect(html).toMatch(/<span id="title"><\/span>/); // filled by app.js (t("session.new") until a session has a title)
@@ -3228,7 +3164,7 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     }
     expect(total).toBeLessThan(200);
     // a streaming open fence re-rendered on every tick: 20K characters of code in 200-character steps
-    const code = readFileSync(join(ROOT, "public/app.js"), "utf8").slice(0, 20000);
+    const code = appSource().slice(0, 20000);
     const t0 = performance.now();
     for (let i = 200; i <= code.length; i += 200) UI.renderMarkdown(fakeDoc, "```ts\n" + code.slice(0, i));
     expect(performance.now() - t0).toBeLessThan(3000);
@@ -3375,9 +3311,9 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
   });
 
   test("index.html has the meter; app.css has the hl tokens in all three theme blocks", () => {
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    const html = htmlSource();
     for (const id of ["meter", "meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(html).toContain(`id="${id}"`);
-    const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+    const css = cssSource();
     expect((css.match(/--hl-kw:/g) ?? []).length).toBe(3);
     expect(css).not.toMatch(/style=/);
   });
@@ -3675,7 +3611,7 @@ describe("Feature 3: uploads", () => {
   test("server: upload + thumbnail routes, per-route body caps (declared and chunked), attachments in messages and state", async () => {
     const h = join(tmp, "f3-server");
     mkdirSync(join(h, "workspace"), { recursive: true });
-    const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB_SECRET: "f3-server-secret-12345678" }, sandboxVisibleBun(h));
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_SECRET: "f3-server-secret-12345678" }, bin: sandboxVisibleBun(h) });
     try {
       const O = { origin: s.base, ...J };
       const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O, body: PJ })).json()).id;
@@ -4027,7 +3963,7 @@ describe("Stage 2.2 provider", () => {
   test("server: starts without models.json, provider routes, save, model change and new address apply without restart, key never leaks", async () => {
     const h = join(tmp, "s22-srv");
     const a = fake("A", [{ id: "fa-1", owned_by: "test" }, { id: "fa-2", owned_by: "test" }]), b = fake("B", [{ id: "fb-1", owned_by: "test" }]);
-    const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB: "", PIAYN_PROVIDER_TIMEOUT_MS: "3000" });
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB: "", PIAYN_PROVIDER_TIMEOUT_MS: "3000" } });
     const bodies: string[] = [];
     const call = async (path: string, init: RequestInit = {}) => { const r = await fetch(`${s.base}${path}`, init); const t = await r.text(); bodies.push(t); let j: any = {}; try { j = JSON.parse(t); } catch {} return { status: r.status, j }; };
     const O = { origin: s.base }, OJ = { ...O, ...J };
@@ -4127,7 +4063,7 @@ describe("Stage 2.2 provider", () => {
     const a = fake("A", [{ id: "fa-1", owned_by: "test" }, { id: "fa-2", owned_by: "test" }]);
     mkdirSync(h, { recursive: true, mode: 0o700 });
     writeFileSync(join(h, "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: `${a.url}/v1`, api: "openai-completions", apiKey: "$TEST_CLIPROXY_KEY", headers: { "X-Title": "piayn" }, models: [{ id: "fa-1" }, { id: "fa-2" }] } } }), { mode: 0o600 });
-    const s = await startServer(h, "127.0.0.1", ["--model", "fa-2"], { PIAYN_STUB: "", TEST_CLIPROXY_KEY: DUMMY });
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB: "", TEST_CLIPROXY_KEY: DUMMY }, args: ["--model", "fa-2"] });
     const O = { origin: s.base, ...J };
     try {
       const me = await (await fetch(`${s.base}/api/me`)).json();
@@ -4186,7 +4122,7 @@ describe("Stage 2.2 provider", () => {
     expect([st.meta, st.keyPlaceholder, st.level]).toEqual(["모델 3개 · 방금 불러옴", "저장된 키 사용 중", "ok"]);
     expect(UI.providerStatus({ source: "env", envVar: "K", keyStored: true }).keyHint).toContain("환경 변수 K");
     expect(UI.lockText("flag", "m")).toContain("--model");
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const app = appSource();
     for (const line of app.split("\n").filter((l) => /localStorage|sessionStorage|console\./.test(l))) expect(line).not.toMatch(/pv-key|apiKey/);
     expect(app).toContain('$("pv-key").value = ""');
   });
@@ -4319,7 +4255,7 @@ describe("i18n (web UI languages)", () => {
   });
 
   test("every key the UI names exists: data-i18n* in index.html, dotted key literals in app.js / lib.js", () => {
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    const html = htmlSource();
     const htmlKeys = [...html.matchAll(/data-i18n(?:-placeholder|-title|-aria-label)?="([^"]+)"/g)].map((m) => m[1]);
     expect(htmlKeys.length).toBeGreaterThan(50);
     for (const k of htmlKeys) expect([k, k in KO]).toEqual([k, true]);
@@ -4468,7 +4404,7 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
 
   test("server: POST /abort records the stop; an open SSE view and GET /state both say \"Stopped.\"", async () => {
     const h = join(tmp, "s22a-srv");
-    const s = await startServer(h, "127.0.0.1", [], { PIAYN_STUB_TPS: "20" });
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_TPS: "20" } });
     const ctl = new AbortController();
     try {
       const B = s.base, O = { origin: B };

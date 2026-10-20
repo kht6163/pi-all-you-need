@@ -2,13 +2,14 @@
 // start, a provider backoff: masked, cut), runStartedAt (the run task's startedAt), the compaction note's `summary`
 // (pi-durable's wrapping stripped, masked, capped); lib.js fmtElapsed / liveClock / liveLine; the app.js / app.css /
 // i18n wiring (source checks, browser-less).
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { tmpHome } from "./helpers/env.ts";
+import { appSource, cssSource, fnBody } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -17,8 +18,7 @@ require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const I18N = (globalThis as any).PiaynI18n;
 const ctx = A.context;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-live-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-live-");
 const SECRET = "liveline-known-secret-value-8c2e41f7a9d3b6";
 registerSecret(SECRET, "live line test secret");
 
@@ -126,20 +126,19 @@ describe("lib.js: the live line", () => {
 });
 
 describe("the live line and the summary in the UI (source checks)", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const app = appSource();
+  const css = cssSource();
 
   test("the working row: state for screen readers, seconds hidden from them; a 1 s tick only while the row shows", () => {
-    const w = fn("fillWorking");
+    const w = fnBody(app, "fillWorking");
     expect(w).toContain('st.setAttribute("role", "status")');
     expect(w).toContain('wait.setAttribute("aria-hidden", "true")');
     expect(w).toContain('time.setAttribute("aria-hidden", "true")');
     expect(w).toContain("liveLine(liveNow, compacting, Date.now(), liveActive)");
-    const tick = fn("syncLiveTimer");
+    const tick = fnBody(app, "syncLiveTimer");
     expect(tick).toContain("setInterval(");
     expect(tick).toContain("clearInterval(liveTimer)");
-    const r = fn("render");
+    const r = fnBody(app, "render");
     // the clock is taken once per arriving state (a locale switch re-renders the same state and keeps it)
     expect(r).toContain("if (state !== liveFor) { liveFor = state; liveNow = liveClock(state.live, Date.now(), liveSeen); }");
     expect(r).toContain("syncLiveTimer()");
@@ -150,10 +149,10 @@ describe("the live line and the summary in the UI (source checks)", () => {
     // "Working…" while the log shows progress (a streaming answer, a running tool)
     expect(r).toContain("liveActive = progressShown(done)");
     // switching sessions resets the tab's first sight and the tick
-    expect(fn("openSession")).toContain("liveSeen = undefined; syncLiveTimer();");
+    expect(fnBody(app, "openSession")).toContain("liveSeen = undefined; syncLiveTimer();");
   });
   test("the compaction note: the summary folded in a <details>", () => {
-    const f = fn("fillItem");
+    const f = fnBody(app, "fillItem");
     expect(f).toContain('el("details", "summary")');
     expect(f).toContain('t("note.compaction_summary")');
     expect(css).toContain(".note .summary-text{");

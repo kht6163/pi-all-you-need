@@ -4,21 +4,20 @@
 // timeout), /state and the SSE state, the list row, Stop. Adapted from pi-pocket (MIT) test/goals.test.ts. The stub model
 // answers any text; no network. Run:
 //   bun test tests/goals.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { checkTail, CUT_OFF_TAIL, GOAL_PREFIX, goalCheckNote, goalCommand, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, MAX_GOAL_COMMAND, TAIL_CHARS } from "../src/goals.ts";
 import { registerSecret } from "../src/mask.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
 const ctx = A.context;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-goals-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-goals-");
 const SECRET = "goal-secret-value-0123456789abcdef";
 registerSecret(SECRET, "test");
 
@@ -251,33 +250,10 @@ describe("a restart during a check", () => {
   }, 60000);
 });
 
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
 // (as tests/plan.test.ts) a stub server; checks time out after 3 s; the server knows SECRET as PIAYN_STUB_SECRET
-async function startServer(home: string): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "3000" })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "3000" };
 
 describe("goals over HTTP (the check in the project's sandbox)", () => {
   const home = join(tmp, "home");
@@ -305,7 +281,7 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
   const goalNotes = (st: any) => st.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));
 
   test("start, a project and a session", async () => {
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     const p = await post("/api/projects", { path: P });
     expect(p.status).toBe(201);
     pid = p.j.project?.id ?? p.j.id;
@@ -409,7 +385,7 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     expect(st.goal?.checking).toBeNumber();
     await s.stop();
     writeFileSync(join(P, "restarted"), ""); // (the next check passes at once)
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     st = await idle();
     const ns = goalNotes(st).slice(-2);
     expect(ns.map((n: any) => n.code)).toEqual(["goal_cut_off", "goal_met"]);

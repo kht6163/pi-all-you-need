@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { listChanges } from "../src/provider.ts";
+import { appSource, between, cssSource, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -14,10 +15,9 @@ require("../public/i18n.js");
 require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const I18N = (globalThis as any).PiaynI18n;
-const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-const fn = (start: string, end = "\n}\n") => { const i = app.indexOf(start); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf(end, i)); };
+const app = appSource();
+const html = htmlSource();
+const css = cssSource();
 const inEnglish = <T>(f: () => T): T => { const was = I18N.locale(); I18N.setLocale("en"); try { return f(); } finally { I18N.setLocale(was); } };
 
 describe("Stage 2.5v: model list changes", () => {
@@ -37,7 +37,7 @@ describe("Stage 2.5v: model list changes", () => {
   }));
 
   test("pvRequest adds it to the loaded line", () => {
-    const body = fn("async function pvRequest(");
+    const body = between(app, "async function pvRequest(");
     expect(body).toContain("const changed = listChangesText(res);");
     expect(body).toContain('(changed ? ` · ${changed}` : "")');
   });
@@ -54,15 +54,15 @@ describe("Stage 2.5v: Settings > General > About", () => {
   test("index.html card, app.js loading on the general tab, relocalized; texts in every language", () => {
     expect(html).toMatch(/<section id="sg-about-card" class="card st-card" aria-labelledby="sg-about-h">\s*<h3 id="sg-about-h" class="card-title" data-i18n="settings.about"><\/h3>\s*<dl id="sg-about" class="about-list"><\/dl>\s*<p id="sg-about-msg" class="pv-meta error" role="status" hidden><\/p>/);
     expect(html.indexOf('id="sg-about-card"')).toBeGreaterThan(html.indexOf('id="sg-restart-card"'));
-    expect(fn("function selectTab(")).toContain("else { syncSettingsGeneral(); loadAbout(); }");
-    const load = fn("async function loadAbout(");
+    expect(between(app, "function selectTab(")).toContain("else { syncSettingsGeneral(); loadAbout(); }");
+    const load = between(app, "async function loadAbout(");
     expect(load).toContain('aboutInfo = await api("/api/version")');
     expect(load).toContain("if (aboutInfo || aboutLoading) return;");
-    const render = fn("function renderAbout(");
+    const render = between(app, "function renderAbout(");
     expect(render).toContain("aboutRows(aboutInfo)");
     expect(render).toContain("dd.textContent = value;"); // text only, never markup
     expect(render).not.toContain("innerHTML");
-    expect(fn("function relocalize(")).toContain("renderAbout();");
+    expect(between(app, "function relocalize(")).toContain("renderAbout();");
     expect(css).toContain(".about-list{");
     const was = I18N.locale();
     try {

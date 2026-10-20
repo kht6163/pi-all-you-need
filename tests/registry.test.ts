@@ -12,8 +12,9 @@ import { containsKnownSecret } from "../src/mask.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { buildRegistry, createStubProviders, isSignInRefusal, maskingAuthContext, preferredDefault, ProviderDirectory, registerRequestSecrets, resolveThinking, validateCredential, wrapProvider } from "../src/registry.ts";
 import { registerCredentialSecrets } from "../src/credentials.ts";
+import { cleanEnv } from "./helpers/env.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });

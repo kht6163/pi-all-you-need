@@ -2,9 +2,9 @@
 // the sched.* / err.* / note.schedule_* texts in every language, and source checks of index.html / app.js / app.css
 // (#sched-chip, the session ⋯ menu entry, the list in #ctx-dialog, the mark on a scheduled message). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -66,10 +66,9 @@ describe("scheduled messages in the page", () => {
     }
   });
 
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: the header chip, the menu entry after the goal, the list in #ctx-dialog", () => {
     expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden>');
@@ -84,14 +83,14 @@ describe("scheduled messages in the page", () => {
     expect(app).toContain('else if (b.dataset.act === "schedules") editSchedules(s.id);');
     expect(app).toContain('$("sched-chip").onclick = () => { if (current) editSchedules(current); };');
     expect(app).toContain("if (!String(arg ?? \"\").trim()) { editSchedules(sid); return; }");
-    expect(fn("postSchedule")).toContain("JSON.stringify({ when: text, ...(zone ? { zone } : {}) })");
-    expect(fn("scheduleRow")).toContain('{ method: "DELETE" }');
-    expect(fn("render")).toContain("syncSchedules(state);");
+    expect(fnBody(app, "postSchedule")).toContain("JSON.stringify({ when: text, ...(zone ? { zone } : {}) })");
+    expect(fnBody(app, "scheduleRow")).toContain('{ method: "DELETE" }');
+    expect(fnBody(app, "render")).toContain("syncSchedules(state);");
     // the list follows the stream's state while open; a language switch re-renders it (signature includes the locale)
-    expect(fn("syncSchedules")).toContain("cx.o.schedulesOf === current");
-    expect(fn("renderCtxDialog")).toContain("I18N.locale()");
+    expect(fnBody(app, "syncSchedules")).toContain("cx.o.schedulesOf === current");
+    expect(fnBody(app, "renderCtxDialog")).toContain("I18N.locale()");
     // a scheduled message's bubble has the mark
-    expect(fn("fillItem")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
+    expect(fnBody(app, "fillItem")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
     // the chip is hidden when a session is left or another opened
     expect(app.match(/\$\("sched-chip"\)\.hidden = true;/g)?.length).toBe(2);
   });

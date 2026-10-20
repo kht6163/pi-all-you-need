@@ -2,9 +2,9 @@
 // language, and source checks of index.html / app.js / app.css (#plan-bar, #plan-chip, the session ⋯ menu entry, /plan,
 // Approve plan / Keep planning). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -62,10 +62,9 @@ describe("plan mode texts and wiring", () => {
     }
   });
 
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: the bar above the composer, the chip beside the model chip, the menu entry, the icon", () => {
     expect(html).toContain('<div id="plan-bar" class="plan-bar" hidden>');
@@ -77,12 +76,12 @@ describe("plan mode texts and wiring", () => {
   });
 
   test("app.js: the state drives the bar; approve posts {approve, requestId}; /plan, the chip and the menu toggle", () => {
-    expect(fn("syncHeader")).toContain("syncPlan();");
-    const sync = fn("syncPlan");
+    expect(fnBody(app, "syncHeader")).toContain("syncPlan();");
+    const sync = fnBody(app, "syncPlan");
     expect(sync).toContain("planProposed(st, planKept.get(current))");
     expect(sync).toContain('$("plan-approve").hidden = !ready;');
     expect(app).toContain("JSON.stringify({ approve: true, requestId: uuid() })");
-    expect(fn("setPlan")).toContain("JSON.stringify({ on })");
+    expect(fnBody(app, "setPlan")).toContain("JSON.stringify({ on })");
     expect(app).toContain('else if (b.dataset.act === "plan") setPlan(s.id, !planOn(s.id))');
     expect(app).toContain("plan: async (arg, sid) => {");
     expect(app).toContain("planKept.set(current, latestAnswerAt(lastState.items));");

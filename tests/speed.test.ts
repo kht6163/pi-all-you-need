@@ -5,16 +5,17 @@
 // answer and in the working line (lib.js speedView), and the meter tooltip shows the cache hit rate (meterView). The stub
 // model answers; no network. Run:
 //   bun test tests/speed.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { MIN_STREAM_WINDOW_MS, responseSpeed, TIMING_FIELD, timingModels } from "../src/models.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { appSource, cssSource } from "./helpers/source.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 require("../public/lib.js");
@@ -24,8 +25,7 @@ const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(
 
 const ROOT = join(import.meta.dir, "..");
 const ctx = A.context;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-speed-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-speed-");
 
 const USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const msg = (extra: any = {}) => ({ role: "assistant", content: [{ type: "text", text: "hi" }], api: "x", provider: "p", model: "m", usage: { ...USAGE, output: 50 }, stopReason: "stop", timestamp: 1, ...extra });
@@ -214,8 +214,8 @@ describe("browser: speedView, the working line, the meter's cache rate", () => {
     });
   });
   test("wiring: the answer bar and the working row show it; CSS", () => {
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-    const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+    const app = appSource();
+    const css = cssSource();
     expect(app).toMatch(/function speedNode\(/);
     expect(app).toMatch(/bar\.__speed !== speedSig/);
     expect(app).toMatch(/put\(p\.speed, v\.speed \? v\.speed\.text : ""\)/);

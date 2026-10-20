@@ -3,17 +3,17 @@
 // home): a match before a compaction (earlier history), a secret neither found nor shown, 400 bad_find_query / 404 / 405.
 // Run: bun test tests/find.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-find-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-find-");
 const SECRET = "find-known-secret-value-5c1f9e0a7b3d42";
 registerSecret(SECRET, "find test secret");
 
@@ -96,32 +96,10 @@ describe("searchItems", () => {
 });
 
 // ---- over HTTP (a stub server on a random port, temp home) ----
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const STUB_SECRET = "find-http-stub-secret-0123456789abcdef";
-async function startServer(home: string) {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: STUB_SECRET })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: STUB_SECRET };
 
 describe("GET /api/sessions/:id/search", () => {
   const P = join(tmp, "proj");
@@ -142,7 +120,7 @@ describe("GET /api/sessions/:id/search", () => {
   afterAll(async () => { await srv?.stop(); });
 
   test("finds messages before a compaction (not in the state any more), masked, newest first", async () => {
-    srv = await startServer(join(tmp, "home"));
+    srv = await startServer({ home: join(tmp, "home"), env: SERVER_ENV });
     base = srv.base;
     const p: any = await (await post("/api/projects", { path: P })).json();
     sid = (await (await post("/api/sessions", { projectId: p.id })).json() as any).id;

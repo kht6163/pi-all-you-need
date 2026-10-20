@@ -3,9 +3,9 @@
 // of index.html / app.js / app.css (the #changes modal, the header badge, the menu entry, Revert through #confirm, the
 // count refreshed when a run ends). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -15,9 +15,9 @@ const UI = (globalThis as any).PiaynLib;
 const I18N = (globalThis as any).PiaynI18n;
 const LOCALES = (globalThis as any).PiaynLocales;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
-const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+const html = htmlSource();
+const app = appSource();
+const css = cssSource();
 
 const LIST = {
   git: true, more: 2,

@@ -1,10 +1,10 @@
 // Web UI helpers of settings (providers / models tabs) and the composer's model picker (public/lib.js), under a tiny fake DOM; plus
 // wiring checks of app.js / index.html that a browser-less test can make (no network, no server).
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
+import { appSource, cssSource, htmlSource, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -204,7 +204,7 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
     expect(UI.mergeFavorites(null, done({ "p/a": [true, 1] }))).toEqual(["p/a"]);
   });
   test("wiring: every model menu groups with the favorites; the chip menu's star; i18n and the star icon", () => {
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8"), html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    const app = appSource(), html = htmlSource();
     expect(app.split("groupModelRows(rows, favoritesState)").length).toBe(3); // the chip menu and modelRadioGroups (settings, project)
     expect(app).not.toContain("groupModelRows(rows)");
     expect(app).toContain('if (Array.isArray(r.favorites) && !favPending) favoritesState = r.favorites;');
@@ -218,15 +218,15 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
     expect(html).toContain('<symbol id="i-star"');
     expect(app).toContain("const rows = [...others.filter(starred), ...others.filter((x) => !starred(x))];"); // resend "other model" list
     for (const f of I18N_LOCALES) {
-      const src = readFileSync(join(ROOT, `public/i18n/${f}.js`), "utf8");
+      const src = publicSource(`i18n/${f}.js`);
       for (const k of ["model.favorites", "model.star", "model.unstar", "model.favorite_failed", "err.bad_favorites"]) expect([f, k, src.includes(`"${k}":`)]).toEqual([f, k, true]);
     }
   });
 });
 
 describe("providers page and model chip wiring (app.js / index.html)", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+  const app = appSource();
+  const html = htmlSource();
   test("index.html: the CLIProxyAPI form lives in a foldable card on the providers page; the chip and menu are in the composer", () => {
     const card = html.slice(html.indexOf('<details id="pv-card"'), html.indexOf('<div id="prov-list"'));
     for (const id of ["pv-form", "pv-url", "pv-key", "pv-models", "pv-q"]) expect(card).toContain(`id="${id}"`);
@@ -269,9 +269,9 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
 });
 
 describe("settings view (#settings/<tab>): one dialog with providers / models / projects / general tabs", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const app = appSource();
+  const html = htmlSource();
+  const css = cssSource();
   test("settingsRoute: #settings, #settings/<tab>, the old #provider; anything else is not settings", () => {
     expect(UI.SETTINGS_TABS).toEqual(["providers", "models", "projects", "general"]);
     expect(["settings", "settings/providers", "settings/models", "settings/projects", "settings/general", "provider", "settings/nope", "settings/"].map(UI.settingsRoute))
@@ -337,7 +337,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     expect(app.slice(app.indexOf("async function saveDefault"))).toContain('api("/api/models/default"'); // the models tab saves the default
     for (const k of ["piaynProvider", 'page === "provider"', "openProvider", "closeProvider", "leaveProvider", "theme-toggle", "provider-btn"]) expect(app).not.toContain(k);
     for (const k of ["#theme-toggle", "lang-pick", "data-page=provider", "#provider-btn", "view-provider"]) expect(css).not.toContain(k);
-    expect(readFileSync(join(ROOT, "public/theme.js"), "utf8")).toContain('else if (t === "system") delete document.documentElement.dataset.theme;');
+    expect(publicSource("theme.js")).toContain('else if (t === "system") delete document.documentElement.dataset.theme;');
   });
 });
 
@@ -361,8 +361,8 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
   });
 
   test("wiring: settings select, the code icon, the script card", () => {
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const html = htmlSource();
+    const app = appSource();
     expect(html).toContain('id="st-codemode"');
     expect((html.match(/id="i-code"/g) ?? []).length).toBe(1);
     expect(app).toContain('api("/api/settings/codemode", { method: "POST"');
@@ -407,7 +407,7 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     }
   });
   test("wiring: both streams listen; the notice links to Settings > Providers and goes with its mark", () => {
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const app = appSource();
     expect(app).toContain('listEvents.addEventListener("providers", (ev) => onSignInChange(ev.data));');
     expect(app).toContain('events.addEventListener("providers", (ev) => onSignInChange(ev.data));');
     expect(app).toContain('const signInAction = { label: () => t("prov.expired_link"), run: () => openSettings("providers") };');

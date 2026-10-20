@@ -3,47 +3,21 @@
 // the model gate on compact, the state fields (compacting, instructions, the reset note's handoff), 404 after delete.
 // Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-context.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-sc-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const tmp = tmpHome("piayn-sc-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const SECRET = "ctx-http-stub-secret-0123456789abcdef";
 
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string, env: Record<string, string> = {}): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: SECRET, ...env })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 const J = { "content-type": "application/json" };
 function client(base: string) {
   const call = async (path: string, init: RequestInit = {}) => {
@@ -80,7 +54,7 @@ describe("compact / reset / instructions over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, sid = "";
 
   test("start, a project and a session", async () => {
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     expect(p.status).toBe(201);
@@ -261,7 +235,7 @@ describe("compact needs a usable model, like a send", () => {
     const home = join(tmp, "home2");
     const P2 = join(tmp, "proj2");
     mkdirSync(P2, { recursive: true });
-    const s2 = await startServer(home, { PIAYN_STUB: "0" });
+    const s2 = await startServer({ home, env: { ...SERVER_ENV, PIAYN_STUB: "0" } });
     try {
       const c2 = client(s2.base);
       const p = await c2.post("/api/projects", { path: P2 });

@@ -2,9 +2,9 @@
 // language, and source checks of app.js / app.css (the group's line, its body reconciled with the members' keys, #col
 // and #hist both grouped). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -137,7 +137,7 @@ describe("tool-call group texts and wiring", () => {
   });
 
   test("app.js: both lists grouped, the group's body reconciled with its members' keys, the reader's choice kept", () => {
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const app = appSource();
     expect(app).toContain("const shown = groupItems(items, keys);");
     expect(app).toContain("groupItems(items, v.keys, { recent: false })");
     expect(app).toContain("reconcile(n.lastChild, item.memberKeys, item.members,");
@@ -149,7 +149,7 @@ describe("tool-call group texts and wiring", () => {
     expect(app.indexOf("adoptNodes(parent, item.memberKeys, n.lastChild);")).toBeGreaterThan(0);
     expect(app.indexOf("adoptNodes(parent, item.memberKeys, n.lastChild);")).toBeLessThan(app.indexOf("reconcile(n.lastChild, item.memberKeys,"));
     expect(app).toContain('t("toolGroup.interrupted", { count: sm.interrupted })');
-    const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+    const css = cssSource();
     for (const s of [".tool-group{", ".tool-group-head{", ".tool-group-body{", ".tool-group.open > .tool-group-head .chev{"]) expect(css).toContain(s);
   });
 });

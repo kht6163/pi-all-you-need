@@ -6,12 +6,14 @@
 // end, and so does the list's own feed (GET /api/sessions/events, no session open); the favicon variants are served. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp
 // PIAYN_HOME and HOME. Run:
 //   bun test tests/activity.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { busyConversations, ENDED_FIRST, ENDED_KEEP, PUSH_DELAY_MS, SessionActivity } from "../src/activity.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { appSource, cssSource, htmlSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -19,13 +21,10 @@ require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const LOCALES = (globalThis as any).PiaynLocales;
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-activity-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const tmp = tmpHome("piayn-activity-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 
@@ -150,9 +149,9 @@ describe("row status helpers (lib.js)", () => {
     for (const l of I18N_LOCALES) for (const k of ["sessions.working", "sessions.unread"]) expect([l, k, typeof LOCALES[l][k] === "string" && LOCALES[l][k].length > 0]).toEqual([l, k, true]);
   });
   test("source checks: the stream's sessions event, the row mark, the favicon link, the CSS", () => {
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-    const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+    const app = appSource();
+    const html = htmlSource();
+    const css = cssSource();
     expect(app).toContain('events.addEventListener("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} });');
     expect(app).toContain('const st = rowStatus(s, seen, since), mark = el("span", "s-state");');
     expect(app).toContain("syncOwnRow(state);");
@@ -172,31 +171,7 @@ describe("row status helpers (lib.js)", () => {
   });
 });
 
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1" })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome };
 
 describe("busy / endedAt over HTTP and the sessions event", () => {
   const home = join(tmp, "home1");
@@ -233,7 +208,7 @@ describe("busy / endedAt over HTTP and the sessions event", () => {
   })();
   const until = async (ok: () => boolean | Promise<boolean>, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await ok()) return true; return false; };
 
-  test("start", async () => { s = await startServer(home); }, 40000);
+  test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 
   test("a run elsewhere: busy in the list and an event on the open stream; endedAt after", async () => {
     const a = await session(), b = await session();

@@ -3,8 +3,8 @@
 // Map-backed (and a throwing) Storage, the i18n texts, and source checks of app.js (the paste handler, the expansion
 // before a command or a send, where the pastes are dropped or moved, the folded bubble). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 require("../public/lib.js");
@@ -118,9 +118,8 @@ describe("lib.js long messages", () => {
 });
 
 describe("i18n and app.js wiring", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const app = appSource();
+  const html = htmlSource();
   test("texts in every language", () => {
     for (const l of LOCALES) for (const k of ["composer.pasteHint", "composer.pasteNotKept", "chat.showMore", "chat.showLess"]) expect([l, k, typeof DICT[l][k]]).toEqual([l, k, "string"]);
     for (const l of LOCALES) expect(DICT[l]["composer.pasteHint"]).toContain("[Pasted #…]");
@@ -129,15 +128,15 @@ describe("i18n and app.js wiring", () => {
     const paste = app.slice(app.indexOf('text.addEventListener("paste"'), app.indexOf("\n});\n", app.indexOf('text.addEventListener("paste"')));
     expect(paste).toContain("if (value && isLongPaste(value)) { e.preventDefault(); insertPaste(value); }");
     expect(paste).toContain("if (files.length) { if (!value) e.preventDefault(); addFiles(files, true); }");
-    const ins = fn("insertPaste");
+    const ins = fnBody(app, "insertPaste");
     expect(ins).toContain("setPastes(current, { ...have, [n]: value });");
     expect(ins.indexOf("setPastes(")).toBeLessThan(ins.indexOf('execCommand("insertText"')); // kept before the input event prunes
     expect(ins).toContain('text.setRangeText(label, text.selectionStart, text.selectionEnd, "end");');
     expect(ins).toContain('text.dispatchEvent(new Event("input"));');
-    expect(fn("setPastes")).toContain("writePastes(store(), k, obj)");
-    expect(fn("pastesOf")).toContain("readPastes(store(), k)");
+    expect(fnBody(app, "setPastes")).toContain("writePastes(store(), k, obj)");
+    expect(fnBody(app, "pastesOf")).toContain("readPastes(store(), k)");
     expect(html).toContain('<p id="paste-hint" class="paste-hint" data-i18n="composer.pasteHint" hidden></p>');
-    expect(fn("syncComposer")).toContain('$("paste-hint").hidden = !hasPastes(text.value, pastesOf(current));');
+    expect(fnBody(app, "syncComposer")).toContain('$("paste-hint").hidden = !hasPastes(text.value, pastesOf(current));');
   });
   test("a deleted token keeps its paste until the send; a command, a forgotten session drop them; no-session ones move in", () => {
     // not on input: undo / cut + paste / a drag brings a token back after its input event
@@ -153,30 +152,30 @@ describe("i18n and app.js wiring", () => {
     expect(submit).toContain("rawTitle(full.slice(0, 80))");
     expect(submit).toContain('keepPastes(sid, sid === current ? composerDraft() : texts.get(sid) || "");');
     expect(submit.indexOf("keepPastes(sid")).toBeGreaterThan(submit.indexOf("/messages`"));
-    const clr = fn("clearCommandText");
+    const clr = fnBody(app, "clearCommandText");
     expect(clr.split("setPastes(sid, {});").length - 1).toBe(2);
-    const fs = fn("forgetSession");
+    const fs = fnBody(app, "forgetSession");
     expect(fs).toContain("if (current === id) setPastes(null, pastesOf(id));\n  setPastes(id, {});"); // the open one's text stays
     expect(fs.indexOf("setPastes(id, {});")).toBeLessThan(fs.indexOf("if (current !== id)"));
     expect(app).toContain('writeDraft(store(), checked, "");\n    setPastes(null, pastesOf(checked)); setPastes(checked, {});'); // a #id gone missing
-    expect(fn("openSession")).toContain("setPastes(id, pastesOf(null)); setPastes(null, {});");
+    expect(fnBody(app, "openSession")).toContain("setPastes(id, pastesOf(null)); setPastes(null, {});");
   });
   test("a long user message: folded bubble + Show more (delegated click), find unfolds it, the text stays whole", () => {
-    const ub = fn("userBubble");
+    const ub = fnBody(app, "userBubble");
     expect(ub).toContain("if (!longMessage(value)) return [b];");
     expect(ub).toContain('b.classList.toggle("folded", !open);');
     expect(ub).toContain('el("button", "link-btn msg-more", t(open ? "chat.showLess" : "chat.showMore"))');
     expect(app).toContain('kids.push(...userBubble(n, item.text || ""));');
     expect(app).toContain('n.__text = cmd ? cmd.typed : item.text || "";');
-    expect(fn("setUserFold")).toContain("u.__unfolded = open ? u.__text : null;");
+    expect(fnBody(app, "setUserFold")).toContain("u.__unfolded = open ? u.__text : null;");
     expect(app).toContain('if (mo) { const u = mo.closest(".msg-user"); setUserFold(u, mo.getAttribute("aria-expanded") !== "true"); return; }');
-    expect(fn("findGo")).toContain('if (node.classList.contains("msg-user")) setUserFold(node, true);');
-    const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+    expect(fnBody(app, "findGo")).toContain('if (node.classList.contains("msg-user")) setUserFold(node, true);');
+    const css = cssSource();
     expect(css).toContain(".bubble.long.folded{ max-height:");
     // a folded one that fits after all: no fade, no Show more (measured as its size changes)
     expect(css).toContain(".bubble.long.folded.fits{ -webkit-mask-image:none; mask-image:none; }");
     expect(ub).toContain("if (foldWatch) foldWatch.observe(b);");
-    const ff = fn("foldFits");
+    const ff = fnBody(app, "foldFits");
     expect(ff).toContain("const fits = b.scrollHeight <= b.clientHeight + 2;");
     expect(ff).toContain('b.classList.toggle("fits", fits);');
     expect(ff).toContain("if (more) more.hidden = fits;");

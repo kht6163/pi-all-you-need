@@ -2,16 +2,15 @@
 // compactOutcome, resetSession, setSessionInstructions, sessionInstructions; summarize's reset handoff, compacting,
 // compactionFailure, instructions). The stub model reports the instructions section ("STUB_INSTRUCTIONS") and answers
 // pi-durable's summarizer with "stub summary: focus=<...>"; no network.
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
+import { tmpHome } from "./helpers/env.ts";
 
 const ctx = A.context;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-ctxops-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-ctxops-");
 const SECRET = "ctxops-known-secret-value-5d1e8a2f9c47b3";
 registerSecret(SECRET, "context ops test secret");
 

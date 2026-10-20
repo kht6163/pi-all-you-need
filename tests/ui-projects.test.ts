@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
+import { appSource, cssSource, fnBody, htmlSource, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -108,9 +109,9 @@ describe("project helpers (lib.js)", () => {
 });
 
 describe("project UI wiring (index.html / app.js / app.css)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
   test("index.html: the view switch is a radio group of three, the old toggle is gone; chooser, chip, picker, settings pane", () => {
     expect(html).not.toContain("archived-toggle");
     const seg = html.slice(html.indexOf('<div id="side-view"'), html.indexOf("</div>", html.indexOf('<div id="side-view"')));
@@ -166,9 +167,8 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
 });
 
 describe("review fixes: older project sessions, picker vs login / Back, name reset, ja sidebar, ja wording", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const app = appSource();
+  const css = cssSource();
 
   test("mergeSessionLists / projectEmptyState: 'No sessions' only when known, never from a full (capped) global list", () => {
     const row = (id: string, projectId = "pW") => ({ id, projectId, title: id, updatedAt: Number(id) });
@@ -185,11 +185,11 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(UI.projectEmptyState(true, { rows: [], loading: false })).toBe("none");
     expect(UI.projectEmptyState(true, { rows: [], loading: true })).toBe("none"); // an earlier load stays shown while refreshing
     // the Projects view loads ?project= per expanded group while the list is full, and the new texts exist everywhere
-    const render = fn("renderSessions");
+    const render = fnBody(app, "renderSessions");
     expect(render).toContain("sessionListFull(sessionList)");
     expect(render).toContain("ensureProjectList(");
     expect(render).toContain("projectEmptyState(");
-    expect(fn("ensureProjectList")).toContain("/api/sessions?project=");
+    expect(fnBody(app, "ensureProjectList")).toContain("/api/sessions?project=");
     for (const k of ["project.loadingSessions", "project.sessionsFailed"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { error: "E1" })));
       for (const x of texts) expect(x).not.toBe(k);
@@ -197,9 +197,9 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
       if (k === "project.sessionsFailed") for (const x of texts) expect(x).toContain("E1");
     }
     // rename / archive / delete keep the loaded per-project lists in step
-    expect(fn("renameSession")).toContain("patchProjLists(id, session)");
-    expect(fn("archive")).toContain("patchProjLists(s.id)");
-    expect(fn("forgetSession")).toContain("patchProjLists(id)");
+    expect(fnBody(app, "renameSession")).toContain("patchProjLists(id, session)");
+    expect(fnBody(app, "archive")).toContain("patchProjLists(s.id)");
+    expect(fnBody(app, "forgetSession")).toContain("patchProjLists(id)");
   });
 
   test("a 401 closes the picker (and the project menu) before the login form shows; Back closes only the picker", () => {
@@ -208,8 +208,8 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(login.indexOf("closePicker()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
     expect(login).toContain("closeProjectMenu(false)");
     // a layer of the back stack (Stage 2.5t, tests/ui-back.test.ts): Back closes it; closing it takes its entry off
-    expect(fn("openPicker")).toContain('backStack.open("picker", () => closePicker());');
-    const close = fn("closePicker");
+    expect(fnBody(app, "openPicker")).toContain('backStack.open("picker", () => closePicker());');
+    const close = fnBody(app, "closePicker");
     expect(close).toContain('const popped = backStack.close("picker");');
     expect(close).toContain("return popped;");
     expect(app).toContain('addEventListener("popstate", () => backStack.onPop());');
@@ -220,20 +220,20 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
   });
 
   test("a project's name can be reset: an emptied field saves \"\" (the automatic name is the placeholder)", () => {
-    const edit = fn("editTitle");
+    const edit = fnBody(app, "editTitle");
     expect(edit).toContain("(t || opts.allowEmpty) && t !== old");
-    const ren = fn("renameProjectInRow");
+    const ren = fnBody(app, "renameProjectInRow");
     expect(ren).toContain('const old = String(p.name || "")');
     expect(ren).toContain("input.placeholder = projectLabel({ ...p, name: \"\" })");
     expect(ren).toContain("{ allowEmpty: true }");
     expect(ren).toContain("setSpMsg(null)");
     // session titles keep refusing an empty title
-    expect(fn("renameInRow")).not.toContain("allowEmpty");
+    expect(fnBody(app, "renameInRow")).not.toContain("allowEmpty");
   });
 
   test("the sidebar view buttons are content-sized (プロジェクト fits); no default project in any locale", () => {
     expect(css).toMatch(/\.side-seg \.seg-btn\{[^}]*flex:1 1 auto;/);
-    expect(readFileSync(join(ROOT, "public/i18n/ja.js"), "utf8")).not.toContain("既定");
+    expect(publicSource("i18n/ja.js")).not.toContain("既定");
     // the keys are gone and no text names a default project (ko 기본 프로젝트, en default project, ja デフォルトプロジェクト, zh 默认项目)
     for (const l of I18N_LOCALES) {
       const d = (globalThis as any).PiaynLocales[l];
@@ -249,10 +249,9 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
 });
 
 describe("project delete: the header menu, the in-app confirmation, settings > projects (deleteProject)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: a shared header menu (default model, settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
     const m = html.slice(html.indexOf('<div id="project-head-menu"'), html.indexOf("</div>", html.indexOf('<div id="project-head-menu"')));
@@ -268,13 +267,13 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   });
 
   test("app.js: the header ⋯ (aria-haspopup, toggles, Esc / Tab return the focus), closed with every other menu; delete is never disabled (no default project)", () => {
-    const head = fn("projectHead");
+    const head = fnBody(app, "projectHead");
     expect(head).toContain('el("button", "proj-btn proj-more")');
     expect(head).toContain('more.setAttribute("aria-haspopup", "menu")');
     expect(head).toContain('t("project.menuFor", { name })');
     expect(head).toContain("const known = projectById(p.id)"); // no menu on a stand-in group
-    expect(fn("closeMenu")).toContain("closeHeadMenu(false)");
-    const open = fn("openHeadMenu");
+    expect(fnBody(app, "closeMenu")).toContain("closeHeadMenu(false)");
+    const open = fnBody(app, "openHeadMenu");
     expect(open).not.toContain("aria-disabled");
     expect(open).not.toContain("defaultNote");
     expect(open).toContain('btn.setAttribute("aria-expanded", "true")');
@@ -286,7 +285,7 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   });
 
   test("deleteProject: counts from ?counts=1, the in-app confirmation (never window.confirm), {sessions: \"delete\"}, forgets the deleted sessions", () => {
-    const del = fn("deleteProject");
+    const del = fnBody(app, "deleteProject");
     expect(del).toContain('api("/api/projects?counts=1")');
     expect(del).toContain("await confirmDanger(");
     expect(del).not.toMatch(/(^|[^\w])confirm\(/);
@@ -297,21 +296,21 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(del).toContain("forgetSession(id, false)");
     expect(del).toContain('t("project.deleteKeeps")');
     expect(del).toContain("if (open) deleting = open;"); // the open session's own `gone` shows no notice
-    const cd = fn("confirmDanger");
+    const cd = fnBody(app, "confirmDanger");
     expect(cd).toContain('$("app").inert = true');
     expect(cd).toContain('$("cf-cancel").focus()');
-    expect(fn("closeConfirm")).toContain("syncInert()");
+    expect(fnBody(app, "closeConfirm")).toContain("syncInert()");
     expect(app).toMatch(/\$\("confirm"\)\.addEventListener\("keydown", \(e\) => \{\n  if \(e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeConfirm\(false\); \}/);
     // a 401 closes it before the login form; a language switch re-renders it
     const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
     expect(login.indexOf("closeConfirm(false)")).toBeLessThan(login.indexOf('$("login").hidden = false'));
-    expect(fn("relocalize")).toContain("renderConfirm()");
+    expect(fnBody(app, "relocalize")).toContain("renderConfirm()");
     // settings > projects uses the same flow; the inline confirm is gone
     expect(app).toContain('else if (act === "remove") { if (b.getAttribute("aria-disabled") === "true") return; spColor = null; spModel = null; deleteProject(p, "settings"); }');
     expect(app).not.toContain("spConfirm");
     expect(app).not.toContain("sp-confirm");
     // forgetting the open session keeps #settings/<tab> while settings is open
-    expect(fn("forgetSession")).toContain("syncHash()");
+    expect(fnBody(app, "forgetSession")).toContain("syncHash()");
   });
 
   test("error texts and the new keys in every locale", () => {
@@ -335,22 +334,21 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
 });
 
 describe("no default project: a new session needs a project (askForProject)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("newSession / ensureSession ask for a project when no project can take the session; callers stay quiet", () => {
-    const ask = fn("askForProject");
+    const ask = fnBody(app, "askForProject");
     expect(ask).toContain("const why = projectAskReason(projects, projectsUnreadable);");
     // projects.json unreadable: adding a project would fail (503) -> a notice, no picker
     expect(ask).toContain('if (why === "unreadable") { notice(() => t("err.projects_unreadable")); return; }');
     expect(ask.indexOf('why === "unreadable"')).toBeLessThan(ask.indexOf("openPicker("));
     expect(ask).toContain('openPicker("new", { first: why });');
-    const ns = fn("newSession");
+    const ns = fnBody(app, "newSession");
     expect(ns).toContain("if (!pid) { setDrawer(false); askForProject(); return; }");
     expect(ns.indexOf("if (!pid)")).toBeLessThan(ns.indexOf('postSession(pid)'));
-    const es = fn("ensureSession");
+    const es = fnBody(app, "ensureSession");
     expect(es).toContain("if (!pid) { askForProject(ask); throw Object.assign(new Error(\"project_required\"), { askedForProject: true }); }");
     expect(es.indexOf("if (!pid)")).toBeLessThan(es.indexOf('postSession(pid)'));
     // the send, attachment and model paths show no extra error for it (the text and files stay in the draft)
@@ -362,11 +360,11 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(app).toContain('$("new-top").onclick = () => newSession();');
     // the picker's Open in "new" mode adds the folder and then starts the session in it
     expect(app).toContain("const sid = await newSession(id);");
-    expect(fn("newSession")).toContain("return String(r.id);");
+    expect(fnBody(app, "newSession")).toContain("return String(r.id);");
   });
 
   test("chipFor (attachment chips) does not shadow t() with a local named t: it once did, and every chip threw", () => {
-    const c = fn("chipFor");
+    const c = fnBody(app, "chipFor");
     expect(c).not.toMatch(/\b(const|let|var) t\s*=/);
     expect(c).toContain('x.title = t("att.remove");');
   });
@@ -380,8 +378,8 @@ describe("no default project: a new session needs a project (askForProject)", ()
   });
 
   test("files pasted or dropped with no project wait in the picker and are attached to the session Open starts", () => {
-    expect(fn("addFiles")).toContain("await ensureSession(undefined, { files, pasted })");
-    expect(fn("askForProject")).toContain("if (pk && opts.files && opts.files.length) pk.pending = { files: [...opts.files], pasted: !!opts.pasted };");
+    expect(fnBody(app, "addFiles")).toContain("await ensureSession(undefined, { files, pasted })");
+    expect(fnBody(app, "askForProject")).toContain("if (pk && opts.files && opts.files.length) pk.pending = { files: [...opts.files], pasted: !!opts.pasted };");
     const open = app.slice(app.indexOf('$("pk-open").onclick'), app.indexOf('$("pk-cancel").onclick'));
     // read before closePicker (it clears pk), attached only to the session just opened
     expect(open.indexOf("pending = p.pending")).toBeLessThan(open.indexOf("await closePicker()"));
@@ -391,12 +389,12 @@ describe("no default project: a new session needs a project (askForProject)", ()
   test("\"Create it\": a typed path that is missing offers .pk-create, which makes it (parents too) and shows the new folder", () => {
     expect(app).toContain('$("pk-path-form").onsubmit = (e) => { e.preventDefault(); const v = $("pk-path").value.trim(); if (v) pickerGo(v, { typed: true }); };');
     // only a typed path that is missing gets the button, with the path as typed (the server expands "~" and makes parents)
-    expect(fn("pickerGo")).toContain('setPkMsg(() => pkErr(err), "error", opts.typed && err.code === "path_missing" ? String(path) : undefined);');
-    const msg = fn("setPkMsg");
+    expect(fnBody(app, "pickerGo")).toContain('setPkMsg(() => pkErr(err), "error", opts.typed && err.code === "path_missing" ? String(path) : undefined);');
+    const msg = fnBody(app, "setPkMsg");
     expect(msg).toContain('el("button", "btn btn-sm btn-outline pk-create")');
     expect(msg).toContain('t("picker.createIt", { path: create })');
     expect(msg).toContain("b.onclick = () => pickerMkdir(create);");
-    const mk = fn("pickerMkdir");
+    const mk = fnBody(app, "pickerMkdir");
     expect(mk).toContain('api("/api/fs/mkdir", { method: "POST", body: JSON.stringify({ path }) })');
     expect(mk).toContain("p.asked++;"); // an earlier browse must not replace the new folder
     expect(mk).toContain("showListing(r, { typed: true });");
@@ -407,7 +405,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     const pk = html.slice(html.indexOf('<div id="picker"'));
     expect(pk).toContain('<p id="pk-lead" class="pk-lead" data-i18n="project.addFirst" hidden></p>');
     expect(pk.indexOf('id="pk-lead"')).toBeLessThan(pk.indexOf('class="pk-body"'));
-    const op = fn("openPicker");
+    const op = fnBody(app, "openPicker");
     expect(op).toContain("lead.hidden = !opts.first;");
     // the reason picks the text (kept in data-i18n so a language switch refills it); the lead describes the dialog
     expect(op).toContain('lead.dataset.i18n = opts.first === "noneUsable" ? "project.noneUsable" : "project.addFirst";');
@@ -427,10 +425,9 @@ describe("no default project: a new session needs a project (askForProject)", ()
 });
 
 describe("per-project default model (Stage 2.4d)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
   const models = [{ provider: "stub-key", id: "stub-key-model", name: "Stub Key model" }];
 
   test("projectModelRef: the stored model unless the registry does not know it; projectModelText: global / name / why not", () => {
@@ -455,23 +452,23 @@ describe("per-project default model (Stage 2.4d)", () => {
   test("the header menu shows the project's model and opens settings > projects with its list", () => {
     const m = html.slice(html.indexOf('<div id="project-head-menu"'), html.indexOf("</div>", html.indexOf('<div id="project-head-menu"')));
     expect(m).toContain('data-act="model"><svg class="i"><use href="#i-sparkle"/></svg><span class="hm-model"></span>');
-    expect(fn("openHeadMenu")).toContain('m.querySelector(".hm-model").textContent = t("project.model.current", { model: projectModelText(p, modelRows) });');
+    expect(fnBody(app, "openHeadMenu")).toContain('m.querySelector(".hm-model").textContent = t("project.model.current", { model: projectModelText(p, modelRows) });');
     expect(app).toContain('else if (b.dataset.act === "model") openProjectModel(p);');
-    const o = fn("openProjectModel");
+    const o = fnBody(app, "openProjectModel");
     expect(o).toContain('openSettings("projects")');
     expect(o).toContain("spModel = p.id;");
     expect(css).toMatch(/\.hm-model\{[^}]*text-overflow:ellipsis/);
   });
 
   test("settings > projects: a model button per row, the shared radio rows, POST /api/projects/:id/model, the chip follows", () => {
-    const row = fn("spRow");
+    const row = fnBody(app, "spRow");
     expect(row).toContain('spButton("icon-btn sp-mbtn", "sparkle", t("project.model.label"), "model")');
     expect(row).toContain("if (spModel === p.id) row.append(spModelPanel(p));");
-    const panel = fn("spModelPanel");
+    const panel = fnBody(app, "spModelPanel");
     expect(panel).toContain('modelRadioGroups(rows, keep, cur, "sp-model", locked)');
     expect(panel).toContain('modelRadioRow("sp-model", "", t("project.model.globalOption"');
-    expect(fn("renderSettingsModels")).toContain('modelRadioGroups(rows, keep, cur, "sm-model", locked)'); // one builder for both
-    const save = fn("setProjectModel");
+    expect(fnBody(app, "renderSettingsModels")).toContain('modelRadioGroups(rows, keep, cur, "sm-model", locked)'); // one builder for both
+    const save = fnBody(app, "setProjectModel");
     expect(save).toContain("api(`/api/projects/${encodeURIComponent(p.id)}/model`, { method: \"POST\", body: JSON.stringify(body) })");
     expect(save).toContain("patchProject({ defaultModelState: undefined, ...row })");
     expect(save).toContain("refreshSessionModel()");
@@ -479,19 +476,19 @@ describe("per-project default model (Stage 2.4d)", () => {
     expect(app).toContain('$("sp-list").addEventListener("change"');
     expect(app).toContain('modelRadioKeys(e, r0, "sp-model")');
     // the chip and its menu: the project's default first, then the global one
-    expect(fn("chipRef")).toContain('project: sessionInfo.follows === "project"');
+    expect(fnBody(app, "chipRef")).toContain('project: sessionInfo.follows === "project"');
     expect(app).toContain('const projectDefault = () => (mePinned ? null : projectModelRef(projectById(current ? currentProjectId() : newTarget())));');
-    expect(fn("renderModelMenu")).toContain('t(pd ? "model.follow_project" : "model.follow_default", { model: def })');
+    expect(fnBody(app, "renderModelMenu")).toContain('t(pd ? "model.follow_project" : "model.follow_default", { model: def })');
     // an open session that follows a default: the server's follows decides the "Follow ..." row, not the cached rows
-    expect(fn("renderModelMenu")).toContain('const pd = known ? (sessionInfo.follows === "project" ? sessionInfo.model : null) : projectDefault();');
+    expect(fnBody(app, "renderModelMenu")).toContain('const pd = known ? (sessionInfo.follows === "project" ? sessionInfo.model : null) : projectDefault();');
     // the send gate with no session open checks the default the chip shows: the target project's, else the global one
-    const gate = fn("blockState");
+    const gate = fnBody(app, "blockState");
     expect(gate).toContain("const p = mePinned ? null : projectById(current ? currentProjectId() : newTarget());");
     expect(gate).toContain('return projectModelRef(p) ? p.defaultModelState || "ok" : meState;');
     // the rows' defaultModelState stays in step: a projects reload re-syncs; a provider change reloads the projects
-    expect(fn("loadProjects")).toContain("projectsLoaded = true; syncReady();");
-    expect(fn("afterProviderChange")).toContain("loadProjects().catch(() => {});");
-    expect(fn("setProjectModel")).toContain("syncReady();");
+    expect(fnBody(app, "loadProjects")).toContain("projectsLoaded = true; syncReady();");
+    expect(fnBody(app, "afterProviderChange")).toContain("loadProjects().catch(() => {});");
+    expect(fnBody(app, "setProjectModel")).toContain("syncReady();");
     expect(css).toMatch(/\.sp-mlist\{[^}]*overflow-y:auto/);
   });
 
@@ -506,7 +503,7 @@ describe("per-project default model (Stage 2.4d)", () => {
 });
 
 describe("folder picker keys (Stage 2.5p): Ctrl+Enter, Alt+Up, type-ahead", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+  const app = appSource();
   const keys = app.slice(app.indexOf('$("picker").addEventListener("keydown"'), app.indexOf("// ---- settings > projects"));
   test("outside a text field: Ctrl/Cmd+Enter clicks Open, Alt+Up clicks the parent button, a letter jumps", () => {
     expect(keys.indexOf("if (inField) return;")).toBeGreaterThan(0);

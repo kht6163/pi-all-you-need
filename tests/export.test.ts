@@ -3,15 +3,17 @@
 // atBottom / exportFileName / thinkingChoice, and the app.js / index.html / app.css / i18n wiring (source checks).
 // Run: bun test tests/export.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { clipped, EXPORT_MAX_OUTPUT, exportFileName, fence, transcriptMarkdown } from "../src/export.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer } from "./helpers/server.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -19,8 +21,7 @@ require("../public/i18n.js");
 require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const LOCALES = (globalThis as any).PiaynLocales;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-export-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-export-");
 const SECRET = "export-known-secret-value-5f1c9a2e7b3d40";
 registerSecret(SECRET, "export test secret");
 
@@ -132,10 +133,9 @@ describe("lib.js reading helpers", () => {
 });
 
 describe("UI wiring (source checks)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: the menu entry, the jump button in the composer area, the thinking setting", () => {
     expect(html).toContain('data-act="export"><svg class="i"><use href="#i-download"/></svg><span data-i18n="menu.export"></span>');
@@ -148,19 +148,19 @@ describe("UI wiring (source checks)", () => {
 
   test("app.js: export, answer copy, jump to latest, foldable thinking and its setting", () => {
     expect(app).toContain('else if (b.dataset.act === "export") exportSession(s);');
-    const ex = fn("exportSession");
+    const ex = fnBody(app, "exportSession");
     for (const s of ["/api/sessions/${s.id}/export", "URL.createObjectURL", "a.download = exportFileName(s.title, s.id)", "URL.revokeObjectURL", 't("export.failed"']) expect(ex).toContain(s);
-    const ans = fn("fillAnswer");
+    const ans = fnBody(app, "fillAnswer");
     for (const s of ['el("div", "md")', "fillMarkdown(body, item.text, current)", "n.__text = item.text", '"ans-copy"', 'if (item.live) { if (bar) bar.remove(); return; }']) expect(ans).toContain(s);
     expect(app).toContain('const ok = await copyText(a.closest(".msg-assistant").__text || "");');
-    const th = fn("fillThinking");
+    const th = fnBody(app, "fillThinking");
     for (const s of ["if (!n.dataset.user) n.open = !!item.open", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(th).toContain(s);
     expect(app).toContain('const n = item.type === "tool" || item.type === "thinking" ? el("details") : el("div");');
-    expect(fn("render")).toContain("thinkingOpen(state.items, i)");
-    expect(fn("render")).toContain("syncJump();");
-    expect(fn("syncJump")).toContain('!stick && root.dataset.view === "chat" && !!current');
+    expect(fnBody(app, "render")).toContain("thinkingOpen(state.items, i)");
+    expect(fnBody(app, "render")).toContain("syncJump();");
+    expect(fnBody(app, "syncJump")).toContain('!stick && root.dataset.view === "chat" && !!current');
     expect(app).toContain("stick = atBottom(log.scrollHeight, log.scrollTop, log.clientHeight); syncJump();");
-    expect(fn("setShowThinking")).toContain('localStorage.setItem("piayn.showThinking"');
+    expect(fnBody(app, "setShowThinking")).toContain('localStorage.setItem("piayn.showThinking"');
     expect(app).toContain('root.classList.toggle("hide-thinking", !showThinking);');
     expect(app).toContain('radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));');
   });
@@ -177,34 +177,10 @@ describe("UI wiring (source checks)", () => {
 });
 
 // ---- over HTTP (a stub server on a random port, temp home) ----
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const STUB_SECRET = "export-http-stub-secret-0123456789abcdef";
-async function startServer(home: string) {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: STUB_SECRET })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: STUB_SECRET };
 
 describe("GET /api/sessions/:id/export", () => {
   const P = join(tmp, "proj");
@@ -223,7 +199,7 @@ describe("GET /api/sessions/:id/export", () => {
   afterAll(async () => { await srv?.stop(); });
 
   test("a session with a tool call, thinking and a secret exports as masked Markdown", async () => {
-    srv = await startServer(join(tmp, "home"));
+    srv = await startServer({ home: join(tmp, "home"), env: SERVER_ENV });
     base = srv.base;
     const p: any = await (await post("/api/projects", { path: P })).json();
     sid = (await (await post("/api/sessions", { projectId: p.id })).json() as any).id;

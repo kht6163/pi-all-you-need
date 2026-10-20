@@ -5,18 +5,17 @@
 // expanded (title from what was typed, the item's `command`), the skills section reaching the model (STUB_SKILLS).
 // Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/prompts.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { COMMAND_FILE_MAX, commandRows, createCommandSources, EXPANDED_MAX, expandCommand, ExpansionTooLarge, fillTemplate, formatSkills, parseArguments, parseFrontmatter, skillMessage } from "../src/prompts.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-pr-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-pr-");
 const put = (path: string, text: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
 let n = 0;
 const fresh = () => { const d = join(tmp, `t${++n}`); mkdirSync(d, { recursive: true }); return d; };
@@ -171,33 +170,10 @@ describe("discovery", () => {
 });
 
 // ---- over HTTP
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const SECRET = "prompts-http-stub-secret-0123456789abcdef";
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: SECRET })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  let pending: Promise<any> | undefined; // one read at a time (a new read() would drop the chunk a pending one gets)
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 const J = { "content-type": "application/json" };
 function client(base: string) {
   const call = async (path: string, init: RequestInit = {}) => {
@@ -238,7 +214,7 @@ describe("templates and skills over HTTP", () => {
     put(join(P, ".agents", "skills", "quiet", "SKILL.md"), "---\ndescription: Only by command\ndisable-model-invocation: true\n---\nQUIET");
     put(join(home, "prompts", "hello.md"), "Say hello to $ARGUMENTS");
     put(join(home, "skills", "globby", "SKILL.md"), "---\ndescription: A global skill\n---\nGLOBAL INSTRUCTIONS");
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     expect(p.status).toBe(201);

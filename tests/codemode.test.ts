@@ -2,9 +2,8 @@
 // mode, nested calls in the session's project with the same secret refusal and masking, the read/write lock, the
 // nested-call cap, abort, the worker cap, crash resume, timeouts / cut output, and the UI rows (summarize). The stub
 // model drives scripts ("STUB_CODE:<js>"); no network.
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
@@ -12,10 +11,10 @@ import * as A from "../src/agent.ts";
 import { acquireToolLock, callPath, codemodeCalls, compactTarget, CODE_MODES, fixCodemodeResult, lockedTool, resolveCodeMode, toolLockCount } from "../src/codemode.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { registerSecret } from "../src/mask.ts";
+import { tmpHome } from "./helpers/env.ts";
 
 const ctx = A.context;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-cm-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-cm-");
 const SECRET = "cm-known-secret-value-7f3a9c2e5b81d4";
 registerSecret(SECRET, "codemode test secret");
 

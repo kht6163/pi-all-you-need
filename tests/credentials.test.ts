@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { CredentialsCorrupt, FileCredentialStore } from "../src/credentials.ts";
 import { containsKnownSecret } from "../src/mask.ts";
 import { credentialsPath, deviceId, deviceIdPath } from "../src/home.ts";
+import { cleanEnv } from "./helpers/env.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) { try { chmodSync(d, 0o700); } catch {} rmSync(d, { recursive: true, force: true }); } });

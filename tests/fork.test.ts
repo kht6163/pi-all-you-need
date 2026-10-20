@@ -7,12 +7,14 @@
 // temp PIAYN_HOME and HOME. Run:
 //   bun test tests/fork.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { forkTitle, summarize, TITLE_MAX, uploadOwner } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -21,12 +23,10 @@ const I18N = (globalThis as any).PiaynI18n;
 const UI = (globalThis as any).PiaynLib;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-fork-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const tmp = tmpHome("piayn-fork-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
@@ -36,31 +36,7 @@ const hostGit = (cwd: string, ...args: string[]) => {
   return r.stdout.toString();
 };
 
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1" })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome };
 const J = { "content-type": "application/json" };
 function client(base: string) {
   const call = async (path: string, init: RequestInit = {}) => {
@@ -125,7 +101,7 @@ describe("POST /api/sessions/:id/fork", () => {
 
   test("setup: a session with two answers and one that called a tool", async () => {
     mkdirSync(P, { recursive: true });
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     expect(p.status).toBe(201);
@@ -286,7 +262,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("forks with their own git worktree
     hostGit(R, "add", "-A");
     hostGit(R, "commit", "-q", "-m", "init");
     writeFileSync(join(R, "a.txt"), "one\nroot change\n");
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     const pr = (await c.post("/api/projects", { path: R })).j;
     pid = pr.project?.id ?? pr.id;
@@ -334,10 +310,9 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("forks with their own git worktree
 });
 
 describe("fork in the web UI (source checks of index.html / app.js / app.css; i18n)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: the fork icon, the fork menu, the lineage line above the transcript", () => {
     expect(html).toContain('<symbol id="i-git-fork"');
@@ -348,22 +323,22 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
   });
 
   test("app.js: the answer's Fork button only on forkable answers; the menu posts and opens the fork; lineage", () => {
-    const fill = fn("fillAnswer");
+    const fill = fnBody(app, "fillAnswer");
     expect(fill).toContain("item.forkable");
     expect(fill).toContain('t("fork.action")');
-    const post = fn("forkFrom");
+    const post = fnBody(app, "forkFrom");
     for (const x of ["`/api/sessions/${sid}/fork`", "entryId", "worktree: true", 'err.code !== "worktree_unavailable"', "openSession(r.id", "refreshSessions()"]) expect(post).toContain(x);
-    expect(fn("openForkMenu")).toContain('setAttribute("role", "menuitemcheckbox")');
-    expect(fn("sessionRow")).toContain('icon("git-fork", "s-fork")');
-    const lin = fn("syncForked");
+    expect(fnBody(app, "openForkMenu")).toContain('setAttribute("role", "menuitemcheckbox")');
+    expect(fnBody(app, "sessionRow")).toContain('icon("git-fork", "s-fork")');
+    const lin = fnBody(app, "syncForked");
     for (const x of ['t("fork.from"', "a.href = `#${f.sessionId}`"]) expect(lin).toContain(x);
-    expect(fn("render")).toContain("syncForked(state)");
+    expect(fnBody(app, "render")).toContain("syncForked(state)");
     // the lineage of a source that left the lists is asked again (not the POST answer's or an old /state title);
     // a failed lookup is asked again later
     expect(post).not.toContain("title:");
     expect(lin).toContain("cached.asked || cached.gone");
-    expect(fn("refreshSessions")).toContain("renderSessions();\n  syncForked();");
-    const look = fn("lookupLineage");
+    expect(fnBody(app, "refreshSessions")).toContain("renderSessions();\n  syncForked();");
+    const look = fnBody(app, "lookupLineage");
     expect(look).toContain("asked: true");
     expect(look).toContain("() => { lineageAsked.delete(id); }");
     // the answer's bar stays while its fork menu is open (focus and pointer are in the menu)

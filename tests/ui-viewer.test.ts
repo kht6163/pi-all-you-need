@@ -2,9 +2,9 @@
 // viewerLang, viewUrl), inline code paths marked in rendered Markdown, the error texts, and source checks of
 // index.html / app.js / app.css (the #viewer modal, the delegated click on #log, tool card paths). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -93,10 +93,9 @@ describe("file paths and the viewer (lib.js)", () => {
 });
 
 describe("the file viewer in the page (source checks)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: #viewer is a modal outside #app with its controls", () => {
     const i = html.indexOf('<div id="viewer"');
@@ -112,22 +111,22 @@ describe("the file viewer in the page (source checks)", () => {
     const click = app.slice(app.indexOf('$("log").addEventListener("click"'));
     expect(click.slice(0, 300)).toContain('const fp = e.target.closest("[data-path]");');
     expect(click.slice(0, 300)).toContain('if (fp && !fp.closest("a")) { openPathFrom(e, fp); return; }');
-    const from = fn("openPathFrom");
+    const from = fnBody(app, "openPathFrom");
     for (const s of ["e.preventDefault()", "sel.containsNode(p, true)", "splitLine(p.dataset.path)", "openFileViewer(path, line)"]) expect(from).toContain(s);
-    expect(fn("fillTool")).toContain("if (PATH_TOOLS.has(item.name) && typeof a.path === \"string\" && a.path && !a.path.includes(\"\\n\")) markPath(target, a.path);");
-    expect(fn("fillCall")).toContain("markPath(target, c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut
+    expect(fnBody(app, "fillTool")).toContain("if (PATH_TOOLS.has(item.name) && typeof a.path === \"string\" && a.path && !a.path.includes(\"\\n\")) markPath(target, a.path);");
+    expect(fnBody(app, "fillCall")).toContain("markPath(target, c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut
     expect(app).toContain('const PATH_TOOLS = new Set(["read", "write", "edit"]);');
-    const open = fn("openFileViewer");
+    const open = fnBody(app, "openFileViewer");
     for (const s of ['$("app").inert = true', "loadFileView(fv)", "closeMenu(false)"]) expect(open).toContain(s);
-    expect(fn("loadFileView")).toContain("api(viewUrl(st.sid, st.path))");
-    expect(fn("closeFileViewer")).toContain("syncInert()");
+    expect(fnBody(app, "loadFileView")).toContain("api(viewUrl(st.sid, st.path))");
+    expect(fnBody(app, "closeFileViewer")).toContain("syncInert()");
     const keys = app.slice(app.indexOf('$("viewer").addEventListener("keydown"'));
     expect(keys.slice(0, 300)).toMatch(/e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeFileViewer\(\); \}/);
     const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
     expect(login.indexOf("closeFileViewer()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
-    expect(fn("relocalize")).toContain("renderFileViewer()");
+    expect(fnBody(app, "relocalize")).toContain("renderFileViewer()");
     // the body: highlight / Markdown / the raw image route / folder entries carry absolute paths
-    const body = fn("fileViewBody");
+    const body = fnBody(app, "fileViewBody");
     for (const s of ["renderMarkdown(document, text, undefined, { image: (p) => viewUrl(fv.sid, fromBase(base, p), true) })", "highlightFile(viewerLang(v.lang, v.path), text)", "viewUrl(fv.sid, v.path, true)", "b.dataset.path = `${v.path.replace(/\\/+$/, \"\")}/${e.name}`"]) expect(body).toContain(s);
     expect(app).toContain("openFileViewer(fromBase(dirOf(fv.view.path), path), line)");
     // an entry whose name came masked (view.ts): disabled, no path to open

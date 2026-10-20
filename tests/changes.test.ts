@@ -4,20 +4,18 @@
 // the session works, a transcript note the agent sees), and the parsers / piEdits / sessionEdits (unit). Servers run
 // with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/changes.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseNumstat, parseStatus, piEdits } from "../src/changes.ts";
 import { sessionEdits, summarize, REVERT_ENTRY_KIND } from "../src/agent.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-changes-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const tmp = tmpHome("piayn-changes-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const SECRET = "changes-http-stub-secret-0123456789abcdef";
@@ -29,31 +27,7 @@ const hostGit = (cwd: string, ...args: string[]) => {
   return r.stdout.toString();
 };
 
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: SECRET })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 
 describe("parsers and piEdits (unit)", () => {
   test("parseStatus: codes, paths with spaces, a rename's old path in its own field", () => {
@@ -127,7 +101,7 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
   const tool = (id: string, name: string, args: unknown) => say(id, `STUB_TOOL:${name} ${JSON.stringify(args)}`);
   const lastText = (st: any) => [...st.items].reverse().find((i: any) => i.type === "assistant")?.text;
 
-  test("start", async () => { s = await startServer(home); }, 40000);
+  test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 
   test("outside git: the agent's edits only (piOnly); no diff, no revert", async () => {
     const P = join(tmp, "plain");

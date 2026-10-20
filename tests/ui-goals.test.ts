@@ -2,9 +2,9 @@
 // texts in every language, and source checks of index.html / app.js / app.css (#goal-chip, the session ⋯ menu entry, the
 // goal editor in #ctx-dialog, a check note's output folded). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -48,10 +48,9 @@ describe("goals in the page", () => {
     expect(dicts.en["note.goal_failed"]).toContain("{code}");
   });
 
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: the header chip, the menu entry after plan mode, the icon", () => {
     expect(html).toContain('<button id="goal-chip" class="pill goal-chip" type="button" aria-haspopup="dialog" hidden>');
@@ -62,15 +61,15 @@ describe("goals in the page", () => {
 
   test("app.js: the state drives the chip; the editor posts {command} or {clear}; /until, the chip and the menu open it", () => {
     expect(app).toContain("syncGoal(state);");
-    const sync = fn("syncGoal");
+    const sync = fnBody(app, "syncGoal");
     expect(sync).toContain("goalChip(state)");
     expect(sync).toContain('chip.classList.toggle("checking"');
-    const post = fn("postGoal");
+    const post = fnBody(app, "postGoal");
     expect(post).toContain("/api/sessions/${sid}/goal");
-    expect(fn("editGoal")).toContain("text.trim() ? { command: text } : { clear: true }");
+    expect(fnBody(app, "editGoal")).toContain("text.trim() ? { command: text } : { clear: true }");
     // another session's goal is fetched first (its menu entry); the display-masked command sent back unchanged is not posted
-    expect(fn("editGoal")).toContain("(await api(`/api/sessions/${id}/state`)).goal");
-    expect(fn("editGoal")).toContain("if (g && text.trim() === g.command) return;");
+    expect(fnBody(app, "editGoal")).toContain("(await api(`/api/sessions/${id}/state`)).goal");
+    expect(fnBody(app, "editGoal")).toContain("if (g && text.trim() === g.command) return;");
     expect(app).toContain('else if (b.dataset.act === "goal") editGoal(s.id);');
     expect(app).toContain("until: async (arg, sid) => {");
     expect(app).toContain('$("goal-chip").onclick = () => { if (current) editGoal(current); };');

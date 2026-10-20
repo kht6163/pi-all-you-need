@@ -5,23 +5,22 @@
 // it (and one after its time sends it at once). Adapted from pi-pocket (MIT) test/schedules.test.ts. The stub model
 // answers any text; no network. Run:
 //   bun test tests/schedules.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { describeRepeat, MAX_AHEAD_MS, nextClockTime, parseWhen, WhenError, zonedMoment } from "../src/when.ts";
 import { MAX_SCHEDULE_TEXT, ScheduleDoc, ScheduleRefused, scheduleRequest, schedulesField, SCHEDULED_PREFIX } from "../src/schedules.ts";
 import { registerSecret } from "../src/mask.ts";
 import { transcriptMarkdown } from "../src/export.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
 const ctx = A.context;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-sched-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-sched-");
 const SECRET = "sched-secret-value-0123456789abcdef";
 registerSecret(SECRET, "test");
 const MIN = 60_000;
@@ -235,33 +234,10 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   }, 30000);
 });
 
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-// (as tests/goals.test.ts) a stub server; `offsetMs`: its clock that far ahead (PIAYN_CLOCK_OFFSET_MS)
-async function startServer(home: string, offsetMs = 0): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: SECRET, PIAYN_CLOCK_OFFSET_MS: String(offsetMs), PIAYN_SCHEDULE_TICK_MS: "50" })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const end = Date.now() + 30000;
-  let pending: Promise<any> | undefined;
-  while (Date.now() < end && !out.includes("piayn listening")) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+// (as tests/goals.test.ts) the stub server's environment; PIAYN_CLOCK_OFFSET_MS moves its clock ahead (a test overrides it)
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_CLOCK_OFFSET_MS: "0", PIAYN_SCHEDULE_TICK_MS: "50" };
 
 describe("schedules over HTTP", () => {
   const home = join(tmp, "home");
@@ -281,7 +257,7 @@ describe("schedules over HTTP", () => {
   const get = (path: string) => call(path);
 
   test("start, a project and a session", async () => {
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     const p = await post("/api/projects", { path: P });
     expect(p.status).toBe(201);
     pid = p.j.project?.id ?? p.j.id;
@@ -342,7 +318,7 @@ describe("schedules over HTTP", () => {
 
   test("a server restart later: the one that came due goes out at once, as the session's message", async () => {
     await s.stop();
-    s = await startServer(home, 31 * MIN);
+    s = await startServer({ home, env: { ...SERVER_ENV, PIAYN_CLOCK_OFFSET_MS: String(31 * MIN) } });
     let st: any = {};
     for (let i = 0; i < 300; i++) {
       st = (await get(`/api/sessions/${sid}/state`)).j;

@@ -1,14 +1,14 @@
 // Projects (src/projects.ts): path normalization, no deny rules (any readable folder), the store (projects.json), resolveFor (the env
 // factory's project choice), folder browse and mkdir. Host fs only (temp dirs), no sandbox. Run:
 //   bun test tests/projects.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { autoColor, browseDirs, displayPath, makeDir, MAX_PROJECTS, normalizeInputPath, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore } from "../src/projects.ts";
+import { tmpHome } from "./helpers/env.ts";
 
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-proj-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-proj-");
 
 // A fake host: home h (with credential dirs), PIAYN_HOME ph (data, logs, workspace), and project folders under code/.
 const h = join(tmp, "h");

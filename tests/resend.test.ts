@@ -8,13 +8,15 @@
 // HOME. Run:
 //   bun test tests/resend.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { forkTitle, InputRejected, resendText, summarize, TITLE_MAX } from "../src/agent.ts";
 import { setTokenHashSource } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -23,12 +25,10 @@ const I18N = (globalThis as any).PiaynI18n;
 const UI = (globalThis as any).PiaynLib;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-resend-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const tmp = tmpHome("piayn-resend-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
@@ -39,31 +39,7 @@ const hostGit = (cwd: string, ...args: string[]) => {
 };
 const STUB_KEY = `stub-env-key-${crypto.randomUUID().replace(/-/g, "")}`;
 
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string): Promise<Srv> {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KEY })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KEY };
 const J = { "content-type": "application/json" };
 function client(base: string) {
   const call = async (path: string, init: RequestInit = {}) => {
@@ -149,7 +125,7 @@ describe("POST /api/sessions/:id/resend", () => {
 
   test("setup: a session with three messages (one calls a tool)", async () => {
     mkdirSync(P, { recursive: true });
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     expect(p.status).toBe(201);
@@ -318,7 +294,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("resend with its own git worktree"
     writeFileSync(join(R, "a.txt"), "one\n");
     hostGit(R, "add", "-A");
     hostGit(R, "commit", "-q", "-m", "init");
-    s = await startServer(home);
+    s = await startServer({ home, env: SERVER_ENV });
     const c = client(s.base);
     const pr = (await c.post("/api/projects", { path: R })).j;
     const pid = pr.project?.id ?? pr.id;
@@ -349,24 +325,23 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("resend with its own git worktree"
 });
 
 describe("resend in the web UI (source checks of index.html / app.js / app.css; i18n)", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const app = appSource();
+  const css = cssSource();
 
   test("app.js: user messages and retryable notes get the actions; the menu and the editor post /resend", () => {
-    const fill = fn("fillItem");
+    const fill = fnBody(app, "fillItem");
     for (const x of ["user-actions", "msg-resend", "msg-edit", "item.retryable", "note-retry"]) expect(fill).toContain(x);
-    const post = fn("resendFrom");
+    const post = fnBody(app, "resendFrom");
     for (const x of ["`/api/sessions/${sid}/resend`", "requestId", 'err.code !== "worktree_unavailable"', "openSession(id)", "refreshSessions()", "sessionForks[id]"]) expect(post).toContain(x);
-    const menu = fn("openResendMenu");
+    const menu = fnBody(app, "openResendMenu");
     for (const x of ['item("models"', "menuitemcheckbox", "chipRef().pinned", "forkWorktree = ownWorktree"]) expect(menu).toContain(x);
-    const edit = fn("editAndResend");
+    const edit = fnBody(app, "editAndResend");
     for (const x of ["openCtxDialog(", 'option: { label: () => t("fork.worktree"), hint: () => t("fork.worktreeHint"), checked: ownWorktree }', "submit: async (value, worktree)", "{ entryId, text: value }, worktree)"]) expect(edit).toContain(x);
     // #ctx-dialog's option: shown only when the opener gives one; its state goes to submit
-    expect(fn("renderCtxDialog")).toContain('$("cx-opt").hidden = !o.option;');
-    expect(fn("openCtxDialog")).toContain('$("cx-opt-box").checked = !!(o.option && o.option.checked);');
+    expect(fnBody(app, "renderCtxDialog")).toContain('$("cx-opt").hidden = !o.option;');
+    expect(fnBody(app, "openCtxDialog")).toContain('$("cx-opt-box").checked = !!(o.option && o.option.checked);');
     expect(app).toContain('mine.o.submit(value, $("cx-opt-box").checked)');
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
+    const html = htmlSource();
     expect(html).toContain('<label id="cx-opt" class="cx-opt" hidden><input id="cx-opt-box" type="checkbox"><span id="cx-opt-text"></span></label>');
     expect(css).toContain(".cx-opt[hidden]{ display:none; }");
     expect(css).toContain(".user-actions{");

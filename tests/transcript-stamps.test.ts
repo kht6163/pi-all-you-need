@@ -4,12 +4,12 @@
 // so a live answer that is stored keeps its node. The UI shows the time small under a message (PiaynLib.msgTime, with
 // fullTime as the tooltip). Browser-less: summarize, lib.js / i18n under no DOM, source checks of app.js / app.css.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
 import { registerSecret } from "../src/mask.ts";
+import { appSource, cssSource, fnBody } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -100,24 +100,23 @@ describe("message times in the UI", () => {
   });
 
   test("app.js: user bubbles and finished answers show a <time> (full time as tooltip); notes get it as their title", () => {
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-    const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-    const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
-    const tn = fn("timeNode");
+    const app = appSource();
+    const css = cssSource();
+    const tn = fnBody(app, "timeNode");
     for (const s of ['el("time", "msg-time", msgTime(at))', "n.dateTime = d.toISOString()", "n.title = fullTime(at)", "if (!Number.isFinite(d.getTime())) return null;"]) expect(tn).toContain(s);
-    const fill = fn("fillItem");
+    const fill = fnBody(app, "fillItem");
     expect(fill).toContain("const when = item.queued ? null : timeNode(item.at);"); // a queued input has no time yet
     expect(fill).toContain('if (item.at) n.title = fullTime(item.at); else n.removeAttribute("title");');
-    const ans = fn("fillAnswer");
+    const ans = fnBody(app, "fillAnswer");
     expect(ans.indexOf("if (item.live) { if (bar) bar.remove(); return; }")).toBeLessThan(ans.indexOf("timeNode(at)")); // only once finished
     expect(ans).toContain("if (bar && (bar.__at !== at || bar.__fork !== forkable || bar.__speed !== speedSig)) { bar.remove(); bar = null; }");
     // a new day relabels: the answer's time when its text changes, every item through the day in its signature and a
     // re-render just after local midnight
     expect(ans).toContain("if (old && (relabel || old.textContent !== msgTime(at))) {");
     expect(app).toContain("const loc = I18N.locale() + new Date().toDateString();");
-    const day = fn("syncDayTimer");
+    const day = fnBody(app, "syncDayTimer");
     for (const s of ["clearTimeout(dayTimer);", "next.setHours(24, 0, 1, 0);", "if (current && lastState) render(lastState);"]) expect(day).toContain(s);
-    expect(fn("render")).toContain("syncDayTimer();");
+    expect(fnBody(app, "render")).toContain("syncDayTimer();");
     // keys stay as they were: itemKeys is not given entry ids
     expect(app).toContain("keys = itemKeys(state.items)");
     for (const s of [".msg-time{", ".msg-user > .msg-time{", ".msg-user:hover > .msg-time{ opacity:1; }"]) expect(css).toContain(s);

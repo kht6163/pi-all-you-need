@@ -3,9 +3,9 @@
 // (the #cmd listbox, the keys it takes before the @ popup and the ↑/↓ history, the submit that runs a command instead
 // of sending it). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -143,9 +143,9 @@ describe("slash command texts", () => {
 });
 
 describe("slash command wiring (source checks)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
   test("index.html: #cmd listbox beside #mention", () => {
     expect(html).toContain('<div id="cmd" class="mention-menu" role="listbox" data-i18n-aria-label="cmd.label" hidden></div>');
     expect(html.indexOf('id="cmd"')).toBeGreaterThan(html.indexOf('id="mention"'));

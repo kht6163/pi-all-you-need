@@ -4,24 +4,24 @@
 // --supervise); SIGHUP stopping the server like SIGTERM; --port validation. Real servers run with PIAYN_STUB=1, a temp
 // PIAYN_HOME and HOME, on 127.0.0.1 and a random port. Run:
 //   bun test tests/cli.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
 import { checkPort, listenError, PortInUse } from "../src/server.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { gitSha, pkgVersion, versionInfo, versionLine } from "../src/version.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { freePort } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-cli-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-cli-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const env = (extra: Record<string, string> = {}) => {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", ...extra })) if (v !== undefined) e[k] = v;

@@ -4,20 +4,16 @@
 // default (as a saved global default does). Servers run with PIAYN_STUB=1 + PIAYN_STUB_PROVIDERS=1 on 127.0.0.1
 // (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/project-model.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer } from "./helpers/server.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
-const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_ACCESS_KEY|_KEY_ID)$|^(AWS|AZURE|GOOGLE|GCLOUD|CLOUDFLARE|OPENAI|ANTHROPIC|GEMINI|XAI|GROQ|MISTRAL|OPENROUTER|COPILOT|VERTEX|BEDROCK)_/;
-for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
-const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-pm-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const tmp = tmpHome("piayn-pm-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const STUB_KEY = `stub-key-${crypto.randomUUID().replace(/-/g, "")}`;
@@ -32,32 +28,7 @@ function seed(home: string) {
   };
   writeFileSync(join(home, "data", "projects.json"), JSON.stringify({ v: 1, projects: [p(P1, { provider: "stub-key", modelId: "gone-model" }), p(P2), p(P3, { provider: "stub-key" })] }), { mode: 0o600 });
 }
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-async function startServer(home: string, args: string[] = []): Promise<Srv> {
-  seed(home);
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KEY })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), ...args], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-400)} ${(await new Response(p.stderr as any).text()).slice(0, 400)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KEY };
 function client(base: string) {
   const bodies: string[] = [];
   const call = async (path: string, init: RequestInit = {}) => {
@@ -88,7 +59,8 @@ async function waitReply(c: ReturnType<typeof client>, id: string, want: string)
 describe("per-project default model", () => {
   test("set / clear over HTTP; pin > own > project > global; an unknown project model falls back to the global default", async () => {
     const h = join(tmp, "home1");
-    const s = await startServer(h);
+    seed(h);
+    const s = await startServer({ home: h, env: SERVER_ENV });
     const c = client(s.base);
     try {
       const STUB = { provider: "piayn-stub", modelId: "stub" }, KEY = { provider: "stub-key", modelId: "stub-key-model" };
@@ -158,7 +130,8 @@ describe("per-project default model", () => {
 
   test("--model pins over the project's default; the route refuses changes (model_pinned)", async () => {
     const h = join(tmp, "home2");
-    const s = await startServer(h, ["--model", "stub-key/stub-key-model"]);
+    seed(h);
+    const s = await startServer({ home: h, env: SERVER_ENV, args: ["--model", "stub-key/stub-key-model"] });
     const c = client(s.base);
     try {
       expect((await c.post(`/api/projects/${P2}/model`, { provider: "piayn-stub", modelId: "stub" })).j.code).toBe("model_pinned");

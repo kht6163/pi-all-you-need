@@ -2,9 +2,9 @@
 // mentionScore / suggestFiles / markedText, the i18n texts, and source checks of index.html / app.js / app.css (the
 // #mention listbox, the keys the popup takes before Enter sends, a click picks). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -102,10 +102,9 @@ describe("lib.js @ mention helpers", () => {
 });
 
 describe("@ mentions in the page (source checks)", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: a #mention listbox over the composer; the text field points at it", () => {
     const i = html.indexOf('<div id="mention"');
@@ -119,13 +118,13 @@ describe("@ mentions in the page (source checks)", () => {
     const keydown = app.slice(app.indexOf("text.onkeydown = (e) => {"), app.indexOf("\n};\n", app.indexOf("text.onkeydown = (e) => {")));
     expect(keydown.indexOf("if (mentionKey(e)) return;")).toBeGreaterThan(-1);
     expect(keydown.indexOf("if (mentionKey(e)) return;")).toBeLessThan(keydown.indexOf("requestSubmit()"));
-    const keys = fn("mentionKey");
+    const keys = fnBody(app, "mentionKey");
     for (const s of ['e.key === "Escape"', '"ArrowDown"', '"ArrowUp"', 'e.key === "Enter"', 'e.key === "Tab"', "e.isComposing", "pickMention(mention.pick)", "e.preventDefault()"]) expect(keys).toContain(s);
-    expect(fn("loadFileList")).toContain("api(`/api/sessions/${sid}/files${since}`)");
-    expect(fn("loadFileList")).toContain("prepareFiles(");
-    expect(fn("updateMention")).toContain("mentionAt(text.value, text.selectionStart)");
-    expect(fn("updateMention")).toContain("suggestFiles(entry.list, m.query)");
-    const pick = fn("pickMention");
+    expect(fnBody(app, "loadFileList")).toContain("api(`/api/sessions/${sid}/files${since}`)");
+    expect(fnBody(app, "loadFileList")).toContain("prepareFiles(");
+    expect(fnBody(app, "updateMention")).toContain("mentionAt(text.value, text.selectionStart)");
+    expect(fnBody(app, "updateMention")).toContain("suggestFiles(entry.list, m.query)");
+    const pick = fnBody(app, "pickMention");
     for (const s of ["insertMention(text.value, mention.m, it)", "text.setSelectionRange(r.caret, r.caret)", "syncComposer()", "updateMention()"]) expect(pick).toContain(s);
     // mousedown only keeps the focus; the pick is on click (a finger scrolling the list fires no click)
     expect(app).toContain('$("mention").addEventListener("mousedown", (e) => e.preventDefault());');
@@ -137,11 +136,11 @@ describe("@ mentions in the page (source checks)", () => {
     // the caret moved by ↑/↓ (an empty popup does not take them) or PageUp/PageDown updates the popup
     for (const k of ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]) expect(app).toContain(`"${k}"`);
     expect(app).toContain('text.addEventListener("keyup", (e) => { if (CARET_KEYS.has(e.key)) updateMention(); });');
-    expect(fn("openSession")).toContain("closeMention();");
-    expect(fn("openSession")).toContain("if (sid !== id) fileLists.delete(sid)");
-    expect(fn("relocalize")).toContain("renderMention(");
+    expect(fnBody(app, "openSession")).toContain("closeMention();");
+    expect(fnBody(app, "openSession")).toContain("if (sid !== id) fileLists.delete(sid)");
+    expect(fnBody(app, "relocalize")).toContain("renderMention(");
     // rows built with createElement (markedText), never HTML
-    expect(fn("renderMention")).not.toContain("innerHTML");
+    expect(fnBody(app, "renderMention")).not.toContain("innerHTML");
   });
 
   test("app.css: above the composer, touch-sized rows on phones", () => {

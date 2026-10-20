@@ -6,14 +6,16 @@
 // the real read tool returning a png).
 // Run: bun test tests/images.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer } from "./helpers/server.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -22,8 +24,7 @@ require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const I18N = (globalThis as any).PiaynI18n;
 const LOCALES = (globalThis as any).PiaynLocales;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-images-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-images-");
 const SECRET = "images-known-secret-value-5f1c9e0a7b3d";
 registerSecret(SECRET, "images test secret");
 
@@ -185,21 +186,20 @@ describe("lib.js: images in Markdown", () => {
 });
 
 describe("the page wiring (source checks)", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const app = appSource();
+  const css = cssSource();
+  const html = htmlSource();
   test("answers and viewed Markdown resolve image paths (the session's folder / the file's folder); tool cards show thumbnails; keys open an image", () => {
-    expect(fn("fillAnswer")).toContain("fillMarkdown(body, item.text, current)");
-    expect(fn("fillMarkdown")).toContain("const image = sid ? (p) => viewUrl(sid, p, true) : undefined;");
-    expect(fn("fillMarkdown")).toContain("renderMarkdown(document, text, old.map((o) => o.__src), { image })");
+    expect(fnBody(app, "fillAnswer")).toContain("fillMarkdown(body, item.text, current)");
+    expect(fnBody(app, "fillMarkdown")).toContain("const image = sid ? (p) => viewUrl(sid, p, true) : undefined;");
+    expect(fnBody(app, "fillMarkdown")).toContain("renderMarkdown(document, text, old.map((o) => o.__src), { image })");
     // a rebuilt block (streaming) keeps its images: no second request, no flicker
-    expect(fn("fillMarkdown")).toContain("carryFold(old[i], b); carryImages(old[i], b); old[i].replaceWith(b);");
-    expect(fn("fileViewBody")).toContain("renderMarkdown(document, text, undefined, { image: (p) => viewUrl(fv.sid, fromBase(base, p), true) })");
-    expect(fn("fillTool")).toContain("syncToolImages(body, item);");
-    expect(fn("fillTool")).toContain('t("tool.images", { count: item.images })');
-    expect(fn("syncToolImages")).toContain("toolImages(document, current, item)");
-    expect(fn("toolOutput")).toContain('item.status === "pending" || item.images > 0 ? ""');
+    expect(fnBody(app, "fillMarkdown")).toContain("carryFold(old[i], b); carryImages(old[i], b); old[i].replaceWith(b);");
+    expect(fnBody(app, "fileViewBody")).toContain("renderMarkdown(document, text, undefined, { image: (p) => viewUrl(fv.sid, fromBase(base, p), true) })");
+    expect(fnBody(app, "fillTool")).toContain("syncToolImages(body, item);");
+    expect(fnBody(app, "fillTool")).toContain('t("tool.images", { count: item.images })');
+    expect(fnBody(app, "syncToolImages")).toContain("toolImages(document, current, item)");
+    expect(fnBody(app, "toolOutput")).toContain('item.status === "pending" || item.images > 0 ? ""');
     expect(app).toContain('e.target.matches("code[data-path], img[data-path]")');
     expect(app).toContain('e.target.closest("code[data-path], img[data-path]")');
     expect(css).toContain(".md img.md-img{ display:block; max-width:100%;");
@@ -209,32 +209,10 @@ describe("the page wiring (source checks)", () => {
 });
 
 // ---- over HTTP --------------------------------------------------------------------------------------------------
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const STUB_SECRET = "images-http-stub-secret-0123456789abcdef";
-async function startServer(home: string) {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: STUB_SECRET })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: STUB_SECRET };
 
 describe("GET /api/sessions/:id/image/<entryId>/<n>", () => {
   const P = join(tmp, "proj");
@@ -256,7 +234,7 @@ describe("GET /api/sessions/:id/image/<entryId>/<n>", () => {
   test("a read of a png: the card counts it, the route serves it (sniffed, no-store, same-origin); every other id / index / method / site is refused", async () => {
     writeFileSync(join(P, "pic.png"), PNG);
     writeFileSync(join(P, "notes.txt"), "plain\n");
-    srv = await startServer(join(tmp, "home"));
+    srv = await startServer({ home: join(tmp, "home"), env: SERVER_ENV });
     base = srv.base;
     const p: any = await (await post("/api/projects", { path: P })).json();
     sid = (await (await post("/api/sessions", { projectId: p.id })).json() as any).id;

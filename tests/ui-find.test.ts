@@ -3,9 +3,9 @@
 // session ⋯ menu entry, Esc consumed, items stamped with data-eid / data-itype, earlier history loaded for a match,
 // CSS Custom Highlight marks). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -70,10 +70,9 @@ describe("find texts and wiring", () => {
     }
   });
 
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.search(new RegExp(`(async )?function ${name}\\(`)); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: the bar between the top bar and the log, the menu entry", () => {
     expect(html).toContain('<div id="find" class="find-bar view-chat" role="search" hidden>');
@@ -87,7 +86,7 @@ describe("find texts and wiring", () => {
   });
 
   test("app.js: items carry their entry; Ctrl+F / ⌘F guarded; Esc consumed; the menu opens it for the open session", () => {
-    const fill = fn("fillItem");
+    const fill = fnBody(app, "fillItem");
     expect(fill).toContain('n.dataset.eid = String(item.entryId); n.dataset.itype = item.type;');
     expect(fill.indexOf("dataset.eid")).toBeLessThan(fill.indexOf('if (item.type === "working")'));
     expect(app).toContain('if ((e.key || "").toLowerCase() !== "f" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey)) return;');
@@ -97,16 +96,16 @@ describe("find texts and wiring", () => {
     expect(app).toContain('if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); closeFind(true); return; }');
     expect(app).toContain('else if (b.dataset.act === "find") openFind();');
     // a phone: the menu is in the drawer, which would cover the bar
-    expect(fn("openFind")).toContain('if (document.body.classList.contains("drawer-open")) setDrawer(false);');
-    expect(fn("openMenu")).toContain(`m.querySelector('[data-act="find"]').hidden = s.id !== current;`);
+    expect(fnBody(app, "openFind")).toContain('if (document.body.classList.contains("drawer-open")) setDrawer(false);');
+    expect(fnBody(app, "openMenu")).toContain(`m.querySelector('[data-act="find"]').hidden = s.id !== current;`);
     // another session closes it; declared before resetEarlier can run
-    expect(fn("resetEarlier")).toContain("if (sid !== earlier.sid) closeFind(false);");
+    expect(fnBody(app, "resetEarlier")).toContain("if (sid !== earlier.sid) closeFind(false);");
     expect(app.indexOf("let find = {")).toBeLessThan(app.indexOf("function resetEarlier("));
   });
 
   test("app.js: the server search, earlier history loaded for a match, unfolded, marked without touching the log", () => {
-    expect(fn("runFind")).toContain("api(`/api/sessions/${sid}/search?q=${encodeURIComponent(q)}`)");
-    const go = fn("findGo");
+    expect(fnBody(app, "runFind")).toContain("api(`/api/sessions/${sid}/search?q=${encodeURIComponent(q)}`)");
+    const go = fnBody(app, "findGo");
     expect(go).toContain("await loadEarlier();");
     expect(go).toContain("oldest <= m.entryId || !more");
     expect(go).toContain("groupChoice.set(groupChoiceKey(p), true); showGroup(p, true);");
@@ -115,7 +114,7 @@ describe("find texts and wiring", () => {
     expect(go).toContain('const full = node.querySelector(".tool-body > .tool-full");');
     expect(go.indexOf("await showFullOutput(full);")).toBeGreaterThan(0);
     expect(go.indexOf("await showFullOutput(full);")).toBeLessThan(go.indexOf("node.scrollIntoView("));
-    const paint = fn("paintFind");
+    const paint = fnBody(app, "paintFind");
     expect(paint).toContain('CSS.highlights.set("piayn-find", new Highlight(...all));');
     expect(paint).toContain('typeof Highlight === "function"');
     expect(app).toContain("findObserver.observe($(\"log\"), { childList: true, subtree: true, characterData: true });");

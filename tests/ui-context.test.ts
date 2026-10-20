@@ -3,10 +3,10 @@
 // resetDialog), the reset note's handoff, the compaction status and its end (watchCompaction), error texts and keys in
 // every locale. Browser-less: lib.js / i18n under no DOM plus source checks of index.html / app.js / app.css.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
+import { appSource, cssSource, fnBody, htmlSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -17,10 +17,9 @@ const I18N = (globalThis as any).PiaynI18n;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
 describe("the session's context in the UI", () => {
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const html = htmlSource();
+  const app = appSource();
+  const css = cssSource();
 
   test("index.html: menu entries before delete, the meter is a button, the chip, #ctx-dialog outside #app", () => {
     const m = html.slice(html.indexOf('<div id="session-menu"'), html.indexOf("</div>\n", html.indexOf('data-act="delete"')));
@@ -46,63 +45,63 @@ describe("the session's context in the UI", () => {
     for (const s of ['"instructions") editInstructions(s.id)', '"compact") compactDialog(s.id)', '"reset") resetDialog(s.id)']) expect(click.slice(0, 900)).toContain(s);
     expect(app).toContain('$("meter").onclick = () => { if (current) compactDialog(current); };');
     expect(app).toContain('$("instr-chip").onclick = () => { if (current) editInstructions(current); };');
-    const open = fn("openCtxDialog");
+    const open = fnBody(app, "openCtxDialog");
     for (const s of ["closeConfirm(false)", "closeMenu(false)", '$("app").inert = true', '$("cx-text").focus()']) expect(open).toContain(s);
-    expect(fn("closeCtxDialog")).toContain("syncInert()");
+    expect(fnBody(app, "closeCtxDialog")).toContain("syncInert()");
     const keys = app.slice(app.indexOf('$("ctx-dialog").addEventListener("keydown"'));
     expect(keys.slice(0, 900)).toMatch(/e\.key === "Escape" && !e\.isComposing\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeCtxDialog\(\); \}/);
     expect(keys.slice(0, 900)).toContain('[...$("cx-list").querySelectorAll("button"), $("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"))');
     const login = app.slice(app.indexOf("function showLogin()"), app.indexOf("\n", app.indexOf("function showLogin()")));
     expect(login.indexOf("closeCtxDialog()")).toBeLessThan(login.indexOf('$("login").hidden = false'));
-    expect(fn("relocalize")).toContain("renderCtxDialog()");
+    expect(fnBody(app, "relocalize")).toContain("renderCtxDialog()");
     // the caps the dialog counts against are the server's
     expect(app).toContain(`const CX_MAX = { instructions: ${MAX_INSTRUCTIONS}, compact: ${MAX_INSTRUCTIONS}, reset: ${MAX_HANDOFF} };`);
-    expect(fn("syncCtxCount")).toContain('$("cx-ok").disabled = cx.busy || n > max');
+    expect(fnBody(app, "syncCtxCount")).toContain('$("cx-ok").disabled = cx.busy || n > max');
   });
 
   test("the three flows call their routes; an empty optional field sends no text", () => {
-    const ins = fn("editInstructions");
+    const ins = fnBody(app, "editInstructions");
     expect(ins).toContain("api(`/api/sessions/${id}/instructions`)");
     expect(ins).toContain("submit: (text) => saveInstructions(id, text),"); // (shared with /instructions: Stage 2.5d)
-    expect(fn("saveInstructions")).toContain('api(`/api/sessions/${id}/instructions`, { method: "POST", body: JSON.stringify({ text }) })');
+    expect(fnBody(app, "saveInstructions")).toContain('api(`/api/sessions/${id}/instructions`, { method: "POST", body: JSON.stringify({ text }) })');
     expect(ins).toContain('...(masked ? [["cf-warn", t("ctx.instructionsMasked")]] : [])'); // hidden parts: said before
-    expect(fn("compactDialog")).toContain("submit: (text) => runCompact(id, text),");
-    const cp = fn("runCompact");
+    expect(fnBody(app, "compactDialog")).toContain("submit: (text) => runCompact(id, text),");
+    const cp = fnBody(app, "runCompact");
     expect(cp).toContain('api(`/api/sessions/${id}/compact`, { method: "POST", body: JSON.stringify(text.trim() ? { instructions: text } : {}) })');
     for (const o of ['"started"', '"done"', '"nothing"', '"aborted"']) expect(cp).toContain(`r.outcome === ${o}`);
-    const rs = fn("resetDialog");
+    const rs = fnBody(app, "resetDialog");
     expect(rs).toContain("submit: (text) => runReset(id, text),");
-    expect(fn("runReset")).toContain('api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) })');
+    expect(fnBody(app, "runReset")).toContain('api(`/api/sessions/${id}/reset`, { method: "POST", body: JSON.stringify(text.trim() ? { handoff: text } : {}) })');
     expect(rs).toContain('t("ctx.resetWarn")'); // the earlier messages leave the view: said before
   });
 
   test("render: compacting status, the chip, the compaction's end; the reset note shows its handoff as text", () => {
-    const r = fn("render");
+    const r = fnBody(app, "render");
     expect(r).toContain('setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting)');
     expect(r).toContain('$("instr-chip").hidden = !state.instructions');
     expect(r).toContain("watchCompaction(state)");
-    const w = fn("watchCompaction");
+    const w = fnBody(app, "watchCompaction");
     // the first state of a session only learns the failure already there; a new one is shown once
     expect(w).toContain("if (known === undefined) seenFailures.set(current, fid);");
     expect(w).toContain('t("ctx.compactFailed", { error: f.error || "" })');
     // a pending manual compaction (by session, with its task id) is told from the state, also when opened later
     expect(w).toContain("if (compactPending.has(current)) compactEnded(current, compactPending.get(current), state);");
-    const e = fn("compactEnded");
+    const e = fnBody(app, "compactEnded");
     expect(e).toContain("if (f && f.taskId === task) {");
     expect(e).toContain("if (seenFailures.get(id) !== task) { seenFailures.set(id, task);"); // not shown twice
     expect(e).toContain("if (state.compacting) return false;");
     // the 202: armed by task id; an end already in the open session's state is told from it, without "Compacting…"
-    const cp = fn("runCompact");
+    const cp = fnBody(app, "runCompact");
     expect(cp).toContain("compactPending.set(sid, r.task);");
     expect(cp).toContain("if (sid === current && lastState && !lastState.compacting && compactEnded(sid, r.task, lastState)) return;");
     // Stop aborts a running manual compaction: its end reads as cancelled, not as compacted
-    const stop = fn("stop");
+    const stop = fnBody(app, "stop");
     expect(stop).toContain("const waited = compactPending.delete(id);");
     expect(stop).toContain('if (waited && id === current) notice(() => t("ctx.compactAborted"), "info");');
     // Stop shows during a compaction of an idle session too (it is not busy)
     expect(r).toContain("compacting = !!state.compacting;");
-    expect(fn("syncComposer")).toContain('$("stop").hidden = !(busy || compacting);');
-    const fill = fn("fillItem");
+    expect(fnBody(app, "syncComposer")).toContain('$("stop").hidden = !(busy || compacting);');
+    const fill = fnBody(app, "fillItem");
     expect(fill).toContain('el("div", "handoff", item.handoff)'); // textContent, never HTML
     expect(fill).not.toMatch(/innerHTML/);
   });

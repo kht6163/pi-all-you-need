@@ -4,14 +4,16 @@
 // GET /api/sessions/:id/history and /entry/:entryId over HTTP (stub server, temp home).
 // Run: bun test tests/history.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer } from "./helpers/server.ts";
+import { appSource, cssSource, htmlSource } from "./helpers/source.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -19,8 +21,7 @@ require("../public/i18n.js");
 require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const LOCALES = (globalThis as any).PiaynLocales;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-history-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-history-");
 const SECRET = "history-known-secret-value-8d2e41c07a9b";
 registerSecret(SECRET, "history test secret");
 
@@ -233,9 +234,9 @@ describe("lib.js earlier helpers", () => {
 });
 
 describe("UI wiring (source checks)", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const app = appSource();
+  const html = htmlSource();
+  const css = cssSource();
 
   test("index.html: the earlier column (button, #hist) above #col", () => {
     expect(html).toMatch(/<section id="log"[^>]*><div id="forked" class="col forked" hidden><\/div><div id="earlier" class="col earlier" hidden><button id="earlier-btn"[^]*?<div id="hist" class="hist"><\/div><\/div><div id="col" class="col"><\/div><\/section>/);
@@ -266,34 +267,10 @@ describe("UI wiring (source checks)", () => {
 });
 
 // ---- over HTTP (a stub server on a random port, temp home) ----
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const STUB_SECRET = "history-http-stub-secret-0123456789abcdef";
-async function startServer(home: string) {
-  const port = freePort();
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", PIAYN_STUB_SECRET: STUB_SECRET })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port)], { env: e, stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-600)}`); }
-  return { base: `http://127.0.0.1:${port}`, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: STUB_SECRET };
 
 describe("GET /api/sessions/:id/history and /entry/:entryId", () => {
   const P = join(tmp, "proj");
@@ -313,7 +290,7 @@ describe("GET /api/sessions/:id/history and /entry/:entryId", () => {
   afterAll(async () => { await srv?.stop(); });
 
   test("a long tool output is clipped in the state and whole at /entry/<resultEntryId>", async () => {
-    srv = await startServer(join(tmp, "home"));
+    srv = await startServer({ home: join(tmp, "home"), env: SERVER_ENV });
     base = srv.base;
     const p: any = await (await post("/api/projects", { path: P })).json();
     sid = (await (await post("/api/sessions", { projectId: p.id })).json() as any).id;

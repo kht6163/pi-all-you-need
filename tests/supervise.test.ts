@@ -4,20 +4,20 @@
 // restarted from the API, after a SIGKILL, and stopped with SIGTERM; /api/restart's refusals on a plain serve; the
 // Settings > General button (lib.js restartedServer, texts in every language, index.html / app.js source checks). Run:
 //   bun test tests/supervise.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { childArgs, MAX_BACKOFF_MS, nextStep, RESTART_CODE, STABLE_MS, supervise, type SuperviseState } from "../src/supervise.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { freePort } from "./helpers/server.ts";
+import { appSource, htmlSource } from "./helpers/source.ts";
 
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_BWRAP") delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-sv-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
+const tmp = tmpHome("piayn-sv-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 
@@ -242,8 +242,8 @@ describe("Settings > General > Restart server", () => {
   });
 
   test("index.html / app.js: a hidden card shown from /api/me supervised; POST /api/restart, then a reload", () => {
-    const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-    const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
+    const html = htmlSource();
+    const app = appSource();
     expect(html).toMatch(/<section id="sg-restart-card"[^>]* hidden>/);
     expect(html).toContain('id="sg-restart"');
     expect(app).toContain('$("sg-restart-card").hidden = !me.supervised');

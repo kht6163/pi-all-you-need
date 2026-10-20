@@ -4,13 +4,13 @@
 // drawn by diffDom; toolHunks falls back to the arguments' oldText/newText without one. Browser-less: summarize,
 // lib.js under a tiny fake DOM, source checks of app.js / app.css.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 // the generator pi-durable's edit tool writes details.diff with (tools/edit.js): fixtures in the real format
 import { generateDiffString } from "../node_modules/@earendil-works/pi-durable/dist/tools/edit-diff.js";
 import { I18N_LOCALES } from "../src/static.ts";
 import { clipItems, MAX_EDIT_DIFF, summarize } from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
+import { appSource, cssSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -187,8 +187,8 @@ describe("summarize: an edit's diff on its tool item", () => {
 });
 
 describe("app.js / app.css wiring", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
+  const app = appSource();
+  const css = cssSource();
   test("the card rebuilds when the diff arrives; copy takes a diff fence's source; numbers and fold styled", () => {
     expect(app).toContain("toolHunks(item.name, item.args, item.diff, item.diffMore)");
     expect(app).toMatch(/const argsSig = [^\n]*item\.diff/);

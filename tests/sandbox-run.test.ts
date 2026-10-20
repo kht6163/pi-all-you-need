@@ -4,14 +4,13 @@
 // cannot run. Run:
 //   bun test tests/sandbox-run.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildFsHelper, bwrapAvailable, SCRATCH_HOME } from "../src/sandbox.ts";
 import { git, GIT_SAFE_ARGS, ProjectSandboxes, run } from "../src/project-sandbox.ts";
+import { TAG, tmpHome } from "./helpers/env.ts";
 
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-run-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-run-");
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -109,11 +108,12 @@ describe.skipIf(!bwrapAvailable())("ProjectSandboxes.run / git", async () => {
   test("timeout and abort kill the whole sandbox (grandchildren included)", async () => {
     const t0 = Date.now();
     // the background sleep's pid as seen from the host is unknown inside the pid namespace: find it by a unique argument
-    const r = await run(sb, ["bash", "-c", "sleep 31.5 & sleep 30"], { timeoutMs: 400 });
+    // (TAG: concurrent runs never see each other's)
+    const r = await run(sb, ["bash", "-c", `sleep 31.${TAG} & sleep 30`], { timeoutMs: 400 });
     expect(Date.now() - t0).toBeLessThan(5000);
     expect(r).toMatchObject({ code: null, timedOut: true });
     await Bun.sleep(300);
-    const left = Bun.spawnSync(["pgrep", "-f", "sleep 31.5"]).stdout.toString().trim();
+    const left = Bun.spawnSync(["pgrep", "-fx", `sleep 31\\.${TAG}`]).stdout.toString().trim();
     expect(left).toBe("");
     const ac = new AbortController();
     const p = run(sb, ["sleep", "30"], { signal: ac.signal });

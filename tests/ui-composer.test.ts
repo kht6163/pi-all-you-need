@@ -2,8 +2,8 @@
 // browseHistory with a Map-backed (and a throwing) Storage, and source checks of app.js (where the drafts are written
 // and read, the ↑/↓ key before Enter sends, the desktop focus on open). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { appSource, fnBody } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 require("../public/lib.js");
@@ -134,8 +134,7 @@ describe("lib.js sent history", () => {
 });
 
 describe("composer drafts / history / focus in the page (source checks)", () => {
-  const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-  const fn = (name: string) => { const i = app.indexOf(`function ${name}(`); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf("\n}\n", i)); };
+  const app = appSource();
 
   test("the ↑/↓ history key comes after the @ popup's keys and before Enter sends", () => {
     const keydown = app.slice(app.indexOf("text.onkeydown = (e) => {"), app.indexOf("\n};\n", app.indexOf("text.onkeydown = (e) => {")));
@@ -143,35 +142,35 @@ describe("composer drafts / history / focus in the page (source checks)", () => 
     expect(m).toBeGreaterThan(-1);
     expect(h).toBeGreaterThan(m);
     expect(h).toBeLessThan(keydown.indexOf("requestSubmit()"));
-    const hk = fn("historyKey");
+    const hk = fnBody(app, "historyKey");
     for (const s of ["e.isComposing", "e.keyCode === 229", "e.ctrlKey", '!$("mention").hidden', "text.selectionStart !== text.selectionEnd", "browseHistory(", "sessionSent()", "readSent(store())", "e.preventDefault()"]) expect(hk).toContain(s);
-    expect(fn("sessionSent")).toContain('.msg-user:not(.queued)');
+    expect(fnBody(app, "sessionSent")).toContain('.msg-user:not(.queued)');
   });
   test("drafts: debounced writes on input, flushed on pagehide and on a switch; restored on open; removed on send / delete", () => {
     expect(app).toContain("browsing = null; updateMention(); scheduleDraft(); });");
     expect(app).toContain('addEventListener("pagehide", flushDraft);');
-    expect(fn("scheduleDraft")).toContain("setTimeout(flushDraft");
-    const open = fn("openSession");
+    expect(fnBody(app, "scheduleDraft")).toContain("setTimeout(flushDraft");
+    const open = fnBody(app, "openSession");
     expect(open.indexOf("flushDraft()")).toBeLessThan(open.indexOf("readDraft(store(), id)"));
     expect(open).toContain("texts.get(id) ?? readDraft(store(), id)");
     expect(open).toContain("if (opened && desktop()) text.focus();");
-    expect(fn("forgetSession")).toContain('writeDraft(store(), id, "")');
+    expect(fnBody(app, "forgetSession")).toContain('writeDraft(store(), id, "")');
     // a recalled history text is never stored or parked as the draft
-    expect(fn("flushDraft")).toContain("sid === current ? composerDraft()");
+    expect(fnBody(app, "flushDraft")).toContain("sid === current ? composerDraft()");
     expect(open.indexOf("text.value = browsing.draft")).toBeLessThan(open.indexOf("flushDraft()"));
-    expect(fn("historyKey").indexOf("if (!browsing) flushDraft();")).toBeLessThan(fn("historyKey").indexOf("text.value = r.text"));
+    expect(fnBody(app, "historyKey").indexOf("if (!browsing) flushDraft();")).toBeLessThan(fnBody(app, "historyKey").indexOf("text.value = r.text"));
     // a #id that no longer exists: its composer text becomes the no-session one, its stored draft goes
-    const refresh = fn("refreshSessions"), missing = refresh.slice(refresh.indexOf('usable === "missing"'));
+    const refresh = fnBody(app, "refreshSessions"), missing = refresh.slice(refresh.indexOf('usable === "missing"'));
     expect(missing).toContain("shownFor = null;");
     expect(missing).toContain('writeDraft(store(), checked, "")');
     expect(refresh).toContain("pruneStaleDrafts()");
-    const prune = fn("pruneStaleDrafts");
+    const prune = fnBody(app, "pruneStaleDrafts");
     expect(prune).toContain("sessionListFull(sessionList)");
     expect(prune).toContain("sessionListFull(archived)");
     const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
     expect(submit).toContain("rememberSent(store(), full)"); // the sent text, pastes expanded (Stage 2.5n)
     expect(submit).toContain("writeDraft(store(), sid,");
-    expect(fn("showNewDraft")).toContain("readDraft(store(), null)");
+    expect(fnBody(app, "showNewDraft")).toContain("readDraft(store(), null)");
     // attachments stay in memory: nothing about them goes to storage
     expect(app).not.toMatch(/localStorage\.setItem\([^)]*draft/i);
     expect(app).toContain('const coarse = matchMedia("(pointer: coarse)");');

@@ -1081,3 +1081,11 @@ scripts/qa.sh                   # everything against throwaway PIAYN_HOMEs and a
                                 # (QA_SKIP_REAL=1 skips it)
 bun scripts/smoke.ts ab         # Stage 0 smoke test (project-local data/, unsandboxed; kept for reference)
 ```
+
+Test files share `tests/helpers/` (checked by `tests/helpers.test.ts`): `env.ts` (`cleanEnv()` removes `PIAYN_*` but
+`PIAYN_TEST_NET` / `PIAYN_TEST_PORT` / `PIAYN_BWRAP`, and ambient provider credentials; `tmpHome(prefix)` a temp root
+removed after the file; `TAG` for marker processes), `server.ts` (`startServer({ home, env, args, host, port, bin,
+seedProject })` runs `bin/piayn.ts serve` with `PIAYN_STUB=1` on a free loopback port and picks another one when the
+server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` is never swapped; `freePort()`), and
+`source.ts` (`appSource()`, `libSource()`, `cssSource()`, `htmlSource()`, `publicSource(name)`: the text the server
+serves; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks).

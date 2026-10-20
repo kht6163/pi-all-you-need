@@ -4,9 +4,9 @@
 // wiring (source checks), with the new texts in all four locales.
 // Run: bun test tests/ui-launcher.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, between, cssSource, htmlSource, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -14,11 +14,10 @@ require("../public/i18n.js");
 require("../public/lib.js");
 const UI = (globalThis as any).PiaynLib;
 const DICT = (globalThis as any).PiaynLocales;
-const app = readFileSync(join(ROOT, "public/app.js"), "utf8");
-const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
-const css = readFileSync(join(ROOT, "public/app.css"), "utf8");
-const themeSrc = readFileSync(join(ROOT, "public/theme.js"), "utf8");
-const fn = (start: string, end = "\n}\n") => { const i = app.indexOf(start); expect(i).toBeGreaterThan(-1); return app.slice(i, app.indexOf(end, i)); };
+const app = appSource();
+const html = htmlSource();
+const css = cssSource();
+const themeSrc = publicSource("theme.js");
 
 /** Runs theme.js against a fake <html> and localStorage holding `stored`; returns the dataset it leaves. */
 function runTheme(stored: Record<string, string>, throws = false) {
@@ -74,11 +73,11 @@ describe("Stage 2.5u: appearance", () => {
       expect(html).toContain(`<div id="sg-${k}" class="seg st-seg" role="radiogroup" aria-labelledby="sg-${k}-h">`);
       for (const v of UI.APPEARANCE[k]) expect(html).toContain(`data-${k}-opt="${v}"`);
     }
-    const set = fn("function setAppearance(kind, v) {");
+    const set = between(app, "function setAppearance(kind, v) {");
     expect(set).toContain("v = appearanceChoice(kind, v);");
     expect(set).toContain("if (v === APPEARANCE[kind][0]) delete root.dataset[kind]; else root.dataset[kind] = v;");
     expect(set).toContain("try { localStorage.setItem(`piayn.${kind}`, v); } catch {}");
-    expect(fn("function syncSettingsGeneral() {")).toContain("for (const k of Object.keys(APPEARANCE)) for (const b of $(`sg-${k}`).querySelectorAll(`[data-${k}-opt]`)) setRadio(b, b.getAttribute(`data-${k}-opt`) === appearance[k]);");
+    expect(between(app, "function syncSettingsGeneral() {")).toContain("for (const k of Object.keys(APPEARANCE)) for (const b of $(`sg-${k}`).querySelectorAll(`[data-${k}-opt]`)) setRadio(b, b.getAttribute(`data-${k}-opt`) === appearance[k]);");
     expect(app).toContain("for (const k of Object.keys(APPEARANCE)) radioGroup($(`sg-${k}`), (b) => setAppearance(k, b.getAttribute(`data-${k}-opt`)));");
     expect(app).toContain('$("sg-keys").onclick = () => openKeys();');
   });
@@ -211,7 +210,7 @@ describe("Stage 2.5u: global shortcuts", () => {
 describe("Stage 2.5u: app.js wiring", () => {
   test("Ctrl+K no longer focuses the session search; the global handler uses shortcutAction with e.code, isTyping and AltGraph", () => {
     expect(app).not.toContain('$("search").focus();\n  $("search").select();');
-    const h = fn("// Global shortcuts (Stage 2.5u;", "\n});\n");
+    const h = between(app, "// Global shortcuts (Stage 2.5u;", "\n});\n");
     expect(h).toContain("if ($(\"app\").hidden || pk || e.defaultPrevented) return;");
     expect(h).toContain('const act = shortcutAction(e, { mac: isMac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) });');
     expect(h).toContain("if (ln) { closeLauncher(true); return; }");
@@ -220,45 +219,45 @@ describe("Stage 2.5u: app.js wiring", () => {
     expect(h.indexOf('if ($("app").inert) return;')).toBeLessThan(h.indexOf('if (act === "new") newSession();'));
     expect(h).toContain('else if (act === "help") openKeys();');
     expect(h).toContain("else if (act.session) openNthSession(act.session);");
-    const nth = fn("function openNthSession(n) {");
+    const nth = between(app, "function openNthSession(n) {");
     expect(nth).toContain('const a = [...$("sessions").querySelectorAll("a.session")][n - 1];');
     expect(nth).toContain("openSession(a.dataset.id, a.dataset.title);");
     // the shortcut handler comes after isMac (a const: an earlier use is a TDZ error at the first key)
     expect(app.indexOf("const isMac =")).toBeLessThan(app.indexOf("// Global shortcuts (Stage 2.5u;"));
   });
   test("the launcher: a modal (#app inert, a back-stack layer, the focus back), Esc consumed, rows built with el(), rankLauncher", () => {
-    const open = fn("function openLauncher() {");
+    const open = between(app, "function openLauncher() {");
     expect(open).toContain('backStack.open("launcher", () => closeLauncher(true));');
     expect(open).toContain('$("app").inert = true;');
     expect(open).toContain('$("ln-q").focus();');
-    const close = fn("function closeLauncher(refocus) {");
+    const close = between(app, "function closeLauncher(refocus) {");
     expect(close).toContain('backStack.close("launcher");');
     expect(close).toContain('$("app").inert = false;');
     expect(close).toContain("syncInert();");
-    expect(fn('$("launcher").addEventListener("keydown"', "\n});\n")).toContain('if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLauncher(true); }');
-    const render = fn("function renderLauncher() {");
+    expect(between(app, '$("launcher").addEventListener("keydown"', "\n});\n")).toContain('if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLauncher(true); }');
+    const render = between(app, "function renderLauncher() {");
     expect(render).toContain('ln.rows = rankLauncher(ln.items, $("ln-q").value);');
     expect(render).toContain('label.append(hit ? el("mark", "", text) : document.createTextNode(text));');
     expect(render).toContain('li.setAttribute("role", "option");');
     // a row runs after the launcher closed (its action places the focus and its own history entry)
-    const run = fn("function runLauncher(i) {");
+    const run = between(app, "function runLauncher(i) {");
     expect(run.indexOf("closeLauncher(false);")).toBeLessThan(run.indexOf("r.item.run();"));
     // sessions, projects and the actions
-    const items = fn("function launcherItems() {");
+    const items = between(app, "function launcherItems() {");
     for (const s of ['kind: "session"', 'kind: "project"', '"session.new"', '"project.newSession"', '"project.add"', '"find.open"', '"changes.open"', '"menu.export"', '"settings.appearance"', '"launcher.settings"', '"keys.title"', "showProject(p.id)"]) expect(items).toContain(s);
     expect(items).toContain("backStack.whenIdle(() => { openSettings(\"general\");");
     // the open session's actions leave settings first (openFind does nothing under settings)
     for (const s of ["{ leaveSettings(); openFind(); }", "{ leaveSettings(); openChanges(current); }", "{ leaveSettings(); exportSession(currentRow()); }", "{ leaveSettings(); editInstructions(current); }"]) expect(items).toContain(s);
     // the login screen closes both; a language switch re-renders them
-    expect(fn("function showLogin() {", "\n")).toContain("closeLauncher(); closeKeys();");
+    expect(between(app, "function showLogin() {", "\n")).toContain("closeLauncher(); closeKeys();");
     expect(app).toContain("syncLaunchBtn(); relocalizeLauncher();");
   });
   test("the shortcuts list: a modal with a back-stack layer; Esc consumed; built from SHORTCUTS", () => {
-    const open = fn("function openKeys() {");
+    const open = between(app, "function openKeys() {");
     expect(open).toContain('backStack.open("keys", closeKeys);');
     expect(open).toContain('$("app").inert = true;');
-    expect(fn("function closeKeys() {")).toContain('backStack.close("keys");');
-    expect(fn("function renderKeys() {")).toContain("for (const [title, rows] of SHORTCUTS) {");
+    expect(between(app, "function closeKeys() {")).toContain('backStack.close("keys");');
+    expect(between(app, "function renderKeys() {")).toContain("for (const [title, rows] of SHORTCUTS) {");
     expect(app).toContain('if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeKeys(); }');
   });
   test("index.html: the launcher button replaces the search box's Ctrl K hint; the launcher and keys dialogs", () => {

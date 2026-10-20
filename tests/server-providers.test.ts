@@ -2,27 +2,22 @@
 // per-session models, the send gate, provider.json migration, --model / --thinking parsing, import-pi-auth.
 // Servers run with PIAYN_STUB=1 PIAYN_STUB_PROVIDERS=1 (stub model + stub-key / stub-oauth / ...). Run:
 //   bun test tests/server-providers.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { MAX_FAVORITES, parseModelPin, ProviderStore, readFavorites } from "../src/provider.ts";
 import { createStubProviders } from "../src/registry.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { startServer, TEST_PROJECT } from "./helpers/server.ts";
 
 // Environment independence (as tests/unit.test.ts): piayn settings exported in the caller's shell never leak in.
-for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
-// Provider credentials in the caller's environment (pi-ai's env-api-keys names, AWS/Google/Azure ambient auth) would mark
-// built-in providers configured in every spawned server and CLI; CLIProxyAPI's own variables are managed by the tests.
-const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_ACCESS_KEY|_KEY_ID)$|^(AWS|AZURE|GOOGLE|GCLOUD|CLOUDFLARE|OPENAI|ANTHROPIC|GEMINI|XAI|GROQ|MISTRAL|OPENROUTER|COPILOT|VERTEX|BEDROCK)_/;
-for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
+cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 const BUN = process.execPath;
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), "piayn-prov-")));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = tmpHome("piayn-prov-");
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
-const freePort = () => { const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); const p = l.port; l.stop(true); return p; };
 // HOME is a fresh directory (no ~/.aws, gcloud ADC or ~/.pi of the developer); a test may still pass its own HOME.
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
@@ -35,42 +30,10 @@ const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
   const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: baseEnv(env), cwd: tmp });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 };
-type Srv = { base: string; stop: () => Promise<void>; log: () => string };
-// There is no default project: each server home gets one project (TEST_PROJECT = <home>/workspace, seeded in
-// data/projects.json unless the test wrote its own) and sessions are created in it (PJ).
-const TEST_PROJECT = "ptestproj01";
+// There is no default project: each server home gets TEST_PROJECT (startServer's seedProject) and sessions are
+// created in it (PJ).
 const PJ = { projectId: TEST_PROJECT };
-function seedTestProject(home: string) {
-  const file = join(home, "data", "projects.json");
-  if (existsSync(file)) return;
-  mkdirSync(join(home, "data"), { recursive: true, mode: 0o700 });
-  mkdirSync(join(home, "workspace"), { recursive: true });
-  writeFileSync(file, JSON.stringify({ v: 1, projects: [{ id: TEST_PROJECT, path: realpathSync(join(home, "workspace")), name: "", color: null, createdAt: 1, lastUsed: 1 }] }), { mode: 0o600 });
-}
-async function startServer(home: string, args: string[] = [], env: Record<string, string | undefined> = {}): Promise<Srv> {
-  seedTestProject(home);
-  const port = freePort();
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), ...args],
-    { env: baseEnv({ PIAYN_STUB: "1", PIAYN_STUB_PROVIDERS: "1", ...env }), stdout: "pipe", stderr: "pipe" });
-  let out = "";
-  const dec = new TextDecoder();
-  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
-  const until = Date.now() + 30000;
-  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
-  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
-  let pending: Promise<any> | undefined;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) break;
-    if (value) out += dec.decode(value);
-  }
-  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
-  if (!out.includes("piayn listening")) { p.kill("SIGKILL"); await p.exited; throw new Error(`server did not start: ${out.slice(-400)} ${(await new Response(p.stderr as any).text()).slice(0, 400)}`); }
-  return { base: `http://127.0.0.1:${port}`, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } };
-}
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_PROVIDERS: "1" };
 const J = { "content-type": "application/json" };
 
 /** A JSON client that keeps every response body (for the leak sweep). */
@@ -218,7 +181,7 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
 
   test("HTTP: GET /api/models carries codeMode; POST persists across a restart; 400 / 413 / 415 / 405; --code-mode pins (409)", async () => {
     const h = join(tmp, "cm-http");
-    let s = await startServer(h);
+    let s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
     try {
       let c = client(s.base);
       expect((await c.get("/api/models")).j).toMatchObject({ codeMode: "off", codeModePinned: false });
@@ -231,14 +194,14 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
       expect((await c.get("/api/settings/codemode")).status).toBe(405);
       await s.stop();
       expect(JSON.parse(readFileSync(join(h, "data", "provider.json"), "utf8")).codeMode).toBe("on");
-      s = await startServer(h);
+      s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
       c = client(s.base);
       expect((await c.get("/api/models")).j.codeMode).toBe("on");
       // a session's next message runs with it (GET /api/sessions/:id/model)
       const id = (await c.post("/api/sessions", PJ)).j.id;
       expect((await c.get(`/api/sessions/${id}/model`)).j.codeMode).toBe("on");
       await s.stop();
-      s = await startServer(h, ["--code-mode", "only"]);
+      s = await startServer({ home: h, seedProject: true, env: SERVER_ENV, args: ["--code-mode", "only"] });
       c = client(s.base);
       expect((await c.get("/api/models")).j).toMatchObject({ codeMode: "only", codeModePinned: true });
       expect((await c.post("/api/settings/codemode", { mode: "off" })).j).toMatchObject({ code: "code_mode_pinned" });
@@ -253,7 +216,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
 
   test("routes, flows, defaults, per-session models, send gate, no secret in any response or log", async () => {
     const h = join(tmp, "srv");
-    const s = await startServer(h, [], { PIAYN_STUB_KEY: STUB_KEY });
+    const s = await startServer({ home: h, seedProject: true, env: { ...SERVER_ENV, PIAYN_STUB_KEY: STUB_KEY } });
     const c = client(s.base);
     try {
       expect(s.log()).toMatch(/providers: \d+ configured \(.*stub-key.*\), 0 need sign-in/);
@@ -415,7 +378,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
 
   test("--model pins (provider split), --thinking xhigh is accepted and clamped, the pin refuses model changes", async () => {
     const h = join(tmp, "pin");
-    const s = await startServer(h, ["--model", "stub-key/stub-key-model", "--thinking", "xhigh"], { PIAYN_STUB_KEY: STUB_KEY });
+    const s = await startServer({ home: h, seedProject: true, env: { ...SERVER_ENV, PIAYN_STUB_KEY: STUB_KEY }, args: ["--model", "stub-key/stub-key-model", "--thinking", "xhigh"] });
     const c = client(s.base);
     try {
       const me = (await c.get("/api/me")).j;
@@ -429,7 +392,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
       expect((await waitReply(c, id, "stub-key reply")).text).toBe("stub-key reply: pinned");
     } finally { await s.stop(); }
     // not a provider id: the whole string is a CLIProxyAPI model id (not configured here -> the send gate says so)
-    const s2 = await startServer(join(tmp, "pin2"), ["--model", "foo/bar"]);
+    const s2 = await startServer({ home: join(tmp, "pin2"), seedProject: true, env: SERVER_ENV, args: ["--model", "foo/bar"] });
     const c2 = client(s2.base);
     try {
       const me = (await c2.get("/api/me")).j;
@@ -444,7 +407,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
     const h = join(tmp, "pin-own");
     const env = { PIAYN_STUB_KEY: STUB_KEY };
     let id = "";
-    const s1 = await startServer(h, [], env);
+    const s1 = await startServer({ home: h, seedProject: true, env: { ...SERVER_ENV, ...env } });
     try {
       const c = client(s1.base);
       id = (await c.post("/api/sessions", PJ)).j.id;
@@ -455,7 +418,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
       const ps = await c.post(`/api/sessions/${plain.j.id}/model`, { provider: "stub-key", modelId: "stub-key-text" });
       expect([ps.status, ps.j.vision]).toEqual([200, false]); // a text-only model
     } finally { await s1.stop(); }
-    const s2 = await startServer(h, ["--model", "piayn-stub/stub"], env);
+    const s2 = await startServer({ home: h, seedProject: true, env: { ...SERVER_ENV, ...env }, args: ["--model", "piayn-stub/stub"] });
     try {
       const c = client(s2.base);
       const sm = (await c.get(`/api/sessions/${id}/model`)).j;
@@ -466,7 +429,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
       const fol = await c.post(`/api/sessions/${id}/model`, { follow: true });
       expect([fol.status, fol.j.code]).toEqual([409, "model_pinned"]);
     } finally { await s2.stop(); }
-    const s3 = await startServer(h, [], env);
+    const s3 = await startServer({ home: h, seedProject: true, env: { ...SERVER_ENV, ...env } });
     try {
       const c = client(s3.base);
       const sm = (await c.get(`/api/sessions/${id}/model`)).j;
@@ -480,7 +443,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
 
   test("a run that fails on an expired sign-in marks its provider: event: providers on every stream, /api/me, the gate; logout clears it", async () => {
     const h = join(tmp, "runexp");
-    const s = await startServer(h);
+    const s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
     const c = client(s.base);
     const ac = new AbortController();
     const got: { ev: string; data: any }[] = [];
@@ -537,7 +500,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
   test("--auth token: every new route answers 401 without the token", async () => {
     const h = join(tmp, "tok");
     expect(cli(["token", "--home", h]).code).toBe(0);
-    const s = await startServer(h, ["--auth", "token"]);
+    const s = await startServer({ home: h, seedProject: true, env: SERVER_ENV, args: ["--auth", "token"] });
     try {
       const c = client(s.base);
       for (const p of ["/api/providers", "/api/models", `/api/providers/login/${"a".repeat(32)}`, "/api/sessions/1/model"]) expect([p, (await c.get(p)).status]).toEqual([p, 401]);
@@ -583,7 +546,7 @@ describe("piayn import-pi-auth", () => {
     const saved = JSON.parse(readFileSync(file, "utf8"));
     expect([saved.anthropic.key, saved.openai.refresh]).toEqual([k1, refresh]);
     // the server holds the lock: exit 3, nothing written
-    const s = await startServer(h, []);
+    const s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
     try {
       const before = readFileSync(file, "utf8");
       const r4 = cli(["import-pi-auth", "--home", h, "--force"], env);
@@ -668,7 +631,7 @@ describe("model favorites (Stage 2.5s: provider.json favorites, /api/settings/fa
 
   test("HTTP: GET /api/models carries favorites; POST toggles / replaces, persists across a restart; 400 / 413 / 415 / 405 / 403", async () => {
     const h = join(tmp, "fav-http");
-    let s = await startServer(h);
+    let s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
     try {
       let c = client(s.base);
       expect((await c.get("/api/models")).j.favorites).toEqual([]);
@@ -684,7 +647,7 @@ describe("model favorites (Stage 2.5s: provider.json favorites, /api/settings/fa
       expect((await c.get("/api/models")).j.favorites).toEqual(["piayn-stub/stub-model"]);
       await s.stop();
       expect(JSON.parse(readFileSync(join(h, "data", "provider.json"), "utf8")).favorites).toEqual(["piayn-stub/stub-model"]);
-      s = await startServer(h);
+      s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
       c = client(s.base);
       expect((await c.get("/api/models")).j.favorites).toEqual(["piayn-stub/stub-model"]);
     } finally { await s.stop(); }

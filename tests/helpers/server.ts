@@ -1,0 +1,99 @@
+// A real piayn server for HTTP tests (Stage 3.0a): `bin/piayn.ts serve` in a child process, PIAYN_STUB=1 by default,
+// on a free loopback port. Replaces the per-file startServer / freePort copies.
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./env.ts";
+
+export type Srv = { base: string; port: number; stop: () => Promise<void>; log: () => string };
+
+/** A free loopback port: bind port 0, read it, close. (Another process can take it before the server binds: see startServer.) */
+export function freePort(): number {
+  const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  const p = l.port;
+  l.stop(true);
+  return p;
+}
+
+// There is no default project: a test home gets one project, TEST_PROJECT = <home>/workspace (seeded in
+// data/projects.json unless the test wrote its own), and sessions are created in it.
+export const TEST_PROJECT = "ptestproj01";
+export function seedTestProject(home: string) {
+  const file = join(home, "data", "projects.json");
+  if (existsSync(file)) return;
+  mkdirSync(join(home, "data"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(home, "workspace"), { recursive: true });
+  writeFileSync(file, JSON.stringify({ v: 1, projects: [{ id: TEST_PROJECT, path: realpathSync(join(home, "workspace")), name: "", color: null, createdAt: 1, lastUsed: 1 }] }), { mode: 0o600 });
+}
+
+export type ServerOptions = {
+  /** PIAYN_HOME (--home). */
+  home: string;
+  /** Extra environment over process.env and PIAYN_STUB=1; undefined unsets a variable. HOME is not changed unless given. */
+  env?: Record<string, string | undefined>;
+  /** Extra serve arguments (after --home/--host/--port). */
+  args?: string[];
+  host?: string;
+  /** A fixed port: no retry when it is in use. Without it a free port is picked (and picked again on exit 4). */
+  port?: number;
+  /** The bun binary to run bin/piayn.ts with. */
+  bin?: string;
+  /** Seed TEST_PROJECT in the home before the start (seedTestProject). */
+  seedProject?: boolean;
+  timeoutMs?: number;
+  /** How a port is picked when `port` is not given (default freePort; tests/helpers.test.ts hands out a busy one). */
+  pickPort?: () => number;
+};
+
+const ATTEMPTS = 3;
+
+/**
+ * Starts `piayn serve` and waits for its "piayn listening" line. A picked port can be taken by another process
+ * between freePort() and the server's bind: the server then exits 4 (PortInUse) and the start is tried again on a new
+ * port. A fixed `port`, or PIAYN_TEST_PORT in the environment (scripts/qa.sh pins the port), is never swapped: exit 4
+ * is an error then.
+ */
+export async function startServer(o: ServerOptions): Promise<Srv> {
+  const retry = o.port === undefined && !process.env.PIAYN_TEST_PORT;
+  for (let attempt = 1; ; attempt++) {
+    const port = o.port ?? (o.pickPort ?? freePort)();
+    const r = await startOnce(o, port);
+    if ("srv" in r) return r.srv;
+    if (r.code === 4 && retry && attempt < ATTEMPTS) continue;
+    throw new Error(`server did not start (exit ${r.code}): ${r.out.slice(-600)} ${r.err.slice(0, 600)}`);
+  }
+}
+
+async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } | { code: number | null; out: string; err: string }> {
+  const host = o.host ?? "127.0.0.1";
+  if (o.seedProject) seedTestProject(o.home);
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...o.env })) if (v !== undefined) e[k] = v;
+  const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
+    { env: e, stdout: "pipe", stderr: "pipe" });
+  let out = "";
+  const dec = new TextDecoder();
+  const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
+  const until = Date.now() + (o.timeoutMs ?? 30000);
+  // one read at a time: a read left pending when the timer wins gets the next chunk, so it is awaited again,
+  // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
+  let pending: Promise<any> | undefined;
+  let ended = false;
+  while (!out.includes("piayn listening") && Date.now() < until) {
+    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
+    if (got === null) continue;
+    pending = undefined;
+    const { value, done } = got;
+    if (done) { ended = true; break; }
+    if (value) out += dec.decode(value);
+  }
+  if (!out.includes("piayn listening")) {
+    if (!ended) p.kill("SIGKILL");
+    // stdout closed: the server is exiting (wait for its code; kill it if it lingers)
+    const code = await Promise.race([p.exited, Bun.sleep(5000).then(() => { p.kill("SIGKILL"); return p.exited; })]);
+    const err = await new Response(p.stderr as any).text().catch(() => "");
+    return { code: ended ? code : null, out, err };
+  }
+  (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
+  const base = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+  return { srv: { base, port, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } } };
+}
