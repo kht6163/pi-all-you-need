@@ -77,7 +77,7 @@ describe("the Changes view (lib.js)", () => {
   });
   test("every language has the Changes keys with the same placeholders", () => {
     const keys = Object.keys(LOCALES.ko).filter((k) => k.startsWith("changes.") || k.startsWith("note.file_reverted") || ["err.no_such_change", "err.not_revertible", "err.git_failed", "deny.renamed", "deny.conflict", "deny.folder"].includes(k));
-    expect(keys.length).toBe(52);
+    expect(keys.length).toBeGreaterThanOrEqual(52); // (52 as of Stage 3.0k; a later changes.* key is checked by the loop below too)
     const holes = (s: string) => [...s.matchAll(/\{(\w+)[},]/g)].map((m) => m[1]).sort().join(",");
     for (const l of I18N_LOCALES) for (const k of keys) expect([l, k, holes(LOCALES[l][k] ?? "")]).toEqual([l, k, holes(LOCALES.ko[k])]);
     expect(withLocale("en", () => I18N.t("changes.count", { count: 0 }))).toBe("No uncommitted changes");

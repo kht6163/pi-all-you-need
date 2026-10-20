@@ -66,3 +66,14 @@ export function hooks(src: string, hook: string): { fn: string; order: number }[
 }
 /** The handlers' source texts of `hook`, as they run. */
 export const hookFns = (src: string, hook: string) => hooks(src, hook).map((h) => h.fn);
+
+/**
+ * `want` is an ordered subsequence of `got` (by `same`): what is not found, in order (empty when it is). Stage 3.0k: the
+ * append-only lists (COMMANDS, SETTINGS_TABS, SHORTCUTS, REQUEST_ERRORS, hook handlers, exports) are pinned this way, so
+ * a feature that adds an entry keeps every pinned entry and its relative order without editing the shared test line.
+ */
+export function missingFrom<T>(got: readonly T[], want: readonly T[], same: (a: T, b: T) => boolean = (a, b) => a === b): T[] {
+  let i = 0;
+  for (const g of got) if (i < want.length && same(g, want[i]!)) i++;
+  return want.slice(i);
+}

@@ -4,8 +4,8 @@ Served after `public/lib.js` as one script (`/assets/lib.<hash>.js`; the order a
 `public/app.d/README.md`). lib.js's helpers live inside its IIFE, so a fragment cannot see them: it is one IIFE of its
 own and declares no top-level names (lib.js and app.js share the page's global scope). It names PiaynLib `api` and
 exports with `Object.assign(api, { … })`, the form `tests/lib-exports.test.ts` reads (a name exported twice fails
-there, and a new export goes in `tests/fixtures/lib-exports.txt` as for lib.js). The registries take entries through
-the exported `registerCommand`, `registerErrors`, `registerSettingsTab` and `registerShortcut`:
+there; a new export needs no fixture edit: `tests/fixtures/lib-exports.txt` only keeps the names that must stay). The
+registries take entries through the exported `registerCommand`, `registerErrors`, `registerSettingsTab` and `registerShortcut`:
 
 ```js
 "use strict";

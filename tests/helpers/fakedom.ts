@@ -6,6 +6,7 @@ export class FakeNode {
   constructor(public nodeName: string, public data = "") {}
   get children() { return this.childNodes.filter((c) => c.nodeName !== "#text"); }
   get firstChild() { return this.childNodes[0] ?? null; }
+  get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null; }
   get nextSibling() { const p = this.parentNode; return p ? p.childNodes[p.childNodes.indexOf(this) + 1] ?? null : null; }
   insertBefore(n: FakeNode, ref: FakeNode | null) {
     n.remove();

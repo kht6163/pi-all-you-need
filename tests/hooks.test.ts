@@ -4,17 +4,10 @@
 // registers a handler (at a free number between the ones it must follow and precede) does not touch this file: its own
 // test checks its registration (hookFns from tests/helpers/source.ts).
 import { describe, expect, test } from "bun:test";
-import { HOOK_LINE, appSource, fnBody, hookFns, hooks, loadLib } from "./helpers/source.ts";
+import { HOOK_LINE, appSource, fnBody, hookFns, hooks, loadLib, missingFrom } from "./helpers/source.ts";
 
 const { hookRegistry } = loadLib();
 const app = appSource();
-
-/** `want` is an ordered subsequence of `got`: what is not found, in order (empty when it is). */
-function missingFrom(got: string[], want: string[]): string[] {
-  let i = 0;
-  for (const g of got) if (i < want.length && g === want[i]) i++;
-  return want.slice(i);
-}
 
 describe("hookRegistry", () => {
   test("runs by order, not by registration; equal orders in registration order; the default order is 50", () => {

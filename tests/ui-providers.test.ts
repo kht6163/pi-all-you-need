@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
-import { appSource, cssSource, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -272,7 +272,9 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
   const html = htmlSource();
   const css = cssSource();
   test("settingsRoute: #settings, #settings/<tab>, the old #provider; anything else is not settings", () => {
-    expect(UI.SETTINGS_TABS).toEqual(["providers", "models", "projects", "general"]);
+    // (append-only: registerSettingsTab puts a later tab before general; Stage 3.0k pins the known ones in order)
+    expect(missingFrom(UI.SETTINGS_TABS, ["providers", "models", "projects", "general"])).toEqual([]);
+    expect([UI.SETTINGS_TABS[0], UI.SETTINGS_TABS.at(-1)]).toEqual(["providers", "general"]); // the default tab first, general last
     expect(["settings", "settings/providers", "settings/models", "settings/projects", "settings/general", "provider", "settings/nope", "settings/"].map(UI.settingsRoute))
       .toEqual(["providers", "providers", "models", "projects", "general", "providers", "providers", "providers"]);
     for (const h of ["", "12", "providers", "settingsx", "models", "#settings", null, undefined]) expect(UI.settingsRoute(h)).toBeNull();

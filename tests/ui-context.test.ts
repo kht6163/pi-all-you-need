@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -22,7 +22,10 @@ describe("the session's context in the UI", () => {
 
   test("index.html: menu entries before delete, the meter is a button, the chip, #ctx-dialog outside #app", () => {
     const m = html.slice(html.indexOf('<div id="session-menu"'), html.indexOf("</div>\n", html.indexOf('data-act="delete"')));
-    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["rename", "archive", "find", "export", "changes", "worktree", "instructions", "plan", "goal", "schedules", "compact", "reset", "delete"]);
+    // (the entries as of Stage 3.0k, in order; a later feature's entry may come anywhere before delete)
+    const acts = [...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1]);
+    expect(missingFrom(acts, ["rename", "archive", "find", "export", "changes", "worktree", "instructions", "plan", "goal", "schedules", "compact", "reset", "delete"])).toEqual([]);
+    expect([acts.at(-1), new Set(acts).size]).toEqual(["delete", acts.length]);
     expect(m).toContain('<use href="#i-shrink"/>');
     expect(html).toContain('<symbol id="i-shrink"');
     expect(html).toMatch(/<button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden>/);
@@ -116,7 +119,7 @@ describe("the session's context in the UI", () => {
     });
     const L = (globalThis as any).PiaynLocales;
     const keys = Object.keys(L.ko).filter((k) => /^(ctx\.|menu\.(instructions|compact|reset)$|pill\.instructions$|status\.compacting$|note\.reset_handoff$|meter\.clickCompact$|err\.(text_too_long|bad_text|compacting|instructions_masked)$)/.test(k));
-    expect(keys.length).toBe(43);
+    expect(keys.length).toBeGreaterThanOrEqual(43); // (43 as of Stage 3.0k; a later ctx.* key is checked by the loop below too)
     for (const k of keys) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { title: "T", count: 1, max: 2, error: "E" })));
       for (const x of texts) expect([k, x]).not.toEqual([k, k]);

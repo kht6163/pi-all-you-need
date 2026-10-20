@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -252,7 +252,9 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
   test("index.html: a shared header menu (default model, settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
     const m = html.slice(html.indexOf('<div id="project-head-menu"'), html.indexOf("</div>", html.indexOf('<div id="project-head-menu"')));
     expect(m).toContain('role="menu" data-i18n-aria-label="project.menuLabel" hidden');
-    expect([...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1])).toEqual(["model", "settings", "delete"]);
+    const acts = [...m.matchAll(/data-act="(\w+)"/g)].map((x) => x[1]); // (as of Stage 3.0k; a later entry may come anywhere before delete)
+    expect(missingFrom(acts, ["model", "settings", "delete"])).toEqual([]);
+    expect([acts.at(-1), new Set(acts).size]).toEqual(["delete", acts.length]);
     expect(m).toMatch(/data-act="delete" class="danger"/);
     expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="picker"')); // outside #app: it can make #app inert
     const cf = html.slice(html.indexOf('<div id="confirm"'));

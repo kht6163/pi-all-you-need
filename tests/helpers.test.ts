@@ -3,7 +3,8 @@
 // server binds is replaced; a fixed port or PIAYN_TEST_PORT never is); testSandbox and the fake DOM (Stage 3.0b);
 // spawnServe's port retry and the parallel run's setup (Stage 3.0c: package.json "test", tests/timings.json, no test
 // file picking its own server port); loadLib and the fragment-aware readers (Stage 3.0h: no test file runs or reads
-// public/lib.js / app.js / app.css by its own path, which would leave the fragments out). Run:
+// public/lib.js / app.js / app.css by its own path, which would leave the fragments out); missingFrom (Stage 3.0k: the
+// ordered-subsequence check for append-only lists). Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,7 +12,7 @@ import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, spawnServe, startServer } from "./helpers/server.ts";
-import { appSource, between, cssSource, fnBody, htmlSource, libSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { findChrome, snapWrapped } from "./helpers/browser.ts";
@@ -102,6 +103,14 @@ describe("source", () => {
     expect(() => between(src, "nope")).toThrow("not in the source");
     expect(() => between(src, "const X", "\n];\n")).toThrow('no "\\n];\\n" after "const X"');
     expect(() => between("a\nfunction h() {\n}", "function h")).toThrow("no "); // the last brace without a newline
+  });
+
+  test("missingFrom: the wanted entries not found in order (an ordered subsequence: extras anywhere pass, a reorder or a removal fails)", () => {
+    expect(missingFrom(["a", "x", "b", "c", "y"], ["a", "b", "c"])).toEqual([]);
+    expect(missingFrom(["a", "b"], [])).toEqual([]);
+    expect(missingFrom(["a", "c", "b"], ["a", "b", "c"])).toEqual(["c"]); // c only before b
+    expect(missingFrom(["a", "c"], ["a", "b", "c"])).toEqual(["b", "c"]); // the rest from the first miss
+    expect(missingFrom([[1, "a"], [2, "b"]], [[2, "b"]], (x, y) => x[0] === y[0] && x[1] === y[1])).toEqual([]);
   });
 });
 

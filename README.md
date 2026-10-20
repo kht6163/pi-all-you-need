@@ -1052,7 +1052,7 @@ serves that purpose).
 ## Tests
 
 ```bash
-bun run test                    # the whole suite, the usual way: every file below with --parallel (PIAYN_TEST_JOBS
+bun run test                    # the whole suite, the usual way: every tests/*.test.ts with --parallel (PIAYN_TEST_JOBS
                                 # workers, default 6; slowest files first from tests/timings.json), then the
                                 # *.serial.test.ts files (wall-clock guards) on their own; no provider network calls.
                                 # Both halves run the bun that ran the script (${npm_execpath:-bun}), not the first
@@ -1132,8 +1132,14 @@ server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` i
 serves, fragments included; `loadLib()` runs `lib.js` and its `lib.d` fragments and returns `PiaynLib`, so no test
 requires `public/lib.js` itself; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks;
 `hookFns(src, hook)` lists the `App.on(hook, …)` handlers in the order they run, so a test checks a registration, not
-the hub function's body),
+the hub function's body; `missingFrom(got, want)` is the ordered-subsequence check for the append-only lists),
 `sandbox.ts` (`testSandbox(root)`: a bash sandbox and fs helper like the server's, one per test file), `fakedom.ts`
 (`FakeNode`, `FakeEl`, `fakeDoc`, `ser`: the tiny fake DOM lib.js renders into) and `browser.ts` (`findChrome()`,
 `launchBrowser(chrome, args)`: headless Chrome with its own profile and DevTools port, a small CDP page client). Every test file builds its own temp
 root, ports and sandbox, so a file passes when run alone.
+
+The files above are a guide, not a register: a new `tests/<feature>.test.ts` is picked up by `bun run test` without being
+listed anywhere. Lists that features append to (slash commands, settings tabs, shortcuts, request error codes, hook
+handlers, `PiaynLib` exports) are pinned as ordered subsequences of their known entries (`missingFrom`), and
+`tests/fixtures/lib-exports.txt` is a floor (no export removed or renamed), so a feature that adds an entry adds its own
+test instead of editing a shared line.

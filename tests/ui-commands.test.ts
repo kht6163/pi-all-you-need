@@ -1,11 +1,13 @@
 // Slash commands in the composer (Stage 2.5d): lib.js COMMANDS / parseCommand / commandQuery / suggestCommands /
 // commandText / matchModels / thinkingFor, the cmd.* texts in every language, and source checks of index.html / app.js
 // (the #cmd listbox, the keys it takes before the @ popup and the ↑/↓ history, the submit that runs a command instead
-// of sending it). Browser-less.
+// of sending it). Stage 3.0k: the registry is append-only (lib.js registerCommand); the commands below (KNOWN) are
+// pinned as an ordered subsequence of it, and the ranking cases run on those only, so a feature that adds a command
+// (say /clear) edits none of these lines; its own test checks its entry. Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -13,12 +15,19 @@ require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const names = (list: any[]) => list.map((c) => c.name);
+/** The built-in commands as of Stage 3.0k, in registry order (help last), and those of them that take an argument. */
+const KNOWN = ["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "plan", "until", "schedule", "help"];
+const KNOWN_ARGS = ["compact", "reset", "model", "thinking", "plan", "until", "schedule"];
+/** Those entries of the live registry (in its order): the ranking cases below see no later command. */
+const known = () => UI.COMMANDS.filter((c: any) => KNOWN.includes(c.name));
 
 describe("lib.js slash commands", () => {
-  test("the registry: the built-in commands, each needing a session but help", () => {
-    expect(names(UI.COMMANDS)).toEqual(["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "plan", "until", "schedule", "help"]);
-    expect(UI.COMMANDS.filter((c: any) => !c.session).map((c: any) => c.name)).toEqual(["help"]);
-    expect(UI.COMMANDS.filter((c: any) => c.args).map((c: any) => c.name)).toEqual(["compact", "reset", "model", "thinking", "plan", "until", "schedule"]);
+  test("the registry: the built-in commands in order (later ones anywhere before help), help last, each needing a session but help", () => {
+    expect(missingFrom(names(UI.COMMANDS), KNOWN)).toEqual([]);
+    expect(names(UI.COMMANDS).at(-1)).toBe("help");
+    expect(names(known())).toEqual(KNOWN); // each once
+    expect(names(known().filter((c: any) => !c.session))).toEqual(["help"]);
+    expect(names(known().filter((c: any) => c.args))).toEqual(KNOWN_ARGS);
   });
 
   test("parseCommand: only known names; paths and unknown names stay messages; argument-less commands take no text", () => {
@@ -44,22 +53,26 @@ describe("lib.js slash commands", () => {
 
   test("suggestCommands: all for \"\", name prefix first, then contains (2+ letters), then letters in order; hits mark them", () => {
     expect(names(UI.suggestCommands(""))).toEqual(names(UI.COMMANDS));
-    expect(names(UI.suggestCommands("c"))).toEqual(["compact", "changes"]);
-    expect(UI.suggestCommands("co")[0]).toMatchObject({ name: "compact", hits: [0, 1] });
+    // the ranking on the known commands (a later command may match these queries too)
+    const k = known(), sug = (q: string) => UI.suggestCommands(q, k);
+    expect(names(sug("c"))).toEqual(["compact", "changes"]);
+    expect(sug("co")[0]).toMatchObject({ name: "compact", hits: [0, 1] });
     // "es" starts nothing: changes holds it (contains), then the scattered ones (reset: e…s? no: r-e-s-e-t holds "es")
-    expect(names(UI.suggestCommands("es"))).toEqual(["reset", "changes"]);
-    expect(UI.suggestCommands("es")[0].hits).toEqual([1, 2]);
-    const cmp = UI.suggestCommands("cmp");
+    expect(names(sug("es"))).toEqual(["reset", "changes"]);
+    expect(sug("es")[0].hits).toEqual([1, 2]);
+    const cmp = sug("cmp");
     expect(names(cmp)).toEqual(["compact"]);
     expect(cmp[0].hits).toEqual([0, 2, 3]);
-    expect(names(UI.suggestCommands("t"))).toEqual(["thinking"]);
-    expect(names(UI.suggestCommands("th"))).toEqual(["thinking"]);
-    expect(UI.suggestCommands("usr")).toEqual([]);
-    expect(UI.suggestCommands("zz")).toEqual([]);
+    expect(names(sug("t"))).toEqual(["thinking"]);
+    expect(names(sug("th"))).toEqual(["thinking"]);
+    expect(sug("usr")).toEqual([]);
+    expect(sug("zz")).toEqual([]);
+    // the default list is the live registry
+    expect(UI.suggestCommands("co")[0]).toMatchObject({ name: "compact", hits: [0, 1] });
     // the registry is not changed by the hits
     expect(UI.COMMANDS[0].hits).toBeUndefined();
     // a narrower list (no session open: only help)
-    expect(names(UI.suggestCommands("", UI.COMMANDS.filter((c: any) => !c.session)))).toEqual(["help"]);
+    expect(names(UI.suggestCommands("", known().filter((c: any) => !c.session)))).toEqual(["help"]);
   });
 
   test("commandText: a space after a name that takes an argument", () => {
@@ -96,24 +109,25 @@ describe("lib.js slash commands", () => {
       { name: "bad name", kind: "template" }, { name: "x", kind: "other" }, null, { name: 5 },
       { name: "review", kind: "template", description: "a second of a name" },
     ];
-    const list = UI.serverCommands(rows);
+    const list = UI.serverCommands(rows, known()); // (against the known built-ins: a later /review would take that row)
     expect(list).toEqual([
       { name: "review", kind: "template", description: "Review a file", argumentHint: "<file>", source: "project", server: true, args: true, session: false },
       { name: "Plan.v2", kind: "template", description: "Plan", argumentHint: "", source: "global", server: true, args: true, session: false },
       { name: "skill:fix-bug", kind: "skill", description: "Fix a bug", argumentHint: "", source: "project", server: true, args: true, session: false },
     ]);
     expect(UI.serverCommands(undefined)).toEqual([]);
+    expect(UI.serverCommands([{ name: "compact", kind: "template" }])).toEqual([]); // (the default: the live registry)
     expect(["/skill:", "/skill:fi", "/plan.v"].map((q) => UI.commandQuery(q))).toEqual(["skill:", "skill:fi", "plan.v"]);
-    const all = [...UI.COMMANDS, ...list];
+    const all = [...known(), ...list]; // (the known built-ins: a later /review or /planx would rank here too)
     expect(names(UI.suggestCommands("skill:", all))).toEqual(["skill:fix-bug"]);
     expect(names(UI.suggestCommands("plan", all))).toEqual(["plan", "Plan.v2"]); // (the built-in /plan first, Stage 2.5f)
     expect(names(UI.suggestCommands("rev", all))).toEqual(["review"]);
-    expect(names(UI.suggestCommands("", all))).toEqual([...names(UI.COMMANDS), "review", "Plan.v2", "skill:fix-bug"]);
+    expect(names(UI.suggestCommands("", all))).toEqual([...KNOWN, "review", "Plan.v2", "skill:fix-bug"]);
     // not parseCommand's: their text is sent (the server expands it)
-    expect(UI.parseCommand("/review a.ts")).toBe(null);
+    expect(UI.parseCommand("/review a.ts", known())).toBe(null); // (the built-ins only, as the default list: a later /review would parse)
     expect(UI.commandText(list[0])).toBe("/review ");
     // Enter on a name typed out: a built-in's in any case, a template's exactly (else picking it again would loop)
-    expect([UI.commandTyped(" /Compact ", UI.COMMANDS[0]), UI.commandTyped("/Plan.v2", list[1]), UI.commandTyped("/plan.v2", list[1]), UI.commandTyped("/review x", list[0])]).toEqual([true, true, false, false]);
+    expect([UI.commandTyped(" /Compact ", known()[0]), UI.commandTyped("/Plan.v2", list[1]), UI.commandTyped("/plan.v2", list[1]), UI.commandTyped("/review x", list[0])]).toEqual([true, true, false, false]);
     expect(UI.commandOfItem({ command: { kind: "skill", name: "fix", typed: "/skill:fix now" } })).toEqual({ kind: "skill", name: "fix", typed: "/skill:fix now" });
     for (const it of [{}, { command: { kind: "x", typed: "/a" } }, { command: { kind: "template" } }, null]) expect(UI.commandOfItem(it)).toBe(null);
   });

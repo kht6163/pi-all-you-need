@@ -1,15 +1,17 @@
 // public/lib.js exports by section (Stage 3.0e): every section adds its own names with Object.assign(api, {…}) right
 // after its code instead of one shared export literal, and the append-only registries (COMMANDS, REQUEST_ERRORS,
 // SETTINGS_TABS, SHORTCUTS) take a feature's entries through registerCommand / registerErrors / registerSettingsTab /
-// registerShortcut next to its own code. The exported names, the registries' contents and their order stay what they
-// were (tests/fixtures/lib-exports.txt, tests/fixtures/request-errors.txt: the Stage 3.0e snapshots). The registries are
-// checked here only as ordered subsequences of their Stage 3.0e contents (a feature that registers an entry does not
-// touch this file); their exact lists are their owners' (tests/ui-commands, ui-providers, ui-launcher). Browser-less.
+// registerShortcut next to its own code. Every name and registry entry of the Stage 3.0e snapshots
+// (tests/fixtures/lib-exports.txt, tests/fixtures/request-errors.txt) is still there, in its order: nothing removed or
+// renamed. Stage 3.0k: additions are free. A new export needs no fixture edit (the fixture is a floor, not the list;
+// the duplicate / undefined / plain-name checks below cover every export), and the registries are checked only as
+// ordered subsequences, here and in their owners' tests (tests/ui-commands, ui-providers, ui-launcher), so a feature
+// that registers an entry touches none of these lines. Browser-less.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { libSource, loadLib } from "./helpers/source.ts";
+import { libSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const UI = loadLib();
 const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8").split("\n").filter(Boolean);
@@ -28,13 +30,6 @@ function freshLib() {
   return { lib: root.PiaynLib, ...root.inner };
 }
 
-/** `want` is an ordered subsequence of `got` (by `same`): what is not found, in order (empty when it is). */
-function missingFrom<T>(got: T[], want: T[], same = (a: T, b: T) => a === b): T[] {
-  let i = 0;
-  for (const g of got) if (i < want.length && same(g, want[i])) i++;
-  return want.slice(i);
-}
-
 /** The keys of an object literal's body as written (full-line comments left out; values are strings). */
 function literalKeys(body: string): string[] {
   return [...body.replace(/^\s*\/\/.*$/gm, "").matchAll(/([A-Za-z_$][\w$]*)\s*:\s*"/g)].map((m) => m[1]);
@@ -48,8 +43,8 @@ function assignedNames(src: string): string[] {
 }
 
 describe("lib.js exports by section", () => {
-  test("the exported names are the Stage 3.0e list; every value is defined", () => {
-    expect(Object.keys(UI).sort()).toEqual(fixture("lib-exports.txt").sort());
+  test("every Stage 3.0e name is still exported (none removed or renamed; new ones need no fixture edit); every value is defined", () => {
+    expect(fixture("lib-exports.txt").filter((n) => !Object.hasOwn(UI, n))).toEqual([]);
     expect(Object.keys(UI).filter((k) => UI[k] === undefined)).toEqual([]);
   });
 

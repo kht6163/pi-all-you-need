@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, cssSource, loadLib } from "./helpers/source.ts";
+import { FakeEl } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -153,44 +154,22 @@ describe("tool-call group texts and wiring", () => {
   });
 });
 
-// A tiny fake DOM (as tests/helpers/fakedom.ts): enough for reconcile and adoptNodes.
-class Node0 {
-  parentNode: Node0 | null = null;
-  childNodes: Node0[] = [];
-  dataset: Record<string, string> = {};
-  [k: string]: any;
-  constructor(public nodeName: string) {}
-  get children() { return this.childNodes; }
-  get firstChild() { return this.childNodes[0] ?? null; }
-  get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null; }
-  get nextSibling() { const p = this.parentNode; return p ? p.childNodes[p.childNodes.indexOf(this) + 1] ?? null : null; }
-  insertBefore(n: Node0, ref: Node0 | null) {
-    n.remove();
-    const i = ref ? this.childNodes.indexOf(ref) : -1;
-    if (i < 0) this.childNodes.push(n); else this.childNodes.splice(i, 0, n);
-    n.parentNode = this;
-    return n;
-  }
-  appendChild(n: Node0) { return this.insertBefore(n, null); }
-  remove() { if (this.parentNode) { this.parentNode.childNodes.splice(this.parentNode.childNodes.indexOf(this), 1); this.parentNode = null; } }
-}
-
 describe("a group adopts the log's cards (the same nodes)", () => {
   // app.js makeItem / fillItem / makeGroup / fillGroup, reduced to what moves nodes: a group is a node whose last child
   // is its body; the body adopts its members from the log, then is reconciled with their keys
   let made = 0;
-  const fillGroup = (n: Node0, item: any, parent = n.parentNode) => {
+  const fillGroup = (n: FakeEl, item: any, parent = n.parentNode) => {
     UI.adoptNodes(parent, item.memberKeys, n.lastChild);
     UI.reconcile(n.lastChild, item.memberKeys, item.members, item.members.map((it: any) => JSON.stringify(it)), make, fill);
   };
-  const make = (item: any, key: string, parent: Node0): Node0 => {
+  const make = (item: any, key: string, parent: FakeEl): FakeEl => {
     made++;
-    const n = new Node0(item.type);
-    if (item.type === "group") { n.dataset.key = key; n.appendChild(new Node0("body")); fillGroup(n, item, parent); }
+    const n = new FakeEl(item.type);
+    if (item.type === "group") { n.dataset.key = key; n.appendChild(new FakeEl("body")); fillGroup(n, item, parent); }
     return n;
   };
-  const fill = (n: Node0, item: any) => { if (item.type === "group") fillGroup(n, item); };
-  const render = (col: Node0, items: any[]) => {
+  const fill = (n: FakeEl, item: any) => { if (item.type === "group") fillGroup(n, item); };
+  const render = (col: FakeEl, items: any[]) => {
     const keys = UI.itemKeys(items).map((k: string, i: number) => (items[i].type === "working" ? "working" : k)); // (as render splices it in)
     const shown = UI.groupItems(items, keys);
     return UI.reconcile(col, shown.keys, shown.items, shown.items.map((it: any) => JSON.stringify(it)), make, fill);
@@ -199,7 +178,7 @@ describe("a group adopts the log's cards (the same nodes)", () => {
   const think = (text: string) => ({ type: "thinking", text });
 
   test("the first card and the thinking before it, opened by hand, keep their nodes when a second call arrives", () => {
-    const col = new Node0("col");
+    const col = new FakeEl("col");
     made = 0;
     render(col, [user, think("plan"), tool("a", "bash", {}, "done"), { type: "working" }]);
     const [, th, card] = col.children;
@@ -215,7 +194,7 @@ describe("a group adopts the log's cards (the same nodes)", () => {
   });
 
   test("thinking between steps stays the same node as the run grows; it leaves the group once, when the answer starts", () => {
-    const col = new Node0("col");
+    const col = new FakeEl("col");
     const base = [user, tool("a", "bash"), tool("b", "read")];
     render(col, [...base, think("next"), { type: "working" }]);
     const group = col.children[1], th = group.lastChild.children[2];
@@ -228,8 +207,8 @@ describe("a group adopts the log's cards (the same nodes)", () => {
   });
 
   test("adoptNodes: only the named keys move; same parent or none moves nothing", () => {
-    const from = new Node0("from"), to = new Node0("to");
-    for (const k of ["x", "y", "z"]) { const n = new Node0("div"); n.dataset.key = k; from.appendChild(n); }
+    const from = new FakeEl("from"), to = new FakeEl("to");
+    for (const k of ["x", "y", "z"]) { const n = new FakeEl("div"); n.dataset.key = k; from.appendChild(n); }
     expect(UI.adoptNodes(from, ["y", "z", "w"], to)).toBe(2);
     expect([from.children.map((c) => c.dataset.key), to.children.map((c) => c.dataset.key)]).toEqual([["x"], ["y", "z"]]);
     expect([UI.adoptNodes(null, ["x"], to), UI.adoptNodes(from, ["x"], from)]).toEqual([0, 0]);

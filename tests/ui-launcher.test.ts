@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, htmlSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -195,12 +195,18 @@ describe("Stage 2.5u: global shortcuts", () => {
     expect(UI.isTyping({ nodeType: 9 })).toBe(false); // the document (a keydown with nothing focused)
     expect(UI.isTyping(null)).toBe(false);
   });
-  test("SHORTCUTS: the sections and rows in order; every row's text exists in all locales; Mod is ⌘ or Ctrl; … is plain", () => {
-    expect(UI.SHORTCUTS).toEqual([
+  test("SHORTCUTS: the sections and rows in order (a later registerShortcut row or section may come anywhere: Stage 3.0k); every row's text exists in all locales; Mod is ⌘ or Ctrl; … is plain", () => {
+    const rows = (list: any[]) => list.flatMap(([sec, r]: any) => r.map(([keys, text]: any) => `${sec} | ${keys} | ${text}`));
+    expect(missingFrom(UI.SHORTCUTS.map(([sec]: any) => sec), ["keys.general", "keys.sessions", "keys.composer"])).toEqual([]);
+    expect(missingFrom(rows(UI.SHORTCUTS), rows([
       ["keys.general", [["Mod K", "keys.launcher"], ["?", "keys.help"], ["Esc", "keys.close"]]],
       ["keys.sessions", [["Alt 1 … Alt 9", "keys.jump"], ["Alt N", "keys.new"], ["Mod F", "keys.find"]]],
       ["keys.composer", [["Enter", "keys.send"], ["Shift Enter", "keys.newline"], ["/", "keys.commands"], ["@", "keys.mention"], ["↑", "keys.history"], ["Esc Esc", "keys.stop"]]],
-    ]);
+    ]))).toEqual([]);
+    // the shape every entry keeps: [section key, [[keys, text key], ...]], one section per key
+    const secs = UI.SHORTCUTS.map(([sec]: any) => sec);
+    expect(secs.filter((s: string, i: number) => secs.indexOf(s) !== i)).toEqual([]);
+    for (const [sec, r] of UI.SHORTCUTS) for (const row of r) expect([sec, row.length, typeof row[0], typeof row[1]]).toEqual([sec, 2, "string", "string"]);
     for (const [title, rows] of UI.SHORTCUTS) {
       for (const l of I18N_LOCALES) expect([l, title, typeof DICT[l][title]]).toEqual([l, title, "string"]);
       for (const [, what] of rows) for (const l of I18N_LOCALES) expect([l, what, typeof DICT[l][what]]).toEqual([l, what, "string"]);

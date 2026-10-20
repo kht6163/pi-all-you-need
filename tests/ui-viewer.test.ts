@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { type FakeEl, type FakeNode, fakeDoc } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -13,19 +14,9 @@ const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
-// a minimal DOM for renderMarkdown (as tests/helpers/fakedom.ts)
-class N { childNodes: N[] = []; parentNode: N | null = null; attrs: Record<string, string> = {}; dataset: Record<string, string> = {}; className = ""; data = "";
-  constructor(public nodeName: string, text = "") { this.data = text; }
-  appendChild(n: N) { n.parentNode = this; this.childNodes.push(n); return n; }
-  append(...ns: (N | string)[]) { for (const n of ns) this.appendChild(typeof n === "string" ? new N("#text", n) : n); }
-  setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
-  getAttribute(k: string) { return this.attrs[k] ?? null; }
-  addEventListener() {}
-  get textContent(): string { return this.nodeName === "#text" ? this.data : this.childNodes.map((c) => c.textContent).join(""); }
-  set textContent(v: string) { this.childNodes = []; this.append(String(v)); }
-}
-const doc = { createElement: (t: string) => new N(t.toUpperCase()), createElementNS: (_: string, t: string) => new N(t), createTextNode: (s: string) => new N("#text", s), createDocumentFragment: () => new N("#fragment") };
-const codes = (n: N): N[] => (n.nodeName === "CODE" ? [n] : n.childNodes.flatMap(codes));
+// renderMarkdown renders into the shared fake DOM (tests/helpers/fakedom.ts)
+const doc = fakeDoc;
+const codes = (n: FakeNode): FakeEl[] => (n.nodeName === "CODE" ? [n as FakeEl] : n.childNodes.flatMap(codes));
 
 describe("file paths and the viewer (lib.js)", () => {
   test("looksLikePath: files and folders with an extension, common bare names, line suffixes; never URLs, commands, ~ or /", () => {
@@ -73,12 +64,12 @@ describe("file paths and the viewer (lib.js)", () => {
   test("renderMarkdown: inline code that names a file gets data-path, role=button, tabindex, a title; code blocks and other code do not", () => {
     const blocks = UI.renderMarkdown(doc, "See `src/app.ts:12` and `npm test` and [`a.md`](https://e.com).\n\n```\nsrc/x.ts\n```");
     const c = blocks.flatMap(codes);
-    const path = c.find((n: N) => n.textContent === "src/app.ts:12")!;
+    const path = c.find((n: FakeEl) => n.textContent === "src/app.ts:12")!;
     expect(path.attrs).toEqual({ "data-path": "src/app.ts:12", role: "button", tabindex: "0", title: withLocale("ko", () => I18N.t("viewer.open", { path: "src/app.ts:12" })) });
-    expect(c.find((n: N) => n.textContent === "npm test")!.attrs).toEqual({});
+    expect(c.find((n: FakeEl) => n.textContent === "npm test")!.attrs).toEqual({});
     // inside a link label the code is marked too, but app.js leaves a click in a link to the link
-    expect(c.find((n: N) => n.textContent === "a.md")!.attrs["data-path"]).toBe("a.md");
-    const fence = c.find((n: N) => n.textContent === "src/x.ts")!;
+    expect(c.find((n: FakeEl) => n.textContent === "a.md")!.attrs["data-path"]).toBe("a.md");
+    const fence = c.find((n: FakeEl) => n.textContent === "src/x.ts")!;
     expect(fence.attrs["data-path"]).toBeUndefined();
   });
   test("error texts: outside_project, no_such_file, bad_path in every locale", () => {
