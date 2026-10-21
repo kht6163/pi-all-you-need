@@ -1070,7 +1070,7 @@ function closeMenu(refocus) {
   if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
 }
 function menuOutside(e) { const m = $("session-menu"); if (!m.contains(e.target) && e.target !== m.__btn && !(m.__btn && m.__btn.contains(e.target))) closeMenu(false); }
-App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { "open:menu": 10, "open:overlay": 10, "open:ctx-dialog": 20, "open:launcher": 10, "open:picker": 20, "open:settings": 20, settings: 10 } }); // (the project header menu with it)
+App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { login: 15, "open:menu": 10, "open:overlay": 10, "open:ctx-dialog": 20, "open:launcher": 10, "open:picker": 20, "open:settings": 20, settings: 10 } }); // (the project header menu with it)
 function openMenu(s, btn) {
   const m = $("session-menu");
   if (!m.hidden && m.__btn === btn) { closeMenu(true); return; } // the same ⋯ again: toggle
@@ -4523,7 +4523,7 @@ function closeModelMenu(refocus) {
   if (refocus) $("model-chip").focus();
 }
 function modelMenuOutside(e) { if (!$("model-menu").contains(e.target) && !$("model-chip").contains(e.target)) closeModelMenu(false); }
-App.overlay("model-menu", { close: () => closeModelMenu(false), closeOn: { "open:launcher": 30, "open:picker": 30, "open:settings": 30, settings: 20 } });
+App.overlay("model-menu", { close: () => closeModelMenu(false), closeOn: { login: 25, "open:overlay": 35, "open:launcher": 30, "open:picker": 30, "open:settings": 30, settings: 20 } });
 $("model-chip").onclick = openModelMenu;
 $("model-manage").onclick = () => { closeModelMenu(false); openSettings("providers"); };
 $("model-q").addEventListener("input", renderModelMenu);

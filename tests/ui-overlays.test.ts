@@ -67,11 +67,11 @@ describe("overlayRegistry", () => {
 // Today's occasions: what each place closed before the registry, in its order (the drawer only where it was closed
 // unconditionally; openFind / openLauncher close it themselves, only while it is open)
 const TODAY: Record<string, string[]> = {
-  login: ["picker", "fork-menu", "confirm", "ctx-dialog", "launcher", "keys", "viewer", "changes", "project-menu"], // showLogin
+  login: ["picker", "session-menu", "fork-menu", "confirm", "model-menu", "ctx-dialog", "launcher", "keys", "viewer", "changes", "project-menu"], // showLogin (3.5g: the session menu, its head menu and the model menu too)
   hashchange: ["picker", "viewer", "fork-menu", "changes"],
   settings: ["session-menu", "fork-menu", "model-menu"], // showSettings
   "open:menu": ["session-menu", "fork-menu"], // openProjectMenu, openFind
-  "open:overlay": ["session-menu", "fork-menu", "project-menu"], // openHeadMenu, openForkMenu / openResendMenu, openFileViewer, openChanges, confirmDanger, openKeys
+  "open:overlay": ["session-menu", "fork-menu", "project-menu", "model-menu"], // (3.5g: the model menu too) openHeadMenu, openForkMenu / openResendMenu, openFileViewer, openChanges, confirmDanger, openKeys
   "open:ctx-dialog": ["confirm", "session-menu", "fork-menu", "project-menu"], // openCtxDialog (after its own close)
   "open:launcher": ["session-menu", "fork-menu", "project-menu", "model-menu"],
   "open:picker": ["project-menu", "session-menu", "fork-menu", "model-menu"],
