@@ -1,0 +1,56 @@
+// Stage 3.6e: the phone header keeps the session title readable. Below 900 px the menu, project chip, title, status and
+// + stay on the first row and the pills, meter and Changes wrap to rows below it (app.css; before, one row squeezed the
+// title to ~1 px at 390 px). The header's optional parts are shown here as a session with all of them would show them
+// (hidden flags off, sample text), then put back; the width is back to the desktop at the end.
+import { expect } from "bun:test";
+import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+
+const PARTS = ["proj-chip", "archived-pill", "wt-pill", "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn"];
+/** What the header shows at the current width: the title's width, the first row's members, and every shown control hit
+    at its centre (not covered, inside the screen), no horizontal overflow. */
+const MEASURE = `(() => {
+  const bar = document.querySelector(".topbar"), t = document.getElementById("title-btn").getBoundingClientRect();
+  const row = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return Math.round(r.top + r.height / 2); }; // a row by its middle
+  const shown = [...bar.children].filter((e) => !e.hidden && e.getClientRects().length && getComputedStyle(e).display !== "none");
+  const bad = shown.filter((e) => { const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.width < 1 || r.left < 0 || r.right > innerWidth + 0.5 || !hit || !(e === hit || e.contains(hit)); }).map((e) => e.id || e.className);
+  return { title: Math.round(t.width), firstRow: [row("menu"), row("title-btn"), row("new-top")], belowTitle: row("wt-pill") > row("title-btn"),
+    overflow: bar.scrollWidth > bar.clientWidth + 1, bad };
+})()`;
+
+export default [
+  {
+    name: "phone header: the title keeps its room at 390 and 320 px, every control reachable (Stage 3.6e)",
+    run: async (ctx) => {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.eval(`(() => {
+        document.getElementById("title").textContent = "A long session title that keeps going past the edge of a phone";
+        for (const id of ${JSON.stringify(PARTS)}) { const e = document.getElementById(id); e.dataset.e2eHidden = e.hidden ? "1" : ""; e.hidden = false; }
+        document.getElementById("wt-branch").textContent = "feature/header";
+        document.getElementById("goal-chip-text").textContent = "bun test";
+        document.getElementById("sched-chip-text").textContent = "2";
+        document.getElementById("meter-pct").textContent = "12%";
+      })()`);
+      try {
+        for (const [width, min] of [[390, 120], [320, 72]] as const) {
+          await page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: true });
+          await page.until(`innerWidth === ${width} && document.getElementById("sidebar").inert`, `${width} px, the phone layout`);
+          const m = await page.eval<{ title: number; firstRow: number[]; belowTitle: boolean; overflow: boolean; bad: string[] }>(MEASURE);
+          expect(m.title).toBeGreaterThanOrEqual(min);
+          expect(Math.max(...m.firstRow) - Math.min(...m.firstRow)).toBeLessThanOrEqual(2); // menu, title and + on one row
+          expect(m.belowTitle).toBe(true);
+          expect(m.overflow).toBe(false);
+          expect(m.bad).toEqual([]);
+        }
+      } finally {
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await page.eval(`(() => { for (const id of ${JSON.stringify(PARTS)}) { const e = document.getElementById(id); e.hidden = e.dataset.e2eHidden === "1"; delete e.dataset.e2eHidden; } })()`);
+      }
+      await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
+      // the desktop header is one row again
+      expect(await page.eval<number>(`Math.round(document.querySelector(".topbar").getBoundingClientRect().height)`)).toBeLessThanOrEqual(64);
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

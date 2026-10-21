@@ -509,6 +509,12 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
   .scrim{ display:block; position:fixed; inset:0; background:var(--scrim); z-index:10; opacity:0; pointer-events:none; transition:opacity var(--dur) var(--ease); }
   .drawer-open .scrim{ opacity:1; pointer-events:auto; }
   .topbar{ padding:env(safe-area-inset-top) var(--s-2) 0; height:calc(var(--topbar) + env(safe-area-inset-top)); position:sticky; top:0; background:var(--bg); z-index:5; }
+  /* the session title keeps its room (Stage 3.6e): the menu, project chip, title, status and + stay on the first row
+     and the pills, meter and Changes wrap to rows below it (one row was too narrow: the title shrank to ~1 px at 390 px) */
+  .topbar{ flex-wrap:wrap; row-gap:0; height:auto; min-height:calc(var(--topbar) + env(safe-area-inset-top));
+    padding-top:calc(env(safe-area-inset-top) + var(--s-1)); padding-bottom:var(--s-1); }
+  .topbar::after{ content:""; flex-basis:100%; order:-1; }
+  .topbar > :is(#menu, #proj-chip, .title, .status-pill, #new-top){ order:-2; }
   .only-mobile{ display:inline-grid; }
   .hide-mobile{ display:none; }
   .status-pill{ border:0; padding:4px 6px; }
