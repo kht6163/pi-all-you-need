@@ -75,3 +75,73 @@ export function stubTools(text: string): { names: string[]; codemode: boolean } 
   if (!m) throw new Error(`not a STUB_TOOLS answer: ${String(text).slice(0, 300)}`);
   return { names: m[1] ? m[1].split(",") : [], codemode: m[2] === "yes" };
 }
+
+/**
+ * An open /events stream of session `id` (Stage 3.5u): resolves once a pushed state (`data:` blocks; named events such
+ * as `sessions` are skipped) matches `pred` (default: the first one), within `ms`. The stream stays open, so the server's
+ * hub for the session stays attached: a test changes something after this resolves and waits with `until(pred, ms)` for
+ * the push (a stream opened after the change would load every field fresh and prove nothing). `state` is the latest
+ * state seen; `close()` ends the reader (call it in a finally). Waits poll every 10 ms up to their cap; `until` tests
+ * every state that arrived since its last poll, not only the latest.
+ * `quiet(ids)`: resolves once the stream's `sessions` events (src/activity.ts, pushed PUSH_DELAY_MS after a run starts
+ * or ends; the first one, the attach snapshot, is not counted) told each of `ids` ended and the latest one has none of
+ * them busy: what a feature does on that push (reload a field) is then started, so a change made after it is not picked
+ * up by it by chance. Open the stream before those runs.
+ */
+export async function sseState(base: string, id: string, pred: (st: any) => unknown = () => true, ms = 10_000) {
+  const seen: any[] = [];
+  const sessions: any[] = [];
+  const ac = new AbortController();
+  let ended = false;
+  void (async () => {
+    try {
+      const r = await fetch(`${base}/api/sessions/${id}/events`, { signal: ac.signal });
+      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+      ac.signal.addEventListener("abort", () => { void reader.cancel().catch(() => {}); }, { once: true });
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() ?? "";
+        for (const p of parts) {
+          const m = /^data: (.*)$/m.exec(p);
+          if (!m) continue;
+          const ev = /^event: (.*)$/m.exec(p)?.[1];
+          if (ev === undefined) seen.push(JSON.parse(m[1]));
+          else if (ev === "sessions") sessions.push(JSON.parse(m[1]));
+        }
+      }
+    } catch {} finally { ended = true; }
+  })();
+  const close = () => ac.abort();
+  /**
+   * Resolves with the first state, from the latest one at the call on, that matches `want`: every state that arrived
+   * since the last poll is tested, so a match followed by another push within one 10 ms poll is not missed.
+   */
+  const until = async (want: (st: any) => unknown, cap = 10_000) => {
+    const end = Date.now() + cap;
+    let i = Math.max(0, seen.length - 1);
+    for (;;) {
+      for (; i < seen.length; i++) if (want(seen[i])) return seen[i];
+      if (ended || Date.now() > end) throw new Error(`no matching state on /api/sessions/${id}/events${ended ? " (stream ended)" : ""}: ${JSON.stringify(seen[seen.length - 1] ?? null).slice(-800)}`);
+      await Bun.sleep(10);
+    }
+  };
+  const quiet = async (ids: string[], cap = 10_000) => {
+    const end = Date.now() + cap;
+    for (;;) {
+      const later = sessions.slice(1);
+      const last = later[later.length - 1];
+      if (last && ids.every((i) => later.some((e) => i in (e.ended ?? {}))) && !ids.some((i) => (last.busy ?? []).includes(i))) return;
+      if (ended || Date.now() > end) throw new Error(`/api/sessions/${id}/events: no sessions event told ${ids.join(", ")} ended: ${JSON.stringify(sessions).slice(-800)}`);
+      await Bun.sleep(10);
+    }
+  };
+  try {
+    await until(pred, ms);
+  } catch (e) { close(); throw e; }
+  return { get state() { return seen[seen.length - 1]; }, until, quiet, close };
+}

@@ -11,8 +11,9 @@
  * - a child: {subagentOf: {sessionId, name, title, ownTitle, gone, toolset?}} (title: the parent's, display-masked;
  *   ownTitle: the child's own, its name until a rename, which the header shows: children are in no list; gone: the
  *   parent deleted; toolset: "read-only" when it is, Stage 3.4v).
- * Pushed again when a child is spawned, messaged, stopped or reports (src/agent.ts onSubagents), and when one starts or
- * stops working (agent.activity: only for children a load has seen, so other sessions' activity costs nothing).
+ * Pushed again when a child is spawned, messaged, stopped or reports (src/agent.ts onSubagents), when a person changes
+ * the parent's or a child's model (src/agent.ts onModelChanged, Stage 3.5u), and when one starts or stops working
+ * (agent.activity: only for children a load has seen, so other sessions' activity costs nothing).
  * Deleting a parent deletes its children (onSessionDeleted `after`: once the parent's lock is released and it is aborted,
  * before its delete returns, so its worktree folder goes only after them; a child's lock is never taken while the
  * parent's is held; each child's open streams end with `event: gone`); deleting a child marks it deleted in its parent's
@@ -20,7 +21,7 @@
  * (agent.ts listSessions). Only links of kind "subagent" are children here (src/links.ts linkKind, Stage 3.3f): a team
  * member (kind "team") gets no subagentOf, is in no SubagentsDoc and has no subagents of its own (Agent Teams).
  */
-import { context, deleteSession, getSession, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
+import { context, deleteSession, getSession, onModelChanged, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { maskAll } from "../mask.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
@@ -86,6 +87,16 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
     for (const id of Object.keys(e.ended ?? {})) if (parents.has(id)) touched.add(parents.get(id)!);
     busyBefore = busy;
     for (const p of touched) changed(p);
+  });
+
+  // a person changed a session's model (Stage 3.5u, D123): a parent's chips compare its children with its model now, so
+  // its field and (for a child) its parent's are loaded again; one that loads the same value pushes nothing
+  onModelChanged(async (cid) => {
+    const id = String(Number(cid));
+    changed(id);
+    const link = parents.has(id) ? undefined : (await metaOf(id))?.parent;
+    const p = parents.get(id) ?? (link && linkKind(link) === "subagent" && /^\d{1,15}$/.test(String(link.sessionId)) ? String(Number(link.sessionId)) : undefined);
+    if (p) changed(p);
   });
 
   onSessionDeleted(async (cid) => {

@@ -7,7 +7,7 @@
 // ordered-subsequence check for append-only lists); the HTTP client, waitReply / runTools and piaynCli (Stage 3.0q); the
 // browser e2e step modules tests/e2e.d/*.ts and their loader (Stage 3.3b: their shape is checked here, without Chrome,
 // and the scans below read them too); withLocale (Stage 3.3k: the one way a test switches the shared i18n locale, so a
-// serial `bun test` gets every file's locale back).
+// serial `bun test` gets every file's locale back); sseState (Stage 3.5u: an open /events stream and its waits).
 // Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, NO_PRICES, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
-import { client, waitReply } from "./helpers/http.ts";
+import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
@@ -452,6 +452,46 @@ describe("HTTP client and CLI (Stage 3.0q)", () => {
       const t0 = Date.now();
       expect(await waitReply(c, "7", "done", 100).catch((e) => String(e))).toContain("no reply containing done");
       expect(Date.now() - t0).toBeLessThan(2000);
+    } finally { srv.stop(true); }
+  });
+
+  test("sseState (Stage 3.5u): unnamed data blocks are states, until tests every push, quiet skips the attach snapshot, caps, a stream that ends, close()", async () => {
+    const enc = new TextEncoder();
+    let ctl: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let cancelled = false;
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+      if (new URL(req.url).pathname !== "/api/sessions/7/events") return Response.json({ error: "no such session" }, { status: 404 });
+      return new Response(new ReadableStream<Uint8Array>({
+        start(c) { ctl = c; c.enqueue(enc.encode('event: sessions\ndata: {"busy":[],"ended":{"3":1}}\n\ndata: {"n":0}\n\n')); },
+        cancel() { cancelled = true; },
+      }), { headers: { "content-type": "text/event-stream" } });
+    } });
+    const push = (s: string) => ctl!.enqueue(enc.encode(s));
+    const err = (p: Promise<unknown>) => p.then(() => "resolved", (e) => String(e));
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      expect(await err(sseState(base, "8", () => true, 2000))).toContain("(stream ended)");
+      const sse = await sseState(base, "7");
+      expect(sse.state).toEqual({ n: 0 });
+      // a match, a named event and a non-match in one chunk: the match is still found; named events are not states
+      const one = sse.until((s) => s.n === 1, 2000);
+      push('data: {"n":1}\n\nevent: other\ndata: {"n":99}\n\ndata: {"n":2}\n\n');
+      expect(await one).toEqual({ n: 1 });
+      expect(await sse.until((s) => s.n === 2, 2000)).toEqual({ n: 2 });
+      expect(sse.state).toEqual({ n: 2 });
+      const t0 = Date.now();
+      expect(await err(sse.until(() => false, 100))).toContain("no matching state");
+      // the attach snapshot's ended does not count; a later one does, unless the latest says busy
+      expect(await err(sse.quiet(["3"], 100))).toContain("no sessions event told 3 ended");
+      expect(Date.now() - t0).toBeLessThan(2000);
+      push('event: sessions\ndata: {"busy":["3"],"ended":{"3":1}}\n\n');
+      expect(await err(sse.quiet(["3"], 100))).toContain("no sessions event told 3 ended");
+      push('event: sessions\ndata: {"busy":[]}\n\n');
+      expect(await err(sse.quiet(["3"], 2000))).toBe("resolved");
+      sse.close();
+      expect(await err(sse.until(() => false, 2000))).toContain("(stream ended)");
+      for (const end = Date.now() + 2000; !cancelled && Date.now() < end; ) await Bun.sleep(10);
+      expect(cancelled).toBe(true);
     } finally { srv.stop(true); }
   });
 

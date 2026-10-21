@@ -11,7 +11,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, sseState, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -157,6 +157,38 @@ describe("subagent spawn {model}", () => {
     expect(await setList(c, OAUTH, false)).toEqual([]);
     expect(await section(c, parent)).toBe("linked_models=(none)");
   }, 90_000);
+
+  // Stage 3.5u (D123): a person's model change (POST /model: src/agent.ts setSessionModel -> onModelChanged) reloads the
+  // parent's `subagents` field in its open stream at once; read from /events (GET /state loads fresh every time)
+  test("a person's model change pushes the parent's chip: the child following the default, back on another model, the parent moved onto it", async () => {
+    const parent = await newSession(c);
+    const chip = (s: any) => s.subagents?.find((x: any) => x.name === "kid")?.model;
+    const noChip = (s: any) => s.subagents?.length === 1 && !chip(s);
+    let sse: Awaited<ReturnType<typeof sseState>> | undefined;
+    expect(await setList(c, KEY, true)).toEqual([KEY]);
+    try {
+      sse = await sseState(srv.base, parent);
+      const t = await call(c, parent, { action: "spawn", name: "kid", message: "hi", model: KEY });
+      expect(t.status).toBe("done");
+      const kid = String(t.details?.sessionId ?? /session (\d+)/.exec(t.output)![1]);
+      await until(c, parent, (s) => !s.busy && reports(s).length === 1 && s);
+      // (the child's run ended and that push reloaded the field: what follows is pushed by the model change alone)
+      await sse.quiet([kid, parent]);
+      expect(chip(await sse.until(chip))).toEqual({ provider: "stub-key", modelId: "stub-key-model" });
+      // the child follows the default again (the parent's model): the chip goes, with no other event
+      expect((await c.post(`/api/sessions/${kid}/model`, { follow: true })).status).toBe(200);
+      await sse.until(noChip, 5000);
+      // a person puts it on another model: the chip comes back
+      expect((await c.post(`/api/sessions/${kid}/model`, { provider: "stub-key", modelId: "stub-key-model" })).status).toBe(200);
+      await sse.until((s) => chip(s)?.modelId === "stub-key-model", 5000);
+      // the parent moves onto the child's model: the chip goes
+      expect((await c.post(`/api/sessions/${parent}/model`, { provider: "stub-key", modelId: "stub-key-model" })).status).toBe(200);
+      await sse.until(noChip, 5000);
+    } finally {
+      sse?.close();
+      expect(await setList(c, KEY, false)).toEqual([]);
+    }
+  }, 60_000);
 
   test("a --model pin runs every session on the pin: a model is refused, no section even with a list, no model in the state", async () => {
     const parent = await newSession(cp);

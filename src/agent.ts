@@ -1098,6 +1098,21 @@ export async function notePersonMessage(conversationId: string): Promise<void> {
   await Promise.allSettled([...personHooks].map((hook) => Promise.resolve().then(() => hook(String(conversationId)))));
 }
 /**
+ * Model-changed hooks (Stage 3.5u, D123): run when a person changes a session's model (POST /api/sessions/:id/model:
+ * setSessionModel awaits noteModelChanged after its lock is released, for a model of its own and for {follow: true}), so
+ * the state fields that compare it with a linked session's (subagents' and team members' model chips) are reloaded at
+ * once. Not for a model the server switches by itself (a session following the default moves at its next run). A
+ * hook's failure is ignored. Returns the unregister function.
+ */
+const modelHooks = new Set<(conversationId: string) => Promise<void> | void>();
+export function onModelChanged(hook: (conversationId: string) => Promise<void> | void): () => void {
+  modelHooks.add(hook);
+  return () => { modelHooks.delete(hook); };
+}
+async function noteModelChanged(conversationId: string): Promise<void> {
+  await Promise.allSettled([...modelHooks].map((hook) => Promise.resolve().then(() => hook(String(conversationId)))));
+}
+/**
  * Session-deleted hooks (Stage 3.1c): run by deleteSessionLocked once the tombstone is committed (new requests already
  * 404), before the session is aborted, so work of its own (a "!" command) ends before the server removes its worktree
  * folder. Every delete path goes through deleteSessionLocked (the session route, a project's delete, a new session
@@ -1518,6 +1533,7 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
       const cm = next.codeModeChange && !(await sessionBusy(conv)) ? next.codeModeChange : {};
       if (next.model) await conv.configure({ model: next.model, ...(next.thinkingLevel ? { thinkingLevel: next.thinkingLevel } : {}), ...cm }, context);
     });
+    await noteModelChanged(String(conv.id));
     return sessionModelInfo(agent, conv, checks);
   }
   const { ref, thinkingLevel } = await checkModelChoice(agent, input, checks);
@@ -1537,6 +1553,7 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
       mm.ownModel = { provider, modelId, thinkingLevel };
     }, context);
   });
+  await noteModelChanged(String(conv.id));
   return sessionModelInfo(agent, conv, checks);
 }
 

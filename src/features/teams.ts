@@ -10,8 +10,9 @@
  * - a member: {team: {role: "member", name, lead: {id, title, gone}, members: [{name, id, status}] (the others, not
  *   deleted), relay}} (title: the lead's, display-masked; gone: the lead was deleted, the team is over).
  * Pushed again to every session of the team when a member starts, a message is sent (src/agent.ts onTeams), the relay
- * count is reset, a member is deleted, and when one of them starts or stops working (agent.activity: only for sessions a
- * load has seen, so other sessions' activity costs nothing).
+ * count is reset, a member is deleted, a person changes a team session's model (src/agent.ts onModelChanged, Stage
+ * 3.5u), and when one of them starts or stops working (agent.activity: only for sessions a load has seen, so other
+ * sessions' activity costs nothing).
  *
  * The relay count (MAX_RELAYED messages without a person) goes back to 0 when a person writes in any session of the team
  * (src/agent.ts onPersonMessage: POST /messages) and on POST /api/sessions/:id/team {action: "resume"} (the lead's or a
@@ -23,7 +24,7 @@
  * GET /api/sessions/:id/team (Stage 3.4w, D113) tells the browser's delete confirmation which members go with a lead
  * (`inLeadWorktree`, the same test as the delete); a member's list row carries its link (src/agent.ts linkField).
  */
-import { context, deleteSession, getSession, onPersonMessage, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
+import { context, deleteSession, getSession, onModelChanged, onPersonMessage, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
@@ -140,6 +141,14 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
   onPersonMessage(async (cid) => {
     const lead = await leadOf(String(Number(cid)));
     if (lead) await resume(lead, `a person wrote in session ${Number(cid)}`);
+  });
+
+  // a person changed a team session's model (Stage 3.5u, D123): the lead's chips compare its members with its model now,
+  // so the team's state is loaded again (a lead's and a member's own change alike); unchanged fields push nothing
+  onModelChanged(async (cid) => {
+    const id = String(Number(cid));
+    const lead = seen.get(id) ?? await leadOf(id);
+    if (lead) changed(lead);
   });
 
   onSessionDeleted(async (cid) => {

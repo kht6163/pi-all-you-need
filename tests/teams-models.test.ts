@@ -12,7 +12,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createTeams, TEAM_GUIDE } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, sseState, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -180,6 +180,33 @@ describe("team start {model}", () => {
       expect(await setList(c, KEY, false)).toEqual([]);
     }
   }, 90_000);
+
+  // Stage 3.5u (D123): a person's model change (POST /model: src/agent.ts setSessionModel -> onModelChanged) reloads the
+  // lead's `team` field in its open stream at once, with no message sent; read from /events (GET /state loads fresh)
+  test("a person's model change pushes the lead's chip: a member put on another model, the lead moved onto it", async () => {
+    const lead = await newSession(c);
+    const chip = (s: any) => s.team?.members?.find((m: any) => m.name === "mate")?.model;
+    let sse: Awaited<ReturnType<typeof sseState>> | undefined;
+    try {
+      sse = await sseState(srv.base, lead);
+      const t = await call(c, lead, { action: "start", name: "mate", message: "hi" });
+      expect(t.status).toBe("done");
+      const mate = sidOf(t);
+      await until(c, mate, (s) => !s.busy && answers(s).length > 0 && s);
+      // (both runs ended and those pushes reloaded the field: what follows is pushed by the model changes alone)
+      await sse.quiet([lead, mate]);
+      expect(chip(await sse.until((s) => s.team?.members?.length === 1))).toBeUndefined();
+      // a person puts the member on another model: the lead's chip shows
+      expect((await c.post(`/api/sessions/${mate}/model`, STUB_KEY_MODEL)).status).toBe(200);
+      expect(await sse.until(chip, 5000).then(chip)).toEqual(STUB_KEY_MODEL);
+      // the lead moves onto it: the chip goes
+      expect((await c.post(`/api/sessions/${lead}/model`, STUB_KEY_MODEL)).status).toBe(200);
+      await sse.until((s) => s.team?.members?.length === 1 && !chip(s), 5000);
+    } finally {
+      sse?.close();
+      await c.post(`/api/sessions/${lead}/model`, { provider: "piayn-stub", modelId: "stub" });
+    }
+  }, 60_000);
 
   test("a --model pin runs every session on the pin: a model is refused, no section even with a list, no model in the state", async () => {
     const lead = await newSession(cp);
