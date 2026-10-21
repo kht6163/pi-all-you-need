@@ -130,7 +130,7 @@ describe("the read-only allowlist and the runner", () => {
   test("ghArgs builds the only argv; allowedGhArgs takes exactly those and refuses every write and anything else", () => {
     const shapes = [
       ghArgs.repo("o/n"), ghArgs.viewer(), ghArgs.prByBranch("o/n", "feat/x"), ghArgs.prView("o/n", 7), ghArgs.lineComments("o/n", 7, "2026-10-21T01:02:03.456Z"),
-      ghArgs.permission("o/n", "alice"), ghArgs.jobLog("o/n", "123"),
+      ghArgs.permission("o/n", "alice"), ghArgs.jobLog("o/n", "123"), ghArgs.reviews("o/n", 7),
     ];
     expect(shapes).toEqual([
       ["api", "repos/o/n"], ["api", "user", "--jq", ".login"],
@@ -138,6 +138,7 @@ describe("the read-only allowlist and the runner", () => {
       ["pr", "view", "7", "--repo", "o/n", "--json", "number,url,title,author,state,headRefName,headRefOid,baseRefName,isCrossRepository,headRepository,headRepositoryOwner,mergeable,statusCheckRollup,comments,reviews"],
       ["api", "repos/o/n/pulls/7/comments?per_page=100&sort=created&direction=desc&since=2026-10-21T01%3A02%3A03.456Z"],
       ["api", "repos/o/n/collaborators/alice/permission"], ["run", "view", "--job", "123", "--log-failed", "--repo", "o/n"],
+      ["api", "repos/o/n/pulls/7/reviews?per_page=100"],
     ]);
     for (const s of shapes) expect([s, allowedGhArgs(s)]).toEqual([s, true]);
     const refused = [
@@ -151,20 +152,25 @@ describe("the read-only allowlist and the runner", () => {
       ["api", "repos/o/../x"], ["api", "repos/o/n/collaborators/a%2Fb/permission"], ["api", "repos/o/n/pulls/7/comments?per_page=100&sort=created&direction=desc&since=x"],
       ["run", "view", "--job", "1a", "--log-failed", "--repo", "o/n"], ["run", "view", "--job", "1", "--log", "--repo", "o/n"], ["api", "repos/o/n", "--hostname", "evil.example"],
       ["api", "repos/o/n\0"], [], ["api"],
+      // Stage 3.5t: the reviews read only as ghArgs.reviews builds it (no other page, size or path)
+      ["api", "repos/o/n/pulls/7/reviews"], ["api", "repos/o/n/pulls/7/reviews?per_page=100&page=2"], ["api", "repos/o/n/pulls/7/reviews?per_page=50"],
+      ["api", "repos/o/n/pulls/7/reviews/1"], ["api", "repos/o/n/pulls/7/reviews/1?per_page=100"], ["api", "repos/o/n/pulls/0/reviews?per_page=100"], ["api", "repos/o/../pulls/7/reviews?per_page=100"],
+      ["api", "repos/o/n/pulls/7/reviews?per_page=100", "-X", "POST"], ["api", "-X", "POST", "repos/o/n/pulls/7/reviews?per_page=100"], ["api", "repos/o/n/pulls/7/reviews?per_page=100", "-f", "event=APPROVE"],
     ];
     for (const a of refused) expect([a, allowedGhArgs(a)]).toEqual([a, false]);
     // the builders refuse values rather than escape them
     const throws = (f: () => unknown) => { try { f(); return false; } catch (e) { return e instanceof GhError; } };
     expect([throws(() => ghArgs.prByBranch("o/n", "-x")), throws(() => ghArgs.prByBranch("o/n", "a..b")), throws(() => ghArgs.repo("o/n/x")), throws(() => ghArgs.repo("-o/n")),
-      throws(() => ghArgs.permission("o/n", "a/b")), throws(() => ghArgs.lineComments("o/n", 1, "yesterday")), throws(() => ghArgs.jobLog("o/n", "1;2")), throws(() => ghArgs.prView("o/n", 0))])
-      .toEqual([true, true, true, true, true, true, true, true]);
+      throws(() => ghArgs.permission("o/n", "a/b")), throws(() => ghArgs.lineComments("o/n", 1, "yesterday")), throws(() => ghArgs.jobLog("o/n", "1;2")), throws(() => ghArgs.prView("o/n", 0)),
+      throws(() => ghArgs.reviews("o/n", 0)), throws(() => ghArgs.reviews("o/n/x", 1))])
+      .toEqual([true, true, true, true, true, true, true, true, true, true]);
   });
 
   test("Stage 3.4j: an Enterprise host's argv names it once (--hostname right after api, --repo H/o/n); config get -h H user only; github.com's argv unchanged; argvHost", () => {
     const H = "ghe.example.com", r = { host: H, repo: "o/n" };
     const shapes = [
       ghArgs.repo(r), ghArgs.viewer(H), ghArgs.prByBranch(r, "feat/x"), ghArgs.prView(r, 7), ghArgs.lineComments(r, 7, "2026-10-21T01:02:03.456Z"),
-      ghArgs.permission(r, "octo_acme"), ghArgs.jobLog(r, "123"), ghArgs.hostUser(H),
+      ghArgs.permission(r, "octo_acme"), ghArgs.jobLog(r, "123"), ghArgs.hostUser(H), ghArgs.reviews(r, 7),
     ];
     expect(shapes).toEqual([
       ["api", "--hostname", H, "repos/o/n"], ["api", "--hostname", H, "user", "--jq", ".login"],
@@ -172,10 +178,10 @@ describe("the read-only allowlist and the runner", () => {
       ["pr", "view", "7", "--repo", `${H}/o/n`, "--json", "number,url,title,author,state,headRefName,headRefOid,baseRefName,isCrossRepository,headRepository,headRepositoryOwner,mergeable,statusCheckRollup,comments,reviews"],
       ["api", "--hostname", H, "repos/o/n/pulls/7/comments?per_page=100&sort=created&direction=desc&since=2026-10-21T01%3A02%3A03.456Z"],
       ["api", "--hostname", H, "repos/o/n/collaborators/octo_acme/permission"], ["run", "view", "--job", "123", "--log-failed", "--repo", `${H}/o/n`],
-      ["config", "get", "-h", H, "user"],
+      ["config", "get", "-h", H, "user"], ["api", "--hostname", H, "repos/o/n/pulls/7/reviews?per_page=100"],
     ]);
     for (const a of shapes) expect([a, allowedGhArgs(a)]).toEqual([a, true]);
-    expect(shapes.map(argvHost)).toEqual([H, H, H, H, H, H, H, undefined]); // (config get: a local read)
+    expect(shapes.map(argvHost)).toEqual([H, H, H, H, H, H, H, undefined, H]); // (config get: a local read)
     // fail closed: whatever stands in a host's place is returned as it is (the runner refuses one that is not a host)
     expect([argvHost(["api", "--hostname", "Evil:1", "user"]), argvHost(["pr", "view", "1", "--repo", "github.com/o/n"]), argvHost(["run", "view", "--repo", "x/o/n"]), argvHost(["pr", "view", "1", "--repo", "o/n"])])
       .toEqual(["Evil:1", "github.com", "x", undefined]);
@@ -195,6 +201,9 @@ describe("the read-only allowlist and the runner", () => {
       ["api", "repos/o/n", "--hostname", H], ["api", "--hostname", H, "--hostname", H, "repos/o/n"], ["api", "--hostname", "github.com", "repos/o/n"], ["api", "--hostname", `${H}:8443`, "repos/o/n"],
       ["api", "--hostname", "GHE.example.com", "repos/o/n"], ["api", "--hostname", "10.0.0.1", "repos/o/n"], ["api", "--hostname", H, "user"], ["api", "--hostname", H, "graphql"], ["api", `--hostname=${H}`, "repos/o/n"],
       ["api", "--hostname", H, "-X", "POST", "repos/o/n"], ["api", "--hostname", H, "repos/o/n", "-f", "x=1"], ["api", "--hostname", "api.github.com", "user", "--jq", ".login"],
+      // Stage 3.5t: the reviews read on a host the same way (one --hostname right after api; the exact path)
+      ["api", "--hostname", "github.com", "repos/o/n/pulls/7/reviews?per_page=100"], ["api", "--hostname", H, "repos/o/n/pulls/7/reviews/1"], ["api", "repos/o/n/pulls/7/reviews?per_page=100", "--hostname", H],
+      ["api", "--hostname", H, "repos/o/n/pulls/7/reviews?per_page=100&page=2"],
       // --repo: o/n or H/o/n, never github.com/o/n, a port, -R, --repo=
       ["pr", "view", "7", "--repo", "github.com/o/n", "--json", "number"], ["pr", "view", "7", "--repo", `${H}:8443/o/n`, "--json", "number"], ["pr", "view", "7", "-R", `${H}/o/n`, "--json", "number"],
       ["pr", "list", "--repo", `${H}/o/n/x`, "--head=feat", "--state", "open", "--json", "number,url,headRepositoryOwner", "--limit", "5"],
@@ -671,10 +680,10 @@ describe("what GitHub says, read", () => {
 // (Stage 3.4j: keys are refName — `o/n` on github.com, `H/o/n` on an Enterprise host; an argv naming a host not in
 // `hosts` is refused as the runner's gate refuses it, before it is recorded: no call reaches that host)
 type Fake = {
-  prs: Map<string, any>; lists: Map<string, any[]>; lines: Map<string, any[]>; repos: Map<string, any>; perms: Map<string, any>; logs: Map<string, string>;
+  prs: Map<string, any>; lists: Map<string, any[]>; lines: Map<string, any[]>; reviews: Map<string, any[]>; repos: Map<string, any>; perms: Map<string, any>; logs: Map<string, string>;
   fail: Map<string, GhError>; calls: string[][]; viewer: string; hosts: Set<string>; refusedHosts: string[];
 };
-const fake: Fake = { prs: new Map(), lists: new Map(), lines: new Map(), repos: new Map(), perms: new Map(), logs: new Map(), fail: new Map(), calls: [], viewer: "me", hosts: new Set(), refusedHosts: [] };
+const fake: Fake = { prs: new Map(), lists: new Map(), lines: new Map(), reviews: new Map(), repos: new Map(), perms: new Map(), logs: new Map(), fail: new Map(), calls: [], viewer: "me", hosts: new Set(), refusedHosts: [] };
 const notFound = () => new GhError("not_found", "HTTP 404: Not Found");
 const fakeGh: Gh = async (args) => {
   if (!allowedGhArgs(args)) throw new Error(`not allowed: ${args.join(" ")}`);
@@ -693,6 +702,8 @@ const fakeGh: Gh = async (args) => {
   if (a[0] === "run") return fake.logs.get(a[3]!) ?? "";
   let m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/comments\?/.exec(a[1]!);
   if (m) return JSON.stringify(fake.lines.get(`${pre}${m[1]}#${m[2]}`) ?? []);
+  m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/reviews\?/.exec(a[1]!);
+  if (m) { const rv: unknown = fake.reviews.get(`${pre}${m[1]}#${m[2]}`); if (rv instanceof Error) throw rv; return JSON.stringify(rv ?? []); }
   m = /^repos\/[^/]+\/[^/]+\/collaborators\/([^/]+)\/permission$/.exec(a[1]!);
   if (m) return JSON.stringify(fake.perms.get(m[1]!) ?? { permission: "read" });
   m = /^repos\/([^/]+\/[^/]+)$/.exec(a[1]!);
@@ -826,6 +837,65 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
     expect(e.entries.map((x) => [x.data.event, x.data.number])).toEqual([["merged", 3]]);
     fake.prs.set("o/f1#3", prJson("o/f1", 3));
   });
+
+  test("Stage 3.5t: a review an outsider would leave out asks GitHub's REST list once per review id (a Bot by node_id counts); none, no call; a failed read leaves it out, the rate limit, the budget and an abort end the look", async () => {
+    const repo = "o/f5", at = iso(clock);
+    const reads = () => fake.calls.filter((a) => a[0] === "api" && a[1] === `repos/${repo}/pulls/3/reviews?per_page=100`).length;
+    const review = (id: string, login: string, assoc: string, state: string, body: string, o: Record<string, unknown> = {}) => ({ id, author: { login }, authorAssociation: assoc, state, body, submittedAt: at, ...o });
+    // (K8, K9: a member's and a collaborator's fresh reviews, left out by canWrite's "read" answer, never by REST)
+    const kept = [
+      review("K1", "boss", "OWNER", "CHANGES_REQUESTED", "owner review"), review("K2", "x", "NONE", "APPROVED", "lgtm"), review("K3", "x", "NONE", "COMMENTED", ""),
+      review("K4", "ci[bot]", "NONE", "COMMENTED", "suffix bot"), review("K5", "y", "NONE", "COMMENTED", "flagged bot", { author: { login: "y", is_bot: true } }),
+      review("K6", "x", "NONE", "CHANGES_REQUESTED", "too old", { submittedAt: "2000-01-01T00:00:00Z" }), review("K7", "me", "NONE", "COMMENTED", "mine", { viewerDidAuthor: true }),
+      review("K8", "kmember", "MEMBER", "CHANGES_REQUESTED", "member review"), review("K9", "kcollab", "COLLABORATOR", "COMMENTED", "collab review"),
+    ];
+    const lookOnce = async (doc: { watches: PrWatch[] }) => { const r = runtime(doc); await lookIn(r.rt); return r.results.at(-1); };
+    const fresh = () => ({ watches: [watchOf({ repo, head: repo, url: `https://github.com/${repo}/pull/3`, since: iso(clock - 1000) })] });
+    const outsiders = (...ids: string[]) => prJson(repo, 3, { reviews: [...kept, review("B1", "coderabbitai", "NONE", "COMMENTED", "bot says"), ...ids.map((id) => review(id, "olive", "CONTRIBUTOR", "CHANGES_REQUESTED", `user says ${id}`))] });
+    // nothing an outsider wrote that would be left out: GitHub's REST list is never asked
+    fake.prs.set(`${repo}#3`, prJson(repo, 3, { reviews: kept }));
+    fake.reviews.set(`${repo}#3`, [{ node_id: "K2", user: { login: "x", type: "Bot" } }, { node_id: "K8", user: { login: "kmember", type: "Bot" } }]);
+    let doc = fresh();
+    expect((await lookOnce(doc))?.checkpoint?.seen?.sort()).toEqual(["rK1", "rK4", "rK5"]);
+    expect([reads(), doc.watches[0]!.ignored]).toEqual([0, 2]);
+    // two outsiders' reviews: one REST read; the one GitHub says a Bot wrote (by node_id) counts, the User's not
+    fake.prs.set(`${repo}#3`, outsiders("U1"));
+    fake.reviews.set(`${repo}#3`, [{ node_id: "B1", user: { login: "coderabbitai[bot]", type: "Bot" } }, { node_id: "U1", user: { login: "olive", type: "User" } }, { node_id: "Z9", user: { login: "olive", type: "Bot" } }]);
+    doc = fresh();
+    const sendNext = await lookOnce(doc);
+    expect([sendNext?.checkpoint?.seen?.sort(), reads(), doc.watches[0]!.ignored]).toEqual([["rB1", "rK1", "rK4", "rK5"], 1, 3]);
+    expect(sendNext?.checkpoint?.text).toContain("bot says");
+    expect(sendNext?.checkpoint?.text).not.toContain("user says");
+    // the next looks: both ids known, no read; B1 still a bot's
+    for (let i = 0; i < 2; i++) {
+      doc = fresh();
+      expect([(await lookOnce(doc))?.checkpoint?.seen?.sort(), reads(), doc.watches[0]!.ignored]).toEqual([["rB1", "rK1", "rK4", "rK5"], 1, 3]);
+    }
+    // a new outsider's review (U2), the REST read fails: the look goes on as before (U2 left out), no failed look; the
+    // next look asks again (nothing learned)
+    fake.prs.set(`${repo}#3`, outsiders("U1", "U2"));
+    fake.reviews.set(`${repo}#3`, new GhError("failed", "HTTP 500") as any);
+    for (const n of [2, 3]) {
+      doc = fresh();
+      expect((await lookOnce(doc))?.checkpoint?.seen?.sort()).toEqual(["rB1", "rK1", "rK4", "rK5"]);
+      expect([reads(), doc.watches[0]!.ignored, doc.watches[0]!.errors]).toEqual([n, 4, 0]);
+    }
+    // GitHub's rate limit or the gh call budget: no further gh call in that look, which waits (not a failed look)
+    for (const [kind, note] of [["rate_limited", "waiting: GitHub said rate limited"], ["budget", "waiting: the gh call budget is used up for now"]] as const) {
+      fake.reviews.set(`${repo}#3`, new GhError(kind, "busy") as any);
+      const before = reads();
+      doc = fresh();
+      await lookOnce(doc);
+      expect([reads() - before, fake.calls.at(-1), doc.watches[0]!.errors, doc.watches[0]!.note]).toEqual([1, ["api", `repos/${repo}/pulls/3/reviews?per_page=100`], 0, note]);
+    }
+    // an abort in it is not swallowed: the look itself fails
+    fake.reviews.set(`${repo}#3`, Object.assign(new Error("aborted"), { name: "AbortError" }) as any);
+    doc = fresh();
+    await lookOnce(doc);
+    expect([reads(), doc.watches[0]!.errors]).toEqual([6, 1]);
+    fake.reviews.delete(`${repo}#3`);
+    fake.prs.delete(`${repo}#3`);
+  });
 });
 
 describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
@@ -897,6 +967,9 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await until(async () => (await watch(c))?.sent === 2, 10_000, "the conflict told");
     // remarks: the owner's and a writer's count; a reader's, a bot's comment (not a review) and the gh account's own
     // without @piayn do not; the account's own with @piayn does; told once
+    // (Stage 3.5t: so far no review an outsider wrote: GitHub's REST list of reviews never asked)
+    const reviewReads = () => fake.calls.filter((a) => a[0] === "api" && a[1]!.startsWith(`repos/${repo}/pulls/7/reviews?`)).length;
+    expect(reviewReads()).toBe(0);
     const t = iso(Date.now() + offset + 1000);
     fake.perms.set("wendy", { permission: "write" });
     fake.perms.set("rita", { permission: "read" });
@@ -912,22 +985,35 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
         { id: "8", author: { login: "boss" }, authorAssociation: "OWNER", body: "hidden", createdAt: t, isMinimized: true },
         { id: "9", author: { login: "boss" }, authorAssociation: "OWNER", body: "too old", createdAt: "2000-01-01T00:00:00Z" },
       ],
+      // (Stage 3.5t: gh 2.101 gives a review's author as {login} only, a GraphQL bot's login without "[bot]": R1 is
+      // a bot by GitHub's REST answer (node_id = the review's id, user.type "Bot"); R4's REST row says "User", and a
+      // "Bot" row with R4's author's login but another node_id does not make R4 a bot: never by login)
       reviews: [
-        { id: "R1", author: { login: "lint[bot]", is_bot: true }, authorAssociation: "NONE", state: "COMMENTED", body: "bot review", submittedAt: t },
+        { id: "R1", author: { login: "lint" }, authorAssociation: "NONE", state: "COMMENTED", body: "bot review", submittedAt: t },
         { id: "R2", author: { login: "boss" }, authorAssociation: "OWNER", state: "APPROVED", body: "lgtm", submittedAt: t },
         { id: "R3", author: { login: "wendy" }, authorAssociation: "MEMBER", state: "CHANGES_REQUESTED", body: "", submittedAt: t },
+        { id: "R4", author: { login: "olive" }, authorAssociation: "CONTRIBUTOR", state: "CHANGES_REQUESTED", body: "outsider review", submittedAt: t },
       ] }));
+    fake.reviews.set(`${repo}#7`, [
+      { id: 11, node_id: "R1", user: { login: "lint[bot]", type: "Bot" }, state: "COMMENTED" },
+      { id: 12, node_id: "R2", user: { login: "boss", type: "User" }, state: "APPROVED" },
+      { id: 14, node_id: "R4", user: { login: "olive", type: "User" }, state: "CHANGES_REQUESTED" },
+      { id: 15, node_id: "R9", user: { login: "olive", type: "Bot" }, state: "COMMENTED" },
+    ]);
     fake.lines.set(`${repo}#7`, [{ id: 501, user: { login: "wendy", type: "User" }, author_association: "COLLABORATOR", body: "rename this", path: "src/a.ts", line: 4, created_at: t }]);
     await until(async () => (await watch(c))?.sent === 3, 10_000, "the remarks told");
     const w3 = (await watch(c))!;
-    expect([w3.seen.sort(), w3.ignored]).toEqual([["c1", "c2", "c7", "l501", "rR1", "rR3"], 3]);
+    expect([w3.seen.sort(), w3.ignored]).toEqual([["c1", "c2", "c7", "l501", "rR1", "rR3"], 4]);
+    expect(reviewReads()).toBeGreaterThan(0);
     const third = (await until(async () => { const s = await items(c); const evs = s.items.filter((i: any) => i.type === "pr-event"); return evs.length === 3 ? evs[2] : undefined; }));
     for (const s of ["owner says", "writer says", "@piayn please rebase", "bot review", "rename this", 'changes="requested"']) expect([s, third.text.includes(s)]).toEqual([s, true]);
-    for (const s of ["reader says", "stranger says", "bot comment", "note to reviewers", "hidden", "too old", "lgtm"]) expect([s, third.text.includes(s)]).toEqual([s, false]);
+    for (const s of ["reader says", "stranger says", "bot comment", "note to reviewers", "hidden", "too old", "lgtm", "outsider review"]) expect([s, third.text.includes(s)]).toEqual([s, false]);
     // told once
     const n1 = looks(repo, 7);
     await until(() => looks(repo, 7) >= n1 + 3, 10_000, "more looks");
     expect((await watch(c))?.sent).toBe(3);
+    // (Stage 3.5t: R4's author learned once: no REST read in the later looks)
+    expect(reviewReads()).toBe(1);
     // merged: the watch ends, a note says so; it stays (ended) until dismissed
     fake.prs.set(`${repo}#7`, prJson(repo, 7, { state: "MERGED" }));
     await until(async () => (await watch(c))?.status === "merged", 10_000, "merged");

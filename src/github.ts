@@ -233,6 +233,11 @@ export const ghArgs = {
   prView: (r: string | RepoRef, n: number): string[] => ["pr", "view", numberOk(n), "--repo", repoFlag(parts(r)), "--json", PR_FIELDS],
   /** The PR's comments on lines since `since`, newest first (past 100, the oldest page would hide every new one). */
   lineComments: (r: string | RepoRef, n: number, since: string): string[] => { const p = parts(r); return api(p.h, `repos/${p.repo}/pulls/${numberOk(n)}/comments?per_page=100&sort=created&direction=desc&since=${encodeURIComponent(ISO.test(since) ? since : bad("not a time"))}`); },
+  /**
+   * The PR's reviews as GitHub's REST API has them (Stage 3.5t, D122): `user.type` says which a Bot wrote (gh's
+   * `pr view --json reviews` does not). The first page only: the oldest 100.
+   */
+  reviews: (r: string | RepoRef, n: number): string[] => { const p = parts(r); return api(p.h, `repos/${p.repo}/pulls/${numberOk(n)}/reviews?per_page=100`); },
   /** Whether `login` can write to `r` (GitHub tells only an account that can push there). */
   permission: (r: string | RepoRef, login: string): string[] => { const p = parts(r); return api(p.h, `repos/${p.repo}/collaborators/${LOGIN.test(login) ? login : bad("not a login")}/permission`); },
   /** The failed steps' log of one GitHub Actions job. */
@@ -268,7 +273,8 @@ export function allowedGhArgs(args: readonly string[]): boolean {
         let since = "";
         try { since = decodeURIComponent(m[3]!); } catch { return false; }
         built = tryBuild(() => ghArgs.lineComments(at(m![1]!), Number(m![2]), since));
-      } else if ((m = /^repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(p))) built = tryBuild(() => ghArgs.permission(at(m![1]!), m![2]!));
+      } else if ((m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d{1,9})\/reviews\?per_page=100$/.exec(p))) built = tryBuild(() => ghArgs.reviews(at(m![1]!), Number(m![2])));
+      else if ((m = /^repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(p))) built = tryBuild(() => ghArgs.permission(at(m![1]!), m![2]!));
     }
   } else if (a0 === "pr" && a1 === "list" && args.length === 11 && args[4]!.startsWith("--head=")) {
     built = tryBuild(() => ghArgs.prByBranch(flagRef(args[3]!), args[4]!.slice("--head=".length)));

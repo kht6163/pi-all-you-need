@@ -528,6 +528,11 @@ export function createPrWatch(deps: PrWatchDeps) {
     if (writers.size > 2000) writers.delete(writers.keys().next().value!);
     return write;
   };
+  /**
+   * Stage 3.5t (D122): whether a review (its PR, its node_id) was written by a Bot, as GitHub's REST list of reviews said.
+   * A review's author never changes, so each id is read once (a review not on the list's first page: no).
+   */
+  const reviewBots = new Map<string, boolean>();
   /** Whether a remark counts (pi-pocket's `counts`): see the header. */
   const counts = async (w: PrWatch, author: { login: string; bot: boolean }, association: string, body: string, mine: boolean, review: boolean, signal?: AbortSignal) => {
     if (mine) return mentionsAgent(body);
@@ -562,12 +567,38 @@ export function createPrWatch(deps: PrWatchDeps) {
       await take({ id: `c${str(c?.id).slice(0, 100)}`, kind: "comment", who, at: c?.createdAt, text: body },
         { login: who, bot: c?.author?.is_bot === true || who.endsWith("[bot]") }, str(c?.authorAssociation), c?.viewerDidAuthor === true || (!!me && who === me), false);
     }
-    for (const r of arr(pr.reviews).slice(0, 500)) {
-      const body = str(r?.body).trim(), who = str(r?.author?.login), changes = r?.state === "CHANGES_REQUESTED";
-      // an approval or a bare review says nothing to do (a review's line comments come below)
-      if (!(changes || (r?.state === "COMMENTED" && body))) continue;
-      await take({ id: `r${str(r?.id).slice(0, 100)}`, kind: "review", who, at: r?.submittedAt ?? r?.createdAt, text: body || "(changes requested)", ...(changes ? { changes: true } : {}) },
-        { login: who, bot: r?.author?.is_bot === true || who.endsWith("[bot]") }, str(r?.authorAssociation), r?.viewerDidAuthor === true || (!!me && who === me), true);
+    // an approval or a bare review says nothing to do (a review's line comments come below)
+    const reviews = arr(pr.reviews).slice(0, 500).map((r) => {
+      const body = str(r?.body).trim(), who = str(r?.author?.login), changes = r?.state === "CHANGES_REQUESTED", at = r?.submittedAt ?? r?.createdAt;
+      return { r, body, who, changes, at, association: str(r?.authorAssociation), mine: r?.viewerDidAuthor === true || (!!me && who === me), bot: r?.author?.is_bot === true || who.endsWith("[bot]") };
+    }).filter((x) => x.changes || (x.r?.state === "COMMENTED" && x.body));
+    // Stage 3.5t (D122): gh's `pr view --json reviews` gives an author's login only (a GraphQL bot's without "[bot]"), so
+    // a review bot's review would be left out as an outsider's. Only when a fresh review would be left out so and its id
+    // is not known yet: ONE read of GitHub's REST list in that look, and a review is a bot's when the REST row with its
+    // node_id says user.type "Bot" (never by login); each id asked about is remembered (reviewBots), so a review costs
+    // one read at most, not one per look. A failed or not-found read leaves them out, as before (and asks again next
+    // look); an abort, GitHub's rate limit, the budget or a guard is thrown on (the look ends, no further gh call).
+    const botKey = (x: { r: any }) => `${refName(w).toLowerCase()}#${w.number} ${str(x.r?.id)}`; // (a node_id is case-sensitive)
+    const unknown = reviews.filter((x) => fresh(x.at) && !x.mine && !x.bot && !["OWNER", "MEMBER", "COLLABORATOR"].includes(x.association)
+      && str(x.r?.id) && !reviewBots.has(botKey(x)));
+    if (unknown.length) {
+      try {
+        const bots = new Set(arr(await json(ghArgs.reviews(w, w.number), signal)).slice(0, 100).filter((x) => x?.user?.type === "Bot" && typeof x?.node_id === "string" && x.node_id).map((x) => x.node_id as string));
+        for (const x of unknown) {
+          const k = botKey(x);
+          reviewBots.delete(k);
+          reviewBots.set(k, bots.has(str(x.r?.id)));
+          if (reviewBots.size > 2000) reviewBots.delete(reviewBots.keys().next().value!);
+        }
+      } catch (e) {
+        if ((e as any)?.name === "AbortError" || signal?.aborted) throw e;
+        if (!(e instanceof GhError && (e.kind === "failed" || e.kind === "not_found"))) throw e;
+      }
+    }
+    for (const x of reviews) if (!x.bot && reviewBots.get(botKey(x)) === true) x.bot = true;
+    for (const { r, body, who, changes, at, association, mine, bot } of reviews) {
+      await take({ id: `r${str(r?.id).slice(0, 100)}`, kind: "review", who, at, text: body || "(changes requested)", ...(changes ? { changes: true } : {}) },
+        { login: who, bot }, association, mine, true);
     }
     const lines = await json(ghArgs.lineComments(w, w.number, w.since), signal);
     for (const c of arr(lines).slice(0, 100)) {
