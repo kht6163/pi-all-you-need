@@ -16,7 +16,9 @@
 // in the phone's sheet Back closes the dialog first. Stage 3.4q: PiP's bubbles and finished answers show their time; an
 // answer's Copy copies its text (the panel's own button, also in the phone's sheet); a file dragged onto the panel (a
 // CDP drag) or pasted into it gives a line (PiP takes none; the main composer gets nothing); Alt+A over an open
-// session menu closes it. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
+// session menu closes it. Stage 3.5r: with more than 8 models (rows of a provider of the step's own added to the page's
+// model cache) PiP's model menu shows its search, focused on a desktop (not in the phone's sheet): it filters and says
+// when nothing matches, Esc clears it and then closes the menu only, Enter picks the first model. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
 import { expect } from "bun:test";
@@ -127,6 +129,8 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
+      // (freshSession waits for the core app only: PiP's fragment shows its button once it has read the switch)
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       // /pip <text> from the session's composer: the window opens and PiP gets the text
       await submit(page, "/pip hello command");
       await page.until(`${pipOpen} && [...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello command")) && document.getElementById("text").value === ""`, "/pip opened the window and sent its text");
@@ -406,6 +410,84 @@ export default [
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)} && document.getElementById("pip-model-menu").hidden`, "Back closed the sheet and its menu");
       } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "pip (Stage 3.5r): PiP's model menu with more than 8 models: its search (shown and focused, filters, no match), Esc clears it then closes the menu only, Enter picks the first model; the phone's sheet does not focus it",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
+      await page.eval(`document.getElementById("pip-btn").click()`);
+      await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window"`, "the window");
+      const pip = await pipId(ctx), base = ctx.fragSrv.base;
+      const model = async () => await (await fetch(`${base}/api/sessions/${pip}/model`)).json() as any;
+      const q = `document.getElementById("pip-model-q")`, menuShown = `!document.getElementById("pip-model-menu").hidden`;
+      const opts = `[...document.querySelectorAll("#pip-model-list .pip-model-opt")]`;
+      const typeIn = async (text: string) => { await page.eval(`${q}.value = ""`); await page.send("Input.insertText", { text }); };
+      // the app's model list loaded once (the menu reads it); then 9 more rows of their own provider, kept fresh in the
+      // page's cache (app.js modelRows / modelsAt) so that no reload replaces them: more than 8 models show the search
+      await page.until(`!document.getElementById("pip-model").hidden`, "PiP's model chip (its stream's first state)");
+      await page.eval(`document.getElementById("pip-model").click()`);
+      await page.until(`${menuShown} && ${opts}.some((o) => o.dataset.key === "piayn-stub/stub") && !modelsLoading`, "PiP's model menu, the models loaded");
+      await page.eval(`(() => { window.__e2eRows = modelRows; modelRows = [...modelRows, ...Array.from({ length: 9 }, (_, i) => ({ provider: "e2e-many", id: "e2e-many-" + i, name: "Many " + i }))]; modelsAt = Date.now(); pipModelFill(); })()`);
+      await page.until(`!document.querySelector("#pip-model-menu .pip-model-search").hidden && ${opts}.some((o) => o.dataset.key === "e2e-many/e2e-many-8")`, "the search with the added rows");
+      // opened again: the focus in the search (a desktop)
+      await page.eval(`document.getElementById("pip-model").click()`);
+      await page.until(`document.getElementById("pip-model-menu").hidden`, "the menu closed by its chip");
+      await page.eval(`modelsAt = Date.now(); document.getElementById("pip-model").click()`);
+      await page.until(`${menuShown} && document.activeElement === ${q} && !document.querySelector("#pip-model-menu .pip-model-search").hidden`, "the search shown and focused");
+      // "many 3": one option, no Follow the default (a search shows models only)
+      await typeIn("many 3");
+      await page.until(`${q}.value === "many 3" && ${opts}.length === 1`, "one option for “many 3”");
+      expect(await page.eval(`[${opts}[0].dataset.key, !!document.querySelector("#pip-model-list .pip-model-opt[data-follow]"), !!document.querySelector("#pip-model-list .pip-model-empty")]`)).toEqual(["e2e-many/e2e-many-3", false, false]);
+      // "zzz": no option, the menu's no-match line
+      await typeIn("zzz");
+      const none = await tr(page, "model.no_match", { query: "zzz" });
+      await page.until(`${opts}.length === 0 && document.querySelector("#pip-model-list .pip-model-empty")?.textContent === ${JSON.stringify(none)}`, "no match for “zzz”");
+      // Esc in the search: the text cleared, the menu stays (Follow the default back); Esc again: the menu closes, the panel stays
+      expect(await page.eval(`document.activeElement === ${q}`)).toBe(true);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`${q}.value === "" && ${menuShown} && document.querySelector("#pip-model-list .pip-model-opt[data-follow]") && document.activeElement === ${q}`, "Esc cleared the search");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("pip-model-menu").hidden && ${pipOpen} && document.activeElement === document.getElementById("pip-model") && document.getElementById("esc-hint").hidden`, "Esc again closed the menu only");
+      // "piayn-stub" and Enter: the first model (a starred one also shows in the starred group: no count) becomes PiP's own
+      await page.eval(`modelsAt = Date.now(); document.getElementById("pip-model").click()`);
+      await page.until(`${menuShown} && document.activeElement === ${q}`, "the search focused again");
+      await typeIn("piayn-stub");
+      await page.until(`${q}.value === "piayn-stub" && ${opts}.length > 0 && !${opts}.some((o) => o.dataset.key.startsWith("e2e-many/"))`, "the stub's models");
+      expect(await page.eval(`document.querySelector("#pip-model-list .pip-model-opt:not([data-follow])").dataset.key`)).toBe("piayn-stub/stub");
+      await page.key("Enter", "Enter", 13);
+      await page.until(`document.getElementById("pip-model-menu").hidden && document.getElementById("pip-model").classList.contains("own") && document.activeElement === document.getElementById("pip-model")`, "Enter picked the first model");
+      const own = await model();
+      expect([own.modelSet, own.model?.provider, own.model?.modelId]).toEqual([true, "piayn-stub", "stub"]);
+      // Follow the default again
+      await page.eval(`modelsAt = Date.now(); document.getElementById("pip-model").click()`);
+      await page.until(`${menuShown} && document.querySelector("#pip-model-list .pip-model-opt[data-follow]")`, "the menu again");
+      await page.eval(`document.querySelector("#pip-model-list .pip-model-opt[data-follow]").click()`);
+      await page.until(`document.getElementById("pip-model-menu").hidden && !document.getElementById("pip-model").classList.contains("own")`, "following the default again");
+      expect((await model()).modelSet).toBe(false);
+      await page.eval(`document.getElementById("pip-close").click()`);
+      await page.until(pipClosed, "closed");
+      // the phone's sheet: the search shows but takes no focus (its keyboard would cover the menu)
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      try {
+        await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
+        await page.eval(`document.getElementById("pip-btn").click()`);
+        await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && !document.getElementById("pip-model").hidden`, "the sheet and its chip");
+        await page.eval(`modelsAt = Date.now(); document.getElementById("pip-model").click()`);
+        await page.until(`${menuShown} && document.querySelector("#pip-model-list .pip-model-opt")`, "the menu in the sheet");
+        expect(await page.eval(`[!document.querySelector("#pip-model-menu .pip-model-search").hidden, document.activeElement === ${q}, document.documentElement.scrollWidth]`)).toEqual([true, false, 390]);
+        await page.eval(`history.back()`);
+        await page.until(`${pipClosed} && ${layers(0)} && document.getElementById("pip-model-menu").hidden`, "Back closed the sheet and its menu");
+      } finally {
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        // the app's own list again (the next load reads it from the server)
+        await page.eval(`(() => { if (window.__e2eRows) modelRows = window.__e2eRows; delete window.__e2eRows; modelsAt = 0; })()`);
+      }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);
     },

@@ -59,7 +59,9 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
    `public/` file by its path (`appSource()` and friends). (File writes and Chrome-only imports: by hand.)
 2. **Entry: each module's first step starts with `await freshSession(ctx)`** (or `freshSession(ctx, ctx.srv)`). It
    loads the server's app afresh, clicks New and returns the new session's id. A module never relies on where an
-   earlier module left the page; steps inside one module may chain (they run in array order).
+   earlier module left the page; steps inside one module may chain (they run in array order). `freshSession`
+   guarantees only the core app: a step waits for a fragment's own visible sign (e.g. `#pip-btn`) before it uses it.
+   Chained steps run as a module (`-t '<module>:'`); only a first or non-chaining step is expected to pass alone.
 3. **Exit** *(by hand)*. A module need not close its overlays (the next module loads the page again). Restore a global
    it monkeypatched if a later step of the same module needs it. A server-wide setting it changes (an Extensions switch
    turned on, say) may stay only if it is harmless to the other modules: say so in the module's header comment.

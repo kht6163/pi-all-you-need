@@ -31,6 +31,8 @@ beforeAll(async () => {
   c = client(srv.base);
 });
 afterAll(async () => { await srv?.stop(); });
+/** PiP on the first server: the one "open" made, else opened here (Stage 3.5r: a test run alone with -t has no PiP yet). */
+const ensurePip = async () => { pip ??= String((await c.post("/api/pip/open", {})).j.id); return pip; };
 
 const PIP_TOOLS = ["sessions", "session_read", "session_start", "session_send", "session_follow", "session_stop", "session_archive", "session_schedule"];
 const state = async (id: string, cl: Client = c) => (await cl.get(`/api/sessions/${id}/state`)).j;
@@ -173,6 +175,7 @@ describe("over HTTP (stub server)", () => {
   });
 
   test("its prompt and tools: only piayn-pip (no piayn section, no coding tools), never code mode; no environment", async () => {
+    await ensurePip();
     await send(pip, "STUB_TOOLS");
     let st = await answered(pip, 0);
     expect(stubTools(answers(st).at(-1)!)).toEqual({ names: PIP_TOOLS, codemode: false });
@@ -203,12 +206,14 @@ describe("over HTTP (stub server)", () => {
   });
 
   test("the generic verbs serve it; project-bound ones fail closed", async () => {
+    await ensurePip();
     // the stream's first state
     const ac = new AbortController();
     const r = await fetch(`${srv.base}/api/sessions/${pip}/events`, { signal: ac.signal });
     const reader = r.body!.getReader();
     let got = "";
-    while (!got.includes("data: ")) got += new TextDecoder().decode((await reader.read()).value);
+    expect(r.status).toBe(200);
+    while (!got.includes("data: ")) { const { done, value } = await reader.read(); if (done) break; got += new TextDecoder().decode(value); }
     ac.abort();
     expect(got).toContain('"busy":false');
     // a "/name" is sent as typed (no project to expand it in)
@@ -242,6 +247,7 @@ describe("over HTTP (stub server)", () => {
   });
 
   test("sessions and session_read; a send needs a read first; it is marked via PiP; its report comes back", async () => {
+    await ensurePip();
     const a = await newSession();
     await send(a, `hello ${STUB_SECRET}`);
     await answered(a, 0);
@@ -280,6 +286,7 @@ describe("over HTTP (stub server)", () => {
   }, 30_000);
 
   test("two sends whose answers end together: ONE report message with both", async () => {
+    await ensurePip();
     const [b, d] = [await newSession(), await newSession()];
     for (const id of [b, d]) { await send(id, `start ${id}`); await answered(id, 0); }
     await call("session_read", { session: b });
@@ -297,6 +304,7 @@ describe("over HTTP (stub server)", () => {
   }, 30_000);
 
   test("session_start: a project by id or name, the title, the message marked, a report; refusals", async () => {
+    await ensurePip();
     const before = reports(await state(pip)).length;
     const r = await call("session_start", { project: TEST_PROJECT, message: "fresh task here" });
     const id = /\(#(\d+)\)/.exec(r.output)?.[1];
@@ -323,6 +331,7 @@ describe("over HTTP (stub server)", () => {
   }, 30_000);
 
   test("follow (busy: a report when the run ends; idle: the last answer now), stop, archive", async () => {
+    await ensurePip();
     const e = await newSession();
     await send(e, "STUB_LONG:300");
     await until(e, (s) => s.busy && s);
@@ -365,6 +374,7 @@ describe("over HTTP (stub server)", () => {
   }, 40_000);
 
   test("session_schedule: add / list / cancel on a session (marked) and on itself", async () => {
+    await ensurePip();
     const g = await newSession();
     await send(g, "sched");
     await answered(g, 0);
@@ -385,6 +395,7 @@ describe("over HTTP (stub server)", () => {
   }, 30_000);
 
   test("PiP's Stop while a report batch waits in its queue: the batch is dropped", async () => {
+    await ensurePip();
     const h = await busyRead(1200);
     expect((await call("session_follow", { session: h })).output).toStartWith("Following ");
     const before = reports(await state(pip)).length;
@@ -397,6 +408,7 @@ describe("over HTTP (stub server)", () => {
   }, 30_000);
 
   test("the switch: off refuses the open and PiP's messages, a queued report waits, a running turn acts no more", async () => {
+    await ensurePip();
     // PiP follows h; PiP then works on a long answer, so h's report is queued in PiP's inbox when h ends
     const h = await busyRead(1200);
     expect((await call("session_follow", { session: h })).output).toStartWith("Following ");
@@ -437,6 +449,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("PiP deleted through the generic route: the next open makes a new one; its follow reports nothing", async () => {
+    await ensurePip();
     const old = pip;
     const t = await busyRead(600);
     expect((await call("session_follow", { session: t })).output).toStartWith("Following ");
