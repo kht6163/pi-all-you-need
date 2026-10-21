@@ -2421,7 +2421,7 @@ export type CompactOutcome = { outcome: "done" | "nothing" | "failed" | "aborted
  * failure behind, so only this answer can say it; it is decided in the first phase, without a model call, so it comes
  * well within the wait. A longer summary goes on: the state's `compacting` and `compactionFailure` follow it.
  */
-export async function compactOutcome(agent: Pick<Agent, "harness">, taskId: number, ms = 2500): Promise<CompactOutcome> {
+export async function compactOutcome(agent: Pick<Agent, "harness" | "pip">, taskId: number, ms = 2500): Promise<CompactOutcome> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const settled: any = await Promise.race([
     agent.harness.waitForTask(taskId as any, context).catch(() => undefined),
@@ -2430,6 +2430,8 @@ export async function compactOutcome(agent: Pick<Agent, "harness">, taskId: numb
   clearTimeout(timer);
   const o = settled?.state?.outcome;
   if (!o) return { outcome: "started" };
+  // PiP's own summary failed (Stage 3.4m, src/pip-compact.ts): its hook declined, so the task completed with no entry
+  if (o.status === "completed" && o.result?.entryId === undefined && o.result?.submissionId === undefined) { const why = agent.pip?.compactFailure(taskId); if (why) return { outcome: "failed", error: maskAll(why).slice(0, 300) }; }
   if (o.status === "completed") return { outcome: o.result?.entryId === undefined && o.result?.submissionId === undefined ? "nothing" : "done" };
   if (o.status === "failed") return { outcome: "failed", error: maskAll(String(o.error?.message ?? "")).slice(0, 300) };
   return { outcome: "aborted" };

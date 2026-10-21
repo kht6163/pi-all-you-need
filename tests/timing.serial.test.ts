@@ -98,3 +98,31 @@ describe("Stage 3.3j (PR watch: what GitHub says, read; src/pr-watch.ts, src/git
     expect(slow).toEqual([]);
   }, 120_000);
 });
+
+describe("Stage 3.4m (PiP's summary source, src/pip-compact.ts)", () => {
+  test("leaveOutside and summarySource stay linear on 200 KB of unclosed or bare session-output openers", async () => {
+    const { leaveOutside, summarySource } = await import("../src/pip-compact.ts");
+    const N = 200_000;
+    const inputs: [string, string][] = [
+      ["openers", "<session-output>".repeat(N / 16)], ["bare openers", "<session-output ".repeat(N / 16)], ["no >", "<session-output".repeat(N / 15)],
+      ["closers", "</session-output>".repeat(N / 17)], ["lt", "<".repeat(N)], ["mixed", "<session-output>x</session-output".repeat(N / 33)],
+    ];
+    const fns: [string, (s: string) => unknown][] = [
+      ["leaveOutside", leaveOutside],
+      ["summarySource", (s) => summarySource([{ role: "user", content: s }, { role: "assistant", content: [{ type: "text", text: s }] }, { role: "toolResult", toolName: "session_read", content: s }], new Set(["session_read"]))],
+    ];
+    const slow: string[] = [];
+    let worst = 0;
+    for (const [fname, f] of fns) {
+      for (const [iname, s] of inputs) {
+        const t = performance.now();
+        f(s);
+        const ms = performance.now() - t;
+        worst = Math.max(worst, ms);
+        if (ms >= 100) slow.push(`${fname}(${iname}): ${ms.toFixed(1)} ms`);
+      }
+    }
+    console.log(`3.4m PiP summary source on 200 KB inputs: worst ${worst.toFixed(1)} ms`);
+    expect(slow).toEqual([]);
+  }, 60_000);
+});

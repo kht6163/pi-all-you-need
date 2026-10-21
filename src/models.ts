@@ -563,6 +563,9 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //   "STUB_BIG:<text>"  -> "big <n>" (n = the message's length): a large message with a short answer (compaction tests)
 //   a compaction's summarization request (pi-durable's summarizer system prompt) -> "stub summary: focus=<the
 //   "Additional focus" of a manual compaction, or none>"
+//   PiP's own summary request (Stage 3.4m, src/pip-compact.ts: its system message starts "You write the notes PiP") ->
+//                         "pip notes: leftOut=<how many "[left out: what a session said]" its source holds> canary=<yes|no:
+//                         PIP_CANARY in it>"; STUB_PIP_SUMMARY_FAIL in it -> an error response (stopReason "error")
 //   "STUB_CODE:<js>"   -> calls codemode with <js> as the script (the rest of the message, newlines kept)
 //   "STUB_NOTES"       -> "notes=<the user messages of the context starting "[note] ", joined by " | ", or (none)>"
 //   "STUB_TOOLS"       -> "tools=<offered tool names, comma-separated> codemode=<yes|no>" (the <codemode> section)
@@ -581,6 +584,13 @@ function stubReply(context: any, options?: any) {
   const msgs = all.filter((m: any) => m?.role !== "system");
   const last = msgs[msgs.length - 1];
   const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
+  // PiP's own summary (Stage 3.4m, src/pip-compact.ts): what reached the summarizer, so a test can see a session's fenced
+  // text left out (PIP_CANARY) and the decline path (STUB_PIP_SUMMARY_FAIL)
+  if (all.some((m: any) => m?.role === "system" && /^You write the notes PiP/.test(textOfMsg(m)))) {
+    const text = textOfMsg(lastUser);
+    if (text.includes("STUB_PIP_SUMMARY_FAIL")) return fauxAssistantMessage("", { stopReason: "error", errorMessage: "stub summary model failed" });
+    return fauxAssistantMessage(`pip notes: leftOut=${text.split("[left out: what a session said]").length - 1} canary=${text.includes("PIP_CANARY") ? "yes" : "no"}`);
+  }
   // pi-durable's compaction summarizer (harness/compaction.js SUMMARIZATION_SYSTEM_PROMPT): a short summary that names
   // the focus it was given, so a test can see a manual compaction's instructions arrive
   // (its system prompt is the request's first message, role "system", not context.systemPrompt)

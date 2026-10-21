@@ -19,6 +19,7 @@
  *   forkedFrom 70 (src/server.ts).
  *   memory 80 (Stage 3.1b, src/features/memory.ts; hub).
  *   team 82 (Stage 3.3g, src/features/teams.ts; hub).
+ *   pipCompact 84 (Stage 3.4m, src/features/pip.ts; hub; PiP's session only, while its newest own summary failed).
  *   spend 85 (Stage 3.4i, src/features/spend.ts; hub; only while a token limit applies).
  *   prWatches 86 (Stage 3.3j, src/features/pr-watch.ts; hub; Stage 3.4k: was prWatch).
  *   subagents 89 (Stage 3.2h, src/features/subagents.ts; hub).

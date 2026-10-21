@@ -13,6 +13,8 @@
  * - POST /api/pip/open -> 200 {id, enabled: true}; 409 pip_off while the "pip" switch is off.
  * - The send gate pip_off (409, `until` the switch is on again): while off, nothing starts a run in PiP's conversation
  *   (the panel's messages, its reports, its own schedules: those wait).
+ * - State pipCompact (Stage 3.4m, order 84, hub; PiP's session only): {taskId, error} of the newest compaction whose
+ *   own summary failed (src/pip-compact.ts), until a later one is written. POST /compact says "failed" for it too.
  * - The tools' server part (PipServer): the session list, reads, new sessions, stop, archive, rename and schedules, with
  *   the same functions the HTTP routes use.
  * Nothing here imports src/server.ts.
@@ -29,7 +31,7 @@ import { scheduleRequest } from "../schedules.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
-import type { RefreshStateFn } from "./state.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
 export type PipRouteDeps = {
   route: RouteFn; json: Json; log: Log; agent: Agent;
@@ -42,9 +44,10 @@ export type PipRouteDeps = {
   /** src/server.ts stopRun (POST /abort): whether a run was stopped. */
   stopRun: (conv: any, id: string) => Promise<boolean>;
   refreshState: RefreshStateFn;
+  registerState: RegisterStateFn;
 };
 
-export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState }: PipRouteDeps): { pipId: () => string | undefined } {
+export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState, registerState }: PipRouteDeps): { pipId: () => string | undefined } {
   const pip = agent.pip;
   if (!pip) throw new Error("registerPipRoutes: the agent has no PiP (openAgent pip: true)");
   const enabled = () => extensions.isEnabled(PIP_EXTENSION);
@@ -125,6 +128,18 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
   onSessionDeleted(async (cid) => {
     if (pipId !== undefined && String(Number(cid)) === pipId) { pipId = undefined; save(); endWait(); log(`PiP session ${cid} deleted; the next open makes a new one`); }
   });
+
+  // ---- PiP's own compaction summary (Stage 3.4m, src/pip-compact.ts): state pipCompact {taskId, error} = the newest
+  // one that failed (declined: no summary of pi-durable's), until one is written; PiP's session only (others: absent; a
+  // deleted PiP's failure is not the next one's) ----
+  registerState("pipCompact", {
+    order: 84, hub: true,
+    load: async (conv) => {
+      const l = pipId !== undefined && String(Number(conv?.id)) === pipId ? pip.compactLast() : undefined;
+      return l && l.conversationId === pipId ? { pipCompact: { taskId: l.taskId, error: maskAll(l.error).slice(0, 300) } } : {};
+    },
+  });
+  pip.onCompact(() => { if (pipId !== undefined) void refreshState(pipId, "pipCompact").catch(() => {}); });
 
   // ---- the tools' server part ----
   const sessionOf = async (id: string) => {

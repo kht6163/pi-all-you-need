@@ -26,16 +26,21 @@
  * Models are the owner's: no tool takes a model; sessions start on their project's default (the text scan of pi-pocket's
  * #requireNoModelChoice is not carried over, D98).
  *
+ * Compaction (Stage 3.4m, D109): every summary of PiP's conversation is PiP's own (src/pip-compact.ts, the beforeCompact
+ * hook of PIP_TOOL_EXT): written with what sessions said left out, declined (never pi-durable's summary) when it fails;
+ * its usage is added to pi.usage once per compaction task (PipDoc.counted).
+ *
  * Every tool masks its own output (piayn's afterTool masking hook is in the piayn extension, which PiP does not select);
  * session text is fenced as data between <session-output> tags (unfence), titles are quoted on one line.
  * Nothing here imports src/agent.ts (it imports this): what the tools and tasks need comes in PipDeps (agent.ts) and
  * PipServer (src/features/pip.ts, attached once the server's routes exist; tools and tasks wait for it).
  */
 import { Type } from "@earendil-works/pi-ai";
-import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc, section } from "@earendil-works/pi-durable";
+import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
 import { unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskExec } from "./mask.ts";
+import { countOnce, createPipCompaction, type Made } from "./pip-compact.ts";
 import { modelFailure, MODEL_FAILED, whyUnanswered } from "./subagents.ts";
 import { describeRepeat, WHEN_HELP } from "./when.ts";
 
@@ -99,6 +104,8 @@ export type PipState = {
   courier?: number;
   /** Absent until PiP's first look or take (the doc's version stays 1: an absent field is empty limits). */
   limits?: PipLimits;
+  /** Compaction tasks whose summary usage was added to pi.usage (Stage 3.4m, src/pip-compact.ts countOnce). */
+  counted?: number[];
 };
 export const PipDoc = defineDoc<PipState>({
   kind: "piayn.pip",
@@ -901,10 +908,19 @@ export function createPip(deps: PipDeps) {
   });
 
   const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const ownTools = [sessionsTool, readTool, startTool, sendTool, followTool, stopTool, archiveTool, scheduleTool];
+  // ---- PiP's own compaction summary (Stage 3.4m, src/pip-compact.ts): its usage counted once per compaction task ----
+  const countSummary = (conversationId: unknown, taskId: number, made: Made, context: any): Promise<void> => deps.harness().commit(async (tx: any) => {
+    const state: PipState = await tx.doc(PipDoc, conversationId);
+    countOnce(state, (await tx.doc(UsageDoc, conversationId)).models, taskId, made);
+  }, context);
+  const compaction = createPipCompaction({ log: (line) => deps.log(line), now, ownTools: new Set(ownTools.map((t: any) => String(t.name))), count: countSummary });
   /** PiP's tools and sections, selected only by PiP's conversation (its agent: extensions [toolExtension]). */
   const toolExtension = defineExtension({
     name: PIP_TOOL_EXT,
-    tools: [sessionsTool, readTool, startTool, sendTool, followTool, stopTool, archiveTool, scheduleTool],
+    tools: ownTools,
+    // a hook of the extension PiP alone selects: it runs for PiP's compactions only
+    hooks: [hook(CompactionTask, { beforeCompact: compaction.beforeCompact as any })],
     sections: [
       section("pip", () => PIP_PREAMBLE, { tag: false }),
       section("pip_rules", () => PIP_RULES),
@@ -940,6 +956,11 @@ export function createPip(deps: PipDeps) {
     /** The server's part (src/features/pip.ts): tools and tasks that started before it wait for it. */
     attach: (s: PipServer) => attachServer(s),
     hold,
+    /** Why PiP's summary for compaction task `taskId` failed (agent.ts compactOutcome: "failed"). */
+    compactFailure: compaction.failure,
+    /** The newest failed summary, until one is written (src/features/pip.ts state pipCompact). */
+    compactLast: compaction.last,
+    onCompact: compaction.onChange,
   };
 }
 export type Pip = ReturnType<typeof createPip>;
