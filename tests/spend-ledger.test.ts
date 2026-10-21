@@ -455,7 +455,7 @@ describe("over HTTP: /api/spend and /api/sessions/:id/spend", () => {
     expect(own).toMatchObject({ ok: true, enabled: true, used: ua, own: ua, children: [] });
     expect(own.models).toEqual([expect.objectContaining({ key: KEY, tokens: ua })]);
     expect((await c.post("/api/spend", {})).status).toBe(405);
-    expect((await c.post(`/api/sessions/${a}/spend`, {})).status).toBe(405);
+    expect((await c.call(`/api/sessions/${a}/spend`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(405); // (POST sets its limit: Stage 3.4i, tests/spend-limits.test.ts)
     expect((await c.get("/api/sessions/999999/spend")).status).toBe(404);
     // a deleted session: 404 for its own view, its row stays (labelled) in the totals
     expect((await c.post(`/api/sessions/${b}/delete`, {})).status).toBe(200);

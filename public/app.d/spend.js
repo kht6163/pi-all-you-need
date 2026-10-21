@@ -13,12 +13,21 @@
 // The "spend" switch (Settings > Extensions): off, both say so with a way there; what was counted still shows.
 // The open session's new usage (its state's `usage`) loads the tab and the dialog again, at most once a second.
 // The gauge icon is added to the page's sprite here.
-const { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, spendCost, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText } = window.PiaynLib;
+// Token limits (Stage 3.4i; src/features/spend.ts): the header's #spend-chip (built before #sched-chip) shows the open
+// session's limit while one applies (the state's `spend`: its own, the one of the session it works for, or the daily
+// one; "1.2M / 2M", amber from 80 %, red when reached; a click opens the dialog). The dialog sets or removes the session's
+// limit (Set; Raise, prefilled half again, once reached; No limit), the tab the daily limit and whether cache reads
+// count. "/spend 2m" sets the open session's limit, "/spend off" removes it. A field being typed in is never redrawn
+// under the cursor (the loads on focus and on new usage wait). Refused sends show the server's code (err.spend_*).
+const { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, spendCost, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText, parseTokenLimit, limitState, raiseLimit, spendLimitView } = window.PiaynLib;
 let spendOn = null; // the "spend" switch as last seen (null: not known yet)
 let spendSig = ""; // the open session's usage, as last seen (syncSpend)
 let spendTimer = 0;
 const ssp = { days: 1, by: "model", view: null, prices: null, status: null, loading: false, failed: false, seq: 0, pseq: 0, busy: false, msg: null, unmatched: false };
-let spDlg = null; // { opener, sid, view, loading, failed, seq } while the Usage dialog shows
+let spDlg = null; // { opener, sid, view, loading, failed, seq, draft, busy, msg } while the Usage dialog shows
+let spendLimit = null; // the open session's limit as the chip shows it (spendLimitView of its state's `spend`), or null
+let spendLimitSig = ""; // the open session's state `spend`, as last seen
+let sspDailyDraft = null; // the daily limit as typed and not set yet (kept when the tab is drawn again)
 
 // the icon (Lucide's gauge), into the page's sprite once (the tab button in index.html uses it too)
 (() => {
@@ -103,7 +112,7 @@ function spendSeg(label, opts, chosen, key, pick) {
     b.dataset.v = String(v);
     b.append(el("span", "", t(k)));
     setRadio(b, v === chosen);
-    b.disabled = ssp.busy && key === "price";
+    b.disabled = ssp.busy && (key === "price" || key === "cache");
     seg.append(b);
   }
   radioGroup(seg, (b) => pick(b.dataset.v));
@@ -163,7 +172,7 @@ function renderSpendTab() {
       }
       card.append(days);
     }
-    kids.push(card);
+    kids.push(card, spendLimitsCard(v));
     // the rows
     kids.push(spendSeg("spend.by", SPEND_GROUPS.map((g) => [g, GROUP_KEYS[g]]), ssp.by, "by", (g) => pickSpend({ by: g })));
     const list = el("ul", "ssp-rows");
@@ -243,7 +252,7 @@ async function loadSpend(prices = true) {
   ssp.loading = false;
   if (spendTabShown()) renderSpendTab();
 }
-App.settingsPane("spend", { load: () => loadSpend(true) });
+App.settingsPane("spend", { load: () => { if (!spendEditing()) return loadSpend(true); } }); // (focus too: not while a limit is typed)
 async function setPricesOn(on) {
   if (ssp.busy) return;
   ssp.busy = true;
@@ -287,6 +296,181 @@ async function refreshPrices() {
   return ok;
 }
 
+// ---- token limits (Stage 3.4i) ----
+/** A limit field (the dialog's or the tab's) has the focus: what loads on focus or on new usage waits. */
+const spendEditing = () => { const a = document.activeElement; return !!a && (a.id === "spd-limit" || a.id === "ssp-daily"); };
+/** used / limit as a bar (data-pct bucket) and its words, with what a level means (80 %: warn, reached: over). */
+function spendLimitNodes(used, limit, key, levelKeys) {
+  const level = limitState(used, limit), out = [];
+  const bar = el("div", "ssp-bar ssp-lbar"), fill = el("span", "ssp-fill");
+  fill.dataset.pct = String(window.PiaynLib.pctBucket(Math.min(used, limit), limit));
+  bar.dataset.level = level;
+  bar.setAttribute("aria-hidden", "true");
+  bar.append(fill);
+  const p = el("p", "ssp-lline", t(key, { used: fmtTok(used), limit: fmtTok(limit) }));
+  p.title = t(key, { used: spendCount(used), limit: spendCount(limit) });
+  p.dataset.level = level;
+  out.push(p, bar);
+  if (levelKeys && (level === "warn" || level === "over")) { const w = el("p", "ssp-lwarn", t(level === "over" ? "spend.limit.over" : "spend.limit.warn")); w.dataset.level = level; out.push(w); }
+  return out;
+}
+/** A limit field with its label, its draft kept (`draft`), Enter sets it. */
+function spendLimitField(id, labelKey, value, onInput, onEnter, disabled) {
+  const lab = el("label", "field-label", t(labelKey));
+  lab.htmlFor = id;
+  const input = el("input", "input ssp-limit-input");
+  input.id = id;
+  input.type = "text";
+  input.inputMode = "text";
+  input.maxLength = 24;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.placeholder = t("spend.limit.placeholder");
+  input.value = value;
+  input.disabled = !!disabled;
+  input.dataset.sspKey = id;
+  input.addEventListener("input", () => onInput(input.value));
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); onEnter(); } });
+  return [lab, input];
+}
+function spendButton(key, label, cls, run, disabled) {
+  const b = el("button", `btn btn-sm ${cls}`, t(label));
+  b.type = "button";
+  b.dataset.sspKey = key;
+  b.disabled = !!disabled;
+  b.onclick = run;
+  return b;
+}
+
+// the header chip: the open session's limit (the fuller one)
+function spendChipNode() {
+  let b = $("spend-chip");
+  if (b) return b;
+  b = el("button", "pill spend-chip");
+  b.id = "spend-chip";
+  b.type = "button";
+  b.hidden = true;
+  b.setAttribute("aria-haspopup", "dialog");
+  b.append(icon("gauge"), el("span", "spend-chip-text"));
+  b.onclick = () => { if (current) openSpendDialog(current); };
+  $("sched-chip").before(b); // (AGENTS 1c: new header pills before #sched-chip)
+  return b;
+}
+function syncSpendChip() {
+  const b = spendChipNode(), v = current && spendOn !== false ? spendLimit : null;
+  b.hidden = !v;
+  if (!v) return;
+  const txt = t("spend.chip", { used: fmtTok(v.used), limit: fmtTok(v.limit) });
+  if (b.lastChild.textContent !== txt) b.lastChild.textContent = txt;
+  b.dataset.level = v.level;
+  b.dataset.scope = v.scope;
+  const key = v.scope === "daily" ? "spend.chipDaily" : v.of ? "spend.chipParent" : "spend.chipSession";
+  b.title = t(key, { used: spendCount(v.used), limit: spendCount(v.limit) }) + (v.level === "over" ? ` ${t("spend.chipOver")}` : "");
+  b.setAttribute("aria-label", b.title);
+}
+
+// the dialog's limit: the session's own (Set / Raise / No limit), the session it works for, today's
+function spendLimitSection(d) {
+  const v = d.view, sec = el("section", "spd-limit");
+  sec.append(el("h3", "spd-h", t("spend.limit.title")), el("p", "field-hint", t("spend.limit.lede")));
+  const own = v.limit, over = !!own && v.limitUsed >= own;
+  if (own) sec.append(...spendLimitNodes(v.limitUsed, own, "spend.limit.used", true));
+  else sec.append(el("p", "field-hint ssp-lnone", t("spend.limit.none")));
+  const ls = v.limits.session;
+  if (ls && ls.of && ls.of !== d.sid) {
+    // its limit is raised there (this dialog's field sets this session's own): that session's Usage, in place of this one
+    sec.append(...spendLimitNodes(ls.used, ls.limit, "spend.limit.parent", false));
+    const go = el("div", "ssp-actions spd-lactions");
+    go.append(spendButton("dlg-parent", "spend.limit.openParent", "btn-outline", () => { const { opener } = d; openSpendDialog(ls.of); if (spDlg && spDlg !== d) spDlg.opener = opener; }, false));
+    sec.append(go);
+  }
+  if (v.limits.daily) sec.append(...spendLimitNodes(v.limits.daily.used, v.limits.daily.limit, "spend.limit.daily", false));
+  const value = d.draft !== null ? d.draft : over ? fmtTok(raiseLimit(own, v.limitUsed)) : "";
+  sec.append(...spendLimitField("spd-limit", "spend.limit.field", value, (x) => { d.draft = x; }, () => void setSessionLimit(d, "set"), d.busy));
+  const row = el("div", "ssp-actions spd-lactions");
+  row.append(spendButton("dlg-set", over ? "spend.limit.raise" : "spend.limit.set", "btn-primary", () => void setSessionLimit(d, "set"), d.busy));
+  if (own) row.append(spendButton("dlg-none", "spend.limit.remove", "btn-outline", () => void setSessionLimit(d, "none"), d.busy));
+  sec.append(row);
+  const m = el("p", `pv-meta spd-lmsg ${d.msg ? d.msg.kind : ""}`.trim(), d.msg ? d.msg.fn() : "");
+  m.setAttribute("role", "status");
+  m.hidden = !d.msg;
+  sec.append(m);
+  return sec;
+}
+/** Set (the field's number) or remove ("none") the dialog's session's limit. */
+async function setSessionLimit(d, how) {
+  if (d.busy || spDlg !== d) return;
+  const typed = $("spd-limit") ? $("spd-limit").value : d.draft || "";
+  const n = how === "none" ? null : parseTokenLimit(typed);
+  if (how !== "none" && n === null) { d.msg = { fn: () => t("spend.limit.bad"), kind: "error" }; renderSpendDialog(); $("spd-limit")?.focus(); return; }
+  d.busy = true;
+  d.msg = null;
+  renderSpendDialog();
+  try {
+    const r = await api(`/api/sessions/${encodeURIComponent(d.sid)}/spend`, { method: "POST", body: JSON.stringify({ limit: n }) });
+    if (spDlg !== d) return;
+    d.view = spendSessionView(r);
+    d.draft = null;
+    d.msg = { fn: () => (n === null ? t("spend.limit.removed") : t("spend.limit.saved", { limit: n })), kind: "ok" };
+  } catch (err) {
+    if (spDlg !== d) return;
+    if (err.message === "unauthorized" && !err.code) { d.busy = false; return; }
+    d.msg = { fn: () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("spend.saveFailed")), kind: "error" };
+  }
+  d.busy = false;
+  renderSpendDialog();
+  ($("spd-limit") || $("spd-close")).focus();
+}
+
+// the tab's limits card: the daily limit and whether cache reads count
+function spendLimitsCard(v) {
+  const card = el("section", "card st-card ssp-limits");
+  const h = el("h3", "card-title", t("spend.daily.title"));
+  h.id = "ssp-limits-h";
+  card.setAttribute("aria-labelledby", h.id);
+  card.append(h, el("p", "field-hint", t("spend.daily.lede")));
+  const daily = v.limits.daily;
+  if (daily) card.append(...spendLimitNodes(v.limits.todayUsed, daily, "spend.daily.used", true));
+  else card.append(el("p", "field-hint ssp-lnone", t("spend.daily.none")));
+  const over = !!daily && v.limits.todayUsed >= daily;
+  const value = sspDailyDraft !== null ? sspDailyDraft : over ? fmtTok(raiseLimit(daily, v.limits.todayUsed)) : "";
+  card.append(...spendLimitField("ssp-daily", "spend.daily.field", value, (x) => { sspDailyDraft = x; }, () => void setDailyLimit("set"), ssp.busy));
+  const row = el("div", "ssp-actions");
+  row.append(spendButton("daily-set", over ? "spend.limit.raise" : "spend.limit.set", "btn-primary", () => void setDailyLimit("set"), ssp.busy));
+  if (daily) row.append(spendButton("daily-none", "spend.limit.remove", "btn-outline", () => void setDailyLimit("none"), ssp.busy));
+  card.append(row);
+  card.append(el("p", "field-label ssp-cache-label", t("spend.cacheReads")));
+  card.append(spendSeg("spend.cacheReads", [["count", "spend.cacheReads.count"], ["exclude", "spend.cacheReads.exclude"]], v.settings.cacheReads, "cache", (x) => void postSpendSettings({ cacheReads: x }, () => t("spend.cacheReads.saved"), "cache-" + x)));
+  card.append(el("p", "field-hint", t("spend.cacheReads.hint")));
+  return card;
+}
+function setDailyLimit(how) {
+  const typed = $("ssp-daily") ? $("ssp-daily").value : sspDailyDraft || "";
+  const n = how === "none" ? null : parseTokenLimit(typed);
+  if (how !== "none" && n === null) { setSpendMsg(() => t("spend.limit.bad"), "error"); $("ssp-daily")?.focus(); return; }
+  return postSpendSettings({ daily: n }, () => (n === null ? t("spend.daily.removed") : t("spend.daily.saved", { limit: n })), "ssp-daily", true);
+}
+/** POST /api/spend/settings: the answer is the tab's numbers (the chosen range and grouping); `focus`: what has it after. */
+async function postSpendSettings(body, okText, focus, clearDraft) {
+  if (ssp.busy) return;
+  ssp.busy = true;
+  setSpendMsg(null);
+  renderSpendTab();
+  try {
+    const r = await api(`/api/spend/settings?days=${ssp.days}&by=${encodeURIComponent(ssp.by)}`, { method: "POST", body: JSON.stringify(body) });
+    ssp.seq++; // (a load running meanwhile is older than this answer)
+    ssp.view = spendView(r);
+    spendOn = ssp.view.enabled;
+    if (clearDraft) sspDailyDraft = null;
+    setSpendMsg(okText, "ok");
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return void (ssp.busy = false);
+    setSpendMsg(() => (err.code ? requestErrorText(err.code, err.message, err.params) : t("spend.saveFailed")), "error");
+  }
+  ssp.busy = false;
+  if (spendTabShown()) { renderSpendTab(); $("ssp-body").querySelector(`[data-ssp-key="${CSS.escape(focus)}"]`)?.focus(); }
+}
+
 // the Usage dialog
 function buildSpendDialog() {
   const box = el("div", "confirm spend-dialog");
@@ -318,7 +502,7 @@ function buildSpendDialog() {
     if (!spDlg || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSpendDialog(true); return; }
     if (e.key === "Tab") { // the focus stays in the panel
-      const stops = [...panel.querySelectorAll("button:not([disabled]), a[href], summary")];
+      const stops = [...panel.querySelectorAll("button:not([disabled]), a[href], summary, input:not([disabled])")];
       if (!stops.length) return;
       const i = stops.indexOf(document.activeElement);
       if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
@@ -349,6 +533,7 @@ function renderSpendDialog() {
     if (spendOn === false || !v.enabled) kids.push(...spendOffNodes("spend.offSession", "dlg-ext"));
     kids.push(...spendTotalsNodes({ ...v.totals, tokens: v.used }));
     if (v.own !== v.used) kids.push(el("p", "field-hint", t("spend.ownAndSub", { own: fmtTok(v.own), sub: fmtTok(v.used - v.own) })));
+    kids.push(spendLimitSection(d));
     if (v.models.length) {
       kids.push(el("h3", "spd-h", t("spend.by.model")));
       const list = el("ul", "ssp-rows");
@@ -392,7 +577,7 @@ async function spdLoad() {
     d.failed = false;
   } catch (err) { if (err.message === "unauthorized" || spDlg !== d || seq !== d.seq) return; d.failed = !d.view; }
   d.loading = false;
-  renderSpendDialog();
+  if (!spendEditing()) renderSpendDialog(); // (a limit being typed: drawn after it is set)
 }
 /** Opens the Usage dialog for session `sid` (the focus goes back to where it was opened from on close). */
 function openSpendDialog(sid) {
@@ -401,7 +586,7 @@ function openSpendDialog(sid) {
   App.closeOverlays("open:overlay");
   const a = document.activeElement;
   if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  spDlg = { opener: a && a !== document.body ? a : null, sid, view: null, loading: true, failed: false, seq: 0 };
+  spDlg = { opener: a && a !== document.body ? a : null, sid, view: null, loading: true, failed: false, seq: 0, draft: null, busy: false, msg: null };
   renderSpendDialog();
   $("spend-dialog").hidden = false;
   backStack.open("spend", () => closeSpendDialog(true));
@@ -422,8 +607,19 @@ function closeSpendDialog(refocus) {
   if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
 App.overlay("spend", { close: () => closeSpendDialog(false), closeOn: { login: 75, hashchange: 35, "open:overlay": 25, "open:menu": 25, "open:launcher": 45, "open:settings": 55, settings: 45 } });
-/** "/spend" (Stage 3.4h): the open session's Usage dialog. */
-App.command("spend", async (arg, sid) => { openSpendDialog(sid); });
+/**
+ * "/spend" (Stage 3.4h): the open session's Usage dialog. Stage 3.4i: "/spend 2m" sets its token limit, "/spend off"
+ * removes it (a failed request throws: cmd.failed with the server's reason); anything else says how.
+ */
+App.command("spend", async (arg, sid) => {
+  const a = String(arg || "").trim();
+  if (!a) { openSpendDialog(sid); return; }
+  const off = /^(off|none)$/i.test(a), n = off ? null : parseTokenLimit(a);
+  if (!off && n === null) return () => t("spend.cmdUsage");
+  await api(`/api/sessions/${encodeURIComponent(sid)}/spend`, { method: "POST", body: JSON.stringify({ limit: n }) });
+  notice(() => (n === null ? t("spend.limit.removed") : t("spend.limit.saved", { limit: n })), "info");
+  if (spDlg && spDlg.sid === sid) void spdLoad();
+});
 App.on("sessionMenu", (menu, s) => menu.item({ act: "spend", icon: "gauge", label: "spend.menu", hidden: spendOn === false, run: (s) => openSpendDialog(s.id) }), 75); // any session's (its lifetime usage)
 App.on("launcher", (L) => { if (current && spendOn !== false) L.act(t("spend.launcher"), "gauge", () => { leaveSettings(); openSpendDialog(current); }, { keywords: "spend usage tokens cost price budget" }); }, 75); // (Settings > Spend: the launcher lists every tab itself)
 
@@ -432,6 +628,16 @@ App.on("launcher", (L) => { if (current && spendOn !== false) L.act(t("spend.lau
  * it shows this session) load again, at most once a second. Stage 3.4i adds the limit chip here.
  */
 function syncSpend(state) {
+  // the limit chip (Stage 3.4i): the state's `spend` while a limit applies; the dialog of this session follows it
+  const sp = current && state && state.spend ? state.spend : null;
+  const lsig = sp ? `${current}:${JSON.stringify(sp)}` : "";
+  if (lsig !== spendLimitSig) {
+    const was = spendLimitSig;
+    spendLimitSig = lsig;
+    spendLimit = spendLimitView(sp);
+    syncSpendChip();
+    if (was && spDlg && spDlg.sid === current && !spDlg.busy) void spdLoad();
+  }
   const u = current && state && state.usage;
   const sig = u ? `${current}:${u.input | 0}:${u.output | 0}:${u.cacheRead | 0}:${u.cacheWrite | 0}` : "";
   const grew = !!sig && !!spendSig && sig !== spendSig && sig.split(":")[0] === spendSig.split(":")[0];
@@ -439,14 +645,19 @@ function syncSpend(state) {
   if (!grew || spendTimer) return;
   spendTimer = setTimeout(() => {
     spendTimer = 0;
-    if (spendTabShown() && !ssp.busy) void loadSpend(false);
+    if (spendTabShown() && !ssp.busy && !spendEditing()) void loadSpend(false);
     if (spDlg && spDlg.sid === current) void spdLoad();
   }, 1000);
 }
 App.on("state", syncSpend, 195);
-App.on("sessionOpen", (id) => { spendSig = ""; if (spDlg && spDlg.sid !== id) closeSpendDialog(false); }, 205);
-App.on("sessionClose", (id) => { spendSig = ""; if (spDlg && spDlg.sid === id) closeSpendDialog(false); }, 165);
-App.on("relocalize", () => { labelSpendDialog(); renderSpendDialog(); if (spendTabShown()) renderSpendTab(); }, 285);
+/** Another session opens (or the open one closes): its usage and limit are not known until its state comes. */
+function spendForget() { spendSig = ""; spendLimitSig = ""; spendLimit = null; syncSpendChip(); }
+function spendOpened(id) { spendForget(); if (spDlg && spDlg.sid !== id) closeSpendDialog(false); }
+function spendClosed(id) { spendForget(); if (spDlg && spDlg.sid === id) closeSpendDialog(false); }
+function spendRelocalized() { labelSpendDialog(); renderSpendDialog(); if (spendTabShown()) renderSpendTab(); syncSpendChip(); }
+App.on("sessionOpen", spendOpened, 205);
+App.on("sessionClose", spendClosed, 165);
+App.on("relocalize", spendRelocalized, 285);
 /**
  * The "spend" switch from a list of switches ({extensions: [{id, on}]}: the event's or GET /api/extensions'): the menu
  * entry and the launcher follow; the tab and the dialog, when they show, load again (the price list's status follows the
@@ -457,6 +668,7 @@ function takeSpendSwitch(body) {
   if (!x || typeof x.on !== "boolean" || x.on === spendOn) return;
   const was = spendOn;
   spendOn = x.on;
+  syncSpendChip();
   if (was === null) return;
   if (spendTabShown()) void loadSpend(true);
   if (spDlg) void spdLoad();

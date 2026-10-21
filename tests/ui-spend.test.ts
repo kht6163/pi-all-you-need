@@ -18,7 +18,7 @@ const UI = loadLib();
 const app = appSource();
 const frag = publicSource("app.d/spend.js");
 const libFrag = publicSource("lib.d/spend.js");
-const CODES = ["prices_off", "prices_busy", "prices_bad_body"];
+const CODES = ["prices_off", "prices_busy", "prices_bad_body", "spend_session_limit", "spend_daily_limit", "spend_bad_limit"];
 
 describe("lib.d/spend.js", () => {
   test("fmtEst: ≈$ with cents, <$0.01 below a cent, grouping from $1,000, nothing for 0 (never \"$0\")", () => {
@@ -113,18 +113,75 @@ describe("lib.d/spend.js", () => {
     });
   });
 
-  test("the tab (before general), the command (no argument yet, needs a session), the error codes' texts", () => {
+  test("the tab (before general), the command (an argument since Stage 3.4i, needs a session), the error codes' texts", () => {
     expect(missingFrom(UI.SETTINGS_TABS, ["memory", "spend", "general"])).toEqual([]);
-    expect(UI.COMMANDS.find((c: any) => c.name === "spend")).toMatchObject({ name: "spend", session: true });
-    expect(UI.COMMANDS.find((c: any) => c.name === "spend").args).toBeFalsy();
+    expect(UI.COMMANDS.find((c: any) => c.name === "spend")).toMatchObject({ name: "spend", session: true, args: true });
+    expect([UI.parseCommand("/spend")?.arg, UI.parseCommand("/spend 2m")?.arg, UI.parseCommand("/spend off")?.arg]).toEqual(["", "2m", "off"]);
     withLocale("en", () => { for (const code of CODES) expect([code, UI.requestErrorText(code, "server text")]).toEqual([code, I18N.t(`err.${code}`)]); });
+  });
+});
+
+describe("token limits (Stage 3.4i)", () => {
+  test("parseTokenLimit: k / m / b, separators, whole tokens 1..1e12; anything else null", () => {
+    expect(["2m", "1.5M", "500k", "1,500,000", "2 000 000", "7", " 3K ", "1000b", "1.0004k"].map((x) => UI.parseTokenLimit(x))).toEqual([2e6, 1.5e6, 5e5, 1.5e6, 2e6, 7, 3000, 1e12, 1000]);
+    for (const bad of ["", "0", "-5", "2x", "1e9", "1001b", "0.4", "m", "1.2.3k", null, undefined, "9".repeat(30)]) expect([bad, UI.parseTokenLimit(bad)]).toEqual([bad, null]);
+  });
+  test("limitState (80 %: warn, at the limit: over), raiseLimit (half again, two digits), spendLimitView (the fuller of the two)", () => {
+    expect([UI.limitState(0, 100), UI.limitState(79, 100), UI.limitState(80, 100), UI.limitState(100, 100), UI.limitState(250, 100), UI.limitState(5, 0)]).toEqual(["ok", "ok", "warn", "over", "over", "none"]);
+    expect([UI.raiseLimit(2_000_000, 2_100_000), UI.raiseLimit(1000, 0), UI.raiseLimit(1234, 0), UI.raiseLimit(1, 1543), UI.raiseLimit(0, 0), UI.raiseLimit(1e12, 1e12)]).toEqual([3_200_000, 1500, 1900, 2400, 0, 1e12]);
+    expect(UI.spendLimitView({ used: 900, limit: 1000, daily: { used: 10, limit: 100 } })).toEqual({ scope: "session", used: 900, limit: 1000, level: "warn", pct: 90 });
+    expect(UI.spendLimitView({ used: 1, limit: 1000, of: "12", daily: { used: 100, limit: 100 } })).toEqual({ scope: "daily", used: 100, limit: 100, level: "over", pct: 100 });
+    expect(UI.spendLimitView({ used: 5, limit: 10, of: "12" })).toMatchObject({ scope: "session", of: "12", level: "ok" });
+    expect(UI.spendLimitView({ used: 5, limit: 10, of: "x<" })).not.toHaveProperty("of");
+    for (const v of [null, undefined, {}, { used: 5 }, { daily: { used: 1 } }, "x"]) expect(UI.spendLimitView(v)).toBeNull();
+  });
+  test("the views carry the limits: GET /api/spend's daily limit and setting, a session's own limit and what applies to it", () => {
+    expect(UI.spendView({ limits: { daily: 5000, todayUsed: 12 }, settings: { cacheReads: "exclude" } })).toMatchObject({ limits: { daily: 5000, todayUsed: 12 }, settings: { cacheReads: "exclude" } });
+    expect(UI.spendView({ limits: { daily: null }, settings: { cacheReads: "x" } })).toMatchObject({ limits: { daily: 0, todayUsed: 0 }, settings: { cacheReads: "count" } });
+    const v = UI.spendSessionView({ used: 9, limit: 10, limitUsed: 9, limits: { session: { of: "4", used: 30, limit: 20 }, daily: { used: 1, limit: "x" } } });
+    expect([v.limit, v.limitUsed, v.limits]).toEqual([10, 9, { session: { of: "4", used: 30, limit: 20 } }]);
+    expect(UI.spendSessionView({}).limits).toEqual({});
+  });
+  test("the page: the chip before #sched-chip, from the state's `spend`; the dialog's and the tab's fields; /spend <n> | off; no redraw while typing", () => {
+    const chip = fnBody(app, "spendChipNode");
+    for (const x of ['$("sched-chip").before(b);', 'b.setAttribute("aria-haspopup", "dialog");', 'openSpendDialog(current)']) expect([x, chip.includes(x)]).toEqual([x, true]);
+    const sync = fnBody(app, "syncSpendChip");
+    for (const x of ["b.hidden = !v;", "spendOn !== false", "b.dataset.level = v.level;", 'b.setAttribute("aria-label", b.title);']) expect([x, sync.includes(x)]).toEqual([x, true]);
+    expect(fnBody(app, "syncSpend")).toContain("spendLimit = spendLimitView(sp);");
+    for (const f of ["spendOpened", "spendClosed"]) expect(fnBody(app, f)).toContain("spendForget();");
+    expect(fnBody(app, "spendRelocalized")).toContain("syncSpendChip();");
+    const sec = fnBody(app, "spendLimitSection");
+    for (const x of ['"spend.limit.raise"', '"dlg-none"', "raiseLimit(own, v.limitUsed)", '"spend.limit.parent"', '"spend.limit.daily"', '"dlg-parent"', "openSpendDialog(ls.of)"]) expect([x, sec.includes(x)]).toEqual([x, true]);
+    expect(fnBody(app, "setSessionLimit")).toContain("JSON.stringify({ limit: n })");
+    const card = fnBody(app, "spendLimitsCard");
+    for (const x of ['"ssp-daily"', '"daily-none"', '"cache"', "sspDailyDraft"]) expect([x, card.includes(x)]).toEqual([x, true]);
+    expect(fnBody(app, "postSpendSettings")).toContain("/api/spend/settings?days=");
+    // a field being typed in: the loads on focus, on new usage and the dialog's reload do not redraw it
+    expect(frag).toContain('\nconst spendEditing = () => { const a = document.activeElement; return !!a && (a.id === "spd-limit" || a.id === "ssp-daily"); };\n');
+    expect(fnBody(app, "syncSpend")).toContain("!spendEditing()");
+    expect(fnBody(app, "spdLoad")).toContain("if (!spendEditing()) renderSpendDialog();");
+    // the refusals' codes have their texts; the CSS of the levels
+    const css = cssSource();
+    for (const sel of [".spend-chip[data-level=warn]{", ".spend-chip[data-level=over]{", ".ssp-lbar[data-level=over] .ssp-fill{", ".ssp-limit-input{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+  });
+  test("/spend runs: no argument opens the dialog, \"off\" removes, a number sets, anything else says how", async () => {
+    const calls: unknown[] = [];
+    const run = new Function("api", "openSpendDialog", "notice", "t", "parseTokenLimit", "spendCount", "spDlg", "spdLoad", `${commandRunner(app, "spend")!.replace(/^App\.command\("spend", /, "return (").replace(/\);$/, ");")}`)(
+      async (path: string, o: any) => { calls.push([path, JSON.parse(o.body)]); return {}; }, (sid: string) => calls.push(["open", sid]), (f: () => string) => calls.push(["notice", f()]),
+      (k: string, p?: any) => (p ? `${k}:${JSON.stringify(p)}` : k), UI.parseTokenLimit, String, null, () => {});
+    expect(await run("", "7")).toBeUndefined();
+    await run("off", "7");
+    await run("2m", "7");
+    const how = await run("lots", "7");
+    expect([typeof how, how()]).toEqual(["function", "spend.cmdUsage"]);
+    expect(calls).toEqual([["open", "7"], ["/api/sessions/7/spend", { limit: null }], ["notice", "spend.limit.removed"], ["/api/sessions/7/spend", { limit: 2_000_000 }], ["notice", 'spend.limit.saved:{"limit":2000000}']]);
   });
 });
 
 describe("the page", () => {
   test("every language has the texts, with the same placeholders as English; every key the fragments use exists", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(dicts.en!).filter((k) => /^(spend\.|err\.prices_|settings\.spend|cmd\.spend|ext\.spend\.)/.test(k));
+    const keys = Object.keys(dicts.en!).filter((k) => /^(spend\.|err\.prices_|err\.spend_|note\.spend_|settings\.spend|cmd\.spend|ext\.spend\.)/.test(k));
     for (const k of [...CODES.map((c) => `err.${c}`), "settings.spend", "settings.spend.lede", "cmd.spend", "ext.spend.title", "ext.spend.desc"]) expect([k, keys.includes(k)]).toEqual([k, true]);
     const used = [...`${frag}\n${libFrag}`.matchAll(/t\("(spend\.[\w.-]+)"/g)].map((m) => m[1]!);
     expect(used.length).toBeGreaterThan(40);
@@ -142,17 +199,17 @@ describe("the page", () => {
   });
 
   test("registrations: the track's orders (ending in 5), the dialog an overlay, /spend, the menu entry, the pane, the switch's events", () => {
-    const mine: [string, string, number][] = [["state", "syncSpend", 195], ["sessionOpen", '(id) => { spendSig = ""; if (spDlg && spDlg.sid !== id) closeSpendDialog(false); }', 205],
-      ["sessionClose", '(id) => { spendSig = ""; if (spDlg && spDlg.sid === id) closeSpendDialog(false); }', 165], ["relocalize", "() => { labelSpendDialog(); renderSpendDialog(); if (spendTabShown()) renderSpendTab(); }", 285]];
+    const mine: [string, string, number][] = [["state", "syncSpend", 195], ["sessionOpen", "spendOpened", 205], ["sessionClose", "spendClosed", 165], ["relocalize", "spendRelocalized", 285]];
     for (const [hook, fn, order] of mine) expect([hook, hooks(app, hook).find((x) => x.fn === fn)?.order]).toEqual([hook, order]);
     for (const hook of ["launcher", "sessionMenu"]) expect([hook, hooks(frag, hook).map((h) => h.order)]).toEqual([hook, [75]]);
     expect(menuEntry(app, "sessionMenu", "spend")).toBe('(menu, s) => menu.item({ act: "spend", icon: "gauge", label: "spend.menu", hidden: spendOn === false, run: (s) => openSpendDialog(s.id) })');
     expect(hooks(frag, "launcher")[0]!.fn).toContain("openSpendDialog(current)");
     const ov = overlayRegs(app).find((o) => o.name === "spend");
     expect(ov).toMatchObject({ close: "() => closeSpendDialog(false)", closeOn: { login: 75, hashchange: 35, "open:overlay": 25, "open:menu": 25, "open:launcher": 45, "open:settings": 55, settings: 45 } });
-    expect(commandRunner(app, "spend")).toBe('App.command("spend", async (arg, sid) => { openSpendDialog(sid); });');
+    const cmd = commandRunner(app, "spend")!;
+    for (const s of ["if (!a) { openSpendDialog(sid); return; }", "if (!off && n === null) return () => t(\"spend.cmdUsage\");", "body: JSON.stringify({ limit: n })"]) expect([s, cmd.includes(s)]).toEqual([s, true]);
     expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["extensions", "onSpendSwitch", "both", 115], ["open", "loadSpendSwitch", "both", 125]]);
-    expect(frag).toContain('\nApp.settingsPane("spend", { load: () => loadSpend(true) });\n');
+    expect(frag).toContain('\nApp.settingsPane("spend", { load: () => { if (!spendEditing()) return loadSpend(true); } });');
     // opening: the menus close, Back closes it, the page behind goes inert; closing undoes both; Esc and Tab
     const open = fnBody(app, "openSpendDialog");
     for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("spend", () => closeSpendDialog(true));', '$("app").inert = true;']) expect([s, open.includes(s)]).toEqual([s, true]);
@@ -171,6 +228,7 @@ describe("the page", () => {
     let where = ["session", "general"];
     const run = (api: (p: string) => Promise<any>) => (...deps: unknown[]) => new Function("api", "spendTabShown", "loadSpend", "spdLoad", "spDlgOpen", "where", `
       let spendOn = null, spDlg = spDlgOpen ? {} : null;
+      const syncSpendChip = () => {};
       const [page, settingsTab] = where;
       ${fnBody(app, "takeSpendSwitch")}
 }

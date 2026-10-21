@@ -2,15 +2,17 @@
 // Spend (Stage 3.4h; the ledger 3.4g src/spend.ts, the prices 3.4f src/prices.ts; docs/spend.md): the Settings > Spend
 // tab, its error codes, the "/spend" command's entry, and the pure helpers public/app.d/spend.js renders with. Tokens are
 // the measure; a dollar figure is an estimate at list prices ("≈$"), shown only where the cost is known, and "—" where
-// the model's price is unknown. Costs come from the server as integer micro-dollars.
+// the model's price is unknown. Costs come from the server as integer micro-dollars. Stage 3.4i: token limits (a session's,
+// today's): "/spend <tokens>|off", their refusal codes, and the helpers the header chip, the dialog and the tab use.
 (function (root) {
   const api = root.PiaynLib;
   const I18N = () => root.PiaynI18n;
   const t = (key, params) => (I18N() ? I18N().t(key, params) : key);
   const has = (key) => !!(I18N() && I18N().has(key));
   api.registerSettingsTab("spend");
-  api.registerCommand({ name: "spend", session: true }); // its runner: App.command("spend", …) in app.d/spend.js (opens the Usage dialog; 3.4i: an argument)
+  api.registerCommand({ name: "spend", args: true, session: true }); // its runner: App.command("spend", …) in app.d/spend.js (the Usage dialog; "<tokens>" / "off": the session's limit, Stage 3.4i)
   api.registerErrors({ prices_off: "err.prices_off", prices_busy: "err.prices_busy", prices_bad_body: "err.prices_bad_body" });
+  api.registerErrors({ spend_session_limit: "err.spend_session_limit", spend_daily_limit: "err.spend_daily_limit", spend_bad_limit: "err.spend_bad_limit" }); // (Stage 3.4i)
 
   /** The ranges (days: 1 today, 7, 30, 0 everything kept) and groupings GET /api/spend takes, in the tab's order. */
   const SPEND_RANGES = [1, 7, 30, 0];
@@ -97,6 +99,9 @@
     return {
       enabled: b.enabled !== false, loaded: b.loaded !== false, days, by, from: s0(range.from, 10), to: s0(range.to, 10), since: n0(b.since),
       totals: nums(b.totals), rows, series, before, prices: b.prices && typeof b.prices === "object" ? b.prices : null,
+      // Stage 3.4i: the daily limit (0: none) and today's tokens toward it; whether cache reads count
+      limits: { daily: n0(b.limits && b.limits.daily), todayUsed: n0(b.limits && b.limits.todayUsed) },
+      settings: { cacheReads: b.settings && b.settings.cacheReads === "exclude" ? "exclude" : "count" },
     };
   }
   /** GET /api/sessions/<id>/spend as the Usage dialog shows it: {enabled, used, own, totals (by model, summed), models, children, more}. */
@@ -107,7 +112,13 @@
     for (const r of models) for (const k of Object.keys(totals)) totals[k] += r[k];
     const children = (Array.isArray(b.children) ? b.children : []).filter((c) => c && typeof c.id === "string").slice(0, 50)
       .map((c) => ({ id: s0(c.id, 40), name: s0(c.name, 200), tokens: n0(c.tokens), ...(c.deleted === true ? { deleted: true } : {}) }));
-    return { enabled: b.enabled !== false, used: n0(b.used), own: n0(b.own), totals, models, children, more: n0(b.moreChildren) };
+    // Stage 3.4i: its own limit (0: none) and its tokens toward it; the limits that apply to it ({session?: {of, used,
+    // limit}, daily?: {used, limit}})
+    const L = b.limits && typeof b.limits === "object" ? b.limits : {};
+    const ul = (x) => (x && typeof x === "object" && n0(x.limit) ? { used: n0(x.used), limit: n0(x.limit) } : null);
+    const ls = ul(L.session), ld = ul(L.daily);
+    const limits = { ...(ls ? { session: { ...ls, ...(typeof L.session.of === "string" ? { of: s0(L.session.of, 40) } : {}) } } : {}), ...(ld ? { daily: ld } : {}) };
+    return { enabled: b.enabled !== false, used: n0(b.used), own: n0(b.own), totals, models, children, more: n0(b.moreChildren), limit: n0(b.limit), limitUsed: n0(b.limitUsed), limits };
   }
   /**
    * The price list's status lines (GET /api/spend's or /api/prices' `status`), as [{key, params}], and whether Refresh
@@ -154,5 +165,50 @@
     if (p && p.src === "none") return t("spend.priceNone");
     return cost && cost.kind === "none" ? t("spend.priceNone") : t("spend.priceUnlisted");
   }
+
+  // ---- token limits (Stage 3.4i) ----
+  /** The largest limit the server takes (src/spend.ts MAX_LIMIT). */
+  const SPEND_MAX_LIMIT = 1e12;
+  const MULT = { "": 1, k: 1e3, m: 1e6, b: 1e9 };
+  /**
+   * A typed token limit: "2m", "1.5M", "500k", "1,500,000", "2 000 000" -> a whole number of tokens 1..1e12, else null
+   * (also for "0", "-5", "2x", "1e9").
+   */
+  function parseTokenLimit(text) {
+    const s = String(text ?? "").trim().toLowerCase().replace(/[\s,_']/g, "");
+    const m = /^(\d+(?:\.\d+)?)([kmb]?)$/.exec(s);
+    if (!m || s.length > 20) return null;
+    const n = Math.round(Number(m[1]) * MULT[m[2]]);
+    return Number.isSafeInteger(n) && n >= 1 && n <= SPEND_MAX_LIMIT ? n : null;
+  }
+  /** "ok" below 80 %, "warn" from 80 %, "over" at the limit; "none" without a limit. */
+  function limitState(used, limit) {
+    const u = n0(used), l = n0(limit);
+    if (!l) return "none";
+    if (u >= l) return "over";
+    return u >= 0.8 * l ? "warn" : "ok";
+  }
+  /** What a raise suggests: half again of what was the limit (or of the use past it), rounded up to two digits. */
+  function raiseLimit(limit, used) {
+    const base = Math.max(n0(limit), n0(used));
+    if (!base) return 0;
+    const want = base * 1.5, step = Math.pow(10, Math.max(0, Math.floor(Math.log10(want)) - 1));
+    return Math.min(SPEND_MAX_LIMIT, Math.ceil(want / step) * step);
+  }
+  /**
+   * The session state's `spend` ({used?, limit?, of?, daily?: {used, limit}}, src/features/spend.ts) as the header chip
+   * shows it: the fuller of the two limits {scope: "session" | "daily", used, limit, of?, level (limitState), pct}, or null.
+   */
+  function spendLimitView(sp) {
+    if (!sp || typeof sp !== "object") return null;
+    const all = [];
+    if (n0(sp.limit)) all.push({ scope: "session", used: n0(sp.used), limit: n0(sp.limit), ...(typeof sp.of === "string" && /^\d{1,20}$/.test(sp.of) ? { of: sp.of } : {}) });
+    if (sp.daily && typeof sp.daily === "object" && n0(sp.daily.limit)) all.push({ scope: "daily", used: n0(sp.daily.used), limit: n0(sp.daily.limit) });
+    if (!all.length) return null;
+    const v = all.reduce((a, b) => (b.used / b.limit > a.used / a.limit ? b : a));
+    return { ...v, level: limitState(v.used, v.limit), pct: pctBucket(Math.min(v.used, v.limit), v.limit) };
+  }
+  Object.assign(api, { SPEND_MAX_LIMIT, parseTokenLimit, limitState, raiseLimit, spendLimitView });
+
   Object.assign(api, { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, spendCost, pctBucket, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText });
 })(typeof window !== "undefined" ? window : globalThis);

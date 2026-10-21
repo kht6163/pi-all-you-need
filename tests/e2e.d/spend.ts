@@ -8,6 +8,11 @@
 // and the launcher's (the switch is read when the stream opens), and switched back on (the module leaves it on, its
 // default, as it found it) the entry shows again at once. Refusals (prices_off on Refresh) are tested in tests/ui-spend.test.ts
 // and the server's own tests, not from the page (a 4xx there is a console error).
+// Stage 3.4i (token limits): in the Usage dialog a tiny session limit (Set) makes the header's #spend-chip show "over",
+// the dialog offers Raise (prefilled) and No limit; "/spend 2m" and "/spend off" from the composer; in Settings > Spend
+// the daily limit (Set, the chip's daily scope, No limit) and the cache-read setting (Don't count, Count); at 390 px
+// the chip fits the header. A refused send (409) is not made from the page (tests/spend-limits.test.ts); the module
+// leaves no limit and cache reads counted (the defaults) behind.
 import { expect } from "bun:test";
 import { freshSession, layers, menuActs, submit, type E2EStep } from "../helpers/e2e.ts";
 
@@ -126,6 +131,113 @@ export default [
       expect(await page.eval<boolean>(usage)).toBe(true);
       const ext = ((await (await fetch(`${ctx.fragSrv.base}/api/extensions`)).json()) as any).extensions.find((e: any) => e.id === "spend");
       expect([ext.on, ext.set]).toEqual([true, false]);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "spend (Stage 3.4i): a session's token limit in the Usage dialog and the header chip; /spend 2m and off; the daily limit and cache reads in Settings > Spend",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const base = ctx.fragSrv.base;
+      const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
+      const lim = await freshSession(ctx);
+      try {
+        await submit(page, "spend e2e: limits");
+        for (let end = Date.now() + 15_000; Date.now() < end;) {
+          if (((await (await fetch(`${base}/api/sessions/${lim}/spend`)).json()) as any).used > 0) break;
+          await Bun.sleep(20);
+        }
+        const chip = `(() => { const b = document.getElementById("spend-chip"); return b && !b.hidden && b.getClientRects().length > 0 ? b.dataset.scope + ":" + b.dataset.level : ""; })()`;
+        expect(await page.eval(chip)).toBe("");
+        // the dialog: Set a tiny limit -> the chip is "over", the button is Raise with a value prefilled
+        await submit(page, "/spend");
+        await page.until(`${visible("spend-dialog")} && !!document.getElementById("spd-limit")`, "the dialog's limit field");
+        await page.eval(`(() => { const i = document.getElementById("spd-limit"); i.focus(); i.value = "1"; i.dispatchEvent(new Event("input")); })()`);
+        await page.eval(`document.querySelector('#spd-body [data-ssp-key="dlg-set"]').click()`);
+        await page.until(`${chip} === "session:over" && document.querySelector('#spd-body [data-ssp-key="dlg-set"]').textContent === PiaynI18n.t("spend.limit.raise") && document.getElementById("spd-limit").value !== "" && !!document.querySelector('#spd-body [data-ssp-key="dlg-none"]')`, "over: the chip, Raise prefilled");
+        expect(await page.eval(`document.querySelector("#spd-body .spd-lmsg").textContent`)).toBe(await page.eval(`PiaynI18n.t("spend.limit.saved", { limit: 1 })`));
+        // Raise (the prefilled half again): under the limit again
+        await page.eval(`document.querySelector('#spd-body [data-ssp-key="dlg-set"]').click()`);
+        await page.until(`${chip} === "session:ok" && document.querySelector('#spd-body [data-ssp-key="dlg-set"]').textContent === PiaynI18n.t("spend.limit.set")`, "raised: the chip ok");
+        // No limit: the chip goes
+        await page.eval(`document.querySelector('#spd-body [data-ssp-key="dlg-none"]').click()`);
+        await page.until(`${chip} === "" && !document.querySelector('#spd-body [data-ssp-key="dlg-none"]') && document.querySelector("#spd-body .spd-lmsg").textContent === PiaynI18n.t("spend.limit.removed")`, "no limit: no chip");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("spend-dialog").hidden && ${layers(0)}`, "the dialog closed");
+        // "/spend 2m" and "/spend off"; the chip opens the dialog
+        await submit(page, "/spend 2m");
+        await page.until(`${chip} === "session:ok" && document.getElementById("notice").textContent === PiaynI18n.t("spend.limit.saved", { limit: 2000000 })`, "/spend 2m");
+        await page.eval(`(() => { const b = document.getElementById("spend-chip"); b.focus(); b.click(); })()`); // (a real click focuses it)
+        await page.until(`${visible("spend-dialog")} && !!document.querySelector('#spd-body [data-ssp-key="dlg-none"]')`, "the chip opens the dialog");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("spend-dialog").hidden && document.activeElement === document.getElementById("spend-chip")`, "closed, the focus on the chip");
+        // 390 px: the chip fits the header
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
+        try {
+          await page.until(`document.getElementById("spend-chip").getBoundingClientRect().right <= 390 && document.documentElement.scrollWidth <= 390`, "the chip at 390 px");
+        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        await submit(page, "/spend off");
+        await page.until(`${chip} === "" && document.getElementById("notice").textContent === PiaynI18n.t("spend.limit.removed")`, "/spend off");
+        // Settings > Spend: the daily limit (Set: the chip's daily scope; No limit), cache reads (Don't count, Count)
+        await page.eval(`document.getElementById("settings-btn").click()`);
+        await page.until(`!document.getElementById("settings").hidden`, "settings open");
+        await page.eval(`document.getElementById("st-tab-spend").click()`);
+        await page.until(`!!document.getElementById("ssp-daily") && !!document.querySelector('#ssp-body [data-ssp-key="daily-set"]')`, "the daily limit field");
+        await page.eval(`(() => { const i = document.getElementById("ssp-daily"); i.focus(); i.value = "1"; i.dispatchEvent(new Event("input")); })()`);
+        await page.eval(`document.querySelector('#ssp-body [data-ssp-key="daily-set"]').click()`);
+        await page.until(`document.querySelector("#ssp-body .ssp-limits .ssp-lline") && document.querySelector("#ssp-body .ssp-limits .ssp-lline").dataset.level === "over" && document.getElementById("ssp-msg").textContent === PiaynI18n.t("spend.daily.saved", { limit: 1 }) && document.activeElement === document.getElementById("ssp-daily")`, "the daily limit set, over");
+        await page.eval(`document.querySelector('#ssp-body [data-ssp-key="cache-exclude"]').click()`);
+        await page.until(`document.querySelector('#ssp-body [data-ssp-key="cache-exclude"]').getAttribute("aria-checked") === "true" && document.getElementById("ssp-msg").textContent === PiaynI18n.t("spend.cacheReads.saved")`, "cache reads not counted");
+        await page.eval(`document.querySelector('#ssp-body [data-ssp-key="cache-count"]').click()`);
+        await page.until(`document.querySelector('#ssp-body [data-ssp-key="cache-count"]').getAttribute("aria-checked") === "true"`, "cache reads counted");
+        await page.eval(`document.getElementById("st-close").click()`);
+        await page.until(`document.getElementById("settings").hidden && ${chip} === "daily:over"`, "the chip: today's limit");
+        await page.eval(`document.getElementById("settings-btn").click()`);
+        await page.eval(`document.getElementById("st-tab-spend").click()`);
+        await page.until(`!!document.querySelector('#ssp-body [data-ssp-key="daily-none"]')`, "No limit offered");
+        await page.eval(`document.querySelector('#ssp-body [data-ssp-key="daily-none"]').click()`);
+        await page.until(`!document.querySelector('#ssp-body [data-ssp-key="daily-none"]') && document.getElementById("ssp-msg").textContent === PiaynI18n.t("spend.daily.removed")`, "no daily limit");
+        await page.eval(`document.getElementById("st-close").click()`);
+        await page.until(`document.getElementById("settings").hidden && ${chip} === ""`, "no chip");
+        expect(page.errors).toEqual([]);
+      } finally {
+        // the defaults again, whatever happened above
+        await post(`/api/sessions/${lim}/spend`, { limit: null });
+        await post("/api/spend/settings", { daily: null, cacheReads: "count" });
+      }
+    },
+  },
+  {
+    // (a subagent cannot be made from the page: the dialog's answer is rewritten in the page to say a session's limit
+    // applies, the one of the session opened just before — the button and the dialog it opens are real)
+    name: "spend (Stage 3.4i): a session under another's limit — its Usage dialog opens that session's (where the limit is raised)",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const parent = await freshSession(ctx);
+      await page.eval(`document.getElementById("new").click()`);
+      await page.until(`/^#\\d+$/.test(location.hash) && location.hash !== "#${parent}" && ${layers(0)}`, "a second session open");
+      const child = await page.eval<string>(`location.hash.slice(1)`);
+      await page.eval(`(() => {
+        window.__e2eFetch = window.fetch;
+        window.fetch = async (path, o) => {
+          const r = await window.__e2eFetch(path, o);
+          if (path !== "/api/sessions/${child}/spend" || (o && o.method && o.method !== "GET")) return r;
+          const j = await r.json();
+          j.limits = { session: { of: "${parent}", used: 5000, limit: 4000 } };
+          return new Response(JSON.stringify(j), { status: r.status, headers: { "content-type": "application/json" } });
+        };
+      })()`);
+      try {
+        await submit(page, "/spend");
+        await page.until(`${visible("spend-dialog")} && !!document.querySelector('#spd-body [data-ssp-key="dlg-parent"]')`, "the dialog: the other session's limit, its button");
+        expect(await page.eval(`[...document.querySelectorAll("#spd-body .ssp-lline")].some((p) => p.textContent === PiaynI18n.t("spend.limit.parent", { used: "5k", limit: "4k" }))`)).toBe(true);
+        await page.eval(`document.querySelector('#spd-body [data-ssp-key="dlg-parent"]').click()`);
+        await page.until(`${visible("spend-dialog")} && spDlg && spDlg.sid === "${parent}" && !!spDlg.view && !document.querySelector('#spd-body [data-ssp-key="dlg-parent"]') && !!document.getElementById("spd-limit") && ${layers(1)}`, "the other session's dialog in its place");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("spend-dialog").hidden && ${layers(0)} && location.hash === "#${child}"`, "closed, still in the session");
+      } finally { await page.eval(`window.fetch = window.__e2eFetch || window.fetch`); }
       expect(page.errors).toEqual([]);
     },
   },

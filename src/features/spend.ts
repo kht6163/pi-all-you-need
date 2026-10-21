@@ -15,17 +15,46 @@
  *   Costs are integer micro-dollars and estimates (list prices); `unpriced` counts the tokens whose cost was 0.
  * - GET /api/sessions/<id>/spend -> 200 {ok, enabled, used, own, models: [rows by model], children: [{id, name, tokens,
  *   deleted?}] (at most 50; moreChildren: how many more)}: the session's lifetime usage, its subagents' included (used),
- *   its own (own). Other methods 405 (Stage 3.4i adds the session limit).
+ *   its own (own); Stage 3.4i adds `limit` and `limitUsed` (its own limit and its tokens toward it, cache reads per the
+ *   setting; absent: no limit of its own) and `limits` (what applies to it now:
+ *   {session?: {of, used, limit}, daily?: {used, limit}}, as the state's `spend`). Other methods but POST: 405.
+ *
+ * Token limits (Stage 3.4i, D106; src/spend.ts keeps them in the piayn.spend doc):
+ * - POST /api/sessions/<id>/spend {limit: 1..1e12 | null} -> the GET answer: the session's limit (lifetime tokens, its
+ *   subagents' included; null removes it); 400 spend_bad_limit. PiP may have one too; a deleted session 404 (sessionRoute).
+ * - POST /api/spend/settings {daily?: 1..1e12 | null, cacheReads?: "count" | "exclude"} -> GET /api/spend's answer (today,
+ *   by model); 400 spend_bad_limit (nothing else in the body, at least one of the two, the values as said).
+ * - GET /api/spend also says `limits: {daily: n | null, todayUsed}` and `settings: {cacheReads}`.
+ * - The send gate (agent.ts registerSendGate, `occupies: false`: an over-limit session is not "occupied" — its branch
+ *   switch, worktree removal and project delete still work): a send into a session over its limit (or one it folds into)
+ *   is refused 409 spend_session_limit, any send while today's total is over the daily limit 409 spend_daily_limit. The
+ *   refusal's `until` settles when a limit or a setting changes, the switch goes off, a limited session is deleted, or
+ *   (daily) at the next local midnight: scheduled messages, subagent reports and PiP deliveries wait for it; a typed
+ *   message gets the 409. The gate is open while the switch is off and until the ledger's first load ended. When the
+ *   server closes (close()) it keeps refusing and its waits never settle: the harness closing aborts the waiters (their
+ *   durable step runs again after the restart, under the restored gate); it unregisters once the harness has closed.
+ * - A run that crosses a limit: once its response is booked the conversation is stopped (src/server.ts stopRun: the
+ *   queue withdrawn, a goal ended), once per crossing, and a note (entry piayn.spend {event: "stopped", scope, limit,
+ *   used, at}) goes into its transcript — only when a run was stopped or queued messages were withdrawn. A daily
+ *   crossing also stops every other working session (agent.activity's busy set) and a subagent's crossing of the session
+ *   it works for stops that session too. The response that crossed it still counts.
+ * - State `spend` (order 85, hub): {spend: {used?, limit?, of?, daily?: {used, limit}}} only while a limit applies to the
+ *   session (its own, one it folds into, or the daily one); pushed again a second after its usage grew (the booked
+ *   conversation and the session whose limit applies to it; every open session while a daily limit is set: its used is
+ *   shared), at once to every open session when a limit, the setting or the switch changes, and at midnight. The agent
+ *   is never told its budget (no prompt section).
  * Answers are maskDeep'ed (titles and names are display-masked like every browser-bound text); numbers and ids only
  * otherwise. The switch off: views still answer what was booked (enabled: false); nothing new is booked.
  * Nothing here imports src/server.ts.
  */
-import { SessionMeta, type Agent } from "../agent.ts";
+import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import { context, onSessionDeleted, registerSendGate, SendRefused, SessionMeta, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import type { PriceBook } from "../prices.ts";
-import { createSpendLedger, GROUPS, RANGES, SPEND_EXTENSION, type Group, type SpendLedger } from "../spend.ts";
+import { createSpendLedger, GROUPS, localDate, RANGES, SPEND_ENTRY_KIND, SPEND_EXTENSION, validLimit, type Group, type SpendLedger } from "../spend.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
 export { SPEND_EXTENSION };
 
@@ -39,7 +68,20 @@ export type SpendRouteDeps = {
   projects?: { get(id: string): { name: string } | undefined };
   /** Tests: the write delay (src/spend.ts COUNT_AFTER_MS). */
   countAfterMs?: number;
+  /** Stage 3.4i: the state key `spend` (hub) and pushing it to one session's or every open session's streams. */
+  registerState: RegisterStateFn;
+  refreshState: RefreshStateFn;
+  refreshStateAll: (key: string) => Promise<void>;
+  /** Stage 3.4i: Stop as the abort route does it (src/server.ts stopRun: true when a run was stopped). */
+  stopRun: (conv: any, id: string) => Promise<boolean>;
+  /** Tests: the state push delay after a booking (ms). */
+  refreshAfterMs?: number;
 };
+
+/** The state push follows a booking this much later (ms; several responses in a second push once). */
+export const REFRESH_AFTER_MS = 1000;
+type Deferred = { p: Promise<void>; resolve: () => void };
+const deferred = (): Deferred => { let resolve!: () => void; const p = new Promise<void>((r) => { resolve = r; }); return { p, resolve }; };
 
 /** The query's range and grouping (another value: today, by model). */
 export function spendQuery(url: URL): { days: number; by: Group } {
@@ -49,25 +91,240 @@ export function spendQuery(url: URL): { days: number; by: Group } {
   return { days: (RANGES as readonly number[]).includes(d) ? d : 1, by: (GROUPS as readonly string[]).includes(by) ? by : "model" };
 }
 
-export function registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, countAfterMs }: SpendRouteDeps): { ledger: SpendLedger; start: () => Promise<void>; close: () => Promise<void> } {
+export function registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, countAfterMs, registerState, refreshState, refreshStateAll, stopRun, refreshAfterMs }: SpendRouteDeps): { ledger: SpendLedger; start: () => Promise<void>; close: () => Promise<void> } {
   const enabled = () => extensions.isEnabled(SPEND_EXTENSION);
-  const ledger = createSpendLedger({ harness: agent.harness, meta: SessionMeta, log: (l) => log(l), now: () => agent.now(), enabled, ...(countAfterMs ? { countAfterMs } : {}) });
-  // on again: the usage while it was off is booked on that day
-  extensions.onChange((v) => { if (v.id === SPEND_EXTENSION && v.on) void ledger.resume(); });
+  const ledger = createSpendLedger({ harness: agent.harness, meta: SessionMeta, log: (l) => log(l), now: () => agent.now(), enabled, onBooked: (ids) => booked(ids), ...(countAfterMs ? { countAfterMs } : {}) });
+  let closed = false;
+
+  // ---- token limits (Stage 3.4i): see the header ----
+  /** One wait for every refused send: settles when a limit or a setting changes or the switch flips (never once closed). */
+  let change = deferred();
+  /** The wait of a refusal while the server closes: never settles (the harness closing aborts its waiters instead). */
+  const never = new Promise<void>(() => {});
+  /** Which crossing each conversation was stopped at (`<scope>:<of or date>:<limit>`): one stop per crossing. */
+  const stoppedAt = new Map<string, string>();
+  const changed = () => { const c = change; change = deferred(); stoppedAt.clear(); c.resolve(); };
+  // the daily limit's day ends at the next local midnight (agent.now: PIAYN_CLOCK_OFFSET_MS in tests): one timer while a
+  // daily limit is set, re-armed each midnight (the waits go again, every open session's state is pushed)
+  let midnight: (Deferred & { timer: ReturnType<typeof setTimeout> }) | undefined;
+  const armMidnight = (): Promise<void> => {
+    if (closed) return never;
+    if (midnight) return midnight.p;
+    const t = agent.now(), d = new Date(t);
+    const ms = Math.max(1000, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 50).getTime() - t);
+    const m = { ...deferred(), timer: setTimeout(() => {
+      if (midnight === m) midnight = undefined;
+      m.resolve();
+      stoppedAt.clear();
+      if (closed) return;
+      pushAll();
+      if (validLimit(ledger.limits().daily)) void armMidnight();
+    }, ms) };
+    (m.timer as any).unref?.();
+    midnight = m;
+    return m.p;
+  };
+  const sessionText = (used: number, limit: number) => `This session reached its token limit (${used} of ${limit} tokens). Raise it in the session's Usage (⋯ > Usage) or with /spend and a number (/spend 3m).`;
+  const parentText = (used: number, limit: number) => `The session this one works for reached its token limit (${used} of ${limit} tokens). Raise it in that session's Usage (⋯ > Usage).`;
+  const dailyText = (used: number, limit: number) => `Today's token limit is reached (${used} of ${limit} tokens). Raise it in Settings > Spend; it starts again at midnight (server time).`;
+  // the gate: under the session lock on every send, so the fast path first (switch off, no limit at all, not loaded).
+  // Closed (the server's teardown, before the harness closes): it still refuses from the mirror (the closed ledger is no
+  // longer `ready`), with a wait that never settles, so a waiting scheduled message or report cannot slip past a limit
+  // in between; the harness closing aborts those waits.
+  const unGate = registerSendGate((c) => {
+    if (!enabled() || !ledger.hasLimits() || (!closed && !ledger.ready)) return undefined;
+    const cid = String(Number(c)), l = ledger.limitsFor(cid);
+    if (l.session && l.session.used >= l.session.limit) return new SendRefused((l.session.of === cid ? sessionText : parentText)(l.session.used, l.session.limit), "spend_session_limit", 409, closed ? never : change.p);
+    if (l.daily && l.daily.used >= l.daily.limit) return new SendRefused(dailyText(l.daily.used, l.daily.limit), "spend_daily_limit", 409, closed ? never : Promise.race([change.p, armMidnight()]));
+    return undefined;
+  }, { occupies: false });
+
+  // the state's `spend`: only while a limit applies to the session
+  const stateOf = (cid: string): Record<string, unknown> => {
+    if (!enabled() || !ledger.hasLimits()) return {};
+    const l = ledger.limitsFor(cid);
+    if (!l.session && !l.daily) return {};
+    const s = l.session;
+    return { spend: { ...(s ? { used: s.used, limit: s.limit, ...(s.of !== cid ? { of: s.of } : {}) } : {}), ...(l.daily ? { daily: l.daily } : {}) } };
+  };
+  registerState("spend", { order: 85, hub: true, load: async (conv) => stateOf(String(conv.id)) });
+  const pushAll = () => { if (!closed) void refreshStateAll("spend").catch(() => {}); };
+  // after bookings (a second later, once for several): the sessions they concern, or every open one while a daily
+  // limit is set (its used is everyone's)
+  let pushTimer: ReturnType<typeof setTimeout> | undefined;
+  let pushEvery = false;
+  const pushIds = new Set<string>();
+  const pushSoon = (ids: Iterable<string>, every: boolean) => {
+    if (closed) return;
+    if (every) pushEvery = true;
+    else for (const id of ids) pushIds.add(id);
+    if (pushTimer || (!pushEvery && !pushIds.size)) return;
+    pushTimer = setTimeout(() => {
+      pushTimer = undefined;
+      const all = pushEvery, ids = [...pushIds];
+      pushEvery = false;
+      pushIds.clear();
+      if (closed) return;
+      if (all) pushAll();
+      else for (const id of ids) void refreshState(id, "spend").catch(() => {});
+    }, refreshAfterMs ?? REFRESH_AFTER_MS);
+    (pushTimer as any).unref?.();
+  };
+  /** A limit, the setting or the switch changed: the waits go again, every open session's state follows at once. */
+  const limitsChanged = () => {
+    if (closed) return;
+    changed();
+    pushAll();
+    if (validLimit(ledger.limits().daily)) void armMidnight();
+    else if (midnight) { clearTimeout(midnight.timer); midnight.resolve(); midnight = undefined; }
+  };
+
+  /**
+   * Conversations whose usage was just booked: one over a limit and working is stopped (once per crossing). A daily
+   * crossing concerns every working session, a subagent's crossing of the session it works for that session too.
+   */
+  function booked(ids: string[]): void {
+    if (closed || !enabled() || !ledger.hasLimits()) return;
+    const date = localDate(agent.now()), concerned = new Set<string>();
+    /** Stops `cid` when a limit is reached (the crossing's first time); returns the crossing. */
+    const check = (cid: string, l: ReturnType<SpendLedger["limitsFor"]>) => {
+      const hit = l.session && l.session.used >= l.session.limit ? { scope: "session" as const, key: `session:${l.session.of}:${l.session.limit}`, of: l.session.of, used: l.session.used, limit: l.session.limit }
+        : l.daily && l.daily.used >= l.daily.limit ? { scope: "daily" as const, key: `daily:${date}:${l.daily.limit}`, of: undefined, used: l.daily.used, limit: l.daily.limit } : undefined;
+      if (!hit || stoppedAt.get(cid) === hit.key) return undefined;
+      stoppedAt.set(cid, hit.key);
+      void stopOver(cid, hit.scope, hit.limit, hit.used);
+      return hit;
+    };
+    const more = new Set<string>();
+    for (const cid of ids) {
+      const l = ledger.limitsFor(cid);
+      if (l.session) { concerned.add(cid); concerned.add(l.session.of); }
+      const hit = check(cid, l);
+      if (hit?.scope === "daily") for (const b of agent.activity.snapshot().busy) more.add(b);
+      else if (hit?.of && hit.of !== cid) more.add(hit.of);
+    }
+    for (const id of ids) more.delete(id);
+    for (const cid of more) check(cid, ledger.limitsFor(cid));
+    pushSoon(concerned, validLimit(ledger.limits().daily));
+  }
+  const stopOver = async (cid: string, scope: "session" | "daily", limit: number, used: number) => {
+    try {
+      const conv = await agent.harness.conversation(Number(cid) as any, context).catch(() => undefined);
+      if (!conv || closed) return;
+      // a run or queued messages (the abort withdraws them); fail closed as sessionWorking: a failed read tries the stop
+      const w = await conv.commit(async (tx: any) => ({ run: (await tx.doc(LiveDoc, conv.id)).run !== undefined, queued: (await tx.doc(InboxDoc, conv.id)).items.some((i: any) => i.mode !== "write") }), context)
+        .catch(() => ({ run: true, queued: false }));
+      if ((!w.run && !w.queued) || closed) return;
+      // the note only when something was stopped: a run (it may end on its own between the read and the stop), or the
+      // queued messages the abort withdrew
+      if (!(await stopRun(conv, cid)) && !w.queued) return;
+      log(`session ${cid}: stopped at the ${scope} token limit (${used} of ${limit} tokens)`);
+      await conv.submit({ type: "write", entry: { kind: SPEND_ENTRY_KIND, data: { event: "stopped", scope, limit, used, at: agent.now() } } }, context);
+    } catch (e: any) { if (!closed) log(`session ${cid}: not stopped at its token limit (${String(e?.message ?? e).slice(0, 160)})`); }
+  };
+
+  // on again: the usage while it was off is booked on that day; on or off, the limits apply or not from now
+  extensions.onChange((v) => {
+    if (v.id !== SPEND_EXTENSION) return;
+    if (v.on) void ledger.resume();
+    limitsChanged();
+  });
+  // a deleted session's limit goes (its usage stays in the totals). Under the deleted session's lock, so no wait for the
+  // first load: a limit the mirror shows means the doc was read (and a limit is written also while a scan runs); before
+  // the first load ended the id is kept and its limit dropped once the load is done (start)
+  const pendingDeletes = new Set<string>();
+  const unDeleted = onSessionDeleted(async (cid) => {
+    const id = String(Number(cid));
+    if (ledger.limits().sessions[id] !== undefined) {
+      await ledger.setSessionLimit(id, null).catch(() => {});
+      limitsChanged();
+    } else if (!ledger.ready && !closed) pendingDeletes.add(id);
+  });
+
+  const limitsBody = () => ({ limits: { daily: validLimit(ledger.limits().daily) ? ledger.limits().daily! : null, todayUsed: ledger.todayUsed() }, settings: { cacheReads: ledger.cacheReads() } });
+  const summaryBody = (url: URL) => {
+    const body = ledger.summary(spendQuery(url), { projectOf: (m) => agent.projectOf(m), projectName: (id) => projects?.get(id)?.name });
+    return maskDeep({ ok: true, enabled: enabled(), loaded: ledger.ready, ...body, ...limitsBody(), ...(prices ? { prices: prices.status() } : {}) });
+  };
+  const badLimit = (what: string) => json(400, { error: what, code: "spend_bad_limit" });
+  /** A limit from a body: a whole number of tokens 1..1e12, or null (none); undefined: not one. */
+  const limitOf = (v: unknown): number | null | undefined => (v === null ? null : validLimit(v) ? v : undefined);
 
   route("/api/spend", {}, async ({ req, url }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
     await ledger.loaded();
-    const body = ledger.summary(spendQuery(url), { projectOf: (m) => agent.projectOf(m), projectName: (id) => projects?.get(id)?.name });
-    return json(200, maskDeep({ ok: true, enabled: enabled(), loaded: ledger.ready, ...body, ...(prices ? { prices: prices.status() } : {}) }));
+    return json(200, summaryBody(url));
   });
 
-  // a session's usage (Stage 3.4g): see the header
-  sessionRoute("spend", {}, async ({ req, conv }) => {
+  // the daily limit and whether cache reads count (Stage 3.4i): see the header
+  route("/api/spend/settings", {}, async ({ req, url, smallJson }) => {
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    const { body, error } = await smallJson(256);
+    if (error) return error;
+    const usage = "send {daily?: 1..1000000000000 tokens | null, cacheReads?: \"count\" | \"exclude\"}";
+    if (!body || typeof body !== "object" || Array.isArray(body)) return badLimit(usage);
+    const keys = Object.keys(body);
+    if (!keys.length || keys.some((k) => k !== "daily" && k !== "cacheReads")) return badLimit(usage);
+    const daily = "daily" in body ? limitOf(body.daily) : null;
+    if ("daily" in body && daily === undefined) return badLimit(usage);
+    if ("cacheReads" in body && body.cacheReads !== "count" && body.cacheReads !== "exclude") return badLimit(usage);
+    await ledger.loaded();
+    if ("daily" in body) await ledger.setDailyLimit(daily ?? null);
+    if ("cacheReads" in body) await ledger.setCacheReads(body.cacheReads);
+    log(`spend: ${[..."daily" in body ? [`daily limit ${daily ?? "none"}`] : [], ..."cacheReads" in body ? [`cache reads ${body.cacheReads === "count" ? "count" : "excluded"}`] : []].join(", ")}`);
+    limitsChanged();
+    return json(200, summaryBody(url));
+  });
+
+  // a session's usage (Stage 3.4g) and its token limit (Stage 3.4i): see the header
+  const sessionBody = (id: string) => {
+    const own = ledger.limits().sessions[id];
+    const lim = ledger.limitsFor(id);
+    return maskDeep({ ok: true, enabled: enabled(), ...ledger.session(id), ...(validLimit(own) ? { limit: own, limitUsed: ledger.usedBy(id) } : {}), limits: lim });
+  };
+  sessionRoute("spend", {}, async ({ req, conv, smallJson }) => {
+    const id = String(conv.id);
+    if (req.method === "POST") {
+      const { body, error } = await smallJson(256);
+      if (error) return error;
+      const usage = "send {limit: 1..1000000000000 tokens | null}";
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "limit") || !("limit" in body)) return badLimit(usage);
+      const n = limitOf(body.limit);
+      if (n === undefined) return badLimit(usage);
+      await ledger.loaded();
+      await ledger.setSessionLimit(id, n);
+      log(`session ${id}: token limit ${n ?? "none"}`);
+      limitsChanged();
+      return json(200, sessionBody(id));
+    }
     if (req.method !== "GET") return undefined;
     await ledger.loaded();
-    return json(200, maskDeep({ ok: true, enabled: enabled(), ...ledger.session(String(conv.id)) }));
+    return json(200, sessionBody(id));
   });
 
-  return { ledger, start: () => ledger.start(), close: () => ledger.close() };
+  return {
+    ledger,
+    start: async () => {
+      await ledger.start();
+      if (closed) return;
+      for (const id of pendingDeletes) if (ledger.limits().sessions[id] !== undefined) await ledger.setSessionLimit(id, null).catch(() => {});
+      pendingDeletes.clear();
+      if (ledger.hasLimits()) limitsChanged();
+    },
+    /**
+     * The server's teardown, before the harness closes: the queued bookings written, the timers stopped. The gate stays
+     * (refusing, its waits never settling) until the harness has closed: settling them now would wake the waiting
+     * scheduled messages and reports into a gate that no longer refuses.
+     */
+    close: async () => {
+      closed = true;
+      unDeleted();
+      void Promise.resolve(agent.harness.closed).then(unGate, unGate);
+      if (pushTimer) clearTimeout(pushTimer);
+      pushTimer = undefined;
+      if (midnight) clearTimeout(midnight.timer);
+      midnight = undefined;
+      await ledger.close();
+    },
+  };
 }

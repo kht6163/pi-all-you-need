@@ -1257,10 +1257,14 @@
     "ext.spend.desc": "Counts the tokens every session uses per day, model, session and project, with an estimated cost at list prices where the model's price is known (models.dev). Counting stays on this server. Off: nothing new is counted and no prices are fetched or attached; turning it on again counts the usage in between on that day.",
     "settings.spend": "Spend", // SHORT
     "settings.spend.lede": "Tokens your sessions used, by day, model, session and project. Dollar amounts are estimates at list prices, shown only where the model's price is known; a subscription does not pay them.",
-    "cmd.spend": "Show this session's token usage and estimated cost",
+    "cmd.spend": "Show this session's token usage, or set its token limit",
     "err.prices_off": "The price list is off, or this server does not fetch prices",
     "err.prices_busy": "The price list was refreshed less than a minute ago. Try again shortly.",
     "err.prices_bad_body": "The price switch was not understood",
+    "cmd.spend.args": "[tokens | off]",
+    "err.spend_session_limit": "This session, or the session it works for, reached its token limit. Raise it in ⋯ > Usage or with /spend and a number (for example /spend 3m).",
+    "err.spend_daily_limit": "Today's token limit is reached. Raise it in Settings > Spend; it starts again at midnight (server time).",
+    "err.spend_bad_limit": "A token limit is a whole number of tokens up to 1,000,000,000,000 (for example 2m or 500k)",
     "spend.menu": "Usage", // SHORT
     "spend.launcher": "This session's usage",
     "spend.dialogTitle": "Usage", // SHORT
@@ -1344,6 +1348,44 @@
     "spend.priceErr.bad_json": "the price list is not JSON",
     "spend.priceErr.bad_shape": "the price list does not look like models.dev's",
     "spend.priceErr.bad_url": "the price list's address is not allowed",
+    // Stage 3.4i: token limits (a session's and the daily one): the stop notes, the header chip, the dialog's and the tab's fields
+    "note.spend_session_stopped": "Stopped: this session reached its token limit ({used} of {limit} tokens).",
+    "note.spend_daily_stopped": "Stopped: today's token limit was reached ({used} of {limit} tokens).",
+    "spend.chip": "{used} / {limit}",
+    "spend.chipSession": "This session's token limit: {used} of {limit} tokens used",
+    "spend.chipParent": "The token limit of the session this one works for: {used} of {limit} tokens used",
+    "spend.chipDaily": "Today's token limit (all sessions): {used} of {limit} tokens used",
+    "spend.chipOver": "Reached: new messages are refused until the limit is raised.",
+    "spend.limit.title": "Token limit",
+    "spend.limit.lede": "This session's tokens since it began, its subagents' included. Reaching the limit stops the running answer and refuses new messages until you raise it.",
+    "spend.limit.none": "No limit for this session.",
+    "spend.limit.used": "{used} of {limit} tokens used",
+    "spend.limit.parent": "The session this one works for has a limit: {used} of {limit} tokens used.",
+    "spend.limit.openParent": "Open that session's usage",
+    "spend.limit.daily": "Today's limit (all sessions): {used} of {limit} tokens used.",
+    "spend.limit.warn": "Over 80% of the limit is used.",
+    "spend.limit.over": "Limit reached: new messages are refused until you raise it.",
+    "spend.limit.field": "Token limit for this session",
+    "spend.limit.placeholder": "e.g. 2m or 500k",
+    "spend.limit.set": "Set", // SHORT
+    "spend.limit.raise": "Raise", // SHORT
+    "spend.limit.remove": "No limit", // SHORT
+    "spend.limit.bad": "Type a number of tokens, for example 2m or 500k.",
+    "spend.limit.saved": "Token limit set: {limit, plural, one {# token} other {# tokens}}.",
+    "spend.limit.removed": "Token limit removed.",
+    "spend.daily.title": "Daily token limit",
+    "spend.daily.lede": "Today's tokens across every session (server time). Reaching the limit stops running answers and refuses new messages until midnight or until you raise it.",
+    "spend.daily.none": "No daily limit.",
+    "spend.daily.used": "Today: {used} of {limit} tokens used",
+    "spend.daily.field": "Daily token limit",
+    "spend.daily.saved": "Daily limit set: {limit, plural, one {# token} other {# tokens}}.",
+    "spend.daily.removed": "Daily limit removed.",
+    "spend.cacheReads": "Cache reads in limits",
+    "spend.cacheReads.count": "Count", // SHORT
+    "spend.cacheReads.exclude": "Don't count", // SHORT
+    "spend.cacheReads.hint": "Whether cache reads count toward the limits. The totals above always include them.",
+    "spend.cacheReads.saved": "Saved.",
+    "spend.cmdUsage": "/spend shows the usage; /spend 2m sets this session's token limit; /spend off removes it.",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

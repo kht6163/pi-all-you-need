@@ -1537,7 +1537,7 @@ export async function serve(opts: ServeOptions) {
   registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
-  const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects }); // spend ledger (Stage 3.4g): /api/spend, /api/sessions/:id/spend
+  const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, registerState: sessionState.register, refreshState, refreshStateAll, stopRun }); // spend ledger (Stage 3.4g) and token limits (3.4i): /api/spend, /api/spend/settings, /api/sessions/:id/spend
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
   // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
   sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {

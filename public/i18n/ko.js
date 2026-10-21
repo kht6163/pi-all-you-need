@@ -1279,10 +1279,14 @@
     "ext.spend.desc": "모든 세션이 쓴 토큰을 날짜·모델·세션·프로젝트별로 세고, 모델 가격을 아는 곳에서는 정가 기준 예상 비용도 보여 줘요(models.dev). 집계는 이 서버 안에서만 해요. 끄면 새 사용량을 세지 않고 가격도 받거나 붙이지 않아요. 다시 켜면 그사이 사용량을 켠 날에 더해요.",
     "settings.spend": "Spend", // SHORT
     "settings.spend.lede": "세션들이 쓴 토큰을 날짜·모델·세션·프로젝트별로 보여 줘요. 달러는 모델 가격을 아는 곳에서만 정가로 계산한 추정치예요. 구독으로 실제 내는 금액이 아니에요.",
-    "cmd.spend": "이 세션의 토큰 사용량과 예상 비용 보기",
+    "cmd.spend": "이 세션의 토큰 사용량 보기, 또는 토큰 한도 정하기",
     "err.prices_off": "가격 목록이 꺼져 있거나 이 서버가 가격을 받지 않아요",
     "err.prices_busy": "가격 목록을 1분 안에 이미 새로 받았어요. 잠시 뒤에 다시 해 주세요.",
     "err.prices_bad_body": "가격 스위치 요청을 이해하지 못했어요",
+    "cmd.spend.args": "[토큰 수 | off]",
+    "err.spend_session_limit": "이 세션(또는 이 세션이 일하는 세션)이 토큰 한도에 닿았어요. ⋯ > 사용량에서, 또는 /spend 3m처럼 숫자를 붙여 한도를 올려 주세요.",
+    "err.spend_daily_limit": "오늘의 토큰 한도에 닿았어요. 설정 > Spend에서 올리거나 자정(서버 시간)을 기다려 주세요.",
+    "err.spend_bad_limit": "토큰 한도는 1,000,000,000,000 이하의 정수예요(예: 2m, 500k)",
     "spend.menu": "사용량", // SHORT
     "spend.launcher": "이 세션의 사용량",
     "spend.dialogTitle": "사용량", // SHORT
@@ -1366,6 +1370,43 @@
     "spend.priceErr.bad_json": "가격 목록이 JSON이 아니에요",
     "spend.priceErr.bad_shape": "가격 목록이 models.dev 모양이 아니에요",
     "spend.priceErr.bad_url": "가격 목록 주소가 허용되지 않아요",
+    "note.spend_session_stopped": "멈췄어요: 이 세션이 토큰 한도에 닿았어요({limit} 중 {used} 토큰).",
+    "note.spend_daily_stopped": "멈췄어요: 오늘의 토큰 한도에 닿았어요({limit} 중 {used} 토큰).",
+    "spend.chip": "{used} / {limit}",
+    "spend.chipSession": "이 세션의 토큰 한도: {limit} 중 {used} 토큰 사용",
+    "spend.chipParent": "이 세션이 일하는 세션의 토큰 한도: {limit} 중 {used} 토큰 사용",
+    "spend.chipDaily": "오늘의 토큰 한도(모든 세션): {limit} 중 {used} 토큰 사용",
+    "spend.chipOver": "한도에 닿았어요. 한도를 올릴 때까지 새 메시지는 거절돼요.",
+    "spend.limit.title": "토큰 한도",
+    "spend.limit.lede": "이 세션이 시작한 뒤 쓴 토큰이에요(서브에이전트 포함). 한도에 닿으면 실행 중인 답을 멈추고, 한도를 올릴 때까지 새 메시지를 거절해요.",
+    "spend.limit.none": "이 세션에는 한도가 없어요.",
+    "spend.limit.used": "{limit} 중 {used} 토큰 사용",
+    "spend.limit.parent": "이 세션이 일하는 세션에 한도가 있어요: {limit} 중 {used} 토큰 사용.",
+    "spend.limit.openParent": "그 세션의 사용량 열기",
+    "spend.limit.daily": "오늘의 한도(모든 세션): {limit} 중 {used} 토큰 사용.",
+    "spend.limit.warn": "한도의 80%를 넘게 썼어요.",
+    "spend.limit.over": "한도에 닿았어요. 한도를 올릴 때까지 새 메시지는 거절돼요.",
+    "spend.limit.field": "이 세션의 토큰 한도",
+    "spend.limit.placeholder": "예: 2m, 500k",
+    "spend.limit.set": "정하기", // SHORT
+    "spend.limit.raise": "올리기", // SHORT
+    "spend.limit.remove": "한도 없음", // SHORT
+    "spend.limit.bad": "토큰 수를 입력해 주세요(예: 2m, 500k).",
+    "spend.limit.saved": "토큰 한도를 {limit} 토큰으로 정했어요.",
+    "spend.limit.removed": "토큰 한도를 없앴어요.",
+    "spend.daily.title": "하루 토큰 한도",
+    "spend.daily.lede": "오늘(서버 시간) 모든 세션이 쓴 토큰이에요. 한도에 닿으면 실행 중인 답을 멈추고, 자정이 되거나 한도를 올릴 때까지 새 메시지를 거절해요.",
+    "spend.daily.none": "하루 한도가 없어요.",
+    "spend.daily.used": "오늘: {limit} 중 {used} 토큰 사용",
+    "spend.daily.field": "하루 토큰 한도",
+    "spend.daily.saved": "하루 한도를 {limit} 토큰으로 정했어요.",
+    "spend.daily.removed": "하루 한도를 없앴어요.",
+    "spend.cacheReads": "한도의 캐시 읽기",
+    "spend.cacheReads.count": "셈", // SHORT
+    "spend.cacheReads.exclude": "세지 않음", // SHORT
+    "spend.cacheReads.hint": "캐시 읽기를 한도에 셀지 정해요. 위의 합계에는 늘 들어가요.",
+    "spend.cacheReads.saved": "저장했어요.",
+    "spend.cmdUsage": "/spend는 사용량을 보여 줘요. /spend 2m은 이 세션의 토큰 한도를 정하고, /spend off는 없애요.",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

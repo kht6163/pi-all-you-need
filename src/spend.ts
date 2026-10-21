@@ -30,6 +30,12 @@
  * Views (GET /api/spend, GET /api/sessions/<id>/spend: src/features/spend.ts) read the mirror; a subagent's conversation
  * (links.ts hiddenLink: meta.parent of any kind but "team") and a conversation a task owns fold into the session they work
  * for; team members and PiP are sessions of their own.
+ * Token limits (Stage 3.4i; the gate, the stop and the routes: src/features/spend.ts): `limits.sessions[cid]` (a
+ * session's lifetime tokens, the conversations folded into it included: its subagents, not its team members) and
+ * `limits.daily` (today's tokens, every conversation's), in the same doc; `settings.cacheReads` ("count", the default, or
+ * "exclude") says whether cache reads count toward them (views always show all four kinds). The mirror answers the
+ * gate at once (usedBy, todayUsed); `onBooked` tells the feature which conversations just grew. Limits and settings are
+ * written even before the first scan ended (they are not counted data).
  * Nothing here imports src/agent.ts or src/server.ts (the meta doc and the project mapping come in as options).
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -70,7 +76,7 @@ export type SpendState = {
   days: Record<string, DayTotals>;
   /** Stage 3.4i (token limits). */
   limits: { daily?: number; sessions: Record<string, number> };
-  settings: { cacheReads?: "count" | "exclude" };
+  settings: { cacheReads?: CacheReads };
 };
 const initial = (): SpendState => ({ v: 1, since: 0, counted: {}, baseline: {}, days: {}, limits: { sessions: {} }, settings: {} });
 /**
@@ -78,6 +84,18 @@ const initial = (): SpendState => ({ v: 1, since: 0, counted: {}, baseline: {}, 
  * only when a base is written, so without it every write would stay in storage and every load would replay them all.
  */
 export const CHECKPOINT_EVERY = 32;
+/** The transcript note of a run stopped at a token limit (Stage 3.4i; src/agent.ts entryViews, src/features/spend.ts). */
+export const SPEND_ENTRY_KIND = "piayn.spend";
+/** A token limit is a whole number of tokens 1..MAX_LIMIT (Stage 3.4i). */
+export const MAX_LIMIT = 1_000_000_000_000;
+export const validLimit = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= MAX_LIMIT;
+export type CacheReads = "count" | "exclude";
+/** The stop note's English text (the UI shows `note.spend_<scope>_stopped` with the same numbers). */
+export function spendStopText(scope: "session" | "daily", limit: number, used: number): string {
+  return scope === "session"
+    ? `Stopped: this session reached its token limit (${used} of ${limit} tokens).`
+    : `Stopped: today's token limit was reached (${used} of ${limit} tokens).`;
+}
 /** One per server home (session scope: no conversation owns it). */
 export const SpendDoc = defineDoc<SpendState>({
   kind: "piayn.spend",
@@ -149,6 +167,8 @@ export type SpendLedgerOptions = {
   /** The switch (default: always on). */
   enabled?: () => boolean;
   countAfterMs?: number;
+  /** Stage 3.4i: the conversations whose usage was just booked (after a drain, after a scan's recovery). */
+  onBooked?: (cids: string[]) => void;
 };
 
 /** A row in a view: the four counts, tokens, the estimate (micro-dollars) and the tokens at no known price. */
@@ -178,6 +198,10 @@ export function createSpendLedger(o: SpendLedgerOptions) {
   let writing: Promise<void> | undefined;
   const dirtyDays = new Set<string>(), dirtyCounted = new Set<string>();
   let dirtyHead = false;
+  /** Limits or settings changed (Stage 3.4i): written also before the first scan ended. */
+  let dirtyLimits = false;
+  /** Conversations booked since onBooked was last told. */
+  const booked = new Set<string>();
   let prunedOn = "";
   const index = new Map<string, ConvInfo>();
   let loadP: Promise<void> | undefined;
@@ -217,7 +241,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     const prev = st.counted[cid] ?? {};
     const cur = value ? usageRows(value) : {};
     const day = (st.days[date] ??= { m: {} });
-    let tokens = 0, booked = false;
+    let tokens = 0, grew = false;
     for (const [key, r] of Object.entries(cur)) {
       const old = prev[key] ?? zero();
       const d = zero();
@@ -229,13 +253,13 @@ export function createSpendLedger(o: SpendLedgerOptions) {
         addRow((day.m[key] ??= zero()), d);
         addRow(((day.c ??= {})[cid] ??= zero()), d);
         tokens += t;
-        booked = true;
+        grew = true;
       }
     }
     // counted takes the new value, also a lower one (a reset never subtracts; growth after it counts)
     if (Object.keys(cur).length) st.counted[cid] = cur; else delete st.counted[cid];
     dirtyCounted.add(cid);
-    if (booked) dirtyDays.add(date);
+    if (grew) { dirtyDays.add(date); booked.add(cid); }
     if (!Object.keys(day.m).length && !day.c) delete st.days[date];
     return tokens;
   };
@@ -261,23 +285,27 @@ export function createSpendLedger(o: SpendLedgerOptions) {
   /**
    * Writes the changed days and conversations (one commit at a time; a failure keeps them owed). Their values are copied
    * here, at one instant: a booking that lands while the commit waits its turn marks them again for the next write.
-   * Nothing is written while a scan runs (it writes when it ends; a stop during it leaves the gap to the next start), nor
-   * before the first scan ended (`since` 0: a partial `counted` would turn the rest of the earlier usage into a gap).
+   * Nothing counted is written while a scan runs (it writes when it ends; a stop during it leaves the gap to the next
+   * start), nor before the first scan ended (`since` 0: a partial `counted` would turn the rest of the earlier usage into
+   * a gap). Limits and settings (Stage 3.4i) are written whenever they changed.
    */
   const write = async (): Promise<void> => {
     if (writing) { await writing; return write(); }
-    if (syncing || !st.since) return;
-    if (!dirtyDays.size && !dirtyCounted.size && !dirtyHead) return;
+    const counting = !syncing && !!st.since && (dirtyDays.size > 0 || dirtyCounted.size > 0 || dirtyHead);
+    if (!counting && !dirtyLimits) return;
     const copy = <T>(v: T): T => structuredClone(v);
-    const days = [...dirtyDays].map((date) => [date, st.days[date] && copy(st.days[date])] as const);
-    const cids = [...dirtyCounted].map((cid) => [cid, st.counted[cid] && copy(st.counted[cid])] as const);
-    const head = dirtyHead ? { since: st.since, baseline: copy(st.baseline) } : undefined;
-    dirtyDays.clear(); dirtyCounted.clear(); dirtyHead = false;
+    const days = counting ? [...dirtyDays].map((date) => [date, st.days[date] && copy(st.days[date])] as const) : [];
+    const cids = counting ? [...dirtyCounted].map((cid) => [cid, st.counted[cid] && copy(st.counted[cid])] as const) : [];
+    const head = counting && dirtyHead ? { since: st.since, baseline: copy(st.baseline) } : undefined;
+    const lim = dirtyLimits ? { limits: copy(st.limits), settings: copy(st.settings) } : undefined;
+    if (counting) { dirtyDays.clear(); dirtyCounted.clear(); dirtyHead = false; }
+    dirtyLimits = false;
     writing = (async () => {
       try {
         await h.commit(async (tx: any) => {
           const d = await tx.doc(SpendDoc);
           if (head) { d.v = 1; d.since = head.since; d.baseline = copy(head.baseline); }
+          if (lim) { d.limits = copy(lim.limits); d.settings = copy(lim.settings); }
           for (const [date, v] of days) { if (v) d.days[date] = copy(v); else delete d.days[date]; }
           for (const [cid, v] of cids) { if (v) d.counted[cid] = copy(v); else delete d.counted[cid]; }
         }, context);
@@ -285,11 +313,21 @@ export function createSpendLedger(o: SpendLedgerOptions) {
         for (const [x] of days) dirtyDays.add(x);
         for (const [x] of cids) dirtyCounted.add(x);
         if (head) dirtyHead = true;
+        if (lim) dirtyLimits = true;
         if (phase !== "closed") o.log(`spend: not written (${String(e?.message ?? e).slice(0, 160)}); kept for the next write`);
       } finally { writing = undefined; }
     })();
     await writing;
-    if (dirtyDays.size || dirtyCounted.size || dirtyHead) scheduleWrite();
+    if (dirtyLimits || (!syncing && st.since && (dirtyDays.size || dirtyCounted.size || dirtyHead))) scheduleWrite();
+  };
+
+  /** Tells the feature which conversations grew (a throw there is logged, never the ledger's). */
+  const tellBooked = () => {
+    if (!booked.size) return;
+    const ids = [...booked];
+    booked.clear();
+    if (!o.onBooked || phase === "closed") return;
+    try { o.onBooked(ids); } catch (e: any) { o.log(`spend: limit check failed (${String(e?.message ?? e).slice(0, 160)})`); }
   };
 
   /** Books the queued ledger values in commit order. */
@@ -300,6 +338,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     prune();
     for (const [cid, value] of queue.splice(0)) book(cid, value, date);
     scheduleWrite();
+    tellBooked();
   };
 
   const onCommit = (pub: any) => {
@@ -388,6 +427,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     if (tokens > 0) o.log(`spend: recovered ${tokens} tokens from ${convs} conversation${convs === 1 ? "" : "s"}`);
     if (first) o.log(`spend: counting from now (${Object.keys(st.counted).length} conversations' earlier usage kept as "before")`);
     prune();
+    tellBooked();
     await write();
   };
 
@@ -413,6 +453,69 @@ export function createSpendLedger(o: SpendLedgerOptions) {
   const resume = (): Promise<void> => {
     if (phase !== "ready" || !enabled()) return Promise.resolve();
     return runSync().catch((e: any) => { if ((phase as string) !== "closed") o.log(`spend: resume failed (${String(e?.message ?? e).slice(0, 160)})`); });
+  };
+
+  // ---- token limits (Stage 3.4i) ----
+
+  const limits = () => { st.limits ??= { sessions: {} }; st.limits.sessions ??= {}; return st.limits; };
+  const cacheReads = (): CacheReads => (st.settings?.cacheReads === "exclude" ? "exclude" : "count");
+  /** The tokens of a row that count toward a limit (cache reads only when they count). */
+  const limitTokens = (r: Row): number => rowTokens(r) - (cacheReads() === "exclude" ? r[2] : 0);
+  /** A conversation and the ones it folds into, nearest first (owner and hidden links, as rootOf; at most 50). */
+  const chain = (cid: string): string[] => {
+    const out = [cid];
+    let at = cid;
+    for (let i = 0; i < 50; i++) {
+      const x = index.get(at);
+      const up = x?.owner ?? x?.parent;
+      if (!up || up === at || out.includes(up)) break;
+      out.push(up);
+      at = up;
+    }
+    return out;
+  };
+  /** Lifetime tokens toward the limits of `targets`: each one's own and those of the conversations folded into it. */
+  const usedOf = (targets: Set<string>): Map<string, number> => {
+    const out = new Map<string, number>();
+    for (const t of targets) out.set(t, 0);
+    for (const [id, rows] of Object.entries(st.counted)) {
+      const up = chain(id).filter((a) => targets.has(a));
+      if (!up.length) continue;
+      let n = 0;
+      for (const r of Object.values(rows)) n += limitTokens(r);
+      for (const a of up) out.set(a, out.get(a)! + n);
+    }
+    return out;
+  };
+  /** Today's tokens (every conversation's) toward the daily limit. */
+  const todayUsed = (): number => {
+    let n = 0;
+    for (const r of Object.values(st.days[today()]?.m ?? {})) n += limitTokens(r);
+    return n;
+  };
+  /**
+   * The limits that apply to a conversation now: `session` (its own or a session's it folds into; the fullest one when
+   * several) and `daily`. Each {used, limit} (+ `of`: the session whose limit it is).
+   */
+  const limitsFor = (cid: string): { session?: { of: string; used: number; limit: number }; daily?: { used: number; limit: number } } => {
+    const L = limits();
+    const out: ReturnType<typeof limitsFor> = {};
+    const with_ = chain(cid).filter((a) => validLimit(L.sessions[a]));
+    if (with_.length) {
+      const used = usedOf(new Set(with_));
+      for (const a of with_) {
+        const u = used.get(a) ?? 0, limit = L.sessions[a]!;
+        if (!out.session || u / limit > out.session.used / out.session.limit) out.session = { of: a, used: u, limit };
+      }
+    }
+    if (validLimit(L.daily)) out.daily = { used: todayUsed(), limit: L.daily };
+    return out;
+  };
+  const setLimits = async (change: () => void): Promise<void> => {
+    change();
+    dirtyLimits = true;
+    if (writeTimer) { clearTimeout(writeTimer); writeTimer = undefined; }
+    await write();
   };
 
   // ---- views ----
@@ -544,6 +647,18 @@ export function createSpendLedger(o: SpendLedgerOptions) {
       await write();
     },
     summary, session, rootOf,
+    // ---- token limits (Stage 3.4i) ----
+    /** Any limit set at all (the gate's fast path). */
+    hasLimits: (): boolean => { const L = limits(); return validLimit(L.daily) || Object.keys(L.sessions).length > 0; },
+    limits: (): { daily?: number; sessions: Readonly<Record<string, number>> } => limits(),
+    cacheReads,
+    limitsFor, todayUsed,
+    /** A conversation's lifetime tokens toward its limit (its folded conversations' included). */
+    usedBy: (cid: string): number => usedOf(new Set([cid])).get(cid) ?? 0,
+    /** Sets (a number) or removes (null) a session's limit; written at once. */
+    setSessionLimit: (cid: string, n: number | null): Promise<void> => setLimits(() => { const L = limits(); if (n === null) delete L.sessions[cid]; else L.sessions[cid] = n; }),
+    setDailyLimit: (n: number | null): Promise<void> => setLimits(() => { const L = limits(); if (n === null) delete L.daily; else L.daily = n; }),
+    setCacheReads: (mode: CacheReads): Promise<void> => setLimits(() => { st.settings = { ...(st.settings ?? {}), cacheReads: mode }; }),
     /** The mirror (tests). */
     state: (): Readonly<SpendState> => st,
     /**

@@ -32,6 +32,7 @@ import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, 
 import { hiddenLink, linkInstructions, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
+import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limits' stop note (Stage 3.4i)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import type { Gh } from "./github.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
@@ -1011,23 +1012,25 @@ export class SendRefused extends Error {
  * that starts a run goes through sendMessage (POST /messages, plan approval, scheduled messages); a goal's next message
  * continues a run that is still live (onYield), so it never starts one. Module-level, keyed by the conversation id,
  * like the session locks. Returns the unregister function.
+ * `occupies: false` (Stage 3.4i): a gate that only refuses runs (Spend's token limits, src/features/spend.ts) and keeps
+ * no work of its own in the folder: sendMessage asks it, sendRefusal / sessionOccupied do not (an over-limit session
+ * can still switch its branch, remove its worktree, be in a deleted project).
  */
-const sendGates = new Set<(conversationId: string) => SendRefused | undefined>();
-export function registerSendGate(gate: (conversationId: string) => SendRefused | undefined): () => void {
-  sendGates.add(gate);
+const sendGates = new Map<(conversationId: string) => SendRefused | undefined, { occupies: boolean }>();
+export function registerSendGate(gate: (conversationId: string) => SendRefused | undefined, opts: { occupies?: boolean } = {}): () => void {
+  sendGates.set(gate, { occupies: opts.occupies !== false });
   return () => { sendGates.delete(gate); };
 }
 function checkSendGates(conversationId: string): void {
-  const r = sendRefusal(conversationId);
-  if (r) throw r;
+  for (const gate of sendGates.keys()) { const r = gate(conversationId); if (r) throw r; }
 }
 /**
  * What a send gate says of the session now (Stage 3.2i): its refusal while work of its own keeps the folder busy (a "!"
  * command), else undefined. For a check that must not change the folder under that work (a branch switch,
- * src/features/branches.ts), made under the session lock as sendMessage's.
+ * src/features/branches.ts), made under the session lock as sendMessage's. Only the occupying gates (not `occupies: false`).
  */
 export function sendRefusal(conversationId: string): SendRefused | undefined {
-  for (const gate of sendGates) { const r = gate(conversationId); if (r) return r; }
+  for (const [gate, o] of sendGates) { if (!o.occupies) continue; const r = gate(conversationId); if (r) return r; }
   return undefined;
 }
 /**
@@ -1943,6 +1946,18 @@ entryViews.register(MESSAGE_ENTRY_KIND, {
     const d = entry.data ?? {};
     const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
     items.push({ type: "team-message", from: str(d.from), fromId: /^\d{1,15}$/.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), text: teamMessageBody(textOf(message?.content)), ...src });
+  },
+});
+// Spend's token limits (Stage 3.4i, src/features/spend.ts): a run that crossed a limit was stopped (a note, display-only:
+// no model message; its time is the data's own). Scope "session" (the session's limit, its subagents' usage included)
+// or "daily" (today's, every session's); limit and used in tokens.
+entryViews.register(SPEND_ENTRY_KIND, {
+  notes: ["spend_session_stopped", "spend_daily_stopped"],
+  view: (entry, { items }) => {
+    const d = entry.data;
+    const ok = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
+    if (!d || d.event !== "stopped" || (d.scope !== "session" && d.scope !== "daily") || !ok(d.limit) || !ok(d.used)) return;
+    items.push({ type: "note", code: `spend_${d.scope}_stopped`, params: { limit: d.limit, used: d.used }, text: spendStopText(d.scope, d.limit, d.used), ...stamp(entry, d) });
   },
 });
 /** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`. */

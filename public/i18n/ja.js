@@ -1257,10 +1257,14 @@
     "ext.spend.desc": "すべてのセッションが使ったトークンを日・モデル・セッション・プロジェクトごとに数え、モデルの価格がわかるものは定価での推定費用も示します（models.dev）。集計はこのサーバーの中だけで行います。オフにすると新しい使用量を数えず、価格の取得や付与もしません。再びオンにすると、その間の使用量をオンにした日に加えます。",
     "settings.spend": "Spend", // SHORT
     "settings.spend.lede": "セッションが使ったトークンを日・モデル・セッション・プロジェクトごとに示します。ドル額はモデルの価格がわかるものだけの定価による推定で、サブスクリプションで実際に払う額ではありません。",
-    "cmd.spend": "このセッションのトークン使用量と推定費用を表示",
+    "cmd.spend": "このセッションのトークン使用量を表示、またはトークン上限を設定",
     "err.prices_off": "価格リストがオフか、このサーバーは価格を取得しません",
     "err.prices_busy": "価格リストは1分以内に更新されたばかりです。少し待ってからもう一度お試しください。",
     "err.prices_bad_body": "価格スイッチの要求を理解できませんでした",
+    "cmd.spend.args": "[トークン数 | off]",
+    "err.spend_session_limit": "このセッション（またはこのセッションが働くセッション）はトークン上限に達しました。⋯ > 使用量 か /spend 3m のように数を付けて上限を上げてください。",
+    "err.spend_daily_limit": "今日のトークン上限に達しました。設定 > Spend で上げるか、深夜0時(サーバー時刻)までお待ちください。",
+    "err.spend_bad_limit": "トークン上限は 1,000,000,000,000 以下の整数です(例: 2m、500k)",
     "spend.menu": "使用量", // SHORT
     "spend.launcher": "このセッションの使用量",
     "spend.dialogTitle": "使用量", // SHORT
@@ -1344,6 +1348,43 @@
     "spend.priceErr.bad_json": "価格リストが JSON ではありません",
     "spend.priceErr.bad_shape": "価格リストが models.dev の形式ではありません",
     "spend.priceErr.bad_url": "価格リストのアドレスが許可されていません",
+    "note.spend_session_stopped": "停止しました: このセッションはトークン上限に達しました({limit} 中 {used} トークン)。",
+    "note.spend_daily_stopped": "停止しました: 今日のトークン上限に達しました({limit} 中 {used} トークン)。",
+    "spend.chip": "{used} / {limit}",
+    "spend.chipSession": "このセッションのトークン上限: {limit} 中 {used} トークン使用",
+    "spend.chipParent": "このセッションが働くセッションのトークン上限: {limit} 中 {used} トークン使用",
+    "spend.chipDaily": "今日のトークン上限(全セッション): {limit} 中 {used} トークン使用",
+    "spend.chipOver": "上限に達しました。上げるまで新しいメッセージは拒否されます。",
+    "spend.limit.title": "トークン上限",
+    "spend.limit.lede": "このセッションが始まってから使ったトークン(サブエージェントを含む)。上限に達すると実行中の回答を止め、上げるまで新しいメッセージを拒否します。",
+    "spend.limit.none": "このセッションに上限はありません。",
+    "spend.limit.used": "{limit} 中 {used} トークン使用",
+    "spend.limit.parent": "このセッションが働くセッションに上限があります: {limit} 中 {used} トークン使用。",
+    "spend.limit.openParent": "そのセッションの使用量を開く",
+    "spend.limit.daily": "今日の上限(全セッション): {limit} 中 {used} トークン使用。",
+    "spend.limit.warn": "上限の80%以上を使いました。",
+    "spend.limit.over": "上限に達しました。上げるまで新しいメッセージは拒否されます。",
+    "spend.limit.field": "このセッションのトークン上限",
+    "spend.limit.placeholder": "例: 2m、500k",
+    "spend.limit.set": "設定", // SHORT
+    "spend.limit.raise": "上げる", // SHORT
+    "spend.limit.remove": "上限なし", // SHORT
+    "spend.limit.bad": "トークン数を入力してください(例: 2m、500k)。",
+    "spend.limit.saved": "トークン上限を {limit} トークンにしました。",
+    "spend.limit.removed": "トークン上限をなくしました。",
+    "spend.daily.title": "1日のトークン上限",
+    "spend.daily.lede": "今日(サーバー時刻)全セッションが使ったトークン。上限に達すると実行中の回答を止め、深夜0時か上げるまで新しいメッセージを拒否します。",
+    "spend.daily.none": "1日の上限はありません。",
+    "spend.daily.used": "今日: {limit} 中 {used} トークン使用",
+    "spend.daily.field": "1日のトークン上限",
+    "spend.daily.saved": "1日の上限を {limit} トークンにしました。",
+    "spend.daily.removed": "1日の上限をなくしました。",
+    "spend.cacheReads": "上限でのキャッシュ読み取り",
+    "spend.cacheReads.count": "数える", // SHORT
+    "spend.cacheReads.exclude": "数えない", // SHORT
+    "spend.cacheReads.hint": "キャッシュ読み取りを上限に数えるかどうか。上の合計には常に含まれます。",
+    "spend.cacheReads.saved": "保存しました。",
+    "spend.cmdUsage": "/spend で使用量を表示、/spend 2m でこのセッションのトークン上限を設定、/spend off でなくします。",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

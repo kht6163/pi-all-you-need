@@ -46,6 +46,27 @@ a.ssp-name:hover, a.ssp-name:focus-visible{ color:var(--fg); }
 .spd-kid{ display:flex; align-items:baseline; gap:var(--s-2); min-width:0; }
 .spd-body .ssp-actions{ justify-content:flex-end; margin-top:var(--s-2); }
 @media (max-width: 599px){ .spd-body{ padding-left:var(--s-3); padding-right:var(--s-3); } .ssp-cost{ min-width:3.5em; } .ssp-big-n{ font-size:24px; } }
+/* Token limits (Stage 3.4i): the header chip (amber from 80 %, red when reached), the limit lines and bars in the dialog
+   and in the tab's limits card, the limit fields. */
+.spend-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; font-variant-numeric:tabular-nums; }
+.spend-chip .i{ width:12px; height:12px; flex:none; }
+.spend-chip[data-level=warn]{ color:var(--warning); border-color:var(--warning); }
+.spend-chip[data-level=over]{ color:var(--danger); border-color:var(--danger); }
+.spend-chip:hover, .spend-chip:focus-visible{ color:var(--fg); }
+.ssp-limits, .spd-limit{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.ssp-limits > .card-title{ margin:0; }
+.ssp-limits p, .spd-limit p{ margin:0; overflow-wrap:anywhere; }
+.ssp-lline{ font-size:13px; color:var(--fg); font-variant-numeric:tabular-nums; }
+.ssp-lwarn{ font-size:13px; color:var(--warning); }
+.ssp-lwarn[data-level=over]{ color:var(--danger); }
+.ssp-lbar{ height:6px; border-radius:3px; }
+.ssp-lbar[data-level=warn] .ssp-fill{ background:var(--warning); }
+.ssp-lbar[data-level=over] .ssp-fill{ background:var(--danger); }
+.ssp-limit-input{ width:100%; max-width:240px; min-width:0; }
+.spd-limit{ margin-top:var(--s-2); }
+.spd-limit .ssp-actions{ justify-content:flex-start; margin-top:0; }
+.spd-body .spd-limit .spd-lactions{ justify-content:flex-start; }
+@media (max-width: 599px){ .ssp-limit-input{ max-width:none; } .spd-lactions .btn, .ssp-limits .ssp-actions .btn{ height:44px; } }
 /* The eighth settings tab (Stage 3.4h): on a phone the icon-only tabs take less room, so the chosen tab's name still
    fits (extensions.css shows only the chosen tab's name below 600px; this file comes after it). */
 @media (max-width: 599px){ .st-tab:not([aria-selected=true]){ padding:0 var(--s-2); } }

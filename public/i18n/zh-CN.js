@@ -1258,10 +1258,14 @@
     "ext.spend.desc": "按日期、模型、会话和项目统计每个会话使用的 token；已知模型价格时还显示按标价估算的费用（models.dev）。统计只在本服务器内进行。关闭后不再统计新用量，也不获取或附加价格；重新开启时，期间的用量计入开启当天。",
     "settings.spend": "Spend", // SHORT
     "settings.spend.lede": "按日期、模型、会话和项目显示各会话使用的 token。美元金额仅在已知模型价格时按标价估算，并非订阅实际支付的金额。",
-    "cmd.spend": "查看此会话的 token 用量和估算费用",
+    "cmd.spend": "查看此会话的 token 用量，或设置其 token 上限",
     "err.prices_off": "价格列表已关闭，或此服务器不获取价格",
     "err.prices_busy": "价格列表在一分钟内刚刷新过，请稍后再试。",
     "err.prices_bad_body": "无法识别价格开关请求",
+    "cmd.spend.args": "[token 数 | off]",
+    "err.spend_session_limit": "此会话（或它所服务的会话）已达到 token 上限。请在 ⋯ > 用量 中或用 /spend 加数字（例如 /spend 3m）提高上限。",
+    "err.spend_daily_limit": "今天的 token 上限已用完。请在 设置 > Spend 中提高，或等到午夜（服务器时间）重新开始。",
+    "err.spend_bad_limit": "token 上限须为不超过 1,000,000,000,000 的整数（例如 2m 或 500k）",
     "spend.menu": "用量", // SHORT
     "spend.launcher": "此会话的用量",
     "spend.dialogTitle": "用量", // SHORT
@@ -1345,6 +1349,43 @@
     "spend.priceErr.bad_json": "价格列表不是 JSON",
     "spend.priceErr.bad_shape": "价格列表不像 models.dev 的格式",
     "spend.priceErr.bad_url": "价格列表地址不被允许",
+    "note.spend_session_stopped": "已停止：此会话达到了 token 上限（{used} / {limit} token）。",
+    "note.spend_daily_stopped": "已停止：今天的 token 上限已用完（{used} / {limit} token）。",
+    "spend.chip": "{used} / {limit}",
+    "spend.chipSession": "此会话的 token 上限：已用 {used} / {limit} token",
+    "spend.chipParent": "此会话所服务的会话的 token 上限：已用 {used} / {limit} token",
+    "spend.chipDaily": "今天的 token 上限（所有会话）：已用 {used} / {limit} token",
+    "spend.chipOver": "已达上限：提高上限前新消息会被拒绝。",
+    "spend.limit.title": "Token 上限",
+    "spend.limit.lede": "此会话开始以来使用的 token（含子代理）。达到上限时会停止正在进行的回答，并在提高上限前拒绝新消息。",
+    "spend.limit.none": "此会话没有上限。",
+    "spend.limit.used": "已用 {used} / {limit} token",
+    "spend.limit.parent": "此会话所服务的会话有上限：已用 {used} / {limit} token。",
+    "spend.limit.openParent": "打开该会话的用量",
+    "spend.limit.daily": "今天的上限（所有会话）：已用 {used} / {limit} token。",
+    "spend.limit.warn": "已用超过上限的 80%。",
+    "spend.limit.over": "已达上限：提高上限前新消息会被拒绝。",
+    "spend.limit.field": "此会话的 token 上限",
+    "spend.limit.placeholder": "例如 2m 或 500k",
+    "spend.limit.set": "设置", // SHORT
+    "spend.limit.raise": "提高", // SHORT
+    "spend.limit.remove": "不设上限", // SHORT
+    "spend.limit.bad": "请输入 token 数，例如 2m 或 500k。",
+    "spend.limit.saved": "Token 上限已设为 {limit} token。",
+    "spend.limit.removed": "已取消 token 上限。",
+    "spend.daily.title": "每日 token 上限",
+    "spend.daily.lede": "今天（服务器时间）所有会话使用的 token。达到上限时会停止正在进行的回答，并在午夜或提高上限前拒绝新消息。",
+    "spend.daily.none": "没有每日上限。",
+    "spend.daily.used": "今天：已用 {used} / {limit} token",
+    "spend.daily.field": "每日 token 上限",
+    "spend.daily.saved": "每日上限已设为 {limit} token。",
+    "spend.daily.removed": "已取消每日上限。",
+    "spend.cacheReads": "上限中的缓存读取",
+    "spend.cacheReads.count": "计入", // SHORT
+    "spend.cacheReads.exclude": "不计入", // SHORT
+    "spend.cacheReads.hint": "缓存读取是否计入上限。上面的合计始终包含它们。",
+    "spend.cacheReads.saved": "已保存。",
+    "spend.cmdUsage": "/spend 显示用量；/spend 2m 设置此会话的 token 上限；/spend off 取消。",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
