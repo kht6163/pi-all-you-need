@@ -147,6 +147,16 @@ body.pip-resizing{ cursor:nwse-resize; user-select:none; -webkit-user-select:non
 .pip-model-level{ padding:2px 10px; border:1px solid var(--border); }
 .pip-model-level:disabled{ opacity:.5; cursor:default; }
 .pip-model-empty{ margin:0; padding:var(--s-2); font-size:12px; color:var(--fg-muted); }
+/* PiP's context (Stage 3.4p, app.d/pip.js): the meter at the foot's right end is its compact button (the percentage
+   coloured by the main meter's levels); a compaction's outcome is a muted line where errors show */
+.pip-meter{ display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:auto; height:24px; padding:0 var(--s-2); border-radius:var(--r-full); color:var(--fg-muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.pip-meter[hidden], .pip-meter-pct[hidden]{ display:none; }
+.pip-meter:hover{ background:var(--surface-2); color:var(--fg); }
+.pip-meter:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.pip-meter .i{ width:12px; height:12px; flex:none; }
+.pip-meter[data-level=warn]{ color:var(--warning); }
+.pip-meter[data-level=high]{ color:var(--danger); }
+.pip-err[data-kind=info]{ color:var(--fg-muted); }
 /* a message PiP sent to a session (the main log; the schedules mark's looks) */
 .pip-via{ display:inline-flex; align-items:center; gap:4px; align-self:flex-end; font-size:12px; color:var(--fg-muted); }
 .pip-via .i{ width:12px; height:12px; }
@@ -155,6 +165,7 @@ body.pip-resizing{ cursor:nwse-resize; user-select:none; -webkit-user-select:non
   .pip-grip{ width:20px; height:20px; }
   .pip-foot{ height:40px; }
   .pip-model{ height:32px; }
+  .pip-meter{ height:32px; }
   .pip-model-menu{ bottom:42px; }
   .pip[data-form=sheet] .pip-model-menu{ bottom:calc(42px + env(safe-area-inset-bottom)); }
   .pip-text{ font-size:16px; } /* 16px: no zoom on focus (iOS) */

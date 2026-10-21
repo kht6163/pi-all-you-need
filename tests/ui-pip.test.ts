@@ -6,7 +6,10 @@
 // Esc and drops kept in the panel, CSS and CSP; the window's stepped size (Stage 3.4n, D110: PIP_SIZE, pipSizeRead,
 // pipSizeStep, pipSizeKey, the grip, data-pip-w / data-pip-h and their CSS steps); PiP's model (Stage 3.4o, D110:
 // pipModelLabel, pipModelOptions, the chip and its own menu, the "pip-model" overlay, Esc closing the menu before the
-// panel, no use of the main #model-menu). Browser-less (tests/e2e.d/pip.ts drives the panel in Chrome).
+// panel, no use of the main #model-menu); PiP's context (Stage 3.4p, D110: pipCompactCmd, pipCompactFailure,
+// pipCompactNews, the meter in the foot as the compact button, the context dialog and "/compact" in PiP's box on PiP's
+// own /compact, the outcome and failure lines fed through pipCompactWatch on a fake DOM). Browser-less
+// (tests/e2e.d/pip.ts drives the panel in Chrome).
 // Run: bun test tests/ui-pip.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
@@ -181,6 +184,64 @@ describe("lib.d/pip.js", () => {
   });
 });
 
+describe("lib.d/pip.js: PiP's context (Stage 3.4p)", () => {
+  test("pipCompactCmd: the whole command, the rest of the line as the focus; anything else is a message", () => {
+    expect(UI.pipCompactCmd("/compact")).toEqual({ focus: "" });
+    expect(UI.pipCompactCmd("  /compact  ")).toEqual({ focus: "" });
+    expect(UI.pipCompactCmd("/compact keep the #12 plan")).toEqual({ focus: "keep the #12 plan" });
+    expect(UI.pipCompactCmd("/compact\nline one\n  line two \n")).toEqual({ focus: "line one\n  line two" });
+    // a long focus is not cut and never falls through to a message: the server refuses it (413 text_too_long)
+    expect(UI.pipCompactCmd(`/compact ${"x".repeat(9000)}`)!.focus.length).toBe(9000);
+    for (const s of ["/compacts", "/compact-now", "compact", "please /compact", "/Compact", "/reset", "", undefined, null]) expect([s, UI.pipCompactCmd(s)]).toEqual([s, null]);
+  });
+
+  test("pipCompactFailure: PiP's own (pipCompact) or pi-durable's (compactionFailure), the newer task; bad shapes are none", () => {
+    expect(UI.pipCompactFailure({})).toBeNull();
+    expect(UI.pipCompactFailure(null)).toBeNull();
+    expect(UI.pipCompactFailure({ pipCompact: { taskId: 5, error: "own" } })).toEqual({ taskId: 5, error: "own" });
+    expect(UI.pipCompactFailure({ compactionFailure: { taskId: 4, reason: "manual", error: "durable" } })).toEqual({ taskId: 4, error: "durable" });
+    expect(UI.pipCompactFailure({ pipCompact: { taskId: 5, error: "own" }, compactionFailure: { taskId: 9, error: "durable" } })).toEqual({ taskId: 9, error: "durable" });
+    expect(UI.pipCompactFailure({ pipCompact: { taskId: 9, error: 3 }, compactionFailure: { taskId: 5, error: "durable" } })).toEqual({ taskId: 9, error: "" });
+    for (const bad of [{ pipCompact: { taskId: "5" } }, { pipCompact: { taskId: 1.5 } }, { pipCompact: "x" }, { compactionFailure: { error: "no id" } }]) expect(UI.pipCompactFailure(bad)).toBeNull();
+  });
+
+  test("pipCompactNews: the first state learns; a newer failure is told once (automatic); a manual one's end, failure, or none while its request runs", () => {
+    const fail = (taskId: number, error = "boom") => ({ pipCompact: { taskId, error } });
+    const N = (state: any, seen: any, pending: any) => UI.pipCompactNews(state, seen, pending);
+    // PiP's first state: what is there is learned, not told
+    expect(N(fail(3), undefined, null)).toEqual({ seen: 3, pending: null, line: null });
+    expect(N({}, undefined, null)).toEqual({ seen: null, pending: null, line: null });
+    // known, or none: nothing; a newer one (an automatic compaction's): told once, as automatic
+    expect(N(fail(3), 3, null)).toEqual({ seen: 3, pending: null, line: null });
+    expect(N({}, 3, null)).toEqual({ seen: 3, pending: null, line: null }); // (a later summary cleared it)
+    expect(N(fail(4, "down"), 3, null)).toEqual({ seen: 4, pending: null, line: { key: "pip.compactAutoFailed", params: { error: "down" }, kind: "error" } });
+    expect(N({ compactionFailure: { taskId: 6, error: "durable" } }, null, null).line).toEqual({ key: "pip.compactAutoFailed", params: { error: "durable" }, kind: "error" });
+    // a manual one still summarizing (202 with its task): its failure, or its end
+    expect(N({ compacting: true }, null, 8)).toEqual({ seen: null, pending: 8, line: null });
+    expect(N({ compacting: true, ...fail(3) }, 3, 8)).toEqual({ seen: 3, pending: 8, line: null });
+    expect(N(fail(8, "no notes"), 3, 8)).toEqual({ seen: 8, pending: null, line: { key: "ctx.compactFailed", params: { error: "no notes" }, kind: "error" } });
+    expect(N({ compacting: false, ...fail(3) }, 3, 8)).toEqual({ seen: 3, pending: null, line: { key: "ctx.compacted", params: {}, kind: "info" } });
+    expect(N(fail(8), undefined, 8)).toEqual({ seen: 8, pending: null, line: { key: "ctx.compactFailed", params: { error: "boom" }, kind: "error" } });
+    // its request not answered yet: a failure its state shows is the answer's to tell (not learned meanwhile)
+    expect(N(fail(9), 3, "post")).toEqual({ seen: 3, pending: "post", line: null });
+    expect(N(fail(9), undefined, "post")).toEqual({ seen: undefined, pending: "post", line: null }); // (not even the first state learns: it may be the request's own)
+    // answered "failed": the failure it made is learned once when it shows (before or after the answer), never told
+    expect(N(fail(9), 3, "told")).toEqual({ seen: 9, pending: null, line: null });
+    expect(N({}, 3, "told")).toEqual({ seen: 3, pending: "told", line: null });
+    expect(N(fail(10), 9, null).line!.key).toBe("pip.compactAutoFailed"); // (the next one is told again)
+    // nothing learned before the answer (a fresh page, "/pip /compact"): the first failure there is its own; the next is told
+    expect(N(fail(9), undefined, "told")).toEqual({ seen: 9, pending: null, line: null });
+    expect(N({}, undefined, "told")).toEqual({ seen: null, pending: "told", line: null });
+    expect(N(fail(9), null, "told")).toEqual({ seen: 9, pending: null, line: null });
+    expect(N(fail(10), 9, null)).toEqual({ seen: 10, pending: null, line: { key: "pip.compactAutoFailed", params: { error: "boom" }, kind: "error" } });
+    // only a newer task is news: after a server restart PiP's own failure (memory) is gone and an older pi-durable one
+    // (kept) comes back - not told, not learned over the newer one, and not the end of one still told
+    expect(N({ compactionFailure: { taskId: 4, error: "old" } }, 9, null)).toEqual({ seen: 9, pending: null, line: null });
+    expect(N({ compactionFailure: { taskId: 4, error: "old" } }, 9, "told")).toEqual({ seen: 9, pending: "told", line: null });
+    expect(N({ compactionFailure: { taskId: 4, error: "old" } }, 9, "post")).toEqual({ seen: 9, pending: "post", line: null });
+  });
+});
+
 describe("the page", () => {
   test("every language has the PiP texts, with the same placeholders as English; every key the panel uses exists", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
@@ -333,6 +394,44 @@ describe("the page", () => {
     for (const k of ["pip.model", "pip.modelFollow", "pip.modelSearch", "pip.modelMenu"]) expect([k, frag.includes(`"${k}"`)]).toEqual([k, true]);
   });
 
+  test("PiP's context (Stage 3.4p): the meter in the foot opens the context dialog on PiP's own /compact; \"/compact\" in the box; Stop; the lines", () => {
+    const build = fnBody(frag, "pipBuild");
+    expect(build).toContain('const meter = el("button", "pip-meter"), meterPct = el("span", "pip-meter-pct");');
+    expect(build).toContain('meter.type = "button";');
+    expect(build).toContain("foot.append(model, meter);"); // (the foot under PiP's box, after the model chip)
+    expect(build).toContain("meter.onclick = () => pipCompactDialog();");
+    // the meter follows every draw (and so the language: relocalize 284 draws); its percentage, level and title
+    expect(fnBody(frag, "pipRender")).toContain("pipSyncMeter();");
+    const meter = fnBody(frag, "pipSyncMeter");
+    expect(meter).toContain("const d = pipDom, v = pipLast ? meterView(pipLast.usage) : null;");
+    expect(meter).toContain('const pct = v.pct === null ? "" : v.pctText;'); // (never "null%")
+    expect(meter).toContain("if (v.level) d.meter.dataset.level = v.level; else delete d.meter.dataset.level;");
+    // the dialog: app.js openCtxDialog with its contract (texts as functions, max, submit returning an error function)
+    const dialog = fnBody(frag, "pipCompactDialog");
+    expect(dialog).toContain("openCtxDialog({");
+    for (const k of ['title: () => t("pip.compactTitle"),', 'lead: () => [["", t("pip.compactLead")], ["cf-note", t("ctx.compactNote")]],', "max: CX_MAX.compact, text: \"\",", "submit: async (text) => { const err = await pipCompact(text); return err ? cxFailed(err) : undefined; },"]) expect([k, dialog.includes(k)]).toEqual([k, true]);
+    expect(dialog).toContain("pipModelClose(false);");
+    // PiP's own /compact: never the main view's compaction code (it follows the open session)
+    expect(fnBody(frag, "pipCompact")).toContain("await api(`/api/sessions/${id}/compact`, { method: \"POST\", body: JSON.stringify(focus.trim() ? { instructions: focus } : {}) })");
+    for (const bad of ["compactDialog(", "runCompact(", "compactPending", "watchCompaction", "seenFailures", "notice("]) expect([bad, frag.includes(bad)]).toEqual([bad, false]);
+    // "/compact" in PiP's box (and "/pip /compact"): checked before the message goes, compacts PiP, sends nothing
+    const send = fnBody(frag, "pipSend");
+    expect(send).toContain("const cmd = pipCompactCmd(value);");
+    expect(send.indexOf("if (cmd) { const err = await pipCompact(cmd.focus); if (err) throw err; }")).toBeGreaterThan(-1);
+    expect(send.indexOf("if (cmd) {")).toBeLessThan(send.indexOf("/messages`"));
+    expect(send).toContain("else await api(`/api/sessions/${pipNow.id}/messages`");
+    // every state goes through the watch; Stop clears a summarizing compaction before its request
+    expect(fnBody(frag, "pipStreamState")).toContain("pipCompactWatch(state);");
+    const stop = fnBody(frag, "pipStop");
+    expect(stop.indexOf("if (waited) pipCompactPending = null;")).toBeLessThan(stop.indexOf("/abort`"));
+    // the line's kind survives a language switch (the one relocalize handler)
+    expect(frag).toContain('App.on("relocalize", () => { pipTexts(); pipRender(); pipSetErr(pipErr, pipErrKind); pipSyncButton(); }, 284);');
+    for (const k of ["pip.compact", "pip.compactTitle", "pip.compactLead", "pip.meter"]) expect([k, frag.includes(`"${k}"`)]).toEqual([k, true]);
+    expect(publicSource("lib.d/pip.js")).toContain('"pip.compactAutoFailed"'); // (pipCompactNews's line; every language has it: the texts test)
+    const pcss = publicSource("css.d/pip.css");
+    for (const sel of [".pip-meter[hidden], .pip-meter-pct[hidden]{ display:none; }", ".pip-meter[data-level=warn]{", ".pip-meter[data-level=high]{", ".pip-err[data-kind=info]{"]) expect([sel, pcss.includes(sel)]).toEqual([sel, true]);
+  });
+
   test("CSS: the window and the sheet forms, hidden rules, the button's dot by data-state, tokens only", () => {
     const pcss = publicSource("css.d/pip.css");
     expect(css).toContain(pcss.trim().slice(0, 80)); // (served after app.css)
@@ -437,5 +536,103 @@ describe("rendered on a fake DOM", () => {
     m.append(el("div", "bubble", "mine"));
     f.pipUserCard(m, { type: "user", text: "mine" });
     expect(ser(m)).toBe('<div><div class="bubble">mine</div></div>');
+  });
+
+  // PiP's compactions (Stage 3.4p): pipCompact / pipStop / pipCompactWatch and the line under PiP's log (pipSetErr), with
+  // an api answering as scripted
+  function compactHarness() {
+    const calls: [string, any][] = [], answers: any[] = [], err = el("div");
+    err.hidden = true;
+    const tt = (k: string, p: any = {}) => `${k}${Object.keys(p).length ? JSON.stringify(p) : ""}`;
+    const api = async (url: string, o: any) => { calls.push([url, o && o.body ? JSON.parse(o.body) : null]); const a = answers.shift(); if (a instanceof Error) throw a; return (typeof a === "function" ? a() : a) ?? {}; };
+    const names = ["pipSetErr", "pipCompactTrack", "pipCompactLine", "pipCompactWatch", "pipCompact", "pipStop"];
+    const h = new Function("t", "pipCompactNews", "api", "requestErrorText", "err",
+      `"use strict";\nlet pipNow = { id: "7" }, pipLast = null, pipErr = null, pipErrKind = "", pipCompactFor = null, pipCompactSeen, pipCompactPending = null;\nconst pipDom = { err };\n${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}` +
+      "return { pipCompact, pipStop, state(s) { pipLast = s; pipCompactWatch(s); }, setId(x) { pipNow = { id: x }; }, get pending() { return pipCompactPending; }, again() { pipSetErr(pipErr, pipErrKind); } };")(
+      tt, UI.pipCompactNews, api, (c: string) => `E:${c}`, err);
+    const line = () => (err.hidden ? null : [err.dataset.kind ?? "", err.attrs.role, err.textContent]);
+    return { h, calls, answers, line };
+  }
+
+  test("PiP's compactions: each outcome a line (info or error); a summary still running ends from the state; Stop; automatic failures told once", async () => {
+    const { h, calls, answers, line } = compactHarness();
+    h.state({ busy: false, compacting: false, pipCompact: { taskId: 2, error: "old" } }); // (the first state: learned, not told)
+    expect(line()).toBeNull();
+    // the immediate outcomes: info lines (a status, not an alert); the focus as the instructions, none without one
+    for (const [outcome, key] of [["done", "ctx.compacted"], ["nothing", "ctx.nothing"], ["aborted", "ctx.compactAborted"]]) {
+      answers.push({ ok: true, outcome });
+      expect(await h.pipCompact(outcome === "done" ? "keep the plan" : "  ")).toBeNull();
+      expect([outcome, line()]).toEqual([outcome, ["info", "status", key]]);
+      expect(h.pending).toBeNull();
+    }
+    expect(calls.map((c) => c[1])).toEqual([{ instructions: "keep the plan" }, {}, {}]);
+    expect(calls.every((c) => c[0] === "/api/sessions/7/compact")).toBe(true);
+    h.again(); // (a language switch keeps its kind)
+    expect(line()).toEqual(["info", "status", "ctx.compactAborted"]);
+    // failed (PiP's own summary declined): an error line; the failure its state shows (before or after the answer) is not told again
+    h.state({ compacting: false, pipCompact: { taskId: 5, error: "x" } }); // (no request of the panel's runs: an automatic one, told)
+    expect(line()).toEqual(["", "alert", 'pip.compactAutoFailed{"error":"x"}']);
+    answers.push({ ok: true, outcome: "failed", error: "PiP's summary failed: down" });
+    await h.pipCompact("");
+    expect(line()).toEqual(["", "alert", `ctx.compactFailed{"error":"PiP's summary failed: down"}`]);
+    expect(h.pending).toBe("told");
+    h.state({ compacting: false, pipCompact: { taskId: 6, error: "PiP's summary failed: down" } });
+    expect([h.pending, line()![2]]).toEqual([null, `ctx.compactFailed{"error":"PiP's summary failed: down"}`]);
+    // still summarizing (202 with its task, after its state said so): "compacting…", then the state's end says compacted
+    const started = (task: number) => () => { h.state({ compacting: true }); return { ok: true, outcome: "started", task }; };
+    answers.push(started(9));
+    await h.pipCompact("");
+    expect([h.pending, line()]).toEqual([9, ["info", "status", "ctx.compacting"]]);
+    h.state({ compacting: true, pipCompact: { taskId: 6, error: "y" } });
+    expect(line()![2]).toBe("ctx.compacting");
+    h.state({ compacting: false });
+    expect([h.pending, line()]).toEqual([null, ["info", "status", "ctx.compacted"]]);
+    // ... or its failure
+    answers.push(started(11));
+    await h.pipCompact("");
+    h.state({ compacting: false, pipCompact: { taskId: 11, error: "no notes" } });
+    expect([h.pending, line()]).toEqual([null, ["", "alert", 'ctx.compactFailed{"error":"no notes"}']]);
+    // ... or Stop: cleared before the abort goes, so the state's end is not "compacted"; the line says cancelled
+    answers.push(started(12));
+    await h.pipCompact("");
+    answers.push({ ok: true });
+    await h.pipStop();
+    expect(calls.at(-1)![0]).toBe("/api/sessions/7/abort");
+    h.state({ compacting: false });
+    expect([h.pending, line()]).toEqual([null, ["info", "status", "ctx.compactAborted"]]);
+    // a request error is returned (the dialog or the box shows it); nothing pending stays
+    const e = Object.assign(new Error("busy"), { code: "compacting" });
+    answers.push(e);
+    expect(await h.pipCompact("")).toBe(e);
+    expect([h.pending, line()]).toEqual([null, null]); // (the line went with the request: its caller shows the error)
+    // a second one while one still summarizes (409 compacting): the first stays watched and its end is told
+    answers.push(started(13));
+    await h.pipCompact("");
+    answers.push(e);
+    expect(await h.pipCompact("")).toBe(e);
+    expect(h.pending).toBe(13);
+    h.state({ compacting: false });
+    expect([h.pending, line()]).toEqual([null, ["info", "status", "ctx.compacted"]]);
+    // another PiP (a lower task id than the last one's): its first state only learns; its next failure is told
+    h.setId("8");
+    h.state({ compacting: false, pipCompact: { taskId: 1, error: "theirs" } });
+    expect(line()![2]).toBe("ctx.compacted"); // (nothing new told)
+    h.state({ compacting: false, pipCompact: { taskId: 2, error: "next" } });
+    expect(line()).toEqual(["", "alert", 'pip.compactAutoFailed{"error":"next"}']);
+    // a second one while the first's POST still waits (409 compacting): the first keeps its "post", so the failure its
+    // state shows meanwhile is not told as automatic; the first's answer tells it once and the next automatic one is told
+    let release: (v: any) => void = () => {};
+    answers.push(() => new Promise((r) => { release = r; }));
+    const first = h.pipCompact("");
+    answers.push(e);
+    expect(await h.pipCompact("")).toBe(e);
+    expect(h.pending).toBe("post");
+    h.state({ compacting: false, pipCompact: { taskId: 3, error: "mine" } });
+    expect(line()).toBeNull();
+    release({ ok: true, outcome: "failed", error: "mine" });
+    expect(await first).toBeNull();
+    expect([h.pending, line()]).toEqual([null, ["", "alert", 'ctx.compactFailed{"error":"mine"}']]);
+    h.state({ compacting: false, pipCompact: { taskId: 4, error: "auto" } });
+    expect(line()).toEqual(["", "alert", 'pip.compactAutoFailed{"error":"auto"}']);
   });
 });

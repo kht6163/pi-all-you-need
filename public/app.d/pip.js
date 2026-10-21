@@ -14,8 +14,12 @@
 // carry to css.d/pip.css (no inline style: the CSP), remembered per browser (localStorage piayn.pip.size); the sheet
 // never takes it. PiP's model (Stage 3.4o, D110): a chip under its box (the model its next message uses) opens PiP's own
 // model menu inside the panel, on PiP's GET / POST /api/sessions/<id>/model (the composer's model menu stays the open
-// session's); the change applies to PiP's next message.
-const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions } = window.PiaynLib;
+// session's); the change applies to PiP's next message. PiP's context (Stage 3.4p, D110): a meter at the foot's right end
+// (how full PiP's context is, app.js meterView) is its compact button: the context dialog (app.js openCtxDialog) on PiP's
+// POST /api/sessions/<id>/compact, and "/compact [what to keep]" typed in PiP's box does the same without the dialog
+// (PiP's context, never the open session's); the outcome, a summary still running, and later a failed one (its own
+// summary declined: state pipCompact, Stage 3.4m; or pi-durable's compactionFailure) are lines under PiP's log.
+const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews } = window.PiaynLib;
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
 // what the server said about PiP (GET /api/pip, the `extensions` and `sessions` events): { enabled, id, busy, endedAt? }
@@ -26,6 +30,7 @@ let pipSource = null; // its auxiliary stream's handle while open (App.openAux)
 let pipLast = null; // the last state PiP's stream sent
 let pipConn = ""; // "" or "reconnecting" (the stream is down)
 let pipErr = null; // the panel's error line: a function giving its text, or null
+let pipErrKind = ""; // "" (an error) or "info" (a compaction's outcome: not an alert)
 let pipSeq = 0, pipSending = false, pipRemadeAt = 0;
 const pipStore = (kind) => { try { return kind === "session" ? sessionStorage : localStorage; } catch { return null; } };
 const pipGet = (kind, key) => { try { return pipStore(kind)?.getItem(key) ?? null; } catch { return null; } };
@@ -217,7 +222,14 @@ function pipBuild() {
   model.setAttribute("aria-expanded", "false");
   modelLevel.hidden = true;
   model.append(icon("box"), modelName, modelLevel, icon("chevron-down"));
-  foot.append(model);
+  // PiP's context: the meter at the foot's right end, a button that compacts it (Stage 3.4p)
+  const meter = el("button", "pip-meter"), meterPct = el("span", "pip-meter-pct");
+  meter.id = "pip-meter";
+  meter.type = "button";
+  meter.hidden = true;
+  meter.setAttribute("aria-haspopup", "dialog");
+  meter.append(icon("shrink"), meterPct);
+  foot.append(model, meter);
   const menu = el("div", "pip-model-menu"), lock = el("p", "pip-model-note"), search = el("label", "search pip-model-search"), q = el("input"), list = el("div", "pip-model-list"), msg = el("p", "pip-model-note");
   menu.id = "pip-model-menu";
   menu.hidden = true;
@@ -236,7 +248,7 @@ function pipBuild() {
   menu.append(lock, search, list, msg);
   box.append(head, log, err, form, foot, menu, grip);
   $("app").append(scrim, box);
-  pipDom = { box, scrim, title, state, fresh, close, log, err, form, text, stop, send, grip, model, modelName, modelLevel, menu, lock, search, q, list, msg };
+  pipDom = { box, scrim, title, state, fresh, close, log, err, form, text, stop, send, grip, model, modelName, modelLevel, meter, meterPct, menu, lock, search, q, list, msg };
   text.value = pipGet("local", "piayn.pip.draft") || "";
   close.onclick = () => closePip(true);
   scrim.onclick = () => closePip(true);
@@ -247,6 +259,7 @@ function pipBuild() {
   grip.addEventListener("keydown", pipGripKey);
   grip.addEventListener("dblclick", pipGripReset);
   model.onclick = () => pipModelMenu();
+  meter.onclick = () => pipCompactDialog();
   q.addEventListener("input", () => pipModelFill());
   list.addEventListener("click", pipModelClick);
   menu.addEventListener("keydown", pipModelKeys);
@@ -402,6 +415,7 @@ function pipStreamState(state, h) {
   if (!pipShown || h.id !== pipNow.id) return;
   pipLast = state;
   pipNow = { ...pipNow, busy: !!state.busy };
+  pipCompactWatch(state);
   // PiP's model or level changed (here, in another tab, the first state after an open): GET /model again
   const sig = `${state.model || ""}|${state.thinking || ""}`;
   if (sig !== pipModelSig) { pipModelSig = sig; pipModelLoad(); }
@@ -427,11 +441,16 @@ function pipStreamClosed(h, why) {
 }
 const pipMark = (k) => { pipConn = k; pipRender(); };
 App.auxStream("pip", { state: pipStreamState, open: () => pipMark(""), down: () => pipMark("reconnecting"), closed: pipStreamClosed });
-function pipSetErr(fn) {
+/** The line under PiP's log: an error (`kind` none), or a compaction's outcome (`kind` "info": muted, a status, not an alert); null clears it. */
+function pipSetErr(fn, kind) {
   pipErr = fn;
+  pipErrKind = fn && kind === "info" ? "info" : "";
   if (!pipDom) return;
-  pipDom.err.hidden = !fn;
-  pipDom.err.textContent = fn ? fn() : "";
+  const e = pipDom.err;
+  e.hidden = !fn;
+  e.textContent = fn ? fn() : "";
+  if (pipErrKind) e.dataset.kind = pipErrKind; else delete e.dataset.kind;
+  e.setAttribute("role", pipErrKind ? "status" : "alert");
 }
 /** The send / stop buttons follow PiP's work and the box. */
 function pipSyncForm() {
@@ -454,8 +473,9 @@ function pipRender() {
   pipSyncForm();
   pipModelFollow();
   pipModelChip();
+  pipSyncMeter();
 }
-App.on("relocalize", () => { pipTexts(); pipRender(); pipSetErr(pipErr); pipSyncButton(); }, 284);
+App.on("relocalize", () => { pipTexts(); pipRender(); pipSetErr(pipErr, pipErrKind); pipSyncButton(); }, 284);
 // ---- PiP's model (Stage 3.4o, D110): the chip and PiP's own model menu (lib.d pipModelLabel / pipModelOptions; the
 // models' list and the stars are app.js's loadModels / modelRows / favoritesState, shared with the main menu)
 let pipModelInfo = null; // GET / POST /api/sessions/<PiP>/model's answer, with PiP's id: { id, model, thinkingLevel, modelSet, pinned, state }
@@ -676,6 +696,93 @@ function pipModelKeys(e) {
     if (first) first.click();
   }
 }
+// ---- PiP's context (Stage 3.4p, D110): the meter, its compact dialog, "/compact" in PiP's box, the outcome lines
+// (lib.d pipCompactCmd / pipCompactNews; the dialog is app.js openCtxDialog, the request PiP's own POST /compact: never
+// app.js compactDialog / runCompact, which follow the open session)
+let pipCompactFor = null; // the PiP id the two below belong to (another PiP: they start again)
+let pipCompactSeen; // the newest failed compaction task this panel knows (undefined: none learned yet; the first state only learns it)
+let pipCompactPending = null; // the panel's manual compaction: null, "post", "told" or a task id still summarizing (lib.d pipCompactNews)
+/** The tracking above for PiP as it is now (a new PiP: from the start). */
+function pipCompactTrack() {
+  if (pipCompactFor === pipNow.id) return;
+  pipCompactFor = pipNow.id;
+  pipCompactSeen = undefined;
+  pipCompactPending = null;
+}
+/** A compaction's line under PiP's log (lib.d pipCompactNews's { key, params, kind }). */
+function pipCompactLine(line) {
+  pipSetErr(() => t(line.key, line.params), line.kind);
+}
+/** A state of PiP's: a manual compaction's end, or a newer failed one (an automatic one: the threshold, an overflow), is told once. */
+function pipCompactWatch(state) {
+  pipCompactTrack();
+  const r = pipCompactNews(state, pipCompactSeen, pipCompactPending);
+  pipCompactSeen = r.seen;
+  pipCompactPending = r.pending;
+  if (r.line) pipCompactLine(r.line);
+}
+/** The meter: how full PiP's context is (app.js meterView of its state's usage), its level's colour, the numbers in its title; none before PiP has used any. */
+function pipSyncMeter() {
+  if (!pipDom) return;
+  const d = pipDom, v = pipLast ? meterView(pipLast.usage) : null;
+  d.meter.hidden = !v;
+  if (!v) return;
+  const pct = v.pct === null ? "" : v.pctText; // (a model whose window is unknown: the button alone)
+  d.meterPct.hidden = !pct;
+  if (d.meterPct.textContent !== pct) d.meterPct.textContent = pct;
+  if (v.level) d.meter.dataset.level = v.level; else delete d.meter.dataset.level;
+  d.meter.title = `${v.title}\n${t("pip.compact")}`;
+  d.meter.setAttribute("aria-label", pct ? `${t("pip.meter", { pct })} · ${t("pip.compact")}` : t("pip.compact"));
+}
+/** The meter pressed: the context dialog for PiP (what the summary should keep, optional); the panel stays under it. */
+function pipCompactDialog() {
+  if (!pipNow.id) return;
+  pipModelClose(false);
+  openCtxDialog({
+    title: () => t("pip.compactTitle"),
+    lead: () => [["", t("pip.compactLead")], ["cf-note", t("ctx.compactNote")]],
+    label: () => t("ctx.compactLabel"),
+    placeholder: () => t("ctx.compactPlaceholder"),
+    ok: () => t("ctx.compactOk"),
+    max: CX_MAX.compact, text: "",
+    submit: async (text) => { const err = await pipCompact(text); return err ? cxFailed(err) : undefined; },
+  });
+}
+/**
+ * POST PiP's /compact (`focus`: what the summary should keep) and tell the outcome in the line under its log: done,
+ * nothing to compact, cancelled, failed (PiP's own summary declined: no other summary is made), or still summarizing
+ * (then its state tells the end: pipCompactWatch). The request's error is returned (the dialog or the box shows it).
+ */
+async function pipCompact(focus) {
+  const id = pipNow.id;
+  if (!id) return null;
+  pipCompactTrack();
+  const prior = pipCompactPending; // (a request refused - 409 compacting while one summarizes or another POST waits - changes nothing: prior comes back)
+  pipCompactPending = "post"; // (a failure its state shows meanwhile is this answer's to tell)
+  pipSetErr(null);
+  let r;
+  try { r = await api(`/api/sessions/${id}/compact`, { method: "POST", body: JSON.stringify(focus.trim() ? { instructions: focus } : {}) }); }
+  catch (err) { if (id === pipNow.id && pipCompactPending === "post") pipCompactPending = prior; return err; }
+  if (id !== pipNow.id) return null;
+  const info = (key, params = {}) => pipCompactLine({ key, params, kind: "info" });
+  if (r.outcome === "started") {
+    pipCompactPending = typeof r.task === "number" ? r.task : null;
+    info("ctx.compacting");
+    if (pipLast) pipCompactWatch(pipLast); // (its state may have ended it already, in the time this answer took)
+    return null;
+  }
+  if (r.outcome === "done") info("ctx.compacted");
+  else if (r.outcome === "nothing") info("ctx.nothing");
+  else if (r.outcome === "aborted") info("ctx.compactAborted");
+  else {
+    pipCompactLine({ key: "ctx.compactFailed", params: { error: String(r.error || "") }, kind: "error" });
+    pipCompactPending = "told"; // (the failure it made is learned when its state shows it, not told again)
+    if (pipLast) pipCompactWatch(pipLast);
+    return null;
+  }
+  pipCompactPending = null;
+  return null;
+}
 function pipMakeRow(row) {
   const n = el(row.kind === "report" ? "details" : "div");
   pipFillRow(n, row);
@@ -772,7 +879,10 @@ async function pipSend(textIn) {
   pipSetErr(null);
   pipSyncForm();
   try {
-    await api(`/api/sessions/${pipNow.id}/messages`, { method: "POST", body: JSON.stringify({ text: value, requestId: uuid(), whenBusy: busyMode }) });
+    // "/compact [what to keep]" (also "/pip /compact …"): PiP's own context is compacted, nothing is sent to PiP
+    const cmd = pipCompactCmd(value);
+    if (cmd) { const err = await pipCompact(cmd.focus); if (err) throw err; }
+    else await api(`/api/sessions/${pipNow.id}/messages`, { method: "POST", body: JSON.stringify({ text: value, requestId: uuid(), whenBusy: busyMode }) });
     if (textIn === undefined || d.text.value.trim() === value) { d.text.value = ""; pipPut("local", "piayn.pip.draft", null); }
     return true;
   } catch (err) {
@@ -780,11 +890,17 @@ async function pipSend(textIn) {
     return false;
   } finally { pipSending = false; pipSyncForm(); }
 }
-/** Stop: PiP's run ends (its queued messages withdrawn, as the main Stop). */
+/** Stop: PiP's run ends (its queued messages withdrawn, as the main Stop), and a compaction still summarizing with it. */
 async function pipStop() {
-  if (!pipNow.id) return;
-  try { await api(`/api/sessions/${pipNow.id}/abort`, { method: "POST" }); }
-  catch (err) { if (err.message !== "unauthorized" || err.code) pipSetErr(() => t("pip.failed", { error: err.code ? requestErrorText(err.code, err.message, err.params) : err.message })); }
+  const id = pipNow.id;
+  if (!id) return;
+  // pi-durable records no failure for an abort: its end must not read as compacted (cleared before the request: the
+  // state that ends it may come before the answer), as app.js stop()
+  const waited = typeof pipCompactPending === "number";
+  if (waited) pipCompactPending = null;
+  try { await api(`/api/sessions/${id}/abort`, { method: "POST" }); }
+  catch (err) { if (err.message !== "unauthorized" || err.code) pipSetErr(() => t("pip.failed", { error: err.code ? requestErrorText(err.code, err.message, err.params) : err.message })); return; }
+  if (waited && id === pipNow.id) pipCompactLine({ key: "ctx.compactAborted", params: {}, kind: "info" });
 }
 /** Start fresh: PiP's context is cleared (POST /reset) after a confirmation; its transcript stays above the mark. */
 async function pipFresh() {

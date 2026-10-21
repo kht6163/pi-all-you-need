@@ -10,6 +10,10 @@
 // sidebar and the main column from 1200px (the composer's Send and Stop stay reachable), remembered across a reload;
 // the phone's sheet ignores it. Stage 3.4o: PiP's model chip under its box opens PiP's own model menu inside the panel
 // (a thinking level, Follow the default; Esc, a click outside and the launcher close only the menu), also in the sheet.
+// Stage 3.4p: the meter at the foot's right end (PiP's context) opens the context dialog over the panel for PiP's own
+// compaction (its outcome a line under PiP's log, the focus back on the meter), Esc closes the dialog only, "/compact
+// <focus>" typed in PiP's box and "/pip /compact" from the composer compact PiP without the dialog and send it nothing;
+// in the phone's sheet Back closes the dialog first.
 // The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
@@ -396,6 +400,69 @@ export default [
         expect(await page.eval(`document.documentElement.scrollWidth`)).toBe(390);
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)} && document.getElementById("pip-model-menu").hidden`, "Back closed the sheet and its menu");
+      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "pip (Stage 3.4p): the meter under PiP's box opens the context dialog for PiP's own compaction (the outcome a line in the panel); Esc closes the dialog only; \"/compact\" in PiP's box and \"/pip /compact\" without it; the phone's sheet",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
+      await page.eval(`document.getElementById("pip-btn").click()`);
+      await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window" && document.querySelector("#pip-log .pip-welcome, #pip-log .pip-msg")`, "the window");
+      // PiP answers once: its meter shows how full its context is (stub window 200k: a small percentage)
+      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "hello meter"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      await page.until(`[...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello meter")) && !document.getElementById("pip-meter").hidden`, "PiP's answer and its meter");
+      expect(await page.eval(`/^(<1|\\d+)%$/.test(document.querySelector("#pip-meter .pip-meter-pct").textContent)`)).toBe(true);
+      const meterAt = await page.eval<number[]>(`(() => { const m = document.getElementById("pip-meter").getBoundingClientRect(), c = document.getElementById("pip-model").getBoundingClientRect(), p = document.getElementById("pip").getBoundingClientRect(), f = document.getElementById("pip-form").getBoundingClientRect(); return [m.left >= c.right, m.right <= p.right, m.top >= f.bottom, m.bottom <= p.bottom].map(Number); })()`);
+      expect(meterAt).toEqual([1, 1, 1, 1]); // (the foot's right end, after the model chip)
+      const pctLabel = await page.eval<string>(`document.querySelector("#pip-meter .pip-meter-pct").textContent`);
+      expect(await page.eval(`document.getElementById("pip-meter").getAttribute("aria-label")`)).toBe(`${await tr(page, "pip.meter", { pct: pctLabel })} · ${await tr(page, "pip.compact")}`);
+      const pip = await pipId(ctx), base = ctx.fragSrv.base;
+      const userTexts = async () => ((await (await fetch(`${base}/api/sessions/${pip}/state`)).json() as any).items ?? []).filter((x: any) => x.type === "user").map((x: any) => x.text);
+      const before = (await userTexts()).length;
+      // the meter: the context dialog over the panel (#app inert under it), PiP's own texts; OK compacts PiP: nothing to
+      // cut in a small context -> an info line in the panel, the dialog closed, the focus back on the meter
+      await page.eval(`(() => { const m = document.getElementById("pip-meter"); m.focus(); m.click(); })()`);
+      await page.until(`!document.getElementById("ctx-dialog").hidden && document.getElementById("app").inert && ${layers(1)}`, "the context dialog over the panel");
+      expect(await page.eval(`[document.getElementById("cx-title").textContent, document.getElementById("cx-text").value, document.activeElement === document.getElementById("cx-text")]`)).toEqual([await tr(page, "pip.compactTitle"), "", true]);
+      expect(await page.eval(`(() => { const p = document.getElementById("pip").getBoundingClientRect(), n = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2); return !!n && !n.closest("#pip"); })()`)).toBe(true); // (covered by the dialog's backdrop)
+      await page.eval(`(() => { const x = document.getElementById("cx-text"); x.value = "keep the plan"; x.dispatchEvent(new Event("input")); document.getElementById("cx-ok").click(); })()`);
+      const nothing = await tr(page, "ctx.nothing");
+      await page.until(`document.getElementById("ctx-dialog").hidden && !document.getElementById("app").inert && ${layers(0)} && !document.getElementById("pip-err").hidden && document.getElementById("pip-err").dataset.kind === "info" && document.getElementById("pip-err").textContent === ${JSON.stringify(nothing)}`, "PiP's outcome line, the dialog closed");
+      expect(await page.eval(`[document.activeElement === document.getElementById("pip-meter"), document.getElementById("pip-err").getAttribute("role"), ${pipOpen}]`)).toEqual([true, "status", true]);
+      // Esc in the dialog closes it only: the panel stays, the focus on the meter
+      await page.eval(`document.getElementById("pip-meter").click()`);
+      await page.until(`!document.getElementById("ctx-dialog").hidden`, "the dialog again");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("ctx-dialog").hidden && ${layers(0)} && ${pipOpen} && document.activeElement === document.getElementById("pip-meter")`, "Esc closed the dialog only");
+      // "/compact <focus>" in PiP's box: no dialog, the same line, the box emptied, nothing sent to PiP
+      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "/compact keep this"; x.dispatchEvent(new Event("input")); document.getElementById("pip-err").hidden = true; document.getElementById("pip-form").requestSubmit(); })()`);
+      await page.until(`document.getElementById("pip-text").value === "" && !document.getElementById("pip-err").hidden && document.getElementById("pip-err").textContent === ${JSON.stringify(nothing)}`, "/compact in PiP's box compacted PiP");
+      expect(await page.eval(`document.getElementById("ctx-dialog").hidden`)).toBe(true);
+      // "/pip /compact" from the session's composer: PiP's context too, not the open session's
+      await submit(page, "/pip /compact");
+      await page.until(`document.getElementById("text").value === "" && !document.getElementById("pip-err").hidden && document.getElementById("pip-err").textContent === ${JSON.stringify(nothing)} && document.getElementById("notice").hidden`, "/pip /compact compacted PiP");
+      expect((await userTexts()).length).toBe(before);
+      await page.eval(`document.getElementById("pip-close").click()`);
+      await page.until(pipClosed, "closed");
+      // the phone's sheet: the meter beside the chip (no sideways scroll); the dialog over the sheet, Back closes it first
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      try {
+        await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
+        await page.eval(`document.getElementById("pip-btn").click()`);
+        await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && ${layers(1)} && !document.getElementById("pip-meter").hidden`, "the sheet and its meter");
+        expect(await page.eval(`(() => { const m = document.getElementById("pip-meter").getBoundingClientRect(); return [m.right <= innerWidth, document.documentElement.scrollWidth]; })()`)).toEqual([true, 390]);
+        await page.eval(`document.getElementById("pip-meter").click()`);
+        await page.until(`!document.getElementById("ctx-dialog").hidden && ${layers(2)}`, "the dialog over the sheet");
+        await page.eval(`history.back()`);
+        await page.until(`document.getElementById("ctx-dialog").hidden && ${layers(1)} && ${pipOpen}`, "Back closed the dialog, the sheet stays");
+        await page.eval(`history.back()`);
+        await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
       } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);

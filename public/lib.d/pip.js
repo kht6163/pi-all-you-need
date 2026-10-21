@@ -5,7 +5,8 @@
 // row (thinking left out, the last PIP_ROWS rows). pipRefs finds the session references (#12, [title](#12)) in PiP's
 // text, which the panel turns into links; pipUnread says when the header button shows a dot; pipShortcut is Alt+A;
 // PIP_SIZE / pipSizeRead / pipSizeStep / pipSizeKey are the window's stepped size (Stage 3.4n); pipModelLabel /
-// pipModelOptions are PiP's model chip and menu (Stage 3.4o).
+// pipModelOptions are PiP's model chip and menu (Stage 3.4o); pipCompactCmd / pipCompactFailure / pipCompactNews are
+// PiP's compaction from the panel (Stage 3.4p: "/compact" in its box, the lines its outcomes and failures give).
 "use strict";
 (function (root) {
   const api = root.PiaynLib;
@@ -184,8 +185,53 @@
     }
     return out;
   }
+  /**
+   * "/compact" typed in PiP's box (Stage 3.4p): PiP's own context is compacted, not the open session's, with the rest of
+   * the line as what the summary should keep: { focus } (trimmed; "" for none; its length is the server's to refuse:
+   * 413 text_too_long), or null (any other text: a message to PiP). Only the whole command: "/compacts" is a message.
+   */
+  function pipCompactCmd(text) {
+    const m = /^\/compact(?:\s+([\s\S]*))?$/.exec(String(text ?? "").trim());
+    return m ? { focus: (m[1] || "").trim() } : null;
+  }
+  /** PiP's newest failed compaction in its state: its own summary declined (pipCompact, Stage 3.4m) or pi-durable's compactionFailure, whichever task is newer; null: none. */
+  function pipCompactFailure(state) {
+    let best = null;
+    for (const f of [state && state.pipCompact, state && state.compactionFailure]) {
+      if (!f || typeof f !== "object" || !Number.isSafeInteger(f.taskId)) continue;
+      if (!best || f.taskId > best.taskId) best = { taskId: f.taskId, error: str(f.error) };
+    }
+    return best;
+  }
+  /**
+   * What the panel tells about PiP's compactions when a state comes (as app.js watchCompaction for the open session).
+   * `seen`: the newest failed task id it knows (undefined: none learned yet - this PiP's first state only learns what
+   * is there: shown before, or never the panel's; null: none); only a newer task is news (an older one comes back
+   * when the server restarts: its pipCompact is memory, pi-durable's compactionFailure is kept). `pending`: a manual
+   * compaction of the panel's - null (none), "post" (POST /compact not answered yet: its answer tells, so no failure
+   * is told or learned meanwhile, not even by the first state), "told" (answered "failed": the next newer failure is
+   * its own, learned and not told again; with nothing learned before, the first failure there is) or the task id of
+   * one still summarizing (answered 202: its failure or its end is told). -> { seen, pending, line: null | { key, params, kind: "info" | "error" } }.
+   */
+  function pipCompactNews(state, seen, pending) {
+    const f = pipCompactFailure(state), fid = f ? f.taskId : null;
+    let line = null;
+    if (typeof pending === "number") {
+      if (f && fid === pending) { line = { key: "ctx.compactFailed", params: { error: f.error }, kind: "error" }; seen = fid; pending = null; }
+      else if (!(state && state.compacting)) { line = { key: "ctx.compacted", params: {}, kind: "info" }; pending = null; }
+    }
+    if (seen === undefined) {
+      // (while the panel's request runs, not even the first state learns: the failure it shows may be the request's own)
+      if (pending !== "post") { seen = fid; if (pending === "told" && fid !== null) pending = null; }
+    } else if (fid !== null && (seen === null || fid > seen)) { // (only a newer task: pipCompact is the server's memory, compactionFailure outlives a restart)
+      if (pending === "told") pending = null;
+      else if (pending !== "post") line = { key: "pip.compactAutoFailed", params: { error: f.error }, kind: "error" };
+      if (pending !== "post") seen = fid;
+    }
+    return { seen, pending, line };
+  }
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
   api.registerErrors({ pip_off: "err.pip_off" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions });
+  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews });
 })(typeof window !== "undefined" ? window : globalThis);
