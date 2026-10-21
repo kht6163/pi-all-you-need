@@ -113,7 +113,8 @@ describe("global routes by path (Stage 3.0v)", () => {
   test("413 (declared body size) before 415 (content type) before auth, for registered and unknown paths", async () => {
     const big = "x".repeat(MiB + 1);
     const paths = ["/api/providers", "/api/providers/check", "/api/providers/x/login", "/api/models/default", "/api/provider", "/api/provider/model",
-      "/api/settings/codemode", "/api/settings/favorites", "/api/projects", `/api/projects/${P}/rename`, "/api/fs/mkdir", "/api/settings/nosuch", "/api/nosuch", "/api/providersx"];
+      "/api/settings/codemode", "/api/settings/favorites", "/api/projects", `/api/projects/${P}/rename`, "/api/fs/mkdir", "/api/settings/nosuch", "/api/nosuch", "/api/providersx",
+      "/api/version", "/api/me", "/api/restart", "/api/debug/streams"];
     for (const p of paths) {
       const a = await call("POST", p, { type: "text/plain", body: big });
       expect([p, a.status, a.j?.code]).toEqual([p, 413, "too_large"]);
@@ -159,6 +160,40 @@ describe("global routes by path (Stage 3.0v)", () => {
       expect([path, (await call("GET", path, { auth: true })).status]).toEqual([path, 200]);
     }
     expect((await call("POST", "/api/settings/titles", { auth: true, body: '{"on":true}' })).j).toEqual({ ok: true, autoTitles: true });
+  });
+
+  // Stage 3.4d: /api/version, /api/me and /api/restart moved from fetch()'s inline blocks to src/features/about.ts
+  // (route). Written before the move and run against the inline blocks: the same answers, also for a wrong method
+  // (/api/me's non-GET stays 404 "not found", as when the inline block let it fall through) and a path next to them.
+  test("version, me and restart answer as before (Stage 3.4d)", async () => {
+    const v = await call("GET", "/api/version", { auth: true });
+    expect(v.status).toBe(200);
+    expect(Object.keys(v.j).filter((k) => k !== "commit")).toEqual(["version", "bun"]);
+    expect(typeof v.j.version).toBe("string");
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      expect([method, await call(method, "/api/version", { auth: true, body: "{}" })]).toEqual([method, { status: 405, j: { error: "method not allowed" } }]);
+    }
+    const me = await call("GET", "/api/me", { auth: true });
+    expect(me.status).toBe(200);
+    expect(Object.keys(me.j)).toEqual(["ok", "auth", "supervised", "boot", "model", "thinking", "sandboxNet", "vision", "uploadMax", "provider", "providers"]);
+    expect(Object.keys(me.j.provider)).toEqual(["configured", "status", "modelAvailable", "modelState", "pinned", "modelSource", "default"]);
+    expect(Object.keys(me.j.providers)).toEqual(["configured", "needsSignIn"]);
+    expect([me.j.ok, me.j.auth, me.j.supervised, typeof me.j.boot, typeof me.j.uploadMax]).toEqual([true, "token", false, "string", "number"]);
+    expect((await call("GET", "/api/me", { auth: true })).j.boot).toBe(me.j.boot); // one per process
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      expect([method, await call(method, "/api/me", { auth: true, body: "{}" })]).toEqual([method, { status: 404, j: { error: "not found" } }]);
+    }
+    for (const method of ["GET", "PUT", "DELETE"]) {
+      expect([method, await call(method, "/api/restart", { auth: true, ...(method === "GET" ? {} : { body: "{}" }) })]).toEqual([method, { status: 405, j: { error: "method not allowed" } }]);
+    }
+    // startServer runs without --supervise: nothing would start it again
+    expect(await call("POST", "/api/restart", { auth: true, body: "{}" })).toEqual({ status: 409, j: { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" } });
+    for (const path of ["/api/version/", "/api/version/x", "/api/versionx", "/api/me/", "/api/me/x", "/api/mex", "/api/restart/", "/api/restart/x", "/api/restartx"]) {
+      for (const method of ["GET", "POST"]) {
+        const r = await call(method, path, { auth: true, ...(method === "POST" ? { body: "{}" } : {}) });
+        expect([method, path, r.status, r.j?.error]).toEqual([method, path, 404, "not found"]);
+      }
+    }
   });
 });
 

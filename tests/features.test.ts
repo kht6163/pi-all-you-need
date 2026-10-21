@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT } from "./helpers/env.ts";
+import { registerAboutRoutes } from "../src/features/about.ts";
 import { registerGoalRoutes } from "../src/features/goals.ts";
 import { registerPlanRoutes } from "../src/features/plan.ts";
 import { registerProjectRoutes } from "../src/features/projects.ts";
@@ -100,6 +101,8 @@ describe("global routes (Stage 3.0v)", () => {
     expect(routed(registerProviderRoutes)).toEqual([{ paths: ["/api/providers", "/api/models"], opts: { tree: true } }, { paths: ["/api/provider"], opts: { tree: true } }]);
     expect(routed(registerProjectRoutes)).toEqual([{ paths: ["/api/projects", "/api/fs"], opts: { tree: true } }]);
     expect(routed(registerSettingsRoutes)).toEqual(["codemode", "titles", "favorites"].map((x) => ({ paths: [`/api/settings/${x}`], opts: {} })));
+    // Stage 3.4d: fetch()'s old inline version / me / restart blocks, each one exact path (their answers: session-routes)
+    expect(routed(registerAboutRoutes)).toEqual(["version", "me", "restart"].map((x) => ({ paths: [`/api/${x}`], opts: {} })));
   });
 
   test("routeTable: exact and tree paths, nearest tree above; bad, inline and overlapping paths throw", async () => {
@@ -118,19 +121,19 @@ describe("global routes (Stage 3.0v)", () => {
     for (const [p, want] of cases) expect([p, await name(p)]).toEqual([p, want]);
     for (const [p, o] of [
       ["/api/providers", {}], ["/api/providers/check", {}], ["/api/providers/x", { tree: true }], ["/api/settings/codemode", { tree: true }], ["/api/settings", { tree: true }], ["/api/a-b", { tree: true }],
-      ["/api/login", {}], ["/api/sessions/x", { tree: true }], ["/api/me", {}], ["/api/debug/x", {}], ["/api/restart", {}],
+      ["/api/login", {}], ["/api/logout", {}], ["/api/sessions", {}], ["/api/sessions/x", { tree: true }], ["/api/debug/x", {}],
       ["/api/X", {}], ["api/x", {}], ["/api/x/", {}], ["/api//x", {}], ["/api", {}], ["/api/x/../y", {}], ["/x/y", {}],
     ] as [string, RouteOpts][]) expect([p, o, (() => { try { route(p, o, h("x")); return "added"; } catch { return "threw"; } })()]).toEqual([p, o, "threw"]);
     route("/api/settings/titles", {}, h("other")); // a sibling of an exact path is free
     expect(await name("/api/settings/titles")).toBe("other");
   });
 
-  test("src/server.ts: one table, the three register calls, no inline block left; every /api path it answers itself is an inline area", () => {
+  test("src/server.ts: one table, the four register calls, no inline block left; every /api path it answers itself is an inline area", () => {
     const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
-    for (const call of ["routeTable(INLINE_AREAS)", "registerProviderRoutes({ route,", "registerProjectRoutes({ route,", "registerSettingsRoutes({ route,", "findRoute(url.pathname)"]) {
+    for (const call of ["routeTable(INLINE_AREAS)", "registerAboutRoutes({ route,", "registerProviderRoutes({ route,", "registerProjectRoutes({ route,", "registerSettingsRoutes({ route,", "findRoute(url.pathname)"]) {
       expect([call, server.split(call).length - 1]).toEqual([call, 1]);
     }
-    for (const gone of ["function providerRoutes", "function projectRoutes", '"/api/settings/', '"/api/provider', '"/api/projects', '"/api/fs', '"/api/models']) expect([gone, server.includes(gone)]).toEqual([gone, false]);
+    for (const gone of ["function providerRoutes", "function projectRoutes", '"/api/settings/', '"/api/provider', '"/api/projects', '"/api/fs', '"/api/models', '"/api/version"', '"/api/me"', '"/api/restart"']) expect([gone, server.includes(gone)]).toEqual([gone, false]);
     const areas = new Set([...server.matchAll(/"\/api\/([a-z][a-z0-9-]*)/g), ...server.matchAll(/\^\\\/api\\\/([a-z][a-z0-9-]*)/g)].map((m) => m[1]));
     expect([...areas].sort()).toEqual([...INLINE_AREAS].sort());
   });

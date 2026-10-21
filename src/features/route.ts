@@ -42,8 +42,8 @@ export const ID_SUB = /^\d{1,15}$/;
 /**
  * Global (non-session) routes (Stage 3.0v): /api/<area>[/...] paths a feature registers with src/server.ts `route`,
  * the way sessionRoute takes session verbs. fetch() looks the path up once, at the old place of the inline blocks (after
- * the security preflight, the 413 / 415 / auth checks and the login / logout / version / me routes), so the order of
- * the checks ahead of a route is unchanged. Only what the handlers use: add a field when a first handler needs it.
+ * the security preflight, the 413 / 415 / auth checks and the login / logout routes), so the order of the checks ahead
+ * of a route is unchanged. Only what the handlers use: add a field when a first handler needs it.
  */
 export type RouteContext = { req: Request; url: URL; smallJson: SmallJson };
 /** Answers every request its paths get (its own 404 / 405 included); errors it throws are 500 (fetch's error()). */

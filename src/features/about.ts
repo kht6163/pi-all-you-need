@@ -1,0 +1,68 @@
+/**
+ * The app's boot info and Settings > General > About / Server restart: GET /api/version, GET /api/me, POST /api/restart.
+ * Moved out of src/server.ts fetch() in Stage 3.4d, unchanged (same answers, also for a wrong method: /api/me's non-GET
+ * stays 404 "not found", as when the inline block let it fall through); registered by registerAboutRoutes with
+ * src/server.ts route (global route table, src/features/route.ts). The deps are only read inside the handlers.
+ */
+import type { Agent } from "../agent.ts";
+import { maskDeep } from "../mask.ts";
+import type { ProviderStore } from "../provider.ts";
+import type { ProviderDirectory } from "../registry.ts";
+import type { SandboxNet } from "../sandbox.ts";
+import { UPLOAD_MAX_BYTES } from "../upload.ts";
+import { versionInfo } from "../version.ts";
+import type { Json, Log, RouteFn } from "./route.ts";
+
+export type AboutRouteDeps = {
+  route: RouteFn; json: Json; log: Log; agent: Agent; directory: ProviderDirectory; provider: ProviderStore;
+  /** src/server.ts refState: the model's state ("ok" when it can be used) for /api/me's provider.modelState. */
+  refState: (ref: { provider: string; modelId: string } | undefined) => Promise<string>;
+  /** src/server.ts defaultInfo: the default model with its effective thinking level, or null. */
+  defaultInfo: () => unknown;
+  /** Fixed at start: the auth mode, `serve --supervise`, this process's boot id, the sandbox network mode. */
+  auth: "off" | "token"; supervised: boolean; boot: string; sandboxNet: SandboxNet;
+  /** PIAYN_STUB: the stub provider counts as configured and ready. */
+  stub: boolean;
+  /** --model / PIAYN_MODEL pins the model (the provider page cannot change it). */
+  pinned: boolean;
+  /** Shuts the server down with exit 75 (RESTART_CODE): a thunk, as src/server.ts shutdown is made after Bun.serve. */
+  restart: () => void;
+};
+
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, boot, sandboxNet, stub, pinned, restart }: AboutRouteDeps): void {
+  // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
+  route("/api/version", {}, async ({ req }) => {
+    if (req.method !== "GET") return json(405, { error: "method not allowed" });
+    return json(200, maskDeep(versionInfo()));
+  });
+  route("/api/me", {}, async ({ req }) => {
+    if (req.method !== "GET") return json(404, { error: "not found" });
+    // model: the next message's model ("" when no provider is configured). vision: it takes images (attached images
+    // are then also sent as images, not only as paths). provider: whether sending works at all.
+    // provider.configured: any provider is configured (CLIProxyAPI or a built-in); providers: counts for the badge.
+    const ref = agent.modelRef();
+    let vision = false;
+    try { vision = !!ref && !!(agent.models as any).getModel(ref.provider, ref.modelId)?.input?.includes("image"); } catch {}
+    const sum = await directory.summary();
+    const configured = stub || sum.configured > 0;
+    const st = await refState(ref);
+    return json(200, maskDeep({
+      ok: true, auth, supervised, boot, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, sandboxNet, vision, uploadMax: UPLOAD_MAX_BYTES,
+      provider: {
+        configured, status: stub ? "ready" : provider.status, modelAvailable: st === "ok", modelState: st, pinned,
+        modelSource: stub && !provider.modelSource() ? "default" : provider.modelSource(), default: defaultInfo(),
+      },
+      providers: { configured: sum.configured, needsSignIn: sum.needsSignIn },
+    }));
+  });
+  // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).
+  // Answers first, then the usual shutdown with exit 75 (RESTART_CODE); the supervisor starts a new process, which
+  // resumes what the shutdown leaves (as after a SIGTERM). Behind the Host, peer, Origin, 415 and auth checks.
+  route("/api/restart", {}, async ({ req }) => {
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    if (!supervised) return json(409, { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" });
+    log("restart requested from the web UI");
+    setTimeout(() => restart(), 100); // after the answer has gone out
+    return json(200, { ok: true });
+  });
+}

@@ -33,6 +33,7 @@ import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (AGENTS 1c)
+import { registerAboutRoutes } from "./features/about.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
@@ -84,10 +85,10 @@ const LOGIN_STATUS: Record<string, number> = {
   credentials_corrupt: 500, credentials_fs: 500,
 };
 /**
- * The /api/<area> paths fetch() still answers itself, ahead of the global route table (login, logout, version, me) or
- * after it (restart, debug, the session list, feed and routes); src/features/route.ts routeTable refuses them.
+ * The /api/<area> paths fetch() still answers itself, ahead of the global route table (login, logout) or after it
+ * (debug, the session list, feed and routes); src/features/route.ts routeTable refuses them.
  */
-export const INLINE_AREAS: readonly string[] = ["login", "logout", "version", "me", "restart", "debug", "sessions"];
+export const INLINE_AREAS: readonly string[] = ["login", "logout", "debug", "sessions"];
 export type AuthMode = "off" | "token";
 /** Parses --auth / PIAYN_AUTH: "off" (alias "none") or "token"; undefined/empty means "off". Throws on anything else. */
 export function parseAuthMode(v: string | undefined): AuthMode {
@@ -931,10 +932,11 @@ export async function serve(opts: ServeOptions) {
   // Global routes (Stage 3.0v): /api/<area>[/...] paths outside the session routes, one handler per exact path or path
   // tree (src/features/route.ts routeTable). A feature registers its paths from src/features/<x>.ts (providers, projects
   // and settings below) instead of adding a block to fetch(); fetch() looks the path up once, where the providers block
-  // used to be: after the security preflight, the 413 / 415 / auth checks and the login / logout / version / me routes,
-  // which stay ahead of every route.
+  // used to be: after the security preflight, the 413 / 415 / auth checks and the login / logout routes, which stay
+  // ahead of every route.
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE) }); // /api/version, /api/me, /api/restart (Stage 3.4d)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
   registerSettingsRoutes({ route, json, codedError, provider });
@@ -1672,43 +1674,9 @@ export async function serve(opts: ServeOptions) {
         auth.endSession(cookieOf(req));
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
       }
-      // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
-      if (url.pathname === "/api/version") {
-        if (req.method !== "GET") return json(405, { error: "method not allowed" });
-        return json(200, maskDeep(versionInfo()));
-      }
-      if (url.pathname === "/api/me" && req.method === "GET") {
-        // model: the next message's model ("" when no provider is configured). vision: it takes images (attached images
-        // are then also sent as images, not only as paths). provider: whether sending works at all.
-        // provider.configured: any provider is configured (CLIProxyAPI or a built-in); providers: counts for the badge.
-        const ref = agent.modelRef();
-        let vision = false;
-        try { vision = !!ref && !!(agent.models as any).getModel(ref.provider, ref.modelId)?.input?.includes("image"); } catch {}
-        const sum = await directory.summary();
-        const configured = !!opts.stub || sum.configured > 0;
-        const st = await refState(ref);
-        return json(200, maskDeep({
-          ok: true, auth: authMode, supervised, boot: BOOT_ID, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, sandboxNet: net, vision, uploadMax: UPLOAD_MAX_BYTES,
-          provider: {
-            configured, status: opts.stub ? "ready" : provider.status, modelAvailable: st === "ok", modelState: st, pinned: !!opts.modelId,
-            modelSource: opts.stub && !provider.modelSource() ? "default" : provider.modelSource(), default: defaultInfo(),
-          },
-          providers: { configured: sum.configured, needsSignIn: sum.needsSignIn },
-        }));
-      }
-      // The global routes (routeTable, registered above Bun.serve: src/features/{providers,projects,settings}.ts).
+      // The global routes (routeTable, registered above Bun.serve: src/features/{about,providers,projects,settings,...}.ts).
       const global = findRoute(url.pathname);
       if (global) return global({ req, url, smallJson });
-      // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).
-      // Answers first, then the usual shutdown with exit 75 (RESTART_CODE); the supervisor starts a new process, which
-      // resumes what the shutdown leaves (as after a SIGTERM). Behind the Host, peer, Origin, 415 and auth checks.
-      if (url.pathname === "/api/restart") {
-        if (req.method !== "POST") return json(405, { error: "method not allowed" });
-        if (!supervised) return json(409, { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" });
-        log("restart requested from the web UI");
-        setTimeout(() => void shutdown("restart", RESTART_CODE), 100); // after the answer has gone out
-        return json(200, { ok: true });
-      }
       if (url.pathname === "/api/debug/streams" && req.method === "GET" && opts.stub) return json(200, { streams: streams.size, ...hubStats() });
       if (url.pathname === "/api/debug/sandboxes" && req.method === "GET" && opts.stub) return json(200, { pools: sandboxes.pools, helpers: sandboxes.helpers, budget: sandboxes.budget.used, pids: sandboxes.helperPids(), codemode: agent.codemode.stats() });
       // ?archived=1: archived sessions only; anything else: active only. ?project=<id>: that project's only. Deleted
