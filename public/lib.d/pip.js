@@ -4,9 +4,10 @@
 // items into user bubbles, answers, one "steps" line per run of tool calls, PiP's report batches, notes and a working
 // row (thinking left out, the last PIP_ROWS rows). pipRefs finds the session references (#12, [title](#12)) in PiP's
 // text, which the panel turns into links; pipUnread says when the header button shows a dot; pipShortcut is Alt+A;
-// PIP_SIZE / pipSizeRead / pipSizeStep / pipSizeKey are the window's stepped size (Stage 3.4n); pipModelLabel /
-// pipModelOptions are PiP's model chip and menu (Stage 3.4o); pipCompactCmd / pipCompactFailure / pipCompactNews are
-// PiP's compaction from the panel (Stage 3.4p: "/compact" in its box, the lines its outcomes and failures give).
+// PIP_GEO / pipGeoRead / pipGeoText / pipGeoCss / pipGeoDrag / pipGeoPlace / pipGeoKey are the window's geometry (Stage
+// 3.6b); pipModelLabel / pipModelOptions are PiP's model chip and menu (Stage 3.4o); pipCompactCmd / pipCompactFailure /
+// pipCompactNews are PiP's compaction from the panel (Stage 3.4p: "/compact" in its box, the lines its outcomes and
+// failures give).
 "use strict";
 (function (root) {
   const api = root.PiaynLib;
@@ -111,39 +112,138 @@
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || env.altGraph || (env.mac && env.typing)) return false;
     return String(e.code || "") === "KeyA";
   }
-  // ---- the window's size (Stage 3.4n, D110): stepped, so CSS can follow it (data-pip-w / data-pip-h on <body>, one
-  // custom property per step in css.d/pip.css: no inline style under the CSP); remembered per browser.
-  /** The steps: width 320..720 px and height 360..960 px, 40 px apart; `def` = today's 400 x 600. */
-  const PIP_SIZE = Object.freeze({ w: Object.freeze({ min: 320, step: 40, steps: 11, def: 2 }), h: Object.freeze({ min: 360, step: 40, steps: 16, def: 6 }) });
-  const pipSizeAxis = (axis, v) => {
-    const a = PIP_SIZE[axis];
-    return Number.isInteger(v) ? Math.max(0, Math.min(a.steps - 1, v)) : a.def;
-  };
-  /** The stored size (localStorage piayn.pip.size, `{"w":k,"h":k}`) read safely: integers clamped, anything else the default. */
-  function pipSizeRead(raw) {
+  // ---- the window's geometry (Stage 3.6b, D126; amends D110's steps): free px, moved by its head and resized from its
+  // edges (app.d/pip.js); css.d/pip.css reads them as custom properties from the panel's own adopted stylesheets, written
+  // only from pipGeoCss's text (integers, never other text: no inline style under the CSP). A geometry: { w?, h? } docked
+  // (the bottom-right place of 3.3i / 3.4n) or { w?, h?, x, y, ax: "l"|"r", ay: "t"|"b" } floating (px from that corner).
+  const PIP_GEO = Object.freeze({ minW: 320, minH: 360, defW: 400, defH: 600, max: 8192, gap: 8, topbar: 48, key: 20, slop: 4, dockSlop: 24 });
+  /** An integer clamped to [lo, PIP_GEO.max]; anything else undefined. */
+  const pipGeoInt = (v, lo) => (Number.isInteger(v) ? Math.max(lo, Math.min(PIP_GEO.max, v)) : undefined);
+  /** A geometry from an object, field by field (never merged: a parsed "__proto__" stays out): sizes clamped, the place
+   *  only when all four of x, y, ax, ay are good (else docked). Not an object: {}. */
+  function pipGeoClean(o) {
+    const g = {};
+    if (!o || typeof o !== "object" || Array.isArray(o)) return g;
+    const w = pipGeoInt(o.w, PIP_GEO.minW), h = pipGeoInt(o.h, PIP_GEO.minH);
+    const x = pipGeoInt(o.x, 0), y = pipGeoInt(o.y, 0), ax = o.ax, ay = o.ay;
+    if (w !== undefined) g.w = w;
+    if (h !== undefined) g.h = h;
+    if (x !== undefined && y !== undefined && (ax === "l" || ax === "r") && (ay === "t" || ay === "b")) {
+      g.x = x;
+      g.y = y;
+      g.ax = ax;
+      g.ay = ay;
+    }
+    return g;
+  }
+  /** JSON text to a plain object (not an array), else null. */
+  function pipGeoParse(raw) {
     let v = null;
     try { v = typeof raw === "string" ? JSON.parse(raw) : null; } catch { v = null; }
-    const o = v && typeof v === "object" && !Array.isArray(v) ? v : {};
-    return { w: pipSizeAxis("w", o.w), h: pipSizeAxis("h", o.h) };
-  }
-  /** The step nearest to `px` on an axis ("w" or "h"), clamped to its ends; not a number: the default step. */
-  function pipSizeStep(axis, px) {
-    const a = PIP_SIZE[axis];
-    if (typeof px !== "number" || !Number.isFinite(px)) return a.def;
-    return Math.max(0, Math.min(a.steps - 1, Math.round((px - a.min) / a.step)));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
   }
   /**
-   * A key on the grip (the window's top-left corner, anchored bottom-right): ArrowLeft / ArrowRight one width step wider
-   * / narrower, ArrowUp / ArrowDown taller / shorter (the new `{ w, h }`, the same at an end), Home "reset"; anything
-   * else (another key, a modifier, IME composition) null.
+   * The stored geometry (localStorage piayn.pip.geo) read safely. Without one, 3.4n's stepped size (`legacy`:
+   * piayn.pip.size {"w":k,"h":k}) in px: width 320 + 40k (k 0..10), height 360 + 40k (k 0..15). Anything else: {}.
    */
-  function pipSizeKey(e, cur) {
-    if (!e || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
-    if (e.key === "Home") return "reset";
-    const c = { w: pipSizeAxis("w", cur && cur.w), h: pipSizeAxis("h", cur && cur.h) };
-    const d = { ArrowLeft: ["w", 1], ArrowRight: ["w", -1], ArrowUp: ["h", 1], ArrowDown: ["h", -1] }[e.key];
-    if (!d) return null;
-    return { ...c, [d[0]]: pipSizeAxis(d[0], c[d[0]] + d[1]) };
+  function pipGeoRead(raw, legacy) {
+    const o = pipGeoParse(raw);
+    if (o) return pipGeoClean(o);
+    const s = pipGeoParse(legacy), g = {};
+    if (!s) return g;
+    if (Number.isInteger(s.w)) g.w = PIP_GEO.minW + 40 * Math.max(0, Math.min(10, s.w));
+    if (Number.isInteger(s.h)) g.h = PIP_GEO.minH + 40 * Math.max(0, Math.min(15, s.h));
+    return g;
+  }
+  /** The text to store (keys w, h, x, y, ax, ay in that order; the default size left out), or null (the key goes). */
+  function pipGeoText(geo) {
+    const g = pipGeoClean(geo), out = {};
+    if (g.w !== undefined && g.w !== PIP_GEO.defW) out.w = g.w;
+    if (g.h !== undefined && g.h !== PIP_GEO.defH) out.h = g.h;
+    if (g.ax) {
+      out.x = g.x;
+      out.y = g.y;
+      out.ax = g.ax;
+      out.ay = g.ay;
+    }
+    return Object.keys(out).length ? JSON.stringify(out) : null;
+  }
+  /**
+   * The only CSS text the panel's stylesheets take, checked here (the sink: the caller is not trusted): each field read
+   * once and kept only as an integer in [0, PIP_GEO.max]. `root`: the main column's room (`:root{--pip-pw:Npx}`, the
+   * width), `box`: the window's values (`.pip{--pip-w:Npx;--pip-h:Npx;--pip-x:Npx;--pip-y:Npx;}`, those there are),
+   * "" when none; `ax` / `ay`: the corner when the place is good (<body>'s data-pip-ax / data-pip-ay), else null.
+   */
+  function pipGeoCss(geo) {
+    const o = geo && typeof geo === "object" ? geo : {};
+    const n = (v) => (Number.isInteger(v) && v >= 0 && v <= PIP_GEO.max ? v : null);
+    const w = n(o.w), h = n(o.h), x = n(o.x), y = n(o.y), ax = o.ax, ay = o.ay;
+    const placed = x !== null && y !== null && (ax === "l" || ax === "r") && (ay === "t" || ay === "b");
+    let box = "";
+    if (w !== null) box += `--pip-w:${w}px;`;
+    if (h !== null) box += `--pip-h:${h}px;`;
+    if (placed) box += `--pip-x:${x}px;--pip-y:${y}px;`;
+    return { root: w !== null ? `:root{--pip-pw:${w}px}` : "", box: box ? `.pip{${box}}` : "", ax: placed ? ax : null, ay: placed ? ay : null };
+  }
+  /** A drawn rect's place: the corner nearest its centre (exactly in the middle: left / top) and the px from it. */
+  function pipGeoPlace(rect, view) {
+    const ax = rect.left + rect.width / 2 > view.w / 2 ? "r" : "l";
+    const ay = rect.top + rect.height / 2 > view.h / 2 ? "b" : "t";
+    const x = Math.max(0, Math.round(ax === "l" ? rect.left : view.w - (rect.left + rect.width)));
+    const y = Math.max(0, Math.round(ay === "t" ? rect.top : view.h - (rect.top + rect.height)));
+    return { x, y, ax, ay };
+  }
+  /**
+   * A drag's geometry: `start` { rect (drawn at the press), geo (stored then) }, `kind` "move" or the edges it moves
+   * ("n", "s", "e", "w", "ne", "nw", "se", "sw"), the pointer's (dx, dy), the screen `view` { w, h }. Kept inside the
+   * screen under the top bar; at least 320 x 360 (less on a smaller screen). A move keeps the stored size (from docked:
+   * the drawn one where the docked cap pressed it); a resize takes the drawn rect's new size on the axes it moves, the
+   * stored one on the others, and on an axis the cap pressed (drawn smaller than stored) a drag that widens it (the pointer's
+   * direction: the clamp may stop the edge) keeps the stored size.
+   * Docked stays docked for its free sides (w, n, nw); anything else floats from the nearest corner.
+   */
+  function pipGeoDrag(start, kind, dx, dy, view) {
+    const { minW, minH, defW, defH, gap, topbar } = PIP_GEO;
+    const r = start.rect, geo = start.geo || {};
+    const top0 = topbar + gap, sw = geo.w ?? defW, sh = geo.h ?? defH, docked = !geo.ax;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    if (kind === "move") {
+      const left = clamp(r.left + dx, gap, view.w - gap - r.width), top = clamp(r.top + dy, top0, view.h - gap - r.height);
+      const w = docked ? Math.min(sw, Math.round(r.width)) : sw, h = docked ? Math.min(sh, Math.round(r.height)) : sh;
+      return { w, h, ...pipGeoPlace({ left, top, width: r.width, height: r.height }, view) };
+    }
+    const minW2 = Math.min(minW, view.w - 2 * gap), minH2 = Math.min(minH, view.h - top0 - gap);
+    let left = r.left, right = r.left + r.width, top = r.top, bottom = r.top + r.height;
+    if (kind.includes("w")) left = clamp(left + dx, gap, right - minW2);
+    if (kind.includes("e")) right = clamp(right + dx, left + minW2, view.w - gap);
+    if (kind.includes("n")) top = clamp(top + dy, Math.min(top0, r.top), bottom - minH2); // (a docked top drawn above the bar's line stays)
+    if (kind.includes("s")) bottom = clamp(bottom + dy, top + minH2, view.h - gap);
+    // widening is the pointer's direction, not the result's: a clamped "taller" gesture on a capped axis keeps the stored size
+    const keep = (widen, nv, drawn, stored) => (widen && stored > drawn ? Math.max(stored, nv) : nv);
+    const w = /[ew]/.test(kind) ? keep(kind.includes("w") ? dx < 0 : dx > 0, Math.round(right - left), Math.round(r.width), sw) : sw;
+    const h = /[ns]/.test(kind) ? keep(kind.includes("n") ? dy < 0 : dy > 0, Math.round(bottom - top), Math.round(r.height), sh) : sh;
+    if (docked && (kind === "w" || kind === "n" || kind === "nw")) return { w, h };
+    return { w, h, ...pipGeoPlace({ left, top, width: right - left, height: bottom - top }, view) };
+  }
+  /**
+   * A key on the grip: an arrow moves the free edge 20 px (the side away from the corner it keeps: docked or ax "r" the
+   * left edge, ax "l" the right one; ay "b" or docked the top, ay "t" the bottom) - { kind, dx, dy } for pipGeoDrag;
+   * Shift+arrow moves the window 20 px ("move"); Home "reset". Anything else (another key, Alt / Ctrl / ⌘, IME
+   * composition, Shift+Home) null: Esc goes on to the panel.
+   */
+  function pipGeoKey(e, geo) {
+    if (!e || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return null;
+    if (e.key === "Home") return e.shiftKey ? null : "reset";
+    const k = PIP_GEO.key, g = geo || {};
+    let dx = 0, dy = 0;
+    if (e.key === "ArrowLeft") dx = -k;
+    else if (e.key === "ArrowRight") dx = k;
+    else if (e.key === "ArrowUp") dy = -k;
+    else if (e.key === "ArrowDown") dy = k;
+    else return null;
+    if (e.shiftKey) return { kind: "move", dx, dy };
+    if (dx) return { kind: g.ax === "l" ? "e" : "w", dx, dy: 0 };
+    return { kind: g.ay === "t" ? "s" : "n", dx: 0, dy };
   }
   // ---- PiP's model (Stage 3.4o, D110): the chip under PiP's box and its own menu in the panel (app.d/pip.js), on PiP's
   // GET / POST /api/sessions/<id>/model like any session (the server keeps PiP out of code mode). The main #model-menu
@@ -235,5 +335,5 @@
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
   api.registerErrors({ pip_off: "err.pip_off" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews });
+  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -9,10 +9,13 @@
 // and "/pip <text>" (opens it and sends the text). Esc and file drops inside it stay in it (the main Esc-Esc stop and
 // the main composer's drop never see them). The "pip" switch off: the button and the panel go. PiP is never shown as
 // a page: #<PiP's id> opens the panel instead (pipRoute; pipNotAPage after a reload on it). Messages PiP sent to a
-// session show "via PiP" above their bubble in the main log (the userCard hook). The window's size (Stage 3.4n, D110):
-// a grip in its top-left corner, dragged or moved by the arrow keys, in 40 px steps that <body>'s data-pip-w / data-pip-h
-// carry to css.d/pip.css (no inline style: the CSP), remembered per browser (localStorage piayn.pip.size); the sheet
-// never takes it. PiP's model (Stage 3.4o, D110): a chip under its box (the model its next message uses) opens PiP's own
+// session show "via PiP" above their bubble in the main log (the userCard hook). The window's geometry (Stage 3.6b,
+// D126; 3.4n's steps before): its head moves it, its edges, corners and the top-left grip resize it in px (the arrow
+// keys, Shift+arrows, Home on the grip), docked bottom-right by default (the main column keeps clear of it) or floating
+// where a person put it (a double click on its head or #pip-dock puts it back); the values reach css.d/pip.css only as
+// custom properties in the panel's own adopted stylesheets (no inline style: the CSP), remembered per browser
+// (localStorage piayn.pip.geo; 3.4n's piayn.pip.size migrated once), other tabs follow at once; the sheet never takes
+// it. PiP's model (Stage 3.4o, D110): a chip under its box (the model its next message uses) opens PiP's own
 // model menu inside the panel, on PiP's GET / POST /api/sessions/<id>/model (the composer's model menu stays the open
 // session's); the change applies to PiP's next message. PiP's context (Stage 3.4p, D110): a meter at the foot's right end
 // (how full PiP's context is, app.js meterView) is its compact button: the context dialog (app.js openCtxDialog) on PiP's
@@ -22,7 +25,7 @@
 // 3.4q: a message's time (app.js timeNode) under PiP's bubbles and finished answers, which also get a Copy button (the
 // panel's own .pip-copy, its own delegate); a file dropped or pasted on the panel says PiP takes none (a line under its
 // log); opening the panel closes the app's open menus first (the "open:overlay" occasion, as the Files tile).
-const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews } = window.PiaynLib;
+const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipGeoDrag, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews } = window.PiaynLib;
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
 // what the server said about PiP (GET /api/pip, the `extensions` and `sessions` events): { enabled, id, busy, endedAt? }
@@ -40,66 +43,147 @@ const pipGet = (kind, key) => { try { return pipStore(kind)?.getItem(key) ?? nul
 const pipPut = (kind, key, v) => { try { const s = pipStore(kind); if (!s) return; if (v === null) s.removeItem(key); else s.setItem(key, v); } catch {} };
 /** PiP's id as this browser last knew it (null: none), for the load's route check below. */
 const pipRemember = (id) => pipPut("local", "piayn.pip.id", id || null);
-// the window's size: the step on each axis (lib.d PIP_SIZE), on <body> from the load on (before the first open)
-let pipSize = pipSizeRead(pipGet("local", "piayn.pip.size"));
-let pipDrag = null; // while the grip is dragged: { id (the pointer), x, y, w, h (the step's px at the start), moved }
-/** <body>'s data-pip-w / data-pip-h follow pipSize (none at the default: pip.css's own 400 x 600). */
-function pipApplySize() {
-  const b = document.body.dataset;
-  if (pipSize.w === PIP_SIZE.w.def) delete b.pipW; else b.pipW = String(pipSize.w);
-  if (pipSize.h === PIP_SIZE.h.def) delete b.pipH; else b.pipH = String(pipSize.h);
+// the window's geometry (Stage 3.6b, D126; lib.d PIP_GEO): pipGeoRest is what this browser keeps (localStorage
+// piayn.pip.geo), pipGeoLive what is drawn (the same, or a drag's frame). Both reach css.d/pip.css only through
+// pipGeoApply: <body>'s data-pip-ax / data-pip-ay (floating) and the panel's two adopted stylesheets (pipGeoSheet; their
+// text only from lib.d pipGeoCss: integers). The window's values every frame of a drag, the main column's room
+// (--pip-pw) only when it ends: the column never reflows under a drag.
+const PIP_GEO_KEY = "piayn.pip.geo";
+let pipGeoRest = pipGeoRead(pipGet("local", PIP_GEO_KEY), pipGet("local", "piayn.pip.size"));
+let pipGeoLive = pipGeoRest;
+let pipGeoGrab = null; // while a handle is held: { id (the pointer), node (the handle it captured), kind, x, y, rect (drawn at the press), geo (pipGeoRest then), docked, moved }
+let pipGeoQueued = 0; // a frame asked for (one sheet write per frame)
+const pipGeoWrite = pipGeoSheet();
+/** The panel's two constructable stylesheets, adopted once (appended: another adopted sheet stays); an old browser
+    without them gets writers that do nothing (the docked default). No other place adopts or rewrites a stylesheet. */
+function pipGeoSheet() {
+  try {
+    const root = new CSSStyleSheet(), box = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, root, box];
+    return { root: (text) => root.replaceSync(text), box: (text) => box.replaceSync(text) };
+  } catch {
+    return { root: () => {}, box: () => {} };
+  }
 }
-pipApplySize();
-/** Remembers the size in this browser (the default: the key goes). */
-function pipSaveSize() {
-  const def = pipSize.w === PIP_SIZE.w.def && pipSize.h === PIP_SIZE.h.def;
-  pipPut("local", "piayn.pip.size", def ? null : JSON.stringify({ w: pipSize.w, h: pipSize.h }));
+/** <body>'s placement and the window's sheet follow pipGeoLive; `commit`: the main column's room follows pipGeoRest. */
+function pipGeoApply(commit) {
+  const css = pipGeoCss(pipGeoLive), b = document.body.dataset;
+  if (css.ax) { b.pipAx = css.ax; b.pipAy = css.ay; } else { delete b.pipAx; delete b.pipAy; }
+  try {
+    pipGeoWrite.box(css.box);
+    if (commit) pipGeoWrite.root(pipGeoCss(pipGeoRest).root);
+  } catch {}
 }
-/** A new size (steps); true when it changed. */
-function pipSetSize(next) {
-  if (next.w === pipSize.w && next.h === pipSize.h) return false;
-  pipSize = { w: next.w, h: next.h };
-  pipApplySize();
-  return true;
+pipGeoApply(true);
+if (pipGet("local", "piayn.pip.size") !== null) { // (3.4n's steps, once: the new key from them unless there is one)
+  if (pipGet("local", PIP_GEO_KEY) === null) pipGeoSave();
+  pipPut("local", "piayn.pip.size", null);
 }
-/** The grip pressed: a drag from the current steps' px (never the drawn rect: --pip-max may clamp it). */
-function pipGripDown(e) {
-  if (e.button !== 0 || !pipShown || pipShown.sheet) return;
-  e.preventDefault();
-  pipGripStop();
-  const g = e.currentTarget;
-  pipDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, w: PIP_SIZE.w.min + pipSize.w * PIP_SIZE.w.step, h: PIP_SIZE.h.min + pipSize.h * PIP_SIZE.h.step, moved: false };
-  try { g.setPointerCapture(e.pointerId); } catch {}
-  document.body.classList.add("pip-resizing");
-  g.focus();
+/** Remembers the geometry in this browser (the default: the key goes). */
+function pipGeoSave() {
+  pipPut("local", PIP_GEO_KEY, pipGeoText(pipGeoRest));
 }
-/** Dragging: left / up = wider / taller (the window sits in the bottom-right corner). */
-function pipGripMove(e) {
-  if (!pipDrag || e.pointerId !== pipDrag.id) return;
-  const next = { w: pipSizeStep("w", pipDrag.w + (pipDrag.x - e.clientX)), h: pipSizeStep("h", pipDrag.h + (pipDrag.y - e.clientY)) };
-  if (pipSetSize(next)) pipDrag.moved = true;
+/** A new geometry kept and drawn at once (keys, double clicks, the dock button, another tab); `save`: remembered. */
+function pipGeoSet(next, save) {
+  pipGeoRest = pipGeoLive = next;
+  pipGeoApply(true);
+  if (save) pipGeoSave();
 }
-/** The drag ends (the button up, a cancel, the capture lost, the window resized, the panel closed): saved if it moved. */
-function pipGripStop() {
-  if (!pipDrag) return;
-  const { id, moved } = pipDrag;
-  pipDrag = null;
-  document.body.classList.remove("pip-resizing");
-  if (pipDom) { try { if (pipDom.grip.hasPointerCapture(id)) pipDom.grip.releasePointerCapture(id); } catch {} }
-  if (moved) pipSaveSize();
+/** One sheet write per frame while dragging. */
+function pipGeoFrame() {
+  if (pipGeoQueued) return;
+  pipGeoQueued = requestAnimationFrame(() => { pipGeoQueued = 0; pipGeoApply(false); });
 }
-addEventListener("resize", pipGripStop);
-/** The grip's keys (lib.d pipSizeKey): arrows one step, Home the default. Esc goes on to the panel (closes it). */
-function pipGripKey(e) {
-  const k = pipSizeKey(e, pipSize);
+/** A press in the window: the head (not its buttons) moves it, a strip or the grip resizes it. The handle captures the
+    pointer (never the box: a box capture sends the click and dblclick to the box and the resets never fire). */
+function pipGeoDown(e) {
+  if (e.button !== 0 || !pipShown || pipShown.sheet || pipGeoGrab) return;
+  const node = e.target.closest(".pip-grip, .pip-edge, .pip-head");
+  if (!node || (node.classList.contains("pip-head") && e.target.closest("button, a, input, textarea, select"))) return;
+  e.preventDefault(); // (no text selection, no focus move; the click and dblclick still come)
+  const kind = node.classList.contains("pip-grip") ? "nw" : node.classList.contains("pip-edge") ? node.dataset.edge : "move";
+  const b = pipDom.box.getBoundingClientRect();
+  pipGeoGrab = { id: e.pointerId, node, kind, x: e.clientX, y: e.clientY, rect: { left: b.left, top: b.top, width: b.width, height: b.height }, geo: pipGeoRest, docked: !pipGeoRest.ax, moved: false };
+  try { node.setPointerCapture(e.pointerId); } catch {}
+  // the focus in the panel, so an Esc during the drag reaches its keydown (the grip keeps its own)
+  if (kind === "nw") pipDom.grip.focus();
+  else if (!pipDom.box.contains(document.activeElement)) pipDom.text.focus({ preventScroll: true });
+}
+/** The held handle moves: nothing before the threshold (24 px to take a docked window from its place), then a frame. */
+function pipGeoMove(e) {
+  const g = pipGeoGrab;
+  if (!g || e.pointerId !== g.id) return;
+  const dx = e.clientX - g.x, dy = e.clientY - g.y;
+  if (!g.moved) {
+    if (Math.hypot(dx, dy) < (g.kind === "move" && g.docked ? PIP_GEO.dockSlop : PIP_GEO.slop)) return;
+    g.moved = true;
+    document.body.classList.add("pip-dragging");
+    if (g.docked) document.body.classList.add("pip-hold"); // (the main column keeps its room until the drag ends)
+    document.body.dataset.pipDrag = g.kind;
+  }
+  pipGeoLive = pipGeoDrag({ rect: g.rect, geo: g.geo }, g.kind, dx, dy, { w: innerWidth, h: innerHeight });
+  pipGeoFrame();
+}
+/** A drag's marks go and its handle lets the pointer go. */
+function pipGeoEnd(g) {
+  cancelAnimationFrame(pipGeoQueued);
+  pipGeoQueued = 0;
+  document.body.classList.remove("pip-dragging", "pip-hold");
+  delete document.body.dataset.pipDrag;
+  try { if (g.node.hasPointerCapture(g.id)) g.node.releasePointerCapture(g.id); } catch {}
+}
+/** The drag ends (the button up, the capture lost, the window resized): kept and remembered when it moved. */
+function pipGeoStop() {
+  const g = pipGeoGrab;
+  if (!g) return;
+  pipGeoGrab = null; // (before the release: it fires lostpointercapture, which comes back here)
+  pipGeoEnd(g);
+  if (!g.moved) return;
+  pipGeoRest = pipGeoLive;
+  pipGeoApply(true);
+  pipGeoSave();
+}
+/** The drag is called off (Esc, a pointercancel, the panel closed): back to where it was, nothing stored. */
+function pipGeoCancel() {
+  const g = pipGeoGrab;
+  if (!g) return;
+  pipGeoGrab = null;
+  pipGeoEnd(g);
+  pipGeoLive = pipGeoRest;
+  pipGeoApply(true);
+}
+addEventListener("resize", pipGeoStop);
+addEventListener("storage", pipGeoSync); // another tab moved or resized it (null: that tab cleared its storage)
+/** The grip's keys (lib.d pipGeoKey): arrows move the free edge, Shift+arrows the window, Home all back. Esc goes on to the panel. */
+function pipGeoKeyDown(e) {
+  if (!pipShown || pipShown.sheet || pipGeoGrab) return;
+  const k = pipGeoKey(e, pipGeoRest);
   if (!k) return;
   e.preventDefault();
-  if (pipSetSize(k === "reset" ? { w: PIP_SIZE.w.def, h: PIP_SIZE.h.def } : k)) pipSaveSize();
+  if (k === "reset") { pipGeoSet({}, true); return; }
+  const b = pipDom.box.getBoundingClientRect();
+  pipGeoSet(pipGeoDrag({ rect: { left: b.left, top: b.top, width: b.width, height: b.height }, geo: pipGeoRest }, k.kind, k.dx, k.dy, { w: innerWidth, h: innerHeight }), true);
 }
-/** A double click on the grip: the default size again. */
-function pipGripReset() {
-  pipGripStop();
-  if (pipSetSize({ w: PIP_SIZE.w.def, h: PIP_SIZE.h.def })) pipSaveSize();
+/** A double click: on the grip the default size (the place kept), on the head (not its buttons) back in place. */
+function pipGeoDbl(e) {
+  if (!pipShown || pipShown.sheet || pipGeoGrab) return;
+  if (e.target.closest(".pip-grip")) {
+    const r = pipGeoRest;
+    pipGeoSet(r.ax ? { x: r.x, y: r.y, ax: r.ax, ay: r.ay } : {}, true);
+  } else if (e.target.closest(".pip-head") && !e.target.closest("button, a, input, textarea, select")) pipGeoDock();
+}
+/** Back in its place (docked bottom-right), the size kept: the head's double click and #pip-dock. */
+function pipGeoDock() {
+  if (!pipShown || pipShown.sheet) return;
+  const g = {};
+  if (pipGeoRest.w) g.w = pipGeoRest.w;
+  if (pipGeoRest.h) g.h = pipGeoRest.h;
+  pipGeoSet(g, true);
+}
+/** Another tab changed or cleared it (`storage`): read again from the store; ignored while this tab holds a handle (its commit wins). */
+function pipGeoSync(e) {
+  if ((e.key !== PIP_GEO_KEY && e.key !== null) || pipGeoGrab) return;
+  pipGeoSet(pipGeoRead(pipGet("local", PIP_GEO_KEY), null), false);
 }
 // A load on #<PiP's id> (a reload on it, a bookmark): PiP is not a page. This runs before boot reads the route (boot is a
 // microtask queued by app.js; the fragments' top level comes first), so the address drops it here (syncHash: nothing is
@@ -192,8 +276,9 @@ function pipBuild() {
   state.id = "pip-state";
   state.setAttribute("aria-live", "polite");
   const btn = (id, ic) => { const b = el("button", "icon-btn"); b.type = "button"; b.id = id; b.append(icon(ic)); return b; };
-  const fresh = btn("pip-fresh", "rotate-ccw"), close = btn("pip-close", "x");
-  head.append(icon("message", "pip-icon"), title, state, fresh, close);
+  const dock = btn("pip-dock", "home"), fresh = btn("pip-fresh", "rotate-ccw"), close = btn("pip-close", "x");
+  dock.classList.add("pip-dock");
+  head.append(icon("message", "pip-icon"), title, state, dock, fresh, close);
   const log = el("div", "pip-log");
   log.id = "pip-log";
   log.setAttribute("role", "log");
@@ -215,6 +300,9 @@ function pipBuild() {
   const grip = el("button", "pip-grip");
   grip.id = "pip-grip";
   grip.type = "button";
+  grip.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown Home");
+  // seven strips inside the edge resize it too (the pointer only: the grip's keys are the keyboard's way)
+  const edges = ["n", "s", "e", "w", "ne", "se", "sw"].map((k) => { const s = el("span", "pip-edge"); s.dataset.edge = k; s.setAttribute("aria-hidden", "true"); return s; });
   // the foot under the box: PiP's model chip; its menu opens above it, inside the panel
   const foot = el("div", "pip-foot"), model = el("button", "pip-model"), modelName = el("span", "pip-model-label"), modelLevel = el("span", "pip-model-lv");
   model.id = "pip-model";
@@ -249,18 +337,21 @@ function pipBuild() {
   msg.setAttribute("role", "status");
   msg.hidden = true;
   menu.append(lock, search, list, msg);
-  box.append(head, log, err, form, foot, menu, grip);
+  box.append(head, log, err, form, foot, menu, ...edges, grip);
   $("app").append(scrim, box);
-  pipDom = { box, scrim, title, state, fresh, close, log, err, form, text, stop, send, grip, model, modelName, modelLevel, meter, meterPct, menu, lock, search, q, list, msg };
+  pipDom = { box, scrim, head, title, state, dock, fresh, close, log, err, form, text, stop, send, grip, edges, model, modelName, modelLevel, meter, meterPct, menu, lock, search, q, list, msg };
   text.value = pipGet("local", "piayn.pip.draft") || "";
   close.onclick = () => closePip(true);
   scrim.onclick = () => closePip(true);
   fresh.onclick = () => pipFresh();
-  grip.addEventListener("pointerdown", pipGripDown);
-  grip.addEventListener("pointermove", pipGripMove);
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(type, pipGripStop);
-  grip.addEventListener("keydown", pipGripKey);
-  grip.addEventListener("dblclick", pipGripReset);
+  // the window's geometry (Stage 3.6b): presses on its handles, delegated here (a captured pointer's events bubble too)
+  box.addEventListener("pointerdown", pipGeoDown);
+  box.addEventListener("pointermove", pipGeoMove);
+  for (const type of ["pointerup", "lostpointercapture"]) box.addEventListener(type, (e) => { if (pipGeoGrab && e.pointerId === pipGeoGrab.id) pipGeoStop(); });
+  box.addEventListener("pointercancel", (e) => { if (pipGeoGrab && e.pointerId === pipGeoGrab.id) pipGeoCancel(); });
+  box.addEventListener("dblclick", pipGeoDbl);
+  grip.addEventListener("keydown", pipGeoKeyDown);
+  dock.onclick = () => { pipGeoDock(); grip.focus(); }; // (docked hides the button: the focus stays in the panel, on the grip)
   model.onclick = () => pipModelMenu();
   meter.onclick = () => pipCompactDialog();
   q.addEventListener("input", () => pipModelFill());
@@ -297,10 +388,10 @@ function pipBuild() {
     const id = a.dataset.sid;
     closePip(false).then(() => { location.hash = `#${id}`; }); // (after the sheet's Back has landed)
   });
-  // Esc closes it (and never counts as the main view's Esc-Esc stop), or only its model menu while that shows; the
-  // sheet keeps Tab inside it
+  // Esc closes it (and never counts as the main view's Esc-Esc stop), or only its model menu while that shows, or only
+  // calls off a drag of the window (Stage 3.6b); the sheet keeps Tab inside it
   box.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (pipModelOpen) pipModelClose(true); else closePip(true); }
+    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (pipGeoGrab) pipGeoCancel(); else if (pipModelOpen) pipModelClose(true); else closePip(true); }
     else if (e.key === "Tab" && pipShown && pipShown.sheet) {
       const f = [...box.querySelectorAll("button, textarea, input, a[href], summary")].filter((x) => !x.disabled && x.tabIndex >= 0 && !x.closest("[hidden]") && x.getClientRects().length);
       if (!f.length) return;
@@ -354,7 +445,9 @@ function pipTexts() {
   d.title.textContent = t("pip.title");
   label(d.fresh, "pip.fresh");
   label(d.close, "pip.close");
-  label(d.grip, "pip.resize");
+  d.grip.setAttribute("aria-label", t("pip.resize"));
+  d.grip.title = t("pip.resizeHelp");
+  label(d.dock, "pip.dock");
   label(d.stop, "pip.stop");
   label(d.send, "pip.send");
   d.text.placeholder = t("pip.ask");
@@ -418,7 +511,7 @@ function closePip(refocus) {
   if (!pipShown) return Promise.resolve();
   const { opener } = pipShown;
   pipShown = null;
-  pipGripStop();
+  pipGeoCancel();
   pipModelClose(false);
   pipModelSig = ""; // (opened again: PiP's model is read again)
   clearInterval(pipModelTick);

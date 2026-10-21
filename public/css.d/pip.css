@@ -2,38 +2,11 @@
    the panel - a floating window in the bottom-right corner from 900px (over the Files tile, under the menus and the
    modals), a bottom sheet over a scrim below - its rows, and "via PiP" over a message PiP sent. State through data-*
    attributes and classes only (CSP: no inline styles). Existing tokens only, light and dark. ---------- */
-/* the window's size (Stage 3.4n, D110): <body>'s data-pip-w / data-pip-h (app.d/pip.js, steps of lib.d PIP_SIZE; none
-   at the default 400 x 600) give --pip-w / --pip-h; --pip-max keeps the window inside the screen and, from 1200px, 800px
-   for the sidebar and the main column. The sheet never takes them. */
+/* the window's width cap (Stage 3.4n, D110; Stage 3.6b, D126): --pip-max keeps a docked window inside the screen and,
+   from 1200px, 800px for the sidebar and the main column; its size and place: "the window's geometry" below. The sheet
+   never takes them. */
 :root{ --pip-max:calc(100vw - 2 * var(--s-4)); }
 @media (min-width: 1200px){ :root{ --pip-max:max(320px, calc(100vw - 800px)); } }
-body[data-pip-w="0"]{ --pip-w:320px; }
-body[data-pip-w="1"]{ --pip-w:360px; }
-body[data-pip-w="2"]{ --pip-w:400px; }
-body[data-pip-w="3"]{ --pip-w:440px; }
-body[data-pip-w="4"]{ --pip-w:480px; }
-body[data-pip-w="5"]{ --pip-w:520px; }
-body[data-pip-w="6"]{ --pip-w:560px; }
-body[data-pip-w="7"]{ --pip-w:600px; }
-body[data-pip-w="8"]{ --pip-w:640px; }
-body[data-pip-w="9"]{ --pip-w:680px; }
-body[data-pip-w="10"]{ --pip-w:720px; }
-body[data-pip-h="0"]{ --pip-h:360px; }
-body[data-pip-h="1"]{ --pip-h:400px; }
-body[data-pip-h="2"]{ --pip-h:440px; }
-body[data-pip-h="3"]{ --pip-h:480px; }
-body[data-pip-h="4"]{ --pip-h:520px; }
-body[data-pip-h="5"]{ --pip-h:560px; }
-body[data-pip-h="6"]{ --pip-h:600px; }
-body[data-pip-h="7"]{ --pip-h:640px; }
-body[data-pip-h="8"]{ --pip-h:680px; }
-body[data-pip-h="9"]{ --pip-h:720px; }
-body[data-pip-h="10"]{ --pip-h:760px; }
-body[data-pip-h="11"]{ --pip-h:800px; }
-body[data-pip-h="12"]{ --pip-h:840px; }
-body[data-pip-h="13"]{ --pip-h:880px; }
-body[data-pip-h="14"]{ --pip-h:920px; }
-body[data-pip-h="15"]{ --pip-h:960px; }
 .pip-btn{ position:relative; }
 .pip-btn[hidden]{ display:none; }
 .pip-dot{ position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--accent); display:none; }
@@ -54,18 +27,54 @@ body[data-pip-h="15"]{ --pip-h:960px; }
 :root[data-view=empty] .pip[data-form=window]{ bottom:calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom));
   height:min(var(--pip-h, 600px), calc(100vh - var(--topbar) - 140px + var(--s-4) - max(18vh, var(--s-6)) - var(--s-2))); }
 @media (min-width: 1200px){
-  body.pip-window:not(.files-open) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-w, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }
-  body.pip-window:not(.files-open) .pip[data-form=window]{ bottom:var(--s-4); height:min(var(--pip-h, 600px), calc(100vh - 2 * var(--s-6))); }
+  body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }
+  body.pip-window:not(.files-open):not([data-pip-ax]) .pip[data-form=window]{ bottom:var(--s-4); height:min(var(--pip-h, 600px), calc(100vh - 2 * var(--s-6))); }
 }
-/* the grip in the window's top-left corner (drag or arrow keys; app.d/pip.js): two short diagonal strokes inside the
-   corner, clear of the rounded edge; the window's head starts after it */
+/* the window's geometry (Stage 3.6b, D126; amends D110): px values in the panel's two adopted stylesheets (app.d/pip.js
+   pipGeoApply through lib.d pipGeoCss only: integers): the window's --pip-w / --pip-h / --pip-x / --pip-y on .pip, the
+   main column's room --pip-pw on :root (written when a drag ends, so a drag never reflows the column); <body>'s
+   data-pip-ax / data-pip-ay say a person moved it (floating); none: docked bottom-right as above. The two docked rules in
+   the 1200px block are gated on :not([data-pip-ax]) - load-bearing: without the gate a floating window keeps the
+   column's padding and its bottom. body.pip-hold keeps that room while a drag that started docked lasts. The sheet never
+   reads any of them. */
+.pip[data-form=window]{ min-width:min(320px, calc(100vw - 2 * var(--s-2))); min-height:min(160px, calc(100vh - var(--topbar) - 2 * var(--s-2))); }
+/* floating: its own corner, clamped into the screen under the top bar (the stored values stay); --pip-fw / --pip-fh are
+   declared here, on .pip, where --pip-w / --pip-h live. No room is kept beside it; it may cover the composer (put there
+   on purpose: a double click on its head or #pip-dock puts it back) */
+body.pip-window[data-pip-ax] .pip[data-form=window]{ --pip-fw:min(var(--pip-w, 400px), calc(100vw - 2 * var(--s-2)));
+  --pip-fh:min(var(--pip-h, 600px), calc(100vh - var(--topbar) - 2 * var(--s-2))); width:var(--pip-fw); height:var(--pip-fh); }
+body.pip-window[data-pip-ax=l] .pip[data-form=window]{ right:auto; left:clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw))); }
+body.pip-window[data-pip-ax=r] .pip[data-form=window]{ left:auto; right:clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw))); }
+body.pip-window[data-pip-ay=t] .pip[data-form=window]{ bottom:auto; top:clamp(calc(var(--topbar) + var(--s-2)), var(--pip-y, 0px), calc(100vh - var(--s-2) - var(--pip-fh))); }
+body.pip-window[data-pip-ay=b] .pip[data-form=window]{ top:auto; bottom:clamp(var(--s-2), var(--pip-y, 0px), calc(100vh - var(--topbar) - var(--s-2) - var(--pip-fh))); }
+/* the handles: the head moves it (not its buttons), the grip and seven strips inside the edge resize it; a docked window
+   only from its free sides (left, top, top-left: it sits in the bottom-right corner) */
+.pip[data-form=window] .pip-head{ cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
+.pip[data-form=window] .pip-head :is(button, a){ cursor:pointer; }
+.pip-edge{ position:absolute; z-index:3; touch-action:none; }
+.pip-edge[data-edge=n]{ top:0; left:16px; right:14px; height:4px; cursor:ns-resize; }
+.pip-edge[data-edge=s]{ bottom:0; left:14px; right:14px; height:4px; cursor:ns-resize; }
+.pip-edge[data-edge=w]{ left:0; top:16px; bottom:14px; width:6px; cursor:ew-resize; }
+.pip-edge[data-edge=e]{ right:0; top:14px; bottom:14px; width:6px; cursor:ew-resize; }
+.pip-edge[data-edge=ne]{ top:0; right:0; width:14px; height:14px; cursor:nesw-resize; }
+.pip-edge[data-edge=sw]{ bottom:0; left:0; width:14px; height:14px; cursor:nesw-resize; }
+.pip-edge[data-edge=se]{ bottom:0; right:0; width:14px; height:14px; cursor:nwse-resize; }
+body:not([data-pip-ax]) .pip-edge:is([data-edge=s], [data-edge=e], [data-edge=ne], [data-edge=se], [data-edge=sw]){ display:none; }
+body:not([data-pip-ax]) .pip-dock{ display:none; }
+body.pip-dragging{ user-select:none; -webkit-user-select:none; }
+body.pip-dragging[data-pip-drag=move], body.pip-dragging[data-pip-drag=move] .pip-head{ cursor:grabbing; }
+body.pip-dragging:is([data-pip-drag=n], [data-pip-drag=s]){ cursor:ns-resize; }
+body.pip-dragging:is([data-pip-drag=e], [data-pip-drag=w]){ cursor:ew-resize; }
+body.pip-dragging:is([data-pip-drag=nw], [data-pip-drag=se]){ cursor:nwse-resize; }
+body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize; }
+/* the grip in the window's top-left corner (drag, arrow keys, Shift+arrows; app.d/pip.js): two short diagonal strokes
+   inside the corner, clear of the rounded edge; the window's head starts after it */
 .pip-grip{ position:absolute; z-index:1; top:0; left:0; width:16px; height:16px; padding:0; border:0; border-radius:var(--r-lg) 0 var(--r-sm) 0; cursor:nwse-resize; touch-action:none;
   background:linear-gradient(135deg, transparent 0 24%, var(--fg-muted) 24% 31%, transparent 31% 39%, var(--fg-muted) 39% 46%, transparent 46%); opacity:.6; }
 .pip-grip:hover, .pip-grip:focus-visible{ opacity:1; }
 .pip-grip:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
-.pip[data-form=window] .pip-head{ padding-left:var(--s-5); }
-.pip[data-form=sheet] .pip-grip{ display:none; }
-body.pip-resizing{ cursor:nwse-resize; user-select:none; -webkit-user-select:none; }
+.pip[data-form=window] .pip-head{ padding-left:var(--s-5); padding-right:14px; }
+.pip[data-form=sheet] :is(.pip-grip, .pip-edge, .pip-dock){ display:none; }
 .pip-scrim{ position:fixed; inset:0; z-index:34; background:var(--scrim); }
 .pip[data-form=sheet]{ left:0; right:0; bottom:0; width:100%; height:min(85vh, 720px); height:min(85dvh, 720px); border-radius:var(--r-xl) var(--r-xl) 0 0; border-bottom:0;
   padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
@@ -169,7 +178,13 @@ body.pip-resizing{ cursor:nwse-resize; user-select:none; -webkit-user-select:non
 .pip-via .i{ width:12px; height:12px; }
 @media (hover: none), (pointer: coarse){
   .pip-head .icon-btn, .pip-form .icon-btn{ width:40px; height:40px; }
-  .pip-grip{ width:20px; height:20px; }
+  .pip-grip{ width:24px; height:24px; }
+  .pip[data-form=window] .pip-head{ padding-left:28px; padding-right:24px; }
+  .pip-edge[data-edge=n]{ left:24px; right:24px; height:6px; }
+  .pip-edge[data-edge=s]{ left:24px; right:24px; height:6px; }
+  .pip-edge[data-edge=w]{ top:24px; bottom:24px; width:10px; }
+  .pip-edge[data-edge=e]{ top:24px; bottom:24px; width:10px; }
+  .pip-edge:is([data-edge=ne], [data-edge=se], [data-edge=sw]){ width:24px; height:24px; }
   .pip-foot{ height:40px; }
   .pip-model{ height:32px; }
   .pip-meter{ height:32px; }
