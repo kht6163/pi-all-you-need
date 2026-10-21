@@ -1255,6 +1255,95 @@
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend（トークン使用量）",
     "ext.spend.desc": "すべてのセッションが使ったトークンを日・モデル・セッション・プロジェクトごとに数え、モデルの価格がわかるものは定価での推定費用も示します（models.dev）。集計はこのサーバーの中だけで行います。オフにすると新しい使用量を数えず、価格の取得や付与もしません。再びオンにすると、その間の使用量をオンにした日に加えます。",
+    "settings.spend": "Spend", // SHORT
+    "settings.spend.lede": "セッションが使ったトークンを日・モデル・セッション・プロジェクトごとに示します。ドル額はモデルの価格がわかるものだけの定価による推定で、サブスクリプションで実際に払う額ではありません。",
+    "cmd.spend": "このセッションのトークン使用量と推定費用を表示",
+    "err.prices_off": "価格リストがオフか、このサーバーは価格を取得しません",
+    "err.prices_busy": "価格リストは1分以内に更新されたばかりです。少し待ってからもう一度お試しください。",
+    "err.prices_bad_body": "価格スイッチの要求を理解できませんでした",
+    "spend.menu": "使用量", // SHORT
+    "spend.launcher": "このセッションの使用量",
+    "spend.dialogTitle": "使用量", // SHORT
+    "spend.close": "使用量を閉じる",
+    "spend.loading": "使用量を読み込み中…",
+    "spend.loadFailed": "使用量を読み込めませんでした。",
+    "spend.off": "Spend はオフです。新しい使用量は数えません。数えたものはそのまま表示します。",
+    "spend.offSession": "Spend はオフです。このセッションの新しい使用量は数えません。",
+    "spend.openExtensions": "拡張機能を開く", // SHORT
+    "spend.openTab": "すべての使用量", // SHORT
+    "spend.range": "期間", // SHORT
+    "spend.range.today": "今日", // SHORT
+    "spend.range.week": "7日間", // SHORT
+    "spend.range.month": "30日間", // SHORT
+    "spend.range.all": "すべて", // SHORT
+    "spend.by": "グループ", // SHORT
+    "spend.by.model": "モデル", // SHORT
+    "spend.by.session": "セッション", // SHORT
+    "spend.by.project": "プロジェクト", // SHORT
+    "spend.today": "今日（{date}）",
+    "spend.dates": "{from} – {to}",
+    "spend.allSince": "{date}以降",
+    "spend.tokens": "トークン", // SHORT
+    "spend.tokensFull": "{tokens} トークン",
+    "spend.split": "入力 {input} · 出力 {output} · キャッシュ読取 {cacheRead} · キャッシュ書込 {cacheWrite}",
+    "spend.estimate": "推定", // SHORT
+    "spend.estimateHint": "各応答の時点の models.dev 定価で計算した推定です。サブスクリプションで実際に払う額ではありません。",
+    "spend.unpriced": "+ 価格不明のトークン {tokens}（推定に含まない）",
+    "spend.noEstimate": "推定なし：これらのモデルの価格は不明です。",
+    "spend.partial": "価格不明のトークン {tokens} を含みません",
+    "spend.before": "ほかに集計開始（{date}）より前に使ったトークン {tokens}",
+    "spend.counting": "セッションの使用量をまだ読み込み中…",
+    "spend.perDay": "日ごとのトークン",
+    "spend.day": "{date}：トークン {tokens}",
+    "spend.dayCost": "{date}：トークン {tokens} · {cost}",
+    "spend.empty": "この期間の使用量はありません。",
+    "spend.otherRows": "ほか {count} 件",
+    "spend.unknownModel": "（不明なモデル）",
+    "spend.noProject": "プロジェクトなし",
+    "spend.removed": "削除済み", // SHORT
+    "spend.deleted": "削除済み", // SHORT
+    "spend.pip": "PiP", // SHORT
+    "spend.team": "チーム", // SHORT
+    "spend.notSession": "その他の会話",
+    "spend.untitled": "無題のセッション",
+    "spend.folded": "サブエージェント {count} 件を含む",
+    "spend.openSession": "{title} を開く",
+    "spend.priceFrom": "models.dev の {key} の価格で推定（一致: {how}）",
+    "spend.priceCatalog": "プロバイダー自身のカタログ価格で推定",
+    "spend.priceNone": "このモデルの価格が見つかりません。そのトークンは推定に含みません",
+    "spend.priceUnlisted": "現在は使えないモデルです。推定は当時の価格です",
+    "spend.sessionEmpty": "このセッションの使用量はまだありません。",
+    "spend.ownAndSub": "このセッション {own} · サブエージェント {sub}",
+    "spend.subagents": "サブエージェント", // SHORT
+    "spend.moreChildren": "サブエージェントほか {count} 件",
+    "spend.lifetime": "セッション開始からのすべてです（集計開始前の使用量を含む）。",
+    "spend.saveFailed": "保存できませんでした。",
+    "spend.prices.title": "推定価格",
+    "spend.prices.lede": "このサーバーが1日に1回ほど models.dev から定価を取得します。数値だけを保持し、使用量は何も送りません。",
+    "spend.prices.switchOff": "オフ", // SHORT
+    "spend.prices.switchOn": "オン", // SHORT
+    "spend.prices.refresh": "更新", // SHORT
+    "spend.prices.updated": "更新: {when} · 価格のあるモデル {count} 件",
+    "spend.prices.never": "まだ取得していません。",
+    "spend.prices.failed": "前回の更新に失敗（{when}）：{reason}。以前のリストを引き続き使います。",
+    "spend.prices.inactive": "Spend がオフの間は停止します。",
+    "spend.prices.off": "オフ：新しい応答には推定が付きません。",
+    "spend.prices.noFetch": "このサーバーは価格を取得しません（PIAYN_PRICES_URL）。",
+    "spend.prices.refreshing": "更新中…",
+    "spend.prices.matched": "CLIProxyAPI モデル {total} 件中 {priced} 件の価格が見つかりました",
+    "spend.prices.unmatched": "価格のないモデル {count} 件",
+    "spend.prices.savedOn": "推定価格をオンにしました。",
+    "spend.prices.savedOff": "推定価格をオフにしました。",
+    "spend.prices.refreshed": "更新しました：価格のあるモデル {count} 件",
+    "spend.prices.refreshFailed": "更新できませんでした：{reason}。以前のリストを引き続き使います。",
+    "spend.priceErr.redirect": "価格リストがリダイレクトを返しました",
+    "spend.priceErr.http_error": "価格リストがエラーを返しました",
+    "spend.priceErr.too_large": "価格リストが大きすぎます",
+    "spend.priceErr.timeout": "価格リストが時間内に応答しませんでした",
+    "spend.priceErr.unreachable": "価格リストに接続できません",
+    "spend.priceErr.bad_json": "価格リストが JSON ではありません",
+    "spend.priceErr.bad_shape": "価格リストが models.dev の形式ではありません",
+    "spend.priceErr.bad_url": "価格リストのアドレスが許可されていません",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

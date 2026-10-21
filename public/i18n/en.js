@@ -1255,6 +1255,95 @@
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend (token usage)",
     "ext.spend.desc": "Counts the tokens every session uses per day, model, session and project, with an estimated cost at list prices where the model's price is known (models.dev). Counting stays on this server. Off: nothing new is counted and no prices are fetched or attached; turning it on again counts the usage in between on that day.",
+    "settings.spend": "Spend", // SHORT
+    "settings.spend.lede": "Tokens your sessions used, by day, model, session and project. Dollar amounts are estimates at list prices, shown only where the model's price is known; a subscription does not pay them.",
+    "cmd.spend": "Show this session's token usage and estimated cost",
+    "err.prices_off": "The price list is off, or this server does not fetch prices",
+    "err.prices_busy": "The price list was refreshed less than a minute ago. Try again shortly.",
+    "err.prices_bad_body": "The price switch was not understood",
+    "spend.menu": "Usage", // SHORT
+    "spend.launcher": "This session's usage",
+    "spend.dialogTitle": "Usage", // SHORT
+    "spend.close": "Close usage",
+    "spend.loading": "Loading usage…",
+    "spend.loadFailed": "Could not load the usage.",
+    "spend.off": "Spend is off: nothing new is counted. What was counted before still shows.",
+    "spend.offSession": "Spend is off: this session's new usage is not counted.",
+    "spend.openExtensions": "Open Extensions", // SHORT
+    "spend.openTab": "All usage", // SHORT
+    "spend.range": "Range", // SHORT
+    "spend.range.today": "Today", // SHORT
+    "spend.range.week": "7 days", // SHORT
+    "spend.range.month": "30 days", // SHORT
+    "spend.range.all": "All", // SHORT
+    "spend.by": "Group by", // SHORT
+    "spend.by.model": "Model", // SHORT
+    "spend.by.session": "Session", // SHORT
+    "spend.by.project": "Project", // SHORT
+    "spend.today": "Today ({date})",
+    "spend.dates": "{from} – {to}",
+    "spend.allSince": "Since {date}",
+    "spend.tokens": "tokens", // SHORT
+    "spend.tokensFull": "{tokens} tokens",
+    "spend.split": "In {input} · Out {output} · Cache read {cacheRead} · Cache write {cacheWrite}",
+    "spend.estimate": "estimate", // SHORT
+    "spend.estimateHint": "Estimated at list prices from models.dev, at the price in effect when each response came. Not what a subscription pays.",
+    "spend.unpriced": "+ {tokens} tokens at an unknown price (not in the estimate)",
+    "spend.noEstimate": "No estimate: the price of these models is unknown.",
+    "spend.partial": "Leaves out {tokens} tokens at an unknown price",
+    "spend.before": "Plus {tokens} tokens used before counting started ({date})",
+    "spend.counting": "Still reading the sessions' usage…",
+    "spend.perDay": "Tokens per day",
+    "spend.day": "{date}: {tokens} tokens",
+    "spend.dayCost": "{date}: {tokens} tokens · {cost}",
+    "spend.empty": "No usage in this range.",
+    "spend.otherRows": "{count, plural, one {# more} other {# more}}",
+    "spend.unknownModel": "(unknown model)",
+    "spend.noProject": "No project",
+    "spend.removed": "removed", // SHORT
+    "spend.deleted": "deleted", // SHORT
+    "spend.pip": "PiP", // SHORT
+    "spend.team": "team", // SHORT
+    "spend.notSession": "Other conversations",
+    "spend.untitled": "Untitled session",
+    "spend.folded": "{count, plural, one {# subagent in it} other {# subagents in it}}",
+    "spend.openSession": "Open {title}",
+    "spend.priceFrom": "Estimated with the models.dev price of {key} (matched: {how})",
+    "spend.priceCatalog": "Estimated with the provider's own catalog price",
+    "spend.priceNone": "No price found for this model: its tokens are not in the estimate",
+    "spend.priceUnlisted": "The model is not available now; its estimate uses the price at the time",
+    "spend.sessionEmpty": "No usage counted for this session yet.",
+    "spend.ownAndSub": "This session {own} · its subagents {sub}",
+    "spend.subagents": "Subagents", // SHORT
+    "spend.moreChildren": "{count, plural, one {# more subagent} other {# more subagents}}",
+    "spend.lifetime": "Since the session began (usage from before counting started included).",
+    "spend.saveFailed": "Could not save.",
+    "spend.prices.title": "Estimated prices",
+    "spend.prices.lede": "List prices from models.dev, fetched by this server about once a day. Only numbers are kept; nothing about your usage is sent.",
+    "spend.prices.switchOff": "Off", // SHORT
+    "spend.prices.switchOn": "On", // SHORT
+    "spend.prices.refresh": "Refresh", // SHORT
+    "spend.prices.updated": "Updated: {when} · {count, plural, one {# priced model} other {# priced models}}",
+    "spend.prices.never": "Not fetched yet.",
+    "spend.prices.failed": "Last refresh failed ({when}): {reason}. The previous list stays in use.",
+    "spend.prices.inactive": "Paused while Spend is off.",
+    "spend.prices.off": "Off: new responses get no estimate.",
+    "spend.prices.noFetch": "This server does not fetch prices (PIAYN_PRICES_URL).",
+    "spend.prices.refreshing": "Refreshing…",
+    "spend.prices.matched": "Prices found for {priced} of {total} CLIProxyAPI models",
+    "spend.prices.unmatched": "{count, plural, one {# model without a price} other {# models without a price}}",
+    "spend.prices.savedOn": "Estimated prices are on.",
+    "spend.prices.savedOff": "Estimated prices are off.",
+    "spend.prices.refreshed": "Refreshed: {count, plural, one {# priced model} other {# priced models}}",
+    "spend.prices.refreshFailed": "Could not refresh: {reason}. The previous list stays in use.",
+    "spend.priceErr.redirect": "the price list answered with a redirect",
+    "spend.priceErr.http_error": "the price list answered with an error",
+    "spend.priceErr.too_large": "the price list is too large",
+    "spend.priceErr.timeout": "the price list did not answer in time",
+    "spend.priceErr.unreachable": "cannot reach the price list",
+    "spend.priceErr.bad_json": "the price list is not JSON",
+    "spend.priceErr.bad_shape": "the price list does not look like models.dev's",
+    "spend.priceErr.bad_url": "the price list's address is not allowed",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

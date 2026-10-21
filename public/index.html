@@ -273,6 +273,7 @@
           <button id="st-tab-projects" class="st-tab" type="button" role="tab" data-tab="projects" aria-controls="st-projects" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-folder"/></svg><span data-i18n="settings.projects"></span></button>
           <button id="st-tab-extensions" class="st-tab" type="button" role="tab" data-tab="extensions" aria-controls="st-extensions" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-puzzle"/></svg><span data-i18n="settings.extensions"></span></button>
           <button id="st-tab-memory" class="st-tab" type="button" role="tab" data-tab="memory" aria-controls="st-memory" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-lightbulb"/></svg><span data-i18n="settings.memory"></span></button>
+          <button id="st-tab-spend" class="st-tab" type="button" role="tab" data-tab="spend" aria-controls="st-spend" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-gauge"/></svg><span data-i18n="settings.spend"></span></button>
           <button id="st-tab-webhooks" class="st-tab" type="button" role="tab" data-tab="webhooks" aria-controls="st-webhooks" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-link"/></svg><span data-i18n="settings.webhooks"></span></button>
           <button id="st-tab-general" class="st-tab" type="button" role="tab" data-tab="general" aria-controls="st-general" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-settings"/></svg><span data-i18n="settings.general"></span></button>
         </div>
@@ -400,6 +401,16 @@
               <div class="sme-actions"><button id="sme-add-ok" type="submit" class="btn btn-sm btn-primary" data-i18n="mem.add"></button></div>
             </form>
             <p id="sme-msg" class="pv-meta" role="status" hidden></p>
+          </div>
+        </section>
+        <!-- Spend (Stage 3.4h): tokens by day, model, session and project (GET /api/spend), estimated at list prices where
+             the price is known, and the price list (GET / POST /api/prices, /api/prices/refresh); built by app.d/spend.js
+             (the gauge icon too) -->
+        <section id="st-spend" class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden>
+          <div class="pv-col">
+            <p class="pv-lede" data-i18n="settings.spend.lede"></p>
+            <div id="ssp-body" class="ssp-body"></div>
+            <p id="ssp-msg" class="pv-meta" role="status" hidden></p>
           </div>
         </section>
         <!-- Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session (GET / POST / DELETE

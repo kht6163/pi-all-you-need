@@ -1256,6 +1256,95 @@
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend（token 用量）",
     "ext.spend.desc": "按日期、模型、会话和项目统计每个会话使用的 token；已知模型价格时还显示按标价估算的费用（models.dev）。统计只在本服务器内进行。关闭后不再统计新用量，也不获取或附加价格；重新开启时，期间的用量计入开启当天。",
+    "settings.spend": "Spend", // SHORT
+    "settings.spend.lede": "按日期、模型、会话和项目显示各会话使用的 token。美元金额仅在已知模型价格时按标价估算，并非订阅实际支付的金额。",
+    "cmd.spend": "查看此会话的 token 用量和估算费用",
+    "err.prices_off": "价格列表已关闭，或此服务器不获取价格",
+    "err.prices_busy": "价格列表在一分钟内刚刷新过，请稍后再试。",
+    "err.prices_bad_body": "无法识别价格开关请求",
+    "spend.menu": "用量", // SHORT
+    "spend.launcher": "此会话的用量",
+    "spend.dialogTitle": "用量", // SHORT
+    "spend.close": "关闭用量",
+    "spend.loading": "正在加载用量…",
+    "spend.loadFailed": "无法加载用量。",
+    "spend.off": "Spend 已关闭：不再统计新用量，之前统计的仍会显示。",
+    "spend.offSession": "Spend 已关闭：此会话的新用量不会被统计。",
+    "spend.openExtensions": "打开扩展", // SHORT
+    "spend.openTab": "全部用量", // SHORT
+    "spend.range": "范围", // SHORT
+    "spend.range.today": "今天", // SHORT
+    "spend.range.week": "7 天", // SHORT
+    "spend.range.month": "30 天", // SHORT
+    "spend.range.all": "全部", // SHORT
+    "spend.by": "分组", // SHORT
+    "spend.by.model": "模型", // SHORT
+    "spend.by.session": "会话", // SHORT
+    "spend.by.project": "项目", // SHORT
+    "spend.today": "今天（{date}）",
+    "spend.dates": "{from} – {to}",
+    "spend.allSince": "自 {date} 起",
+    "spend.tokens": "token", // SHORT
+    "spend.tokensFull": "{tokens} token",
+    "spend.split": "输入 {input} · 输出 {output} · 缓存读取 {cacheRead} · 缓存写入 {cacheWrite}",
+    "spend.estimate": "估算", // SHORT
+    "spend.estimateHint": "按每次响应时 models.dev 的标价估算，并非订阅实际支付的金额。",
+    "spend.unpriced": "+ 价格未知的 token {tokens}（不计入估算）",
+    "spend.noEstimate": "无估算：这些模型的价格未知。",
+    "spend.partial": "未计入价格未知的 {tokens} token",
+    "spend.before": "另有统计开始（{date}）前使用的 {tokens} token",
+    "spend.counting": "仍在读取各会话的用量…",
+    "spend.perDay": "每日 token",
+    "spend.day": "{date}：{tokens} token",
+    "spend.dayCost": "{date}：{tokens} token · {cost}",
+    "spend.empty": "此范围内没有用量。",
+    "spend.otherRows": "其他 {count} 项",
+    "spend.unknownModel": "（未知模型）",
+    "spend.noProject": "无项目",
+    "spend.removed": "已移除", // SHORT
+    "spend.deleted": "已删除", // SHORT
+    "spend.pip": "PiP", // SHORT
+    "spend.team": "团队", // SHORT
+    "spend.notSession": "其他对话",
+    "spend.untitled": "无标题会话",
+    "spend.folded": "含 {count} 个子代理",
+    "spend.openSession": "打开 {title}",
+    "spend.priceFrom": "按 models.dev 的 {key} 价格估算（匹配方式：{how}）",
+    "spend.priceCatalog": "按服务商自身目录价格估算",
+    "spend.priceNone": "未找到此模型的价格：其 token 不计入估算",
+    "spend.priceUnlisted": "该模型当前不可用；估算使用当时的价格",
+    "spend.sessionEmpty": "此会话尚无统计的用量。",
+    "spend.ownAndSub": "此会话 {own} · 其子代理 {sub}",
+    "spend.subagents": "子代理", // SHORT
+    "spend.moreChildren": "另有 {count} 个子代理",
+    "spend.lifetime": "自会话开始以来的全部用量（含统计开始前的用量）。",
+    "spend.saveFailed": "无法保存。",
+    "spend.prices.title": "估算价格",
+    "spend.prices.lede": "此服务器大约每天从 models.dev 获取一次标价。只保留数字，不发送任何用量信息。",
+    "spend.prices.switchOff": "关", // SHORT
+    "spend.prices.switchOn": "开", // SHORT
+    "spend.prices.refresh": "刷新", // SHORT
+    "spend.prices.updated": "更新：{when} · {count} 个有价格的模型",
+    "spend.prices.never": "尚未获取。",
+    "spend.prices.failed": "上次刷新失败（{when}）：{reason}。继续使用之前的列表。",
+    "spend.prices.inactive": "Spend 关闭期间暂停。",
+    "spend.prices.off": "已关闭：新响应不附加估算。",
+    "spend.prices.noFetch": "此服务器不获取价格（PIAYN_PRICES_URL）。",
+    "spend.prices.refreshing": "正在刷新…",
+    "spend.prices.matched": "已为 {total} 个 CLIProxyAPI 模型中的 {priced} 个找到价格",
+    "spend.prices.unmatched": "{count} 个无价格的模型",
+    "spend.prices.savedOn": "已开启估算价格。",
+    "spend.prices.savedOff": "已关闭估算价格。",
+    "spend.prices.refreshed": "已刷新：{count} 个有价格的模型",
+    "spend.prices.refreshFailed": "无法刷新：{reason}。继续使用之前的列表。",
+    "spend.priceErr.redirect": "价格列表返回了重定向",
+    "spend.priceErr.http_error": "价格列表返回了错误",
+    "spend.priceErr.too_large": "价格列表过大",
+    "spend.priceErr.timeout": "价格列表未及时响应",
+    "spend.priceErr.unreachable": "无法访问价格列表",
+    "spend.priceErr.bad_json": "价格列表不是 JSON",
+    "spend.priceErr.bad_shape": "价格列表不像 models.dev 的格式",
+    "spend.priceErr.bad_url": "价格列表地址不被允许",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

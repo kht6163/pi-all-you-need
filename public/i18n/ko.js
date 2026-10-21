@@ -1277,6 +1277,95 @@
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend (토큰 사용량)",
     "ext.spend.desc": "모든 세션이 쓴 토큰을 날짜·모델·세션·프로젝트별로 세고, 모델 가격을 아는 곳에서는 정가 기준 예상 비용도 보여 줘요(models.dev). 집계는 이 서버 안에서만 해요. 끄면 새 사용량을 세지 않고 가격도 받거나 붙이지 않아요. 다시 켜면 그사이 사용량을 켠 날에 더해요.",
+    "settings.spend": "Spend", // SHORT
+    "settings.spend.lede": "세션들이 쓴 토큰을 날짜·모델·세션·프로젝트별로 보여 줘요. 달러는 모델 가격을 아는 곳에서만 정가로 계산한 추정치예요. 구독으로 실제 내는 금액이 아니에요.",
+    "cmd.spend": "이 세션의 토큰 사용량과 예상 비용 보기",
+    "err.prices_off": "가격 목록이 꺼져 있거나 이 서버가 가격을 받지 않아요",
+    "err.prices_busy": "가격 목록을 1분 안에 이미 새로 받았어요. 잠시 뒤에 다시 해 주세요.",
+    "err.prices_bad_body": "가격 스위치 요청을 이해하지 못했어요",
+    "spend.menu": "사용량", // SHORT
+    "spend.launcher": "이 세션의 사용량",
+    "spend.dialogTitle": "사용량", // SHORT
+    "spend.close": "사용량 닫기",
+    "spend.loading": "사용량을 불러오는 중이에요…",
+    "spend.loadFailed": "사용량을 불러오지 못했어요.",
+    "spend.off": "Spend가 꺼져 있어요. 새 사용량은 세지 않아요. 이미 센 것은 그대로 보여요.",
+    "spend.offSession": "Spend가 꺼져 있어요. 이 세션의 새 사용량은 세지 않아요.",
+    "spend.openExtensions": "확장 열기", // SHORT
+    "spend.openTab": "전체 사용량", // SHORT
+    "spend.range": "기간", // SHORT
+    "spend.range.today": "오늘", // SHORT
+    "spend.range.week": "7일", // SHORT
+    "spend.range.month": "30일", // SHORT
+    "spend.range.all": "전체", // SHORT
+    "spend.by": "묶기", // SHORT
+    "spend.by.model": "모델", // SHORT
+    "spend.by.session": "세션", // SHORT
+    "spend.by.project": "프로젝트", // SHORT
+    "spend.today": "오늘 ({date})",
+    "spend.dates": "{from} – {to}",
+    "spend.allSince": "{date}부터",
+    "spend.tokens": "토큰", // SHORT
+    "spend.tokensFull": "{tokens} 토큰",
+    "spend.split": "입력 {input} · 출력 {output} · 캐시 읽기 {cacheRead} · 캐시 쓰기 {cacheWrite}",
+    "spend.estimate": "추정", // SHORT
+    "spend.estimateHint": "각 응답이 왔을 때의 models.dev 정가로 계산한 추정치예요. 구독으로 실제 내는 금액이 아니에요.",
+    "spend.unpriced": "+ 가격을 모르는 토큰 {tokens} (추정에 없음)",
+    "spend.noEstimate": "추정 없음: 이 모델들의 가격을 몰라요.",
+    "spend.partial": "가격을 모르는 토큰 {tokens}은 빠져 있어요",
+    "spend.before": "그 밖에 집계를 시작하기 전({date})에 쓴 토큰 {tokens}",
+    "spend.counting": "아직 세션 사용량을 읽는 중이에요…",
+    "spend.perDay": "날짜별 토큰",
+    "spend.day": "{date}: 토큰 {tokens}",
+    "spend.dayCost": "{date}: 토큰 {tokens} · {cost}",
+    "spend.empty": "이 기간에는 사용량이 없어요.",
+    "spend.otherRows": "그 밖 {count}개",
+    "spend.unknownModel": "(알 수 없는 모델)",
+    "spend.noProject": "프로젝트 없음",
+    "spend.removed": "삭제됨", // SHORT
+    "spend.deleted": "삭제됨", // SHORT
+    "spend.pip": "PiP", // SHORT
+    "spend.team": "팀", // SHORT
+    "spend.notSession": "그 밖의 대화",
+    "spend.untitled": "제목 없는 세션",
+    "spend.folded": "서브에이전트 {count}개 포함",
+    "spend.openSession": "{title} 열기",
+    "spend.priceFrom": "models.dev의 {key} 가격으로 추정했어요 (찾은 방법: {how})",
+    "spend.priceCatalog": "프로바이더 카탈로그 가격으로 추정했어요",
+    "spend.priceNone": "이 모델의 가격을 찾지 못했어요. 그 토큰은 추정에 없어요",
+    "spend.priceUnlisted": "지금은 쓸 수 없는 모델이에요. 추정은 그때의 가격이에요",
+    "spend.sessionEmpty": "이 세션은 아직 센 사용량이 없어요.",
+    "spend.ownAndSub": "이 세션 {own} · 서브에이전트 {sub}",
+    "spend.subagents": "서브에이전트", // SHORT
+    "spend.moreChildren": "서브에이전트 {count}개 더",
+    "spend.lifetime": "세션을 시작한 뒤 전부예요(집계를 시작하기 전 사용량 포함).",
+    "spend.saveFailed": "저장하지 못했어요.",
+    "spend.prices.title": "예상 가격",
+    "spend.prices.lede": "이 서버가 하루에 한 번쯤 models.dev에서 정가를 받아요. 숫자만 남기고, 사용량은 아무것도 보내지 않아요.",
+    "spend.prices.switchOff": "끄기", // SHORT
+    "spend.prices.switchOn": "켜기", // SHORT
+    "spend.prices.refresh": "새로 받기", // SHORT
+    "spend.prices.updated": "받은 때: {when} · 가격 있는 모델 {count}개",
+    "spend.prices.never": "아직 받지 않았어요.",
+    "spend.prices.failed": "마지막 새로 받기 실패({when}): {reason}. 이전 목록을 계속 써요.",
+    "spend.prices.inactive": "Spend가 꺼져 있는 동안 쉬어요.",
+    "spend.prices.off": "꺼짐: 새 응답에는 추정이 붙지 않아요.",
+    "spend.prices.noFetch": "이 서버는 가격을 받지 않아요(PIAYN_PRICES_URL).",
+    "spend.prices.refreshing": "새로 받는 중이에요…",
+    "spend.prices.matched": "CLIProxyAPI 모델 {total}개 중 {priced}개의 가격을 찾았어요",
+    "spend.prices.unmatched": "가격 없는 모델 {count}개",
+    "spend.prices.savedOn": "예상 가격을 켰어요.",
+    "spend.prices.savedOff": "예상 가격을 껐어요.",
+    "spend.prices.refreshed": "새로 받았어요: 가격 있는 모델 {count}개",
+    "spend.prices.refreshFailed": "새로 받지 못했어요: {reason}. 이전 목록을 계속 써요.",
+    "spend.priceErr.redirect": "가격 목록이 다른 곳으로 보냈어요",
+    "spend.priceErr.http_error": "가격 목록이 오류로 답했어요",
+    "spend.priceErr.too_large": "가격 목록이 너무 커요",
+    "spend.priceErr.timeout": "가격 목록이 제때 답하지 않았어요",
+    "spend.priceErr.unreachable": "가격 목록에 닿지 못했어요",
+    "spend.priceErr.bad_json": "가격 목록이 JSON이 아니에요",
+    "spend.priceErr.bad_shape": "가격 목록이 models.dev 모양이 아니에요",
+    "spend.priceErr.bad_url": "가격 목록 주소가 허용되지 않아요",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

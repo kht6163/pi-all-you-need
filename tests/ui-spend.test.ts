@@ -1,0 +1,268 @@
+// Spend in the UI (Stage 3.4h): lib.d/spend.js (estimates "≈$" only where a cost is known and "—" for an unknown price,
+// bar buckets, GET /api/spend's / …/spend's / /api/prices' answers read safely, row labels, the price list's status lines,
+// the tab, the command and the error codes), the spend.* / err.prices_* / settings.spend* / cmd.spend texts in every
+// language with the same placeholders, and app.d/spend.js: its registrations (state 195, sessionOpen 205, sessionClose
+// 165, relocalize 285, sessionMenu 75, launcher 75; the overlay "spend" at its seven occasions; SSE extensions 115 and
+// open 125, the switch read at each stream open so a reload keeps the menu entry hidden; the "/spend" command; the
+// settings pane), the dialog's open / close / keyboard, the icon added by the fragment, the tab's
+// markup in index.html (between Memory and Webhooks: SETTINGS_TABS' order), a row rendered on a fake DOM, CSS buckets and
+// no inline style. Browser-less (tests/e2e.d/spend.ts runs it in Chrome). Run: bun test tests/ui-spend.test.ts
+import { describe, expect, test } from "bun:test";
+import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
+import { appSource, commandRunner, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+
+for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+const I18N = (globalThis as any).PiaynI18n;
+const UI = loadLib();
+const app = appSource();
+const frag = publicSource("app.d/spend.js");
+const libFrag = publicSource("lib.d/spend.js");
+const CODES = ["prices_off", "prices_busy", "prices_bad_body"];
+
+describe("lib.d/spend.js", () => {
+  test("fmtEst: ≈$ with cents, <$0.01 below a cent, grouping from $1,000, nothing for 0 (never \"$0\")", () => {
+    withLocale("en", () => {
+      expect([UI.fmtEst(0), UI.fmtEst(-5), UI.fmtEst(NaN), UI.fmtEst(1), UI.fmtEst(9_999), UI.fmtEst(10_000), UI.fmtEst(420_000), UI.fmtEst(12_345_678), UI.fmtEst(1_234_567_890)])
+        .toEqual(["", "", "", "<$0.01", "<$0.01", "≈$0.01", "≈$0.42", "≈$12.35", "≈$1,235"]);
+      expect([UI.spendCount(1234567), UI.spendCount(-1), UI.spendCount("x")]).toEqual(["1,234,567", "0", "0"]);
+    });
+  });
+
+  test("spendCost: the estimate, partial when tokens at an unknown price are left out, \"—\" for tokens without a price", () => {
+    expect(UI.spendCost({ tokens: 10, costMicro: 420_000, unpriced: 0 })).toEqual({ text: "≈$0.42", kind: "est" });
+    expect(UI.spendCost({ tokens: 10, costMicro: 420_000, unpriced: 4 })).toEqual({ text: "≈$0.42", kind: "partial" });
+    expect(UI.spendCost({ tokens: 10, costMicro: 0, unpriced: 10 })).toEqual({ text: "—", kind: "none" });
+    expect([UI.spendCost({ tokens: 0, costMicro: 0 }), UI.spendCost(null)]).toEqual([{ text: "", kind: "zero" }, { text: "", kind: "zero" }]);
+  });
+
+  test("pctBucket: steps of 5, at least 5 for anything, 0 for nothing", () => {
+    expect([UI.pctBucket(0, 10), UI.pctBucket(1, 1000), UI.pctBucket(50, 100), UI.pctBucket(52, 100), UI.pctBucket(100, 100), UI.pctBucket(200, 100), UI.pctBucket(5, 0), UI.pctBucket("x", 1)]).toEqual([0, 5, 50, 50, 100, 100, 0, 0]);
+  });
+
+  test("spendView: numbers only, malformed rows and days dropped, the bars' shares, defaults for an unknown range or grouping", () => {
+    const v = UI.spendView({
+      enabled: true, loaded: true, by: "session", since: 5, range: { days: 7, from: "2026-10-15", to: "2026-10-21" },
+      totals: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, tokens: 15, costMicro: 7, unpriced: "x" },
+      rows: [{ key: "12", tokens: 100, title: "A", deleted: true, folded: 2, costMicro: 3 }, { key: "13", tokens: 10, session: false }, null, { tokens: 5 }, { key: "other", tokens: 1, other: 4 }],
+      series: [{ date: "2026-10-20", tokens: 4 }, { date: "bad", tokens: 9 }, { date: "2026-10-21", tokens: 8, costMicro: 2 }],
+      before: { tokens: 0 }, prices: { on: true },
+    });
+    expect([v.enabled, v.loaded, v.days, v.by, v.from, v.to, v.since]).toEqual([true, true, 7, "session", "2026-10-15", "2026-10-21", 5]);
+    expect(v.totals).toEqual({ input: 10, output: 5, cacheRead: 0, cacheWrite: 0, tokens: 15, costMicro: 7, unpriced: 0 });
+    expect(v.rows.map((r: any) => [r.key, r.tokens, r.pct])).toEqual([["12", 100, 100], ["13", 10, 10], ["other", 1, 5]]);
+    expect(v.rows[0]).toMatchObject({ title: "A", deleted: true, folded: 2, costMicro: 3 });
+    expect(v.rows[1].session).toBe(false);
+    expect(v.series).toEqual([{ date: "2026-10-20", tokens: 4, costMicro: 0, pct: 50 }, { date: "2026-10-21", tokens: 8, costMicro: 2, pct: 100 }]);
+    expect([v.before, v.prices]).toEqual([null, { on: true }]);
+    const d = UI.spendView({ by: "nope", range: { days: 3 }, enabled: false });
+    expect([d.days, d.by, d.enabled, d.rows, d.series, d.totals.tokens]).toEqual([1, "model", false, [], [], 0]);
+    expect(UI.spendView({ range: { days: 0 }, before: { tokens: 9, since: 77 } }).before).toMatchObject({ tokens: 9, since: 77 });
+    expect([UI.SPEND_RANGES, UI.SPEND_GROUPS]).toEqual([[1, 7, 30, 0], ["model", "session", "project"]]);
+  });
+
+  test("spendRowLabel: models by key, sessions by title (a link while not deleted), marks, other conversations, projects", () => {
+    withLocale("en", () => {
+      expect(UI.spendRowLabel({ key: "a/b" }, "model")).toEqual({ label: "a/b", link: "", marks: [] });
+      expect(UI.spendRowLabel({ key: "12", title: "Fix it", folded: 2 }, "session")).toEqual({ label: "Fix it", link: "12", marks: [], folded: 2 });
+      expect(UI.spendRowLabel({ key: "12", title: "", deleted: true, pip: true }, "session")).toEqual({ label: I18N.t("spend.untitled"), link: "", marks: ["spend.deleted", "spend.pip"], folded: 0 });
+      expect(UI.spendRowLabel({ key: "x/../1", title: "T" }, "session").link).toBe(""); // only digits make a link
+      expect(UI.spendRowLabel({ key: "c9", session: false }, "session")).toEqual({ label: I18N.t("spend.notSession"), link: "", marks: [] });
+      expect(UI.spendRowLabel({ key: "", title: "" }, "project").label).toBe(I18N.t("spend.noProject"));
+      expect(UI.spendRowLabel({ key: "p1", title: "", removed: true }, "project")).toEqual({ label: "p1", link: "", marks: ["spend.removed"] });
+      expect(UI.spendRowLabel({ key: "other", other: 3 }, "model").label).toBe("3 more");
+    });
+  });
+
+  test("spendSessionView: the lifetime (subagents in), per model with summed totals, children", () => {
+    const v = UI.spendSessionView({ enabled: true, used: 30, own: 20, models: [{ key: "a/b", input: 5, output: 5, tokens: 10, costMicro: 100 }, { key: "c/d", input: 20, tokens: 20, unpriced: 20 }], children: [{ id: "9", name: "helper", tokens: 10, deleted: true }, { name: "x" }], moreChildren: 3 });
+    expect([v.used, v.own, v.more, v.totals]).toEqual([30, 20, 3, { input: 25, output: 5, cacheRead: 0, cacheWrite: 0, tokens: 30, costMicro: 100, unpriced: 20 }]);
+    expect(v.models.map((r: any) => r.key)).toEqual(["a/b", "c/d"]);
+    expect(v.children).toEqual([{ id: "9", name: "helper", tokens: 10, deleted: true }]);
+    expect(UI.spendSessionView(null)).toMatchObject({ enabled: true, used: 0, models: [], children: [] });
+  });
+
+  test("priceStatusView: age, the last failure, why Refresh is not offered", () => {
+    withLocale("en", () => {
+      const ago = (ms: number) => `@${ms}`;
+      const keys = (st: any) => { const v = UI.priceStatusView(st, ago); return [v.lines.map((l: any) => l.key), v.canRefresh]; };
+      const ok = { on: true, active: true, fetchable: true, fetchedAt: 100, count: 9, refreshing: false };
+      expect(keys(ok)).toEqual([["spend.prices.updated"], true]);
+      expect(UI.priceStatusView(ok, ago).lines[0].params).toEqual({ when: "@100", count: 9 });
+      expect(keys({ ...ok, lastError: { code: "timeout", at: 200 } })).toEqual([["spend.prices.updated", "spend.prices.failed"], true]);
+      expect(UI.priceStatusView({ ...ok, lastError: { code: "timeout", at: 200 } }, ago).lines[1].params).toEqual({ reason: I18N.t("spend.priceErr.timeout"), when: "@200" });
+      expect(keys({ ...ok, lastError: { code: "timeout", at: 50 } })).toEqual([["spend.prices.updated"], true]); // (an older failure: the table is newer)
+      expect(keys({ ...ok, fetchedAt: undefined, fetchable: false })).toEqual([["spend.prices.never", "spend.prices.noFetch"], false]);
+      expect(keys({ ...ok, on: false })).toEqual([["spend.prices.updated", "spend.prices.off"], false]);
+      expect(keys({ ...ok, active: false })).toEqual([["spend.prices.updated", "spend.prices.inactive"], false]);
+      expect(keys({ ...ok, refreshing: true })).toEqual([["spend.prices.updated", "spend.prices.refreshing"], false]);
+      expect(UI.priceStatusView(null, ago)).toEqual({ lines: [], canRefresh: false, on: false });
+      expect([UI.priceErrorText("bad_shape"), UI.priceErrorText("<b>x</b>".repeat(10)).length <= 40]).toEqual([I18N.t("spend.priceErr.bad_shape"), true]);
+    });
+  });
+
+  test("priceList and priceSourceText: where each model's price came from; the ones without a price", () => {
+    withLocale("en", () => {
+      const p = UI.priceList({ status: { on: true }, counts: { models: 3, cliproxy: 2, cliproxyPriced: 1, none: 1 }, models: [
+        { provider: "cliproxyapi", modelId: "devin/gpt-5-6-sol", src: "models.dev", key: "openai/gpt-5.6-sol", how: "router+dot" },
+        { provider: "cliproxyapi", modelId: "grok-tts", src: "none" }, { provider: "anthropic", modelId: "claude-x", src: "catalog" }, { provider: 1, src: "none" }, { provider: "a", modelId: "b", src: "weird" }] });
+      expect([p.counts, p.unmatched, [...p.of.keys()], p.status]).toEqual([{ models: 3, cliproxy: 2, cliproxyPriced: 1, none: 1 }, ["cliproxyapi/grok-tts"], ["cliproxyapi/devin/gpt-5-6-sol", "cliproxyapi/grok-tts", "anthropic/claude-x"], { on: true }]);
+      expect(UI.priceSourceText("cliproxyapi/devin/gpt-5-6-sol", p.of)).toBe(I18N.t("spend.priceFrom", { key: "openai/gpt-5.6-sol", how: "router+dot" }));
+      expect([UI.priceSourceText("anthropic/claude-x", p.of), UI.priceSourceText("cliproxyapi/grok-tts", p.of)]).toEqual([I18N.t("spend.priceCatalog"), I18N.t("spend.priceNone")]);
+      expect([UI.priceSourceText("gone/x", p.of, { kind: "est" }), UI.priceSourceText("gone/x", p.of, { kind: "none" })]).toEqual([I18N.t("spend.priceUnlisted"), I18N.t("spend.priceNone")]);
+    });
+  });
+
+  test("the tab (before general), the command (no argument yet, needs a session), the error codes' texts", () => {
+    expect(missingFrom(UI.SETTINGS_TABS, ["memory", "spend", "general"])).toEqual([]);
+    expect(UI.COMMANDS.find((c: any) => c.name === "spend")).toMatchObject({ name: "spend", session: true });
+    expect(UI.COMMANDS.find((c: any) => c.name === "spend").args).toBeFalsy();
+    withLocale("en", () => { for (const code of CODES) expect([code, UI.requestErrorText(code, "server text")]).toEqual([code, I18N.t(`err.${code}`)]); });
+  });
+});
+
+describe("the page", () => {
+  test("every language has the texts, with the same placeholders as English; every key the fragments use exists", () => {
+    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
+    const keys = Object.keys(dicts.en!).filter((k) => /^(spend\.|err\.prices_|settings\.spend|cmd\.spend|ext\.spend\.)/.test(k));
+    for (const k of [...CODES.map((c) => `err.${c}`), "settings.spend", "settings.spend.lede", "cmd.spend", "ext.spend.title", "ext.spend.desc"]) expect([k, keys.includes(k)]).toEqual([k, true]);
+    const used = [...`${frag}\n${libFrag}`.matchAll(/t\("(spend\.[\w.-]+)"/g)].map((m) => m[1]!);
+    expect(used.length).toBeGreaterThan(40);
+    expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
+    // keys built from a value: the ranges, groupings, marks, failures
+    for (const k of ["spend.range.today", "spend.range.week", "spend.range.month", "spend.range.all", "spend.by.model", "spend.by.session", "spend.by.project", "spend.deleted", "spend.pip", "spend.team", "spend.removed",
+      ...["redirect", "http_error", "too_large", "timeout", "unreachable", "bad_json", "bad_shape", "bad_url"].map((c) => `spend.priceErr.${c}`)]) expect([k, k in dicts.en!]).toEqual([k, true]);
+    const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
+    for (const l of Object.keys(dicts)) for (const k of keys) {
+      expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
+      expect([l, k, holes(dicts[l]![k]!)]).toEqual([l, k, holes(dicts.en![k]!)]);
+    }
+    // the estimate is always labelled: the word, and the hint that names list prices
+    withLocale("en", () => { expect([I18N.t("spend.estimate"), I18N.t("spend.estimateHint").includes("list prices")]).toEqual(["estimate", true]); });
+  });
+
+  test("registrations: the track's orders (ending in 5), the dialog an overlay, /spend, the menu entry, the pane, the switch's events", () => {
+    const mine: [string, string, number][] = [["state", "syncSpend", 195], ["sessionOpen", '(id) => { spendSig = ""; if (spDlg && spDlg.sid !== id) closeSpendDialog(false); }', 205],
+      ["sessionClose", '(id) => { spendSig = ""; if (spDlg && spDlg.sid === id) closeSpendDialog(false); }', 165], ["relocalize", "() => { labelSpendDialog(); renderSpendDialog(); if (spendTabShown()) renderSpendTab(); }", 285]];
+    for (const [hook, fn, order] of mine) expect([hook, hooks(app, hook).find((x) => x.fn === fn)?.order]).toEqual([hook, order]);
+    for (const hook of ["launcher", "sessionMenu"]) expect([hook, hooks(frag, hook).map((h) => h.order)]).toEqual([hook, [75]]);
+    expect(menuEntry(app, "sessionMenu", "spend")).toBe('(menu, s) => menu.item({ act: "spend", icon: "gauge", label: "spend.menu", hidden: spendOn === false, run: (s) => openSpendDialog(s.id) })');
+    expect(hooks(frag, "launcher")[0]!.fn).toContain("openSpendDialog(current)");
+    const ov = overlayRegs(app).find((o) => o.name === "spend");
+    expect(ov).toMatchObject({ close: "() => closeSpendDialog(false)", closeOn: { login: 75, hashchange: 35, "open:overlay": 25, "open:menu": 25, "open:launcher": 45, "open:settings": 55, settings: 45 } });
+    expect(commandRunner(app, "spend")).toBe('App.command("spend", async (arg, sid) => { openSpendDialog(sid); });');
+    expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["extensions", "onSpendSwitch", "both", 115], ["open", "loadSpendSwitch", "both", 125]]);
+    expect(frag).toContain('\nApp.settingsPane("spend", { load: () => loadSpend(true) });\n');
+    // opening: the menus close, Back closes it, the page behind goes inert; closing undoes both; Esc and Tab
+    const open = fnBody(app, "openSpendDialog");
+    for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("spend", () => closeSpendDialog(true));', '$("app").inert = true;']) expect([s, open.includes(s)]).toEqual([s, true]);
+    const close = fnBody(app, "closeSpendDialog");
+    for (const s of ['backStack.close("spend");', '$("app").inert = false;', "syncInert();"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    const build = fnBody(app, "buildSpendDialog");
+    for (const s of ['if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSpendDialog(true); return; }', 'e.key === "Tab"', 'panel.setAttribute("aria-modal", "true");', "document.body.append(box);"]) expect([s, build.includes(s)]).toEqual([s, true]);
+    // the switch: the tab and the dialog load again; off: a way to Settings > Extensions
+    expect(fnBody(app, "takeSpendSwitch")).toContain('e.id === "spend"');
+    expect(fnBody(app, "spendOffNodes")).toContain('openSettings("extensions")');
+    // a refresh only while it can fetch (a 409 from the page would be a console error)
+    expect(fnBody(app, "spendPricesCard")).toContain("b.disabled = ssp.busy || !sv.canRefresh;");
+  });
+
+  test("the switch at each stream open (a reload): GET /api/extensions sets it; an event meanwhile wins; a change reloads what shows; not on Settings > Extensions", async () => {
+    let where = ["session", "general"];
+    const run = (api: (p: string) => Promise<any>) => (...deps: unknown[]) => new Function("api", "spendTabShown", "loadSpend", "spdLoad", "spDlgOpen", "where", `
+      let spendOn = null, spDlg = spDlgOpen ? {} : null;
+      const [page, settingsTab] = where;
+      ${fnBody(app, "takeSpendSwitch")}
+}
+      let spendSwitchSeq = 0;
+      ${fnBody(app, "onSpendSwitch")}
+}
+      ${fnBody(app, "loadSpendSwitch")}
+}
+      return { load: loadSpendSwitch, ev: (b) => onSpendSwitch({ data: JSON.stringify(b) }), on: () => spendOn };`)(api, ...deps, where);
+    const list = (on: boolean) => ({ extensions: [{ id: "sample", on: true }, { id: "spend", on }], rev: 2 });
+    const calls: string[] = [];
+    const deps = [() => true, () => calls.push("tab"), () => calls.push("dlg"), true] as const;
+    // a reload: unknown (null) -> off from the GET; nothing reloads (what shows loaded itself)
+    let s = run(async (p) => { calls.push(p); return list(false); })(...deps);
+    await s.load();
+    expect([s.on(), calls]).toEqual([false, ["/api/extensions"]]);
+    // a reconnect that finds it on: the tab and the dialog load again
+    calls.length = 0;
+    s = run(async () => list(true))(...deps);
+    s.ev(list(false));
+    await s.load();
+    expect([s.on(), calls]).toEqual([true, ["tab", "dlg"]]);
+    // an event while the GET is in flight wins over its late answer; a failed GET leaves the value as it was
+    let release!: (v: any) => void;
+    s = run(() => new Promise((r) => { release = r; }))(...deps);
+    const p = s.load();
+    s.ev(list(false));
+    release(list(true));
+    await p;
+    expect(s.on()).toBe(false);
+    s = run(async () => { throw new Error("offline"); })(...deps);
+    s.ev(list(true));
+    await s.load();
+    expect(s.on()).toBe(true);
+    // Settings > Extensions shows: that tab's own GET is the one request at a stream's open (tests/e2e.test.ts)
+    calls.length = 0;
+    where = ["settings", "extensions"];
+    s = run(async (p) => { calls.push(p); return list(false); })(...deps);
+    await s.load();
+    expect([s.on(), calls]).toEqual([null, []]);
+  });
+
+  test("index.html: the tab between Memory and Webhooks (SETTINGS_TABS' order), its pane; the icon is the fragment's; CSS; no inline style", () => {
+    const html = htmlSource();
+    expect(html).toContain('<button id="st-tab-spend" class="st-tab" type="button" role="tab" data-tab="spend" aria-controls="st-spend" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-gauge"/></svg><span data-i18n="settings.spend"></span></button>');
+    expect(html.indexOf('id="st-tab-memory"')).toBeLessThan(html.indexOf('id="st-tab-spend"'));
+    expect(html.indexOf('id="st-tab-spend"')).toBeLessThan(html.indexOf('id="st-tab-webhooks"'));
+    const pane = html.slice(html.indexOf('<section id="st-spend"'), html.indexOf("</section>", html.indexOf('<section id="st-spend"')));
+    for (const s of ['class="st-pane" role="tabpanel" aria-labelledby="st-tab-spend" tabindex="-1" hidden', 'data-i18n="settings.spend.lede"', 'id="ssp-body"', 'id="ssp-msg" class="pv-meta" role="status" hidden']) expect([s, pane.includes(s)]).toEqual([s, true]);
+    expect(html).not.toContain('id="i-gauge"');
+    expect(frag).toContain('sym.id = "i-gauge";');
+    expect(`${frag}\n${libFrag}`).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);
+    expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw|cb-copy|cb-fold/);
+    expect(frag).not.toMatch(/history\.(pushState|replaceState|back|go)/);
+    const css = cssSource();
+    for (let i = 0; i <= 100; i += 5) for (const sel of [`.ssp-fill[data-pct="${i}"]{width:${i}%}`, `.ssp-col[data-pct="${i}"]{height:${i}%}`]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    for (const sel of [".ssp-big-n{", ".ssp-tag{", ".ssp-cost[data-kind=none]{", ".spd-panel{", ".ssp-days{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+  });
+});
+
+describe("a row on a fake DOM", () => {
+  class El extends FakeEl {
+    href = ""; title = "";
+    setAttribute(k: string, v: string) { (this as any)[`@${k}`] = v; }
+  }
+  const doc = { ...fakeDoc, createElement: (t: string) => new El(t.toUpperCase()) };
+  const el = (tag: string, cls?: string, text?: string) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const make = (prices: unknown) => new Function("el", "t", "spendCount", "spendCost", "spendRowLabel", "priceSourceText", "ssp", "window",
+    `"use strict";\nconst fmtTok = (n) => window.PiaynLib.fmtTokens(n);\n${fnBody(app, "spendTokNode")}\n}\n${fnBody(app, "spendCostNode")}\n}\n${fnBody(app, "spendRowNode")}\n}\nreturn spendRowNode;`)(
+    el, (k: string, p?: object) => I18N.t(k, p), UI.spendCount, UI.spendCost, UI.spendRowLabel, UI.priceSourceText, { prices }, { PiaynLib: UI });
+
+  test("a session row: its link, marks, tokens, \"—\" with its tooltip, the bar's bucket; a deleted one is no link", () => {
+    withLocale("en", () => {
+      const row = make(null);
+      const n = row({ key: "12", title: "Fix it", tokens: 1500, costMicro: 0, unpriced: 1500, folded: 2, pct: 35 }, "session");
+      const s = ser(n);
+      expect(s).toContain('<a class="ssp-name">Fix it</a><span class="ssp-mark">2 subagents in it</span><span class="ssp-tok">1.5k</span><span class="ssp-cost">—</span>');
+      expect(s).toContain('<div class="ssp-bar"><span class="ssp-fill"></span></div>');
+      const a = (n.children[0] as El).children[0] as El;
+      expect([a.href, a.title, (n.children[1] as El).children[0]!.dataset.pct]).toEqual(["#12", "Open Fix it", "35"]);
+      expect(((n.children[0] as El).children[3] as El).title).toBe(I18N.t("spend.priceNone"));
+      const dead = row({ key: "13", title: "Old", tokens: 10, costMicro: 5_000_000, deleted: true, pct: 5 }, "session");
+      expect(ser(dead)).toContain('<span class="ssp-name">Old</span><span class="ssp-mark">deleted</span><span class="ssp-tok">10</span><span class="ssp-cost">≈$5.00</span>');
+    });
+  });
+
+  test("a model row: the price's source as the cost's tooltip", () => {
+    withLocale("en", () => {
+      const of = new Map([["cliproxyapi/x", { src: "models.dev", key: "openai/x", how: "exact" }]]);
+      const n = make({ of })({ key: "cliproxyapi/x", tokens: 10, costMicro: 1_000, pct: 100 }, "model");
+      expect(((n.children[0] as El).children[2] as El).title).toBe(I18N.t("spend.priceFrom", { key: "openai/x", how: "exact" }));
+      expect(ser(n)).toContain('<span class="ssp-name">cliproxyapi/x</span><span class="ssp-tok">10</span><span class="ssp-cost">&lt;$0.01</span>');
+    });
+  });
+});
