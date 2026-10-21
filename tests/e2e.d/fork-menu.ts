@@ -3,6 +3,7 @@
 // and opened inside the closed drawer, out of sight (as #session-menu did before 3.3e). Each time: the menu shows inside
 // the viewport, is not inert, is the element at its own centre, takes the focus; Esc closes it (the focus back on its
 // button, no layer left). The viewport override is cleared and the sidebar shown again before the step ends.
+// Stage 3.4a: the menu is in the overlay registry: another opener (find, the launcher) and a route change close it.
 import { expect } from "bun:test";
 import { freshSession, layers, submit, type E2EStep } from "../helpers/e2e.ts";
 
@@ -50,6 +51,50 @@ export default [
       await page.until(`!document.getElementById("app").classList.contains("side-collapsed")`, "the sidebar back");
       // and with the sidebar shown, as before
       await openAndEsc("#col .msg-assistant .ans-fork", "fork", "desktop Fork");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "fork-menu (Stage 3.4a): find, the launcher and a route change close the open menu (at 390 px and on a desktop)",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await submit(page, "hello fork overlay");
+      await page.until(`document.querySelector("#col .msg-assistant .ans-fork") && document.querySelector("#col .msg-user .msg-resend") && document.getElementById("stop").hidden`, "a forkable answer, a message's Resend");
+      const open = async (btn: string, what: string) => {
+        await page.eval(`document.querySelector(${JSON.stringify(btn)}).click()`);
+        await page.until(`!document.getElementById("fork-menu").hidden && ${layers(1)}`, `${what}: the menu open`);
+      };
+      const shut = `document.getElementById("fork-menu").hidden && document.querySelector("#col .msg-assistant .ans-fork").getAttribute("aria-expanded") !== "true" && document.querySelector("#col .msg-user .msg-resend").getAttribute("aria-expanded") !== "true"`;
+      /** Each opener with each width: the menu closes, only the opener's layer stays; Esc then leaves no layer. */
+      const run = async (w: string) => {
+        // Ctrl/Cmd+F (open:menu): the find bar replaces the menu
+        await open("#col .msg-assistant .ans-fork", `${w} Fork`);
+        await page.eval("openFind()");
+        await page.until(`${shut} && !document.getElementById("find").hidden && ${layers(1)}`, `${w}: find closed the menu`);
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("find").hidden && ${layers(0)}`, `${w}: find closed`);
+        // Ctrl/Cmd+K (open:launcher): the launcher replaces it
+        await open("#col .msg-user .msg-resend", `${w} Resend`);
+        await page.eval("openLauncher()");
+        await page.until(`${shut} && !document.getElementById("launcher").hidden && ${layers(1)}`, `${w}: the launcher closed the menu`);
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("launcher").hidden && ${layers(0)}`, `${w}: the launcher closed`);
+        // a route change (hashchange: another session; the handler's own call, without a second session)
+        await open("#col .msg-assistant .ans-fork", `${w} Fork`);
+        await page.eval(`App.closeOverlays("hashchange")`);
+        await page.until(`${shut} && ${layers(0)}`, `${w}: a route change closed the menu`);
+      };
+      try {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        // the sidebar's inert comes from the `mobile` media-query listener, which runs after the resize event in the same
+        // rendering update: waiting for it (not only innerWidth) keeps that resize (which closes the menu) out of the step
+        await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert && !document.body.classList.contains("drawer-open")`, "390 px, the drawer closed");
+        await run("390 px");
+      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
+      await run("desktop");
       expect(page.errors).toEqual([]);
     },
   },

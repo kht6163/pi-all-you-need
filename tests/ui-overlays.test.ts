@@ -2,9 +2,11 @@
 // close); app.js's places that close several overlays at once (showLogin, the hashchange handler, showSettings and the
 // openers) only call App.closeOverlays("<occasion>"), and every overlay is a one-line top-level App.overlay(...) next to
 // its close function that names its occasions with an order each. Each occasion still closes what its place closed
-// before the registry, in the same order: exact for the 11 known overlays (one that gains, loses or moves in an
+// before the registry, in the same order: exact for the 12 known overlays (one that gains, loses or moves in an
 // occasion fails), while overlays with other names are left out, so a feature that registers one (at a free order)
 // does not touch this file. Back and Esc are the back stack's (tests/ui-back.test.ts), not occasions.
+// (+ fork-menu, Stage 3.4a: registered later on purpose, at #session-menu's occasions right after it, and on login and
+// hashchange: before, it stayed open over another opener, the login form or another session's transcript)
 // Browser-less; tests/e2e.test.ts registers an overlay from a fragment and sees it closed on its occasions.
 import { describe, expect, test } from "bun:test";
 import { OVERLAY_LINE, appSource, fnBody, loadLib, missingFrom, overlayCloses, overlayNames, overlayRegs } from "./helpers/source.ts";
@@ -65,15 +67,15 @@ describe("overlayRegistry", () => {
 // Today's occasions: what each place closed before the registry, in its order (the drawer only where it was closed
 // unconditionally; openFind / openLauncher close it themselves, only while it is open)
 const TODAY: Record<string, string[]> = {
-  login: ["picker", "confirm", "ctx-dialog", "launcher", "keys", "viewer", "changes", "project-menu"], // showLogin
-  hashchange: ["picker", "viewer", "changes"],
-  settings: ["session-menu", "model-menu"], // showSettings
-  "open:menu": ["session-menu"], // openProjectMenu, openFind
-  "open:overlay": ["session-menu", "project-menu"], // openHeadMenu, openForkMenu / openResendMenu, openFileViewer, openChanges, confirmDanger, openKeys
-  "open:ctx-dialog": ["confirm", "session-menu", "project-menu"], // openCtxDialog (after its own close)
-  "open:launcher": ["session-menu", "project-menu", "model-menu"],
-  "open:picker": ["project-menu", "session-menu", "model-menu"],
-  "open:settings": ["drawer", "session-menu", "model-menu"], // openSettings
+  login: ["picker", "fork-menu", "confirm", "ctx-dialog", "launcher", "keys", "viewer", "changes", "project-menu"], // showLogin
+  hashchange: ["picker", "viewer", "fork-menu", "changes"],
+  settings: ["session-menu", "fork-menu", "model-menu"], // showSettings
+  "open:menu": ["session-menu", "fork-menu"], // openProjectMenu, openFind
+  "open:overlay": ["session-menu", "fork-menu", "project-menu"], // openHeadMenu, openForkMenu / openResendMenu, openFileViewer, openChanges, confirmDanger, openKeys
+  "open:ctx-dialog": ["confirm", "session-menu", "fork-menu", "project-menu"], // openCtxDialog (after its own close)
+  "open:launcher": ["session-menu", "fork-menu", "project-menu", "model-menu"],
+  "open:picker": ["project-menu", "session-menu", "fork-menu", "model-menu"],
+  "open:settings": ["drawer", "session-menu", "fork-menu", "model-menu"], // openSettings
 };
 // each overlay's close as the occasions call it (the quiet one: no focus moved; Back's is its backStack.open closure)
 const CLOSES: Record<string, string> = {
@@ -81,6 +83,7 @@ const CLOSES: Record<string, string> = {
   "session-menu": "() => closeMenu(false)",
   "project-menu": "() => closeProjectMenu(false)",
   "model-menu": "() => closeModelMenu(false)",
+  "fork-menu": "() => closeForkMenu(false)",
   picker: "closePicker",
   viewer: "closeFileViewer",
   changes: "closeChanges",
@@ -168,9 +171,11 @@ describe("app.js registrations", () => {
     next("closeLauncher", "launcher");
     next("closeKeys", "keys");
     next("closeProjectMenu", "project-menu");
-    // the two menus' outside-click handlers are one-line functions right after their close
+    // the three menus' outside-click handlers are one-line functions right after their close
     expect(app).toContain(`closeMenu(false); }\n${line("session-menu")}`);
     expect(app).toContain(`closeModelMenu(false); }\n${line("model-menu")}`);
+    const lines = app.split("\n"), outside = lines.findIndex((l) => l.startsWith("function forkMenuOutside(e) {"));
+    expect([lines[outside]!.endsWith("closeForkMenu(false); }"), lines[outside + 1]]).toEqual([true, line("fork-menu")]);
     const names = overlayRegs(app).map((r) => r.name);
     expect(Object.keys(CLOSES).filter((n) => !names.includes(n))).toEqual([]); // (a feature's new overlay is free: no exact list)
   });

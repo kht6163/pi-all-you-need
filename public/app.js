@@ -2323,6 +2323,7 @@ function closeForkMenu(refocus) {
   if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
 }
 function forkMenuOutside(e) { const m = $("fork-menu"); if (!m.contains(e.target) && !(m.__btn && m.__btn.contains(e.target))) closeForkMenu(false); }
+App.overlay("fork-menu", { close: () => closeForkMenu(false), closeOn: { login: 17, hashchange: 27, settings: 17, "open:menu": 17, "open:overlay": 17, "open:ctx-dialog": 27, "open:launcher": 17, "open:picker": 27, "open:settings": 27 } }); // (Stage 3.4a: right after #session-menu wherever it closes; plus login and hashchange: it sits on the transcript and holds its session)
 function openForkMenu(btn, entryId) {
   const m = $("fork-menu");
   if (!m.hidden && m.__btn === btn) { closeForkMenu(true); return; } // the same button again: toggle
