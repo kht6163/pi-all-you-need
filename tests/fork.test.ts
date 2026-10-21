@@ -317,6 +317,11 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
   test("index.html: the fork icon, the fork menu, the lineage line above the transcript", () => {
     expect(html).toContain('<symbol id="i-git-fork"');
     expect(html).toMatch(/<div id="fork-menu" class="menu fork-menu" role="menu"[^>]*hidden>/);
+    // (Stage 3.3o) not in the sidebar: its buttons are in the main column, and a closed phone drawer (off-screen, inert)
+    // or a collapsed sidebar (display:none) hid it; inside #app (a modal's #app.inert covers it), as #session-menu (3.3e)
+    const menuAt = html.indexOf('<div id="fork-menu" ');
+    expect([menuAt > html.indexOf("</aside>"), menuAt > html.indexOf('<div id="app" '), menuAt < html.indexOf('<main class="main">')]).toEqual([true, true, true]);
+    expect(html.indexOf("<aside")).toBeLessThan(html.indexOf("</aside>"));
     expect(html).toMatch(/<section id="log" class="log view-chat"><div id="forked" class="col forked" hidden>/);
     expect(css).toContain(".forked{");
     expect(css).toContain(".s-fork{");
