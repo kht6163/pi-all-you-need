@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import * as A from "../src/agent.ts";
-import { PRICE_FIELD, priceMessage, pricingModels, timingModels, zeroCost } from "../src/models.ts";
+import { maskingModels, PRICE_FIELD, priceMessage, pricingModels, timingModels, zeroCost } from "../src/models.ts";
 import { candidates, createPriceBook, extractPrices, indexTable, matchPrice, MAX_TIERS, parseCost, PriceError, pricesUrl, PRICES_URL } from "../src/prices.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -119,7 +119,11 @@ describe("the matcher: candidates, vendor-only", () => {
 // ---- pricingModels -------------------------------------------------------------------------------------------------
 
 const USAGE0 = Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: Object.freeze({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }) });
-/** A fake provider: each request answers with `make(model)` as the done event's message and result(). */
+/**
+ * A fake provider: each request answers with `make(model)` as the done event's message and result(). complete /
+ * completeSimple are pi-ai's (models.js): `this.stream(...).result()` / `this.streamSimple(...).result()`, with `this`
+ * the object they are called on (Stage 3.5o: a proxy that only traps the stream verbs never sees them).
+ */
 const fakeModels = (make: (model: any) => any, end: "done" | "error" = "done") => ({
   streamSimple(model: any) {
     const s = createAssistantMessageEventStream();
@@ -127,6 +131,9 @@ const fakeModels = (make: (model: any) => any, end: "done" | "error" = "done") =
     queueMicrotask(() => { s.push(end === "done" ? { type: "done", reason: "stop", message: m } as any : { type: "error", reason: "aborted", error: m } as any); s.end(m); });
     return s;
   },
+  stream(model: any) { return this.streamSimple(model); },
+  async complete(model: any, context: any, options?: any) { return this.stream(model, context, options).result(); },
+  async completeSimple(model: any, context: any, options?: any) { return this.streamSimple(model, context, options).result(); },
   other: () => "kept",
 });
 const answer = (usage: any, extra: any = {}) => ({ role: "assistant", content: [{ type: "text", text: "x" }], api: "a", provider: "p", model: "m", usage, stopReason: "stop", timestamp: 1, ...extra });
@@ -177,6 +184,36 @@ describe("pricingModels: a zero-cost model's response priced at request time", (
     expect([z.usage, z[PRICE_FIELD].src]).toEqual([USAGE0, "models.dev"]);
     expect(priceMessage(answer({ input: "9", output: 1, cacheRead: 0, cacheWrite: 0 }), { src: "none" }, { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }).usage.cost).toBeUndefined();
     expect([zeroCost(undefined), zeroCost({ input: 0, output: 0 }), zeroCost({ input: 0, output: 0, tiers: [{ input: 1 }] }), zeroCost({ input: 0.1 })]).toEqual([true, true, false, false]);
+  });
+  test("complete / completeSimple (PiP's and pi-durable's compaction summaries) are priced once; off: untouched (Stage 3.5o)", async () => {
+    const stub = { provider: "piayn-stub", id: "stub" }; // zero cost: $1 / Mtok input in the fixture
+    // the book is asked once per call: the complete trap prices, the inner stream verbs (this = the target) do not
+    let asked = 0;
+    const counted = { ...book(), priceFor: (p: string, id: string) => (asked++, book().priceFor(p, id)) };
+    for (const verb of ["completeSimple", "complete"] as const) {
+      asked = 0;
+      const m = await (pricingModels(fakeModels(() => answer(tokens(1_000_000, 0))), counted) as any)[verb](stub, { messages: [] });
+      expect([verb, m.usage.cost.total, m[PRICE_FIELD], asked]).toEqual([verb, expect.closeTo(1, 9), { src: "models.dev", key: "piayn-stub/stub", how: "exact" }, 1]);
+      const off = await (pricingModels(fakeModels(() => answer(tokens(1_000_000, 0))), book(false)) as any)[verb](stub, { messages: [] });
+      expect([verb, off.usage.cost.total, PRICE_FIELD in off]).toEqual([verb, 0, false]);
+    }
+    // the production chain (src/agent.ts): maskingModels traps completeSimple outside, timingModels lets it through
+    const chained = await (maskingModels(pricingModels(timingModels(fakeModels(() => answer(tokens(2_000_000, 0)))), book())) as any).completeSimple(stub, { messages: [] });
+    expect([chained.usage.cost.total, chained[PRICE_FIELD]?.src]).toEqual([expect.closeTo(2, 9), "models.dev"]);
+    // a target whose completeSimple streams through the pricing proxy: the stream trap prices first, the complete trap
+    // then sees a stamped message and leaves it (a book whose second answer differs shows a second pricing). The stream
+    // is drained before returning so the stream trap's own last pricing (at its end) cannot paper over the second one.
+    let calls = 0;
+    const shifting = { isOn: () => true, priceFor: (p: string, id: string) => (calls++ === 0 ? book().priceFor(p, id) : { key: "second/price", how: "exact" as const, cost: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 } }) };
+    const inner: any = fakeModels(() => answer(tokens(1_000_000, 0)));
+    const proxy: any = pricingModels(inner, shifting);
+    inner.completeSimple = async (model: any, context: any) => {
+      const s = proxy.streamSimple(model, context);
+      for await (const _ of s);
+      return s.result();
+    };
+    const twice = await proxy.completeSimple(stub, { messages: [] });
+    expect([twice.usage.cost.total, twice[PRICE_FIELD], calls]).toEqual([expect.closeTo(1, 9), { src: "models.dev", key: "piayn-stub/stub", how: "exact" }, 2]);
   });
   test("inside timingModels' chain both stamps land on the stored message", async () => {
     const m = pricingModels(timingModels(fakeModels(() => answer(tokens(2_000_000, 0)))), book());

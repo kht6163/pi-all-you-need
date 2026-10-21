@@ -475,30 +475,38 @@ export function zeroCost(cost: any): boolean {
 }
 
 /**
- * Prices every stream / streamSimple response of a model whose catalog price is all zero (CLIProxyAPI's models, the
- * stub) from `book` (src/prices.ts PriceBook), at the time of the call: the terminal message (the done / error event's
- * AND result(), as timingModels stamps) gets pi-ai calculateCost over the found rates (tiers included) on a COPY of its
- * usage (faux shares one usage object between messages), and PRICE_FIELD. pi-durable then stores that message and adds
- * its usage to pi.usage, so the estimate is frozen per call (a later price change does not move history). Aborted and
- * failed responses with tokens are priced too (the tokens were spent). A model with its own price is left alone. Wraps
- * outside timingModels (its terminal message always comes) and inside maskingModels. Off (book.isOn()): untouched.
+ * Prices every response of a model whose catalog price is all zero (CLIProxyAPI's models, the stub) from `book`
+ * (src/prices.ts PriceBook), at the time of the call: the terminal message (the done / error event's AND result(), as
+ * timingModels stamps) gets pi-ai calculateCost over the found rates (tiers included) on a COPY of its usage (faux shares
+ * one usage object between messages), and PRICE_FIELD. pi-durable then stores that message and adds its usage to
+ * pi.usage, so the estimate is frozen per call (a later price change does not move history). Aborted and failed
+ * responses with tokens are priced too (the tokens were spent). A model with its own price is left alone. Wraps outside
+ * timingModels (its terminal message always comes) and inside maskingModels. Off (book.isOn()): untouched.
+ * The verbs: stream / streamSimple (run steps), and complete / completeSimple (Stage 3.5o: pi-durable's compaction
+ * summary, PiP's summary, src/agent.ts title requests - whose reply nothing stores). pi-ai's completeSimple is
+ * `this.streamSimple(...).result()` with `this` the inner models, so it never reaches the stream trap: it is trapped
+ * itself and its result priced (priceMessage marks a message once, so nothing is priced twice).
  */
 export function pricingModels<M extends object>(models: M, book?: PriceSource): M {
   if (!book) return models;
+  /** The stamp and the rates for a request to `model` (rates only for a zero-cost model the book knows). */
+  const rate = (model: any): [PriceStamp, Rates | undefined] => {
+    if (!zeroCost(model?.cost)) return [{ src: "catalog" }, undefined];
+    const m = book.priceFor(String(model?.provider ?? ""), String(model?.id ?? ""));
+    return [m ? { src: "models.dev", key: m.key, how: m.how } : { src: "none" }, m?.cost];
+  };
   return new Proxy(models, {
     get(target: any, prop, receiver) {
       if (prop === "streamSimple" || prop === "stream") {
         return (model: any, ...rest: any[]) => {
           const inner = target[prop](model, ...rest);
-          if (!book.isOn()) return inner;
-          let stamp: PriceStamp, cost: Rates | undefined;
-          if (!zeroCost(model?.cost)) stamp = { src: "catalog" };
-          else {
-            const m = book.priceFor(String(model?.provider ?? ""), String(model?.id ?? ""));
-            stamp = m ? { src: "models.dev", key: m.key, how: m.how } : { src: "none" };
-            cost = m?.cost;
-          }
-          return forwardPriced(inner, stamp, cost);
+          return book.isOn() ? forwardPriced(inner, ...rate(model)) : inner;
+        };
+      }
+      if (prop === "completeSimple" || prop === "complete") {
+        return async (model: any, ...rest: any[]) => {
+          const m = await target[prop](model, ...rest);
+          return book.isOn() ? priceMessage(m, ...rate(model)) : m;
         };
       }
       const v = Reflect.get(target, prop, receiver);
