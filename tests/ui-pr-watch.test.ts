@@ -7,6 +7,7 @@
 // Browser-less (tests/e2e.d/pr-watch.ts uses it in Chrome). Run: bun test tests/ui-pr-watch.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
+import { isHost } from "../src/github.ts";
 import { appSource, commandRunner, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
@@ -17,15 +18,27 @@ const app = appSource();
 const frag = publicSource("app.d/pr-watch.js");
 const CODES = ["prw_off", "prw_subagent", "prw_bad_pr", "prw_not_session_repo", "prw_no_remote", "prw_no_pr", "prw_ambiguous", "prw_not_open", "prw_already", "prw_no_access",
   "prw_too_many", "prw_gh_missing", "prw_gh_signed_out", "prw_gh_busy", "prw_gh_failed", "prw_unavailable", "gh_unsafe_project",
-  "gh_unsafe_config", "gh_changed"];
+  "gh_unsafe_config", "gh_changed", "prw_host_signed_out"];
 
 describe("lib.d/pr-watch.js", () => {
   test("prWatchView: a well-formed watch, unknown values defaulted, only a PR's github.com address as a link", () => {
     const w = { repo: "o/n", number: 12, url: "https://github.com/o/n/pull/12", title: "T", branch: "b", status: "merged", by: "agent", checks: "failed", sent: 2, max: 10, note: "n", unchecked: true, ignored: 3 };
-    expect(UI.prWatchView({ prWatch: w })).toEqual({ number: 12, repo: "o/n", url: "https://github.com/o/n/pull/12", title: "T", branch: "b", status: "merged", by: "agent", checks: "failed", sent: 2, max: 10, note: "n", unchecked: true, ignored: 3 });
-    expect(UI.prWatchView({ prWatch: { number: 3, url: "javascript:alert(1)", status: "x", checks: "y", sent: -1 } })).toEqual({ number: 3, repo: "", url: "", title: "", branch: "", status: "watching", by: "user", checks: "", sent: 0, max: 10, note: "", unchecked: false, ignored: 0 });
+    expect(UI.prWatchView({ prWatch: w })).toEqual({ number: 12, repo: "o/n", url: "https://github.com/o/n/pull/12", title: "T", branch: "b", status: "merged", by: "agent", checks: "failed", sent: 2, max: 10, note: "n", unchecked: true, ignored: 3, host: "" });
+    expect(UI.prWatchView({ prWatch: { number: 3, url: "javascript:alert(1)", status: "x", checks: "y", sent: -1 } })).toEqual({ number: 3, repo: "", url: "", title: "", branch: "", status: "watching", by: "user", checks: "", sent: 0, max: 10, note: "", unchecked: false, ignored: 0, host: "" });
+    // Stage 3.4j: an Enterprise watch: its host, its address on that host; a host that is not one is left out
+    expect(UI.prWatchView({ prWatch: { ...w, host: "ghe.example.com", url: "https://ghe.example.com/o/n/pull/12" } })).toMatchObject({ host: "ghe.example.com", url: "https://ghe.example.com/o/n/pull/12" });
+    for (const h of ["github.com", "GHE.example.com", "x.github.com", "ghe.example.com:8443", "<b>x</b>", 5]) expect([h, UI.prWatchView({ prWatch: { ...w, host: h } }).host]).toEqual([h, ""]);
+    // the browser's host check is the server's (src/github.ts isHost) over the same list: they must not drift
+    for (const h of ["ghe.example.com", "acme.ghe.com", "a.b.c.example", "xn--bcher-kva.example", "github.com", "www.github.com", "api.github.com", "x.githubusercontent.com", "GHE.example.com", "ghe.example.com:8443",
+      "10.0.0.1", "ghe", "ghe.example.com.", "ghe..example.com", "-x.example.com", "x-.example.com", "ghe.example.c0m", `${"a".repeat(64)}.com`, `${"a.".repeat(130)}com`, "", 5, null]) {
+      { const got = UI.prWatchView({ prWatch: { ...w, host: h } }).host; expect([h, got !== "" && got === h]).toEqual([h, isHost(h)]); }
+    }
     for (const s of [null, {}, { prWatch: { number: 0 } }, { prWatch: { number: "1" } }, { prWatch: "x" }]) expect(UI.prWatchView(s)).toBeNull();
-    for (const [u, ok] of [["https://github.com/o/n/pull/1", true], ["https://github.com/o/n/pull/1/files", false], ["http://github.com/o/n/pull/1", false], ["https://github.com.evil/o/n/pull/1", false], ["https://github.com/o/n/pull/1?x", false]] as [string, boolean][]) {
+    for (const [u, ok] of [["https://github.com/o/n/pull/1", true], ["https://github.com/o/n/pull/1/files", false], ["http://github.com/o/n/pull/1", false], ["https://github.com/o/n/pull/1?x", false],
+      // Stage 3.4j: a PR's address on an Enterprise host (a lowercase DNS name, no port; never *.github.com)
+      ["https://ghe.example.com/o/n/pull/3", true], ["https://github.com.evil/o/n/pull/1", true] /* (a host like any other: the server names it only for a watch on a host its gh is signed in to) */, ["https://ghe.example.com:8443/o/n/pull/3", false], ["http://ghe.example.com/o/n/pull/3", false],
+      ["https://x.github.com/o/n/pull/3", false], ["https://GHE.example.com/o/n/pull/3", false], ["https://ghe.example.com/o/n/pull/3/files", false], ["https://u@ghe.example.com/o/n/pull/3", false],
+      ["https://10.0.0.1/o/n/pull/3", false], ["javascript:alert(1)//https://ghe.example.com/o/n/pull/3", false]] as [string, boolean][]) {
       expect([u, UI.prWatchUrl(u) === u]).toEqual([u, ok]);
     }
   });
@@ -40,10 +53,12 @@ describe("lib.d/pr-watch.js", () => {
 
   test("every error code has its text (with its placeholders)", () => {
     withLocale("en", () => {
-      for (const code of CODES) expect([code, UI.requestErrorText(code, "server text", { number: 7, max: 20, state: "closed", project: "q" })]).toEqual([code, I18N.t(`err.${code}`, { number: 7, max: 20, state: "closed", project: "q" })]);
+      for (const code of CODES) expect([code, UI.requestErrorText(code, "server text", { number: 7, max: 20, state: "closed", project: "q", host: "ghe.example.com" })]).toEqual([code, I18N.t(`err.${code}`, { number: 7, max: 20, state: "closed", project: "q", host: "ghe.example.com" })]);
       expect(UI.requestErrorText("prw_already", "x", { number: 7 })).toBe("This session watches PR #7 already. Stop that first.");
       // Stage 3.4z: the project's name in the text
       expect(UI.requestErrorText("gh_unsafe_project", "x", { project: "dotfiles" })).toContain("“dotfiles”");
+      // Stage 3.4j: the host in the text (twice: the sign-in command names it)
+      expect(UI.requestErrorText("prw_host_signed_out", "x", { host: "ghe.example.com" })).toBe("The server's gh is not signed in to ghe.example.com. Run gh auth login --hostname ghe.example.com on the server, then try again.");
     });
   });
 });
@@ -91,6 +106,8 @@ describe("the page", () => {
     const act = fnBody(app, "prwDo");
     expect(act).toContain('if (act === "stop" || act === "keep") {');
     expect(fnBody(app, "renderPrWatch")).toContain('row.append(prwButton("keep", "prw.cancel", "btn-outline"), prwButton("stop-yes", "prw.stop", "sp-danger"));');
+    // Stage 3.4j: an Enterprise watch's label names its host before o/n (the link: prWatchUrl's address on that host)
+    expect(fnBody(app, "renderPrWatch")).toContain('t("prw.pr", { number: w.number, repo: w.host ? `${w.host}/${w.repo}` : w.repo })');
     expect(act).toContain('openSettings("extensions")');
   });
 
@@ -142,5 +159,12 @@ describe("the card on a fake DOM", () => {
     fill(m, { type: "pr-event", number: 1, url: "javascript:alert(1)", failed: [], text: "x" });
     expect(ser(m)).not.toContain("prw-card-link");
     expect(ser(m)).not.toContain("prw-card-chip");
+    // Stage 3.4j: a PR on an Enterprise host links to that host; a port there is no link
+    const g = el("details");
+    fill(g, { type: "pr-event", number: 12, url: "https://ghe.example.com/o/n/pull/12", failed: [], remarks: 1, text: "x" });
+    expect([(g.querySelector(".prw-card-link") as any)?.href, (g.querySelector(".prw-card-link") as any)?.rel]).toEqual(["https://ghe.example.com/o/n/pull/12", "noopener noreferrer"]);
+    const q = el("details");
+    fill(q, { type: "pr-event", number: 12, url: "https://ghe.example.com:8443/o/n/pull/12", failed: [], text: "x" });
+    expect(ser(q)).not.toContain("prw-card-link");
   });
 });

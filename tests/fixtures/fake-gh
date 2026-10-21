@@ -5,28 +5,42 @@
 # - otherwise a default: gh signed in as "piayn-owner", every repository pushable, branch feat-x's PR #7 open with one
 #   passing check, no comments.
 # Names: viewer, prlist, pr-<n>, lines, perm-<login>, repo-<owner>_<name>, log-<job>.
+# Enterprise hosts (Stage 3.4j): `api --hostname H ...` and `--repo H/o/n` are answered as on github.com, with addresses
+# on H (https://H/o/n/pull/N); `config get -h H user` answers the content of $GH_CONFIG_DIR/fake/host-H (gh's
+# "could not find key" on stderr, exit 1, when there is none: gh has no login for H).
 # With $GH_CONFIG_DIR a folder, every call first runs `git status` where it was started, then is recorded in $GH_CONFIG_DIR/gh.log: cwd, GH_HOST, GH_REPO,
-# GH_PROMPT_DISABLED, GIT_CONFIG_KEY_0, then the arguments, NUL-separated, the call ended by a 0x1e byte.
+# GH_PROMPT_DISABLED, GIT_CONFIG_KEY_0, then the arguments, NUL-separated, the call ended by a 0x1e byte, and after that
+# byte (Stage 3.4j) whether GH_TOKEN / GITHUB_TOKEN / GH_ENTERPRISE_TOKEN came with it: "tok"/"" each, NUL-separated, ended
+# by a 0x1f byte (tests/pr-watch-http.test.ts reads both).
 d="${GH_CONFIG_DIR:-/nonexistent}/fake"
 if [ -n "${GH_CONFIG_DIR:-}" ] && [ -d "$GH_CONFIG_DIR" ]; then
   # as a real gh may: a git in its own cwd with the environment it was given (a cwd in a project, or a missing GIT_DIR /
   # GIT_CONFIG_* in ghEnv, would let that project's hostile .git/config run: the HTTP test's fsmonitor marker)
   git status --porcelain >/dev/null 2>&1 || true
-  { printf '%s\0' "$PWD" "${GH_HOST-<unset>}" "${GH_REPO-<unset>}" "${GH_PROMPT_DISABLED-<unset>}" "${GIT_CONFIG_KEY_0-<unset>}" "$@"; printf '\036'; } >> "$GH_CONFIG_DIR/gh.log"
+  { printf '%s\0' "$PWD" "${GH_HOST-<unset>}" "${GH_REPO-<unset>}" "${GH_PROMPT_DISABLED-<unset>}" "${GIT_CONFIG_KEY_0-<unset>}" "$@"; printf '\036'
+    printf '%s\0' "${GH_TOKEN:+tok}" "${GITHUB_TOKEN:+tok}" "${GH_ENTERPRISE_TOKEN:+tok}"; printf '\037'; } >> "$GH_CONFIG_DIR/gh.log"
 fi
 answer() {
   if [ -f "$d/$1.fail" ]; then cat "$d/$1.fail" >&2; exit 1; fi
   if [ -f "$d/$1" ]; then cat "$d/$1"; else printf '%s' "$2"; fi
   exit 0
 }
+if [ "$1" = config ] && [ "$2" = get ] && [ "$3" = -h ] && [ "$5" = user ]; then
+  if [ -f "$d/host-$4" ]; then cat "$d/host-$4"; exit 0; fi
+  echo 'could not find key "user"' >&2; exit 1
+fi
+host=github.com
+if [ "$1" = api ] && [ "$2" = --hostname ]; then host="$3"; shift 3; set -- api "$@"; fi
+# a --repo value: o/n, or H/o/n on an Enterprise host
+repo_of() { case "$1" in */*/*) host="${1%%/*}"; r="${1#*/}" ;; *) r="$1" ;; esac; }
 if [ "$1" = api ] && [ "$2" = user ]; then answer viewer 'piayn-owner'; fi
 if [ "$1" = pr ] && [ "$2" = list ]; then
-  r="$4"
-  answer prlist "[{\"number\":7,\"url\":\"https://github.com/$r/pull/7\",\"headRepositoryOwner\":{\"login\":\"${r%%/*}\"}}]"
+  repo_of "$4"
+  answer prlist "[{\"number\":7,\"url\":\"https://$host/$r/pull/7\",\"headRepositoryOwner\":{\"login\":\"${r%%/*}\"}}]"
 fi
 if [ "$1" = pr ] && [ "$2" = view ]; then
-  n="$3"; r="$5"
-  answer "pr-$n" "{\"number\":$n,\"url\":\"https://github.com/$r/pull/$n\",\"title\":\"Fix the parser\",\"author\":{\"login\":\"piayn-owner\"},\"state\":\"OPEN\",\"headRefName\":\"feat-x\",\"headRefOid\":\"abc1234def5678abc1234def5678abc1234def56\",\"baseRefName\":\"main\",\"isCrossRepository\":false,\"headRepository\":{\"name\":\"${r#*/}\"},\"headRepositoryOwner\":{\"login\":\"${r%%/*}\"},\"mergeable\":\"MERGEABLE\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"test\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://github.com/$r/actions/runs/1/job/2\"}],\"comments\":[],\"reviews\":[]}"
+  n="$3"; repo_of "$5"
+  answer "pr-$n" "{\"number\":$n,\"url\":\"https://$host/$r/pull/$n\",\"title\":\"Fix the parser\",\"author\":{\"login\":\"piayn-owner\"},\"state\":\"OPEN\",\"headRefName\":\"feat-x\",\"headRefOid\":\"abc1234def5678abc1234def5678abc1234def56\",\"baseRefName\":\"main\",\"isCrossRepository\":false,\"headRepository\":{\"name\":\"${r#*/}\"},\"headRepositoryOwner\":{\"login\":\"${r%%/*}\"},\"mergeable\":\"MERGEABLE\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"test\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://$host/$r/actions/runs/1/job/2\"}],\"comments\":[],\"reviews\":[]}"
 fi
 if [ "$1" = run ] && [ "$2" = view ]; then answer "log-$4" ''; fi
 if [ "$1" = api ]; then

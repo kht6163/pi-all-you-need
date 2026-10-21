@@ -32,7 +32,7 @@ import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, 
 import { hiddenLink, linkInstructions, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
-import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
+import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import type { Gh } from "./github.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 
@@ -1919,7 +1919,8 @@ entryViews.register(PR_REPORT_ENTRY_KIND, {
   view: (entry, { items, message, src }) => {
     const d = entry.data;
     if (!d || !Number.isSafeInteger(d.number) || d.number < 1) return;
-    const url = typeof d.url === "string" && /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d{1,9}$/.test(d.url) ? d.url : "";
+    // (gh's exact address of a PR on github.com or an Enterprise host, Stage 3.4j; anything else: no link)
+    const url = prUrlParts(d.url) ? (d.url as string) : "";
     items.push({
       type: "pr-event", number: d.number, url, sha: typeof d.sha === "string" ? d.sha.slice(0, 12) : "",
       failed: (Array.isArray(d.failed) ? d.failed : []).filter((x: unknown) => typeof x === "string").slice(0, 10), conflict: d.conflict === true,

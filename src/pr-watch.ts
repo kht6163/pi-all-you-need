@@ -1,6 +1,7 @@
 /**
  * PR watch (Stage 3.3j, D100; adapted from pi-pocket (MIT) src/server/watches.ts and extensions/triggers.ts): a session
- * watches ONE pull request of its own repository on github.com. A durable background task looks at it every few minutes
+ * watches ONE pull request of its own repository on github.com, or on a GitHub Enterprise host the server's gh is signed
+ * in to (Stage 3.4j, D107: `PrWatch.host`; the gh runner's gate refuses any other host). A durable background task looks at it every few minutes
  * with the host's signed-in gh (read-only, src/github.ts, D101) and, when something needs the agent, sends the session
  * one follow-up message (entry kind piayn.pr-watch-report, starting `[via PR watch]`), never while the session works:
  * - checks that failed on the PR's head commit (once per commit, only once none is pending), with the end of up to 3
@@ -12,7 +13,7 @@
  * It ends when the PR is merged or closed, after MAX_SENT messages with more to tell, after 14 days with nothing new,
  * after an hour of failed looks (3 at least), when the session is deleted, or when the user or the agent stops it.
  *
- * Which PR: the session folder's `upstream` / `origin` remotes on github.com, read with the SANDBOXED git
+ * Which PR: the session folder's `upstream` / `origin` remotes (src/github.ts parseRemote), read with the SANDBOXED git
  * (src/features/pr-watch.ts); a PR of another repository is refused, and gh's account must be able to push to the PR's
  * base repository, or else have opened the PR itself from a head repository it can push to (a fork's PR to an
  * upstream: only that owner's remarks count then). A remote is config the agent can write: an injected agent must not
@@ -32,9 +33,12 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineDoc, defineExtension, defineTask, defineTool, SessionFailed, StorageRequestError, type TaskRuntime } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { attribute, clip, oneLine, quoted, unfence } from "./fence.ts";
-import { ghArgs, GhError, isBranch, isPrNumber, isRepo, LOGIN, parsePr, prUrl, sameRepo, type Gh } from "./github.ts";
+import { ghArgs, GhError, GITHUB, isBranch, isHost, isPrNumber, isRepo, LOGIN, parsePr, prUrl, prUrlParts, refHost, refName, sameRef, type Gh, type RepoRef } from "./github.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { stripAnsi } from "./shell.ts";
+
+/** A PR's address as gh gives it, in parts (src/github.ts; agent.ts's report card checks its url with it, Stage 3.4j). */
+export { prUrlParts };
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: webhooks 30, pr-watch 36). Off until turned on. */
 export const PR_WATCH_EXTENSION = "pr-watch";
@@ -101,8 +105,13 @@ export const shortTiming = (ms: number): Partial<PrWatchTiming> => ({ soon: ms, 
 export type PrWatchStatus = "watching" | "merged" | "closed" | "gave-up" | "expired" | "failed";
 export type ChecksState = "pending" | "passed" | "failed" | "none";
 export type PrWatch = {
-  /** The PR's (base) repository `o/n`, its head repository, number and address. */
+  /** The PR's (base) repository `o/n`, its head repository (same host), number and address. */
   repo: string; head: string; number: number; url: string;
+  /**
+   * The Enterprise host of both (Stage 3.4j; lowercase, isHost): absent = github.com (every 3.3j watch). Fixed at the
+   * start: looks never read the remotes again.
+   */
+  host?: string;
   /** As GitHub had them at the last look: the title (one line, 200), head and base branches ("" if odd). */
   title: string; branch: string; base: string;
   /** gh's account cannot push to the base repository: only its owner's remarks (and bots', and the user's @piayn) count. */
@@ -148,6 +157,8 @@ const unsafeText = (e: GhError): string | undefined =>
   : e.kind === "unsafe_config" ? "gh is not run while gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked): remove that setting"
   : e.kind === "changed" ? "gh is not run: gh's binary changed since the server started; check it, then restart the server"
   : undefined;
+/** Why an Enterprise host's call is refused (Stage 3.4j): the refusal's message and a look's note. */
+const hostText = (host: string) => `gh is not signed in to ${host}`;
 /** A GhError as a refusal a person can act on. */
 export function refusalOf(e: unknown): PrWatchRefused {
   if (e instanceof PrWatchRefused) return e;
@@ -160,6 +171,9 @@ export function refusalOf(e: unknown): PrWatchRefused {
     // (the review of 3.4z: what a project could have left behind in gh's config or binary)
     if (e.kind === "unsafe_config") return new PrWatchRefused(unsafeText(e)!, "gh_unsafe_config", 409);
     if (e.kind === "changed") return new PrWatchRefused(unsafeText(e)!, "gh_changed", 409);
+    // (Stage 3.4j, D107: an Enterprise host gh has no stored login for. The host comes from a git remote the agent can
+    // write, and isHost lets a secret-shaped label through: masked like every browser-bound text, in params too)
+    if (e.kind === "host" && isHost(e.host)) { const host = maskAll(e.host); return new PrWatchRefused(hostText(host), "prw_host_signed_out", 403, { host }); }
   }
   // (what gh said is the server log's only: createPrWatch's refusal() logs it, masked)
   return new PrWatchRefused("GitHub could not be asked (see the server log)", "prw_gh_failed", 502);
@@ -287,7 +301,7 @@ export function composeReport(w: PrWatch, look: Look, logs: { name: string; text
       taken.push(r);
     }
     more = fresh.length - taken.length;
-    const who = w.unchecked ? `the owner of ${w.repo}, review bots, and the user's own comments that mention ${MENTION}` : `people who can write to ${w.repo}, review bots, and the user's own comments that mention ${MENTION}`;
+    const who = w.unchecked ? `the owner of ${refName(w)}, review bots, and the user's own comments that mention ${MENTION}` : `people who can write to ${refName(w)}, review bots, and the user's own comments that mention ${MENTION}`;
     parts.push(`New on the PR (from ${who}):\n${blocks.join("\n")}${more ? `\n(${more} more come in the next message.)` : ""}`);
   }
   if (!parts.length) return undefined;
@@ -312,27 +326,31 @@ export type PrWatchView = {
   repo: string; number: number; url: string; title: string; branch: string; status: PrWatchStatus; by: "agent" | "user";
   sent: number; max: number; errors: number; next: number; createdAt: number;
   checks?: ChecksState; note?: string; unchecked?: true; ignored?: number; lastAt?: number;
+  /** The Enterprise host (Stage 3.4j): absent on github.com. */
+  host?: string;
 };
 /** The session state's field: {prWatch} while the session has a watch (watching or ended), else nothing. */
 export function prWatchField(doc: any): { prWatch?: PrWatchView } {
   const w: PrWatch | undefined = doc?.watch;
-  if (!w || typeof w !== "object" || !isRepo(w.repo) || !isPrNumber(w.number)) return {};
+  if (!w || typeof w !== "object" || !isRepo(w.repo) || !isPrNumber(w.number) || (w.host !== undefined && !isHost(w.host))) return {};
   return {
     prWatch: {
-      repo: w.repo, number: w.number, url: prUrl(w.repo, w.number), title: safeLine(str(w.title), 200), branch: safeLine(str(w.branch), 200),
+      repo: w.repo, number: w.number, url: prUrl(w, w.number), title: safeLine(str(w.title), 200), branch: safeLine(str(w.branch), 200),
       status: w.status, by: w.by === "agent" ? "agent" : "user", sent: Number(w.sent) || 0, max: Number(w.max) || MAX_SENT,
       errors: Number(w.errors) || 0, next: Number(w.next) || 0, createdAt: Number(w.createdAt) || 0,
       ...(w.checks ? { checks: w.checks } : {}), ...(w.note ? { note: safeLine(str(w.note), 300) } : {}),
       ...(w.unchecked ? { unchecked: true as const } : {}), ...(w.ignored ? { ignored: w.ignored } : {}), ...(w.lastAt ? { lastAt: w.lastAt } : {}),
+      ...(w.host ? { host: w.host } : {}),
     },
   };
 }
 
 /** The tool's description (pi-pocket has no prompt section either: no prompt bytes change when a watch starts or ends). */
-export const PR_WATCH_GUIDE = `Watch this session's pull request on GitHub. While a watch runs, a background look every few minutes tells you, as a message starting "${PR_WATCH_PREFIX}" that arrives only while you are idle: checks that failed on the PR's latest commit (with the end of their logs), a merge conflict with its base branch, and new comments and reviews from people who can write to the repository. At most ${MAX_SENT} messages; it ends when the PR is merged or closed. Start it when the user wants a PR they opened seen through. Actions: start (pr: the PR's number in this session's repository; none: the PR of the current branch), status, stop. You may not be able to push or comment on GitHub from here: the user does that.`;
+export const PR_WATCH_GUIDE = `Watch this session's pull request on GitHub (github.com, or a GitHub Enterprise host the server's gh is signed in to). While a watch runs, a background look every few minutes tells you, as a message starting "${PR_WATCH_PREFIX}" that arrives only while you are idle: checks that failed on the PR's latest commit (with the end of their logs), a merge conflict with its base branch, and new comments and reviews from people who can write to the repository. At most ${MAX_SENT} messages; it ends when the PR is merged or closed. Start it when the user wants a PR they opened seen through. Actions: start (pr: the PR's number in this session's repository; none: the PR of the current branch), status, stop. You may not be able to push or comment on GitHub from here: the user does that.`;
 
 // ---- the watcher
-export type SessionRemotes = { remotes: { name: string; repo: string }[]; branch?: string };
+/** The session folder's remotes (`host`: an Enterprise host, Stage 3.4j; absent: github.com) and branch. */
+export type SessionRemotes = { remotes: { name: string; repo: string; host?: string }[]; branch?: string };
 export type SendResult = "sent" | "gone" | "busy" | { failed: string };
 export type PrWatchDeps = {
   gh: Gh;
@@ -400,6 +418,8 @@ export function createPrWatch(deps: PrWatchDeps) {
     if (!(e instanceof PrWatchRefused) && r.code === "prw_gh_busy") deps.log(`session ${cid}: PR watch ${where} refused (prw_gh_busy: ${busyWhy(e)})`);
     if (r.code === "gh_unsafe_project") deps.log(`session ${cid}: PR watch ${where} refused (gh_unsafe_project: project ${quoted(String(r.params?.project ?? ""), 80)})`);
     if (r.code === "gh_unsafe_config" || r.code === "gh_changed") deps.log(`session ${cid}: PR watch ${where} refused (${r.code})`);
+    // (Stage 3.4j: the session id and the host only, masked: refusalOf masked it already; again here for any other maker)
+    if (r.code === "prw_host_signed_out") deps.log(`session ${cid}: PR watch ${where} refused (prw_host_signed_out: ${maskAll(String(r.params?.host ?? ""))})`);
     return r;
   };
   let remotesOf: ((conversationId: string) => Promise<SessionRemotes>) | undefined;
@@ -409,23 +429,24 @@ export function createPrWatch(deps: PrWatchDeps) {
   const ctx = BACKGROUND_CONTEXT;
 
   // ---- who gh is, who can write (cached: GitHub is asked as little as it can be)
-  let viewer: { login: string; at: number } | undefined;
-  const login = async (signal?: AbortSignal): Promise<string> => {
-    const now = deps.now();
+  /** Who gh is on each host (Stage 3.4j: one account per host; "" = github.com). */
+  const viewers = new Map<string, { login: string; at: number }>();
+  const login = async (host: string | undefined, signal?: AbortSignal): Promise<string> => {
+    const now = deps.now(), key = host ?? "", viewer = viewers.get(key);
     if (!viewer || now - viewer.at > 3_600_000 || now < viewer.at) {
-      const l = (await deps.gh(ghArgs.viewer(), signal)).trim();
-      viewer = { login: LOGIN.test(l) ? l : "", at: now };
+      const l = (await deps.gh(ghArgs.viewer(host), signal)).trim();
+      viewers.set(key, { login: LOGIN.test(l) ? l : "", at: now });
     }
-    return viewer.login;
+    return viewers.get(key)!.login;
   };
   const writers = new Map<string, { write: boolean | undefined; at: number }>();
-  const canWrite = async (repo: string, who: string, signal?: AbortSignal): Promise<boolean | undefined> => {
+  const canWrite = async (ref: RepoRef, who: string, signal?: AbortSignal): Promise<boolean | undefined> => {
     if (!LOGIN.test(who)) return false;
-    const key = `${repo.toLowerCase()} ${who.toLowerCase()}`, now = deps.now(), had = writers.get(key);
+    const key = `${refHost(ref) ?? GITHUB} ${ref.repo} ${who}`.toLowerCase(), now = deps.now(), had = writers.get(key);
     if (had && now >= had.at && now - had.at < (had.write === undefined ? 60_000 : 600_000)) return had.write;
     let write: boolean | undefined;
     try {
-      const j = JSON.parse(await deps.gh(ghArgs.permission(repo, who), signal));
+      const j = JSON.parse(await deps.gh(ghArgs.permission(ref, who), signal));
       write = ["admin", "maintain", "write"].includes(str(j?.permission)) || j?.user?.permissions?.push === true;
     } catch (e) {
       if ((e as any)?.name === "AbortError" || signal?.aborted) throw e;
@@ -442,7 +463,7 @@ export function createPrWatch(deps: PrWatchDeps) {
     if (author.bot) return review;
     if (association === "OWNER") return true;
     if (w.unchecked) return false;
-    return (association === "MEMBER" || association === "COLLABORATOR") && (await canWrite(w.repo, author.login, signal)) === true;
+    return (association === "MEMBER" || association === "COLLABORATOR") && (await canWrite(w, author.login, signal)) === true;
   };
 
   const json = async (args: string[], signal?: AbortSignal): Promise<any> => {
@@ -452,9 +473,9 @@ export function createPrWatch(deps: PrWatchDeps) {
 
   /** The PR as GitHub has it now: its state, its head's checks, and the remarks since the watch began. */
   const fetchLook = async (w: PrWatch, signal?: AbortSignal): Promise<Look> => {
-    const pr = await json(ghArgs.prView(w.repo, w.number), signal);
+    const pr = await json(ghArgs.prView(w, w.number), signal);
     if (!pr || typeof pr !== "object" || Number(pr.number) !== w.number) throw new GhError("failed", "gh answered about another pull request");
-    const me = await login(signal);
+    const me = await login(refHost(w), signal);
     const since = Date.parse(w.since);
     const fresh = (at: unknown) => { const t = Date.parse(str(at)); return Number.isFinite(t) && t >= since; };
     const remarks: Remark[] = [];
@@ -477,7 +498,7 @@ export function createPrWatch(deps: PrWatchDeps) {
       await take({ id: `r${str(r?.id).slice(0, 100)}`, kind: "review", who, at: r?.submittedAt ?? r?.createdAt, text: body || "(changes requested)", ...(changes ? { changes: true } : {}) },
         { login: who, bot: r?.author?.is_bot === true || who.endsWith("[bot]") }, str(r?.authorAssociation), r?.viewerDidAuthor === true || (!!me && who === me), true);
     }
-    const lines = await json(ghArgs.lineComments(w.repo, w.number, w.since), signal);
+    const lines = await json(ghArgs.lineComments(w, w.number, w.since), signal);
     for (const c of arr(lines).slice(0, 100)) {
       const body = str(c?.body).trim(), who = str(c?.user?.login), line = c?.line ?? c?.original_line;
       const path = str(c?.path);
@@ -494,7 +515,7 @@ export function createPrWatch(deps: PrWatchDeps) {
   const fetchLog = async (w: PrWatch, c: Check, signal?: AbortSignal): Promise<string> => {
     if (!c.job) return c.url && /^https:\/\/\S{1,300}$/.test(c.url) ? `(no log here: see ${quoted(maskAll(c.url), 300)})` : "(no log: this check did not run on GitHub Actions)";
     try {
-      const t = logText(await deps.gh(ghArgs.jobLog(w.repo, c.job), signal));
+      const t = logText(await deps.gh(ghArgs.jobLog(w, c.job), signal));
       return t || "(the log is empty)";
     } catch (e) {
       if (signal?.aborted) throw e;
@@ -533,7 +554,7 @@ export function createPrWatch(deps: PrWatchDeps) {
   const afterEnd = (runtime: Runtime, ended: PrWatch | undefined, status: Exclude<PrWatchStatus, "watching">, note?: string) => {
     unlist(cidOf(runtime), Number(runtime.taskId));
     if (ended) {
-      deps.log(`session ${cidOf(runtime)}: PR watch ${ended.repo}#${ended.number} ended (${status})${note ? `: ${maskAll(note).slice(0, 200)}` : ""}`);
+      deps.log(`session ${cidOf(runtime)}: PR watch ${refName(ended)}#${ended.number} ended (${status})${note ? `: ${maskAll(note).slice(0, 200)}` : ""}`);
       changed(runtime.conversationId);
     }
   };
@@ -563,7 +584,7 @@ export function createPrWatch(deps: PrWatchDeps) {
       return { status: "running", checkpoint: { phase: "wait" } };
     }, context);
     if (!w) return unlist(cidOf(runtime), Number(runtime.taskId));
-    if (fresh) deps.log(`session ${cidOf(runtime)}: PR watch ${w.repo}#${w.number} waits (prw_gh_busy: ${busyWhy(e)})`);
+    if (fresh) deps.log(`session ${cidOf(runtime)}: PR watch ${refName(w)}#${w.number} waits (prw_gh_busy: ${busyWhy(e)})`);
     changed(runtime.conversationId);
   };
   /**
@@ -575,6 +596,7 @@ export function createPrWatch(deps: PrWatchDeps) {
     if (e instanceof GhError && (e.kind === "budget" || e.kind === "rate_limited")) return busy(runtime, context, e);
     const kind = e instanceof GhError ? e.kind : "failed";
     const text = said ?? (kind === "missing" ? "gh is not installed for the server" : kind === "signed_out" ? "gh is signed out for the server process"
+      : e instanceof GhError && e.kind === "host" && isHost(e.host) ? hostText(e.host)
       : (e instanceof GhError && unsafeText(e)) || `GitHub could not be asked: ${why(e)}`);
     let w: PrWatch | undefined, over = false, errors = 0;
     await runtime.commit(async (tx: any) => {
@@ -597,7 +619,7 @@ export function createPrWatch(deps: PrWatchDeps) {
     }, context);
     if (!w) return unlist(cidOf(runtime), Number(runtime.taskId));
     if (over) return afterEnd(runtime, w, "failed", text);
-    deps.log(`session ${cidOf(runtime)}: PR watch ${w.repo}#${w.number} look failed (${errors}): ${maskAll(text).slice(0, 200)}`);
+    deps.log(`session ${cidOf(runtime)}: PR watch ${refName(w)}#${w.number} look failed (${errors}): ${maskAll(text).slice(0, 200)}`);
     changed(runtime.conversationId);
   };
   /**
@@ -684,7 +706,7 @@ export function createPrWatch(deps: PrWatchDeps) {
       if (r === "busy") return again(runtime, context, T.soon);
       if (r === "gone") { unlist(cid, Number(runtime.taskId)); return runtime.commit(() => finished, context); }
       if (r !== "sent") return failed(runtime, context, new Error(`the message could not be sent: ${r.failed}`));
-      deps.log(`session ${cid}: PR watch ${w.repo}#${w.number} sent message ${w.sent + 1}`);
+      deps.log(`session ${cid}: PR watch ${refName(w)}#${w.number} sent message ${w.sent + 1}`);
     }
     await runtime.commit(async (tx: any) => {
       const cur: PrWatch | undefined = (await tx.doc(PrWatchDoc, runtime.conversationId)).watch;
@@ -774,16 +796,27 @@ export function createPrWatch(deps: PrWatchDeps) {
       return undefined;
     }
   };
-  /** The PR GitHub knows by number in one of the remotes: [repo, its JSON]; undefined when none has it. */
-  const viewIn = async (repos: string[], n: number): Promise<[string, any] | undefined> => {
-    for (const r of repos) {
-      try { return [r, await json(ghArgs.prView(r, n))]; } catch (e) { if (!(e instanceof GhError && e.kind === "not_found")) throw e; }
+  /** A remote on a host gh has no login for (Stage 3.4j review): skipped while another remote may answer. */
+  const hostRefused = (e: unknown): e is GhError => e instanceof GhError && e.kind === "host";
+  /**
+   * The PR GitHub knows by number in one of the remotes: [its repository, its JSON]; undefined when none has it. A remote
+   * on a host gh has no login for is skipped (an agent's `upstream` on such a host must not block origin's PR); when no
+   * remote has it and one was skipped so, that refusal is thrown (prw_host_signed_out).
+   */
+  const viewIn = async (refs: RepoRef[], n: number): Promise<[RepoRef, any] | undefined> => {
+    let skipped: GhError | undefined;
+    for (const r of refs) {
+      try { return [r, await json(ghArgs.prView(r, n))]; } catch (e) {
+        if (hostRefused(e)) { skipped ??= e; continue; }
+        if (!(e instanceof GhError && e.kind === "not_found")) throw e;
+      }
     }
+    if (skipped) throw skipped;
     return undefined;
   };
-  /** Whether gh's account can push to `repo` (false when it cannot see it). */
-  const pushable = async (repo: string): Promise<boolean> => {
-    try { const j = await json(ghArgs.repo(repo)); return j?.permissions?.push === true || j?.permissions?.admin === true; }
+  /** Whether gh's account can push to repository `ref` (false when it cannot see it). */
+  const pushable = async (ref: RepoRef): Promise<boolean> => {
+    try { const j = await json(ghArgs.repo(ref)); return j?.permissions?.push === true || j?.permissions?.admin === true; }
     catch (e) { if (e instanceof GhError && e.kind === "not_found") return false; throw e; }
   };
 
@@ -804,10 +837,10 @@ export function createPrWatch(deps: PrWatchDeps) {
     if (meta.parent) refuse("this session works for another session (a subagent or a team member): that session can watch the PR", "prw_subagent", 409);
     const asked = typeof req.pr === "string" ? req.pr.trim() : "";
     const parsed = asked ? parsePr(asked) : undefined;
-    if (asked && (!parsed || (req.by === "agent" && parsed.repo))) refuse(req.by === "agent" ? "give the PR's number in this session's repository" : "give the PR's number, o/n#12, or its github.com address", "prw_bad_pr", 400);
+    if (asked && (!parsed || (req.by === "agent" && parsed.repo))) refuse(req.by === "agent" ? "give the PR's number in this session's repository" : "give the PR's number, o/n#12, or its address", "prw_bad_pr", 400);
     const cur = await get(cid);
     if (cur?.status === "watching") {
-      if (!parsed || (parsed.number === cur.number && (!parsed.repo || sameRepo(parsed.repo, cur.repo)))) return { watch: cur, created: false };
+      if (!parsed || (parsed.number === cur.number && (!parsed.repo || sameRef(parsed as RepoRef, cur)))) return { watch: cur, created: false };
       refuse(`this session watches PR #${cur.number} already: stop that first`, "prw_already", 409, { number: cur.number });
     }
     // the live tasks first (a restart's watches count before they look at themselves: exact, Stage 3.3n); then the
@@ -824,60 +857,75 @@ export function createPrWatch(deps: PrWatchDeps) {
       }
     } finally { if (--counting === 0) ended.clear(); }
   }
-  async function begin(cid: string, req: { pr?: string; by: "agent" | "user" }, parsed: { repo?: string; number: number } | undefined, commit: Commit, tasks: LiveTask[]): Promise<{ watch: PrWatch; created: boolean }> {
+  async function begin(cid: string, req: { pr?: string; by: "agent" | "user" }, parsed: { host?: string; repo?: string; number: number } | undefined, commit: Commit, tasks: LiveTask[]): Promise<{ watch: PrWatch; created: boolean }> {
     if (!remotesOf) refuse("PR watch is not ready yet", "prw_unavailable", 503);
     let found: SessionRemotes;
     try { found = await remotesOf!(cid); } catch { found = { remotes: [] }; }
-    // upstream first: a fork's PR is the upstream's
-    const repos = [...new Set(found.remotes.filter((r) => isRepo(r.repo)).sort((a, b) => (a.name === "upstream" ? 0 : 1) - (b.name === "upstream" ? 0 : 1)).map((r) => r.repo))];
-    if (!repos.length) refuse("this session's folder has no github.com remote (origin or upstream)", "prw_no_remote", 404);
-    let base = "", pr: any;
+    // upstream first: a fork's PR is the upstream's; one entry per repository on its host (Stage 3.4j: the same `o/n` on
+    // github.com and on an Enterprise host are two repositories)
+    const refs: RepoRef[] = [];
+    for (const r of found.remotes.filter((x) => isRepo(x.repo) && (x.host === undefined || isHost(x.host))).sort((a, b) => (a.name === "upstream" ? 0 : 1) - (b.name === "upstream" ? 0 : 1))) {
+      const ref: RepoRef = r.host ? { host: r.host, repo: r.repo } : { repo: r.repo };
+      if (!refs.some((x) => refName(x).toLowerCase() === refName(ref).toLowerCase())) refs.push(ref);
+    }
+    if (!refs.length) refuse("this session's folder has no GitHub remote (origin or upstream) on github.com or on a host the server's gh is signed in to", "prw_no_remote", 404);
+    let base: RepoRef = refs[0]!, pr: any;
     try {
       if (parsed?.repo) {
-        if (!repos.some((r) => sameRepo(r, parsed.repo))) refuse("that PR is not in this session's repository", "prw_not_session_repo", 400);
-        const got = await viewIn([parsed.repo], parsed.number);
-        if (!got) refuse(`there is no PR #${parsed.number} in ${parsed.repo}`, "prw_no_pr", 404);
+        const asked: RepoRef = parsed.host ? { host: parsed.host, repo: parsed.repo } : { repo: parsed.repo };
+        if (!refs.some((r) => sameRef(r, asked))) refuse("that PR is not in this session's repository", "prw_not_session_repo", 400);
+        const got = await viewIn([asked], parsed.number);
+        if (!got) refuse(`there is no PR #${parsed.number} in ${refName(asked)}`, "prw_no_pr", 404);
         [base, pr] = got!;
       } else if (parsed) {
-        const got = await viewIn(repos, parsed.number);
+        const got = await viewIn(refs, parsed.number);
         if (!got) refuse(`there is no PR #${parsed.number} in this session's repository`, "prw_no_pr", 404);
         [base, pr] = got!;
       } else {
         if (!isBranch(found.branch)) refuse("this session's folder is on no branch: say which PR (/watch 12)", "prw_no_pr", 404);
-        const owners = new Set(repos.map((r) => r.split("/")[0]!.toLowerCase()));
-        const hits = new Map<string, [string, number]>();
-        for (const r of repos) {
-          for (const x of arr(await json(ghArgs.prByBranch(r, found.branch!)))) {
-            const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d{1,9})$/i.exec(str(x?.url));
-            if (!m || !isRepo(m[1]) || Number(m[2]) !== Number(x?.number) || !owners.has(str(x?.headRepositoryOwner?.login).toLowerCase())) continue;
-            hits.set(`${m[1]!.toLowerCase()}#${m[2]}`, [m[1]!, Number(m[2])]);
+        // the owners of the session's repositories, per host: a PR whose head is one of them is the branch's
+        const owners = new Set(refs.map((r) => `${refHost(r) ?? GITHUB} ${r.repo.split("/")[0]!}`.toLowerCase()));
+        const hits = new Map<string, [RepoRef, number]>();
+        let skipped: GhError | undefined;
+        for (const r of refs) {
+          let listed: unknown;
+          try { listed = await json(ghArgs.prByBranch(r, found.branch!)); } catch (e) { if (hostRefused(e)) { skipped ??= e; continue; } throw e; }
+          for (const x of arr(listed)) {
+            // (gh's own address of the PR: on the host and repository asked, the number it says)
+            const u = prUrlParts(str(x?.url));
+            if (!u || !sameRef(u, r) || u.number !== Number(x?.number) || !owners.has(`${refHost(r) ?? GITHUB} ${str(x?.headRepositoryOwner?.login)}`.toLowerCase())) continue;
+            const hit: RepoRef = refHost(r) ? { host: refHost(r)!, repo: u.repo } : { repo: u.repo };
+            hits.set(`${refName(hit).toLowerCase()}#${u.number}`, [hit, u.number]);
           }
         }
+        if (hits.size === 0 && skipped) throw skipped;
         if (hits.size === 0) refuse("this branch has no open PR yet: open one first, or say which (/watch 12)", "prw_no_pr", 404);
         if (hits.size > 1) refuse("this branch has more than one open PR: say which (/watch 12)", "prw_ambiguous", 409);
         const [r, n] = [...hits.values()][0]!;
         const got = await viewIn([r], n);
-        if (!got) refuse(`there is no PR #${n} in ${r}`, "prw_no_pr", 404);
+        if (!got) refuse(`there is no PR #${n} in ${refName(r)}`, "prw_no_pr", 404);
         [base, pr] = got!;
       }
     } catch (e) { throw refusal(e, "start", cid); }
     const n = Number(pr?.number);
-    const url = str(pr?.url);
-    const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d{1,9})$/.exec(url);
-    if (!isPrNumber(n) || !m || !isRepo(m[1]) || !sameRepo(m[1], base) || Number(m[2]) !== n) refuse("gh answered about another pull request", "prw_gh_failed", 502);
-    base = m![1]!; // as GitHub spells it
+    const u = prUrlParts(str(pr?.url));
+    // gh's address of the PR names the host and repository asked about (Stage 3.4j: prUrlParts + sameRef)
+    if (!isPrNumber(n) || !u || !sameRef(u, base) || u.number !== n) refuse("gh answered about another pull request", "prw_gh_failed", 502);
+    const host = refHost(base);
+    base = host ? { host, repo: u!.repo } : { repo: u!.repo }; // as GitHub spells it
     if (pr.state !== "OPEN") refuse(`PR #${n} is ${str(pr.state).toLowerCase() || "not open"}`, "prw_not_open", 409, { state: str(pr.state).toLowerCase().slice(0, 20) });
-    let head = base;
+    // the head repository: on the same host (a PR never crosses hosts)
+    let head: RepoRef = base;
     if (pr.isCrossRepository === true) {
       const h = `${str(pr.headRepositoryOwner?.login)}/${str(pr.headRepository?.name)}`;
       if (!isRepo(h)) refuse("gh named the PR's head repository oddly", "prw_gh_failed", 502);
-      head = h;
+      head = host ? { host, repo: h } : { repo: h };
     }
     let basePush = false, headPush = false, me = "";
     try {
       basePush = await pushable(base);
-      headPush = sameRepo(head, base) ? basePush : await pushable(head);
-      if (!basePush && headPush) me = await login();
+      headPush = sameRef(head, base) ? basePush : await pushable(head);
+      if (!basePush && headPush) me = await login(host);
     } catch (e) { throw refusal(e, "start", cid); }
     // without push to the base, only a PR gh's account opened itself from a head it can push to (a fork's PR to an
     // upstream): a stranger's PR in the stranger's repository, from a head gh's account can push to, is not one
@@ -897,24 +945,24 @@ export function createPrWatch(deps: PrWatchDeps) {
       if (others(cid, false, tasks) >= MAX_WATCHES) { full = true; return; }
       const taskId = await tx.createTask(task, {}, { ownership: { kind: "conversation" }, background: true, conversationId: Number(cid) });
       const w: PrWatch = {
-        repo: base, head, number: n, url: prUrl(base, n), title: safeLine(str(pr.title), 200), branch: isBranch(pr.headRefName) ? pr.headRefName : "",
+        repo: base.repo, head: head.repo, number: n, url: prUrl(base, n), ...(host ? { host } : {}), title: safeLine(str(pr.title), 200), branch: isBranch(pr.headRefName) ? pr.headRefName : "",
         base: isBranch(pr.baseRefName) ? pr.baseRefName : "", ...(basePush ? {} : { unchecked: true as const }), ...(headPush ? {} : { foreignHead: true as const }), by: req.by,
         createdAt: now, taskId: Number(taskId), status: "watching",
         next: now, // the first look at once: checks may have failed already
         sent: 0, max: MAX_SENT, since: new Date(now).toISOString(), seen: [], lastNewsAt: now, errors: 0,
       };
       doc.watch = w;
-      await tx.appendEntry(Number(cid), { kind: PR_WATCH_ENTRY_KIND, data: { event: "started", number: n, repo: base, by: req.by, at: now } });
+      await tx.appendEntry(Number(cid), { kind: PR_WATCH_ENTRY_KIND, data: { event: "started", number: n, repo: base.repo, by: req.by, at: now } });
       made = { ...w };
     });
     if (full) refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
     if (existing) {
-      if (existing.number === n && sameRepo(existing.repo, base)) return { watch: existing, created: false };
+      if (existing.number === n && sameRef(existing, base)) return { watch: existing, created: false };
       refuse(`this session watches PR #${existing.number} already: stop that first`, "prw_already", 409, { number: existing.number });
     }
     if (!made) refuse("no such session", "prw_gone", 404);
     live.set(cid, made!.taskId);
-    deps.log(`session ${cid}: PR watch ${base}#${n} started (by ${req.by}${made!.unchecked ? ", owner's remarks only" : ""}${made!.foreignHead ? ", no logs" : ""})`);
+    deps.log(`session ${cid}: PR watch ${refName(base)}#${n} started (by ${req.by}${made!.unchecked ? ", owner's remarks only" : ""}${made!.foreignHead ? ", no logs" : ""})`);
     changed(cid);
     return { watch: made!, created: true };
   }
@@ -932,7 +980,7 @@ export function createPrWatch(deps: PrWatchDeps) {
       delete doc.watch;
     });
     unlist(cid, w.taskId);
-    if (w.status === "watching") deps.log(`session ${cid}: PR watch ${w.repo}#${w.number} stopped`);
+    if (w.status === "watching") deps.log(`session ${cid}: PR watch ${refName(w)}#${w.number} stopped`);
     changed(cid);
     return { stopped: w.status === "watching", watch: w };
   }

@@ -792,9 +792,9 @@
     "note.prw_stopped": "PR #{number} 감시를 멈췄어요.",
     "err.prw_off": "PR 감시가 꺼져 있어요. 설정 > 확장 기능에서 켜 주세요.",
     "err.prw_subagent": "이 세션은 다른 세션을 위해 일해요(서브에이전트나 팀원). 그 세션이 PR을 감시할 수 있어요.",
-    "err.prw_bad_pr": "PR 번호, owner/name#12, 또는 github.com 주소를 써 주세요.",
+    "err.prw_bad_pr": "PR 번호, owner/name#12, host/owner/name#12, 또는 PR 주소를 써 주세요.",
     "err.prw_not_session_repo": "그 PR은 이 세션의 저장소에 있지 않아요.",
-    "err.prw_no_remote": "이 세션의 폴더에 github.com 리모트(origin 또는 upstream)가 없어요.",
+    "err.prw_no_remote": "이 세션의 폴더에 github.com이나 서버의 gh가 로그인한 호스트의 GitHub 리모트(origin 또는 upstream)가 없어요.",
     "err.prw_no_pr": "열린 PR을 찾지 못했어요. 먼저 PR을 열거나 번호를 써 주세요.",
     "err.prw_ambiguous": "이 브랜치에 열린 PR이 둘 이상이에요. 번호를 써 주세요.",
     "err.prw_not_open": "그 PR은 이미 열려 있지 않아요(머지됐거나 닫혔어요).",
@@ -809,6 +809,7 @@
     "err.gh_unsafe_project": "프로젝트 “{project}”의 폴더에 서버나 gh가 쓰는 파일이 들어 있어서 gh를 실행하지 않아요. 그 프로젝트를 목록에서 빼고(폴더는 지워지지 않아요) gh의 config.yml, hosts.yml과 gh 프로그램을 확인해 주세요. gh 자신의 폴더를 담은 프로젝트였다면 서버를 다시 시작할 때까지 gh를 실행하지 않아요.",
     "err.gh_unsafe_config": "gh의 config.yml이나 hosts.yml에 http_unix_socket이 있어서(또는 확인할 수 없어서) gh를 실행하지 않아요. 그 설정을 지워 주세요.",
     "err.gh_changed": "서버가 시작된 뒤 gh 프로그램이 바뀌어서 gh를 실행하지 않아요. 확인한 뒤 서버를 다시 시작해 주세요.",
+    "err.prw_host_signed_out": "서버의 gh가 {host}에 로그인되어 있지 않아요. 서버에서 gh auth login --hostname {host} 명령을 실행한 뒤 다시 해 주세요.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

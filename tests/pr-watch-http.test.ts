@@ -14,7 +14,11 @@
 // - Stage 3.4z: a second project holding the fake gh's config folder: no gh run for any session (a start 409
 //   gh_unsafe_project {project}, a running watch's look fails with the project's name), removed: gh runs again; gh's
 //   config left with an http_unix_socket: 409 gh_unsafe_config, no gh run;
-// - a test server without a gh of its own (helpers NO_GH): prw_gh_missing, no gh run.
+// - a test server without a gh of its own (helpers NO_GH): prw_gh_missing, no gh run;
+// - Stage 3.4j: a project whose origin is on an Enterprise host the fake gh has a login for (fake/host-<H>): watched on
+//   that host, its first gh call `config get -h H user`, no GH_TOKEN / GITHUB_TOKEN with any of its calls (the server has
+//   a fake GH_TOKEN), never GH_ENTERPRISE_TOKEN; a host without a login, or a lookalike of github.com
+//   (github.com.evil.example): 403 prw_host_signed_out {host}, the `config get` the only call naming it.
 // Run: bun test tests/pr-watch-http.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,8 +40,12 @@ const hostGit = (cwd: string, args: string[]) => {
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
   return r.stdout.toString().trim();
 };
+/** The fake gh's records: the call and which tokens came with it (Stage 3.4j: GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN: "tok" or ""). */
+const records = (): { call: string[]; tokens: string[] }[] => (existsSync(join(cfg, "gh.log"))
+  ? [...readFileSync(join(cfg, "gh.log"), "latin1").matchAll(/([^\x1e]*)\x1e([^\x1f]*)\x1f/g)].map((m) => ({ call: m[1]!.split("\0").slice(0, -1), tokens: m[2]!.split("\0").slice(0, -1) }))
+  : []);
 /** The fake gh's calls so far: [cwd, GH_HOST, GH_REPO, GH_PROMPT_DISABLED, GIT_CONFIG_KEY_0, ...argv]. */
-const calls = (): string[][] => (existsSync(join(cfg, "gh.log")) ? readFileSync(join(cfg, "gh.log"), "latin1").split("\x1e").filter(Boolean).map((r) => r.split("\0").slice(0, -1)) : []);
+const calls = (): string[][] => records().map((r) => r.call);
 const answer = (name: string, body: string | object | null) => {
   const p = join(cfg, "fake", name);
   if (body === null) rmSync(p, { force: true }); else writeFileSync(p, typeof body === "string" ? body : JSON.stringify(body));
@@ -115,7 +123,8 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     const all = calls();
     expect(all.length).toBeGreaterThan(3);
     for (const [cwd, host, ghRepo, prompt, gitKey, ...argv] of all) {
-      expect([argv, allowedGhArgs(argv), cwd, host, ghRepo, prompt, gitKey]).toEqual([argv, true, join(home, "data", "run", "gh"), "<unset>", "<unset>", "1", "core.fsmonitor"]);
+      // (GH_HOST: github.com, set by ghEnv — never the server's evil.example; Stage 3.4j review)
+      expect([argv, allowedGhArgs(argv), cwd, host, ghRepo, prompt, gitKey]).toEqual([argv, true, join(home, "data", "run", "gh"), "github.com", "<unset>", "1", "core.fsmonitor"]);
     }
     expect(all.map((a) => a.slice(5, 7).join(" "))).toEqual(expect.arrayContaining(["pr list", "pr view", "api repos/o/n", "api user"]));
     expect(all.find((a) => a[5] === "pr" && a[6] === "list")!.slice(5)).toEqual(["pr", "list", "--repo", "o/n", "--head=feat-x", "--state", "open", "--json", "number,url,headRepositoryOwner", "--limit", "5"]);
@@ -242,6 +251,74 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
       expect([calls().length, s.log().includes("/nowhere")]).toEqual([before, false]);
     } finally { rmSync(join(cfg, "config.yml"), { force: true }); }
   }, 30_000);
+
+  test("Stage 3.4j: an Enterprise remote: watched on its host with gh's stored login only (no github.com token, no Enterprise token); a host without a login or a lookalike: 403 prw_host_signed_out, never reached", async () => {
+    const H = "ghe.example.com", FAKE_TOKEN = "ghp_entfakeentfakeentfakeentfakeent01234";
+    const erepo = join(tmp, "repo-ghe");
+    mkdirSync(erepo, { recursive: true });
+    writeFileSync(join(erepo, "a.txt"), "x\n");
+    for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"], ["switch", "-q", "-c", "feat-x"], ["remote", "add", "origin", `https://${H}/o/n.git`]]) hostGit(erepo, a);
+    answer(`host-${H}`, "octo_acme\n");
+    // gh's hosts.yml lists the host; ghe2 gets a `config get` answer (as a top-level `user:` would give) but is not listed
+    answer("host-ghe2.example.com", "alice\n");
+    writeFileSync(join(cfg, "hosts.yml"), `${H}:\n    user: octo_acme\n`);
+    // a server of its own: GH_TOKEN, GITHUB_TOKEN and GH_ENTERPRISE_TOKEN in its environment (the shared one has none)
+    const es = await startServer({ home: join(tmp, "home-ghe"), env: {
+      HOME: fakeHome, PIAYN_GH: FAKE_GH, PIAYN_PRWATCH_MS: "40", GH_CONFIG_DIR: cfg, GH_TOKEN: FAKE_TOKEN, GITHUB_TOKEN: FAKE_TOKEN, GH_ENTERPRISE_TOKEN: FAKE_TOKEN,
+    } });
+    try {
+      const ec = client(es.base);
+      expect((await ec.post("/api/extensions", { id: "pr-watch", on: true })).status).toBe(200);
+      const p = await ec.post("/api/projects", { path: erepo });
+      const pid2 = p.j.project?.id ?? p.j.id;
+      const mk2 = async () => String((await ec.post("/api/sessions", { projectId: pid2 })).j.id);
+      const id = await mk2();
+      const from = records().length;
+      const r = await ec.post(`/api/sessions/${id}/watch`, {});
+      expect(r.status).toBe(201);
+      expect(r.j.prWatch).toMatchObject({ repo: "o/n", number: 7, url: `https://${H}/o/n/pull/7`, host: H, status: "watching" });
+      await until(async () => (await ec.get(`/api/sessions/${id}/state`)).j.prWatch?.checks === "passed", 10_000, "a look");
+      const mine = records().slice(from);
+      expect(mine[0]!.call.slice(5)).toEqual(["config", "get", "-h", H, "user"]); // the gate first
+      expect(mine.filter((x) => x.call[5] === "config").length).toBe(1); // (then cached)
+      for (const { call, tokens } of mine) {
+        const argv = call.slice(5);
+        // every call names the host (or is the gate's local read); no token from the server's environment came with it
+        expect([argv, allowedGhArgs(argv), argv.join(" ").includes(H), tokens]).toEqual([argv, true, true, ["", "", ""]]);
+      }
+      expect(mine.map((x) => x.call.slice(5, 7).join(" "))).toEqual(expect.arrayContaining(["pr list", "pr view", "api --hostname"]));
+      expect(es.log()).toContain(`(host ${H} signed in)`);
+      expect(es.log()).not.toContain("octo_acme");
+      expect(es.log()).not.toContain(FAKE_TOKEN);
+      const stopped = await fetch(`${es.base}/api/sessions/${id}/watch`, { method: "DELETE", headers: { origin: es.base, "content-type": "application/json" } });
+      expect(await stopped.json()).toEqual({ ok: true, stopped: true });
+      // a host gh has no login for, and a lookalike of github.com: refused, the gate's `config get` the only call naming it
+      for (const host of ["ghe2.example.com", "github.com.evil.example"]) {
+        hostGit(erepo, ["remote", "set-url", "origin", `https://${host}/o/n.git`]);
+        const id2 = await mk2();
+        const before = records().length;
+        const x = await ec.post(`/api/sessions/${id2}/watch`, {});
+        expect(x).toMatchObject({ status: 403, j: { code: "prw_host_signed_out", params: { host }, error: `gh is not signed in to ${host}` } });
+        const named = records().slice(before).map((c) => c.call.slice(5)).filter((a) => a.join(" ").includes(host));
+        expect(named).toEqual([["config", "get", "-h", host, "user"]]);
+        expect(es.log()).toContain(`session ${id2}: PR watch start refused (prw_host_signed_out: ${host})`);
+      }
+      // the same server's github.com calls still carry the token (only Enterprise calls go without)
+      hostGit(erepo, ["remote", "set-url", "origin", "https://github.com/o/n.git"]);
+      const id3 = await mk2();
+      const before = records().length;
+      expect((await ec.post(`/api/sessions/${id3}/watch`, { pr: "7" })).status).toBe(201);
+      const gh = records().slice(before);
+      expect(gh.length).toBeGreaterThan(0);
+      for (const { call, tokens } of gh) expect([call.slice(5), tokens]).toEqual([call.slice(5), ["tok", "tok", ""]]);
+      await fetch(`${es.base}/api/sessions/${id3}/watch`, { method: "DELETE", headers: { origin: es.base, "content-type": "application/json" } });
+    } finally {
+      await es.stop();
+      answer(`host-${H}`, null);
+      answer("host-ghe2.example.com", null);
+      rmSync(join(cfg, "hosts.yml"), { force: true });
+    }
+  }, 40_000);
 
   test("a test server without a gh of its own (tests/helpers/server.ts NO_GH) never runs one: prw_gh_missing", async () => {
     const plain = await startServer({ home: join(tmp, "home-plain"), env: { HOME: fakeHome } });

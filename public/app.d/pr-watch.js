@@ -135,7 +135,7 @@ function renderPrWatch() {
   const kids = [];
   if (w) {
     const head = el("div", "prw-pr-head");
-    const label = t("prw.pr", { number: w.number, repo: w.repo });
+    const label = t("prw.pr", { number: w.number, repo: w.host ? `${w.host}/${w.repo}` : w.repo }); // (Stage 3.4j: an Enterprise host before o/n)
     if (w.url) {
       const a = el("a", "prw-link", label);
       a.href = w.url;

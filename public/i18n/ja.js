@@ -770,9 +770,9 @@
     "note.prw_stopped": "PR #{number} の監視を止めました。",
     "err.prw_off": "PR 監視はオフです。設定 > 拡張機能でオンにしてください。",
     "err.prw_subagent": "このセッションは別のセッションのために動いています(サブエージェントやチームメンバー)。そのセッションなら PR を監視できます。",
-    "err.prw_bad_pr": "PR の番号、owner/name#12、または github.com のアドレスを指定してください。",
+    "err.prw_bad_pr": "PR の番号、owner/name#12、host/owner/name#12、または PR のアドレスを指定してください。",
     "err.prw_not_session_repo": "その PR はこのセッションのリポジトリにありません。",
-    "err.prw_no_remote": "このセッションのフォルダーに github.com のリモート(origin または upstream)がありません。",
+    "err.prw_no_remote": "このセッションのフォルダーに、github.com またはサーバーの gh がサインインしているホストの GitHub リモート(origin または upstream)がありません。",
     "err.prw_no_pr": "開いている PR が見つかりません。先に PR を開くか、番号を指定してください。",
     "err.prw_ambiguous": "このブランチには開いている PR が複数あります。番号を指定してください。",
     "err.prw_not_open": "その PR はもう開いていません(マージ済みまたはクローズ)。",
@@ -787,6 +787,7 @@
     "err.gh_unsafe_project": "プロジェクト「{project}」のフォルダーにサーバーや gh が使うファイルが含まれているため、gh を実行しません。そのプロジェクトを一覧から外し(フォルダーは削除されません)、gh の config.yml、hosts.yml と gh 本体を確認してください。gh 自体のフォルダーを含むプロジェクトだった場合、サーバーを再起動するまで gh は実行されません。",
     "err.gh_unsafe_config": "gh の config.yml または hosts.yml に http_unix_socket が設定されている(または確認できない)ため、gh を実行しません。その設定を削除してください。",
     "err.gh_changed": "サーバーの起動後に gh 本体が変更されたため、gh を実行しません。確認してからサーバーを再起動してください。",
+    "err.prw_host_signed_out": "サーバーの gh は {host} にサインインしていません。サーバーで gh auth login --hostname {host} を実行してから、もう一度お試しください。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

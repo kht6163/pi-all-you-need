@@ -6,8 +6,9 @@
  * Guards (each one checked by tests/pr-watch.test.ts or tests/pr-watch-http.test.ts):
  * - Read-only argv, built by ONE function (`ghArgs`) from validated values (a repository `owner/name`, a PR number, a
  *   branch only ever as `--head=<branch>`, a login, a job id, an ISO time) and checked again by the runner
- *   (`allowedGhArgs`: the argv must be one `ghArgs` builds). First word `pr`, `api` or `run` only (an unknown first word
- *   could start a gh extension; gh refuses an alias named like a built-in). Nothing that writes: no `--method` / `-X`,
+ *   (`allowedGhArgs`: the argv must be one `ghArgs` builds). First word `pr`, `api` or `run` only, and `config` only as
+ *   `config get -h <host> user` (the gate's local read, Stage 3.4j) (an unknown first word could start a gh extension;
+ *   gh refuses an alias named like a built-in). Nothing that writes: no `--method` / `-X`,
  *   no `-f` / `-F` / `--field` / `--raw-field` / `--input` (gh api turns a field into a POST), no `pr comment / review /
  *   merge / edit / close`, no `run rerun`.
  * - Never in a project or worktree: the cwd is an empty folder of the server's own (`$PIAYN_HOME/data/run/gh`, 700) and
@@ -16,8 +17,14 @@
  *   GIT_CONFIG_* overrides turn those off besides. The session's remote and branch are read with the sandboxed git.
  * - Environment built, not inherited (`ghEnv`): PATH, HOME, LANG / LC_*, XDG_CONFIG_HOME, XDG_RUNTIME_DIR,
  *   DBUS_SESSION_BUS_ADDRESS (gh keeps its token in the keyring), GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN. Never GH_HOST,
- *   GH_REPO, GH_ENTERPRISE_TOKEN, GH_DEBUG, GH_*PAGER, BROWSER or the server's GIT_*: none can send gh to another host or
- *   repository. github.com only.
+ *   GH_REPO, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN, GH_DEBUG, GH_*PAGER, BROWSER or the server's GIT_*: none can
+ *   send gh to another host or repository; every argv names its repository itself, and its host when it is not
+ *   github.com (GH_HOST is set to github.com, never taken from the server: gh's default host is always github.com).
+ * - Hosts (Stage 3.4j, D107): github.com, and a GitHub Enterprise host only when gh has a stored login for it (the
+ *   runner's gate: `gh config get -h H user`, a local read, cached; no login: GhError "host", nothing spawned for the
+ *   call, no budget used). A host is a lowercase DNS name (`isHost`: no port, no IP, no userinfo, never a
+ *   `*.github.com` name); an Enterprise host's calls and the gate run WITHOUT GH_TOKEN / GITHUB_TOKEN (gh would send those
+ *   to github.com and *.ghe.com only, never to an Enterprise server: there gh uses its stored login for that host).
  * - No token ever read (no `gh auth token`); GH_TOKEN / GITHUB_TOKEN are registered with the secret masker, and
  *   everything gh prints passes maskAll (its gh[pousr]_ / github_pat_ patterns) before a log, the state, the browser or
  *   the model. Stdout is never logged; stderr only as one masked line.
@@ -55,20 +62,58 @@ const STDERR_MAX = 64 * 1024;
 /**
  * Why a call to gh failed: missing (no gh), signed_out, rate_limited, not_found, budget (our hourly budget),
  * unsafe_project (hostGuard: `params.project` is the project's name), unsafe_config (gh's config sets
- * http_unix_socket), changed (gh's file is not the one the server started with), failed.
+ * http_unix_socket), changed (gh's file is not the one the server started with), host (gh has no stored login for the
+ * Enterprise host the call names: `host` is that host, Stage 3.4j), failed.
  */
-export type GhErrorKind = "missing" | "signed_out" | "rate_limited" | "not_found" | "budget" | "unsafe_project" | "unsafe_config" | "changed" | "failed";
+export type GhErrorKind = "missing" | "signed_out" | "rate_limited" | "not_found" | "budget" | "unsafe_project" | "unsafe_config" | "changed" | "host" | "failed";
 export class GhError extends Error {
-  constructor(readonly kind: GhErrorKind, message: string, readonly params?: { project: string; what: string }) { super(message); }
+  constructor(readonly kind: GhErrorKind, message: string, readonly params?: { project: string; what: string }, readonly host?: string) { super(message); }
 }
 /** Runs gh with an argv `ghArgs` built; resolves to its stdout (RAW: mask before showing), rejects with a GhError. */
 export type Gh = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
 
-// ---- names (github.com only)
+// ---- names (github.com, and GitHub Enterprise hosts: Stage 3.4j, D107)
+/** The default host: never written as a host (no `--hostname github.com`, no `--repo github.com/o/n`). */
+export const GITHUB = "github.com";
+/** A repository on a host: `host` absent (or "github.com") = github.com; else a GitHub Enterprise host (isHost). */
+export type RepoRef = { readonly host?: string; readonly repo: string };
 /** A repository owner or name: what GitHub allows, never `.` / `..`, never a leading `-`. */
 const SEGMENT = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/;
-/** A login that may go into an API path (a bot's `name[bot]` never does: no `[`, `/`, `.`, `?`). */
-export const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+/**
+ * A login that may go into an API path (a bot's `name[bot]` never does: no `[`, `/`, `.`, `?`). `_` is allowed (Stage
+ * 3.4j): Enterprise managed users' and GHE.com logins end `_<shortcode>`.
+ */
+export const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/;
+/** A lowercase DNS name with a dot and a letters-only last label: no port, no IP, no userinfo, no trailing dot. */
+const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/**
+ * A GitHub Enterprise host as piayn names it (Stage 3.4j): a lowercase DNS name (isHost's syntax), never github.com
+ * itself (the default host) and never a `*.github.com` / `*.githubusercontent.com` name (no Enterprise server there).
+ * Whether the server may reach it is the gh runner's gate: gh must have a stored login for it.
+ */
+export const isHost = (h: unknown): h is string =>
+  typeof h === "string" && h.length >= 4 && h.length <= 253 && HOST.test(h) && h !== GITHUB && !/\.(?:github|githubusercontent)\.com$/.test(h);
+/**
+ * A host as remotes and addresses write it: "github.com" for github.com (also `www.github.com`, and in ssh forms
+ * `ssh.github.com`), else the lowercase Enterprise host; undefined when it will not do (isHost).
+ */
+export function hostOf(raw: string, ssh = false): string | undefined {
+  if (typeof raw !== "string" || raw.length > 253) return undefined;
+  const h = raw.toLowerCase();
+  if (h === GITHUB || h === "www.github.com" || (ssh && h === "ssh.github.com")) return GITHUB;
+  return isHost(h) ? h : undefined;
+}
+/** The Enterprise host of a reference (canonical: undefined = github.com). */
+export const refHost = (r: { host?: string }): string | undefined => (r.host && r.host !== GITHUB ? r.host : undefined);
+/** A reference from a `RepoRef` or a bare `o/n` (github.com). */
+const refOf = (r: string | RepoRef): RepoRef => (typeof r === "string" ? { repo: r } : r);
+/** Whether two references are the same repository on the same host (GitHub's names ignore case). */
+export const sameRef = (a: RepoRef | undefined, b: RepoRef | undefined): boolean =>
+  !!a && !!b && sameRepo(a.repo, b.repo) && (refHost(a) ?? GITHUB).toLowerCase() === (refHost(b) ?? GITHUB).toLowerCase();
+/** How a reference is written for gh's `--repo` and for people: `o/n` on github.com, `host/o/n` elsewhere. */
+export const refName = (r: RepoRef): string => (refHost(r) ? `${refHost(r)}/${r.repo}` : r.repo);
+/** A reference on `host` (github.com: no host field). */
+const onHost = (host: string, repo: string): RepoRef => (host === GITHUB ? { repo } : { host, repo });
 /**
  * A branch as git allows it and as it may go into `--head=`: one line, no quote, no leading `-` / `/` / `.`, none of
  * `..`, `@{`, `//`, `/.`, no trailing `/` / `.` / `.lock`, and none of `\ ~ ^ : ? * [` (pi-pocket's BRANCH). Test the
@@ -89,42 +134,67 @@ function joined(owner: string, name: string): string | undefined {
   const r = `${owner}/${name.replace(/\.git$/, "")}`;
   return isRepo(r) ? r : undefined;
 }
+const remoteRef = (host: string | undefined, owner: string, name: string): RepoRef | undefined => {
+  const repo = host ? joined(owner, name) : undefined;
+  return repo ? onHost(host!, repo) : undefined;
+};
 
 /**
- * A github.com repository as git remotes and people write it: `https://[user[:token]@]github.com/o/n(.git)` (or any page in it),
- * `git@github.com:o/n.git`, `ssh://git@github.com/o/n.git`. Another host, or anything else: undefined.
+ * A repository as git remotes write it (Stage 3.4j; replaces 3.3j's github.com-only parseRepo):
+ * `https://[user[:token]@]HOST[:443]/o/n(.git)` (or any page in it; the userinfo and https's own port dropped, any other
+ * port refused), `[user@]HOST:o/n(.git)`
+ * (scp form), `ssh://[user@]HOST[:port]/o/n(.git)` (the ssh port dropped). HOST is github.com (`{repo}`) or an
+ * Enterprise host (`{host, repo}`, lowercase): what the host string says, never what it looks like
+ * (`https://github.com.evil.example/o/n` is host github.com.evil.example, `https://github.com@evil.example/o/n` is
+ * evil.example; the runner's gate refuses a host gh has no login for). `http://`, `git://`, `file://`, paths, a port
+ * other than 443 in an https address, an IP, an ssh alias without a dot: undefined.
  */
-export function parseRepo(text: string): string | undefined {
+export function parseRemote(text: string): RepoRef | undefined {
   if (typeof text !== "string" || text.length > 500) return undefined;
   const v = text.trim().replace(/\/+$/, "");
-  // (userinfo allowed and dropped: https://x-access-token:<token>@github.com/o/n.git)
-  let m = /^https:\/\/(?:[^@/\s]+@)?(?:www\.)?github\.com\/([^/\s]+)\/([^/\s#?]+)/i.exec(v);
-  if (m) return joined(m[1]!, m[2]!);
-  m = /^(?:ssh:\/\/)?git@github\.com[:/]([^/\s]+)\/([^/\s]+)$/i.exec(v);
-  if (m) return joined(m[1]!, m[2]!);
+  let m = /^https:\/\/(?:[^@/\s]+@)?([^/@\s:?#]+)(?::443)?\/([^/\s?#]+)\/([^/\s#?]+)/i.exec(v);
+  if (m) return remoteRef(hostOf(m[1]!), m[2]!, m[3]!);
+  m = /^ssh:\/\/(?:[\w.-]{1,64}@)?([^/@\s:]+)(?::\d{1,5})?\/([^/\s]+)\/([^/\s]+)$/i.exec(v);
+  if (m) return remoteRef(hostOf(m[1]!, true), m[2]!, m[3]!);
+  m = /^(?:[\w.-]{1,64}@)?([^/@\s:]+):([^/\s:]+)\/([^/\s]+)$/.exec(v);
+  if (m) return remoteRef(hostOf(m[1]!, true), m[2]!, m[3]!);
   return undefined;
 }
 
 /**
- * A pull request as people name it: `12`, `#12` (in the session's repository), `o/n#12`, or its address
- * (`https://github.com/o/n/pull/12`, anything after the number allowed). Undefined for anything else.
+ * A pull request as people name it: `12`, `#12` (in the session's repository), `o/n#12`, `HOST/o/n#12`, or its address
+ * (`https://HOST[:443]/o/n/pull/12`, anything after the number allowed; any other port refused). `host` only for an
+ * Enterprise host (github.com and www.github.com: none). Undefined for anything else.
  */
-export function parsePr(text: string): { repo?: string; number: number } | undefined {
+export function parsePr(text: string): { host?: string; repo?: string; number: number } | undefined {
   if (typeof text !== "string" || text.length > 300) return undefined;
   const v = text.trim();
   let m = /^#?(\d{1,9})$/.exec(v);
   if (m) return isPrNumber(Number(m[1])) ? { number: Number(m[1]) } : undefined;
-  m = /^https:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d{1,9})(?:[/?#]\S*)?$/i.exec(v);
-  if (!m) m = /^([^/\s#]+)\/([^/\s#]+)#(\d{1,9})$/.exec(v);
-  if (!m) return undefined;
-  const repo = joined(m[1]!, m[2]!), n = Number(m[3]);
-  return repo && isPrNumber(n) ? { repo, number: n } : undefined;
+  let host: string | undefined = GITHUB;
+  if ((m = /^https:\/\/([^/\s@:?#]+)(?::443)?\/([^/\s]+)\/([^/\s]+)\/pull\/(\d{1,9})(?:[/?#]\S*)?$/i.exec(v))) host = hostOf(m[1]!);
+  else if ((m = /^([^/\s#]+)\/([^/\s#]+)\/([^/\s#]+)#(\d{1,9})$/.exec(v))) host = hostOf(m[1]!);
+  else if ((m = /^()([^/\s#]+)\/([^/\s#]+)#(\d{1,9})$/.exec(v))) host = GITHUB;
+  if (!m || !host) return undefined;
+  const repo = joined(m[2]!, m[3]!), n = Number(m[4]);
+  return repo && isPrNumber(n) ? { ...(host === GITHUB ? {} : { host }), repo, number: n } : undefined;
 }
 
 /** Whether two repository names are the same repository (GitHub's names ignore case). */
 export const sameRepo = (a: string | undefined, b: string | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
-/** A PR's web address. */
-export const prUrl = (repo: string, n: number): string => `https://github.com/${repo}/pull/${n}`;
+/** A PR's web address (on its host). */
+export const prUrl = (r: string | RepoRef, n: number): string => { const ref = refOf(r); return `https://${refHost(ref) ?? GITHUB}/${ref.repo}/pull/${n}`; };
+/**
+ * A PR's address exactly as gh gives it, `https://HOST/o/n/pull/N` (HOST github.com or an Enterprise host, nothing
+ * after the number): its parts, else undefined. Callers compare the reference with the one they asked about (sameRef).
+ */
+export function prUrlParts(u: unknown): { host?: string; repo: string; number: number } | undefined {
+  if (typeof u !== "string" || u.length > 600) return undefined;
+  const m = /^https:\/\/([a-z0-9.-]{1,253})\/([^/\s?#]{1,100})\/([^/\s?#]{1,100})\/pull\/(\d{1,9})$/.exec(u);
+  if (!m || !(m[1] === GITHUB || isHost(m[1]))) return undefined;
+  const repo = `${m[2]}/${m[3]}`, n = Number(m[4]);
+  return isRepo(repo) && isPrNumber(n) ? { ...onHost(m[1]!, repo), number: n } : undefined;
+}
 
 // ---- the allowlist
 /** What `pr view` asks for (gh 2.101's field names). */
@@ -135,61 +205,109 @@ const JOB = /^\d{1,20}$/;
 const bad = (what: string): never => { throw new GhError("failed", `refused: ${what}`); };
 const repoOk = (r: string) => (isRepo(r) ? r : bad("not a repository"));
 const numberOk = (n: number) => (isPrNumber(n) ? String(n) : bad("not a pull request number"));
+const hostOk = (h: string) => (isHost(h) ? h : bad("not a host"));
+/** A reference's parts for an argv: its Enterprise host (undefined: github.com) and its `o/n`, both checked. */
+const parts = (r: string | RepoRef): { h: string | undefined; repo: string } => {
+  const ref = refOf(r), h = refHost(ref);
+  return { h: h === undefined ? undefined : hostOk(h), repo: repoOk(ref.repo) };
+};
+/** `gh api` on github.com (as 3.3j) or on host `h` (`--hostname h` right after `api`, its only place). */
+const api = (h: string | undefined, ...rest: string[]): string[] => (h ? ["api", "--hostname", h, ...rest] : ["api", ...rest]);
+/** A `--repo` value: `o/n` on github.com (as 3.3j), `h/o/n` elsewhere. */
+const repoFlag = ({ h, repo }: { h: string | undefined; repo: string }): string => (h ? `${h}/${repo}` : repo);
 
 /**
  * Every argv piayn ever gives gh (read-only; values validated, refused rather than escaped). The runner refuses any
- * other (allowedGhArgs).
+ * other (allowedGhArgs). A reference is a `RepoRef` (or a bare `o/n`: github.com); for github.com every argv is the one
+ * Stage 3.3j built (no `--hostname`, `--repo o/n`), for an Enterprise host H it names H once: `api --hostname H …` or
+ * `--repo H/o/n` (Stage 3.4j). `--hostname github.com` and `--repo github.com/o/n` are never built.
  */
 export const ghArgs = {
   /** The repository as gh's account sees it: full_name, private, permissions, default_branch. */
-  repo: (r: string): string[] => ["api", `repos/${repoOk(r)}`],
-  /** Who gh is signed in as. */
-  viewer: (): string[] => ["api", "user", "--jq", ".login"],
+  repo: (r: string | RepoRef): string[] => { const p = parts(r); return api(p.h, `repos/${p.repo}`); },
+  /** Who gh is signed in as (on `host`: github.com when absent). */
+  viewer: (host?: string): string[] => api(refHost({ host }) === undefined ? undefined : hostOk(host!), "user", "--jq", ".login"),
   /** The open PRs whose head branch is `b` (the `--head=` form: a branch can never be read as an option). */
-  prByBranch: (r: string, b: string): string[] => ["pr", "list", "--repo", repoOk(r), `--head=${isBranch(b) ? b : bad("not a branch")}`, "--state", "open", "--json", PR_LIST_FIELDS, "--limit", "5"],
+  prByBranch: (r: string | RepoRef, b: string): string[] => ["pr", "list", "--repo", repoFlag(parts(r)), `--head=${isBranch(b) ? b : bad("not a branch")}`, "--state", "open", "--json", PR_LIST_FIELDS, "--limit", "5"],
   /** One PR: its state, head, checks, comments and reviews. */
-  prView: (r: string, n: number): string[] => ["pr", "view", numberOk(n), "--repo", repoOk(r), "--json", PR_FIELDS],
+  prView: (r: string | RepoRef, n: number): string[] => ["pr", "view", numberOk(n), "--repo", repoFlag(parts(r)), "--json", PR_FIELDS],
   /** The PR's comments on lines since `since`, newest first (past 100, the oldest page would hide every new one). */
-  lineComments: (r: string, n: number, since: string): string[] => ["api", `repos/${repoOk(r)}/pulls/${numberOk(n)}/comments?per_page=100&sort=created&direction=desc&since=${encodeURIComponent(ISO.test(since) ? since : bad("not a time"))}`],
+  lineComments: (r: string | RepoRef, n: number, since: string): string[] => { const p = parts(r); return api(p.h, `repos/${p.repo}/pulls/${numberOk(n)}/comments?per_page=100&sort=created&direction=desc&since=${encodeURIComponent(ISO.test(since) ? since : bad("not a time"))}`); },
   /** Whether `login` can write to `r` (GitHub tells only an account that can push there). */
-  permission: (r: string, login: string): string[] => ["api", `repos/${repoOk(r)}/collaborators/${LOGIN.test(login) ? login : bad("not a login")}/permission`],
+  permission: (r: string | RepoRef, login: string): string[] => { const p = parts(r); return api(p.h, `repos/${p.repo}/collaborators/${LOGIN.test(login) ? login : bad("not a login")}/permission`); },
   /** The failed steps' log of one GitHub Actions job. */
-  jobLog: (r: string, job: string): string[] => ["run", "view", "--job", JOB.test(job) ? job : bad("not a job id"), "--log-failed", "--repo", repoOk(r)],
+  jobLog: (r: string | RepoRef, job: string): string[] => ["run", "view", "--job", JOB.test(job) ? job : bad("not a job id"), "--log-failed", "--repo", repoFlag(parts(r))],
+  /**
+   * Whether gh has a stored login for Enterprise host `h` (Stage 3.4j, the runner's gate): gh's own config, read
+   * locally (no network); the key is exactly `user` (never `oauth_token`). Never for github.com.
+   */
+  hostUser: (h: string): string[] => ["config", "get", "-h", hostOk(h), "user"],
 };
 
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const tryBuild = (f: () => string[]): string[] | undefined => { try { return f(); } catch { return undefined; } };
+/** A `--repo` value as a reference: `o/n` (github.com) or `H/o/n` (the builders check H and the rebuild compares). */
+const flagRef = (v: string): RepoRef => { const p = v.split("/"); return p.length === 3 ? { host: p[0]!, repo: `${p[1]}/${p[2]}` } : { repo: v }; };
 /** Whether `args` is exactly an argv `ghArgs` builds (the runner's own check; nothing else ever runs). */
 export function allowedGhArgs(args: readonly string[]): boolean {
   if (!Array.isArray(args) || args.length < 2 || args.length > 12 || args.some((a) => typeof a !== "string" || a.length > 600 || a.includes("\0"))) return false;
   const [a0, a1] = args;
   let built: string[] | undefined;
   if (a0 === "api") {
-    if (args.length === 4) built = ghArgs.viewer();
-    else if (args.length === 2) {
-      let m = /^repos\/([^/]+\/[^/]+)$/.exec(a1!);
-      if (m) built = tryBuild(() => ghArgs.repo(m![1]!));
-      else if ((m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d{1,9})\/comments\?per_page=100&sort=created&direction=desc&since=([^&]+)$/.exec(a1!))) {
+    // an Enterprise host: `--hostname H` right after `api` (the builders put it nowhere else; the rebuild compares)
+    const host = a1 === "--hostname" ? args[2]! : undefined;
+    if (host !== undefined && !isHost(host)) return false;
+    const rest = host !== undefined ? args.slice(3) : args.slice(1);
+    const at = (repo: string): RepoRef => (host !== undefined ? { host, repo } : { repo });
+    if (rest.length === 3) built = tryBuild(() => ghArgs.viewer(host));
+    else if (rest.length === 1) {
+      const p = rest[0]!;
+      let m = /^repos\/([^/]+\/[^/]+)$/.exec(p);
+      if (m) built = tryBuild(() => ghArgs.repo(at(m![1]!)));
+      else if ((m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d{1,9})\/comments\?per_page=100&sort=created&direction=desc&since=([^&]+)$/.exec(p))) {
         let since = "";
         try { since = decodeURIComponent(m[3]!); } catch { return false; }
-        built = tryBuild(() => ghArgs.lineComments(m![1]!, Number(m![2]), since));
-      } else if ((m = /^repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(a1!))) built = tryBuild(() => ghArgs.permission(m![1]!, m![2]!));
+        built = tryBuild(() => ghArgs.lineComments(at(m![1]!), Number(m![2]), since));
+      } else if ((m = /^repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(p))) built = tryBuild(() => ghArgs.permission(at(m![1]!), m![2]!));
     }
   } else if (a0 === "pr" && a1 === "list" && args.length === 11 && args[4]!.startsWith("--head=")) {
-    built = tryBuild(() => ghArgs.prByBranch(args[3]!, args[4]!.slice("--head=".length)));
+    built = tryBuild(() => ghArgs.prByBranch(flagRef(args[3]!), args[4]!.slice("--head=".length)));
   } else if (a0 === "pr" && a1 === "view" && args.length === 7 && /^\d{1,9}$/.test(args[2]!)) {
-    built = tryBuild(() => ghArgs.prView(args[4]!, Number(args[2])));
+    built = tryBuild(() => ghArgs.prView(flagRef(args[4]!), Number(args[2])));
   } else if (a0 === "run" && a1 === "view" && args.length === 7) {
-    built = tryBuild(() => ghArgs.jobLog(args[6]!, args[3]!));
+    built = tryBuild(() => ghArgs.jobLog(flagRef(args[6]!), args[3]!));
+  } else if (a0 === "config" && a1 === "get" && args.length === 5) {
+    built = tryBuild(() => ghArgs.hostUser(args[3]!));
   }
   return !!built && same(built, args);
 }
+/**
+ * The host an argv names (Stage 3.4j; pure): the `--hostname` value, or the first part of a three-part `--repo`, AS
+ * WRITTEN (fail closed: a value that is not a host is returned too, never read as github.com — the runner refuses it;
+ * allowedGhArgs already does). Undefined: no host named (github.com), or `config get` (a local read).
+ */
+export function argvHost(args: readonly string[]): string | undefined {
+  if (args[0] === "api") return args[1] === "--hostname" ? String(args[2] ?? "") : undefined;
+  if (args[0] !== "pr" && args[0] !== "run") return undefined;
+  const i = args.indexOf("--repo");
+  const p = i > 0 ? String(args[i + 1] ?? "").split("/") : [];
+  return p.length === 3 ? p[0] : undefined;
+}
 
 // ---- the process
-/** The variables gh may get from the server's environment (everything else is left out). */
+/**
+ * The variables gh may get from the server's environment (everything else is left out). Never GH_ENTERPRISE_TOKEN /
+ * GITHUB_ENTERPRISE_TOKEN (gh would sign in with it to any Enterprise host it is pointed at), GH_HOST, GH_REPO.
+ */
 const PASSED = ["PATH", "HOME", "LANG", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN"];
-/** gh's environment: the allowed variables of `from`, then fixed settings (no prompt, no pager, no colour, no update check, git defused). */
-export function ghEnv(from: Record<string, string | undefined> = process.env): Record<string, string> {
+/** The variables gh sends to github.com and to any `*.ghe.com` (gh help environment): never to an Enterprise host. */
+const GITHUB_TOKENS = ["GH_TOKEN", "GITHUB_TOKEN"];
+/**
+ * gh's environment: the allowed variables of `from`, then fixed settings (no prompt, no pager, no colour, no update
+ * check, git defused). For an Enterprise `host` (Stage 3.4j): without GH_TOKEN / GITHUB_TOKEN (an Enterprise host gets
+ * gh's stored login for it, nothing else).
+ */
+export function ghEnv(from: Record<string, string | undefined> = process.env, host?: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(from)) if (v !== undefined && (PASSED.includes(k) || /^LC_[A-Z_]+$/.test(k))) env[k] = v;
   Object.assign(env, {
@@ -199,9 +317,19 @@ export function ghEnv(from: Record<string, string | undefined> = process.env): R
     GIT_CONFIG_VALUE_1: "/dev/null", GIT_CONFIG_KEY_2: "core.sshCommand", GIT_CONFIG_VALUE_2: "/bin/false",
     // a git gh might start finds no repository at all (not one above the server's own folder, say a project at $HOME)
     GIT_DIR: "/nonexistent/piayn-gh.git", GIT_CEILING_DIRECTORIES: "/",
+    // gh's default host pinned to github.com (Stage 3.4j review): without GH_HOST, gh takes the ONLY host in hosts.yml as
+    // its default, so a gh signed in to one Enterprise host alone would send a github.com call (`api repos/o/n`, no
+    // --hostname; `--repo o/n`) there. Never the server's own GH_HOST; an Enterprise call names its host in its argv.
+    GH_HOST: GITHUB,
   });
-  return env;
+  return refHost({ host }) ? withoutTokens(env) : env;
 }
+/** An environment without the github.com tokens (what an Enterprise host's call and the gate's `config get` get). */
+const withoutTokens = (env: Record<string, string>): Record<string, string> => {
+  const out = { ...env };
+  for (const k of GITHUB_TOKENS) delete out[k];
+  return out;
+};
 
 /**
  * The gh to run, found once when the server starts: PIAYN_GH (an absolute path to an executable file: the owner's
@@ -338,23 +466,43 @@ const CONFIG_MAX = 256 * 1024;
 export function ghConfigUnsafe(dir: string | undefined): string | undefined {
   if (!dir) return undefined;
   for (const name of ["config.yml", "hosts.yml"]) {
-    let fd: number;
-    try { fd = openSync(join(dir, name), fsc.O_RDONLY | fsc.O_NONBLOCK); } // (a FIFO planted there never blocks the server)
-    catch (e: any) { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") continue; return name; }
-    try {
-      const st = fstatSync(fd);
-      if (!st.isFile() || st.size > CONFIG_MAX) return name;
-      const buf = Buffer.alloc(CONFIG_MAX + 1);
-      let n = 0;
-      for (let got = 0; n <= CONFIG_MAX && (got = readSync(fd, buf, n, CONFIG_MAX + 1 - n, null)) > 0;) n += got;
-      if (n > CONFIG_MAX) return name;
-      const b = buf.subarray(0, n);
-      if (b.includes(0) || (b[0] === 0xfe && b[1] === 0xff) || (b[0] === 0xff && b[1] === 0xfe)) return name;
-      const text = b.toString("latin1");
-      if (/unix_socket/i.test(text) || text.includes("\\")) return name;
-    } catch { return name; } finally { try { closeSync(fd); } catch {} }
+    const text = readConfig(dir, name);
+    if (text === null) continue;
+    if (text === undefined || /unix_socket/i.test(text) || text.includes("\\")) return name;
   }
   return undefined;
+}
+/**
+ * One of gh's config files as text (latin1): null when it is missing, undefined when it will not do (not a regular file,
+ * over CONFIG_MAX, a NUL or a UTF-16 byte order mark, unreadable). Never logged or shown.
+ */
+function readConfig(dir: string, name: string): string | null | undefined {
+  let fd: number;
+  try { fd = openSync(join(dir, name), fsc.O_RDONLY | fsc.O_NONBLOCK); } // (a FIFO planted there never blocks the server)
+  catch (e: any) { return e?.code === "ENOENT" || e?.code === "ENOTDIR" ? null : undefined; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > CONFIG_MAX) return undefined;
+    const buf = Buffer.alloc(CONFIG_MAX + 1);
+    let n = 0;
+    for (let got = 0; n <= CONFIG_MAX && (got = readSync(fd, buf, n, CONFIG_MAX + 1 - n, null)) > 0;) n += got;
+    if (n > CONFIG_MAX) return undefined;
+    const b = buf.subarray(0, n);
+    if (b.includes(0) || (b[0] === 0xfe && b[1] === 0xff) || (b[0] === 0xff && b[1] === 0xfe)) return undefined;
+    return b.toString("latin1");
+  } catch { return undefined; } finally { try { closeSync(fd); } catch {} }
+}
+/**
+ * Whether gh's hosts.yml (in `dir`) has Enterprise host `host` as a top-level key (Stage 3.4j review): `config get -h H
+ * user` alone falls back to a top-level `user:` of config.yml for a host it does not know, which would make every host
+ * look signed in. `host` passed isHost (no regular-expression character but `.`). Never logged or shown.
+ */
+export function ghHostListed(dir: string | undefined, host: string): boolean {
+  if (!dir || !isHost(host)) return false;
+  const text = readConfig(dir, "hosts.yml");
+  if (typeof text !== "string") return false;
+  const h = host.replace(/\./g, "\\.");
+  return new RegExp(`^(?:${h}|"${h}"|'${h}'):[ \t]*(?:#[^\n]*)?\r?$`, "m").test(text);
 }
 /** A file as the runner pins it when it starts (its realpath, device, inode, size, mtime, ctime); undefined: none there. */
 export function fileIdentity(path: string | undefined): string | undefined {
@@ -418,9 +566,29 @@ export type GhRunnerOptions = {
   perHour?: number;
   concurrency?: number;
   now?: () => number;
+  /** The Enterprise host gate's asks an hour (default GH_HOST_ASKS_PER_HOUR; tests). */
+  hostAsksPerHour?: number;
+  /** Hosts the gate remembers (default HOSTS_KEPT; tests). */
+  hostsKept?: number;
 };
 
-/** The runner (the server makes one at start): the allowlist check, the budget, two at a time, the limits. */
+/** How long the gate trusts what `config get -h H user` said: signed in an hour, not signed in a minute. */
+const HOST_OK_MS = 3_600_000, HOST_NO_MS = 60_000;
+/** Hosts the gate remembers (a "not signed in" one dropped first, the oldest of them; a signed-in one only when all are). */
+const HOSTS_KEPT = 100;
+/**
+ * The gate's asks an hour (each a gh process; not in GH_CALLS_PER_HOUR, but not unbounded: new host names cost one
+ * each). Asking again about a host whose last answer was "signed in" takes none: names an agent makes up cannot use
+ * them up for the hosts the owner signed gh in to (a host is "signed in" only by the owner's gh login).
+ */
+export const GH_HOST_ASKS_PER_HOUR = 60;
+/** Errors exec threw for a gh that ran and exited non-zero (the gate reads those as "not signed in"; any other failure is not). */
+const exitedErrors = new WeakSet<GhError>();
+
+/**
+ * The runner (the server makes one at start): the allowlist check, the guard, the Enterprise host gate (Stage 3.4j), the
+ * budget, two at a time, the limits.
+ */
 export function createGhRunner(o: GhRunnerOptions): Gh {
   const env = o.env ?? ghEnv();
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (env[k]) registerSecret(env[k], `${k} (gh)`);
@@ -452,7 +620,10 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
   const calls: number[] = [];
   let running = 0;
   const waiting: (() => void)[] = [];
-  let told = false;
+  /** gh's environment for an Enterprise host's call and for the gate's `config get` (Stage 3.4j): no github.com token. */
+  const envHost = withoutTokens(env);
+  /** What was logged once: "" the gh path (the first call), else each Enterprise host the gate found signed in. */
+  const told = new Set<string>();
   const take = async (signal?: AbortSignal) => {
     while (running >= limit) {
       await new Promise<void>((resolve, reject) => {
@@ -465,22 +636,22 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
     running++;
   };
   const give = () => { running--; waiting.shift()?.(); };
-  return async (args, signal) => {
-    if (!allowedGhArgs(args)) throw new GhError("failed", "refused: not an allowed gh call");
-    // before the budget and any spawn: no gh while a project holds what it depends on (Stage 3.4z)
-    check();
-    if (!o.path) throw new GhError("missing", "gh is not installed for the server (or PIAYN_GH is not an executable file)");
+  /** One gh process: the budget (unless `budget` is false), a slot, the checks again, the limits. */
+  const exec = async (args: readonly string[], signal: AbortSignal | undefined, envUsed: Record<string, string>, budget: boolean): Promise<string> => {
     signal?.throwIfAborted();
-    const t = now();
-    while (calls.length && t - calls[0]! >= 3_600_000) calls.shift();
-    if (calls.length >= perHour) throw new GhError("budget", `waiting: at most ${perHour} gh calls an hour`);
-    calls.push(t);
+    let t: number | undefined;
+    if (budget) {
+      t = now();
+      while (calls.length && t - calls[0]! >= 3_600_000) calls.shift();
+      if (calls.length >= perHour) throw new GhError("budget", `waiting: at most ${perHour} gh calls an hour`);
+      calls.push(t);
+    }
     await take(signal);
     try {
       // again now that it has its slot: the project list (or gh's config) may have changed while it waited; a refusal
       // gives this call's budget back
-      try { check(); } catch (e) { const i = calls.indexOf(t); if (i >= 0) calls.splice(i, 1); throw e; }
-      if (!told) { told = true; o.log?.(`gh: ${o.path}`); }
+      try { check(); } catch (e) { const i = t === undefined ? -1 : calls.indexOf(t); if (i >= 0) calls.splice(i, 1); throw e; }
+      if (!told.has("")) { told.add(""); o.log?.(`gh: ${o.path}`); }
       try { mkdirSync(o.cwd, { recursive: true, mode: 0o700 }); } catch {}
       // never through a link (a chmod or a cwd that follows one into somebody's folder)
       let own = false;
@@ -489,7 +660,7 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
       try { chmodSync(o.cwd, 0o700); } catch {}
       const isLog = args[0] === "run";
       let p: ReturnType<typeof Bun.spawn>;
-      try { p = Bun.spawn([o.path, ...args], { cwd: o.cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
+      try { p = Bun.spawn([o.path!, ...args], { cwd: o.cwd, env: envUsed, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
       catch (e: any) { throw new GhError(e?.code === "ENOENT" ? "missing" : "failed", e?.code === "ENOENT" ? "gh is not installed for the server" : `gh could not start: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
       let killed: "" | "timeout" | "abort" | "large" = "";
       const kill = (why: typeof killed) => { if (!killed) killed = why; try { p.kill("SIGKILL"); } catch {} };
@@ -508,7 +679,9 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
         if (killed === "large") throw new GhError("failed", "gh's answer was too large");
         if (code !== 0) {
           const why = said(err.text) || `gh exited ${code}`;
-          throw new GhError(ghErrorKind(why), why);
+          const e = new GhError(ghErrorKind(why), why);
+          exitedErrors.add(e);
+          throw e;
         }
         return out.text;
       } finally {
@@ -516,5 +689,69 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
         signal?.removeEventListener("abort", onAbort);
       }
     } finally { give(); }
+  };
+
+  // ---- the Enterprise host gate (Stage 3.4j, D107): a host other than github.com only when gh has a stored login for it
+  /** What `config get -h H user` said, per host: signed in (kept an hour) or not (kept a minute); at most HOSTS_KEPT. */
+  const signed = new Map<string, { ok: boolean; at: number }>();
+  /** First asks in flight, per host: simultaneous calls for a host share one `config get`. */
+  const asking = new Map<string, Promise<boolean>>();
+  /** When the gate asked gh (the last hour): at most hostAsks an hour. */
+  const asks: number[] = [];
+  const hostAsks = o.hostAsksPerHour ?? GH_HOST_ASKS_PER_HOUR, hostsKept = o.hostsKept ?? HOSTS_KEPT;
+  const signedIn = (h: string, signal?: AbortSignal): Promise<boolean> => {
+    const t = now(), had = signed.get(h);
+    if (had && t >= had.at && t - had.at < (had.ok ? HOST_OK_MS : HOST_NO_MS)) return Promise.resolve(had.ok);
+    let p = asking.get(h);
+    if (!p) {
+      // (a host signed in when last asked is asked again outside the budget: see GH_HOST_ASKS_PER_HOUR)
+      if (!had?.ok) {
+        while (asks.length && t - asks[0]! >= 3_600_000) asks.shift();
+        if (asks.length >= hostAsks) return Promise.reject(new GhError("budget", `waiting: at most ${hostAsks} gh sign-in checks an hour`));
+        asks.push(t);
+      }
+      // its own process (a slot while it runs, no budget: a local read), with no github.com token, and BEFORE the call
+      // takes a slot: a gate awaited while holding one could wait forever for the slot it needs. No caller's signal: it
+      // is shared (an abort ends that caller's wait only; the ask ends by itself, 60 s at most)
+      p = (async () => {
+        // signed in: gh names its user there AND hosts.yml has the host (config get falls back to a top-level `user:`).
+        // Not signed in only when gh ran and said so (exit non-zero, or no login); any other failure (a timeout, the
+        // guard, gh missing) is thrown as it is and not remembered
+        let ok: boolean;
+        try { ok = LOGIN.test((await exec(ghArgs.hostUser(h), undefined, envHost, false)).trim()) && ghHostListed(ghConfigDir(envHost), h); }
+        catch (e) { if (!(e instanceof GhError && exitedErrors.has(e))) throw e; ok = false; }
+        signed.delete(h);
+        signed.set(h, { ok, at: now() });
+        // (made-up names never push out a signed-in host: the oldest "not signed in" goes first)
+        while (signed.size > hostsKept) {
+          let drop: string | undefined;
+          for (const [k, v] of signed) if (!v.ok) { drop = k; break; }
+          signed.delete(drop ?? signed.keys().next().value!);
+        }
+        if (ok && !told.has(h)) { told.add(h); o.log?.(`gh: ${o.path} (host ${h} signed in)`); }
+        return ok;
+      })().finally(() => asking.delete(h));
+      asking.set(h, p);
+    }
+    if (!signal) return p;
+    // (an abort stops this call's wait, not the shared ask)
+    let stop = () => {};
+    return Promise.race([p, new Promise<never>((_, reject) => {
+      stop = () => reject(signal.reason);
+      if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+    })]).finally(() => signal.removeEventListener("abort", stop));
+  };
+
+  return async (args, signal) => {
+    if (!allowedGhArgs(args)) throw new GhError("failed", "refused: not an allowed gh call");
+    // before the budget and any spawn: no gh while a project holds what it depends on (Stage 3.4z)
+    check();
+    if (!o.path) throw new GhError("missing", "gh is not installed for the server (or PIAYN_GH is not an executable file)");
+    signal?.throwIfAborted();
+    // an Enterprise host: only one gh has a stored login for (before the budget and the call's own slot)
+    const h = argvHost(args);
+    if (h !== undefined && !isHost(h)) throw new GhError("failed", "refused: not an allowed gh call");
+    if (h !== undefined && !(await signedIn(h, signal))) throw new GhError("host", `gh is not signed in to ${h}`, undefined, h);
+    return exec(args, signal, h !== undefined || args[0] === "config" ? envHost : env, true);
   };
 }

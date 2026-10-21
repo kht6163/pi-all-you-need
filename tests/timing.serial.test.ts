@@ -58,7 +58,7 @@ describe("Stage 3.3j (PR watch: what GitHub says, read; src/pr-watch.ts, src/git
   test("every regular expression over GitHub's text stays linear on 1e6-character adversarial inputs (well under 100 ms each)", async () => {
     const { quoted, attribute, clip, oneLine } = await import("../src/fence.ts");
     const { mentionsAgent, cleanLog, logText, tailSafe, checkOf, composeReport } = await import("../src/pr-watch.ts");
-    const { parsePr, parseRepo, isBranch, allowedGhArgs, ghErrorKind, sensitiveHostPaths, unsafeProject } = await import("../src/github.ts");
+    const { parsePr, parseRemote, prUrlParts, isHost, argvHost, isBranch, allowedGhArgs, ghErrorKind, sensitiveHostPaths, unsafeProject } = await import("../src/github.ts");
     const N = 1e6;
     const inputs: [string, string][] = [
       ["blanks", " ".repeat(N)], ["newlines", "\n".repeat(N)], ["lt+blanks", "<" + " ".repeat(N)], ["backticks", "`".repeat(N)], ["fences", "```".repeat(N / 3)],
@@ -69,8 +69,12 @@ describe("Stage 3.3j (PR watch: what GitHub says, read; src/pr-watch.ts, src/git
     const fns: [string, (s: string) => unknown][] = [
       ["quoted", (s) => quoted(s, 200)], ["attribute", (s) => attribute(s)], ["clip", (s) => clip(s, 1500)], ["oneLine", (s) => oneLine(s, 200)],
       ["mentionsAgent", mentionsAgent], ["cleanLog", cleanLog], ["logText", (s) => logText(s)], ["tailSafe", (s) => tailSafe(s, 3000)],
-      ["checkOf", (s) => checkOf({ status: "COMPLETED", conclusion: "FAILURE", name: s, detailsUrl: s })], ["parsePr", parsePr], ["parseRepo", parseRepo],
+      ["checkOf", (s) => checkOf({ status: "COMPLETED", conclusion: "FAILURE", name: s, detailsUrl: s })], ["parsePr", parsePr],
       ["isBranch", isBranch], ["allowedGhArgs", (s) => allowedGhArgs(["api", s])], ["ghErrorKind", ghErrorKind],
+      // Stage 3.4j: Enterprise hosts (remotes, addresses, a 1e6-character --hostname / --repo value)
+      ["parseRemote", parseRemote], ["parseRemote https", (s) => parseRemote(`https://${s}/o/n`)], ["parseRemote scp", (s) => parseRemote(`git@${s}:o/n`)], ["parsePr host", (s) => parsePr(`${s}/o/n#1`)],
+      ["prUrlParts", (s) => prUrlParts(`https://${s}/o/n/pull/1`)], ["isHost", isHost], ["allowedGhArgs --hostname", (s) => allowedGhArgs(["api", "--hostname", s, "user", "--jq", ".login"])],
+      ["allowedGhArgs --repo", (s) => allowedGhArgs(["pr", "view", "1", "--repo", `${s}/o/n`, "--json", "x"])], ["argvHost", (s) => argvHost(["pr", "view", "1", "--repo", `${s}/o/n`])],
       // Stage 3.4z: the unsafe-project guard (the server's D-Bus / tmux variables; a project's name)
       ["sensitiveHostPaths", (s) => sensitiveHostPaths({ home: "/nonexistent-h", envs: [{ DBUS_SESSION_BUS_ADDRESS: s, TMUX: s, GH_CONFIG_DIR: s }], binaries: [] })],
       ["unsafeProject", (s) => unsafeProject([{ path: "/nonexistent-p", name: s }], [{ path: "/nonexistent-p/x", what: "w" }])],

@@ -771,9 +771,9 @@
     "note.prw_stopped": "已停止监视 PR #{number}。",
     "err.prw_off": "PR 监视已关闭。请在设置 > 扩展中打开。",
     "err.prw_subagent": "此会话在为另一个会话工作(子代理或团队成员)。那个会话可以监视 PR。",
-    "err.prw_bad_pr": "请给出 PR 编号、owner/name#12 或它的 github.com 地址。",
+    "err.prw_bad_pr": "请给出 PR 编号、owner/name#12、host/owner/name#12 或 PR 地址。",
     "err.prw_not_session_repo": "该 PR 不在此会话的仓库中。",
-    "err.prw_no_remote": "此会话的文件夹没有 github.com 远程(origin 或 upstream)。",
+    "err.prw_no_remote": "此会话的文件夹没有位于 github.com 或服务器 gh 已登录的主机上的 GitHub 远程(origin 或 upstream)。",
     "err.prw_no_pr": "没有找到打开的 PR。请先打开一个,或给出编号。",
     "err.prw_ambiguous": "此分支有多个打开的 PR。请给出编号。",
     "err.prw_not_open": "该 PR 已不再打开(已合并或已关闭)。",
@@ -788,6 +788,7 @@
     "err.gh_unsafe_project": "项目“{project}”的文件夹包含服务器或 gh 使用的文件,因此不会运行 gh。请将该项目从列表中移除(文件夹不会被删除),然后检查 gh 的 config.yml、hosts.yml 和 gh 程序。如果该项目包含 gh 自身所在的文件夹,在服务器重启之前不会运行 gh。",
     "err.gh_unsafe_config": "gh 的 config.yml 或 hosts.yml 设置了 http_unix_socket(或无法检查),因此不会运行 gh。请删除该设置。",
     "err.gh_changed": "服务器启动后 gh 程序发生了变化,因此不会运行 gh。请检查后重启服务器。",
+    "err.prw_host_signed_out": "服务器的 gh 未登录 {host}。请在服务器上运行 gh auth login --hostname {host},然后重试。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

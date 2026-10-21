@@ -1,6 +1,7 @@
 // PR watch (Stage 3.3j, src/pr-watch.ts, src/github.ts, src/fence.ts quoted / attribute / clip; D100, D101), without a
 // server and without GitHub:
-// - names: parseRepo (github.com only), parsePr, isBranch, LOGIN, sameRepo;
+// - names: parseRemote (github.com and Enterprise hosts, Stage 3.4j; spoofed hosts parse to the real host), parsePr,
+//   prUrlParts, isHost, isBranch, LOGIN, sameRepo / sameRef;
 // - the read-only allowlist: ghArgs' exact argv, allowedGhArgs refusing every write and any argv ghArgs does not build;
 //   ghEnv (no GH_HOST / GH_REPO / GH_DEBUG / pager / browser / the server's GIT_*, fixed settings); the runner (refused
 //   argv never spawned, gh missing, stderr classified and masked, a too large answer refused, the hourly budget, two at a
@@ -25,12 +26,12 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { attribute, clip, oneLine, quoted, unfence } from "../src/fence.ts";
-import { allowedGhArgs, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghPath, holds, isBranch, LOGIN, parsePr, parseRepo, sameRepo, sensitiveHostPaths, unsafeError, unsafeProject, type Gh, type GuardedProject } from "../src/github.ts";
+import { allowedGhArgs, argvHost, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghHostListed, ghPath, holds, isBranch, isHost, LOGIN, parsePr, parseRemote, prUrl, prUrlParts, refName, sameRef, sameRepo, sensitiveHostPaths, unsafeError, unsafeProject, type Gh, type GuardedProject } from "../src/github.ts";
 import { SessionFailed, StorageRequestError } from "@earendil-works/pi-durable";
 import { maskAll, registerSecret } from "../src/mask.ts";
 import {
   checkOf, cleanLog, composeReport, createPrWatch, describeWatch, FOREIGN_LOG, headSafe, logText, MAX_SENT, MAX_WATCHES, mentionsAgent, PR_WATCH_EXTENSION, PR_WATCH_PREFIX, PR_WATCH_TASK,
-  prWatchField, PrWatchDoc, PrWatchRefused, PR_WATCH_TIMING, refusalOf, safeLine, shortTiming, tailSafe, type Look, type PrWatch,
+  prWatchField, PrWatchDoc, PrWatchRefused, PR_WATCH_TIMING, refusalOf, safeLine, shortTiming, tailSafe, type Look, type PrWatch, type SessionRemotes,
 } from "../src/pr-watch.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
@@ -52,23 +53,61 @@ async function until<T>(f: () => Promise<T | undefined | false> | T | undefined 
 }
 
 describe("names and the fence's inline helpers", () => {
-  test("parseRepo: github.com remotes only; parsePr; isBranch; LOGIN; sameRepo", () => {
+  test("parseRemote: github.com and Enterprise hosts (spoofs parse to the real host); parsePr; prUrlParts; isHost; isBranch; LOGIN; sameRepo / sameRef", () => {
+    const G = (repo: string) => ({ repo }), E = (host: string, repo: string) => ({ host, repo });
     for (const [s, want] of [
-      ["https://github.com/o/n", "o/n"], ["https://github.com/o/n.git", "o/n"], ["https://github.com/O-1/n.x/pulls", "O-1/n.x"], ["git@github.com:o/n.git", "o/n"],
-      ["ssh://git@github.com/o/n.git", "o/n"], ["https://x-access-token:abc@github.com/o/n.git", "o/n"], ["https://u@github.com/o/n", "o/n"], ["https://u@evil.example/github.com/o/n", undefined], ["  https://github.com/o/n/  ", "o/n"], ["https://gitlab.com/o/n", undefined], ["git@evil.example:o/n.git", undefined],
+      // github.com, as 3.3j's parseRepo read it
+      ["https://github.com/o/n", G("o/n")], ["https://github.com/o/n.git", G("o/n")], ["https://github.com/O-1/n.x/pulls", G("O-1/n.x")], ["git@github.com:o/n.git", G("o/n")],
+      ["ssh://git@github.com/o/n.git", G("o/n")], ["https://x-access-token:abc@github.com/o/n.git", G("o/n")], ["https://u@github.com/o/n", G("o/n")], ["  https://github.com/o/n/  ", G("o/n")],
+      ["https://www.github.com/o/n", G("o/n")], ["ssh://git@ssh.github.com:443/o/n.git", G("o/n")], ["git@ssh.github.com:o/n.git", G("o/n")], ["https://GitHub.COM/o/n", G("o/n")],
       ["https://github.com/../n", undefined], ["https://github.com/o/..", undefined], ["https://github.com/-o/n", undefined], ["o/n", undefined], ["", undefined],
       ["http://github.com/o/n", undefined], [`https://github.com/o/${"n".repeat(101)}`, undefined],
-    ] as [string, string | undefined][]) expect([s, parseRepo(s)]).toEqual([s, want]);
+      // Enterprise hosts (Stage 3.4j): lowercase; the ssh port dropped; the userinfo dropped
+      ["https://ghe.example.com/o/n.git", E("ghe.example.com", "o/n")], ["git@ghe.example.com:o/n.git", E("ghe.example.com", "o/n")], ["ssh://git@ghe.example.com:2222/o/n.git", E("ghe.example.com", "o/n")],
+      ["https://GHE.Example.COM/o/n", E("ghe.example.com", "o/n")], ["https://tok@ghe.example.com/o/n", E("ghe.example.com", "o/n")], ["https://gitlab.com/o/n", E("gitlab.com", "o/n")],
+      ["git@evil.example:o/n.git", E("evil.example", "o/n")], ["https://acme.ghe.com/o/n", E("acme.ghe.com", "o/n")],
+      // (second review) https's own port is dropped (the plan refuses the others)
+      ["https://ghe.example.com:443/o/n.git", E("ghe.example.com", "o/n")], ["https://github.com:443/o/n", G("o/n")], ["https://u@ghe.example.com:443/o/n", E("ghe.example.com", "o/n")],
+      ["https://ghe.example.com:4430/o/n", undefined], ["https://ghe.example.com:443:443/o/n", undefined], ["https://ghe.example.com:/o/n", undefined],
+      // spoofs: what the host string says, not what it looks like (the runner's gate refuses a host gh has no login for)
+      ["https://github.com.evil.example/o/n", E("github.com.evil.example", "o/n")], ["https://github.com@evil.example/o/n", E("evil.example", "o/n")],
+      ["https://u@evil.example/github.com/o/n", E("evil.example", "github.com/o")], ["git@github.com.evil.example:o/n.git", E("github.com.evil.example", "o/n")],
+      // refused: a port in an https address, IPs, http / git / file, an ssh alias, *.github.com, odd names
+      ["https://ghe.example.com:8443/o/n", undefined], ["https://10.0.0.1/o/n", undefined], ["https://[::1]/o/n", undefined], ["http://ghe.example.com/o/n", undefined],
+      ["git://ghe.example.com/o/n", undefined], ["file:///srv/o/n", undefined], ["git@work:o/n.git", undefined], ["git@github.com-work:o/n.git", undefined],
+      ["https://api.github.com/o/n", undefined], ["https://gist.github.com/o/n", undefined], ["https://x.githubusercontent.com/o/n", undefined], ["https://ghe.example.com./o/n", undefined],
+      ["https://ghe..example.com/o/n", undefined], ["https://-x.example.com/o/n", undefined], ["https://a@b@ghe.example.com/o/n", undefined], ["https://ghe.example.c0m/o/n", undefined],
+    ] as [string, any][]) expect([s, parseRemote(s)]).toEqual([s, want]);
     for (const [s, want] of [
       ["12", { number: 12 }], ["#12", { number: 12 }], [" 7 ", { number: 7 }], ["o/n#12", { repo: "o/n", number: 12 }], ["https://github.com/o/n/pull/12", { repo: "o/n", number: 12 }],
-      ["https://github.com/o/n/pull/12/files#x", { repo: "o/n", number: 12 }], ["0", undefined], ["1234567890", undefined], ["feat-x", undefined], ["https://gitlab.com/o/n/pull/1", undefined],
+      ["https://github.com/o/n/pull/12/files#x", { repo: "o/n", number: 12 }], ["0", undefined], ["1234567890", undefined], ["feat-x", undefined],
       ["o/n/x#1", undefined], ["../n#1", undefined], ["", undefined],
+      // Stage 3.4j: a host in the address or before o/n (github.com: none)
+      ["https://ghe.example.com/o/n/pull/3", { host: "ghe.example.com", repo: "o/n", number: 3 }], ["ghe.example.com/o/n#3", { host: "ghe.example.com", repo: "o/n", number: 3 }],
+      ["GHE.example.com/o/n#3", { host: "ghe.example.com", repo: "o/n", number: 3 }], ["github.com/o/n#3", { repo: "o/n", number: 3 }], ["https://www.github.com/o/n/pull/3", { repo: "o/n", number: 3 }],
+      ["https://gitlab.com/o/n/pull/1", { host: "gitlab.com", repo: "o/n", number: 1 }], ["https://ghe.example.com:8443/o/n/pull/3", undefined], ["https://u@ghe.example.com/o/n/pull/3", undefined],
+      ["https://api.github.com/o/n/pull/3", undefined], ["work/o/n#3", undefined],
+      ["https://ghe.example.com:443/o/n/pull/3", { host: "ghe.example.com", repo: "o/n", number: 3 }], ["https://github.com:443/o/n/pull/3", { repo: "o/n", number: 3 }], ["https://ghe.example.com:4430/o/n/pull/3", undefined],
     ] as [string, any][]) expect([s, parsePr(s)]).toEqual([s, want]);
+    // gh's exact PR address, in parts (nothing after the number; lowercase host)
+    for (const [u, want] of [
+      ["https://github.com/o/n/pull/12", { repo: "o/n", number: 12 }], ["https://ghe.example.com/o/n/pull/12", { host: "ghe.example.com", repo: "o/n", number: 12 }],
+      ["https://github.com/o/n/pull/12/files", undefined], ["https://github.com/o/n/pull/12?x", undefined], ["http://github.com/o/n/pull/12", undefined], ["https://GHE.example.com/o/n/pull/1", undefined],
+      ["https://www.github.com/o/n/pull/1", undefined], ["https://ghe.example.com:8443/o/n/pull/1", undefined], ["https://github.com/../n/pull/1", undefined], ["https://github.com/o/n/pull/0", undefined],
+      ["javascript:alert(1)", undefined], [12, undefined], [`https://github.com/o/n/pull/1${"0".repeat(700)}`, undefined],
+    ] as [unknown, any][]) expect([u, prUrlParts(u)]).toEqual([u, want]);
+    expect([isHost("ghe.example.com"), isHost("github.com"), isHost("api.github.com"), isHost("x.githubusercontent.com"), isHost("GHE.example.com"), isHost("ghe"), isHost("10.0.0.1"), isHost("h:1"), isHost(`${"a".repeat(250)}.com`)])
+      .toEqual([true, false, false, false, false, false, false, false, false]);
+    expect([prUrl("o/n", 3), prUrl({ repo: "o/n" }, 3), prUrl({ host: "ghe.example.com", repo: "o/n" }, 3), refName({ repo: "o/n" }), refName({ host: "ghe.example.com", repo: "o/n" })])
+      .toEqual(["https://github.com/o/n/pull/3", "https://github.com/o/n/pull/3", "https://ghe.example.com/o/n/pull/3", "o/n", "ghe.example.com/o/n"]);
+    // the same o/n on github.com and on an Enterprise host are two repositories
+    expect([sameRef({ repo: "O/N" }, { repo: "o/n" }), sameRef({ repo: "o/n" }, { host: "ghe.example.com", repo: "o/n" }), sameRef({ host: "ghe.example.com", repo: "o/n" }, { host: "ghe.example.com", repo: "O/n" }),
+      sameRef({ host: "github.com", repo: "o/n" }, { repo: "o/n" }), sameRef({ host: "a.example.com", repo: "o/n" }, { host: "b.example.com", repo: "o/n" })]).toEqual([true, false, true, true, false]);
     for (const [b, ok] of [["feat-x", true], ["release@2024", true], ["über", true], ["a/b", true], ["-x", false], ["a..b", false], ["x.lock", false], ["a/", false], [".a", false],
       ["a b", false], ['a"b', false], ["a~b", false], ["a:b", false], ["a[b", false], ["@", false], ["a​b", false], ["x".repeat(256), false], ["", false]] as [string, boolean][]) {
       expect([b, isBranch(b)]).toEqual([b, ok]);
     }
-    expect(["alice", "a-b", "x1"].every((l) => LOGIN.test(l)) && !["a/b", "bot[bot]", "-a", "a.b", ""].some((l) => LOGIN.test(l))).toBe(true);
+    expect(["alice", "a-b", "x1", "octo_acme", "a_b-c"].every((l) => LOGIN.test(l)) && !["a/b", "bot[bot]", "-a", "_a", "a.b", "a?b", ""].some((l) => LOGIN.test(l))).toBe(true);
     expect([sameRepo("O/N", "o/n"), sameRepo("o/n", "o/m"), sameRepo(undefined, "o/n")]).toEqual([true, false, false]);
   });
 
@@ -117,15 +156,68 @@ describe("the read-only allowlist and the runner", () => {
       .toEqual([true, true, true, true, true, true, true, true]);
   });
 
+  test("Stage 3.4j: an Enterprise host's argv names it once (--hostname right after api, --repo H/o/n); config get -h H user only; github.com's argv unchanged; argvHost", () => {
+    const H = "ghe.example.com", r = { host: H, repo: "o/n" };
+    const shapes = [
+      ghArgs.repo(r), ghArgs.viewer(H), ghArgs.prByBranch(r, "feat/x"), ghArgs.prView(r, 7), ghArgs.lineComments(r, 7, "2026-10-21T01:02:03.456Z"),
+      ghArgs.permission(r, "octo_acme"), ghArgs.jobLog(r, "123"), ghArgs.hostUser(H),
+    ];
+    expect(shapes).toEqual([
+      ["api", "--hostname", H, "repos/o/n"], ["api", "--hostname", H, "user", "--jq", ".login"],
+      ["pr", "list", "--repo", `${H}/o/n`, "--head=feat/x", "--state", "open", "--json", "number,url,headRepositoryOwner", "--limit", "5"],
+      ["pr", "view", "7", "--repo", `${H}/o/n`, "--json", "number,url,title,author,state,headRefName,headRefOid,baseRefName,isCrossRepository,headRepository,headRepositoryOwner,mergeable,statusCheckRollup,comments,reviews"],
+      ["api", "--hostname", H, "repos/o/n/pulls/7/comments?per_page=100&sort=created&direction=desc&since=2026-10-21T01%3A02%3A03.456Z"],
+      ["api", "--hostname", H, "repos/o/n/collaborators/octo_acme/permission"], ["run", "view", "--job", "123", "--log-failed", "--repo", `${H}/o/n`],
+      ["config", "get", "-h", H, "user"],
+    ]);
+    for (const a of shapes) expect([a, allowedGhArgs(a)]).toEqual([a, true]);
+    expect(shapes.map(argvHost)).toEqual([H, H, H, H, H, H, H, undefined]); // (config get: a local read)
+    // fail closed: whatever stands in a host's place is returned as it is (the runner refuses one that is not a host)
+    expect([argvHost(["api", "--hostname", "Evil:1", "user"]), argvHost(["pr", "view", "1", "--repo", "github.com/o/n"]), argvHost(["run", "view", "--repo", "x/o/n"]), argvHost(["pr", "view", "1", "--repo", "o/n"])])
+      .toEqual(["Evil:1", "github.com", "x", undefined]);
+    // github.com: no host anywhere, whichever way it is named (one canonical form per call)
+    for (const g of [{ repo: "o/n" }, { host: "github.com", repo: "o/n" }, "o/n"]) {
+      expect([ghArgs.repo(g), ghArgs.prView(g, 7).slice(3, 5), ghArgs.jobLog(g, "1").slice(-2)]).toEqual([["api", "repos/o/n"], ["--repo", "o/n"], ["--repo", "o/n"]]);
+    }
+    expect([ghArgs.viewer(), ghArgs.viewer("github.com"), argvHost(ghArgs.repo("o/n")), argvHost(ghArgs.prView("o/n", 1))]).toEqual([["api", "user", "--jq", ".login"], ["api", "user", "--jq", ".login"], undefined, undefined]);
+    const throws = (f: () => unknown) => { try { f(); return false; } catch (e) { return e instanceof GhError; } };
+    expect([throws(() => ghArgs.hostUser("github.com")), throws(() => ghArgs.hostUser("GHE.example.com")), throws(() => ghArgs.repo({ host: "evil:1", repo: "o/n" })), throws(() => ghArgs.viewer("x.github.com")), throws(() => ghArgs.prView({ host: "-x.example.com", repo: "o/n" }, 1))])
+      .toEqual([true, true, true, true, true]);
+    const refused = [
+      // the gate's read: only the `user` key, only of a host, only `get`
+      ["config", "get", "-h", H, "oauth_token"], ["config", "get", "user"], ["config", "get", "-h", "github.com", "user"], ["config", "get", "-h", "GHE.example.com", "user"],
+      ["config", "get", "-h", `${H}:8443`, "user"], ["config", "set", "-h", H, "user", "x"], ["config", "list"], ["config", "get", "--host", H, "user"], ["config", "get", "-h", H, "user", "x"],
+      // --hostname: only right after api, once, an Enterprise host (never github.com, a port, uppercase, an IP)
+      ["api", "repos/o/n", "--hostname", H], ["api", "--hostname", H, "--hostname", H, "repos/o/n"], ["api", "--hostname", "github.com", "repos/o/n"], ["api", "--hostname", `${H}:8443`, "repos/o/n"],
+      ["api", "--hostname", "GHE.example.com", "repos/o/n"], ["api", "--hostname", "10.0.0.1", "repos/o/n"], ["api", "--hostname", H, "user"], ["api", "--hostname", H, "graphql"], ["api", `--hostname=${H}`, "repos/o/n"],
+      ["api", "--hostname", H, "-X", "POST", "repos/o/n"], ["api", "--hostname", H, "repos/o/n", "-f", "x=1"], ["api", "--hostname", "api.github.com", "user", "--jq", ".login"],
+      // --repo: o/n or H/o/n, never github.com/o/n, a port, -R, --repo=
+      ["pr", "view", "7", "--repo", "github.com/o/n", "--json", "number"], ["pr", "view", "7", "--repo", `${H}:8443/o/n`, "--json", "number"], ["pr", "view", "7", "-R", `${H}/o/n`, "--json", "number"],
+      ["pr", "list", "--repo", `${H}/o/n/x`, "--head=feat", "--state", "open", "--json", "number,url,headRepositoryOwner", "--limit", "5"],
+      ["pr", "list", `--repo=${H}/o/n`, "--head=feat", "--state", "open", "--json", "number,url,headRepositoryOwner", "--limit", "5"],
+      ["run", "view", "--job", "1", "--log-failed", "--repo", "github.com/o/n"], ["run", "view", "--job", "1", "--log-failed", "--repo", "evil/o/n"],
+      ["run", "view", "--job", "1", "--log-failed", "--repo", "x.github.com/o/n"],
+    ];
+    for (const a of refused) expect([a, allowedGhArgs(a)]).toEqual([a, false]);
+  });
+
   test("ghEnv: only the allowed variables of the server, then fixed settings (no host, repository, debug, pager, browser or git from the server)", () => {
     const env = ghEnv({ PATH: "/bin", HOME: "/h", LANG: "C", LC_ALL: "C.UTF-8", XDG_RUNTIME_DIR: "/run/u", DBUS_SESSION_BUS_ADDRESS: "unix:x", GH_CONFIG_DIR: "/c", GH_TOKEN: "t1", GITHUB_TOKEN: "t2",
       GH_HOST: "evil.example", GH_REPO: "x/y", GH_ENTERPRISE_TOKEN: "e", GH_DEBUG: "api", GH_PAGER: "less", BROWSER: "x", GIT_DIR: "/p/.git", GIT_CONFIG_GLOBAL: "/x", PIAYN_HOME: "/p", SECRET_X: "s" });
     expect(Object.keys(env).filter((k) => !/^(GH_(PROMPT_DISABLED|NO_UPDATE_NOTIFIER|NO_EXTENSION_UPDATE_NOTIFIER|SPINNER_DISABLED|PAGER)|PAGER|NO_COLOR|CLICOLOR|GIT_TERMINAL_PROMPT|GIT_CONFIG_(NOSYSTEM|COUNT|KEY_\d|VALUE_\d)|GIT_DIR|GIT_CEILING_DIRECTORIES)$/.test(k)).sort())
-      .toEqual(["DBUS_SESSION_BUS_ADDRESS", "GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN", "HOME", "LANG", "LC_ALL", "PATH", "XDG_RUNTIME_DIR"]);
+      .toEqual(["DBUS_SESSION_BUS_ADDRESS", "GH_CONFIG_DIR", "GH_HOST", "GH_TOKEN", "GITHUB_TOKEN", "HOME", "LANG", "LC_ALL", "PATH", "XDG_RUNTIME_DIR"]);
+    // (Stage 3.4j review: gh's default host pinned to github.com, never the server's GH_HOST)
+    expect(env.GH_HOST).toBe("github.com");
     expect([env.GIT_DIR, env.GIT_CEILING_DIRECTORIES]).toEqual(["/nonexistent/piayn-gh.git", "/"]);
     expect([env.GH_PAGER, env.GH_PROMPT_DISABLED, env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_VALUE_0, env.GIT_CONFIG_KEY_2, env.GIT_CONFIG_VALUE_2]).toEqual(["cat", "1", "core.fsmonitor", "false", "core.sshCommand", "/bin/false"]);
     expect([ghErrorKind("To get started with GitHub CLI, please run:  gh auth login"), ghErrorKind("HTTP 404: Not Found"), ghErrorKind("API rate limit exceeded"), ghErrorKind("boom")])
       .toEqual(["signed_out", "not_found", "rate_limited", "failed"]);
+    // Stage 3.4j: an Enterprise host gets no github.com token; neither form ever has an Enterprise token, GH_HOST or GH_REPO
+    const from = { PATH: "/bin", GH_TOKEN: "t1", GITHUB_TOKEN: "t2", GH_ENTERPRISE_TOKEN: "e1", GITHUB_ENTERPRISE_TOKEN: "e2", GH_HOST: "evil.example", GH_REPO: "x/y", GH_CONFIG_DIR: "/c" };
+    const gh = ghEnv(from), ghe = ghEnv(from, "ghe.example.com"), same = ghEnv(from, "github.com");
+    expect([gh.GH_TOKEN, gh.GITHUB_TOKEN, ghe.GH_TOKEN, ghe.GITHUB_TOKEN, ghe.GH_CONFIG_DIR, same.GH_TOKEN]).toEqual(["t1", "t2", undefined, undefined, "/c", "t1"]);
+    for (const e of [gh, ghe]) for (const k of ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_REPO"]) expect([k, k in e]).toEqual([k, false]);
+    expect([gh.GH_HOST, ghe.GH_HOST]).toEqual(["github.com", "github.com"]);
   });
 
   test("the runner: refused argv never spawned; missing gh; stderr classified and masked; too large refused; the budget; two at a time; abort kills", async () => {
@@ -327,6 +419,101 @@ describe("the read-only allowlist and the runner", () => {
     ]);
     expect(logs.filter((l) => !l.startsWith(`gh: ${ghBin}`)).join("\n")).not.toMatch(new RegExp(`${dir}|s\\.sock`)); // (the runner names gh's own file once)
   });
+
+  test("Stage 3.4j: the Enterprise host gate: config get first (no token, no budget), not signed in: refused before any spawn of the call; cached (an hour / a minute); two first calls share one ask with two slots", async () => {
+    const dir = join(tmp, "gate");
+    mkdirSync(dir, { recursive: true });
+    const record = join(dir, "argv.log"), H = "ghe.example.com", H2 = "ghe2.example.com";
+    const gh0 = join(dir, "gh");
+    // records every call (its argv and whether a github.com token came with it); the API answers slowly enough that two
+    // calls overlap; `config get -h H user` answers from host-H (gh's own "could not find key" otherwise)
+    writeFileSync(gh0, `#!/bin/bash
+printf '%s %s\\n' "\${GH_TOKEN:+tok}\${GITHUB_TOKEN:+tok2}" "$*" >> ${JSON.stringify(record)}
+if [ "$1" = config ]; then
+  if [ -f ${JSON.stringify(dir)}/"host-$4" ]; then cat ${JSON.stringify(dir)}/"host-$4"; exit 0; fi
+  echo 'could not find key "user"' >&2; exit 1
+fi
+sleep 0.2
+printf x
+`);
+    chmodSync(gh0, 0o755);
+    writeFileSync(join(dir, `host-${H}`), "octo_acme\n");
+    // gh's hosts.yml lists the hosts it has a login for (the gate checks it too: config get falls back to a top-level user)
+    const cfgDir = join(dir, "gh-config");
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(join(cfgDir, "hosts.yml"), `github.com:\n    user: me\n${H}:\n    user: octo_acme\n"${"ghe2.example.com"}":\n    user: bob\nghe3.example.com:\n    user: x\n`);
+    const lines = () => (existsSync(record) ? readFileSync(record, "utf8").split("\n").filter(Boolean) : []);
+    const logs: string[] = [];
+    let now = 1_000_000;
+    const FAKE = "ghp_gatefakegatefakegatefakegatefake0123";
+    const gh = createGhRunner({ path: gh0, cwd: join(dir, "cwd"), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GH_TOKEN: FAKE, GITHUB_TOKEN: FAKE, GH_CONFIG_DIR: cfgDir }, home: join(dir, "home"), projects: () => [], hostEnv: {},
+      perHour: 3, concurrency: 2, now: () => now, log: (l) => logs.push(l) });
+    const r = { host: H, repo: "o/n" };
+    // two first calls at once (two slots): one config get, both done (a gate awaited while holding a slot would hang)
+    const both = await Promise.race([Promise.all([gh(ghArgs.repo(r)), gh(ghArgs.prView(r, 7))]), Bun.sleep(5000).then(() => "hung")]);
+    expect(both).toEqual(["x", "x"]);
+    expect(lines().filter((l) => l.includes("config get")).length).toBe(1);
+    expect(lines()[0]).toBe(` config get -h ${H} user`); // first, without either token
+    expect(lines().slice(1).sort()).toEqual([` api --hostname ${H} repos/o/n`, ` pr view 7 --repo ${H}/o/n --json ${ghArgs.prView(r, 7)[6]}`].sort()); // no token to the Enterprise host
+    // github.com: no gate, the token; the gate's config get took no budget (3 an hour: 2 Enterprise calls + this one)
+    expect(await gh(ghArgs.repo("o/n"))).toBe("x");
+    expect(lines().at(-1)).toBe("toktok2 api repos/o/n");
+    expect(await gh(ghArgs.viewer()).catch((e) => e.kind)).toBe("budget");
+    now += 3_600_001; // (the budget is back; the signed-in answer is an hour old: asked again)
+    // not signed in: refused before the call is spawned and before its budget; the host in the error
+    const n0 = lines().length;
+    const e: any = await gh(ghArgs.repo({ host: H2, repo: "o/n" })).catch((x) => x);
+    expect([e instanceof GhError, e.kind, e.host, e.message]).toEqual([true, "host", H2, `gh is not signed in to ${H2}`]);
+    expect(lines().slice(n0)).toEqual([` config get -h ${H2} user`]);
+    // within the minute: not asked again; after it: asked again (now signed in)
+    expect((await gh(ghArgs.viewer(H2)).catch((x) => x)).kind).toBe("host");
+    expect(lines().length).toBe(n0 + 1);
+    writeFileSync(join(dir, `host-${H2}`), "bob\n");
+    now += 60_001;
+    expect(await gh(ghArgs.viewer(H2))).toBe("x");
+    expect(lines().slice(n0 + 1)).toEqual([` config get -h ${H2} user`, ` api --hostname ${H2} user --jq .login`]);
+    // H was asked again (its hour passed) before this call; within the hour it is not
+    expect(await gh(ghArgs.repo(r))).toBe("x");
+    const asks = lines().filter((l) => l === ` config get -h ${H} user`).length;
+    expect(await gh(ghArgs.repo(r))).toBe("x"); // (within the hour: not asked again)
+    expect(lines().filter((l) => l === ` config get -h ${H} user`).length).toBe(asks);
+    expect(await gh(ghArgs.repo(r)).catch((x) => x.kind)).toBe("budget"); // (3 an hour: the gate's two asks took none)
+    // the log: gh's path once, each host once when signed in; never the login
+    expect(logs).toEqual([`gh: ${gh0}`, `gh: ${gh0} (host ${H} signed in)`, `gh: ${gh0} (host ${H2} signed in)`]);
+    // a host gh says nothing for (an empty answer) is not signed in; github.com never asks
+    writeFileSync(join(dir, "host-ghe3.example.com"), "\n");
+    now += 3_600_001;
+    expect((await gh(ghArgs.repo({ host: "ghe3.example.com", repo: "o/n" })).catch((x) => x)).kind).toBe("host");
+    expect(lines().filter((l) => l.includes("config get -h github.com")).length).toBe(0);
+    // no gh: "missing" (not "host")
+    expect((await createGhRunner({ path: undefined, cwd: join(dir, "cwd"), env: {}, home: join(dir, "home"), projects: () => [], hostEnv: {} })(ghArgs.repo(r)).catch((x) => x)).kind).toBe("missing");
+    // (review) gh names a user for a host hosts.yml does not list (config get's fallback to a top-level `user:`): not signed in
+    writeFileSync(join(dir, "host-ghe4.example.com"), "alice\n");
+    expect(await gh(ghArgs.repo({ host: "ghe4.example.com", repo: "o/n" })).catch((x) => [x.kind, x.host])).toEqual(["host", "ghe4.example.com"]);
+    expect(ghHostListed(cfgDir, "ghe4.example.com")).toBe(false);
+    expect([ghHostListed(cfgDir, H), ghHostListed(cfgDir, "ghe2.example.com"), ghHostListed(cfgDir, "example.com"), ghHostListed(undefined, H), ghHostListed(cfgDir, "github.com")]).toEqual([true, true, false, false, false]);
+    // (review) a failure that is not gh's answer is thrown as it is and not remembered as "not signed in"; the asks are capped
+    const linkCwd = join(dir, "cwd-link");
+    symlinkSync(join(dir, "home"), linkCwd);
+    const capped = createGhRunner({ path: gh0, cwd: linkCwd, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GH_CONFIG_DIR: cfgDir }, home: join(dir, "home2"), projects: () => [], hostEnv: {}, hostAsksPerHour: 2 });
+    const odd: any = await capped(ghArgs.repo(r)).catch((x) => x);
+    expect([odd.kind, odd.message]).toEqual(["failed", "refused: gh's working folder is not a folder of the server's own"]);
+    expect((await capped(ghArgs.repo(r)).catch((x) => x)).kind).toBe("failed"); // (asked again: not cached; the second ask)
+    expect((await capped(ghArgs.repo({ host: "ghe2.example.com", repo: "o/n" })).catch((x) => x)).kind).toBe("budget"); // (two asks an hour)
+    // (second review) made-up hosts use up the asks and fill the cache: a host signed in when last asked is still asked
+    // again after its hour (outside the asks) and never pushed out of the cache by "not signed in" ones
+    let t2 = 5_000_000;
+    const shared = createGhRunner({ path: gh0, cwd: join(dir, "cwd"), env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GH_CONFIG_DIR: cfgDir }, home: join(dir, "home"), projects: () => [], hostEnv: {},
+      hostAsksPerHour: 2, hostsKept: 2, now: () => t2 });
+    const kind = (host: string) => shared(ghArgs.repo({ host, repo: "o/n" })).then((v) => v, (x) => x.kind);
+    const hAsks = () => lines().filter((l) => l === ` config get -h ${H} user`).length;
+    const h0 = hAsks();
+    expect([await kind(H), await kind("junk1.example"), await kind("junk2.example")]).toEqual(["x", "host", "budget"]);
+    t2 += 3_600_001; // (the asks are back; H's answer is an hour old)
+    expect([await kind("junk2.example"), await kind("junk3.example"), await kind("junk4.example")]).toEqual(["host", "host", "budget"]); // (the cache holds 2: H and the newest junk)
+    expect([await kind(H), hAsks() - h0]).toEqual(["x", 2]); // (asked again, no ask left: still runs)
+    expect(await kind("junk5.example")).toBe("budget"); // (a new name still waits)
+  }, 20_000);
 });
 
 describe("what GitHub says, read", () => {
@@ -424,6 +611,10 @@ describe("what GitHub says, read", () => {
     expect(prWatchField({ watch: w })).toEqual({ prWatch: { repo: "o/n", number: 3, url: "https://github.com/o/n/pull/3", title: "T [REDACTED]", branch: "b", status: "watching", by: "agent", sent: 2, max: 10,
       errors: 0, next: 5, createdAt: 1, checks: "pending", note: "waiting [REDACTED]", ignored: 2 } });
     expect([prWatchField(undefined), prWatchField({}), prWatchField({ watch: { ...w, repo: "../x" } }), prWatchField({ watch: { ...w, number: 0 } })]).toEqual([{}, {}, {}, {}]);
+    // Stage 3.4j: an Enterprise watch's address on its host, the host last in the view; a host that is not one: left out
+    expect(prWatchField({ watch: { ...w, host: "ghe.example.com" } }).prWatch).toMatchObject({ url: "https://ghe.example.com/o/n/pull/3", host: "ghe.example.com" });
+    expect(Object.keys(prWatchField({ watch: { ...w, host: "ghe.example.com" } }).prWatch!).at(-1)).toBe("host");
+    expect([prWatchField({ watch: { ...w, host: "evil.example/x" } }), prWatchField({ watch: { ...w, host: "github.com" } }), prWatchField({ watch: { ...w, host: 5 } })]).toEqual([{}, {}, {}]);
     expect(describeWatch(w as any)).toBe('PR #3 “T [REDACTED]” (https://evil.example): watching; checks pending; 2 of 10 messages sent; “waiting [REDACTED]”.');
     expect(describeWatch(undefined)).toBe("No PR is watched in this session.");
     // a token across the 200-character cut of a title, a branch or a note: masked before the cut, never half shown
@@ -447,34 +638,42 @@ describe("what GitHub says, read", () => {
 });
 
 // ---- the task in a bare agent ----
+// (Stage 3.4j: keys are refName — `o/n` on github.com, `H/o/n` on an Enterprise host; an argv naming a host not in
+// `hosts` is refused as the runner's gate refuses it, before it is recorded: no call reaches that host)
 type Fake = {
   prs: Map<string, any>; lists: Map<string, any[]>; lines: Map<string, any[]>; repos: Map<string, any>; perms: Map<string, any>; logs: Map<string, string>;
-  fail: Map<string, GhError>; calls: string[][]; viewer: string;
+  fail: Map<string, GhError>; calls: string[][]; viewer: string; hosts: Set<string>; refusedHosts: string[];
 };
-const fake: Fake = { prs: new Map(), lists: new Map(), lines: new Map(), repos: new Map(), perms: new Map(), logs: new Map(), fail: new Map(), calls: [], viewer: "me" };
+const fake: Fake = { prs: new Map(), lists: new Map(), lines: new Map(), repos: new Map(), perms: new Map(), logs: new Map(), fail: new Map(), calls: [], viewer: "me", hosts: new Set(), refusedHosts: [] };
 const notFound = () => new GhError("not_found", "HTTP 404: Not Found");
 const fakeGh: Gh = async (args) => {
   if (!allowedGhArgs(args)) throw new Error(`not allowed: ${args.join(" ")}`);
+  const h = argvHost(args);
+  if (h !== undefined && !fake.hosts.has(h)) { fake.refusedHosts.push(h); throw new GhError("host", `gh is not signed in to ${h}`, undefined, h); }
   fake.calls.push([...args]);
-  const repo = args[0] === "api" ? /^repos\/([^/?]+\/[^/?]+)/.exec(args[1]!)?.[1] : args[args.indexOf("--repo") + 1];
+  // the argv without its host; api paths keyed by refName (pr / run: their --repo value is refName already)
+  const a = args[0] === "api" && args[1] === "--hostname" ? ["api", ...args.slice(3)] : [...args];
+  const pre = args[0] === "api" && h ? `${h}/` : "";
+  const repo = a[0] === "api" ? (/^repos\/([^/?]+\/[^/?]+)/.exec(a[1]!)?.[1] ? pre + /^repos\/([^/?]+\/[^/?]+)/.exec(a[1]!)![1] : undefined) : a[a.indexOf("--repo") + 1];
   const f = repo ? fake.fail.get(repo) : undefined;
   if (f) throw f;
-  if (args[0] === "api" && args[1] === "user") return fake.viewer;
-  if (args[0] === "pr" && args[1] === "list") return JSON.stringify(fake.lists.get(`${args[3]} ${args[4]!.slice(7)}`) ?? []);
-  if (args[0] === "pr" && args[1] === "view") { const p = fake.prs.get(`${args[4]}#${args[2]}`); if (!p) throw notFound(); return JSON.stringify(p); }
-  if (args[0] === "run") return fake.logs.get(args[3]!) ?? "";
-  let m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/comments\?/.exec(args[1]!);
-  if (m) return JSON.stringify(fake.lines.get(`${m[1]}#${m[2]}`) ?? []);
-  m = /^repos\/[^/]+\/[^/]+\/collaborators\/([^/]+)\/permission$/.exec(args[1]!);
+  if (a[0] === "api" && a[1] === "user") return fake.viewer;
+  if (a[0] === "pr" && a[1] === "list") return JSON.stringify(fake.lists.get(`${a[3]} ${a[4]!.slice(7)}`) ?? []);
+  if (a[0] === "pr" && a[1] === "view") { const p = fake.prs.get(`${a[4]}#${a[2]}`); if (!p) throw notFound(); return JSON.stringify(p); }
+  if (a[0] === "run") return fake.logs.get(a[3]!) ?? "";
+  let m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/comments\?/.exec(a[1]!);
+  if (m) return JSON.stringify(fake.lines.get(`${pre}${m[1]}#${m[2]}`) ?? []);
+  m = /^repos\/[^/]+\/[^/]+\/collaborators\/([^/]+)\/permission$/.exec(a[1]!);
   if (m) return JSON.stringify(fake.perms.get(m[1]!) ?? { permission: "read" });
-  m = /^repos\/([^/]+\/[^/]+)$/.exec(args[1]!);
-  if (m) { const r = fake.repos.get(m[1]!); if (r === null) throw notFound(); return JSON.stringify(r ?? { full_name: m[1], permissions: { push: true } }); }
+  m = /^repos\/([^/]+\/[^/]+)$/.exec(a[1]!);
+  if (m) { const r = fake.repos.get(pre + m[1]!); if (r === null) throw notFound(); return JSON.stringify(r ?? { full_name: m[1], permissions: { push: true } }); }
   throw new Error(`fake gh: ${args.join(" ")}`);
 };
 const iso = (t: number) => new Date(t).toISOString();
+/** A PR's JSON as gh gives it; `repo` is `o/n` (github.com) or `H/o/n` (an Enterprise host, Stage 3.4j). */
 const prJson = (repo: string, n: number, o: Record<string, unknown> = {}) => ({
-  number: n, url: `https://github.com/${repo}/pull/${n}`, title: "Fix the parser", state: "OPEN", headRefName: "feat-x", headRefOid: "aaa1111bbb2222ccc3333", baseRefName: "main",
-  isCrossRepository: false, headRepository: { name: repo.split("/")[1] }, headRepositoryOwner: { login: repo.split("/")[0] }, mergeable: "MERGEABLE",
+  number: n, url: repo.split("/").length === 3 ? `https://${repo}/pull/${n}` : `https://github.com/${repo}/pull/${n}`, title: "Fix the parser", state: "OPEN", headRefName: "feat-x", headRefOid: "aaa1111bbb2222ccc3333", baseRefName: "main",
+  isCrossRepository: false, headRepository: { name: repo.split("/").at(-1) }, headRepositoryOwner: { login: repo.split("/").at(-2) }, mergeable: "MERGEABLE",
   statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }], comments: [], reviews: [], ...o,
 });
 const failing = (sha: string, job = "77") => ({ headRefOid: sha, statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: `https://github.com/o/n/actions/runs/1/job/${job}` }] });
@@ -569,7 +768,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   let agent: Opened, offset = 0, on = true;
   const dir = join(tmp, "agent");
-  const remotes = new Map<string, { remotes: { name: string; repo: string }[]; branch?: string }>();
+  const remotes = new Map<string, SessionRemotes>();
   const changed: string[] = [], logs: string[] = [];
   /** Runs while a start asks for its session's remotes (after its count, before its commit): one session's, once. */
   let midStart: { cid: string; run: () => Promise<void> } | undefined;
@@ -862,6 +1061,79 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await sub.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, sub.id)).parent = { sessionId: String(c.id), kind: "team", name: "x" }; }, ctx);
     expect([await code(start(sub, "8")), (await agent.prWatch!.view(String(sub.id))).prWatchRefused]).toEqual(["409 prw_subagent", "prw_subagent"]);
     expect(await agent.prWatch!.view(String(c2.id))).toEqual({});
+    expect(fake.calls.every((a) => allowedGhArgs(a))).toBe(true);
+  }, 30_000);
+
+  test("Stage 3.4j: an Enterprise remote: watched on its host (every call names it); addresses on another host or on github.com refused; a host gh has no login for (a spoof): 403 prw_host_signed_out, no call to it; gh signed out later: a failed look", async () => {
+    const H = "ghe.example.com", ref = `${H}/o/e1`;
+    fake.hosts.add(H);
+    fake.prs.set(`${ref}#7`, prJson(ref, 7));
+    fake.lists.set(`${ref} feat-x`, [{ number: 7, url: `https://${ref}/pull/7`, headRepositoryOwner: { login: "o" } }]);
+    const onHost = async (repo: string, host: string, extra: { name: string; repo: string; host?: string }[] = []) => {
+      const c: any = await A.createSession(agent, dir);
+      remotes.set(String(c.id), { remotes: [{ name: "origin", repo, host }, ...extra], branch: "feat-x" });
+      return c;
+    };
+    const c = await onHost("o/e1", H, [{ name: "upstream", repo: "o/e1", host: "nologin.example.com" }]);
+    // the same o/e1 on github.com, or on another host, is another repository
+    for (const pr of ["o/e1#7", "https://github.com/o/e1/pull/7", "https://ghe2.example.com/o/e1/pull/7", "ghe2.example.com/o/e1#7"]) expect([pr, await code(start(c, pr))]).toEqual([pr, "400 prw_not_session_repo"]);
+    const r = await start(c); // the branch's
+    expect([r.created, r.watch.host, r.watch.repo, r.watch.head, r.watch.url, r.watch.number]).toEqual([true, H, "o/e1", "o/e1", `https://${H}/o/e1/pull/7`, 7]);
+    for (const pr of [`${H}/o/e1#7`, `https://${H}/o/e1/pull/7`, "7"]) expect([pr, (await start(c, pr)).created]).toEqual([pr, false]);
+    await until(async () => (await watch(c))?.checks === "passed", 10_000, "the first look");
+    const mine = fake.calls.filter((a) => a.join(" ").includes("o/e1"));
+    expect(mine.length).toBeGreaterThan(3);
+    for (const a of mine) expect([a, argvHost(a)]).toEqual([a, H]);
+    // (review) the `upstream` on a host gh has no login for (it sorts first) was skipped, not a refusal of the start
+    expect(fake.refusedHosts).toContain("nologin.example.com");
+    expect(prWatchField({ watch: await watch(c) }).prWatch).toMatchObject({ repo: "o/e1", number: 7, url: `https://${H}/o/e1/pull/7`, host: H });
+    expect(describeWatch(await watch(c))).toContain(`(https://${H}/o/e1/pull/7)`);
+    // gh signs out of the host: a failed look that says so (the watch goes on until the fail window)
+    fake.hosts.delete(H);
+    await until(async () => (await watch(c))?.note === `gh is not signed in to ${H}`, 10_000, "a refused look");
+    expect((await watch(c))!.status).toBe("watching");
+    expect(logs.some((l) => l === `session ${c.id}: PR watch ${H}/o/e1#7 look failed (1): gh is not signed in to ${H}`)).toBe(true);
+    fake.hosts.add(H);
+    await agent.prWatch!.stop(String(c.id), commit(c));
+    // gh answers about another host or repository: refused (the address must name the host and repository asked)
+    fake.prs.set(`${ref}#8`, { ...prJson(ref, 8), url: "https://github.com/o/e1/pull/8" });
+    expect(await code(start(c, "8"))).toBe("502 prw_gh_failed");
+    fake.lists.set(`${ref} feat-x`, [{ number: 7, url: "https://github.com/o/e1/pull/7", headRepositoryOwner: { login: "o" } }]);
+    // (no PR found: the remote skipped for its host is the refusal then; without it, none found)
+    expect(await code(start(c))).toBe(`403 prw_host_signed_out {"host":"nologin.example.com"}`);
+    remotes.set(String(c.id), { remotes: [{ name: "origin", repo: "o/e1", host: H }], branch: "feat-x" });
+    expect(await code(start(c))).toBe("404 prw_no_pr");
+    // a fork's PR to an upstream on the same host gh's account cannot push to: who gh is is asked on that host
+    const up = `${H}/up/e2`;
+    fake.prs.set(`${up}#3`, prJson(up, 3, { isCrossRepository: true, author: { login: "me" }, headRepository: { name: "e2" }, headRepositoryOwner: { login: "me" } }));
+    fake.repos.set(up, { permissions: { push: false } });
+    const c3 = await onHost("me/e2", H, [{ name: "upstream", repo: "up/e2", host: H }]);
+    const f = await start(c3, "3");
+    expect([f.watch.host, f.watch.repo, f.watch.head, f.watch.unchecked]).toEqual([H, "up/e2", "me/e2", true]);
+    expect(fake.calls.some((a) => a.join(" ") === `api --hostname ${H} user --jq .login`)).toBe(true);
+    await agent.prWatch!.stop(String(c3.id), commit(c3));
+    // a remote on a host gh has no login for — a lookalike of github.com — is never reached: 403 prw_host_signed_out {host}
+    for (const spoof of ["github.com.evil.example", "evil.example"]) {
+      const c2 = await onHost("o/n", spoof);
+      const before = fake.calls.length;
+      for (const pr of [undefined, "3"]) expect(await code(start(c2, pr))).toBe(`403 prw_host_signed_out {"host":"${spoof}"}`);
+      expect([fake.calls.length, fake.refusedHosts.includes(spoof)]).toEqual([before, true]);
+      expect(logs.at(-1)).toBe(`session ${c2.id}: PR watch start refused (prw_host_signed_out: ${spoof})`);
+      expect(await watch(c2)).toBeUndefined();
+    }
+    // (second review) a remote's host that holds a secret value (isHost lets it through): masked in the refusal's
+    // params and message and in the log line, never in clear
+    const label = "prwhostsecret0123456789abcdef", secretHost = `${label}.example`;
+    registerSecret(label, "test");
+    expect(isHost(secretHost)).toBe(true);
+    const c4 = await onHost("o/n", secretHost);
+    const refused: any = await start(c4).catch((x) => x);
+    expect([refused.status, refused.code, refused.params, refused.message]).toEqual([403, "prw_host_signed_out", { host: "[REDACTED].example" }, "gh is not signed in to [REDACTED].example"]);
+    expect(logs.at(-1)).toBe(`session ${c4.id}: PR watch start refused (prw_host_signed_out: [REDACTED].example)`);
+    expect(logs.some((l) => l.includes(label))).toBe(false);
+    const e = refusalOf(new GhError("host", "gh is not signed in to ghe9.example.com", undefined, "ghe9.example.com"));
+    expect([e.status, e.code, e.params, e.message]).toEqual([403, "prw_host_signed_out", { host: "ghe9.example.com" }, "gh is not signed in to ghe9.example.com"]);
+    expect(refusalOf(new GhError("host", "x", undefined, "Not A Host")).code).toBe("prw_gh_failed"); // (only a host that passed isHost is shown)
     expect(fake.calls.every((a) => allowedGhArgs(a))).toBe(true);
   }, 30_000);
 

@@ -770,9 +770,9 @@
     "note.prw_stopped": "Stopped watching PR #{number}.",
     "err.prw_off": "PR watch is off. Turn it on in Settings > Extensions.",
     "err.prw_subagent": "This session works for another session (a subagent or a team member). That session can watch the PR.",
-    "err.prw_bad_pr": "Give the PR's number, owner/name#12, or its github.com address.",
+    "err.prw_bad_pr": "Give the PR's number, owner/name#12, host/owner/name#12, or its address.",
     "err.prw_not_session_repo": "That PR is not in this session's repository.",
-    "err.prw_no_remote": "This session's folder has no github.com remote (origin or upstream).",
+    "err.prw_no_remote": "This session's folder has no GitHub remote (origin or upstream) on github.com or on a host the server's gh is signed in to.",
     "err.prw_no_pr": "No open PR found. Open one first, or give its number.",
     "err.prw_ambiguous": "This branch has more than one open PR. Give its number.",
     "err.prw_not_open": "That PR is not open any more (merged or closed).",
@@ -787,6 +787,7 @@
     "err.gh_unsafe_project": "gh is not run while the folder of project “{project}” holds files the server or gh depends on. Remove that project from the list (its folder is not deleted), then check gh's config.yml, hosts.yml and the gh program. If the project held gh's own folder, gh stays off until the server restarts.",
     "err.gh_unsafe_config": "gh is not run because gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked). Remove that setting.",
     "err.gh_changed": "gh is not run because the gh program changed after the server started. Check it, then restart the server.",
+    "err.prw_host_signed_out": "The server's gh is not signed in to {host}. Run gh auth login --hostname {host} on the server, then try again.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

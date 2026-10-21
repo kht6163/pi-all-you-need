@@ -1250,6 +1250,26 @@
      ]
     },
     {
+     "id": 252,
+     "kind": "piayn.pr-watch-report",
+     "data": {
+      "number": 12,
+      "url": "https://ghe.example.com/o/n/pull/12",
+      "sha": "abc1234",
+      "failed": [],
+      "conflict": false,
+      "remarks": 1,
+      "more": 0
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "[via PR watch] PR #12 “Fix the parser” (https://ghe.example.com/o/n/pull/12) needs attention.",
+       "timestamp": 1760000054000
+      }
+     ]
+    },
+    {
      "id": 160,
      "kind": "piayn.subagent",
      "data": {
@@ -2613,6 +2633,19 @@
     "text": "[via PR watch] x",
     "entryId": 250,
     "at": 1760000053000
+   },
+   {
+    "type": "pr-event",
+    "number": 12,
+    "url": "https://ghe.example.com/o/n/pull/12",
+    "sha": "abc1234",
+    "failed": [],
+    "conflict": false,
+    "remarks": 1,
+    "more": 0,
+    "text": "[via PR watch] PR #12 “Fix the parser” (https://ghe.example.com/o/n/pull/12) needs attention.",
+    "entryId": 252,
+    "at": 1760000054000
    },
    {
     "type": "subagent",
