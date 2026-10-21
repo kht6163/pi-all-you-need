@@ -50,6 +50,7 @@ import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRou
 import { registerScheduleRoutes } from "./features/schedules.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes } from "./features/shell.ts";
+import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
@@ -461,7 +462,7 @@ export async function serve(opts: ServeOptions) {
   let subagentsChanged = (_id: string) => {}; // a session's subagents changed (Stage 3.2h): set once the hubs exist
   let teamsChanged = (_id: string) => {}; // a lead's team changed (Stage 3.3g): set once the hubs exist
   // Estimated prices (Stage 3.4f, src/prices.ts): models.dev's list in data/prices.json (600), fetched after listen
-  const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL });
+  const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL, active: () => extensions.isEnabled(SPEND_EXTENSION) });
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (AGENTS 1c)
   const agent: Agent = await openAgent({
     commands,
@@ -1536,6 +1537,7 @@ export async function serve(opts: ServeOptions) {
   registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
+  const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects }); // spend ledger (Stage 3.4g): /api/spend, /api/sessions/:id/spend
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
   // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
   sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {
@@ -1585,6 +1587,7 @@ export async function serve(opts: ServeOptions) {
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
     // harness, at most 5 s (one may wait for a session lock)
     await Promise.race([agent.settleTitles(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+    await spend.close().catch(() => {}); // (Stage 3.4g) the queued bookings written before the harness closes
     await agent.harness.close(context).catch(() => {});
     // after the harness: a script still running is not decided by this (it resumes in the next process)
     await agent.codemode.close().catch(() => {});
@@ -1836,6 +1839,7 @@ export async function serve(opts: ServeOptions) {
   log(`piayn listening on ${originFor("http", opts.host, opts.port)} (version ${ver.version}${ver.commit ? ` ${ver.commit}` : ""}, auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
 
   prices.start(); // (Stage 3.4f) a first fetch in the background when the table is missing or a day old, then hourly looks
+  void spend.start(); // (Stage 3.4g) read the spend doc and book what the ledger missed, in the background
   let closing = false;
   const shutdown = async (sig: string, code = 0) => {
     if (closing) return;

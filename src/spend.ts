@@ -1,0 +1,569 @@
+/**
+ * Spend ledger (Stage 3.4g, D106; docs/spend.md): how many tokens every conversation used, per server-local day, per
+ * model and per conversation, with the estimated cost where the model's price was known (src/models.ts pricingModels,
+ * Stage 3.4f). Tokens are the primary measure; the cost is an estimate (list prices, not what a subscription pays).
+ *
+ * Source: pi-durable's per-conversation ledger `pi.usage` ({models, tools}: cumulative Usage per "provider/model" and per
+ * tool; every response adds its usage in the commit that records it). It has no time axis, so the ledger follows its
+ * commits (harness.subscribeCommits: the listener only queues) and books each increase on the day it is seen:
+ *   - `counted[cid][key]`: what pi.usage held when last booked (a mirror; the next increase is new - counted). An increase
+ *     goes to `days[today].m[key]` (per model, kept 400 days) and `days[today].c[cid]` (per conversation, kept 35 days).
+ *     A decrease (a retired or reset ledger) never subtracts: counted takes the lower value and later growth counts.
+ *   - Costs in integer micro-dollars (cost.total x 1e6, rounded per cumulative value: no float drift), plus the tokens
+ *     whose increase came with no cost (`unpriced`: an unknown price, or a free model).
+ *   - The first start that counts (`since` is 0: no doc yet, or none whose first scan finished): `since` = now, counted =
+ *     every conversation's ledger as it is, `baseline` = their sum per key (usage from before tracking: nobody's day; the
+ *     "before" row of the All range). Nothing is written while a scan runs, so a stop during that first scan leaves no
+ *     partial `counted` (the next start scans again from the start).
+ *   - Every later start (and the switch turned on again): pi.usage - counted for every conversation goes to today (a
+ *     crash between a response and its count, or usage while the switch was off), logged
+ *     "spend: recovered N tokens from M conversations".
+ *   - A fork's pi.usage starts empty (pi-durable `fork: "initial"`): it counts only its own responses (no double count).
+ *   - A deleted session is a tombstone (its conversation and ledger stay): its rows stay in every total, labelled deleted.
+ * The booked state lives in one session-scope durable doc `piayn.spend` (same sqlite as the sessions: crash recovery
+ * compares counted with pi.usage in one store); this process keeps a mirror and writes the days and conversations it
+ * changed at most once a second (COUNT_AFTER_MS), each write's values copied at one instant (a day's totals and the
+ * conversations' counted always agree in storage). A failed write keeps them owed for the next one. The doc is current
+ * only (session scope): every CHECKPOINT_EVERY deltas a write stores a whole base, which drops the earlier revisions.
+ * Switch: the "spend" extension (order 45, on by default). Off: nothing is booked (counted stays behind, so turning it on
+ * again books the gap on that day), and src/prices.ts neither fetches nor attaches prices (its `active` option).
+ * Views (GET /api/spend, GET /api/sessions/<id>/spend: src/features/spend.ts) read the mirror; a subagent's conversation
+ * (links.ts hiddenLink: meta.parent of any kind but "team") and a conversation a task owns fold into the session they work
+ * for; team members and PiP are sessions of their own.
+ * Nothing here imports src/agent.ts or src/server.ts (the meta doc and the project mapping come in as options).
+ */
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { defineDoc, UsageDoc } from "@earendil-works/pi-durable";
+import { registerExtension } from "./features/extensions.ts";
+import { hiddenLink, linkKind } from "./links.ts";
+
+/** The switch (Settings > Extensions): on by default (counting is local; off: no counting, no prices). */
+export const SPEND_EXTENSION = "spend";
+registerExtension(SPEND_EXTENSION, { order: 45, default: true });
+
+const context = BACKGROUND_CONTEXT;
+
+/** Booked changes are written at most this often (ms; the in-memory totals are exact at once). */
+export const COUNT_AFTER_MS = 1000;
+/** Per-conversation day detail (`days[d].c`) is kept this many days (the 30-day range by session and project). */
+export const KEEP_DETAIL_DAYS = 35;
+/** Day totals per model (`days[d].m`) are kept this many days. */
+export const KEEP_DAYS = 400;
+/** Most rows a view lists; the rest are one "other" row. */
+export const MAX_ROWS = 200;
+/** Most child conversations a session's view lists. */
+export const MAX_CHILDREN = 50;
+/** The ranges GET /api/spend takes (days; 0: everything). */
+export const RANGES = [1, 7, 30, 0] as const;
+export const GROUPS = ["model", "session", "project"] as const;
+export type Group = (typeof GROUPS)[number];
+
+/** [input, output, cacheRead, cacheWrite, costMicro, unpricedTokens]. */
+export type Row = [number, number, number, number, number, number];
+export type DayTotals = { m: Record<string, Row>; c?: Record<string, Row> };
+export type SpendState = {
+  v: 1;
+  /** The first start that counted (ms; 0: never). */
+  since: number;
+  counted: Record<string, Record<string, Row>>;
+  baseline: Record<string, Row>;
+  days: Record<string, DayTotals>;
+  /** Stage 3.4i (token limits). */
+  limits: { daily?: number; sessions: Record<string, number> };
+  settings: { cacheReads?: "count" | "exclude" };
+};
+const initial = (): SpendState => ({ v: 1, since: 0, counted: {}, baseline: {}, days: {}, limits: { sessions: {} }, settings: {} });
+/**
+ * A write after this many deltas stores the whole value (a base): pi-durable drops a current-only doc's earlier revisions
+ * only when a base is written, so without it every write would stay in storage and every load would replay them all.
+ */
+export const CHECKPOINT_EVERY = 32;
+/** One per server home (session scope: no conversation owns it). */
+export const SpendDoc = defineDoc<SpendState>({
+  kind: "piayn.spend",
+  version: 1,
+  scope: "session",
+  initial,
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= CHECKPOINT_EVERY - 1,
+});
+
+const zero = (): Row => [0, 0, 0, 0, 0, 0];
+/** Tokens of a row: input + output + cache read + cache write (pi-ai totalTokens, what the meter shows). */
+export const rowTokens = (r: Row): number => r[0] + r[1] + r[2] + r[3];
+const addRow = (to: Row, r: Row): Row => { for (let i = 0; i < 6; i++) to[i] = to[i]! + r[i]!; return to; };
+const num = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+const int = (x: unknown): number => Math.round(num(x));
+/** Object keys from stored data: never one that would set a prototype. */
+const safeKey = (k: string): boolean => k.length > 0 && k.length <= 300 && k !== "__proto__" && k !== "constructor" && k !== "prototype";
+
+/** The server-local date of `ms` ("YYYY-MM-DD"). */
+export function localDate(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+/** The local date `n` days before `ms`'s (calendar days: daylight saving changes do not skip one). */
+export function daysBefore(ms: number, n: number): string {
+  const d = new Date(ms);
+  return localDate(new Date(d.getFullYear(), d.getMonth(), d.getDate() - n, 12).getTime());
+}
+
+/** pi.usage ({models, tools}) as rows per key ("tool:<name>" for tools); cost in micro-dollars. */
+export function usageRows(usage: any): Record<string, Row> {
+  const out: Record<string, Row> = {};
+  for (const bucket of ["models", "tools"] as const) {
+    const b = usage?.[bucket];
+    if (!b || typeof b !== "object") continue;
+    for (const [k, u] of Object.entries(b as Record<string, any>)) {
+      const key = bucket === "tools" ? `tool:${k}` : k;
+      if (!safeKey(key) || !u || typeof u !== "object") continue;
+      out[key] = [int(u.input), int(u.output), int(u.cacheRead), int(u.cacheWrite), int(num(u.cost?.total) * 1e6), 0];
+    }
+  }
+  return out;
+}
+
+/** What the index keeps of a conversation (from its record and its piayn.meta). */
+type ConvInfo = {
+  /** The conversation whose task owns it (pi-durable owner). */
+  owner?: string;
+  /** The session it works for (meta.parent, a hidden link: a subagent). */
+  parent?: string;
+  /** Its link's name (a subagent's or team member's). */
+  name?: string;
+  team?: true;
+  title?: string;
+  projectId?: string;
+  /** A piayn session (meta.createdAt). */
+  session?: true;
+  deleted?: true;
+  pip?: true;
+};
+
+export type SpendLedgerOptions = {
+  /** The harness (pi-durable Harness: subscribeCommits, commit, snapshot). */
+  harness: any;
+  /** The session meta doc token (src/agent.ts SessionMeta). */
+  meta: any;
+  log: (line: string) => void;
+  now?: () => number;
+  /** The switch (default: always on). */
+  enabled?: () => boolean;
+  countAfterMs?: number;
+};
+
+/** A row in a view: the four counts, tokens, the estimate (micro-dollars) and the tokens at no known price. */
+export type ViewRow = { key: string; input: number; output: number; cacheRead: number; cacheWrite: number; tokens: number; costMicro: number; unpriced: number };
+const viewRow = (key: string, r: Row): ViewRow => ({ key, input: r[0], output: r[1], cacheRead: r[2], cacheWrite: r[3], tokens: rowTokens(r), costMicro: r[4], unpriced: r[5] });
+const totalsOf = (r: Row) => { const { key: _k, ...rest } = viewRow("", r); return rest; };
+
+export type SpendQuery = { days: number; by: Group };
+export type SpendLedger = ReturnType<typeof createSpendLedger>;
+
+export function createSpendLedger(o: SpendLedgerOptions) {
+  const h = o.harness;
+  const now = o.now ?? Date.now;
+  const enabled = o.enabled ?? (() => true);
+  const countAfterMs = o.countAfterMs ?? COUNT_AFTER_MS;
+  const metaKind: string = o.meta?.definition?.kind ?? "piayn.meta";
+
+  let st: SpendState = initial();
+  let phase: "new" | "loading" | "ready" | "closed" = "new";
+  /** A scan runs: the listener only notes which conversations changed (read again before the scan ends). */
+  let syncing = false;
+  const touched = new Set<string>();
+  /** Ledger values in commit order, booked by drain (after a scan; the switch on). */
+  const queue: [string, any][] = [];
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
+  let writeTimer: ReturnType<typeof setTimeout> | undefined;
+  let writing: Promise<void> | undefined;
+  const dirtyDays = new Set<string>(), dirtyCounted = new Set<string>();
+  let dirtyHead = false;
+  let prunedOn = "";
+  const index = new Map<string, ConvInfo>();
+  let loadP: Promise<void> | undefined;
+  /** The first load ended (views say loaded). */
+  let loaded = false;
+  let syncP: Promise<void> | undefined;
+
+  const info = (cid: string): ConvInfo => { let i = index.get(cid); if (!i) index.set(cid, (i = {})); return i; };
+  const noteMeta = (cid: string, m: any) => {
+    const i = info(cid);
+    const keepOwner = i.owner;
+    for (const k of Object.keys(i) as (keyof ConvInfo)[]) delete i[k];
+    if (keepOwner) i.owner = keepOwner;
+    if (!m || typeof m !== "object") return;
+    if (m.createdAt) i.session = true;
+    if (typeof m.title === "string" && m.title) i.title = m.title.slice(0, 200);
+    if (typeof m.projectId === "string") i.projectId = m.projectId;
+    if (m.deletedAt) i.deleted = true;
+    if (m.pip) i.pip = true;
+    const p = m.parent;
+    if (p && typeof p.sessionId === "string") {
+      if (typeof p.name === "string") i.name = p.name.slice(0, 60);
+      if (hiddenLink(p)) i.parent = p.sessionId;
+      else if (linkKind(p) === "team") i.team = true;
+    }
+  };
+  const noteOwner = (cid: string, rec: any) => {
+    const ow = rec?.owner?.conversationId;
+    if (ow !== undefined && ow !== null) info(cid).owner = String(ow);
+  };
+
+  const today = () => localDate(now());
+  const markHead = () => { dirtyHead = true; };
+
+  /** Books `value` (the conversation's pi.usage now; null: retired) against counted, increases to `date`. */
+  const book = (cid: string, value: any, date: string): number => {
+    const prev = st.counted[cid] ?? {};
+    const cur = value ? usageRows(value) : {};
+    const day = (st.days[date] ??= { m: {} });
+    let tokens = 0, booked = false;
+    for (const [key, r] of Object.entries(cur)) {
+      const old = prev[key] ?? zero();
+      const d = zero();
+      for (let i = 0; i < 5; i++) d[i] = Math.max(0, r[i]! - old[i]!);
+      const t = rowTokens(d);
+      if (t > 0 && d[4] === 0) d[5] = t;
+      r[5] = old[5] + d[5]; // counted keeps the unpriced tokens it booked (the session view shows them)
+      if (t > 0 || d[4] > 0) {
+        addRow((day.m[key] ??= zero()), d);
+        addRow(((day.c ??= {})[cid] ??= zero()), d);
+        tokens += t;
+        booked = true;
+      }
+    }
+    // counted takes the new value, also a lower one (a reset never subtracts; growth after it counts)
+    if (Object.keys(cur).length) st.counted[cid] = cur; else delete st.counted[cid];
+    dirtyCounted.add(cid);
+    if (booked) dirtyDays.add(date);
+    if (!Object.keys(day.m).length && !day.c) delete st.days[date];
+    return tokens;
+  };
+
+  /** Drops detail older than KEEP_DETAIL_DAYS and days older than KEEP_DAYS (once a day, from the next booking). */
+  const prune = () => {
+    const t = now();
+    const d = localDate(t);
+    if (prunedOn === d) return;
+    prunedOn = d;
+    const oldDetail = daysBefore(t, KEEP_DETAIL_DAYS), oldDay = daysBefore(t, KEEP_DAYS);
+    for (const [date, v] of Object.entries(st.days)) {
+      if (date < oldDay) { delete st.days[date]; dirtyDays.add(date); }
+      else if (date < oldDetail && v.c) { delete v.c; dirtyDays.add(date); }
+    }
+  };
+
+  const scheduleWrite = () => {
+    if (phase === "closed" || writeTimer || writing) return;
+    writeTimer = setTimeout(() => { writeTimer = undefined; void write(); }, countAfterMs);
+    (writeTimer as any).unref?.();
+  };
+  /**
+   * Writes the changed days and conversations (one commit at a time; a failure keeps them owed). Their values are copied
+   * here, at one instant: a booking that lands while the commit waits its turn marks them again for the next write.
+   * Nothing is written while a scan runs (it writes when it ends; a stop during it leaves the gap to the next start), nor
+   * before the first scan ended (`since` 0: a partial `counted` would turn the rest of the earlier usage into a gap).
+   */
+  const write = async (): Promise<void> => {
+    if (writing) { await writing; return write(); }
+    if (syncing || !st.since) return;
+    if (!dirtyDays.size && !dirtyCounted.size && !dirtyHead) return;
+    const copy = <T>(v: T): T => structuredClone(v);
+    const days = [...dirtyDays].map((date) => [date, st.days[date] && copy(st.days[date])] as const);
+    const cids = [...dirtyCounted].map((cid) => [cid, st.counted[cid] && copy(st.counted[cid])] as const);
+    const head = dirtyHead ? { since: st.since, baseline: copy(st.baseline) } : undefined;
+    dirtyDays.clear(); dirtyCounted.clear(); dirtyHead = false;
+    writing = (async () => {
+      try {
+        await h.commit(async (tx: any) => {
+          const d = await tx.doc(SpendDoc);
+          if (head) { d.v = 1; d.since = head.since; d.baseline = copy(head.baseline); }
+          for (const [date, v] of days) { if (v) d.days[date] = copy(v); else delete d.days[date]; }
+          for (const [cid, v] of cids) { if (v) d.counted[cid] = copy(v); else delete d.counted[cid]; }
+        }, context);
+      } catch (e: any) {
+        for (const [x] of days) dirtyDays.add(x);
+        for (const [x] of cids) dirtyCounted.add(x);
+        if (head) dirtyHead = true;
+        if (phase !== "closed") o.log(`spend: not written (${String(e?.message ?? e).slice(0, 160)}); kept for the next write`);
+      } finally { writing = undefined; }
+    })();
+    await writing;
+    if (dirtyDays.size || dirtyCounted.size || dirtyHead) scheduleWrite();
+  };
+
+  /** Books the queued ledger values in commit order. */
+  const drain = () => {
+    drainTimer = undefined;
+    if (phase !== "ready" || syncing || !queue.length) return;
+    const date = today();
+    prune();
+    for (const [cid, value] of queue.splice(0)) book(cid, value, date);
+    scheduleWrite();
+  };
+
+  const onCommit = (pub: any) => {
+    if (phase === "closed") return;
+    for (const ch of pub?.changes ?? []) {
+      if (ch.type === "conversation") { noteOwner(String(ch.value?.id), ch.value); continue; }
+      if (ch.type !== "document" || ch.conversationId === undefined) continue;
+      const cid = String(ch.conversationId);
+      const kind = ch.record?.kind;
+      if (kind === metaKind) { if (ch.value) noteMeta(cid, ch.value); }
+      else if (kind === UsageDoc.definition.kind) {
+        if (syncing) touched.add(cid);
+        else if (phase === "ready" && enabled()) {
+          queue.push([cid, ch.value]);
+          drainTimer ??= setTimeout(drain, 0);
+        }
+        // not loaded, or switched off: the next scan books it (pi.usage - counted)
+      }
+    }
+  };
+  const unsubscribe: () => void = h.subscribeCommits(onCommit);
+
+  const scanAll = async (each: (rec: any) => Promise<void>) => {
+    let cursor: any;
+    for (;;) {
+      if (phase === "closed") return;
+      const c0 = cursor;
+      const page: any = await h.commit((tx: any) => tx.scanConversations({}, 200, c0), context);
+      for (const rec of page.items as any[]) { if (phase === "closed") return; await each(rec); }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+  };
+
+  /**
+   * Reads every conversation's ledger: the first start that counts takes them as they are (baseline), any later one
+   * books pi.usage - counted on today. Commits seen meanwhile are read again before it ends, so the queue only ever
+   * holds values newer than what it read.
+   */
+  const sync = async (): Promise<void> => {
+    const first = !st.since;
+    syncing = true;
+    touched.clear();
+    queue.length = 0;
+    if (first) st.counted = {};
+    const date = today();
+    let tokens = 0, convs = 0;
+    const take = async (cid: string) => {
+      const usage = await h.snapshot(UsageDoc, Number(cid), context);
+      if (first) {
+        const rows = usageRows(usage);
+        if (Object.keys(rows).length) st.counted[cid] = rows; else delete st.counted[cid];
+        dirtyCounted.add(cid);
+        return;
+      }
+      const t = book(cid, usage ?? null, date);
+      if (t > 0) { tokens += t; convs++; }
+    };
+    try {
+      await scanAll(async (rec) => {
+        const cid = String(rec.id);
+        noteOwner(cid, rec);
+        noteMeta(cid, await h.snapshot(o.meta, rec.id, context));
+        await take(cid);
+      });
+      // closed meanwhile: nothing more (close wrote nothing of this scan; the next start scans again)
+      if (phase === "closed") return;
+      if (first) {
+        st.since = now();
+        st.baseline = {};
+        for (const rows of Object.values(st.counted)) for (const [k, r] of Object.entries(rows)) addRow((st.baseline[k] ??= zero()), r);
+        markHead();
+      }
+      // read again what changed during the scan; the last pass ends with nothing touched, in the same tick as syncing ends
+      while (touched.size) {
+        const ids = [...touched];
+        touched.clear();
+        for (const cid of ids) {
+          const usage = await h.snapshot(UsageDoc, Number(cid), context);
+          const t = book(cid, usage ?? null, date);
+          if (t > 0) { tokens += t; convs++; }
+        }
+      }
+    } finally { syncing = false; }
+    if (phase === "closed") return;
+    if (tokens > 0) o.log(`spend: recovered ${tokens} tokens from ${convs} conversation${convs === 1 ? "" : "s"}`);
+    if (first) o.log(`spend: counting from now (${Object.keys(st.counted).length} conversations' earlier usage kept as "before")`);
+    prune();
+    await write();
+  };
+
+  /** One scan at a time (the start's, and the switch turned on while it runs, share it). */
+  const runSync = (): Promise<void> => (syncP ??= sync().finally(() => { syncP = undefined; }));
+  /** Reads the doc and, with the switch on, books what the ledger missed (see sync). Once. */
+  const load = (): Promise<void> => (loadP ??= (async () => {
+    phase = "loading";
+    const doc = await h.snapshot(SpendDoc, context);
+    if (doc) st = { ...initial(), ...structuredClone(doc) };
+    if ((phase as string) === "closed") return;
+    // (commits until here are in the scan's snapshots; from here the listener notes them: touched while the scan
+    // runs, queued once it ended, in the same tick)
+    phase = "ready";
+    if (enabled()) await runSync();
+    else await scanAll(async (rec) => { const cid = String(rec.id); noteOwner(cid, rec); noteMeta(cid, await h.snapshot(o.meta, rec.id, context)); });
+  })().catch((e: any) => {
+    if ((phase as string) === "closed") return; // (a scan cut short by close: the harness closing under it)
+    o.log(`spend: load failed (${String(e?.message ?? e).slice(0, 160)}); counting starts at the next start`);
+  }).finally(() => { loaded = true; }));
+
+  /** The switch turned on: book the gap (the usage while it was off) on today. */
+  const resume = (): Promise<void> => {
+    if (phase !== "ready" || !enabled()) return Promise.resolve();
+    return runSync().catch((e: any) => { if ((phase as string) !== "closed") o.log(`spend: resume failed (${String(e?.message ?? e).slice(0, 160)})`); });
+  };
+
+  // ---- views ----
+
+  /** The session a conversation's usage belongs to: up its owner and hidden links (subagents), at most 50 steps. */
+  const rootOf = (cid: string): string => {
+    let at = cid;
+    for (let i = 0; i < 50; i++) {
+      const x = index.get(at);
+      const up = x?.owner ?? x?.parent;
+      if (!up || up === at) return at;
+      at = up;
+    }
+    return at;
+  };
+
+  const rangeDates = (days: number): { from: string; to: string; dates: string[] } => {
+    const t = now();
+    const to = localDate(t);
+    if (days > 0) {
+      const dates: string[] = [];
+      for (let i = days - 1; i >= 0; i--) dates.push(daysBefore(t, i));
+      return { from: dates[0]!, to, dates };
+    }
+    const dates = Object.keys(st.days).sort();
+    const from = st.since ? localDate(st.since) : dates[0] ?? to;
+    return { from: dates[0] && dates[0] < from ? dates[0] : from, to, dates };
+  };
+
+  const top = (m: Map<string, Row>, label?: (key: string) => Record<string, unknown>) => {
+    const rows = [...m].map(([k, r]) => ({ ...viewRow(k, r), ...label?.(k) })).sort((a, b) => b.tokens - a.tokens || b.costMicro - a.costMicro || (a.key < b.key ? -1 : 1));
+    if (rows.length <= MAX_ROWS) return rows;
+    const rest = zero();
+    for (const r of rows.slice(MAX_ROWS - 1)) addRow(rest, [r.input, r.output, r.cacheRead, r.cacheWrite, r.costMicro, r.unpriced]);
+    return [...rows.slice(0, MAX_ROWS - 1), { ...viewRow("other", rest), other: rows.length - (MAX_ROWS - 1) }];
+  };
+
+  const sessionLabel = (cid: string) => {
+    const x = index.get(cid);
+    return { title: x?.title ?? "", ...(x?.projectId !== undefined ? { projectId: x.projectId } : {}), ...(x?.deleted ? { deleted: true } : {}), ...(x?.pip ? { pip: true } : {}), ...(x?.team ? { team: true } : {}), ...(!x?.session ? { session: false } : {}) };
+  };
+
+  /**
+   * GET /api/spend's body (without the switch and price status the route adds). Sources: by model, the day totals
+   * (`m`) of the range (+ the `before` row in All); by session / project, the conversation detail (`c`) of the range,
+   * or in All each conversation's lifetime (`counted`, its usage from before tracking included). `projectOf(meta)`: the
+   * session's project id from its meta (agent.projectOf: the old default project's sessions map to the project that took
+   * it over; a conversation that is no session: ""); `projectName(id)`: the label (undefined: a removed project).
+   */
+  const summary = (q: SpendQuery, p: { projectOf?: (meta: { projectId?: string }) => string; projectName?: (id: string) => string | undefined } = {}) => {
+    const { from, to, dates } = rangeDates(q.days);
+    const total = zero();
+    const series: { date: string; tokens: number; costMicro: number }[] = [];
+    const byModel = new Map<string, Row>();
+    const byConv = new Map<string, Row>();
+    for (const date of dates) {
+      const day = st.days[date];
+      const dayTotal = zero();
+      for (const [k, r] of Object.entries(day?.m ?? {})) { addRow(dayTotal, r); addRow(byModel.get(k) ?? (byModel.set(k, zero()), byModel.get(k)!), r); }
+      if (q.days > 0) for (const [cid, r] of Object.entries(day?.c ?? {})) addRow(byConv.get(cid) ?? (byConv.set(cid, zero()), byConv.get(cid)!), r);
+      addRow(total, dayTotal);
+      series.push({ date, tokens: rowTokens(dayTotal), costMicro: dayTotal[4] });
+    }
+    let before: ReturnType<typeof totalsOf> & { since: number } | undefined;
+    if (q.days === 0) {
+      const b = zero();
+      for (const r of Object.values(st.baseline)) addRow(b, r);
+      addRow(total, b);
+      if (rowTokens(b) > 0) before = { ...totalsOf(b), since: st.since };
+      if (q.by !== "model") for (const [cid, rows] of Object.entries(st.counted)) { const r = zero(); for (const x of Object.values(rows)) addRow(r, x); byConv.set(cid, r); }
+    }
+    let rows: any[];
+    if (q.by === "model") rows = top(byModel);
+    else {
+      const bySession = new Map<string, Row>(), folded = new Map<string, number>();
+      for (const [cid, r] of byConv) {
+        const root = rootOf(cid);
+        addRow(bySession.get(root) ?? (bySession.set(root, zero()), bySession.get(root)!), r);
+        if (root !== cid) folded.set(root, (folded.get(root) ?? 0) + 1);
+      }
+      if (q.by === "session") rows = top(bySession, (k) => ({ ...sessionLabel(k), ...(folded.get(k) ? { folded: folded.get(k) } : {}) }));
+      else {
+        const byProject = new Map<string, Row>();
+        for (const [root, r] of bySession) {
+          const x = index.get(root);
+          const pid = !x?.session ? "" : p.projectOf ? p.projectOf(x.projectId !== undefined ? { projectId: x.projectId } : {}) : x.projectId ?? "";
+          addRow(byProject.get(pid) ?? (byProject.set(pid, zero()), byProject.get(pid)!), r);
+        }
+        rows = top(byProject, (k) => { const name = k ? p.projectName?.(k) : undefined; return { title: name ?? "", ...(k && name === undefined ? { removed: true } : {}) }; });
+      }
+    }
+    return { range: { days: q.days, from, to }, by: q.by, since: st.since, totals: totalsOf(total), rows, series, ...(before ? { before } : {}) };
+  };
+
+  /** A session's lifetime usage (its own and the conversations folded into it), per model, and its children. */
+  const session = (cid: string) => {
+    const models = new Map<string, Row>();
+    const children: { id: string; name: string; tokens: number; deleted?: true }[] = [];
+    let used = 0, own = 0;
+    const ids = new Set<string>([cid, ...Object.keys(st.counted)]);
+    for (const [id] of index) ids.add(id);
+    for (const id of ids) {
+      if (id !== cid && rootOf(id) !== cid) continue;
+      let t = 0;
+      for (const [k, r] of Object.entries(st.counted[id] ?? {})) { addRow(models.get(k) ?? (models.set(k, zero()), models.get(k)!), r); t += rowTokens(r); }
+      used += t;
+      if (id === cid) own = t;
+      else {
+        const x = index.get(id);
+        children.push({ id, name: x?.name ?? x?.title ?? "", tokens: t, ...(x?.deleted ? { deleted: true as const } : {}) });
+      }
+    }
+    children.sort((a, b) => b.tokens - a.tokens || Number(a.id) - Number(b.id));
+    return { used, own, models: top(models), children: children.slice(0, MAX_CHILDREN), ...(children.length > MAX_CHILDREN ? { moreChildren: children.length - MAX_CHILDREN } : {}) };
+  };
+
+  return {
+    /** Reads the doc and books the missed usage (the server calls it after listen; views wait for it). */
+    start: (): Promise<void> => load(),
+    /** Settles once the first load is done. */
+    loaded: (): Promise<void> => load(),
+    get ready(): boolean { return loaded && phase === "ready"; },
+    resume,
+    /** Books what is queued and writes it now (tests; close). */
+    flush: async (): Promise<void> => {
+      if (drainTimer) { clearTimeout(drainTimer); drainTimer = undefined; }
+      drain();
+      if (writeTimer) { clearTimeout(writeTimer); writeTimer = undefined; }
+      await write();
+    },
+    summary, session, rootOf,
+    /** The mirror (tests). */
+    state: (): Readonly<SpendState> => st,
+    /**
+     * Stops following commits. flush (default): books the queue and writes it first; false leaves it to the next
+     * start's recovery (tests: a crash before the write).
+     */
+    close: async (opts: { flush?: boolean } = {}): Promise<void> => {
+      if (phase === "closed") return;
+      unsubscribe();
+      if (opts.flush !== false && phase === "ready") {
+        if (drainTimer) { clearTimeout(drainTimer); drainTimer = undefined; }
+        drain();
+        if (writeTimer) { clearTimeout(writeTimer); writeTimer = undefined; }
+        await write().catch(() => {});
+      }
+      phase = "closed";
+      if (drainTimer) clearTimeout(drainTimer);
+      if (writeTimer) clearTimeout(writeTimer);
+      drainTimer = writeTimer = undefined;
+      await writing?.catch(() => {});
+    },
+  };
+}

@@ -1244,6 +1244,11 @@
     "flow.answered": "Answered",
     "flow.secret_hint": "Stored only on the server and never shown again",
 
+    // ---- spend
+    // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
+    "ext.spend.title": "Spend (token usage)",
+    "ext.spend.desc": "Counts the tokens every session uses per day, model, session and project, with an estimated cost at list prices where the model's price is known (models.dev). Counting stays on this server. Off: nothing new is counted and no prices are fetched or attached; turning it on again counts the usage in between on that day.",
+
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions

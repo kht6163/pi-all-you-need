@@ -1266,6 +1266,11 @@
     "flow.answered": "입력함", // SHORT
     "flow.secret_hint": "이 값은 서버에만 저장되고 다시 표시되지 않아요",
 
+    // ---- spend
+    // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
+    "ext.spend.title": "Spend (토큰 사용량)",
+    "ext.spend.desc": "모든 세션이 쓴 토큰을 날짜·모델·세션·프로젝트별로 세고, 모델 가격을 아는 곳에서는 정가 기준 예상 비용도 보여 줘요(models.dev). 집계는 이 서버 안에서만 해요. 끄면 새 사용량을 세지 않고 가격도 받거나 붙이지 않아요. 다시 켜면 그사이 사용량을 켠 날에 더해요.",
+
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions

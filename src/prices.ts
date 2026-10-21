@@ -299,6 +299,8 @@ export type PriceStatus = {
   count: number;
   lastError?: { code: string; at: number };
   refreshing: boolean;
+  /** Stage 3.4g: false while the Spend switch (Settings > Extensions, `spend`) is off: then no fetch and no pricing either. */
+  active: boolean;
 };
 
 /** What src/models.ts pricingModels needs (and src/agent.ts AgentOptions.modelPrices takes). */
@@ -331,6 +333,8 @@ export type PriceBookOptions = {
   ttlMs?: number;
   checkMs?: number;
   fetch?: typeof fetch;
+  /** Stage 3.4g: the Spend switch (src/spend.ts SPEND_EXTENSION); off: as if this book's own switch were off. */
+  active?: () => boolean;
 };
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -347,6 +351,7 @@ export function pricesUrl(env: string | undefined, stub: boolean): { url?: strin
 
 export function createPriceBook(o: PriceBookOptions): PriceBook {
   const log = o.log ?? (() => {});
+  const active = (): boolean => { try { return o.active?.() ?? true; } catch { return true; } };
   const now = o.now ?? Date.now;
   const timeoutMs = o.timeoutMs ?? PRICES_TIMEOUT_MS, maxBytes = o.maxBytes ?? PRICES_MAX_BYTES, minEntries = o.minEntries ?? MIN_ENTRIES;
   const refreshMinMs = o.refreshMinMs ?? REFRESH_MIN_MS, ttlMs = o.ttlMs ?? PRICES_TTL_MS, checkMs = o.checkMs ?? PRICES_CHECK_MS;
@@ -386,7 +391,7 @@ export function createPriceBook(o: PriceBookOptions): PriceBook {
       writeFileAtomic(o.file, JSON.stringify({ v: 1, source: "models.dev", on, ...(fetchedAt !== undefined ? { fetchedAt } : {}), count, ...(lastError ? { lastError } : {}), providers: packTable(table) }));
     } catch (e: any) { log(`prices: cannot write ${o.file}: ${String(e?.message ?? e).slice(0, 120)}`); }
   };
-  const status = (): PriceStatus => ({ source: "models.dev", on, fetchable: !!src.url, ...(fetchedAt !== undefined ? { fetchedAt } : {}), count, ...(lastError ? { lastError: { ...lastError } } : {}), refreshing: !!inflight });
+  const status = (): PriceStatus => ({ source: "models.dev", on, fetchable: !!src.url, ...(fetchedAt !== undefined ? { fetchedAt } : {}), count, ...(lastError ? { lastError: { ...lastError } } : {}), refreshing: !!inflight, active: active() });
 
   const lookup = (provider: string, modelId: string): PriceMatch | undefined => {
     if (!count || typeof provider !== "string" || typeof modelId !== "string") return undefined;
@@ -457,6 +462,7 @@ export function createPriceBook(o: PriceBookOptions): PriceBook {
   // not async: a refresh while one runs gets that same promise
   const refresh = (): Promise<PriceStatus> => {
     if (!on) return Promise.reject(new PriceError("prices_off", 409, "estimated prices are switched off"));
+    if (!active()) return Promise.reject(new PriceError("prices_off", 409, "Spend is switched off (Settings > Extensions)"));
     if (!src.url) return Promise.reject(new PriceError("prices_off", 409, "this server does not fetch prices (PIAYN_PRICES_URL)"));
     if (inflight) return inflight;
     if (now() - lastAttempt < refreshMinMs) return Promise.reject(new PriceError("prices_busy", 429, "prices were just refreshed; try again in a minute"));
@@ -469,15 +475,15 @@ export function createPriceBook(o: PriceBookOptions): PriceBook {
    * also one read from data/prices.json (a restart right after a failure does not fetch again).
    */
   const tick = () => {
-    if (!on || !src.url || inflight || closer.signal.aborted) return;
+    if (!on || !active() || !src.url || inflight || closer.signal.aborted) return;
     if (fetchedAt !== undefined && within(fetchedAt, ttlMs)) return;
     if (lastError && within(lastError.at, checkMs)) return;
     run().catch(() => {});
   };
 
   return {
-    isOn: () => on,
-    priceFor: (provider, modelId) => (on ? lookup(provider, modelId) : undefined),
+    isOn: () => on && active(),
+    priceFor: (provider, modelId) => (on && active() ? lookup(provider, modelId) : undefined),
     lookup,
     status,
     setOn(next: boolean) {

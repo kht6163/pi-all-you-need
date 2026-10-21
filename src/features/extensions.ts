@@ -21,6 +21,7 @@
  *   subagents 40 (src/subagents.ts, Stage 3.2h).
  *   teams 42 (src/teams.ts, Stage 3.3g; off by default).
  *   pip 44 (src/pip.ts, Stage 3.3h; on by default).
+ *   spend 45 (src/spend.ts, Stage 3.4g; on by default).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
  * tool) registers onChange(fn) on the settings (Stage 3.1b).
  *

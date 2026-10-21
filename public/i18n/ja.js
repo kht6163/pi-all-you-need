@@ -1244,6 +1244,11 @@
     "flow.answered": "入力済み",
     "flow.secret_hint": "この値はサーバーにだけ保存され、再表示されません",
 
+    // ---- spend
+    // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
+    "ext.spend.title": "Spend（トークン使用量）",
+    "ext.spend.desc": "すべてのセッションが使ったトークンを日・モデル・セッション・プロジェクトごとに数え、モデルの価格がわかるものは定価での推定費用も示します（models.dev）。集計はこのサーバーの中だけで行います。オフにすると新しい使用量を数えず、価格の取得や付与もしません。再びオンにすると、その間の使用量をオンにした日に加えます。",
+
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions

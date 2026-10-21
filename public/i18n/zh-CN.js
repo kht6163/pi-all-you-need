@@ -1245,6 +1245,11 @@
     "flow.answered": "已填写",
     "flow.secret_hint": "此值仅保存在服务器上，不会再次显示",
 
+    // ---- spend
+    // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
+    "ext.spend.title": "Spend（token 用量）",
+    "ext.spend.desc": "按日期、模型、会话和项目统计每个会话使用的 token；已知模型价格时还显示按标价估算的费用（models.dev）。统计只在本服务器内进行。关闭后不再统计新用量，也不获取或附加价格；重新开启时，期间的用量计入开启当天。",
+
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions
