@@ -706,6 +706,7 @@
     "pip.compactLead": "PiP 较早的消息会变成 PiP 自己写的笔记；会话说过的内容不会写进笔记。最近的消息保持不变。",
     "pip.compactAutoFailed": "未能压缩 PiP 的上下文：{error}",
     "pip.meter": "PiP 上下文：{pct}",
+    "pip.noFiles": "PiP 不接收文件，请在会话中附加",
     "cmd.pip": "打开 PiP，或把文字发给 PiP",
     "cmd.pip.args": "[文字]",
     "keys.pip": "打开或关闭 PiP",

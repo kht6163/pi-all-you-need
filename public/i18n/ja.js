@@ -705,6 +705,7 @@
     "pip.compactLead": "PiP の古いメッセージを PiP 自身が書くメモに置き換えます。セッションの発言はメモに入れません。最近のメッセージはそのまま残ります。",
     "pip.compactAutoFailed": "PiP のコンテキストを要約できませんでした: {error}",
     "pip.meter": "PiP のコンテキスト: {pct}",
+    "pip.noFiles": "PiP にはファイルを送れません。セッションで添付してください",
     "cmd.pip": "PiP を開く、またはテキストを PiP に送る",
     "cmd.pip.args": "[テキスト]",
     "keys.pip": "PiP を開く・閉じる",

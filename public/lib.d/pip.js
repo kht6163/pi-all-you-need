@@ -22,18 +22,19 @@
   const pipToolKey = (name) => (PIP_TOOLS.includes(name) ? `pip.tool.${name}` : null);
   /**
    * PiP's state (a session's full state from its stream) as the panel's rows, oldest first, each with a stable `key`
-   * (lib.js itemKeys, so a refill keeps the nodes): { kind: "user", text, queued, mode, via, scheduled } (attachments
-   * counted, not shown), { kind: "answer", text, live }, { kind: "steps", count, name (the last call's tool), running,
+   * (lib.js itemKeys, so a refill keeps the nodes): { kind: "user", text, queued, mode, via, scheduled, at? } (attachments
+   * counted, not shown), { kind: "answer", text, live, at? }, { kind: "steps", count, name (the last call's tool), running,
    * failed } for each run of tool calls (keyed by its first call), { kind: "report", reports: [{ sessionId, title,
    * status }], text }, { kind: "note", text, code, params }, and { kind: "working", compacting } while it works (before
-   * the queued messages, as in the main log). Thinking is left out. Only the last `max` rows.
+   * the queued messages, as in the main log). Thinking is left out. Only the last `max` rows. `at` (Stage 3.4q): the
+   * item's time when it has one (a number; a queued message has none), for the panel's message times.
    */
   function pipRows(state, max = PIP_ROWS) {
     const items = state && Array.isArray(state.items) ? state.items.filter((it) => it && typeof it === "object") : [];
     const keys = api.itemKeys(items), rows = [];
     let steps = null;
     items.forEach((it, i) => {
-      const key = keys[i];
+      const key = keys[i], at = typeof it.at === "number" && Number.isFinite(it.at) && !it.queued ? { at: it.at } : {};
       if (it.type === "thinking") return; // (a run of steps goes on through it)
       if (it.type === "tool" && !it.queued) {
         if (!steps) rows.push((steps = { kind: "steps", key: `s:${key}`, count: 0, name: "", running: false, failed: 0 }));
@@ -46,9 +47,9 @@
       steps = null;
       if (it.type === "user") {
         const atts = Array.isArray(it.attachments) ? it.attachments.length : 0;
-        rows.push({ kind: "user", key, text: str(it.text), queued: !!it.queued, mode: it.queued ? str(it.mode) : "", via: it.via === "pip", scheduled: !!it.scheduled, attachments: atts });
+        rows.push({ kind: "user", key, text: str(it.text), queued: !!it.queued, mode: it.queued ? str(it.mode) : "", via: it.via === "pip", scheduled: !!it.scheduled, attachments: atts, ...at });
       } else if (it.type === "assistant") {
-        if (str(it.text)) rows.push({ kind: "answer", key, text: it.text, live: !!it.live });
+        if (str(it.text)) rows.push({ kind: "answer", key, text: it.text, live: !!it.live, ...at });
       } else if (it.type === "pip-report") {
         const reports = (Array.isArray(it.reports) ? it.reports : []).filter((r) => r && ID.test(String(r.sessionId)))
           .map((r) => ({ sessionId: String(r.sessionId), title: str(r.title), status: PIP_REPORT_STATUSES.includes(r.status) ? r.status : "answered" }));

@@ -13,11 +13,14 @@
 // Stage 3.4p: the meter at the foot's right end (PiP's context) opens the context dialog over the panel for PiP's own
 // compaction (its outcome a line under PiP's log, the focus back on the meter), Esc closes the dialog only, "/compact
 // <focus>" typed in PiP's box and "/pip /compact" from the composer compact PiP without the dialog and send it nothing;
-// in the phone's sheet Back closes the dialog first.
-// The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
+// in the phone's sheet Back closes the dialog first. Stage 3.4q: PiP's bubbles and finished answers show their time; an
+// answer's Copy copies its text (the panel's own button, also in the phone's sheet); a file dragged onto the panel (a
+// CDP drag) or pasted into it gives a line (PiP takes none; the main composer gets nothing); Alt+A over an open
+// session menu closes it. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
 import { expect } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { freshSession, layers, postFromPage, shown, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const pipOpen = `!document.getElementById("pip").hidden`;
@@ -31,6 +34,8 @@ const altA = async (ctx: E2ECtx) => {
 const mouse = (ctx: E2ECtx, type: string, x: number, y: number, clickCount = 1) => ctx.page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
 /** An element's rect, rounded: [left, top, width, height]. */
 const rectOf = (ctx: E2ECtx, id: string) => ctx.page.eval<number[]>(`(() => { const b = document.getElementById("${id}").getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); })()`);
+/** A committed file for a CDP drag (Chrome reads it from this path). */
+const dragFile = fileURLToPath(new URL("../fixtures/models-dev-mini.json", import.meta.url));
 /** The window's width cap at the page's width: from 1200px 800px stay for the sidebar and the main column (pip.css --pip-max). */
 const pipMax = (w: number) => (w >= 1200 ? Math.max(320, w - 800) : w - 32);
 const sizeNow = `[document.body.dataset.pipW ?? null, document.body.dataset.pipH ?? null, localStorage.getItem("piayn.pip.size")]`;
@@ -461,6 +466,64 @@ export default [
         await page.until(`!document.getElementById("ctx-dialog").hidden && ${layers(2)}`, "the dialog over the sheet");
         await page.eval(`history.back()`);
         await page.until(`document.getElementById("ctx-dialog").hidden && ${layers(1)} && ${pipOpen}`, "Back closed the dialog, the sheet stays");
+        await page.eval(`history.back()`);
+        await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
+      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "pip (Stage 3.4q): message times; an answer's Copy (window and sheet); a dragged or pasted file gives a line; Alt+A closes an open session menu",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
+      // Alt+A while the session's ⋯ menu is open (the focus in it): the menu closes, its history entry goes, the window opens
+      await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
+      await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)} && document.getElementById("session-menu").contains(document.activeElement)`, "the session menu");
+      await altA(ctx);
+      await page.until(`${pipOpen} && document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.getElementById("pip-text")`, "Alt+A closed the menu and opened PiP");
+      // a message and its answer: both show their time; the finished answer its Copy
+      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "copy me **3.4q**"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      const answer = `[...document.querySelectorAll("#pip-log .pip-answer")].find((n) => n.textContent.includes("stub reply: copy me"))`;
+      await page.until(`(${answer}) && (${answer}).querySelector(".pip-acts .pip-copy") && document.getElementById("pip-stop").hidden`, "PiP's answer with its Copy");
+      const times = await page.eval<string[]>(`[[...document.querySelectorAll("#pip-log .pip-user")].at(-1).querySelector(":scope > time.msg-time"), (${answer}).querySelector(".pip-acts time.msg-time")].map((n) => n ? n.dateTime : "")`);
+      expect(times.map((x) => Number.isFinite(Date.parse(x)))).toEqual([true, true]);
+      // Copy: the answer's own text (markdown as PiP wrote it) through the page's copyText; the label says so
+      const text = await page.eval<string>(`(${answer}).__text`);
+      expect(text).toContain("stub reply: copy me **3.4q**");
+      await page.eval(`(() => { window.__realCopy = window.copyText; window.copyText = async (s) => { window.__copied = s; return true; }; (${answer}).querySelector(".pip-copy").click(); })()`);
+      try {
+        await page.until(`window.__copied !== undefined && (${answer}).querySelector(".pip-copy span").textContent === ${JSON.stringify(await tr(page, "code.copied"))}`, "Copy copied the answer");
+        expect(await page.eval(`window.__copied`)).toBe(text);
+      } finally { await page.eval(`(() => { window.copyText = window.__realCopy; delete window.__copied; delete window.__realCopy; })()`); }
+      // a file dragged onto the panel (the browser's own drag: CDP, a real file) or pasted into its box: the line says PiP
+      // takes none; the main composer gets nothing (the drop effect "none": no drop event, the drag just leaves)
+      const noFiles = JSON.stringify(await tr(page, "pip.noFiles"));
+      await page.eval(`pipSetErr(null)`);
+      const [lx, ly, lw, lh] = await rectOf(ctx, "pip-log");
+      const drag = { items: [], files: [dragFile], dragOperationsMask: 1 | 2 | 16 };
+      for (const type of ["dragEnter", "dragOver"]) await page.send("Input.dispatchDragEvent", { type, x: lx + lw / 2, y: ly + lh / 2, data: drag });
+      await page.until(`!document.getElementById("pip-err").hidden && document.getElementById("pip-err").dataset.kind === "info" && document.getElementById("pip-err").textContent === ${noFiles}`, "the drag's line");
+      await page.send("Input.dispatchDragEvent", { type: "drop", x: lx + lw / 2, y: ly + lh / 2, data: drag });
+      expect(await page.eval(`[document.getElementById("attachments").hidden, document.getElementById("attachments").children.length, document.getElementById("form").classList.contains("dragover"), document.getElementById("pip-err").textContent === ${noFiles}]`)).toEqual([true, 0, false, true]);
+      const file = `(() => { const dt = new DataTransfer(); dt.items.add(new File(["x"], "a.txt", { type: "text/plain" })); return dt; })()`;
+      await page.eval(`(() => { pipSetErr(null); document.getElementById("pip-text").dispatchEvent(new ClipboardEvent("paste", { clipboardData: ${file}, bubbles: true, cancelable: true })); })()`);
+      await page.until(`!document.getElementById("pip-err").hidden && document.getElementById("pip-err").textContent === ${noFiles}`, "the paste's line");
+      await page.eval(`document.getElementById("pip-close").click()`);
+      await page.until(pipClosed, "closed");
+      // the phone's sheet: the time and Copy in the answer's row, inside the width; Copy answers there too
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      try {
+        await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
+        await page.eval(`document.getElementById("pip-btn").click()`);
+        await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && (${answer})`, "the sheet with the answer");
+        expect(await page.eval(`(() => { const b = (${answer}).querySelector(".pip-copy").getBoundingClientRect(), m = (${answer}).querySelector(".pip-acts time").getBoundingClientRect(); return [b.right <= innerWidth, m.right <= innerWidth, b.width > 0, document.documentElement.scrollWidth]; })()`)).toEqual([true, true, true, 390]);
+        await page.eval(`(${answer}).querySelector(".pip-copy").click()`);
+        const said = [await tr(page, "code.copied"), await tr(page, "code.copyFailed")];
+        await page.until(`${JSON.stringify(said)}.includes((${answer}).querySelector(".pip-copy span").textContent)`, "Copy answered in the sheet");
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
       } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }

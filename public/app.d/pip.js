@@ -18,7 +18,10 @@
 // (how full PiP's context is, app.js meterView) is its compact button: the context dialog (app.js openCtxDialog) on PiP's
 // POST /api/sessions/<id>/compact, and "/compact [what to keep]" typed in PiP's box does the same without the dialog
 // (PiP's context, never the open session's); the outcome, a summary still running, and later a failed one (its own
-// summary declined: state pipCompact, Stage 3.4m; or pi-durable's compactionFailure) are lines under PiP's log.
+// summary declined: state pipCompact, Stage 3.4m; or pi-durable's compactionFailure) are lines under PiP's log. Stage
+// 3.4q: a message's time (app.js timeNode) under PiP's bubbles and finished answers, which also get a Copy button (the
+// panel's own .pip-copy, its own delegate); a file dropped or pasted on the panel says PiP takes none (a line under its
+// log); opening the panel closes the app's open menus first (the "open:overlay" occasion, as the Files tile).
 const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews } = window.PiaynLib;
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
@@ -275,6 +278,8 @@ function pipBuild() {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); pipSend(); }
   });
   text.addEventListener("input", () => { pipPut("local", "piayn.pip.draft", text.value || null); pipSyncForm(); });
+  // a pasted file (an image copied from somewhere): PiP takes none, the line says so (any text pasted with it goes in)
+  text.addEventListener("paste", (e) => { if (pipHasFiles(e.clipboardData)) pipNoFiles(); });
   log.addEventListener("click", (e) => {
     const sug = e.target.closest(".pip-suggest");
     if (sug) { text.value = sug.dataset.text || ""; pipPut("local", "piayn.pip.draft", text.value); pipSyncForm(); text.focus(); return; }
@@ -283,6 +288,9 @@ function pipBuild() {
     if (fold) { const w = fold.closest(".codeblock"); setFold(w, w.dataset.fold !== "open", true); return; }
     const copy = e.target.closest(".cb-copy");
     if (copy) { pipCopy(copy); return; }
+    // an answer's Copy (Stage 3.4q): its markdown source, as the main log's .ans-copy (never that class: #log's delegate)
+    const ans = e.target.closest(".pip-copy");
+    if (ans) { pipCopyAnswer(ans); return; }
     const a = e.target.closest("a.pip-ref");
     if (!a || !pipShown || !pipShown.sheet) return; // (the window stays: the link opens the session beside it)
     e.preventDefault();
@@ -301,8 +309,10 @@ function pipBuild() {
       f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
     }
   });
-  // a file dropped on the panel is not for the main composer (PiP takes no attachments: it has no project)
-  for (const type of ["dragover", "drop"]) box.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = "none"; $("form").classList.remove("dragover"); });
+  // a file dropped on the panel is not for the main composer (PiP takes no attachments: it has no project). The drop
+  // effect "none" refuses it, so a browser never fires "drop" here (a "dragleave" instead): the line says so when a
+  // file's drag comes over the panel ("dragenter"; its types carry "Files"), the drop is still swallowed
+  for (const type of ["dragenter", "dragover", "drop"]) box.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = "none"; $("form").classList.remove("dragover"); if (type !== "dragover" && pipHasFiles(e.dataTransfer)) pipNoFiles(); });
   pipTexts();
   return pipDom;
 }
@@ -310,11 +320,32 @@ function pipBuild() {
 async function pipCopy(b) {
   const w = b.closest(".codeblock");
   const ok = await copyText(typeof w.__code === "string" ? w.__code : w.querySelector("pre code").textContent);
+  pipCopied(b, ok);
+}
+/** An answer's Copy (Stage 3.4q): the answer's text as PiP wrote it (its markdown), the same feedback. */
+async function pipCopyAnswer(b) {
+  const ok = await copyText(b.closest(".pip-answer").__text || "");
+  pipCopied(b, ok);
+}
+/** A Copy button's label says it copied (or could not) for a moment: its icon and its <span>. */
+function pipCopied(b, ok) {
   const label = b.querySelector("span");
   b.replaceChildren(icon(ok ? "check" : "alert"), label);
   label.textContent = t(ok ? "code.copied" : "code.copyFailed");
   clearTimeout(b.__t);
   b.__t = setTimeout(() => { b.replaceChildren(icon("copy"), label); label.textContent = t("code.copy"); }, 1500);
+}
+/** Whether a drop's or a paste's data carries a file (a drag of text or a link does not). */
+function pipHasFiles(dt) {
+  return !!dt && ((dt.files && dt.files.length > 0) || [...(dt.types || [])].includes("Files"));
+}
+/** PiP takes no files (it has no project folder; attachments: a later stage): the line under its log says so. */
+function pipNoFiles() {
+  if (pipErr !== pipNoFilesText) pipSetErr(pipNoFilesText, "info"); // once while it shows (a drag enters each child)
+}
+/** The no-files line's text (one function, so pipNoFiles knows the line already shows). */
+function pipNoFilesText() {
+  return t("pip.noFiles");
 }
 /** The panel's fixed texts (again on a language switch). */
 function pipTexts() {
@@ -341,6 +372,7 @@ async function openPip({ focus = true } = {}) {
   const d = pipBuild();
   if (pipShown) { if (focus) d.text.focus(); return; }
   const a = document.activeElement, sheet = mobile.matches;
+  App.closeOverlays("open:overlay"); // the session, project and fork menus (Alt+A leaves them open otherwise; the modals already block it), as openFiles
   pipShown = { opener: a && a !== document.body && !d.box.contains(a) ? a : null, sheet };
   d.box.dataset.form = sheet ? "sheet" : "window";
   document.body.classList.toggle("pip-window", !sheet); // (the main column keeps its composer clear of it: pip.css)
@@ -468,7 +500,8 @@ function pipRender() {
   if (s && !rows.length) rows.push({ kind: "welcome", key: "welcome" });
   const stick = atBottom(d.log.scrollHeight, d.log.scrollTop, d.log.clientHeight);
   const loc = I18N.locale();
-  reconcile(d.log, rows.map((r) => r.key), rows, rows.map((r) => loc + JSON.stringify(r)), pipMakeRow, pipFillRow);
+  // (the time's text in the signature: "8:05" becomes "yesterday at 8:05" on a new day)
+  reconcile(d.log, rows.map((r) => r.key), rows, rows.map((r) => loc + (r.at ? msgTime(r.at) : "") + JSON.stringify(r)), pipMakeRow, pipFillRow);
   if (stick) d.log.scrollTop = d.log.scrollHeight;
   pipSyncForm();
   pipModelFollow();
@@ -796,6 +829,8 @@ function pipFillRow(n, row) {
     const kids = [];
     if (row.scheduled) kids.push(el("div", "pip-mark", t("sched.mark")));
     kids.push(el("div", "pip-bubble", row.text || (row.attachments ? t("pip.attachments", { count: row.attachments }) : "")));
+    const when = row.queued ? null : timeNode(row.at); // (Stage 3.4q: its time; a queued one has none yet)
+    if (when) kids.push(when);
     if (row.queued) kids.push(el("div", "pip-mark", t(row.mode === "steer" ? "queue.metaSteer" : row.mode === "followUp" ? "queue.metaFollowUp" : "queue.metaOther")));
     n.replaceChildren(...kids);
   } else if (row.kind === "answer") {
@@ -804,6 +839,12 @@ function pipFillRow(n, row) {
     if (!body) n.append((body = el("div", "pip-md")));
     fillMarkdown(body, row.text, undefined); // (PiP has no folder: no image path loads)
     pipLinkify(body);
+    // Copy and its time (Stage 3.4q) under a finished answer, none while it streams (as the main log's answer bar)
+    // (only the row is touched: the markdown node stays in place, so a selection or focus in it survives a streaming tick)
+    n.__text = row.text;
+    const bar = n.querySelector(":scope > .pip-acts");
+    if (bar) bar.remove();
+    if (!row.live) n.append(pipAnswerBar(row.at));
   } else if (row.kind === "steps") {
     n.className = row.running ? "pip-steps running" : "pip-steps";
     const key = pipToolKey(row.name), parts = [t("pip.steps", { count: row.count })];
@@ -843,6 +884,18 @@ function pipFillRow(n, row) {
     n.className = "pip-note";
     n.textContent = t("pip.loading");
   }
+}
+/** The row under a finished answer: Copy (the panel's own .pip-copy) and the answer's time. */
+function pipAnswerBar(at) {
+  const bar = el("div", "pip-acts"), b = el("button", "pip-copy");
+  b.type = "button";
+  b.title = t("answer.copy");
+  b.setAttribute("aria-label", t("answer.copy"));
+  b.append(icon("copy"), el("span", "", t("code.copy")));
+  bar.append(b);
+  const when = timeNode(at);
+  if (when) bar.append(when);
+  return bar;
 }
 /** A link to session `id` (its main view; the panel's own class, never the log's delegated ones). */
 function pipRef(id) {

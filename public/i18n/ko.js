@@ -727,6 +727,7 @@
     "pip.compactLead": "PiP의 오래된 메시지를 PiP가 직접 쓴 메모로 바꿔요. 세션이 한 말은 메모에 넣지 않아요. 최근 메시지는 그대로 남아요.",
     "pip.compactAutoFailed": "PiP의 컨텍스트를 요약하지 못했어요: {error}",
     "pip.meter": "PiP 컨텍스트: {pct}",
+    "pip.noFiles": "PiP에는 파일을 보낼 수 없어요. 세션에 첨부하세요",
     "cmd.pip": "PiP를 열거나, 글을 PiP에게 보내요",
     "cmd.pip.args": "[글]",
     "keys.pip": "PiP 열기·닫기",

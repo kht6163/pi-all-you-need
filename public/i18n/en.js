@@ -705,6 +705,7 @@
     "pip.compactLead": "PiP's older messages become notes PiP writes itself; what sessions said is left out of them. Recent messages stay as they are.",
     "pip.compactAutoFailed": "PiP's context was not compacted: {error}",
     "pip.meter": "PiP's context: {pct}",
+    "pip.noFiles": "PiP takes no files: attach them in a session",
     "cmd.pip": "Open PiP, or send it the text",
     "cmd.pip.args": "[text]",
     "keys.pip": "Open or close PiP",

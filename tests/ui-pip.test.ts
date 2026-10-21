@@ -65,6 +65,13 @@ describe("lib.d/pip.js", () => {
     // a run of calls ended by text starts a new line after it
     const two = UI.pipRows({ items: [{ type: "tool", id: "a", name: "x" }, { type: "assistant", text: "t" }, { type: "tool", id: "b", name: "y" }] });
     expect(two.map((r: any) => [r.kind, r.count ?? null])).toEqual([["steps", 1], ["answer", null], ["steps", 1]]);
+    // Stage 3.4q: a bubble's and an answer's time (a finite number only; a queued message has none yet), nothing else gets one
+    const timed = UI.pipRows({ items: [
+      { type: "user", text: "a", at: 1000 }, { type: "assistant", text: "b", at: 2000 }, { type: "assistant", text: "c", at: "3000" },
+      { type: "note", text: "n", at: 4000 }, { type: "tool", id: "t", name: "x", at: 5000 }, { type: "user", text: "q", queued: true, id: "q", at: 6000 },
+      { type: "user", text: "inf", at: Infinity },
+    ] });
+    expect(timed.map((r: any) => [r.kind, r.at ?? null])).toEqual([["user", 1000], ["answer", 2000], ["answer", null], ["note", null], ["steps", null], ["user", null], ["user", null]]);
   });
 
   test("pipRefs: #12 outside words, paths and entities; [its title](#12)", () => {
@@ -292,7 +299,7 @@ describe("the page", () => {
     expect(frag).toContain('App.openAux("pip", pipNow.id)');
     const build = fnBody(frag, "pipBuild");
     expect(build).toContain('if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (pipModelOpen) pipModelClose(true); else closePip(true); }');
-    expect(build).toContain('for (const type of ["dragover", "drop"]) box.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation();');
+    expect(build).toContain('for (const type of ["dragenter", "dragover", "drop"]) box.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = "none";');
     expect(build).toContain('$("app").append(scrim, box);'); // (inside #app: a modal's #app.inert covers it)
     // opening: the sheet only gets a Back entry; closing gives it back and closes the stream
     const open = fnBody(frag, "openPip");
@@ -308,6 +315,20 @@ describe("the page", () => {
     expect(build).toContain('setFold(w, w.dataset.fold !== "open", true);');
     expect(build).toContain("pipCopy(copy);");
     expect(fnBody(frag, "pipCopy")).toContain('await copyText(typeof w.__code === "string" ? w.__code : w.querySelector("pre code").textContent);');
+    // an answer's Copy (Stage 3.4q): the panel's own class in its own delegate (never #log's .ans-copy)
+    expect(build).toContain('const ans = e.target.closest(".pip-copy");');
+    expect(build).toContain("pipCopyAnswer(ans);");
+    for (const cls of ['"ans-copy"', '".ans-copy"']) expect([cls, frag.includes(cls)]).toEqual([cls, false]);
+    expect(fnBody(frag, "pipCopyAnswer")).toContain('await copyText(b.closest(".pip-answer").__text || "");');
+    // a file dragged over the panel or pasted: the panel's line says PiP takes none (still swallowed: never the main
+    // composer's). The line comes on "dragenter": the drop effect "none" means a browser fires no "drop" on the panel
+    expect(build).toContain('if (type !== "dragover" && pipHasFiles(e.dataTransfer)) pipNoFiles(); });');
+    expect(build).toContain('text.addEventListener("paste", (e) => { if (pipHasFiles(e.clipboardData)) pipNoFiles(); });');
+    expect(fnBody(frag, "pipNoFiles")).toContain('if (pipErr !== pipNoFilesText) pipSetErr(pipNoFilesText, "info");');
+    expect(fnBody(frag, "pipNoFilesText")).toContain('return t("pip.noFiles");');
+    // opening closes the app's open menus first (Stage 3.4q: Alt+A over the session / fork menu), as openFiles
+    expect(open).toContain('App.closeOverlays("open:overlay");');
+    expect(open.indexOf('App.closeOverlays("open:overlay");')).toBeLessThan(open.indexOf("pipShown = {"));
     // a load on #<PiP's id> as this browser knew it: dropped at the fragment's top level, before boot reads the route
     // (boot is app.js's queued microtask), with syncHash (no history call of its own: tests/ui-back.test.ts)
     expect(frag).toMatch(/^if \(pipGet\("local", "piayn\.pip\.id"\) && location\.hash === `#\$\{pipGet\("local", "piayn\.pip\.id"\)\}`\) \{ pipPut\("session", "piayn\.pip\.open", "1"\); syncHash\(\); \}$/m);
@@ -488,9 +509,11 @@ describe("rendered on a fake DOM", () => {
   const t = (k: string, p: any = {}) => (texts[k] ?? k).replace(/\{(\w+)\}/g, (_m, n) => String(p[n]));
   const icon = (name: string) => el("svg", `i ${name}`);
   const md: string[] = [];
-  const f = new Function("el", "icon", "t", "I18N", "pipToolKey", "fillMarkdown", "pipLinkify",
-    `"use strict";\n${["pipRef", "pipFillRow", "pipUserCard"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipFillRow, pipUserCard };`)(
-    el, icon, t, { has: (k: string) => k in texts }, UI.pipToolKey, (n: El, text: string, sid: unknown) => { md.push(`${text}|${sid}`); n.textContent = text; }, () => {});
+  // app.js timeNode's stand-in: a <time> with the number as its text (none without one)
+  const timeNode = (at: unknown) => (typeof at === "number" ? el("time", "msg-time", `@${at}`) : null);
+  const f = new Function("el", "icon", "t", "I18N", "pipToolKey", "fillMarkdown", "pipLinkify", "timeNode",
+    `"use strict";\n${["pipRef", "pipAnswerBar", "pipFillRow", "pipUserCard"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipFillRow, pipUserCard };`)(
+    el, icon, t, { has: (k: string) => k in texts }, UI.pipToolKey, (n: El, text: string, sid: unknown) => { md.push(`${text}|${sid}`); n.textContent = text; }, () => {}, timeNode);
 
   test("rows: a user bubble (queued: its mode), a steps line, an answer as markdown with no folder, a report with its links, a note, working, the welcome", () => {
     const user = el("div");
@@ -504,7 +527,9 @@ describe("rendered on a fake DOM", () => {
     const ans = el("div");
     f.pipFillRow(ans, { kind: "answer", text: "**ok** #4", live: false });
     expect(md).toEqual(["**ok** #4|undefined"]);
-    expect(ser(ans)).toBe('<div class="pip-msg pip-answer"><div class="pip-md">**ok** #4</div></div>');
+    const bar = '<div class="pip-acts"><button aria-label="answer.copy" class="pip-copy"><svg class="i copy"></svg><span>code.copy</span></button></div>';
+    expect(ser(ans)).toBe(`<div class="pip-msg pip-answer"><div class="pip-md">**ok** #4</div>${bar}</div>`);
+    expect([(ans as El).__text, (ans.children[1]!.children[0] as El).type, (ans.children[1]!.children[0] as El).title]).toEqual(["**ok** #4", "button", "answer.copy"]);
     const rep = el("details");
     f.pipFillRow(rep, { kind: "report", reports: [{ sessionId: "12", title: "Fix", status: "answered" }, { sessionId: "13", title: "", status: "failed" }], text: "[report] x" });
     expect(ser(rep)).toBe('<details class="pip-report"><summary>Report · 2</summary><ul class="pip-report-list"><li><a class="pip-ref">Fix (#12)</a><span class="pip-status answered">answered</span></li><li><a class="pip-ref">#13</a><span class="pip-status failed">failed</span></li></ul><div class="pip-report-text">[report] x</div></details>');
@@ -522,9 +547,59 @@ describe("rendered on a fake DOM", () => {
     f.pipFillRow(hello, { kind: "welcome" });
     expect(ser(hello)).toBe('<div class="pip-welcome"><p>Hello</p><button class="pip-suggest">S1</button><button class="pip-suggest">S2</button><button class="pip-suggest">S3</button></div>');
     expect((hello.children[1] as El).dataset.text).toBe("S1");
+    // Stage 3.4q: the times; a streaming answer has no Copy row (it comes once it is finished, with its time), the markdown node stays
+    const timedUser = el("div");
+    f.pipFillRow(timedUser, { kind: "user", text: "hi", queued: false, scheduled: false, via: false, attachments: 0, at: 5 });
+    expect(ser(timedUser)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">hi</div><time class="msg-time">@5</time></div>');
+    const live = el("div");
+    f.pipFillRow(live, { kind: "answer", text: "part", live: true, at: 6 });
+    const mdNode = live.children[0];
+    expect(ser(live)).toBe('<div class="pip-msg pip-answer"><div class="pip-md">part</div></div>');
+    f.pipFillRow(live, { kind: "answer", text: "part done", live: false, at: 7 });
+    expect(live.children[0]).toBe(mdNode);
+    expect(ser(live)).toBe(`<div class="pip-msg pip-answer"><div class="pip-md">part done</div>${bar.replace("</div>", '<time class="msg-time">@7</time></div>')}</div>`);
+    f.pipFillRow(live, { kind: "answer", text: "part done", live: false, at: 7 });
+    expect(live.children.length).toBe(2); // (a refill: one row, not two)
     // a row whose kind changed is emptied first
     f.pipFillRow(hello, { kind: "user", text: "", attachments: 2 });
     expect(ser(hello)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">2 files</div></div>');
+  });
+
+  test("an answer's Copy (Stage 3.4q): the answer's text copied, the label says so (or that it failed), then Copy again; a file in a drag or paste", async () => {
+    const copied: string[] = [];
+    let ok = true;
+    const timers: (() => void)[] = [];
+    const g = new Function("el", "icon", "t", "copyText", "setTimeout", "clearTimeout", "timeNode",
+      `"use strict";\n${["pipAnswerBar", "pipCopyAnswer", "pipCopied", "pipHasFiles"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipAnswerBar, pipCopyAnswer, pipHasFiles };`)(
+      el, icon, t, async (x: string) => { copied.push(x); return ok; }, (fn: () => void) => { timers.push(fn); return timers.length; }, () => {}, () => null);
+    const row = el("div") as El;
+    row.__text = "**the** answer";
+    const bar = g.pipAnswerBar(undefined);
+    row.append(bar);
+    const b = bar.children[0] as El;
+    b.closest = (sel: string) => (sel === ".pip-answer" ? row : null);
+    b.querySelector = (sel: string) => (sel === "span" ? (b.children.find((c) => c.nodeName === "SPAN") as El) : null);
+    expect(ser(bar)).toBe('<div class="pip-acts"><button aria-label="answer.copy" class="pip-copy"><svg class="i copy"></svg><span>code.copy</span></button></div>'); // (no time: none shown)
+    await g.pipCopyAnswer(b);
+    expect(copied).toEqual(["**the** answer"]);
+    expect(ser(b)).toBe('<button aria-label="answer.copy" class="pip-copy"><svg class="i check"></svg><span>code.copied</span></button>');
+    timers.shift()!();
+    expect(ser(b)).toBe('<button aria-label="answer.copy" class="pip-copy"><svg class="i copy"></svg><span>code.copy</span></button>');
+    ok = false;
+    await g.pipCopyAnswer(b);
+    expect(ser(b)).toContain('<svg class="i alert"></svg><span>code.copyFailed</span>');
+    // files: a list with one, or the type "Files" (a drag's list is empty until the drop); text or a link is not one
+    expect([g.pipHasFiles(null), g.pipHasFiles({ files: [], types: ["text/plain"] }), g.pipHasFiles({ files: [{}], types: [] }), g.pipHasFiles({ files: [], types: ["Files"] }), g.pipHasFiles({ types: ["text/uri-list"] })]).toEqual([false, false, true, true, false]);
+    // the line: set once while it shows (a drag enters each of the panel's children: no repeated status), again after
+    // another line replaced it
+    const set: string[] = [];
+    const h = new Function("t", "set", `"use strict";\nlet pipErr = null;\nfunction pipSetErr(fn, kind) { pipErr = fn; if (fn) set.push(kind + ":" + fn()); }\n${["pipNoFiles", "pipNoFilesText"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipNoFiles, other: () => pipSetErr(() => "x", "info") };`)(t, set);
+    h.pipNoFiles();
+    h.pipNoFiles();
+    expect(set).toEqual(["info:pip.noFiles"]);
+    h.other();
+    h.pipNoFiles();
+    expect(set).toEqual(["info:pip.noFiles", "info:x", "info:pip.noFiles"]);
   });
 
   test("the main log: a message PiP sent shows \"via PiP\" over its bubble (after a schedule's mark); others have none", () => {
