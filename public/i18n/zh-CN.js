@@ -1435,6 +1435,8 @@
     "err.subagents_in_worktree": "{count, plural, other {此会话的 # 个子代理或团队成员}}正在其工作树中工作：请先删除它们",
     "ext.subagents.title": "子代理",
     "ext.subagents.desc": "代理可以用 subagent 工具在同一项目中启动后台辅助会话；它们的回答会返回给代理。关闭后工具会被移除（正在运行的子代理仍会报告）。",
+    // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
+    "sa.modelTitle": "使用与此会话不同的模型运行：{model}",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

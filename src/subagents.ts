@@ -3,7 +3,8 @@
  * Durable's example 23). One `subagent` tool starts named background helpers, messages them, stops them, and lists them.
  * Each one is a REAL piayn session (its own SessionMeta, made in the tool's commit together with the conversation): the
  * same project and folder as the session that started it (its parent: inside the parent's worktree when it has one; a
- * child never gets a worktree of its own), the parent's model, thinking no harder than the parent. A person can open it,
+ * child never gets a worktree of its own), the parent's model (or, since Stage 3.4s, one of the owner's allowed models the
+ * spawn names: src/linked-models.ts), thinking no harder than the parent. A person can open it,
  * watch it work and talk to it. Its meta links it to the parent (`parent: {sessionId, kind: "subagent", name}`, a shape
  * Agent Teams can extend with another kind), and the session list leaves it out (agent.ts listSessions; `?all=1` lists it).
  *
@@ -26,6 +27,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "@earendil-works/pi-ai";
 import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
+import { chooseLinkedModel, keyOf, linkedThinking, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
 
@@ -58,10 +60,15 @@ export const REPORT_ENTRY_KIND = "piayn.subagent-report";
 export type { SessionLink } from "./links.ts";
 export type ReportStatus = "answered" | "failed" | "stopped";
 export type PendingReport = { name: string; sessionId: string; status: ReportStatus; text: string };
-/** One child as its parent keeps it. `reported`: the child's answer entries already reported (a rerun reports none twice). */
+/**
+ * One child as its parent keeps it. `reported`: the child's answer entries already reported (a rerun reports none twice).
+ * `model` (Stage 3.4s): the "provider/modelId" the spawn chose when it was not the parent's own (absent: started on the
+ * parent's model), which `message` checks against the owner's list again.
+ */
 export type ChildRecord = {
   sessionId: string; reported: number[]; spawnedAt: number;
   asked?: string; askedAt?: number; answeredAt?: number; status?: ReportStatus; error?: string; deletedAt?: number;
+  model?: string;
 };
 /** The parent's subagents: its children by name, the reports that wait, the batch on its way, the courier. */
 export type SubagentsState = {
@@ -109,7 +116,7 @@ export function reportText(r: { name: string; status: ReportStatus; why?: string
 /** Why a report says its child went idle: its run ended without taking the message. */
 const IDLE = "it went idle without taking the message; send it again";
 
-export const SUBAGENT_GUIDE = `Delegate to background subagents. A subagent is a separate session (same project and folder as yours) with its own transcript that works while you go on; its answer comes back to you at your next pause (after a tool call, or when you are done) as a message starting with "${REPORT_PREFIX}<name> answered". Answers that arrive together come in one message. Use them for independent, self-contained work (research, long builds, test runs, a second opinion). Give each message everything the subagent needs: it does not see this conversation. Do not poll: wait for the report. The user can open a subagent and talk to it. A subagent runs on your model, thinking as hard as you or less; never ask for another model. If one fails because of its model or provider, stop and tell the user. Actions: spawn (name, message; thinking optional), message (name, message: more work for it), stop (name: aborts its current work), list. At most ${MAX_CHILDREN} at once.`;
+export const SUBAGENT_GUIDE = `Delegate to background subagents. A subagent is a separate session (same project and folder as yours) with its own transcript that works while you go on; its answer comes back to you at your next pause (after a tool call, or when you are done) as a message starting with "${REPORT_PREFIX}<name> answered". Answers that arrive together come in one message. Use them for independent, self-contained work (research, long builds, test runs, a second opinion). Give each message everything the subagent needs: it does not see this conversation. Do not poll: wait for the report. The user can open a subagent and talk to it. A subagent runs on your model unless the user allows others (your instructions list them, passed as model), thinking as hard as you or less; never pick a model the user did not allow. If one fails because of its model or provider, stop and tell the user. Actions: spawn (name, message; thinking, model optional), message (name, message: more work for it), stop (name: aborts its current work), list. At most ${MAX_CHILDREN} at once.`;
 
 export type SubagentDeps = {
   /** agent.ts SessionMeta (the doc token). */
@@ -139,6 +146,8 @@ export type SubagentDeps = {
   gatherMs?: number;
   /** Other tools a child never gets (Stage 3.3g: the team tool), read at each spawn. */
   removeTools?: () => any[];
+  /** The models a spawn may name besides the parent's (Stage 3.4s, src/linked-models.ts; absent: the parent's only). */
+  models?: LinkedModelDeps;
 };
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
@@ -176,9 +185,10 @@ export function childStatus(rec: ChildRecord, live: { deleted: boolean; busy: bo
 
 export function createSubagents(deps: SubagentDeps) {
   const gatherMs = deps.gatherMs ?? (Number(process.env.PIAYN_SUBAGENT_GATHER_MS) > 0 ? Number(process.env.PIAYN_SUBAGENT_GATHER_MS) : GATHER_MS);
-  const rank = (level: unknown) => deps.levels.indexOf(String(level));
   const changed = (id: unknown) => { try { deps.onChange?.(String(id)); } catch {} };
   const metaOf = (read: any, id: unknown, context: any) => read.snapshot(deps.meta, Number(id), context).catch(() => undefined);
+  // (no owner's list given, a bare createSubagents: the parent's model only)
+  const models: LinkedModelDeps = deps.models ?? { allowed: () => [], problem: async () => "no model checks here", known: () => false, pinned: () => undefined, clampThinking: deps.clampThinking, levels: deps.levels };
 
   // ---- the courier: the reports that wait, to the parent, one batch at a time ----
   type CourierState = { phase: "gather" } | { phase: "next" } | { phase: "send" };
@@ -381,6 +391,8 @@ export function createSubagents(deps: SubagentDeps) {
       name: Type.Optional(Type.String({ description: "Short kebab-case name, for example test-runner." })),
       message: Type.Optional(Type.String({ description: "spawn / message: the work, with everything it needs." })),
       thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "spawn only: its thinking level, yours or lower." })),
+      // (Stage 3.4s: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section)
+      model: Type.Optional(Type.String({ description: "spawn only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use your own model." })),
     }),
     // not run again after a crash: a repeated spawn or stop could do it twice; the model sees the interruption and lists
     replay: "unsafe",
@@ -425,9 +437,17 @@ export function createSubagents(deps: SubagentDeps) {
       const most = String(parent?.thinkingLevel ?? "off");
       const requestId = `subagent:${String(api.taskId)}`;
       if (action === "message") {
-        // thinking no harder than the parent now (lowered, never raised, as the work is sent)
         const cm: any = await metaOf(api, rec!.sessionId, context);
-        const lower = cm?.ownModel && rank(cm.ownModel.thinkingLevel) > rank(most) ? most : undefined;
+        // a child the spawn started on another model (Stage 3.4s, D111): still that model, which is neither the parent's
+        // now nor in the owner's list any more (taken out since): refused. A person who changed the child's model chose
+        // it (its ownModel differs from the record's), and a --model pin runs every session on the pin.
+        const runs = cm?.ownModel ? keyOf(cm.ownModel) : undefined;
+        if (rec!.model && runs === rec!.model && (!parent?.model || runs !== keyOf(parent.model)) && !models.pinned() && !models.allowed().includes(runs))
+          return reply(`${name} runs on ${runs}, which the user no longer allows for subagents. Do not send it work: start a new subagent on your model, or ask the user.`, true);
+        // thinking no harder than the parent now (lowered, never raised, as the work is sent); on another model, the
+        // level that model runs the parent's at (Stage 3.4s; the reply says so when it cannot go as low)
+        const think = cm?.ownModel ? linkedThinking(models, { own: cm.ownModel, parent: parent?.model, most }) : { note: "" };
+        const lower = think.level;
         await api.commit(async (tx: any) => {
           const state: SubagentsState = await tx.doc(SubagentsDoc, api.conversationId);
           const r = own(state.agents, name) as ChildRecord;
@@ -437,7 +457,7 @@ export function createSubagents(deps: SubagentDeps) {
           await tx.createTask(Reporter, { name, sessionId: r.sessionId, message, requestId }, BACKGROUND(api.conversationId));
         }, context);
         changed(parentId);
-        return reply(`Sent to ${name}${lower !== undefined ? `, thinking at ${lower} now: no higher than yours` : ""}. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId: rec!.sessionId });
+        return reply(`Sent to ${name}${think.note}. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId: rec!.sessionId });
       }
       // spawn
       if (recLive) return reply(`${name} exists already; use message to give it more work.`, true);
@@ -448,10 +468,10 @@ export function createSubagents(deps: SubagentDeps) {
       let live = 0;
       for (const r of Object.values(doc.agents)) if (await isLive(r)) live++;
       if (live >= MAX_CHILDREN) return reply(`You have ${MAX_CHILDREN} subagents already, the most at once. Message one of them, or stop and finish with fewer.`, true);
-      const asked = typeof args?.thinking === "string" && rank(args.thinking) >= 0 ? args.thinking : undefined;
-      const wanted = asked !== undefined && rank(asked) < rank(most) ? asked : most;
-      let thinking = deps.clampThinking(model, wanted);
-      if (rank(thinking) > rank(most) || rank(thinking) < 0) thinking = most;
+      // the parent's model, or one of the owner's list the agent named (Stage 3.4s); a refusal makes nothing
+      const pick = await chooseLinkedModel(models, { asked: args?.model, askedThinking: args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, most, who: "subagent" });
+      if ("refuse" in pick) return reply(pick.refuse, true);
+      const run = pick.model, thinking = pick.thinking;
       const now = Date.now();
       const sessionId: string = await api.commit(async (tx: any) => {
         // reads first: the parent's record, and its children's meta for the cap (another call may have spawned meanwhile)
@@ -466,26 +486,25 @@ export function createSubagents(deps: SubagentDeps) {
         if (taken || n >= MAX_CHILDREN) return "";
         const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
         const cid = String(created.id);
-        // the parent's model and folder; never the subagent tool, nor the team tool (Stage 3.3g) (a tool filter: a code
-        // mode change resets the extension selection, not this)
-        await configure(tx, created.id, { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel: thinking as any, ...(typeof parent?.cwd === "string" ? { cwd: parent.cwd } : {}), instructions: childInstructions(name), tools: { remove: [tool, ...(deps.removeTools?.() ?? [])] } });
+        // the parent's (or the chosen) model and the parent's folder; never the subagent tool, nor the team tool (Stage
+        // 3.3g) (a tool filter: a code mode change resets the extension selection, not this)
+        await configure(tx, created.id, { model: { provider: run.provider, modelId: run.modelId }, thinkingLevel: thinking as any, ...(typeof parent?.cwd === "string" ? { cwd: parent.cwd } : {}), instructions: childInstructions(name), tools: { remove: [tool, ...(deps.removeTools?.() ?? [])] } });
         Object.assign(await tx.doc(deps.meta, created.id), {
           // its name is its title (set: no first-message or model-written title replaces it; a rename still may)
           title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,
           parent: { sessionId: parentId, kind: "subagent", name } satisfies SessionLink,
-          modelSet: true, ownModel: { provider: model.provider, modelId: model.modelId, thinkingLevel: thinking },
+          modelSet: true, ownModel: { provider: run.provider, modelId: run.modelId, thinkingLevel: thinking },
         });
-        state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now };
+        state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}) };
         // its card in the parent's transcript (display-only: the tool's result tells the model)
         await tx.appendEntry(api.conversationId, { kind: SUBAGENT_ENTRY_KIND, data: { name, sessionId: cid, at: now } });
         await tx.createTask(Reporter, { name, sessionId: cid, message, requestId }, BACKGROUND(api.conversationId));
         return cid;
       }, context);
       if (!sessionId) return reply(`${name} exists already, or you have ${MAX_CHILDREN} subagents: list them.`, true);
-      deps.log(`session ${parentId}: subagent ${name} started as session ${sessionId} (${model.provider}/${model.modelId}, thinking ${thinking})`);
+      deps.log(`session ${parentId}: subagent ${name} started as session ${sessionId} (${run.provider}/${run.modelId}${pick.other ? ", not the parent's" : ""}, thinking ${thinking})`);
       changed(parentId);
-      const note = asked !== undefined && rank(asked) > rank(most) ? `, thinking at ${thinking}: no higher than yours` : "";
-      return reply(`Started ${name} (session ${sessionId}) on ${model.provider}/${model.modelId}${note}. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId });
+      return reply(`Started ${name} (session ${sessionId}) on ${run.provider}/${run.modelId}${pick.note}. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId });
     },
   });
 

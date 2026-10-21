@@ -1434,6 +1434,8 @@
     "err.subagents_in_worktree": "{count, plural, other {このセッションのサブエージェント・チームメンバー # 件}}がワークツリーで作業しています。先に削除してください",
     "ext.subagents.title": "サブエージェント",
     "ext.subagents.desc": "エージェントが subagent ツールで同じプロジェクトにバックグラウンドの補助セッションを始められます。回答はエージェントに戻ります。オフにするとツールが外れます（実行中のサブエージェントは報告を続けます）。",
+    // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
+    "sa.modelTitle": "このセッションとは別のモデルで動きます: {model}",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

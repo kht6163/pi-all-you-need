@@ -21,6 +21,10 @@ describe("lib.d/subagents.js", () => {
     const state = { subagents: [{ name: "a", id: "5", status: "working", asked: "do x" }, { name: "b", id: "6", status: "weird", error: "e" }, { name: "c", id: "x1" }, { id: "7" }, null] };
     expect(UI.subagentList(state)).toEqual([{ name: "a", id: "5", status: "working", asked: "do x" }, { name: "b", id: "6", status: "idle", error: "e" }]);
     expect([UI.subagentList(null), UI.subagentList({}), UI.subagentList({ subagents: "x" })]).toEqual([[], [], []]);
+    // Stage 3.4s: a child's model ({provider, modelId}, both non-empty strings) when it is not the session's
+    const m = { provider: "stub-key", modelId: "stub-key-model" };
+    expect(UI.subagentList({ subagents: [{ name: "a", id: "5", status: "idle", model: { ...m, extra: 1 } }, { name: "b", id: "6", model: { provider: "x" } }, { name: "c", id: "7", model: { provider: "", modelId: "y" } }, { name: "d", id: "8", model: "x/y" }] }))
+      .toEqual([{ name: "a", id: "5", status: "idle", model: m }, { name: "b", id: "6", status: "idle" }, { name: "c", id: "7", status: "idle" }, { name: "d", id: "8", status: "idle" }]);
   });
   test("keys, counts, the parent link", () => {
     expect([UI.subagentStatusKey("failed"), UI.subagentStatusKey("nope"), UI.subagentReportKey("stopped"), UI.subagentReportKey(undefined)]).toEqual(["sa.status.failed", "sa.status.idle", "sa.reportStatus.stopped", "sa.reportStatus.answered"]);
@@ -165,9 +169,11 @@ describe("the card and the reports on a fake DOM", () => {
   const t = (k: string, p: any = {}) => (texts[k] ?? k).replace(/\{(\w+)\}/g, (_m, n) => String(p[n]));
   const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
   const menus: any[] = [];
-  const make = (children: any[]) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "children",
-    `"use strict";\nlet saChildren = children;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f)}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, saSyncCard };`)(
-    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", children);
+  texts["sa.modelTitle"] = "Other model: {model}";
+  let modelRows: any = null; // (app.js's model list: the chip's name, its id until loaded)
+  const make = (children: any[]) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "modelRefLabel", "rows", "children",
+    `"use strict";\nlet saChildren = children;\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, saSyncCard };`)(
+    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", UI.modelRefLabel, () => modelRows, children);
 
   test("the spawn card: name, live status, what it was asked, Open; a deleted child has no link; a status change redraws it", () => {
     const f = make([{ name: "helper", id: "16", status: "working", asked: "run the tests" }]);
@@ -198,6 +204,29 @@ describe("the card and the reports on a fake DOM", () => {
     expect(m.dataset.status).toBeUndefined();
     expect(ser(m)).toContain('<div class="sa-head"><svg class="i sparkle"></svg><span class="sa-label">Subagent x</span><a class="sa-open">Open</a></div>');
     expect(ser(m)).not.toMatch(/sa-badge|sa-more/);
+  });
+
+  test("a child on another model (Stage 3.4s): a chip after its name, the model list's name once loaded, the key in its title", () => {
+    const f = make([{ name: "remote", id: "16", status: "idle", model: { provider: "stub-key", modelId: "stub-key-model" } }]);
+    const n = el("div");
+    f.fillSubagentCard(n, { type: "subagent", name: "remote", sessionId: "16" });
+    const chip = '<span class="chip sa-model">';
+    expect(ser(n)).toContain(`<span class="sa-label">Subagent remote</span>${chip}stub-key-model</span><span class="badge sa-badge">`);
+    expect((n.querySelector(".sa-model") as any).title).toBe("Other model: stub-key/stub-key-model");
+    modelRows = [{ provider: "stub-key", id: "stub-key-model", name: "Stub Key model" }];
+    f.saSyncCard(n); // (the list loaded: redrawn with its name)
+    expect(ser(n)).toContain(`${chip}Stub Key model</span>`);
+    modelRows = null;
+    // back on the session's model, or deleted: no chip
+    f.set([{ name: "remote", id: "16", status: "idle" }]);
+    f.saSyncCard(n);
+    expect(ser(n)).not.toContain("sa-model");
+    f.set([{ name: "remote", id: "16", status: "deleted", model: { provider: "stub-key", modelId: "stub-key-model" } }]);
+    f.saSyncCard(n);
+    expect(ser(n)).not.toContain("sa-model");
+    // the list's row has it too (between the name and the status)
+    expect(fnBody(app, "renderSubagents")).toContain("a.append(icon(saIcon(team)), body, ...(s.model ? [saModelChip(s.model)] : []), saBadge(s.status, team));");
+    expect(cssSource()).toMatch(/\.sa-model\{[^}]*text-overflow:ellipsis/);
   });
 
   test("a list row's ⋯ (Stage 3.3e): labelled for its child; a click closes the list quietly, then opens the menu at the pill", () => {

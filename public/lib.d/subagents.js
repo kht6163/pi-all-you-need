@@ -5,13 +5,18 @@
   const api = root.PiaynLib;
   const STATUSES = ["working", "idle", "failed", "stopped", "deleted"];
   const REPORTS = ["answered", "failed", "stopped"];
-  /** The open session's children from its state (`subagents`), each {name, id, status, asked?, error?}; [] when none. */
+  /**
+   * The open session's children from its state (`subagents`), each {name, id, status, asked?, error?, model?}; [] when
+   * none. model (Stage 3.4s): {provider, modelId} of a child on another model than the session's.
+   */
   function subagentList(state) {
     const list = state && Array.isArray(state.subagents) ? state.subagents : [];
+    const ref = (m) => m && typeof m.provider === "string" && m.provider && typeof m.modelId === "string" && m.modelId ? { provider: m.provider, modelId: m.modelId } : null;
     return list.filter((s) => s && typeof s.name === "string" && typeof s.id === "string" && /^\d{1,15}$/.test(s.id)).map((s) => ({
       name: s.name, id: s.id, status: STATUSES.includes(s.status) ? s.status : "idle",
       ...(typeof s.asked === "string" && s.asked ? { asked: s.asked } : {}),
       ...(typeof s.error === "string" && s.error ? { error: s.error } : {}),
+      ...(ref(s.model) ? { model: ref(s.model) } : {}),
     }));
   }
   /** The i18n key of a child's status (an unknown one reads as idle). */

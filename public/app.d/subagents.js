@@ -14,6 +14,8 @@
 // (which counts both kinds), the list (one group per kind, the team's with its relay count and Continue) and the session menus' entries
 // are this file's; a member's line under the header (its lead, the other members) is #sa-parent's. This file alone draws
 // #sa-chip, #sa-list and #sa-parent; public/app.d/teams.js draws the team's own parts (message cards, the relay bar).
+// Stage 3.4s: a child on another model than the open session's (state subagents[].model) shows it as a chip (.sa-model)
+// on its card and its list row.
 const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, teamMembers, teamParent, teamStatusKey } = window.PiaynLib;
 let saChildren = []; // the open session's linked sessions: its children (state.subagents), then its team (kind "team")
 /** Whether an item of the list is a team member's (else a subagent's). */
@@ -74,17 +76,28 @@ function fillSubagentCard(n, item) {
 }
 App.itemType("subagent", { fill: fillSubagentCard });
 App.itemType("team-member", { fill: fillSubagentCard });
+/**
+ * A child's model when it is not the open session's (Stage 3.4s: a spawn named one of the owner's allowed models, or a
+ * person changed it): its name from the model list (its id until the list is loaded), "provider/modelId" in the title.
+ */
+function saModelChip(m) {
+  const c = el("span", "chip sa-model", modelRefLabel(m, modelRows));
+  c.title = t("sa.modelTitle", { model: `${m.provider}/${m.modelId}` });
+  return c;
+}
 function saSyncCard(n) {
   const team = n.dataset.kind === "team";
   const s = saChildren.find((x) => x.id === n.dataset.sid && saTeam(x) === team);
   const status = s ? s.status : "";
-  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : ""]);
+  const model = s && s.model && status !== "deleted" ? s.model : null;
+  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : ""]);
   if (n.__saSig === sig) return;
   n.__saSig = sig;
   if (status) n.dataset.status = status; else delete n.dataset.status;
   const head = el("div", "sa-head");
   const label = el("span", "sa-label", t(team ? "team.card" : "sa.card", { name: n.dataset.name }));
   head.append(icon(saIcon(team)), label);
+  if (model) head.append(saModelChip(model));
   if (status) head.append(saBadge(status, team));
   if (status !== "deleted") {
     const open = el("a", "sa-open", t("sa.open"));
@@ -292,7 +305,7 @@ function renderSubagents() {
       const a = el("a", "ln-opt sa-row-link");
       a.href = `#${s.id}`;
       a.title = t(team ? "team.openTitle" : "sa.openTitle");
-      a.append(icon(saIcon(team)), body, saBadge(s.status, team));
+      a.append(icon(saIcon(team)), body, ...(s.model ? [saModelChip(s.model)] : []), saBadge(s.status, team));
       li.append(a, saRowMore(s)); // (its menu: delete, archive, compact, ...)
     }
     return li;

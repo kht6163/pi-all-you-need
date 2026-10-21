@@ -2,7 +2,7 @@
 // wired in 3.4s / 3.4t) and the instructions' text naming the owner's list. Deps are fakes: the list, the registry,
 // the pin, the clamp. Run: bun test tests/linked-models.test.ts
 import { describe, expect, test } from "bun:test";
-import { chooseLinkedModel, keyOf, linkedModelsSection, NO_CHOICE, NOT_ALLOWED, NOT_NOW, PINNED, refOf, TOO_HIGH, type LinkedModelDeps } from "../src/linked-models.ts";
+import { chooseLinkedModel, keyOf, linkedModelsSection, linkedThinking, NO_CHOICE, NOT_ALLOWED, NOT_NOW, PINNED, refOf, TOO_HIGH, type LinkedModelDeps } from "../src/linked-models.ts";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 const PARENT = { provider: "piayn-stub", modelId: "stub" };
@@ -67,6 +67,29 @@ describe("chooseLinkedModel", () => {
     expect(await pick(deps({ allowed: [A], levels: { [A]: ["off", "medium", "high"] } }), A, "low")).toEqual({ model: ref, thinking: "medium", other: true, note: ", thinking at medium: its model has no low" });
     // its lowest level is above the parent's: refused
     expect(await pick(deps({ allowed: [A], levels: { [A]: ["high"] } }), A, undefined, "low")).toEqual({ refuse: TOO_HIGH(A, "low") });
+  });
+});
+
+describe("linkedThinking (message to a child that exists)", () => {
+  const A = "stub-key/stub-key-model", own = (level: string, key = A) => ({ ...refOf(key)!, thinkingLevel: level });
+  test("at or below the parent's level: no change, no words", () => {
+    for (const l of ["off", "low", "medium"]) expect(linkedThinking(deps(), { own: own(l), parent: PARENT, most: "medium" })).toEqual({ note: "" });
+  });
+  test("the parent's model: lowered to the parent's level (the 3.2h words)", () => {
+    // even when that model's clamp would go up: the parent runs its own level on it
+    const d = deps({ levels: { "piayn-stub/stub": ["low", "high"] } });
+    expect(linkedThinking(d, { own: own("high", "piayn-stub/stub"), parent: PARENT, most: "off" })).toEqual({ level: "off", note: ", thinking at off now: no higher than yours" });
+  });
+  test("another model: the level it runs the parent's at; above it when it cannot go as low, and the words say so", () => {
+    expect(linkedThinking(deps(), { own: own("high"), parent: PARENT, most: "low" })).toEqual({ level: "low", note: ", thinking at low now: no higher than yours" });
+    // the parent lowered to off since the spawn; the other model's lowest is low: lowered to low, never claimed as off
+    const d = deps({ levels: { [A]: ["low", "medium", "high"] } });
+    expect(linkedThinking(d, { own: own("high"), parent: PARENT, most: "off" })).toEqual({ level: "low", note: ", thinking at low now: its model has no off" });
+    // already at its lowest: no change, the words still say where it thinks
+    expect(linkedThinking(d, { own: own("low"), parent: PARENT, most: "off" })).toEqual({ note: ", thinking at low now: its model has no off" });
+    // never raised; no parent model (none yet): the clamp
+    expect(linkedThinking(deps({ levels: { [A]: ["xhigh"] } }), { own: own("high"), most: "off" })).toEqual({ note: ", thinking at high now: its model has no off" });
+    expect(linkedThinking(deps(), { own: own("high"), most: "minimal" })).toEqual({ level: "minimal", note: ", thinking at minimal now: no higher than yours" });
   });
 });
 

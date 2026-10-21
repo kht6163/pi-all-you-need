@@ -1435,6 +1435,8 @@
     "err.subagents_in_worktree": "{count, plural, one {# subagent or team member of this session works} other {# subagents or team members of this session work}} in its worktree: delete them first",
     "ext.subagents.title": "Subagents",
     "ext.subagents.desc": "The agent can start background helper sessions in the same project with the subagent tool; their answers come back to it. Off: the tool is taken away (running subagents still report).",
+    // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
+    "sa.modelTitle": "Runs on another model than this session: {model}",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

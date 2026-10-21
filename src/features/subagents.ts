@@ -3,9 +3,10 @@
  * Registered by registerSubagentRoutes with src/server.ts registerState / refreshState.
  *
  * State (/state and the SSE state, order 89, hub):
- * - a parent: {subagents: [{name, id, status, asked?, askedAt?, answeredAt?, error?}]} (status working | idle | failed |
- *   stopped | deleted; asked: what it was asked last, display-masked, at most 300 characters), in spawn order; absent
- *   for a session that never had one.
+ * - a parent: {subagents: [{name, id, status, asked?, askedAt?, answeredAt?, error?, model?}]} (status working | idle |
+ *   failed | stopped | deleted; asked: what it was asked last, display-masked, at most 300 characters; model (Stage
+ *   3.4s): {provider, modelId} of a live child whose own model is not the parent's current one, none under a --model
+ *   pin), in spawn order; absent for a session that never had one.
  * - a child: {subagentOf: {sessionId, name, title, ownTitle, gone}} (title: the parent's, display-masked; ownTitle: the
  *   child's own, its name until a rename, which the header shows: children are in no list; gone: the parent deleted).
  * Pushed again when a child is spawned, messaged, stopped or reports (src/agent.ts onSubagents), and when one starts or
@@ -53,6 +54,9 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
       const doc: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
       const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));
       if (!recs.length) return {};
+      // the parent's model now (Stage 3.4s: a child on another one says which; a pin runs every session on the pin)
+      const pm: any = agent.pinnedRef() ? undefined : (await conv.agent(context).catch(() => undefined))?.model;
+      const other = (m: any) => !agent.pinnedRef() && typeof m?.ownModel?.provider === "string" && typeof m.ownModel.modelId === "string" && (m.ownModel.provider !== pm?.provider || m.ownModel.modelId !== pm?.modelId);
       const subagents = [];
       for (const [name, r] of recs) {
         const m = await metaOf(r.sessionId);
@@ -63,6 +67,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
           ...(typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
           ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
           ...(r.status === "failed" && r.error ? { error: maskAll(r.error).slice(0, 300) } : {}),
+          ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
         });
       }
       return { subagents };

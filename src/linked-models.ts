@@ -82,6 +82,25 @@ export async function chooseLinkedModel(d: LinkedModelDeps, o: { asked: unknown;
 }
 
 /**
+ * Work sent to a linked session that already exists (subagent `message`): its thinking no harder than the parent's now
+ * (`most`), lowered, never raised. `own`: its meta ownModel; `parent`: the parent's model now. On the parent's model
+ * the level is `most`; on another one it is the level that model runs `most` at (clampThinking, which may be above
+ * `most` when the model cannot think as little: the parent lowered its level since the spawn, which checked it). `level`:
+ * the level to store (absent: no change); `note`: the reply's words when the child thinks at other than its own level
+ * before (", thinking at <level> now: no higher than yours", or "...: its model has no <most>" when above `most`).
+ */
+export function linkedThinking(d: Pick<LinkedModelDeps, "clampThinking" | "levels">, o: { own: ModelRef & { thinkingLevel?: unknown }; parent?: ModelRef; most: string }): { level?: string; note: string } {
+  const rank = (l: unknown) => d.levels.indexOf(String(l));
+  const cur = String(o.own.thinkingLevel);
+  if (rank(cur) <= rank(o.most)) return { note: "" };
+  let eff = o.parent && keyOf(o.parent) === keyOf(o.own) ? o.most : d.clampThinking(o.own, o.most);
+  if (rank(eff) < 0) eff = o.most;
+  const level = rank(eff) < rank(cur) ? eff : undefined;
+  const now = level ?? cur;
+  return { ...(level !== undefined ? { level } : {}), note: now === o.most ? `, thinking at ${now} now: no higher than yours` : `, thinking at ${now} now: its model has no ${o.most}` };
+}
+
+/**
  * The instructions' text naming the owner's list for a session that can spawn / start (`subagents` / `teams`: that
  * tool is on for it), or undefined (no list, a pin, or neither tool: no section, today's bytes).
  */

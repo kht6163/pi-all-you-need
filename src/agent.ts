@@ -30,6 +30,7 @@ import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE,
 import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
+import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
 import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limits' stop note (Stage 3.4i)
@@ -657,12 +658,20 @@ export async function openAgent(opts: AgentOptions) {
       }
     }
   };
+  // the models a linked session may run on besides its session's own (Stage 3.4s, D111: src/linked-models.ts; the owner's
+  // list and why a model cannot run now come from the server, opts.linkedModels, read at each use)
+  const linkedModelDeps: LinkedModelDeps = {
+    allowed: () => opts.linkedModels?.allowed() ?? [], problem: (r) => opts.linkedModels?.problem(r) ?? Promise.resolve("no model checks here"),
+    known: (r) => { try { return !!base.getModel(r.provider, r.modelId); } catch { return false; } },
+    pinned: () => pinnedRef(), clampThinking: (r, l) => clampThinking(r, l), levels: THINKING_LEVELS,
+  };
   const subagents = createSubagents({
     meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), log: opts.log, levels: THINKING_LEVELS,
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto, harness: () => harnessRef,
     stop: async (id) => { const c = await harnessRef?.conversation(Number(id) as any, context).catch(() => undefined); if (c) await stopSession(c); },
     enabled: () => !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), onChange: (id) => opts.onSubagents?.(id),
     removeTools: () => (opts.teams ? [teams.tool] : []), // (a subagent never gets the team tool, Stage 3.3g)
+    models: linkedModelDeps, // (a spawn's model, Stage 3.4s)
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
@@ -700,6 +709,10 @@ export async function openAgent(opts: AgentOptions) {
   });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
   prompt.register("team", { order: 72, render: teams.section });
+  // the models the owner allows linked sessions besides this session's own (Stage 3.4s, D111): only where a spawn can
+  // name one (not in a linked session nor PiP, the subagents switch on); no list or a --model pin: no section, the bytes
+  // stay (team start takes a model from Stage 3.4t: until then the section names subagents only)
+  prompt.register("linked_models", { order: 73, render: async (input: any) => { const m: any = await sectionMeta(input); return m?.parent || m?.pip ? undefined : linkedModelsSection(linkedModelDeps, { subagents: !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), teams: false }); } });
   // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
   // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
   prompt.register("schedules", {
