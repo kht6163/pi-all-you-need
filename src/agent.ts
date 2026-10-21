@@ -11,6 +11,7 @@ import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemod
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
+import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
@@ -158,6 +159,11 @@ export type AgentOptions = {
    * conversation runs in its cwd (else `workspace`) with `shellPath` / `fs`.
    */
   envFor?: (t: EnvTarget) => unknown | Promise<unknown>;
+  /**
+   * Estimated prices (Stage 3.4f, src/prices.ts PriceBook): a response of a model whose catalog price is all zero is
+   * priced at request time (src/models.ts pricingModels). Absent (tests of a bare agent): catalog prices only.
+   */
+  modelPrices?: PriceSource;
   /** The provider page's store: owns the "cliproxyapi" provider in the live registry and picks the model (hot reload). */
   provider?: ProviderStore;
   /** Without a provider store: a fixed model id (tests). */
@@ -226,7 +232,8 @@ export async function openAgent(opts: AgentOptions) {
   const store = opts.credentials ?? new InMemoryCredentialStore();
   const base = buildRegistry({ store, log: opts.log, extraProviders: opts.stubProviders ? createStubProviders() : undefined });
   // timingModels (Stage 2.5o) inside the masking: TTFT and tokens/s of the provider's own stream, stamped on the answer
-  const masked = opts.stub ? stubThinkingOn(maskingModels(timingModels(createStubModels(base)))) : maskingModels(timingModels(base));
+  // pricingModels (Stage 3.4f) between them: a zero-cost model's response priced from opts.modelPrices before it is stored
+  const masked = opts.stub ? stubThinkingOn(maskingModels(pricingModels(timingModels(createStubModels(base)), opts.modelPrices))) : maskingModels(pricingModels(timingModels(base), opts.modelPrices));
   // how each model request ended (Stage 2.5l): the server checks a provider whose sign-in a failed request could not renew
   const models = opts.onModelResult ? observingModels(masked, opts.onModelResult) : masked;
   if (opts.provider) opts.provider.attach(base as any);
@@ -2564,9 +2571,11 @@ const estimate = (m: any) => { try { return m && typeof m.role === "string" ? es
 export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   const doc = value?.docs?.["pi.usage"];
   const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  let unpriced = 0; // tokens of models with no cost at all (Stage 3.4f): not in the estimate
   for (const u of [...Object.values(doc?.models ?? {}), ...Object.values(doc?.tools ?? {})] as any[]) {
     t.input += n0(u?.input); t.output += n0(u?.output); t.cacheRead += n0(u?.cacheRead); t.cacheWrite += n0(u?.cacheWrite);
     t.cost += n0(u?.cost?.total);
+    if (!(n0(u?.cost?.total) > 0)) unpriced += n0(u?.input) + n0(u?.output) + n0(u?.cacheRead) + n0(u?.cacheWrite);
   }
   const entries: any[] = Array.isArray(value?.entries) ? value.entries : [];
   // the head marker is always entries[0] (view.js advance puts it in front); without one every response may measure
@@ -2593,6 +2602,8 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   return {
     input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite, cost: Math.round(t.cost * 1e6) / 1e6,
     context: Math.round(context), contextWindow: win, compactAt, compactBackgroundAt,
+    // only beside an estimate (some cost known): the meter then says how many tokens it leaves out
+    ...(t.cost > 0 && unpriced > 0 ? { unpriced } : {}),
   };
 }
 

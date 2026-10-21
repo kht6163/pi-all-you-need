@@ -578,7 +578,8 @@
     "meter.ctxUnknown": "上下文约 {used} token（模型上下文大小未知）",
     "meter.compact": "自动摘要：从 {tokens} token 起",
     "meter.detail": "输入 {input} · 输出 {output} · 缓存读取 {cacheRead} · 缓存写入 {cacheWrite}",
-    "meter.cost": "费用 {cost}（按 models.json 单价计算）",
+    "meter.cost": "估算费用 ≈{cost}（按标价估算，并非订阅实际支付）",
+    "meter.unpriced": "{tokens} 个单价未知的 token 未计入估算",
     "meter.cacheHit": "缓存命中 {pct}（缓存读取 / 全部输入 token）",
     "meter.clickCompact": "点击可立即压缩上下文",
 

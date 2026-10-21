@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
+import { freePort, NO_PRICES, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { client, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
@@ -40,7 +40,7 @@ const testSources = (ext: string) => [
 
 describe("env", () => {
   test("cleanEnv: PIAYN_* and ambient credentials go; PIAYN_TEST_NET / PIAYN_TEST_PORT / PIAYN_BWRAP and CLIPROXYAPI_* stay", () => {
-    const set = { PIAYN_STUB: "1", PIAYN_HOME: "/x", ANTHROPIC_API_KEY: "k", AWS_REGION: "r", GH_TOKEN: "t", PIAYN_TEST_NET: "1", PIAYN_BWRAP: "/b", CLIPROXYAPI_API_KEY: "c", PATHLIKE_VALUE: "v" };
+    const set = { PIAYN_STUB: "1", PIAYN_HOME: "/x", PIAYN_PRICES_URL: "https://x.invalid/api.json", ANTHROPIC_API_KEY: "k", AWS_REGION: "r", GH_TOKEN: "t", PIAYN_TEST_NET: "1", PIAYN_BWRAP: "/b", CLIPROXYAPI_API_KEY: "c", PATHLIKE_VALUE: "v" };
     const before = { ...process.env };
     try {
       Object.assign(process.env, set);
@@ -243,6 +243,22 @@ describe("parallel runs (Stage 3.0c)", () => {
       if (/\bfreePort\b/.test(src)) bad.push(`${f}: freePort`);
       if (/function (startServer|spawnServe|freePort|pickFreePort)\b/.test(src)) bad.push(`${f}: own server helper`);
     }
+    expect(bad).toEqual([]);
+  });
+
+  test("NO_PRICES (Stage 3.4f): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only a loopback http: URL or off", () => {
+    expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
+    const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
+    // every value a test file gives PIAYN_PRICES_URL (object key or assignment): "off" or http://127.0.0.1 / localhost / [::1].
+    // Not undefined: in startServer/spawnServe it unsets the variable, i.e. drops NO_PRICES, and a non-stub server
+    // (PIAYN_STUB: "" or "0", as some tests start) would then fetch https://models.dev/api.json after listen.
+    const values = (src: string) => [...src.matchAll(/PIAYN_PRICES_URL["']?\s*(?:[:=](?!=)|,)\s*([^,;)}\n]+)/g)].map((m) => m[1]!.trim());
+    const ok = (v: string) => /^(?:(["'`])off\1|(["'`])http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])[:/])/.test(v);
+    for (const [src, bad] of [['{ PIAYN_PRICES_URL: "off" }', []], ["{ PIAYN_PRICES_URL: `http://127.0.0.1:${p}/api.json` }", []], ['env.PIAYN_PRICES_URL = "https://models.dev/api.json";', ['"https://models.dev/api.json"']],
+      ['{ PIAYN_PRICES_URL: url }', ["url"]], ['{ "PIAYN_PRICES_URL": "http://example.com/x" }', ['"http://example.com/x"']], ['{ PIAYN_STUB: "", PIAYN_PRICES_URL: undefined }', ["undefined"]]] as const) expect(values(src).filter((v) => !ok(v))).toEqual([...bad]);
+    const bad: string[] = [];
+    for (const f of testSources(".ts")) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) if (!ok(v)) bad.push(`${f}: ${v}`);
     expect(bad).toEqual([]);
   });
 

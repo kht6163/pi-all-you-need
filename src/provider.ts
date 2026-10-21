@@ -66,7 +66,7 @@ export function normalizeBaseUrl(raw: unknown): string {
   return `${u.origin}${path}`;
 }
 
-async function readCapped(res: Response, cap: number): Promise<string> {
+export async function readCapped(res: Response, cap: number): Promise<string> {
   const declared = Number(res.headers.get("content-length") ?? NaN);
   if (Number.isFinite(declared) && declared > cap) { await res.body?.cancel().catch(() => {}); throw upstream("too_large"); }
   if (!res.body) return "";

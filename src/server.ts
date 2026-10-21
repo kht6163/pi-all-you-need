@@ -43,6 +43,7 @@ import { registerMemoryRoutes } from "./features/memory.ts";
 import { registerPipRoutes } from "./features/pip.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
 import { prWatchOptions, registerPrWatchRoutes } from "./features/pr-watch.ts";
+import { createPriceBook, registerPriceRoutes } from "./features/prices.ts";
 import { registerProjectRoutes } from "./features/projects.ts";
 import { registerProviderRoutes } from "./features/providers.ts";
 import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
@@ -459,6 +460,8 @@ export async function serve(opts: ServeOptions) {
   let memoryChanged = (_pid: string) => {};
   let subagentsChanged = (_id: string) => {}; // a session's subagents changed (Stage 3.2h): set once the hubs exist
   let teamsChanged = (_id: string) => {}; // a lead's team changed (Stage 3.3g): set once the hubs exist
+  // Estimated prices (Stage 3.4f, src/prices.ts): models.dev's list in data/prices.json (600), fetched after listen
+  const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL });
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (AGENTS 1c)
   const agent: Agent = await openAgent({
     commands,
@@ -470,6 +473,7 @@ export async function serve(opts: ServeOptions) {
     legacyProject: () => projects.legacyId,
     log,
     memory,
+    modelPrices: prices,
     netNote,
     ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), // now: only with PIAYN_CLOCK_OFFSET_MS (tests); no other option sets it
     onGoal: (id) => goalChanged(id),
@@ -944,6 +948,7 @@ export async function serve(opts: ServeOptions) {
   registerSettingsRoutes({ route, json, codedError, provider });
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
+  registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
   registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState }); // PiP (Stage 3.3h)
@@ -1576,6 +1581,7 @@ export async function serve(opts: ServeOptions) {
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     sandboxes.stop();
     proxy?.close();
+    prices.close();
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
     // harness, at most 5 s (one may wait for a session lock)
     await Promise.race([agent.settleTitles(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
@@ -1829,6 +1835,7 @@ export async function serve(opts: ServeOptions) {
   const ver = versionInfo();
   log(`piayn listening on ${originFor("http", opts.host, opts.port)} (version ${ver.version}${ver.commit ? ` ${ver.commit}` : ""}, auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
 
+  prices.start(); // (Stage 3.4f) a first fetch in the background when the table is missing or a day old, then hourly looks
   let closing = false;
   const shutdown = async (sig: string, code = 0) => {
     if (closing) return;

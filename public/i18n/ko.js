@@ -599,7 +599,8 @@
     "meter.ctxUnknown": "컨텍스트 약 {used} 토큰 (모델 컨텍스트 크기를 모름)",
     "meter.compact": "자동 요약: {tokens} 토큰부터",
     "meter.detail": "입력 {input} · 출력 {output} · 캐시 읽기 {cacheRead} · 캐시 쓰기 {cacheWrite}",
-    "meter.cost": "비용 {cost} (models.json 단가 기준)",
+    "meter.cost": "예상 비용 ≈{cost} (정가 기준 추정이라 구독 요금과 달라요)",
+    "meter.unpriced": "단가를 모르는 {tokens} 토큰은 추정에 들어가지 않았어요",
     "meter.cacheHit": "캐시 적중 {pct} (전체 입력 토큰 중 캐시 읽기)",
     "meter.clickCompact": "클릭하면 컨텍스트를 지금 요약할 수 있어요",
 

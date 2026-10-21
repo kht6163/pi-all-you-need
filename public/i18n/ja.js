@@ -577,7 +577,8 @@
     "meter.ctxUnknown": "コンテキスト 約 {used} トークン (モデルのコンテキストサイズは不明)",
     "meter.compact": "自動要約: {tokens} トークンから",
     "meter.detail": "入力 {input} · 出力 {output} · キャッシュ読み取り {cacheRead} · キャッシュ書き込み {cacheWrite}",
-    "meter.cost": "コスト {cost} (models.json の単価に基づく)",
+    "meter.cost": "推定コスト ≈{cost}（定価ベースの推定で、サブスクリプションの支払額ではありません）",
+    "meter.unpriced": "単価不明の {tokens} トークンは推定に含まれていません",
     "meter.cacheHit": "キャッシュヒット {pct}（全入力トークン中のキャッシュ読み取り）",
     "meter.clickCompact": "クリックすると今すぐコンテキストを要約できます",
 

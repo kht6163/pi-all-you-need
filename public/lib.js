@@ -1517,7 +1517,7 @@
   const group = (n) => { const v = Math.round(Number(n) || 0); return I18N() ? I18N().number(v) : String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ","); };
   /**
    * What the top-bar meter shows for state.usage (usageSummary in src/agent.ts), or null: nothing to show (an older
-   * server without usage, or a fresh session). text: token totals (cost only when > 0); pct: context fullness against
+   * server without usage, or a fresh session). text: token totals (the estimated cost "≈$…" only when > 0); pct: context fullness against
    * the model's window (null when unknown); level: "warn" from the background-compaction threshold, "high" from the
    * blocking one; title: the full numbers for the tooltip.
    */
@@ -1527,7 +1527,7 @@
     const input = num(u.input), output = num(u.output), cacheRead = num(u.cacheRead), cacheWrite = num(u.cacheWrite), cost = num(u.cost);
     const context = num(u.context), win = num(u.contextWindow), compactAt = num(u.compactAt), compactBackgroundAt = num(u.compactBackgroundAt);
     if (input + output + cacheRead + cacheWrite === 0 && !context) return null;
-    const text = t("meter.text", { input: fmtTokens(input), output: fmtTokens(output) }) + (cacheRead > 0 ? ` · ${t("meter.cache", { tokens: fmtTokens(cacheRead) })}` : "") + (cost > 0 ? ` · ${fmtCost(cost)}` : "");
+    const text = t("meter.text", { input: fmtTokens(input), output: fmtTokens(output) }) + (cacheRead > 0 ? ` · ${t("meter.cache", { tokens: fmtTokens(cacheRead) })}` : "") + (cost > 0 ? ` · ≈${fmtCost(cost)}` : "");
     const pct = win > 0 ? Math.min(100, Math.round((context * 100) / win)) : null;
     const pctText = pct === 0 && context > 0 ? "<1%" : `${pct}%`;
     const level = compactAt && context >= compactAt ? "high" : compactBackgroundAt && context >= compactBackgroundAt ? "warn" : "";
@@ -1543,7 +1543,9 @@
       const hit = (cacheRead * 100) / prompt, r = Math.round(hit);
       title += `\n${t("meter.cacheHit", { pct: hit > 0 && r === 0 ? "<1%" : hit < 100 && r === 100 ? ">99%" : `${r}%` })}`;
     }
+    // an estimate at list prices (Stage 3.4f: models.dev prices, src/prices.ts), and the tokens it leaves out
     if (cost > 0) title += `\n${t("meter.cost", { cost: fmtCost(cost) })}`;
+    if (cost > 0 && num(u.unpriced) > 0) title += `\n${t("meter.unpriced", { tokens: group(u.unpriced) })}`;
     return { text, pct, pctText, level, title };
   }
   Object.assign(api, { fmtTokens, fmtCost, meterView });

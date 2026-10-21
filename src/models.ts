@@ -5,10 +5,12 @@ import { modelsJsonPath, providerKeyPath } from "./home.ts";
 import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, maskSecrets, StreamingPrefix, registerSecret } from "./mask.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
+import { calculateCost, createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { TITLE_PROMPT } from "./titles.ts";
+import type { PriceSource, Rates } from "./prices.ts";
+export type { PriceSource } from "./prices.ts";
 
 export const PROVIDER_ID = "cliproxyapi";
 /** Model used when nothing else names one (and it is in the list). */
@@ -451,6 +453,92 @@ export function responseSpeed(message: any): ResponseSpeed | undefined {
     ...(win >= MIN_STREAM_WINDOW_MS && out > 0 ? { tokensPerSec: Math.round((out / (win / 1000)) * 10) / 10 } : {}),
     ...(out > 0 ? { output: out } : {}),
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Estimated prices at request time (Stage 3.4f, D105; src/prices.ts)
+
+/**
+ * How a stored response was priced (its `piaynPrice`): "models.dev" (key: the models.dev "<provider>/<model>" whose
+ * list price was used, how: the candidate rule that found it), "catalog" (the model's own price, pi-ai computed it),
+ * "none" (no price known: its tokens stay at $0). Absent: the switch was off, or an older response.
+ */
+export type PriceStamp = { src: "models.dev"; key: string; how: string } | { src: "catalog" } | { src: "none" };
+export const PRICE_FIELD = "piaynPrice";
+
+/** Whether a model's catalog cost has no positive rate (pi-ai's cost; absent counts as zero). */
+export function zeroCost(cost: any): boolean {
+  if (!cost || typeof cost !== "object") return true;
+  const pos = (x: any) => typeof x === "number" && x > 0;
+  if (pos(cost.input) || pos(cost.output) || pos(cost.cacheRead) || pos(cost.cacheWrite)) return false;
+  return !(Array.isArray(cost.tiers) && cost.tiers.some((t: any) => pos(t?.input) || pos(t?.output) || pos(t?.cacheRead) || pos(t?.cacheWrite)));
+}
+
+/**
+ * Prices every stream / streamSimple response of a model whose catalog price is all zero (CLIProxyAPI's models, the
+ * stub) from `book` (src/prices.ts PriceBook), at the time of the call: the terminal message (the done / error event's
+ * AND result(), as timingModels stamps) gets pi-ai calculateCost over the found rates (tiers included) on a COPY of its
+ * usage (faux shares one usage object between messages), and PRICE_FIELD. pi-durable then stores that message and adds
+ * its usage to pi.usage, so the estimate is frozen per call (a later price change does not move history). Aborted and
+ * failed responses with tokens are priced too (the tokens were spent). A model with its own price is left alone. Wraps
+ * outside timingModels (its terminal message always comes) and inside maskingModels. Off (book.isOn()): untouched.
+ */
+export function pricingModels<M extends object>(models: M, book?: PriceSource): M {
+  if (!book) return models;
+  return new Proxy(models, {
+    get(target: any, prop, receiver) {
+      if (prop === "streamSimple" || prop === "stream") {
+        return (model: any, ...rest: any[]) => {
+          const inner = target[prop](model, ...rest);
+          if (!book.isOn()) return inner;
+          let stamp: PriceStamp, cost: Rates | undefined;
+          if (!zeroCost(model?.cost)) stamp = { src: "catalog" };
+          else {
+            const m = book.priceFor(String(model?.provider ?? ""), String(model?.id ?? ""));
+            stamp = m ? { src: "models.dev", key: m.key, how: m.how } : { src: "none" };
+            cost = m?.cost;
+          }
+          return forwardPriced(inner, stamp, cost);
+        };
+      }
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+}
+
+const finiteTokens = (u: any) => ["input", "output", "cacheRead", "cacheWrite"].every((k) => typeof u?.[k] === "number" && Number.isFinite(u[k]) && u[k] >= 0);
+/** Prices one terminal message in place of its usage (a priced copy) and stamps it; once per message object. */
+export function priceMessage(m: any, stamp: PriceStamp, cost?: Rates): any {
+  if (!m || typeof m !== "object" || m[PRICE_FIELD]) return m;
+  const u = m.usage;
+  if (cost && u && typeof u === "object" && finiteTokens(u) && u.input + u.output + u.cacheRead + u.cacheWrite > 0) {
+    const usage = { ...u, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, ...(u.cost && typeof u.cost === "object" ? u.cost : {}) } };
+    calculateCost({ cost } as any, usage);
+    m.usage = usage;
+  }
+  m[PRICE_FIELD] = stamp;
+  return m;
+}
+
+function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
+  const out = createAssistantMessageEventStream();
+  (async () => {
+    try {
+      for await (const event of inner) {
+        if (event?.type === "done") priceMessage(event.message, stamp, cost);
+        else if (event?.type === "error") priceMessage(event.error, stamp, cost);
+        out.push(event);
+      }
+      out.end(priceMessage(await inner.result(), stamp, cost));
+    } catch (e) {
+      // timingModels' stream never throws (it ends with an error message); a stream used without it still ends
+      const msg = { role: "assistant", content: [], api: "unknown", provider: "unknown", model: "unknown", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "error", errorMessage: maskExec(String((e as any)?.message ?? e)), timestamp: Date.now() };
+      out.push({ type: "error", reason: "error", error: msg } as any);
+      out.end(msg as any);
+    }
+  })();
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

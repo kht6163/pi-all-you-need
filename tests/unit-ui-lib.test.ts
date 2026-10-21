@@ -556,6 +556,11 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     const after = [...ents, { id: 11, kind: "pi.assistant", model: [{ ...kept, usage }] }, { id: 12, kind: "pi.tool-result", model: [tr] }];
     expect(usageSummary({ entries: after }).context).toBe(1000 + est);
     expect(usageSummary({})).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 });
+    // unpriced (Stage 3.4f): tokens of models with no cost, only beside a known cost (the meter's estimate leaves them out)
+    const mixed = { docs: { "pi.usage": { models: { "a/x": { input: 10, output: 5, cacheRead: 100, cacheWrite: 1, cost: { total: 0.5 } }, "b/y": { input: 7, output: 3, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } } }, tools: { t: { input: 2, output: 1, cacheRead: 0, cacheWrite: 0 } } } } };
+    expect(usageSummary(mixed)).toMatchObject({ cost: 0.5, unpriced: 13 });
+    expect(usageSummary({ docs: { "pi.usage": { models: { "b/y": mixed.docs["pi.usage"].models["b/y"] } } } })).not.toHaveProperty("unpriced"); // nothing priced
+    expect(usageSummary({ docs: { "pi.usage": { models: { "a/x": mixed.docs["pi.usage"].models["a/x"] } } } })).not.toHaveProperty("unpriced"); // all priced
     // a throwing / garbage window callback and junk usage never break the state
     expect(usageSummary(value, { contextWindow: () => NaN }).contextWindow).toBe(0);
     expect(usageSummary({ docs: { "pi.usage": { models: { a: { input: "9", output: -1, cost: { total: Infinity } } } } } }).input).toBe(0);
@@ -573,8 +578,14 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     expect(v.title).toContain("컨텍스트 1,000 / 200,000 토큰 (1%)");
     expect(v.title).toContain("자동 요약: 183,616 토큰부터");
     expect(v.title).not.toContain("비용");
-    expect(UI.meterView({ ...base, cacheRead: 5000, cost: 0.0042 }).text).toBe("입력 1.2k · 출력 56 · 캐시 5k · $0.0042");
-    expect(UI.meterView({ ...base, cost: 1.23 }).title).toContain("비용 $1.23 (models.json 단가 기준)");
+    // the cost is an estimate at list prices (Stage 3.4f): "≈" in the text and the title, and the unpriced tokens it leaves out
+    expect(UI.meterView({ ...base, cacheRead: 5000, cost: 0.0042 }).text).toBe("입력 1.2k · 출력 56 · 캐시 5k · ≈$0.0042");
+    expect(UI.meterView({ ...base, cost: 1.23 }).title).toContain("예상 비용 ≈$1.23 (정가 기준 추정");
+    expect(UI.meterView({ ...base, cost: 1.23 }).title).not.toContain("단가를 모르는");
+    expect(UI.meterView({ ...base, cost: 1.23, unpriced: 1234567 }).title).toContain("단가를 모르는 1,234,567 토큰은 추정에 들어가지 않았어요");
+    expect(UI.meterView({ ...base, cost: 0, unpriced: 1234567 }).title).not.toContain("단가를 모르는"); // no estimate: nothing to qualify
+    expect(UI.meterView({ ...base, cost: 1.23, unpriced: -5 }).title).not.toContain("단가를 모르는");
+    withLocale("en", () => expect(UI.meterView({ ...base, cost: 1.23, unpriced: 10 }).title).toContain("Estimated cost ≈$1.23 at list prices (not what a subscription pays)\n10 tokens at an unknown price are not in the estimate"));
     expect(UI.meterView({ ...base, context: 500 }).pctText).toBe("<1%");
     expect(UI.meterView({ ...base, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 })).toMatchObject({ pct: null, level: "" });
     expect(UI.meterView({ ...base, contextWindow: 0, compactAt: 0 }).title).toContain("모델 컨텍스트 크기를 모름");

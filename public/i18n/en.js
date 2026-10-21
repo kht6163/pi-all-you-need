@@ -577,7 +577,8 @@
     "meter.ctxUnknown": "Context about {used} tokens (the model's context size is unknown)",
     "meter.compact": "Auto-summary from {tokens} tokens",
     "meter.detail": "Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}",
-    "meter.cost": "Cost {cost} (models.json prices)",
+    "meter.cost": "Estimated cost ≈{cost} at list prices (not what a subscription pays)",
+    "meter.unpriced": "{tokens} tokens at an unknown price are not in the estimate",
     "meter.cacheHit": "Cache hit {pct} (cache reads / all input tokens)",
     "meter.clickCompact": "Click to compact the context now",
 
