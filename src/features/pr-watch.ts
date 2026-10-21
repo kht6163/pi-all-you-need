@@ -13,7 +13,8 @@
  * {state} / prw_too_many {max} / project_unavailable {reason: "project_removed"} (PiP's conversation, Stage 3.3l), 400 prw_bad_pr / prw_not_session_repo, 404 prw_no_remote / prw_no_pr, 403
  * prw_no_access, 503 prw_gh_missing / prw_gh_signed_out / prw_gh_busy / prw_unavailable, 502 prw_gh_failed. Messages
  * are English, fixed and masked; no gh output is in any answer (what gh said on a failure goes to the server log, one
- * masked line). Nothing a PR says is logged (only ids, numbers and outcomes). The state's `note` (why a watch waits or
+ * masked line; a prw_gh_busy refusal is logged with the session id and its reason only, Stage 3.3n). Nothing a PR says
+ * is logged (only ids, numbers and outcomes). The state's `note` (why a watch waits or
  * ended) may hold gh's last error line, masked.
  * - State (/state and the SSE state, order 86, hub): {prWatch: {repo, number, url, title, branch, status, by, sent, max,
  *   errors, next, createdAt, checks?, note?, unchecked?, ignored?, lastAt?}} while the session has a watch (watching or

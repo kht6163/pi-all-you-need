@@ -12,7 +12,11 @@
 //   failure told once per commit with its log, a conflict once, remarks deduped and filtered (owner, writers, bots,
 //   the gh account's own @piayn), nothing while the session works, merged / closed / expired / gave-up / failed (an hour
 //   of failures; rate limits not counted), stop and dismiss, the switch off (no gh call), a deleted session, a restart
-//   (no message twice), start's refusals and the tool (status, start, stop; a subagent refused).
+//   (no message twice), start's refusals and the tool (status, start, stop; a subagent refused);
+// - Stage 3.3n: a look or a send whose read of the watch throws (a fake task runtime) counts as a failed look (backoff,
+//   the fail window, the state pushed) instead of faulting the task with the watch left "watching"; prw_gh_busy logged
+//   (ids and the reason only, from start and from a look); MAX_WATCHES exact right after a restart (live tasks counted
+//   before they look at themselves), and a watch that ends while a start asks GitHub holds no place in its commit.
 // tests/pr-watch-http.test.ts runs it over HTTP with the fake gh script (tests/fixtures/fake-gh).
 // Run: bun test tests/pr-watch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -22,10 +26,11 @@ import * as A from "../src/agent.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { attribute, clip, oneLine, quoted, unfence } from "../src/fence.ts";
 import { allowedGhArgs, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghPath, isBranch, LOGIN, parsePr, parseRepo, sameRepo, type Gh } from "../src/github.ts";
+import { SessionFailed, StorageRequestError } from "@earendil-works/pi-durable";
 import { maskAll, registerSecret } from "../src/mask.ts";
 import {
-  checkOf, cleanLog, composeReport, describeWatch, FOREIGN_LOG, headSafe, logText, MAX_SENT, mentionsAgent, PR_WATCH_EXTENSION, PR_WATCH_PREFIX, prWatchField, PrWatchDoc,
-  PrWatchRefused, refusalOf, safeLine, shortTiming, tailSafe, type Look, type PrWatch,
+  checkOf, cleanLog, composeReport, createPrWatch, describeWatch, FOREIGN_LOG, headSafe, logText, MAX_SENT, MAX_WATCHES, mentionsAgent, PR_WATCH_EXTENSION, PR_WATCH_PREFIX, PR_WATCH_TASK,
+  prWatchField, PrWatchDoc, PrWatchRefused, PR_WATCH_TIMING, refusalOf, safeLine, shortTiming, tailSafe, type Look, type PrWatch,
 } from "../src/pr-watch.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
@@ -323,18 +328,113 @@ const prJson = (repo: string, n: number, o: Record<string, unknown> = {}) => ({
 });
 const failing = (sha: string, job = "77") => ({ headRefOid: sha, statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: `https://github.com/o/n/actions/runs/1/job/${job}` }] });
 
+describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () => {
+  const T = { ...PR_WATCH_TIMING, ...shortTiming(25) };
+  const logs: string[] = [], changes: string[] = [], sent: string[] = [];
+  let clock = 1_000_000_000_000;
+  const pw = createPrWatch({
+    gh: fakeGh, meta: A.SessionMeta, harness: () => undefined, log: (...a: unknown[]) => logs.push(a.map(String).join(" ")), enabled: () => true,
+    working: async () => false, send: async (_c, text) => { sent.push(text); return "sent"; }, now: () => clock, timing: shortTiming(25),
+  });
+  pw.attach({ remotes: async () => ({ remotes: [] }), onChange: (id) => changes.push(id) });
+  const phases: any = (pw.task as any).definition.phases;
+  const watchOf = (o: Partial<PrWatch> = {}): PrWatch => ({
+    repo: "o/f1", head: "o/f1", number: 3, url: "https://github.com/o/f1/pull/3", title: "t", branch: "f", base: "main", by: "user", createdAt: clock, taskId: 9,
+    status: "watching", next: clock, sent: 0, max: MAX_SENT, since: iso(clock), seen: [], lastNewsAt: clock, errors: 0, ...o,
+  });
+  /** A task runtime over one watch document: `reads` snapshots throw `err` first, `docs` transaction reads throw. */
+  const runtime = (doc: { watch?: PrWatch }, o: { reads?: number; err?: unknown; docs?: number } = {}) => {
+    let reads = o.reads ?? 0, docs = o.docs ?? 0;
+    const entries: any[] = [], results: any[] = [];
+    const tx = {
+      doc: async () => { if (docs-- > 0) throw new Error("the store could not be read"); return doc; },
+      appendEntry: async (_c: unknown, e: any) => { entries.push(e); },
+      submissionByRequest: async () => undefined,
+    };
+    const rt = {
+      conversationId: 5, taskId: 9, signal: undefined, now: () => clock, sleep: async () => {},
+      snapshot: async () => { if (reads-- > 0) throw o.err ?? new Error(`read failed ${TOKEN}`); return structuredClone(doc); },
+      commit: async (fn: (tx: any) => unknown) => { const r = await fn(tx); results.push(r); return r; },
+    };
+    return { rt, entries, results };
+  };
+  const wait = { status: "running", checkpoint: { phase: "wait" } };
+  const lookIn = (rt: any) => phases.look({ state: { checkpoint: { phase: "look" } } }, rt, ctx);
+  const sendIn = (rt: any) => phases.send({ state: { checkpoint: { phase: "send", text: "x", data: {}, seen: ["c1"] } } }, rt, ctx);
+
+  test("a failed read in a look or a send: a failed look (backoff, note, state pushed), then the watch ends failed after the window", async () => {
+    const doc = { watch: watchOf() };
+    // a look: was a throw (the task faulted, the watch "watching" for good)
+    let r = runtime(doc, { reads: 1 });
+    await lookIn(r.rt);
+    expect(r.results.at(-1)).toEqual(wait);
+    expect([doc.watch.status, doc.watch.errors, doc.watch.note, doc.watch.next]).toEqual(["watching", 1, "the watch could not go on: read failed [REDACTED]", clock + T.retry]);
+    expect(changes).toEqual(["5"]);
+    expect(logs.at(-1)).toBe("session 5: PR watch o/f1#3 look failed (1): the watch could not go on: read failed [REDACTED]");
+    // a send: nothing sent, its message dropped (the next look composes it again), counted the same way
+    r = runtime(doc, { reads: 1 });
+    await sendIn(r.rt);
+    expect([r.results.at(-1), doc.watch.errors, doc.watch.sent, doc.watch.seen, sent]).toEqual([wait, 2, 0, [], []]);
+    // the next good look clears it
+    fake.prs.set("o/f1#3", prJson("o/f1", 3));
+    r = runtime(doc);
+    await lookIn(r.rt);
+    expect([doc.watch.errors, doc.watch.note, doc.watch.checks]).toEqual([0, undefined, "passed"]);
+    // failures for the fail window (MIN_ERRORS at least): it ends "failed", with its note in the transcript
+    doc.watch.errors = 2;
+    doc.watch.firstErrorAt = clock - T.failWindow;
+    r = runtime(doc, { reads: 1 });
+    await sendIn(r.rt);
+    expect(r.results.at(-1)).toMatchObject({ status: "terminal" });
+    expect([doc.watch.status, doc.watch.note]).toEqual(["failed", "the watch could not go on: read failed [REDACTED]"]);
+    expect(r.entries.map((e) => [e.kind, e.data.event, e.data.number])).toEqual([["piayn.pr-watch", "failed", 3]]);
+    expect(logs.at(-1)).toBe("session 5: PR watch o/f1#3 ended (failed): the watch could not go on: read failed [REDACTED]");
+    expect(changes.length).toBe(4);
+    expect(logs.join("\n")).not.toContain(TOKEN);
+  });
+
+  test("an unknown conversation ends the task; an abort or a failed Session is thrown on; the failure unwritable: a tick, then wait", async () => {
+    const doc = { watch: watchOf() };
+    let r = runtime(doc, { reads: 1, err: new StorageRequestError("no such conversation") });
+    await lookIn(r.rt);
+    expect([r.results, doc.watch.errors]).toEqual([[{ status: "terminal", outcome: { status: "completed", result: null } }], 0]);
+    r = runtime(doc, { reads: 1, err: new SessionFailed(new Error("disk")) });
+    await expect(lookIn(r.rt)).rejects.toBeInstanceOf(SessionFailed);
+    const ac = new AbortController();
+    ac.abort();
+    r = runtime(doc, { reads: 1 });
+    await expect(lookIn({ ...r.rt, signal: ac.signal })).rejects.toThrow("read failed");
+    expect(doc.watch.errors).toBe(0);
+    // the failure's own commit fails too: logged, a tick's sleep, back to wait (the wait phase reads again)
+    const n = logs.length;
+    r = runtime(doc, { reads: 1, docs: 1 });
+    await sendIn(r.rt);
+    expect([r.results.at(-1), doc.watch.errors, doc.watch.status]).toEqual([wait, 0, "watching"]);
+    expect(logs.slice(n)).toEqual(["session 5: PR watch could not record a failure: the store could not be read"]);
+  });
+});
+
 describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   let agent: Opened, offset = 0, on = true;
   const dir = join(tmp, "agent");
   const remotes = new Map<string, { remotes: { name: string; repo: string }[]; branch?: string }>();
-  const changed: string[] = [];
+  const changed: string[] = [], logs: string[] = [];
+  /** Runs while a start asks for its session's remotes (after its count, before its commit): one session's, once. */
+  let midStart: { cid: string; run: () => Promise<void> } | undefined;
   const open = () => A.openAgent({
-    stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, now: () => Date.now() + offset,
+    stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (...a: unknown[]) => logs.push(a.map(String).join(" ")), now: () => Date.now() + offset,
     extensions: { isEnabled: (id: string) => (id === PR_WATCH_EXTENSION ? on : extensionDefaults.isEnabled(id)) },
     prWatch: { gh: fakeGh, timing: shortTiming(25) },
   });
-  const attach = () => agent.prWatch!.attach({ remotes: async (cid) => remotes.get(cid) ?? { remotes: [] }, onChange: (id) => changed.push(id) });
+  const attach = () => agent.prWatch!.attach({
+    remotes: async (cid) => {
+      const m = midStart?.cid === cid ? midStart : undefined;
+      if (m) { midStart = undefined; await m.run(); }
+      return remotes.get(cid) ?? { remotes: [] };
+    },
+    onChange: (id) => changed.push(id),
+  });
   beforeAll(async () => {
     mkdirSync(dir, { recursive: true });
     agent = await open();
@@ -450,9 +550,14 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     const c = await session(repo);
     await start(c, "#4");
     await until(async () => (await watch(c))?.checks === "passed", 10_000, "first look");
-    fake.fail.set(repo, new GhError("rate_limited", "API rate limit exceeded"));
+    fake.fail.set(repo, new GhError("rate_limited", "API rate limit exceeded XYZZY"));
     await until(async () => (await watch(c))?.note === "waiting: GitHub said rate limited", 10_000, "rate limited");
     expect((await watch(c))?.errors).toBe(0);
+    // logged once while it waits (Stage 3.3n: prw_gh_busy, ids and the reason only)
+    const n0 = looks(repo, 4);
+    await until(() => looks(repo, 4) >= n0 + 3, 10_000, "looks while rate limited");
+    expect(logs.filter((l) => l.includes(`PR watch ${repo}#4 waits`))).toEqual([`session ${c.id}: PR watch ${repo}#4 waits (prw_gh_busy: GitHub said rate limited)`]);
+    expect(logs.join("\n")).not.toContain("XYZZY");
     fake.fail.set(repo, new GhError("failed", `boom ${TOKEN}`));
     await until(async () => ((await watch(c))?.errors ?? 0) >= 3, 10_000, "three failures");
     const w = (await watch(c))!;
@@ -579,6 +684,14 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect(await code(start(await session("o/n8"), "1"))).toBe("503 prw_gh_signed_out");
     fake.fail.set("o/n8", new GhError("missing", "no gh"));
     expect(await code(start(await session("o/n8"), "1"))).toBe("503 prw_gh_missing");
+    // busy (the hourly budget, GitHub's rate limit): refused, and logged with ids and the reason only (Stage 3.3n)
+    for (const [kind, said] of [["budget", "the gh call budget is used up"], ["rate_limited", "GitHub said rate limited"]] as const) {
+      fake.fail.set("o/n8", new GhError(kind, "gh said XYZZY"));
+      const busy = await session("o/n8");
+      expect(await code(start(busy, "1"))).toBe("503 prw_gh_busy");
+      expect(logs.at(-1)).toBe(`session ${busy.id}: PR watch start refused (prw_gh_busy: ${said})`);
+    }
+    expect(logs.join("\n")).not.toContain("XYZZY");
     // a subagent's session
     const sub = await session(repo);
     await sub.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, sub.id)).parent = { sessionId: String(c.id), kind: "subagent", name: "x" }; }, ctx);
@@ -640,5 +753,41 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await A.deleteSession(c2);
     await until(async () => (await agent.harness.getTask(taskId as any, ctx) as any)?.state?.status === "terminal", 10_000, "the task ended");
     expect(maskAll(JSON.stringify(fake.calls))).not.toContain("[REDACTED]");
+  }, 40_000);
+
+  // (last here: it leaves the agent with MAX_WATCHES live watches)
+  test("MAX_WATCHES right after a restart: watches whose tasks have not looked at themselves yet count (Stage 3.3n)", async () => {
+    const repo = "o/cap";
+    fake.prs.set(`${repo}#1`, prJson(repo, 1));
+    const already = (await agent.harness.inspect(ctx)).tasks.filter((t: any) => t.record.kind === PR_WATCH_TASK && !t.record.abortRequested).length;
+    const cs: any[] = [];
+    for (let i = already; i < MAX_WATCHES; i++) { const c = await session(repo); await start(c, "1"); cs.push(c); }
+    on = false; // they wait, asking GitHub nothing
+    // a restart, its scheduler not resumed yet: no task has looked at itself, the index is empty
+    await agent.harness.close(ctx);
+    await agent.codemode.close().catch(() => {});
+    agent = await open();
+    attach();
+    on = true;
+    expect(agent.prWatch!.liveCount()).toBe(0);
+    const extra = await session(repo);
+    expect(await code(start(extra, "1"))).toBe(`409 prw_too_many {"max":${MAX_WATCHES}}`);
+    // a watch stopped frees its place (its task asked to stop is not counted)
+    const c0: any = await A.getSession(agent, String(cs[0].id));
+    expect((await agent.prWatch!.stop(String(c0.id), (fn) => c0.commit(fn, ctx))).stopped).toBe(true);
+    const e2: any = await A.getSession(agent, String(extra.id));
+    expect((await agent.prWatch!.start(String(e2.id), { pr: "1", by: "user" }, (fn) => e2.commit(fn, ctx))).created).toBe(true);
+    agent.harness.resume();
+    await until(() => agent.prWatch!.liveCount() >= MAX_WATCHES, 10_000, "the index rebuilt");
+    expect(agent.prWatch!.liveCount()).toBe(MAX_WATCHES);
+    // a watch that ends while a start asks GitHub does not hold a place in that start's commit (its live-task list is
+    // older): one place free when it counts; meanwhile one watch stops and another start takes that place
+    const stopOne = async (c: any) => { const s: any = await A.getSession(agent, String(c.id)); expect((await agent.prWatch!.stop(String(s.id), (fn) => s.commit(fn, ctx))).stopped).toBe(true); };
+    await stopOne(cs[1]);
+    const late = await session(repo), other = await session(repo);
+    midStart = { cid: String(late.id), run: async () => { await stopOne(cs[2]); expect((await start(other, "1")).created).toBe(true); } };
+    expect((await start(late, "1")).created).toBe(true);
+    expect(midStart).toBeUndefined();
+    expect(agent.prWatch!.liveCount()).toBe(MAX_WATCHES);
   }, 40_000);
 });
