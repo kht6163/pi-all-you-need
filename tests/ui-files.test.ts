@@ -2,14 +2,16 @@
 // treeRows / treeWanted, filesShortcut, the "?" row and the error text; Stage 3.2d: readTreeMarks, treeRunEnded, a
 // reload that keeps a folder's rows), the files.* texts in every language, and
 // source checks that the tile takes part only through the registries (its own app.d / lib.d / css.d fragments: the
-// overlay, the hooks, the launcher and menu entries; no line in app.js, lib.js, app.css or index.html). Browser-less;
-// tests/e2e.test.ts opens it in Chrome.
+// overlay, the hooks, the launcher and menu entries; no line in app.js, lib.js, app.css or index.html); Stage 3.5i: a
+// tree drawn again while the file viewer is open hands the viewer the new row of its opener (fake DOM). Browser-less;
+// tests/e2e.test.ts and tests/e2e.d/files.ts open it in Chrome.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, loadLib, menuEntry, overlayRegs, withLocale } from "./helpers/source.ts";
+import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
+import { appSource, cssSource, fnBody, hookFns, loadLib, menuEntry, overlayRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -191,6 +193,58 @@ describe("app wiring (registries only)", () => {
     expect(frag).toContain("openFileViewer(it.path)");
     // every browser storage access is guarded
     for (const line of frag.split("\n").filter((l) => l.includes("localStorage"))) expect(line).toMatch(/try \{/);
+  });
+  // Stage 3.5i: the viewer keeps the focused row as its opener; every renderTree builds the rows again (a late marks
+  // answer, a folder listed, a reload after a run, a language switch), so the viewer's opener moves to the new row of its
+  // path (closeFileViewer focuses only a connected opener: the old row would leave the focus on <body>)
+  test("Stage 3.5i: renderTree while the viewer is open: its opener becomes the new row of the same path", () => {
+    const frag = appSource();
+    class El extends FakeEl {
+      classList = { add: (c: string) => { this.className += ` ${c}`; } };
+      scrollTop = 0;
+      focus() { doc.activeElement = this; }
+      scrollIntoView() {}
+      get isConnected(): boolean { let n: any = this; while (n.parentNode) n = n.parentNode; return n === tree; }
+      contains(x: any): boolean { for (let n = x; n; n = n.parentNode) if (n === this) return true; return false; }
+      querySelectorAll(sel: string): any[] {
+        const out: any[] = [], cls = sel.replace(/^\./, "");
+        const walk = (n: any) => { for (const c of n.children) { if (` ${c.className} `.includes(` ${cls} `)) out.push(c); walk(c); } };
+        walk(this);
+        return out;
+      }
+    }
+    const doc: any = { ...fakeDoc, activeElement: null, createElement: (t: string) => new El(t.toUpperCase()) };
+    const tree = new El("DIV");
+    const el = (tag: string, cls: string, text?: string) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+    const folders = new Map<string, any>([["", { entries: [{ name: "d", dir: true }, { name: "top.txt", dir: false }] }], ["d", { entries: [{ name: "f.txt", dir: false }] }]]);
+    const ft: any = { folders, open: new Set(["d"]), marks: null, focus: null, reveal: null };
+    const env: Record<string, unknown> = { document: doc, ft, ftDom: { tree }, treeRows: UI.treeRows, t: (k: string) => k, el, icon: () => el("svg", "icon"), FT_DEPTH_MAX: 12, CHANGE_STATUS: {}, syncFilesMeta: () => {} };
+    const keys = Object.keys(env);
+    // (ftRow and ftFocusRow are one-line functions: their own line; renderTree up to its closing brace)
+    const oneLine = (f: string) => frag.split("\n").find((l) => l.startsWith(`function ${f}(`))!;
+    const fns = `${oneLine("ftRow")}\n${oneLine("ftFocusRow")}\n${fnBody(frag, "renderTree")}\n}\n`;
+    const make = (viewer: unknown) => new Function(...keys, "viewer", `"use strict";\nlet fv = viewer;\n${fns}return { renderTree, ftRow };`)(...keys.map((k) => env[k]), viewer);
+    // no viewer: the tree drawn, nothing to follow
+    const none = make(null);
+    none.renderTree();
+    const old = none.ftRow("d/f.txt");
+    expect(old?.dataset.path).toBe("d/f.txt");
+    // the viewer open from that row (the focus in the viewer, not in the tree), then the tree drawn again (the marks came)
+    const v = { opener: old };
+    const run = make(v);
+    ft.marks = { files: new Map([["d/f.txt", "??"]]), dirs: new Set(["d"]) };
+    run.renderTree();
+    expect(old.isConnected).toBe(false);
+    expect([v.opener !== old, v.opener.isConnected, v.opener.dataset.path, v.opener === run.ftRow("d/f.txt")]).toEqual([true, true, "d/f.txt", true]);
+    // an opener outside the tree (the Go to file list, a tool card) is left alone; a row gone keeps the old opener
+    const other = new El("BUTTON");
+    const w = { opener: other };
+    make(w).renderTree();
+    expect(w.opener).toBe(other);
+    const before = v.opener;
+    ft.open = new Set();
+    run.renderTree();
+    expect([v.opener === before, v.opener.isConnected]).toEqual([true, false]);
   });
   test("no hub lines: app.js, lib.js, app.css and index.html do not name the tile; the CSS is the fragment's", () => {
     for (const f of ["app.js", "lib.js", "app.css", "index.html"]) {

@@ -1,0 +1,68 @@
+// Stage 3.5i: the Files tile's file viewer gives the focus back to the file's row after Esc although the tree was drawn
+// again while the viewer was open (the root cause of the files tile e2e flake: under load the marks answer, git status
+// in bwrap, came after the file opened and its renderTree replaced every row, so the viewer's opener was a detached
+// row and the focus fell to <body>). Here the marks answer is held in the page until the viewer is open, so the redraw
+// comes after it every time. Runs on the fragment server (the tile asks for marks in any folder, a git repository or
+// not), so the module also runs alone (`-t 'files:'`: ctx.srv has a project only after the main file's picker steps);
+// its folder fdir-race, made in the new session's project folder, is removed at the end, and fetch is restored.
+import { expect } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { freshSession, layers, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+
+const row = (p: string) => `[...document.querySelectorAll("#ft-tree .ft-row")].find((b) => b.dataset.path === ${JSON.stringify(p)})`;
+/** Alt+E with the focus nowhere (the composer would keep the key). */
+async function altE(ctx: E2ECtx): Promise<void> {
+  await ctx.page.eval(`document.activeElement && document.activeElement.blur()`);
+  for (const type of ["keyDown", "keyUp"]) await ctx.page.send("Input.dispatchKeyEvent", { type, key: "e", code: "KeyE", modifiers: 1, windowsVirtualKeyCode: 69 });
+}
+
+export default [
+  {
+    name: "files (Stage 3.5i): a tree drawn again while the viewer is open (a late marks answer): Esc gives the focus to the file's new row",
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx, base = ctx.fragSrv.base;
+      // the new session's project folder (the most recent session's project: an earlier module's own one is gone)
+      const s = ((await (await fetch(`${base}/api/sessions?all=1`)).json()) as { sessions: { id: string; projectId: string }[] }).sessions.find((x) => String(x.id) === sid);
+      const proj = ((await (await fetch(`${base}/api/projects`)).json()) as { projects: { id: string; path: string }[] }).projects.find((x) => x.id === s?.projectId);
+      if (!proj) throw new Error(`files: no project folder for session ${sid}`);
+      const dir = join(proj.path, "fdir-race");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "r.txt"), "files race e2e\n");
+      try {
+        // GET …/tree/status waits for window.__ftRelease(); __ftMarked: the held answer has come back to the page
+        await page.eval(`(() => {
+          const real = window.fetch;
+          let release;
+          const gate = new Promise((r) => { release = r; });
+          window.__ftRealFetch = real;
+          window.__ftRelease = () => release();
+          window.__ftMarked = false;
+          window.fetch = (input, init) => /\\/tree\\/status(\\?|$)/.test(String(input))
+            ? gate.then(() => real(input, init)).then((r) => { setTimeout(() => { window.__ftMarked = true; }, 0); return r; })
+            : real(input, init);
+        })()`);
+        await altE(ctx);
+        await page.until(`document.getElementById("files") && !document.getElementById("files").hidden && ${row("fdir-race")} && ${layers(1)}`, "the Files tile");
+        expect(await page.eval<boolean>(`window.__ftMarked`)).toBe(false);
+        await page.eval(`${row("fdir-race")}.click()`);
+        await page.until(`${row("fdir-race/r.txt")} && ${row("fdir-race")}.getAttribute("aria-expanded") === "true"`, "the folder open");
+        await page.eval(`(() => { const b = ${row("fdir-race/r.txt")}; window.__ftOld = b; b.focus(); b.click(); })()`);
+        await page.until(`!document.getElementById("viewer").hidden && document.getElementById("fv-body").textContent.includes("files race e2e") && ${layers(2)}`, "the file in the viewer");
+        // the marks come now: the tree is drawn again behind the viewer, the old row is gone
+        await page.eval(`window.__ftRelease()`);
+        await page.until(`window.__ftMarked && !window.__ftOld.isConnected && ${row("fdir-race/r.txt")}`, "the marks answered, the rows built again");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("viewer").hidden && ${layers(1)}`, "the viewer closed");
+        expect(await page.eval(`[document.activeElement.dataset.path, document.activeElement === ${row("fdir-race/r.txt")}, document.getElementById("files").hidden]`)).toEqual(["fdir-race/r.txt", true, false]);
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("files").hidden && ${layers(0)}`, "the tile closed");
+        expect(page.errors).toEqual([]);
+      } finally {
+        await page.eval(`(() => { if (window.__ftRelease) window.__ftRelease(); if (window.__ftRealFetch) window.fetch = window.__ftRealFetch; })()`);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+] satisfies E2EStep[];
