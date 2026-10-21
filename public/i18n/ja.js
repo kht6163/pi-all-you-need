@@ -1291,6 +1291,7 @@
     "err.spend_session_limit": "このセッション（またはこのセッションが働くセッション）はトークン上限に達しました。⋯ > 使用量 か /spend 3m のように数を付けて上限を上げてください。",
     "err.spend_daily_limit": "今日のトークン上限に達しました。設定 > Spend で上げるか、深夜0時(サーバー時刻)までお待ちください。",
     "err.spend_bad_limit": "トークン上限は 1,000,000,000,000 以下の整数です(例: 2m、500k)",
+    "err.spend_loading": "再起動の後、トークン上限をまだ読み込んでいます。少し待ってからもう一度送ってください。",
     "spend.menu": "使用量", // SHORT
     "spend.launcher": "このセッションの使用量",
     "spend.dialogTitle": "使用量", // SHORT

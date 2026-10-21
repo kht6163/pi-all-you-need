@@ -18,7 +18,7 @@ const UI = loadLib();
 const app = appSource();
 const frag = publicSource("app.d/spend.js");
 const libFrag = publicSource("lib.d/spend.js");
-const CODES = ["prices_off", "prices_busy", "prices_bad_body", "spend_session_limit", "spend_daily_limit", "spend_bad_limit"];
+const CODES = ["prices_off", "prices_busy", "prices_bad_body", "spend_session_limit", "spend_daily_limit", "spend_bad_limit", "spend_loading"];
 
 describe("lib.d/spend.js", () => {
   test("fmtEst: ≈$ with cents, <$0.01 below a cent, grouping from $1,000, nothing for 0 (never \"$0\")", () => {

@@ -13,6 +13,7 @@
   api.registerCommand({ name: "spend", args: true, session: true }); // its runner: App.command("spend", …) in app.d/spend.js (the Usage dialog; "<tokens>" / "off": the session's limit, Stage 3.4i)
   api.registerErrors({ prices_off: "err.prices_off", prices_busy: "err.prices_busy", prices_bad_body: "err.prices_bad_body" });
   api.registerErrors({ spend_session_limit: "err.spend_session_limit", spend_daily_limit: "err.spend_daily_limit", spend_bad_limit: "err.spend_bad_limit" }); // (Stage 3.4i)
+  api.registerErrors({ spend_loading: "err.spend_loading" }); // (Stage 3.5k: the limits not read yet after a restart, 503)
 
   /** The ranges (days: 1 today, 7, 30, 0 everything kept) and groupings GET /api/spend takes, in the tab's order. */
   const SPEND_RANGES = [1, 7, 30, 0];

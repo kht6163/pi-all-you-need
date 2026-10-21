@@ -433,21 +433,42 @@ export function createSpendLedger(o: SpendLedgerOptions) {
 
   /** One scan at a time (the start's, and the switch turned on while it runs, share it). */
   const runSync = (): Promise<void> => (syncP ??= sync().finally(() => { syncP = undefined; }));
+  // the doc read (Stage 3.5k, D119): the limits and settings, before any scan; the server starts it at registration (before
+  // listen) so the send gate knows the limits from the first request. Settles once read, failed, or closed (never hangs).
+  let readP: Promise<void> | undefined;
+  let limitsKnown = false;
+  let endRead: () => void = () => {};
+  const readEnded = new Promise<void>((r) => { endRead = r; });
+  // the first scan done (Stage 3.5k): the index knows every conversation's links (a subagent's parent, a task's owner),
+  // so a session limit's usage is whole; `loadDone` settles when the first load ended or the ledger closed (never starts it)
+  let scanned = false;
+  let endLoad: () => void = () => {};
+  const loadDone = new Promise<void>((r) => { endLoad = r; });
+  /** Reads the doc (limits, settings, what was counted) into the mirror. Once; never starts the scan. */
+  const readLimits = (): Promise<void> => (readP ??= Promise.race([readEnded, (async () => {
+    const doc = await h.snapshot(SpendDoc, context);
+    if (phase === "closed") return;
+    if (doc) st = { ...initial(), ...structuredClone(doc) };
+    limitsKnown = true;
+  })().catch((e: any) => {
+    if (phase !== "closed") o.log(`spend: the limits were not read (${String(e?.message ?? e).slice(0, 160)})`);
+  })]).finally(() => endRead()));
   /** Reads the doc and, with the switch on, books what the ledger missed (see sync). Once. */
   const load = (): Promise<void> => (loadP ??= (async () => {
-    phase = "loading";
-    const doc = await h.snapshot(SpendDoc, context);
-    if (doc) st = { ...initial(), ...structuredClone(doc) };
+    if (phase === "new") phase = "loading";
+    await readLimits();
     if ((phase as string) === "closed") return;
+    if (!limitsKnown) throw new Error("the doc was not read");
     // (commits until here are in the scan's snapshots; from here the listener notes them: touched while the scan
     // runs, queued once it ended, in the same tick)
     phase = "ready";
     if (enabled()) await runSync();
     else await scanAll(async (rec) => { const cid = String(rec.id); noteOwner(cid, rec); noteMeta(cid, await h.snapshot(o.meta, rec.id, context)); });
+    if ((phase as string) !== "closed") scanned = true; // (a scan cut short by close returns early: not scanned)
   })().catch((e: any) => {
     if ((phase as string) === "closed") return; // (a scan cut short by close: the harness closing under it)
     o.log(`spend: load failed (${String(e?.message ?? e).slice(0, 160)}); counting starts at the next start`);
-  }).finally(() => { loaded = true; }));
+  }).finally(() => { loaded = true; endRead(); endLoad(); }));
 
   /** The switch turned on: book the gap (the usage while it was off) on today. */
   const resume = (): Promise<void> => {
@@ -638,6 +659,16 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     /** Settles once the first load is done. */
     loaded: (): Promise<void> => load(),
     get ready(): boolean { return loaded && phase === "ready"; },
+    /** Stage 3.5k: reads the doc only (the limits; settles once read, failed or closed). The scan stays start's. */
+    readLimits,
+    /** The doc was read: the mirror's limits are the stored ones (its usage a lower bound until the scan ended). */
+    get limitsKnown(): boolean { return limitsKnown; },
+    /** The first load ended (read and scanned, or failed, or cut short by close). */
+    get loadEnded(): boolean { return loaded; },
+    /** The first scan finished (not failed, not cut short): the links are known, a session limit's usage is whole. */
+    get scanned(): boolean { return scanned; },
+    /** Settles when the first load ended or the ledger closed; never starts the load (the server's start does). */
+    loadDone,
     resume,
     /** Books what is queued and writes it now (tests; close). */
     flush: async (): Promise<void> => {
@@ -675,6 +706,8 @@ export function createSpendLedger(o: SpendLedgerOptions) {
         await write().catch(() => {});
       }
       phase = "closed";
+      endRead();
+      endLoad();
       if (drainTimer) clearTimeout(drainTimer);
       if (writeTimer) clearTimeout(writeTimer);
       drainTimer = writeTimer = undefined;

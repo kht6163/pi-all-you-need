@@ -9,6 +9,12 @@
 //   daily limit's day ending at the (offset) midnight.
 // - Over HTTP (stub server): the refusal codes on a typed send, the bodies and their 400s, the state key only while a
 //   limit applies, and a run that crosses a limit stopped once with its note (STUB_BASH: a tool call between two answers).
+// - After a restart (Stage 3.5k, D119; a stub agent each): a send before the doc is read is refused 503 spend_loading
+//   until the read (a daily limit alone is judged from the read doc before the scan); with a session limit stored, every
+//   send until the scan saw the links (a parent over its limit only with its subagent's tokens, the subagent too); a doc
+//   that cannot be read: the wait ends with the first load, not at once; closed: later sends wait for good. A server
+//   restarted with a session over its limit keeps its resumed subagent report and its due scheduled messages (its own,
+//   its subagent's) waiting (a typed send 409) until the limit is raised.
 // Run: bun test tests/spend-limits.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -30,6 +36,21 @@ const until = async (ok: () => boolean | Promise<boolean>, what: string, ms = 50
 };
 /** Whether a promise settles within `ms` (a wait that must stay pending, or must end). */
 const settles = (p: Promise<unknown> | undefined, ms: number) => Promise.race([p!.then(() => true, () => true), Bun.sleep(ms).then(() => false)]);
+/** A harness whose piayn.spend doc read waits for `release` (Stage 3.5k: a send, a delete or a close before the read). */
+const heldRead = (harness: any) => {
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  const h = new Proxy(harness, { get: (t: any, k) => k === "snapshot" ? async (doc: any, ...rest: any[]) => { if (doc === SpendDoc) await held; return t.snapshot(doc, ...rest); } : typeof t[k] === "function" ? t[k].bind(t) : t[k] });
+  return { harness: h, release };
+};
+
+/** Adds tokens to a conversation's pi.usage, as a response would (a ledger that runs books them a tick later). */
+const addUsage = (c: any, d: { input?: number; output?: number; cacheRead?: number }) => c.commit(async (tx: any) => {
+  const u = (await tx.doc(UsageDoc, c.id)).models, m = u[KEY];
+  // (a new entry is set whole: the doc records the assignment, not later changes to the plain object)
+  if (!m) u[KEY] = { input: d.input ?? 0, output: d.output ?? 0, cacheRead: d.cacheRead ?? 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  else { m.input += d.input ?? 0; m.output += d.output ?? 0; m.cacheRead += d.cacheRead ?? 0; }
+}, A.context);
 
 // ---- agent.ts: the gate option ----------------------------------------------------------------------------------------
 
@@ -54,15 +75,10 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
     const r: Response = await routes.get("/api/spend/settings")({ req: req("POST"), url: new URL("http://x/api/spend/settings"), smallJson: async () => ({ body }) });
     return { status: r.status, j: await r.json() as any };
   };
-  /** Adds tokens to a conversation's pi.usage (as a response would), and waits for the ledger to book them. */
+  /** Adds tokens to a conversation's pi.usage (addUsage), and waits for the ledger to book them. */
   const bump = async (c: any, d: { input?: number; output?: number; cacheRead?: number }) => {
     const before = spend.ledger.usedBy(String(c.id));
-    await c.commit(async (tx: any) => {
-      const u = (await tx.doc(UsageDoc, c.id)).models, m = u[KEY];
-      // (a new entry is set whole: the doc records the assignment, not later changes to the plain object)
-      if (!m) u[KEY] = { input: d.input ?? 0, output: d.output ?? 0, cacheRead: d.cacheRead ?? 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-      else { m.input += d.input ?? 0; m.output += d.output ?? 0; m.cacheRead += d.cacheRead ?? 0; }
-    }, A.context);
+    await addUsage(c, d);
     await until(() => spend.ledger.usedBy(String(c.id)) !== before || !on, "booked");
   };
   const session = () => A.createSession(agent, { id: "pa", path: dir });
@@ -239,13 +255,15 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
       await l3.setSessionLimit(g, 5);
       await l3.setSessionLimit(k, 7);
       await l3.close();
+      const held = heldRead(a3.harness);
       sp3 = registerSpendRoutes({
-        route: () => {}, sessionRoute: () => {}, json: (status: number, body: unknown) => Response.json(body, { status }), log: () => {}, agent: a3,
+        route: () => {}, sessionRoute: () => {}, json: (status: number, body: unknown) => Response.json(body, { status }), log: () => {}, agent: new Proxy(a3, { get: (t: any, k) => (k === "harness" ? held.harness : t[k]) }),
         extensions: { isEnabled: () => true, onChange: () => () => {} } as any,
         registerState: () => {}, refreshState: async () => {}, refreshStateAll: async () => {}, stopRun: async () => false,
       });
-      await A.deleteSession(gone); // (the server starts the ledger after listen: nothing read yet)
+      await A.deleteSession(gone); // (the doc read at registration has not ended yet)
       expect(sp3.ledger.limits().sessions).toEqual({});
+      held.release();
       await sp3.start();
       expect(sp3.ledger.limits().sessions).toEqual({ [k]: 7 });
       expect((await a3.harness.snapshot(SpendDoc, A.context) as any).limits.sessions).toEqual({ [k]: 7 });
@@ -371,4 +389,178 @@ describe("over HTTP: the refusals, the bodies, the state key, a run stopped at i
     expect(srv.log()).toContain(`session ${a}: stopped at the daily token limit`);
     expect((await c.post("/api/spend/settings", { daily: null })).j.limits.daily).toBe(null);
   }, 30000);
+});
+
+// ---- after a restart (Stage 3.5k, D119) --------------------------------------------------------------------------------
+
+describe("after a restart: nothing passes a limit while the limits are read", () => {
+  /** A stub agent of its own (the gate registry is the process's: each test closes its harness, which unregisters it). */
+  const withAgent = async (name: string, f: (a: A.Agent, dir: string, reg: (harness: any) => ReturnType<typeof registerSpendRoutes>) => Promise<void>) => {
+    const dir = join(tmp, name);
+    mkdirSync(dir, { recursive: true });
+    const a = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {} });
+    const sps: ReturnType<typeof registerSpendRoutes>[] = [];
+    const reg = (harness: any) => {
+      const sp = registerSpendRoutes({
+        route: () => {}, sessionRoute: () => {}, json: (status: number, body: unknown) => Response.json(body, { status }), log: () => {},
+        agent: new Proxy(a, { get: (t: any, k) => (k === "harness" ? harness : t[k]) }),
+        extensions: { isEnabled: () => true, onChange: () => () => {} } as any,
+        registerState: () => {}, refreshState: async () => {}, refreshStateAll: async () => {}, stopRun: async () => false,
+      });
+      sps.push(sp);
+      return sp;
+    };
+    try {
+      a.harness.resume();
+      await f(a, dir, reg);
+    } finally {
+      for (const sp of sps) await sp.close().catch(() => {});
+      await a.harness.close(A.context).catch(() => {});
+      await a.codemode.close().catch(() => {});
+    }
+  };
+  const sendTo = (a: A.Agent, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, a.chooseNext).then(() => undefined, (x) => x) as Promise<A.SendRefused | undefined>;
+  const loadingMsg = "Token limits are still being read; try again in a moment.";
+
+  test("a send before the doc is read: 503 spend_loading, its wait the read; a daily limit alone is judged from the read doc before the scan", async () => {
+    await withAgent("agent-loading", async (a, dir, reg) => {
+      const c = await A.createSession(a, { id: "pa", path: dir }), id = String(c.id);
+      await addUsage(c, { input: 30 });
+      // a doc already over its daily limit: today's 30 tokens booked (not the first scan's baseline), the limit 1
+      const l = createSpendLedger({ harness: a.harness, meta: A.SessionMeta, log: () => {} });
+      await l.start();
+      await addUsage(c, { input: 30 });
+      await until(() => l.todayUsed() === 30, "booked on today");
+      await l.setDailyLimit(1);
+      await l.close();
+      expect((await a.harness.snapshot(SpendDoc, A.context) as any).days[localDate(Date.now())]).toBeDefined();
+      // the doc read held until released (the harness stays the agent's)
+      const { harness, release } = heldRead(a.harness);
+      const sp = reg(harness);
+      expect([sp.ledger.limitsKnown, sp.ledger.loadEnded]).toEqual([false, false]);
+      const e = await sendTo(a, c, "too early");
+      expect([e instanceof A.SendRefused, e?.code, e?.status, e?.message]).toEqual([true, "spend_loading", 503, loadingMsg]);
+      expect(await settles(e!.until, 50)).toBe(false);
+      release();
+      expect(await settles(e!.until, 2000)).toBe(true);
+      expect([sp.ledger.limitsKnown, sp.ledger.loadEnded, sp.ledger.scanned, sp.ledger.limits().daily]).toEqual([true, false, false, 1]);
+      // read, not scanned yet (start comes after listen): a daily limit alone is judged from the mirror
+      expect([(await sendTo(a, c, "after the read"))?.code, sp.ledger.limitsFor(id).daily]).toEqual(["spend_daily_limit", { used: 30, limit: 1 }]);
+      await sp.start();
+      expect([sp.ledger.scanned, (await sendTo(a, c, "scanned"))?.code]).toEqual([true, "spend_daily_limit"]);
+      // a ledger closed while its read is held: the read settles (no wait hangs), the limits unknown
+      const h2 = heldRead(a.harness);
+      const l2 = createSpendLedger({ harness: h2.harness, meta: A.SessionMeta, log: () => {} });
+      const read = l2.readLimits();
+      expect(await settles(read, 50)).toBe(false);
+      await l2.close();
+      expect([await settles(read, 1000), await settles(l2.loadDone, 50), l2.limitsKnown]).toEqual([true, true, false]);
+      h2.release();
+    });
+  }, 30000);
+
+  test("a session limit stored: until the scan saw the links every send is 503 (a parent over its limit only with its subagent's tokens, the subagent itself); then 409", async () => {
+    await withAgent("agent-links", async (a, dir, reg) => {
+      const p = await A.createSession(a, { id: "pa", path: dir }), ch = await A.createSession(a, { id: "pa", path: dir }), other = await A.createSession(a, { id: "pa", path: dir });
+      await ch.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, ch.id)).parent = { sessionId: String(p.id), kind: "subagent", name: "helper" }; }, A.context);
+      await addUsage(p, { input: 100 });
+      await addUsage(ch, { output: 400 });
+      const pid = String(p.id);
+      const l = createSpendLedger({ harness: a.harness, meta: A.SessionMeta, log: () => {} });
+      await l.start();
+      expect(l.usedBy(pid)).toBe(500);
+      await l.setSessionLimit(pid, 101); // (its own 100 is under it; with its subagent's 400 it is over)
+      await l.close();
+      const sp = reg(a.harness);
+      await sp.ledger.readLimits();
+      // read, not scanned: the mirror has no links yet (the parent at its own 100, the subagent under no limit)
+      expect([sp.ledger.limitsKnown, sp.ledger.scanned, sp.ledger.usedBy(pid)]).toEqual([true, false, 100]);
+      const [ep, ec, eo] = [await sendTo(a, p, "parent"), await sendTo(a, ch, "child"), await sendTo(a, other, "other")];
+      expect([ep?.code, ep?.status, ec?.code, eo?.code]).toEqual(["spend_loading", 503, "spend_loading", "spend_loading"]);
+      expect([await settles(ep!.until, 50), await settles(ec!.until, 50)]).toEqual([false, false]);
+      await sp.start();
+      expect([await settles(ep!.until, 1000), await settles(ec!.until, 1000), sp.ledger.scanned]).toEqual([true, true, true]);
+      const [rp, rc] = [await sendTo(a, p, "parent"), await sendTo(a, ch, "child")];
+      expect([rp?.code, rp?.message.startsWith("This session reached its token limit (500 of 101 tokens)")]).toEqual(["spend_session_limit", true]);
+      expect([rc?.code, rc?.message.startsWith("The session this one works for reached its token limit (500 of 101 tokens)")]).toEqual(["spend_session_limit", true]);
+      expect(await sendTo(a, other, "other")).toBeUndefined(); // (no limit applies to it)
+      await other.waitForIdle(A.context);
+    });
+  }, 30000);
+
+  test("a doc that cannot be read: 503 whose wait ends with the first load (not at once), then open", async () => {
+    await withAgent("agent-failed", async (a, dir, reg) => {
+      const c = await A.createSession(a, { id: "pa", path: dir });
+      const broken = new Proxy(a.harness, { get: (t: any, k) => k === "snapshot" ? async (doc: any, ...rest: any[]) => { if (doc === SpendDoc) throw new Error("sample read failure"); return t.snapshot(doc, ...rest); } : typeof t[k] === "function" ? t[k].bind(t) : t[k] });
+      const sp = reg(broken);
+      expect(await settles(sp.ledger.readLimits(), 1000)).toBe(true);
+      expect([sp.ledger.limitsKnown, sp.ledger.loadEnded]).toEqual([false, false]);
+      const e = await sendTo(a, c, "before the load");
+      expect([e?.code, e?.status]).toEqual(["spend_loading", 503]);
+      // (the read already settled: a wait that ended at once would send a resumed delivery round in a loop)
+      expect(await settles(e!.until, 50)).toBe(false);
+      void sp.start();
+      expect(await settles(e!.until, 2000)).toBe(true);
+      expect([sp.ledger.limitsKnown, sp.ledger.loadEnded]).toEqual([false, true]);
+      expect(await sendTo(a, c, "after the load")).toBeUndefined(); // (a load that failed leaves the gate open)
+      await c.waitForIdle(A.context);
+    });
+  }, 30000);
+
+  test("closed before the read: the waits end, and every later send is refused with a wait that never ends", async () => {
+    await withAgent("agent-closed", async (a, dir, reg) => {
+      const c = await A.createSession(a, { id: "pa", path: dir });
+      const { harness, release } = heldRead(a.harness);
+      const sp = reg(harness);
+      const e = await sendTo(a, c, "too early");
+      expect(e?.code).toBe("spend_loading");
+      await sp.close();
+      expect(await settles(e!.until, 1000)).toBe(true); // (the waiter tries again: the closed gate keeps it)
+      const again = await sendTo(a, c, "closed");
+      expect([again?.code, await settles(again?.until, 50)]).toEqual(["spend_loading", false]);
+      release();
+    });
+  }, 30000);
+
+  test("a server restarted with a session over its limit (with its subagent's tokens): its resumed report and due schedules (its own, the subagent's) wait, a typed send 409", async () => {
+    const home = join(tmp, "home-restart"), ENV = { PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_SCHEDULE_TICK_MS: "100" };
+    let srv = await startServer({ home, seedProject: true, env: ENV });
+    try {
+      let c = client(srv.base);
+      const st = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+      const reports = (s: any) => (s.items ?? []).filter((x: any) => x.type === "subagent-report");
+      const scheduled = (s: any) => (s.items ?? []).filter((x: any) => x.type === "user" && x.scheduled);
+      const p = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+      // a child that works a while: its report comes once the parent is at its limit
+      await c.post(`/api/sessions/${p}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "slow", message: "STUB_LONG:300" })}` });
+      let child = "";
+      await until(async () => { const s = await st(p); child = s.subagents?.[0]?.id ?? ""; return !!child && !s.busy; }, "spawned, the parent idle", 15000);
+      expect((await st(child)).busy).toBe(true);
+      const { used: used0, own } = (await c.get(`/api/sessions/${p}/spend`)).j;
+      // the limit just above the parent's own tokens: only its child's answer puts it over (after the restart the doc
+      // alone, before the scan saw the child's link, would count the parent's own tokens and nothing for the child)
+      expect((await c.post(`/api/sessions/${p}/spend`, { limit: own + 1 })).status).toBe(200);
+      // messages scheduled a minute ahead, into the parent and into the child: due after the restart (the clock moved on)
+      expect((await c.post(`/api/sessions/${p}/schedules`, { when: "in 2m", zone: "UTC", text: "scheduled while over" })).status).toBe(201);
+      expect((await c.post(`/api/sessions/${child}/schedules`, { when: "in 2m", zone: "UTC", text: "scheduled into the child" })).status).toBe(201);
+      await until(async () => !!(await st(p)).subagents?.[0]?.answeredAt, "the child's report made", 20000);
+      await Bun.sleep(300); // (the courier gathers 60 ms, then waits at the gate; a fixed wait: nothing to poll for, and a courier not there yet goes through sendInto after the restart too)
+      expect(reports(await st(p))).toEqual([]);
+      const used1 = (await c.get(`/api/sessions/${p}/spend`)).j.used;
+      expect([used1 >= used0, used1 > own + 1, (await c.get(`/api/sessions/${p}/spend`)).j.own]).toEqual([true, true, own]);
+      await srv.stop();
+      srv = await startServer({ home, env: { ...ENV, PIAYN_CLOCK_OFFSET_MS: String(5 * 60_000) } });
+      c = client(srv.base);
+      await until(async () => (await c.get("/api/spend")).j.loaded === true, "loaded", 15000);
+      await Bun.sleep(600); // (several schedule ticks; the courier resumed at once. A fixed wait: "nothing arrived" has no signal to poll)
+      const s1 = await st(p), c1 = await st(child);
+      expect([reports(s1).length, scheduled(s1).length, s1.busy, scheduled(c1).length, c1.busy]).toEqual([0, 0, false, 0, false]);
+      expect((await c.get(`/api/sessions/${p}/spend`)).j.used).toBe(used1);
+      const typed = await c.post(`/api/sessions/${p}/messages`, { text: "typed" });
+      expect([typed.status, typed.j.code]).toEqual([409, "spend_session_limit"]);
+      // raised: all three go on (they waited, not lost)
+      await c.post(`/api/sessions/${p}/spend`, { limit: null });
+      await until(async () => { const s = await st(p), cs = await st(child); return reports(s).length === 1 && scheduled(s).length === 1 && !s.busy && scheduled(cs).length === 1 && !cs.busy; }, "the report and the schedules after the raise", 20000);
+    } finally { await srv.stop(); }
+  }, 90000);
 });

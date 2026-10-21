@@ -1292,6 +1292,7 @@
     "err.spend_session_limit": "此会话（或它所服务的会话）已达到 token 上限。请在 ⋯ > 用量 中或用 /spend 加数字（例如 /spend 3m）提高上限。",
     "err.spend_daily_limit": "今天的 token 上限已用完。请在 设置 > Spend 中提高，或等到午夜（服务器时间）重新开始。",
     "err.spend_bad_limit": "token 上限须为不超过 1,000,000,000,000 的整数（例如 2m 或 500k）",
+    "err.spend_loading": "重启后仍在读取 token 上限。请稍后再发送。",
     "spend.menu": "用量", // SHORT
     "spend.launcher": "此会话的用量",
     "spend.dialogTitle": "用量", // SHORT

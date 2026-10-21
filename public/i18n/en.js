@@ -1291,6 +1291,7 @@
     "err.spend_session_limit": "This session, or the session it works for, reached its token limit. Raise it in ⋯ > Usage or with /spend and a number (for example /spend 3m).",
     "err.spend_daily_limit": "Today's token limit is reached. Raise it in Settings > Spend; it starts again at midnight (server time).",
     "err.spend_bad_limit": "A token limit is a whole number of tokens up to 1,000,000,000,000 (for example 2m or 500k)",
+    "err.spend_loading": "Token limits are still being read after a restart. Try again in a moment.",
     "spend.menu": "Usage", // SHORT
     "spend.launcher": "This session's usage",
     "spend.dialogTitle": "Usage", // SHORT

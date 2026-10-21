@@ -1,8 +1,8 @@
 /**
  * Spend in the server (Stage 3.4g, D106; src/spend.ts, docs/spend.md): the ledger that follows every conversation's
- * pi.usage, its views, and the switch. Registered by registerSpendRoutes with src/server.ts route / sessionRoute; the
- * server starts the ledger after listen (start: read the doc, book what was missed) and closes it in its teardown (the
- * queued bookings written first).
+ * pi.usage, its views, and the switch. Registered by registerSpendRoutes with src/server.ts route / sessionRoute, which
+ * reads the doc at once (the limits, Stage 3.5k); the server starts the ledger after listen (start: book what was
+ * missed) and closes it in its teardown (the queued bookings written first).
  *
  * - GET /api/spend?days=1|7|30|0&by=model|session|project -> 200 {ok, enabled, loaded, range: {days, from, to}, by, since,
  *   totals: {input, output, cacheRead, cacheWrite, tokens, costMicro, unpriced}, rows: [{key, ...those, title?,
@@ -30,9 +30,14 @@
  *   is refused 409 spend_session_limit, any send while today's total is over the daily limit 409 spend_daily_limit. The
  *   refusal's `until` settles when a limit or a setting changes, the switch goes off, a limited session is deleted, or
  *   (daily) at the next local midnight: scheduled messages, subagent reports and PiP deliveries wait for it; a typed
- *   message gets the 409. The gate is open while the switch is off and until the ledger's first load ended. When the
- *   server closes (close()) it keeps refusing and its waits never settle: the harness closing aborts the waiters (their
- *   durable step runs again after the restart, under the restored gate); it unregisters once the harness has closed.
+ *   message gets the 409. The gate is open while the switch is off. Until the limits can be judged (Stage 3.5k, D119)
+ *   it refuses every send 503 spend_loading: until the doc is read (from registration, before listen) and, while a
+ *   session limit is stored, until the first scan (after listen) saw every conversation's links (a subagent's tokens
+ *   count toward its parent's limit through them); its `until` settles then. Resumed scheduled messages, reports and PiP
+ *   deliveries wait for it, so none passes a limit after a restart (a load that failed leaves it open). A daily limit
+ *   alone is judged from the mirror once the doc is read. When the server closes (close()) it keeps refusing and its
+ *   waits never settle: the harness closing aborts the waiters (their durable step runs again after the restart, under
+ *   the restored gate); it unregisters once the harness has closed.
  * - A run that crosses a limit: once its response is booked the conversation is stopped (src/server.ts stopRun: the
  *   queue withdrawn, a goal ended), once per crossing, and a note (entry piayn.spend {event: "stopped", scope, limit,
  *   used, at}) goes into its transcript — only when a run was stopped or queued messages were withdrawn. A daily
@@ -95,6 +100,8 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
   const enabled = () => extensions.isEnabled(SPEND_EXTENSION);
   const ledger = createSpendLedger({ harness: agent.harness, meta: SessionMeta, log: (l) => log(l), now: () => agent.now(), enabled, onBooked: (ids) => booked(ids), ...(countAfterMs ? { countAfterMs } : {}) });
   let closed = false;
+  // the limits are read now (Stage 3.5k, D119): the server registers this before listen, and its scan (start) after
+  void ledger.readLimits();
 
   // ---- token limits (Stage 3.4i): see the header ----
   /** One wait for every refused send: settles when a limit or a setting changes or the switch flips (never once closed). */
@@ -127,12 +134,25 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
   const sessionText = (used: number, limit: number) => `This session reached its token limit (${used} of ${limit} tokens). Raise it in the session's Usage (⋯ > Usage) or with /spend and a number (/spend 3m).`;
   const parentText = (used: number, limit: number) => `The session this one works for reached its token limit (${used} of ${limit} tokens). Raise it in that session's Usage (⋯ > Usage).`;
   const dailyText = (used: number, limit: number) => `Today's token limit is reached (${used} of ${limit} tokens). Raise it in Settings > Spend; it starts again at midnight (server time).`;
-  // the gate: under the session lock on every send, so the fast path first (switch off, no limit at all, not loaded).
-  // Closed (the server's teardown, before the harness closes): it still refuses from the mirror (the closed ledger is no
-  // longer `ready`), with a wait that never settles, so a waiting scheduled message or report cannot slip past a limit
-  // in between; the harness closing aborts those waits.
+  const loadingText = "Token limits are still being read; try again in a moment.";
+  const sessionLimits = () => Object.keys(ledger.limits().sessions).length > 0;
+  /** Whether the limits cannot be judged yet: the doc not read, or a session limit stored and the links not scanned. */
+  const loading = () => !ledger.limitsKnown || (sessionLimits() && !ledger.scanned);
+  // the gate: under the session lock on every send, so the fast path first (switch off, no limit at all).
+  // Until the limits can be judged (Stage 3.5k, D119) nothing passes: 503 spend_loading. The doc is read from
+  // registration (before listen); while a session limit is stored, the scan (after listen) must also have seen every
+  // conversation's links, as a subagent's tokens count toward its parent's limit and its sends under it only through
+  // them. Its wait: the read (then, still loading, the end of the first load), so a resumed scheduled message, report or
+  // PiP delivery goes on once the limits are known. A daily limit alone is judged from the mirror once read (today's
+  // days need no links). A load that failed leaves it open.
+  // Closed (the server's teardown, before the harness closes): it still refuses from the mirror, with a wait that never
+  // settles, so a waiting scheduled message or report cannot slip past a limit in between (still loading: every send);
+  // the harness closing aborts those waits.
   const unGate = registerSendGate((c) => {
-    if (!enabled() || !ledger.hasLimits() || (!closed && !ledger.ready)) return undefined;
+    if (!enabled()) return undefined;
+    if (closed ? loading() : !ledger.loadEnded && loading())
+      return new SendRefused(loadingText, "spend_loading", 503, closed ? never : ledger.readLimits().then(() => (loading() ? ledger.loadDone : undefined)));
+    if (!ledger.hasLimits()) return undefined;
     const cid = String(Number(c)), l = ledger.limitsFor(cid);
     if (l.session && l.session.used >= l.session.limit) return new SendRefused((l.session.of === cid ? sessionText : parentText)(l.session.used, l.session.limit), "spend_session_limit", 409, closed ? never : change.p);
     if (l.daily && l.daily.used >= l.daily.limit) return new SendRefused(dailyText(l.daily.used, l.daily.limit), "spend_daily_limit", 409, closed ? never : Promise.race([change.p, armMidnight()]));

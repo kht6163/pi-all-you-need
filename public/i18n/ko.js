@@ -1313,6 +1313,7 @@
     "err.spend_session_limit": "이 세션(또는 이 세션이 일하는 세션)이 토큰 한도에 닿았어요. ⋯ > 사용량에서, 또는 /spend 3m처럼 숫자를 붙여 한도를 올려 주세요.",
     "err.spend_daily_limit": "오늘의 토큰 한도에 닿았어요. 설정 > Spend에서 올리거나 자정(서버 시간)을 기다려 주세요.",
     "err.spend_bad_limit": "토큰 한도는 1,000,000,000,000 이하의 정수예요(예: 2m, 500k)",
+    "err.spend_loading": "재시작 뒤 토큰 한도를 아직 읽는 중이에요. 잠시 뒤 다시 보내 주세요.",
     "spend.menu": "사용량", // SHORT
     "spend.launcher": "이 세션의 사용량",
     "spend.dialogTitle": "사용량", // SHORT
