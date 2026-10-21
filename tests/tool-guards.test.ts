@@ -1,6 +1,7 @@
 // beforeTool's checks (src/agent.ts) and the tool guard table (Stage 3.4u, src/features/tool-guards.ts): the pinned
 // behaviour of today's checks (their texts, log lines and order: the secret refusal, then the nested-call cap, then
-// the guards, of which plan mode is the first, also for a codemode script's nested calls), the table itself (order,
+// the guards, of which plan mode is the first, also for a codemode script's nested calls; the read-only guard of
+// Stage 3.4v after it, from meta.toolset, nested calls included), the table itself (order,
 // a key or an order taken twice, a bad order), and the source order in beforeTool. The stub model drives tools; no
 // network. Run:
 //   bun test tests/tool-guards.test.ts
@@ -10,7 +11,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { toolGuardTable } from "../src/features/tool-guards.ts";
-import { blockedInPlanMode } from "../src/plan.ts";
+import { blockedInPlanMode, blockedReadOnly } from "../src/plan.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { between } from "./helpers/source.ts";
 
@@ -99,6 +100,43 @@ text(r.join(" | "));`);
     expect([lastTool(s).status, logs.slice(mark).filter((l) => l.startsWith("tool call "))]).toEqual(["done", []]);
     expect(readFileSync(join(dir, "new.txt"), "utf8")).toBe("x");
   }, 90000);
+
+  // Stage 3.4v: meta.toolset "read-only" (a subagent spawned so; set here directly) — the read_only guard (33)
+  test("read-only: its block text and log line (top level and nested); plan mode's guard comes first; reads pass; without it: runs", async () => {
+    const setToolset = (v: "read-only" | undefined) => c.commit(async (tx: any) => { const m = await tx.doc(A.SessionMeta, c.id); if (v) m.toolset = v; else delete m.toolset; }, ctx);
+    await setToolset("read-only");
+    try {
+      const args = { path: "ro.txt", content: "x" };
+      let mark = logs.length;
+      let s = await run(agent, c, `STUB_TOOL:write ${JSON.stringify(args)}`);
+      refused(s, blockedReadOnly("write", args)!);
+      expect(logs.slice(mark).filter((l) => l.startsWith("tool call "))).toEqual([`tool call blocked: write in session ${c.id}: read-only`]);
+      // a script's nested calls: each checked (a write and a bash that is not read-only; the cap is 2 here)
+      mark = logs.length;
+      s = await run(agent, c, `STUB_CODE:const r = [];
+for (const f of [() => tools.write({path: "ro1.txt", content: "x"}), () => tools.bash({command: "touch ro2.txt"})]) { try { await f(); r.push("ok"); } catch (e) { r.push(e.message); } }
+text(r.join(" | "));`);
+      expect(lastTool(s).output).toContain([`Tool call blocked: ${blockedReadOnly("write", {})}`, `Tool call blocked: ${blockedReadOnly("bash", { command: "touch ro2.txt" })}`].join(" | "));
+      expect(logs.slice(mark).filter((l) => l.startsWith("tool call "))).toEqual([
+        `tool call blocked: write (nested in codemode) in session ${c.id}: read-only`,
+        `tool call blocked: bash (nested in codemode) in session ${c.id}: read-only`,
+      ]);
+      for (const f of ["ro.txt", "ro1.txt", "ro2.txt"]) expect(existsSync(join(dir, f))).toBe(false);
+      // plan mode on as well: its guard (30) answers first
+      expect((await A.setPlanMode(c, true, agent)).changed).toBe(true);
+      mark = logs.length;
+      s = await run(agent, c, `STUB_TOOL:write ${JSON.stringify(args)}`);
+      refused(s, blockedInPlanMode("write", args)!);
+      expect(logs.slice(mark).filter((l) => l.startsWith("tool call "))).toEqual([`tool call blocked: write in session ${c.id}: plan mode`]);
+      expect((await A.setPlanMode(c, false, agent)).changed).toBe(true);
+      // a read-only command passes (no log line)
+      mark = logs.length;
+      s = await run(agent, c, "STUB_BASH:ls");
+      expect([lastTool(s).status, logs.slice(mark).filter((l) => l.startsWith("tool call "))]).toEqual(["done", []]);
+    } finally { await setToolset(undefined); }
+    const s = await run(agent, c, `STUB_TOOL:write ${JSON.stringify({ path: "ro.txt", content: "y" })}`);
+    expect(lastTool(s).status).toBe("done");
+  }, 90000);
 });
 
 describe("the tool guard table", () => {
@@ -137,5 +175,9 @@ describe("the tool guard table", () => {
     expect(uses.length).toBe(2);
     expect(uses[0]).toStartWith("import ");
     expect(uses[1]).toStartWith(`  toolGuards.register("plan", `);
+    // the read-only guard (Stage 3.4v): 33, after plan mode's; blockedReadOnly in the import and its line only
+    expect(regs.some((l) => l.startsWith(`  toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? `))).toBe(true);
+    const ro = src.split("\n").filter((l) => l.includes("blockedReadOnly"));
+    expect([ro.length, ro[0]!.startsWith("import "), ro[1]!.startsWith(`  toolGuards.register("read_only", `)]).toEqual([2, true, true]);
   });
 });

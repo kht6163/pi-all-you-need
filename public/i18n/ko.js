@@ -1463,6 +1463,9 @@
     "ext.subagents.desc": "에이전트가 subagent 도구로 같은 프로젝트에 백그라운드 도우미 세션을 시작할 수 있어요. 답은 에이전트에게 돌아가요. 끄면 도구가 빠져요 (실행 중인 서브에이전트는 계속 보고해요).",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "이 세션과 다른 모델로 돌아요: {model}",
+    // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
+    "sa.readOnly": "읽기 전용", // SHORT
+    "sa.readOnlyTitle": "이 서브에이전트는 읽기만 해요: 쓰기·편집·다른 명령은 막혀 있고 풀 수 없어요",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

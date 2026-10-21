@@ -25,7 +25,7 @@ import { toolGuardTable } from "./features/tool-guards.ts"; // beforeTool's guar
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
-import { blockedInPlanMode, PLANNING, planField, type PlanState } from "./plan.ts";
+import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, type PlanState } from "./plan.ts";
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
@@ -88,6 +88,10 @@ export const context = BACKGROUND_CONTEXT;
 //   "subagent", one the parent's `subagent` tool made (same project and folder, no worktree of its own; left out of the
 //   session list (listSessions, unless `all`); deleting the parent deletes it); kind "team", a member of the parent's
 //   agent team (listed). A link with no known kind reads as a subagent's. Absent: a top-level session.
+// - toolset: "read-only" (Stage 3.4v, D112): a subagent its parent spawned with toolset read-only (subagents.ts): the
+//   read_only section says so and the read_only tool guard blocks what would change something (plan.ts, plan mode's
+//   policy; a script's nested calls too). Set only at the spawn; nothing lifts it. A fork or a resend does not copy it
+//   (branchSession copies only its own fields): a branch is a top-level session with every tool. Absent: every tool.
 // - pip: PiP's own conversation (Stage 3.3h, src/pip.ts; one per server, its id in data/pip.json): projectId "pip" (no
 //   project has it), no folder and no environment, never in the session list (also not with `all`), never code mode.
 // - titleTried: when the model-written title (Stage 2.5r, titles.ts; writeTitle in openAgent) looked at the session
@@ -100,7 +104,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only" }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -350,6 +354,10 @@ export async function openAgent(opts: AgentOptions) {
   });
   // ... and beforeTool blocks what would change something (plan.ts; a script's nested calls too) while it is on
   toolGuards.register("plan", { order: 30, reason: "plan mode", check: (call, meta) => meta?.plan?.on === true ? blockedInPlanMode(String(call?.name), call?.arguments ?? {}) : undefined });
+  // A read-only session (Stage 3.4v, D112: a subagent spawned with toolset read-only, meta.toolset): plan mode's policy
+  // in its own words (plan.ts: the section text and the block text), always on: no approval lifts it, a fork drops it
+  prompt.register("read_only", { order: 23, render: async (input: any) => (await sectionMeta(input))?.toolset === "read-only" ? READ_ONLY : undefined });
+  toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? blockedReadOnly(String(call?.name), call?.arguments ?? {}) : undefined });
   // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
   // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
   // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)
@@ -642,7 +650,8 @@ export async function openAgent(opts: AgentOptions) {
   // is off. A child is a real piayn session; messages to it and reports to its parent go through sendMessage (the
   // session lock, its send gates waited for, the model a typed message would get, masking).
   // `how` (Stage 3.3g, teams.ts): a team message queues as a follow-up (whenBusy) and waits for a send gate at most
-  // `waitMs` (a tool call must not hang on a long command); subagents' messages and reports steer and wait for it.
+  // `waitMs` (a tool call must not hang on a long command); subagents' reports and messages steer (a message with
+  // followUp, Stage 3.4v, queues as a follow-up) and wait for it.
   const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how: { whenBusy?: WhenBusy; waitMs?: number } = {}): Promise<string | undefined> => {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     if (!conv) return undefined;

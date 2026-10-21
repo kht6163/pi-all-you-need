@@ -48,3 +48,13 @@
 /* a child on another model than the session's (Stage 3.4s): a chip on its card and list row, cut short on a narrow screen */
 .sa-model{ flex:0 1 auto; max-width:14em; min-width:3em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:inherit; font-size:11px; }
 @media (max-width: 599px){ .sa-model{ max-width:8em; } }
+/* a read-only child (Stage 3.4v): a chip on its card, its list row and its own parent line (#sa-parent) */
+.sa-ro{ flex:none; font-family:inherit; font-size:11px; color:var(--warning); white-space:nowrap; display:inline-flex; align-items:center; gap:4px; }
+.sa-ro .i{ width:12px; height:12px; flex:none; }
+/* on a narrow screen a card's chip is the lock alone, and its model chip gives way down to its least before the name does */
+@media (max-width: 599px){
+  .sa-head{ gap:6px; }
+  .sa-head .sa-ro{ padding:3px 6px; }
+  .sa-head .sa-ro-text{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .sa-head .sa-model{ flex-shrink:1000; }
+}

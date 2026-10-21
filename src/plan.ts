@@ -7,7 +7,11 @@
  * programs a repository configured to run on their own (a git fsmonitor, a diff driver) run as they would anyway.
  *
  * The state lives in the session's meta (agent.ts SessionMeta.plan); the prompt section and the hook read it per request
- * and per call. Adapted from pi-pocket (MIT) src/server/extensions/plan.ts: commandWords, readOnlyCommand and its
+ * and per call.
+ *
+ * The same policy makes a read-only session (Stage 3.4v, D112): a subagent spawned with toolset "read-only"
+ * (SessionMeta.toolset). Its guard (blockedReadOnly, tool guard read_only 33) and its prompt section (READ_ONLY,
+ * read_only 23) say so in their own words; nothing lifts it (no approval: the session that spawned it chose so). Adapted from pi-pocket (MIT) src/server/extensions/plan.ts: commandWords, readOnlyCommand and its
  * READERS table are taken over as they are; the browser, subagent and read-only-annotation branches are left out
  * (piayn has none of those tools).
  */
@@ -143,12 +147,30 @@ export function readOnlyCommand(command: string): boolean {
   return commands.every(([name = "", ...args]) => Object.hasOwn(READERS, name) && READERS[name]!(args));
 }
 
+/**
+ * Whether a call changes nothing under the read-only policy (plan mode's, and a read-only session's): a tool of
+ * ALWAYS_ALLOWED, or bash with a simple read-only command (readOnlyCommand). codemode passes: its nested calls are each
+ * checked on their own.
+ */
+export function readOnlyCall(tool: string, args: Record<string, unknown>): boolean {
+  if (ALWAYS_ALLOWED.has(tool)) return true;
+  return tool === "bash" && typeof args?.command === "string" && readOnlyCommand(args.command);
+}
+/** What a blocked call is, for the block texts below. */
+const blockedWhat = (tool: string) => tool === "bash" ? "This command is not a simple read-only one" : `The ${tool} tool can change things`;
+
 /** Why a call may not run in plan mode (the tool error's text, after "Tool call blocked: "), or undefined when it may. */
 export function blockedInPlanMode(tool: string, args: Record<string, unknown>): string | undefined {
-  if (ALWAYS_ALLOWED.has(tool)) return undefined;
-  if (tool === "bash" && typeof args?.command === "string" && readOnlyCommand(args.command)) return undefined;
-  const what = tool === "bash" ? "This command is not a simple read-only one" : `The ${tool} tool can change things`;
-  return `Plan mode is on: ${what}, so it is blocked. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`;
+  if (readOnlyCall(tool, args)) return undefined;
+  return `Plan mode is on: ${blockedWhat(tool)}, so it is blocked. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`;
+}
+
+/** The read_only prompt section of a read-only session (Stage 3.4v; agent.ts prompt.register("read_only", …), order 23). */
+export const READ_ONLY = "This session is read-only: it was started to look, not to change anything. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Writing, editing, and other commands are blocked, and stay blocked. If something should change, say what and where in your answer.";
+/** Why a call may not run in a read-only session (Stage 3.4v; the tool error's text), or undefined when it may. */
+export function blockedReadOnly(tool: string, args: Record<string, unknown>): string | undefined {
+  if (readOnlyCall(tool, args)) return undefined;
+  return `This session is read-only: ${blockedWhat(tool)}, so it is blocked. Read and use read-only commands, and say in your answer what should change.`;
 }
 
 /** A session's plan mode as its meta stores it: {on: true, at} while on (at: when it went on), absent while off. */

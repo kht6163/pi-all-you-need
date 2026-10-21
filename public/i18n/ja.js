@@ -1441,6 +1441,9 @@
     "ext.subagents.desc": "エージェントが subagent ツールで同じプロジェクトにバックグラウンドの補助セッションを始められます。回答はエージェントに戻ります。オフにするとツールが外れます（実行中のサブエージェントは報告を続けます）。",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "このセッションとは別のモデルで動きます: {model}",
+    // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
+    "sa.readOnly": "読み取り専用", // SHORT
+    "sa.readOnlyTitle": "このサブエージェントは読み取りだけです: 書き込み・編集・その他のコマンドはブロックされ、解除できません",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

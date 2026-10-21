@@ -4,7 +4,7 @@
 // launcher and head-menu entries, the parent line, the card and the reports rendered on a fake DOM, CSS and CSP.
 // Stage 3.3e: the menus of a card's, the parent line's and a list row's ⋯ are rowless (app.js's Rename: the header's
 // title for the open session, another one's sidebar row while it shows, else hidden); a list row's ⋯ closes the list
-// and opens the menu at the pill.
+// and opens the menu at the pill. Stage 3.4s: a child's model chip; Stage 3.4v: a read-only child's chip (.sa-ro).
 // Browser-less (tests/e2e.d/subagents.ts spawns one in Chrome). Run: bun test tests/ui-subagents.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
@@ -25,6 +25,9 @@ describe("lib.d/subagents.js", () => {
     const m = { provider: "stub-key", modelId: "stub-key-model" };
     expect(UI.subagentList({ subagents: [{ name: "a", id: "5", status: "idle", model: { ...m, extra: 1 } }, { name: "b", id: "6", model: { provider: "x" } }, { name: "c", id: "7", model: { provider: "", modelId: "y" } }, { name: "d", id: "8", model: "x/y" }] }))
       .toEqual([{ name: "a", id: "5", status: "idle", model: m }, { name: "b", id: "6", status: "idle" }, { name: "c", id: "7", status: "idle" }, { name: "d", id: "8", status: "idle" }]);
+    // Stage 3.4v: toolset "read-only" only (another value, or none: left out)
+    expect(UI.subagentList({ subagents: [{ name: "a", id: "5", toolset: "read-only" }, { name: "b", id: "6", toolset: "all" }, { name: "c", id: "7", toolset: true }] }))
+      .toEqual([{ name: "a", id: "5", status: "idle", toolset: "read-only" }, { name: "b", id: "6", status: "idle" }, { name: "c", id: "7", status: "idle" }]);
   });
   test("keys, counts, the parent link", () => {
     expect([UI.subagentStatusKey("failed"), UI.subagentStatusKey("nope"), UI.subagentReportKey("stopped"), UI.subagentReportKey(undefined)]).toEqual(["sa.status.failed", "sa.status.idle", "sa.reportStatus.stopped", "sa.reportStatus.answered"]);
@@ -33,6 +36,9 @@ describe("lib.d/subagents.js", () => {
     expect(UI.subagentParent({ subagentOf: { sessionId: "12", name: "h", title: "T", ownTitle: "h", gone: false } })).toEqual({ sessionId: "12", name: "h", title: "T", ownTitle: "h", gone: false });
     expect(UI.subagentParent({ subagentOf: { sessionId: "12", name: "h" } })).toEqual({ sessionId: "12", name: "h", title: "", ownTitle: "", gone: false });
     expect([UI.subagentParent({ subagentOf: { sessionId: "../x" } }), UI.subagentParent({}), UI.subagentParent(null)]).toEqual([null, null, null]);
+    // Stage 3.4v: a read-only child's own link says so
+    expect(UI.subagentParent({ subagentOf: { sessionId: "12", name: "h", toolset: "read-only" } })).toEqual({ sessionId: "12", name: "h", title: "", ownTitle: "", gone: false, toolset: "read-only" });
+    expect(UI.subagentParent({ subagentOf: { sessionId: "12", name: "h", toolset: "write" } })!.toolset).toBeUndefined();
   });
 });
 
@@ -170,9 +176,11 @@ describe("the card and the reports on a fake DOM", () => {
   const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
   const menus: any[] = [];
   texts["sa.modelTitle"] = "Other model: {model}";
+  texts["sa.readOnly"] = "Read-only";
+  texts["sa.readOnlyTitle"] = "Only reads";
   let modelRows: any = null; // (app.js's model list: the chip's name, its id until loaded)
   const make = (children: any[]) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "modelRefLabel", "rows", "children",
-    `"use strict";\nlet saChildren = children;\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, saSyncCard };`)(
+    `"use strict";\nlet saChildren = children;\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saReadOnlyChip", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, saSyncCard };`)(
     el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", UI.modelRefLabel, () => modelRows, children);
 
   test("the spawn card: name, live status, what it was asked, Open; a deleted child has no link; a status change redraws it", () => {
@@ -225,8 +233,33 @@ describe("the card and the reports on a fake DOM", () => {
     f.saSyncCard(n);
     expect(ser(n)).not.toContain("sa-model");
     // the list's row has it too (between the name and the status)
-    expect(fnBody(app, "renderSubagents")).toContain("a.append(icon(saIcon(team)), body, ...(s.model ? [saModelChip(s.model)] : []), saBadge(s.status, team));");
+    expect(fnBody(app, "renderSubagents")).toContain("a.append(icon(saIcon(team)), body, ...(s.model ? [saModelChip(s.model)] : []), ...(s.toolset === \"read-only\" ? [saReadOnlyChip()] : []), saBadge(s.status, team));");
     expect(cssSource()).toMatch(/\.sa-model\{[^}]*text-overflow:ellipsis/);
+  });
+
+  test("a read-only child (Stage 3.4v): a chip after its name (and model), on its card, its list row and its own parent line", () => {
+    const f = make([{ name: "looker", id: "16", status: "idle", toolset: "read-only", model: { provider: "stub-key", modelId: "stub-key-model" } }]);
+    const n = el("div");
+    f.fillSubagentCard(n, { type: "subagent", name: "looker", sessionId: "16" });
+    expect(ser(n)).toContain('<span class="chip sa-model">stub-key-model</span><span class="chip sa-ro"><svg class="i lock"></svg><span class="sa-ro-text">Read-only</span></span><span class="badge sa-badge">Idle</span>');
+    expect((n.querySelector(".sa-ro") as any).title).toBe("Only reads");
+    // the signature takes it: dropped from the state, the chip goes; deleted: none
+    f.set([{ name: "looker", id: "16", status: "idle" }]);
+    f.saSyncCard(n);
+    expect(ser(n)).not.toContain("sa-ro");
+    f.set([{ name: "looker", id: "16", status: "deleted", toolset: "read-only" }]);
+    f.saSyncCard(n);
+    expect(ser(n)).not.toContain("sa-ro");
+    // a list row and the child's #sa-parent line (source), CSS
+    expect(fnBody(app, "renderSubagents")).toContain('...(s.toolset === "read-only" ? [saReadOnlyChip()] : [])');
+    expect(fnBody(app, "saSyncParent")).toContain('if (p.toolset === "read-only") line.append(saReadOnlyChip());');
+    expect(cssSource()).toMatch(/\.sa-ro\{[^}]*white-space:nowrap/);
+    // on a narrow screen a card's chip is its lock alone (the word kept for screen readers) and the model chip gives way
+    // before the name (review of 3.4v: at 390 px "Subagent looker" was cut to "Sub…"; measured by CDP, see docs/log-pending/3.4v.md)
+    const narrow = cssSource().split("@media (max-width: 599px){").slice(1).join("\n");
+    expect(narrow).toMatch(/\.sa-head \.sa-ro-text\{[^}]*position:absolute[^}]*clip-path:inset\(50%\)/);
+    expect(narrow).toMatch(/\.sa-head \.sa-model\{[^}]*flex-shrink:1000/);
+    expect(narrow).not.toMatch(/\.sa-ro-text\{[^}]*display:none/);
   });
 
   test("a list row's ⋯ (Stage 3.3e): labelled for its child; a click closes the list quietly, then opens the menu at the pill", () => {

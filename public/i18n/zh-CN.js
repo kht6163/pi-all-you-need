@@ -1442,6 +1442,9 @@
     "ext.subagents.desc": "代理可以用 subagent 工具在同一项目中启动后台辅助会话；它们的回答会返回给代理。关闭后工具会被移除（正在运行的子代理仍会报告）。",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "使用与此会话不同的模型运行：{model}",
+    // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
+    "sa.readOnly": "只读", // SHORT
+    "sa.readOnlyTitle": "此子代理只能读取：写入、编辑和其他命令都被阻止，且无法解除",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

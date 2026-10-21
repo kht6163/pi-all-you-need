@@ -1442,6 +1442,9 @@
     "ext.subagents.desc": "The agent can start background helper sessions in the same project with the subagent tool; their answers come back to it. Off: the tool is taken away (running subagents still report).",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "Runs on another model than this session: {model}",
+    // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
+    "sa.readOnly": "Read-only", // SHORT
+    "sa.readOnlyTitle": "This subagent only reads: writing, editing and other commands are blocked, for good",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

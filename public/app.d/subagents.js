@@ -15,7 +15,8 @@
 // are this file's; a member's line under the header (its lead, the other members) is #sa-parent's. This file alone draws
 // #sa-chip, #sa-list and #sa-parent; public/app.d/teams.js draws the team's own parts (message cards, the relay bar).
 // Stage 3.4s: a child on another model than the open session's (state subagents[].model) shows it as a chip (.sa-model)
-// on its card and its list row.
+// on its card and its list row. Stage 3.4v: a read-only child (subagents[].toolset, subagentOf.toolset) shows a
+// "read-only" chip (.sa-ro) on its card, its list row and its own #sa-parent line.
 const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, teamMembers, teamParent, teamStatusKey } = window.PiaynLib;
 let saChildren = []; // the open session's linked sessions: its children (state.subagents), then its team (kind "team")
 /** Whether an item of the list is a team member's (else a subagent's). */
@@ -85,12 +86,23 @@ function saModelChip(m) {
   c.title = t("sa.modelTitle", { model: `${m.provider}/${m.modelId}` });
   return c;
 }
+/**
+ * A read-only child's chip (Stage 3.4v: spawned with toolset read-only; nobody lifts it): a lock and the word, which a
+ * card on a narrow screen hides from sight (kept for screen readers; the title says it) so the child's name has room.
+ */
+function saReadOnlyChip() {
+  const c = el("span", "chip sa-ro");
+  c.append(icon("lock"), el("span", "sa-ro-text", t("sa.readOnly")));
+  c.title = t("sa.readOnlyTitle");
+  return c;
+}
 function saSyncCard(n) {
   const team = n.dataset.kind === "team";
   const s = saChildren.find((x) => x.id === n.dataset.sid && saTeam(x) === team);
   const status = s ? s.status : "";
   const model = s && s.model && status !== "deleted" ? s.model : null;
-  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : ""]);
+  const ro = !!s && s.toolset === "read-only" && status !== "deleted";
+  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : "", ro]);
   if (n.__saSig === sig) return;
   n.__saSig = sig;
   if (status) n.dataset.status = status; else delete n.dataset.status;
@@ -98,6 +110,7 @@ function saSyncCard(n) {
   const label = el("span", "sa-label", t(team ? "team.card" : "sa.card", { name: n.dataset.name }));
   head.append(icon(saIcon(team)), label);
   if (model) head.append(saModelChip(model));
+  if (ro) head.append(saReadOnlyChip());
   if (status) head.append(saBadge(status, team));
   if (status !== "deleted") {
     const open = el("a", "sa-open", t("sa.open"));
@@ -205,6 +218,7 @@ function saSyncParent(state) {
     a.href = `#${p.sessionId}`;
     line.append(a);
   }
+  if (p.toolset === "read-only") line.append(saReadOnlyChip()); // (a read-only subagent, Stage 3.4v)
   // a member's other members (at most 3, then "+N"), each a link to its session
   if (team && p.peers.length) {
     const peers = el("span", "tm-peers");
@@ -305,7 +319,7 @@ function renderSubagents() {
       const a = el("a", "ln-opt sa-row-link");
       a.href = `#${s.id}`;
       a.title = t(team ? "team.openTitle" : "sa.openTitle");
-      a.append(icon(saIcon(team)), body, ...(s.model ? [saModelChip(s.model)] : []), saBadge(s.status, team));
+      a.append(icon(saIcon(team)), body, ...(s.model ? [saModelChip(s.model)] : []), ...(s.toolset === "read-only" ? [saReadOnlyChip()] : []), saBadge(s.status, team));
       li.append(a, saRowMore(s)); // (its menu: delete, archive, compact, ...)
     }
     return li;

@@ -3,12 +3,14 @@
  * Registered by registerSubagentRoutes with src/server.ts registerState / refreshState.
  *
  * State (/state and the SSE state, order 89, hub):
- * - a parent: {subagents: [{name, id, status, asked?, askedAt?, answeredAt?, error?, model?}]} (status working | idle |
- *   failed | stopped | deleted; asked: what it was asked last, display-masked, at most 300 characters; model (Stage
- *   3.4s): {provider, modelId} of a live child whose own model is not the parent's current one, none under a --model
- *   pin), in spawn order; absent for a session that never had one.
- * - a child: {subagentOf: {sessionId, name, title, ownTitle, gone}} (title: the parent's, display-masked; ownTitle: the
- *   child's own, its name until a rename, which the header shows: children are in no list; gone: the parent deleted).
+ * - a parent: {subagents: [{name, id, status, asked?, askedAt?, answeredAt?, error?, model?, toolset?}]} (status
+ *   working | idle | failed | stopped | deleted; asked: what it was asked last, display-masked, at most 300 characters;
+ *   model (Stage 3.4s): {provider, modelId} of a live child whose own model is not the parent's current one, none under
+ *   a --model pin; toolset (Stage 3.4v): "read-only" for a live child spawned so, from its meta), in spawn order; absent
+ *   for a session that never had one.
+ * - a child: {subagentOf: {sessionId, name, title, ownTitle, gone, toolset?}} (title: the parent's, display-masked;
+ *   ownTitle: the child's own, its name until a rename, which the header shows: children are in no list; gone: the
+ *   parent deleted; toolset: "read-only" when it is, Stage 3.4v).
  * Pushed again when a child is spawned, messaged, stopped or reports (src/agent.ts onSubagents), and when one starts or
  * stops working (agent.activity: only for children a load has seen, so other sessions' activity costs nothing).
  * Deleting a parent deletes its children (onSessionDeleted `after`: once the parent's lock is released and it is aborted,
@@ -49,7 +51,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
       if (link && linkKind(link) === "subagent" && typeof link.sessionId === "string") {
         const pm = await metaOf(link.sessionId);
         const gone = !pm?.createdAt || !!pm.deletedAt;
-        return { subagentOf: { sessionId: link.sessionId, name: String(link.name ?? ""), title: gone ? "" : maskAll(String(pm.title ?? "")), ownTitle: maskAll(String(meta.title ?? "")), gone } };
+        return { subagentOf: { sessionId: link.sessionId, name: String(link.name ?? ""), title: gone ? "" : maskAll(String(pm.title ?? "")), ownTitle: maskAll(String(meta.title ?? "")), gone, ...(meta.toolset === "read-only" ? { toolset: "read-only" } : {}) } };
       }
       const doc: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
       const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));
@@ -68,6 +70,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
           ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
           ...(r.status === "failed" && r.error ? { error: maskAll(r.error).slice(0, 300) } : {}),
           ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
+          ...(!deleted && m?.toolset === "read-only" ? { toolset: "read-only" } : {}),
         });
       }
       return { subagents };
