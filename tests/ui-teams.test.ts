@@ -6,6 +6,8 @@
 // fake DOM and in the source; CSS and CSP. Stage 3.4w (D113): the users icon (into the sprite once; the kind's icon
 // everywhere), the sidebar's marks (hook sessionRow 12: a member's row by its link, a lead's by its listed members), a
 // lead's delete confirmation lines (hook deleteConfirm 12: GET /team) and the open session's subagents' line (22).
+// Stage 3.4t (D111): a member on another model than the lead's (state team.members[].model) through teamMembers, its
+// card's chip (the subagents' saModelChip).
 // Browser-less (tests/e2e.d/teams.ts runs it in Chrome).
 // Run: bun test tests/ui-teams.test.ts
 import { describe, expect, test } from "bun:test";
@@ -33,6 +35,9 @@ describe("lib.d/teams.js", () => {
   test("teamMembers (a lead's, kind team, with what each was asked), teamParent (a member's: its lead, the others not deleted), teamPaused, keys", () => {
     expect(UI.teamMembers(LEAD_STATE)).toEqual([{ kind: "team", name: "rev", id: "5", status: "working", asked: "look" }, { kind: "team", name: "odd", id: "6", status: "idle" }]);
     expect([UI.teamMembers(MEMBER_STATE), UI.teamMembers({}), UI.teamMembers(null)]).toEqual([[], [], []]);
+    // a member on another model (Stage 3.4t): {provider, modelId} passed when both are non-empty strings, else dropped
+    const withModels = (models: unknown[]) => UI.teamMembers({ team: { role: "lead", members: models.map((model, i) => ({ name: `m${i}`, id: String(i + 1), status: "idle", model })), relay: { sent: 0, max: 20 } } }).map((m: any) => m.model);
+    expect(withModels([{ provider: "stub-key", modelId: "stub-key-model", extra: 1 }, { provider: "", modelId: "x" }, { provider: "p" }, "p/x", null])).toEqual([{ provider: "stub-key", modelId: "stub-key-model" }, undefined, undefined, undefined, undefined]);
     expect(UI.teamParent(MEMBER_STATE)).toEqual({ kind: "team", sessionId: "4", name: "rev", title: "Lead", gone: false, peers: [{ name: "b", id: "7", status: "idle" }] });
     expect(UI.teamParent({ team: { ...MEMBER_STATE.team, lead: { id: "4", gone: true } } })).toMatchObject({ gone: true, peers: [] });
     expect([UI.teamParent(LEAD_STATE), UI.teamParent(null)]).toEqual([null, null]);
@@ -127,7 +132,8 @@ describe("on a fake DOM", () => {
   const t = (k: string, p: any = {}) => (texts[k] ?? k).replace(/\{(\w+)\}/g, (_m, n) => String(p[n]));
   const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
   const filled: any[] = [];
-  const env = { el, icon, t, I18N: { locale: () => "en" }, timeNode: () => null, fillMarkdown: (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; }, current: "9", openMenu: () => {}, subagentStatusKey: UI.subagentStatusKey, teamStatusKey: UI.teamStatusKey };
+  texts["sa.modelTitle"] = "Other model: {model}";
+  const env = { el, icon, t, I18N: { locale: () => "en" }, timeNode: () => null, modelRefLabel: UI.modelRefLabel, modelRows: null, fillMarkdown: (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; }, current: "9", openMenu: () => {}, subagentStatusKey: UI.subagentStatusKey, teamStatusKey: UI.teamStatusKey };
   const make = (names: string[], extra: string, children: any[] = []) => {
     const keys = Object.keys(env);
     return new Function(...keys, "children", `"use strict";\nlet saChildren = children;\nconst teamResume = () => {};\n${names.map((f) => `${fnBody(app, f)}\n}\n`).join("")}${extra}`)(...keys.map((k) => (env as any)[k]), children);
@@ -144,6 +150,17 @@ describe("on a fake DOM", () => {
     const m = el("div");
     f.fillSubagentCard(m, { type: "team-member", name: "rev", sessionId: "17" });
     expect(m.dataset.status).toBeUndefined();
+  });
+
+  test("a member on another model than the lead's (Stage 3.4t): the subagents' chip after its name, the key in its title", () => {
+    const f = make(["saTeam", "saIcon", "saBadge", "saMoreButton", "saLabelMore", "saModelChip", "saSyncCard", "fillSubagentCard"], "return { fillSubagentCard };", [{ kind: "team", name: "rev", id: "16", status: "idle", model: { provider: "stub-key", modelId: "stub-key-model" } }, { kind: "team", name: "same", id: "17", status: "idle" }]);
+    const n = el("div");
+    f.fillSubagentCard(n, { type: "team-member", name: "rev", sessionId: "16" });
+    expect(ser(n)).toContain('<span class="sa-label">Team member rev</span><span class="chip sa-model">stub-key-model</span><span class="badge sa-badge">Idle</span>');
+    expect((n.querySelector(".sa-model") as any).title).toBe("Other model: stub-key/stub-key-model");
+    const m = el("div");
+    f.fillSubagentCard(m, { type: "team-member", name: "same", sessionId: "17" });
+    expect(ser(m)).not.toContain("sa-model");
   });
 
   test("a team message: from (a link to the sender) and to, the message as Markdown in this session, the cut note", () => {

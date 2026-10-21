@@ -706,13 +706,14 @@ export async function openAgent(opts: AgentOptions) {
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto,
     enabled: () => !!opts.teams && ext.isEnabled(TEAMS_EXTENSION), onChange: (id) => opts.onTeams?.(id),
     removeTools: () => (opts.subagents ? [subagents.tool] : []), // (a member never starts subagents)
+    models: linkedModelDeps, // (a start's model, Stage 3.4t)
   });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
   prompt.register("team", { order: 72, render: teams.section });
-  // the models the owner allows linked sessions besides this session's own (Stage 3.4s, D111): only where a spawn can
-  // name one (not in a linked session nor PiP, the subagents switch on); no list or a --model pin: no section, the bytes
-  // stay (team start takes a model from Stage 3.4t: until then the section names subagents only)
-  prompt.register("linked_models", { order: 73, render: async (input: any) => { const m: any = await sectionMeta(input); return m?.parent || m?.pip ? undefined : linkedModelsSection(linkedModelDeps, { subagents: !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), teams: false }); } });
+  // the models the owner allows linked sessions besides this session's own (Stage 3.4s, D111): only where a spawn or a
+  // team start can name one (not in a linked session nor PiP; it names the tools whose switch is on, team start from
+  // Stage 3.4t); no list or a --model pin: no section, the bytes stay
+  prompt.register("linked_models", { order: 73, render: async (input: any) => { const m: any = await sectionMeta(input); return m?.parent || m?.pip ? undefined : linkedModelsSection(linkedModelDeps, { subagents: !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), teams: !!opts.teams && ext.isEnabled(TEAMS_EXTENSION) }); } });
   // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
   // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
   prompt.register("schedules", {

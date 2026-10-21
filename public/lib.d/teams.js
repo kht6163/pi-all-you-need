@@ -25,14 +25,20 @@
     return out;
   }
   /**
-   * A lead's members as the open session's linked sessions (kind "team"), each {kind, name, id, status, asked?}; [] for a
-   * member or a session with no team.
+   * A lead's members as the open session's linked sessions (kind "team"), each {kind, name, id, status, asked?, model?};
+   * [] for a member or a session with no team. model (Stage 3.4t): {provider, modelId} of a member on another model than
+   * the lead's (its card and list row show it as a subagent's, public/app.d/subagents.js saModelChip).
    */
   function teamMembers(state) {
     const t = teamOf(state);
     if (!t || t.role !== "lead") return [];
     const raw = state.team.members.filter(valid);
-    return t.members.map((m, i) => ({ kind: "team", ...m, ...(typeof raw[i].asked === "string" && raw[i].asked ? { asked: raw[i].asked } : {}) }));
+    const ref = (m) => m && typeof m.provider === "string" && m.provider && typeof m.modelId === "string" && m.modelId ? { provider: m.provider, modelId: m.modelId } : null;
+    return t.members.map((m, i) => ({
+      kind: "team", ...m,
+      ...(typeof raw[i].asked === "string" && raw[i].asked ? { asked: raw[i].asked } : {}),
+      ...(ref(raw[i].model) ? { model: ref(raw[i].model) } : {}),
+    }));
   }
   /** A member's line: {kind: "team", sessionId (its lead), name, title (the lead's), gone, peers: [{name, id, status}]}, or null. */
   function teamParent(state) {

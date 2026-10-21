@@ -2,7 +2,8 @@
  * Agent Teams (Stage 3.3g, D97; adapted from pi-pocket (MIT) src/server/linked-sessions.ts and extensions/agent-teams.ts).
  * One `team` tool: a session (the lead) starts named members, and the lead and its members message each other.
  * A member is a REAL piayn session, listed like any other: the lead's project, folder (inside the lead's worktree when it
- * has one; never a worktree of its own) and model, thinking no harder than the lead; its meta links it to the lead
+ * has one; never a worktree of its own) and model (or, since Stage 3.4t, one of the owner's allowed models the start
+ * names: src/linked-models.ts), thinking no harder than the lead; its meta links it to the lead
  * (`parent: {sessionId, kind: "team", name}`, src/links.ts). A person can open it and talk to it as to any session.
  *
  * Differences from a subagent (src/subagents.ts): nothing comes back by itself (no report: a member answers only when it
@@ -28,6 +29,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { configure, defineDoc, defineExtension, defineTool, LiveDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
+import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
 
@@ -55,8 +57,12 @@ export const MESSAGE_ENTRY_KIND = "piayn.team-message";
 /** The fence around a team message's text. */
 export const MESSAGE_TAG = "team-message";
 
-/** One member as its lead keeps it. `asked`: the last message it was sent (display-masked, 300 characters). */
-export type TeamMember = { sessionId: string; startedAt: number; asked?: string; askedAt?: number; deletedAt?: number };
+/**
+ * One member as its lead keeps it. `asked`: the last message it was sent (display-masked, 300 characters). `model` (Stage
+ * 3.4t): the "provider/modelId" the start chose when it was not the lead's own (absent: started on the lead's model);
+ * display only (a team send checks nothing again: a member is a session of its own, D97).
+ */
+export type TeamMember = { sessionId: string; startedAt: number; asked?: string; askedAt?: number; deletedAt?: number; model?: string };
 /** The lead's team: its members by name, and the messages sent since a person last wrote (`at`: the last one). */
 export type TeamState = { members: Record<string, TeamMember>; relay: { sent: number; at?: number } };
 export const TeamDoc = defineDoc<TeamState>({
@@ -92,7 +98,7 @@ export function memberStatus(rec: TeamMember, live: { deleted: boolean; busy: bo
   return live.busy ? "working" : "idle";
 }
 
-export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project and folder as the lead's) with its own transcript; the user sees it in the session list and can talk to it. Nothing comes back by itself: a member, or the lead, answers only by sending a message with this tool, so ask for what you need and say whom to send it to. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). Actions: start (lead only: name, message; thinking optional, never higher than the lead's), send (to: "${LEAD}" or a member's name; message; steer optional), list. At most ${MAX_MEMBERS} members; after ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project and folder as the lead's) with its own transcript; the user sees it in the session list and can talk to it. Nothing comes back by itself: a member, or the lead, answers only by sending a message with this tool, so ask for what you need and say whom to send it to. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, never higher than the lead's), send (to: "${LEAD}" or a member's name; message; steer optional), list. At most ${MAX_MEMBERS} members; after ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 
 export type TeamDeps = {
   /** agent.ts SessionMeta (the doc token). */
@@ -118,6 +124,8 @@ export type TeamDeps = {
   onChange?: (leadId: string) => void;
   /** GATE_WAIT_MS (tests shorten it). */
   gateWaitMs?: number;
+  /** The models a start may name besides the lead's (Stage 3.4t, src/linked-models.ts; absent: the lead's only). */
+  models?: LinkedModelDeps;
 };
 
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
@@ -125,11 +133,12 @@ const reply = (text: string, isError = false, details?: Record<string, unknown>)
 const DONT = " Do not work around it: tell the user.";
 
 export function createTeams(deps: TeamDeps) {
-  const rank = (level: unknown) => deps.levels.indexOf(String(level));
   const changed = (id: unknown) => { try { deps.onChange?.(String(id)); } catch {} };
   const metaOf = (read: any, id: unknown, context: any) => read.snapshot(deps.meta, Number(id), context).catch(() => undefined);
   const alive = (m: any) => !!m?.createdAt && !m.deletedAt;
   const waitMs = deps.gateWaitMs ?? (Number(process.env.PIAYN_TEAM_GATE_MS) > 0 ? Number(process.env.PIAYN_TEAM_GATE_MS) : GATE_WAIT_MS);
+  // (no owner's list given, a bare createTeams: the lead's model only)
+  const models: LinkedModelDeps = deps.models ?? { allowed: () => [], problem: async () => "no model checks here", known: () => false, pinned: () => undefined, clampThinking: deps.clampThinking, levels: deps.levels };
   const paused = `The team sent ${MAX_RELAYED} messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue).${DONT}`;
 
   /** Sends one team message; a refusal as the tool's error text (undefined: sent). */
@@ -157,6 +166,8 @@ export function createTeams(deps: TeamDeps) {
       message: Type.Optional(Type.String({ description: "start / send: the message, with everything the other session needs (it does not see this conversation)." })),
       steer: Type.Optional(Type.Boolean({ description: "send: deliver at the target's next pause instead of after its current work." })),
       thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "start only: its thinking level, the lead's or lower." })),
+      // (Stage 3.4t: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section)
+      model: Type.Optional(Type.String({ description: "start only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use the lead's model." })),
     }),
     // not run again after a crash: a repeated start or send could do it twice; the model sees the interruption and lists
     replay: "unsafe",
@@ -236,10 +247,11 @@ export function createTeams(deps: TeamDeps) {
       const model = lead?.model;
       if (!model) return reply("This session has no model yet: a member could not run.", true);
       const most = String(lead?.thinkingLevel ?? "off");
-      const asked = typeof args?.thinking === "string" && rank(args.thinking) >= 0 ? args.thinking : undefined;
-      const wanted = asked !== undefined && rank(asked) < rank(most) ? asked : most;
-      let thinking = deps.clampThinking(model, wanted);
-      if (rank(thinking) > rank(most) || rank(thinking) < 0) thinking = most;
+      // the lead's model, or one of the owner's list the agent named (Stage 3.4t); a refusal makes nothing and, before
+      // the commit, counts nothing toward the relay
+      const pick = await chooseLinkedModel(models, { asked: args?.model, askedThinking: args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, most, who: "member" });
+      if ("refuse" in pick) return reply(pick.refuse, true);
+      const run = pick.model, thinking = pick.thinking;
       const leadOwn = typeof lead?.instructions === "string" && lead.instructions.trim() ? lead.instructions : "";
       const now = Date.now();
       const made: { id?: string; why?: string } = await api.commit(async (tx: any) => {
@@ -257,9 +269,10 @@ export function createTeams(deps: TeamDeps) {
         if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { why: paused };
         const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
         const cid = String(created.id);
-        // the lead's model and folder; its own instructions after the member's; never the subagent tool (a tool filter)
+        // the lead's (or the chosen) model and the lead's folder; its own instructions after the member's; never the
+        // subagent tool (a tool filter)
         await configure(tx, created.id, {
-          model: { provider: model.provider, modelId: model.modelId }, thinkingLevel: thinking as any,
+          model: { provider: run.provider, modelId: run.modelId }, thinkingLevel: thinking as any,
           ...(typeof lead?.cwd === "string" ? { cwd: lead.cwd } : {}),
           instructions: leadOwn ? `${memberInstructions(name)}\n\n${leadOwn}` : memberInstructions(name),
           ...(deps.removeTools?.().length ? { tools: { remove: deps.removeTools() } } : {}),
@@ -268,22 +281,21 @@ export function createTeams(deps: TeamDeps) {
           // its name is its title (set: no first-message or model-written title replaces it; a rename still may)
           title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,
           parent: { sessionId: callerId, kind: "team", name } satisfies SessionLink,
-          modelSet: true, ownModel: { provider: model.provider, modelId: model.modelId, thinkingLevel: thinking },
+          modelSet: true, ownModel: { provider: run.provider, modelId: run.modelId, thinkingLevel: thinking },
         });
-        state.members[name] = { sessionId: cid, startedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now };
+        state.members[name] = { sessionId: cid, startedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}) };
         state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: now };
         // its card in the lead's transcript (display-only: the tool's result tells the model)
         await tx.appendEntry(api.conversationId, { kind: MEMBER_ENTRY_KIND, data: { name, sessionId: cid, at: now } });
         return { id: cid };
       }, context);
       if (!made.id) { changed(callerId); return reply(made.why!, true); }
-      deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${model.provider}/${model.modelId}, thinking ${thinking})`);
+      deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${run.provider}/${run.modelId}${pick.other ? ", not the lead's" : ""}, thinking ${thinking})`);
       changed(callerId);
       const why = await deliver(made.id, name, LEAD, callerId, message, requestId, false, signal);
       changed(callerId);
-      const note = asked !== undefined && rank(asked) > rank(most) ? `, thinking at ${thinking}: no higher than yours` : "";
       if (why) return reply(`Started ${name} (session ${made.id}), but the first message did not go: ${why}`, true, { action, name, sessionId: made.id });
-      return reply(`Started ${name} (session ${made.id}) on ${model.provider}/${model.modelId}${note}. Nothing comes back by itself: ask it to send you what it finds.`, false, { action, name, sessionId: made.id });
+      return reply(`Started ${name} (session ${made.id}) on ${run.provider}/${run.modelId}${pick.note}. Nothing comes back by itself: ask it to send you what it finds.`, false, { action, name, sessionId: made.id });
     },
   });
 

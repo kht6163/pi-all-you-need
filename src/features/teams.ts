@@ -3,9 +3,10 @@
  * resets, and the deletes. Registered by registerTeamRoutes with src/server.ts sessionRoute / registerState / refreshState.
  *
  * State (/state and the SSE state, order 82, hub):
- * - a lead: {team: {role: "lead", members: [{name, id, status, asked?, askedAt?}], relay: {sent, max, paused}}} (status
- *   working | idle | deleted; asked: the last message it was sent, display-masked, at most 300 characters), in start
- *   order; absent for a session that never started one.
+ * - a lead: {team: {role: "lead", members: [{name, id, status, asked?, askedAt?, model?}], relay: {sent, max, paused}}}
+ *   (status working | idle | deleted; asked: the last message it was sent, display-masked, at most 300 characters; model
+ *   (Stage 3.4t): {provider, modelId} of a live member whose own model is not the lead's current one, none under a
+ *   --model pin), in start order; absent for a session that never started one.
  * - a member: {team: {role: "member", name, lead: {id, title, gone}, members: [{name, id, status}] (the others, not
  *   deleted), relay}} (title: the lead's, display-masked; gone: the lead was deleted, the team is over).
  * Pushed again to every session of the team when a member starts, a message is sent (src/agent.ts onTeams), the relay
@@ -103,6 +104,9 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
       const recs = records(doc);
       if (!link && !recs.length) return {};
       seen.set(id, leadId);
+      // the lead's model now (Stage 3.4t: a member on another one says which; a pin runs every session on the pin)
+      const lead: any = link || agent.pinnedRef() ? undefined : (await conv.agent(context).catch(() => undefined))?.model;
+      const other = (m: any) => !link && !agent.pinnedRef() && typeof m?.ownModel?.provider === "string" && typeof m.ownModel.modelId === "string" && (m.ownModel.provider !== lead?.provider || m.ownModel.modelId !== lead?.modelId);
       const members = [];
       for (const [name, r] of recs) {
         const m = await metaOf(r.sessionId);
@@ -113,6 +117,7 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
           name, id: String(r.sessionId), status: memberStatus(r, { deleted, busy: !deleted && agent.activity.field(String(r.sessionId)).busy === true }),
           ...(!link && typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
           ...(!link && r.askedAt ? { askedAt: r.askedAt } : {}),
+          ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
         });
       }
       if (!link) return { team: { role: "lead", members, relay: relayOf(doc) } };
