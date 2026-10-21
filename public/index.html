@@ -414,7 +414,8 @@
           </div>
         </section>
         <!-- Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session (GET / POST / DELETE
-             /api/webhooks[/<id>[/rotate]]); a new address / secret shows once in #swh-made; built by app.d/webhooks.js -->
+             /api/webhooks[/<id>[/rotate]]); a new address / secret shows once in #swh-made; a hook is edited in its own
+             card (POST /api/webhooks/<id>, Stage 3.4x); built by app.d/webhooks.js -->
         <section id="st-webhooks" class="st-pane" role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden>
           <div class="pv-col">
             <p class="pv-lede" data-i18n="settings.webhooks.lede"></p>

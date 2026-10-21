@@ -235,6 +235,10 @@ describe("over HTTP (stub server)", () => {
     // no webhook posts into PiP (nothing from outside starts the runs of the session that controls the others)
     const hook = await c.post("/api/webhooks", { name: "sample", session: pip, kind: "generic" });
     expect([hook.status, hook.j.code]).toEqual([404, "webhook_no_session"]);
+    // nor an edit that points one there (Stage 3.4x: the same hookSession check); the hook stays where it was
+    const other = await c.post("/api/webhooks", { name: "sample", session: await newSession(), kind: "generic" });
+    const moved = await c.post(`/api/webhooks/${other.j.hook.id}`, { session: pip });
+    expect([other.status, moved.status, moved.j.code, (await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === other.j.hook.id).session]).toEqual([201, 404, "webhook_no_session", other.j.hook.session]);
   });
 
   test("sessions and session_read; a send needs a read first; it is marked via PiP; its report comes back", async () => {

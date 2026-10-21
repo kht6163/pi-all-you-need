@@ -1620,6 +1620,13 @@
     "hook.deleteTitle": "이 웹훅을 삭제할까요?",
     "hook.deleted": "삭제했어요.",
     "hook.cancel": "취소", // SHORT
+    // Stage 3.4x: a hook edited in its card (POST /api/webhooks/<id>)
+    "hook.edit": "편집", // SHORT
+    "hook.editTitle": "{name} 편집",
+    "hook.editHint": "주소와 비밀값은 그대로예요. 바꾸려면 비밀값을 새로 만드세요.",
+    "hook.save": "저장", // SHORT
+    "hook.saved": "저장했어요.",
+    "hook.chooseSession": "세션을 고르세요",
     "ext.webhooks.title": "웹훅",
     "ext.webhooks.desc": "설정 > 웹훅에서 만든 주소로 다른 서비스가 보낸 내용을 세션에 메시지로 넣어요. 꺼져 있으면 모든 주소가 404로 답해요.",
     "err.bad_webhook": "웹훅 내용이 올바르지 않아요.",

@@ -6,6 +6,10 @@
 // Stage 3.3b: moved here verbatim from tests/e2e.test.ts; it starts in a fresh session (freshSession) instead of the
 // previous step's. It leaves the fragment server's webhooks switch on (harmless to the other modules: nothing else
 // there looks at webhooks) and deletes the hooks it made.
+// Stage 3.4x: before the rotate, the hook is edited in its card: Edit (the form, the name focused), Cancel (nothing
+// changed), Edit again, typing kept through a render (renderWebhooks(): what a focus catch-up or relocalize 188 does),
+// a chosen session gone meanwhile (the select and the draft agree on the hook's own one), Save; the card's new name, the
+// same address, and the next post carries the new name.
 import { expect } from "bun:test";
 import { freshSession, type E2EStep } from "../helpers/e2e.ts";
 
@@ -37,6 +41,34 @@ export default [
         await Bun.sleep(20);
       }
       expect(JSON.stringify((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${wsid}/state`)).json() as any).items)).toContain("webhook payload arrived");
+      // edit (Stage 3.4x): Cancel leaves the hook as it was
+      const editBtn = `document.querySelector('#swh-list .swh-hook [data-wh-act="edit"]')`;
+      const addr = await page.eval(`document.querySelector("#swh-list .swh-addr").textContent`);
+      const type = (id: string, v: string) => page.eval(`(() => { const n = document.getElementById(${JSON.stringify(id)}); n.value = ${JSON.stringify(v)}; n.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await page.eval(`${editBtn}.click()`);
+      await page.until(`!!document.getElementById("swh-edit") && document.activeElement === document.getElementById("swh-e-name") && document.getElementById("swh-e-name").value === "e2e hook" && document.getElementById("swh-e-session").value === ${JSON.stringify(wsid)}`, "the edit form, its name focused");
+      await type("swh-e-name", "cancelled name");
+      await page.eval(`document.querySelector('#swh-edit [data-wh-act="cancel"]').click()`);
+      await page.until(`!document.getElementById("swh-edit") && document.querySelector("#swh-list .swh-name").textContent === "e2e hook" && document.activeElement === ${editBtn}`, "cancelled: the card as it was, Edit focused");
+      // Edit again: typing survives a render (the draft), then Save
+      await page.eval(`${editBtn}.click()`);
+      await page.until(`document.getElementById("swh-e-name")?.value === "e2e hook"`, "the form again, from the hook");
+      await type("swh-e-name", "e2e hook edited");
+      await type("swh-e-instr", "E2E edited instructions");
+      await page.eval(`(() => { const n = document.getElementById("swh-e-instr"); n.focus(); n.setSelectionRange(3, 3); renderWebhooks(); })()`);
+      expect(await page.eval(`[document.getElementById("swh-e-name").value, document.getElementById("swh-e-instr").value, document.activeElement?.id, document.activeElement?.selectionStart]`)).toEqual(["e2e hook edited", "E2E edited instructions", "swh-e-instr", 3]);
+      // a chosen session gone meanwhile (a catch-up redrew the form): the select and the draft agree on the hook's own one
+      expect(await page.eval(`(() => { whDraft.session = "999999"; renderWebhooks(); return [document.getElementById("swh-e-session").value, whDraft.session]; })()`)).toEqual([wsid, wsid]);
+      await page.eval(`document.querySelector('#swh-edit [data-wh-act="save"]').click()`);
+      await page.until(`!document.getElementById("swh-edit") && document.querySelector("#swh-list .swh-name").textContent === "e2e hook edited" && document.getElementById("swh-msg").textContent === t("hook.saved")`, "saved: the card's new name");
+      expect(await page.eval(`[document.querySelector("#swh-list .swh-addr").textContent, document.querySelector("#swh-list .swh-instr-text").textContent, document.activeElement === ${editBtn}]`)).toEqual([addr, "E2E edited instructions", true]);
+      expect(await post(first)).toBe(202); // the same address: nothing new for the service
+      for (let end = Date.now() + 8000; Date.now() < end;) {
+        const st = await (await fetch(`${ctx.fragSrv.base}/api/sessions/${wsid}/state`)).json() as any;
+        if (JSON.stringify(st.items ?? []).includes("[via webhook e2e hook edited]")) break;
+        await Bun.sleep(20);
+      }
+      expect(JSON.stringify((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${wsid}/state`)).json() as any).items)).toContain("E2E edited instructions\\n\\n[via webhook e2e hook edited]");
       // rotate: asks first; a new address, the old one dead
       await page.eval(`document.querySelector('#swh-list .swh-hook [data-wh-act="rotate"]').click()`);
       await page.until(`!document.getElementById("confirm").hidden`, "the rotate question");

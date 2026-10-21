@@ -1598,6 +1598,13 @@
     "hook.deleteTitle": "この Webhook を削除しますか?",
     "hook.deleted": "削除しました。",
     "hook.cancel": "キャンセル", // SHORT
+    // Stage 3.4x: a hook edited in its card (POST /api/webhooks/<id>)
+    "hook.edit": "編集", // SHORT
+    "hook.editTitle": "{name} を編集",
+    "hook.editHint": "アドレスとシークレットは変わりません。変えるにはシークレットを再作成してください。",
+    "hook.save": "保存", // SHORT
+    "hook.saved": "保存しました。",
+    "hook.chooseSession": "セッションを選んでください",
     "ext.webhooks.title": "Webhook",
     "ext.webhooks.desc": "設定 > Webhook で作ったアドレスにほかのサービスが送った内容を、セッションへのメッセージにします。オフなら、どのアドレスも 404 を返します。",
     "err.bad_webhook": "Webhook の内容が正しくありません。",

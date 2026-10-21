@@ -1599,6 +1599,13 @@
     "hook.deleteTitle": "Delete this webhook?",
     "hook.deleted": "Deleted.",
     "hook.cancel": "Cancel", // SHORT
+    // Stage 3.4x: a hook edited in its card (POST /api/webhooks/<id>)
+    "hook.edit": "Edit", // SHORT
+    "hook.editTitle": "Edit {name}",
+    "hook.editHint": "The address and the secret stay the same. To change them, rotate the secret.",
+    "hook.save": "Save", // SHORT
+    "hook.saved": "Saved.",
+    "hook.chooseSession": "Choose a session",
     "ext.webhooks.title": "Webhooks",
     "ext.webhooks.desc": "Posts from other services to the addresses made in Settings > Webhooks become messages to a session. Off: every address answers 404.",
     "err.bad_webhook": "The webhook is not valid.",

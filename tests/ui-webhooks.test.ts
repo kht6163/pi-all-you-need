@@ -2,7 +2,8 @@
 // webhookSecret / webhookAddress / webhookMeta), the texts in every language (also the "webhooks" switch's in Settings >
 // Extensions), and source checks of index.html (the tab, its panel, the icon), app.d/webhooks.js (its registrations, the
 // requests, the secret shown once) and css.d/webhooks.css. Browser-less; tests/e2e.d/webhooks.ts makes, rotates and deletes a
-// hook in a real page and sends a post to it.
+// hook in a real page and sends a post to it. Stage 3.4x: the edit form (whEditForm from whDraft, whSaveEdit's POST of
+// the changed fields, the session picker shared with the create form: whSessionOptions); e2e.d/webhooks.ts edits a hook.
 // Run: bun test tests/ui-webhooks.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -72,7 +73,7 @@ describe("Settings > Webhooks in the page", () => {
   test("every language has the texts, with the same placeholders as English", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("hook.") || k.startsWith("settings.webhooks") || k.startsWith("ext.webhooks.") || /^err\.(bad_webhook|webhook_|no_such_webhook|too_many_webhooks)/.test(k));
-    expect(keys.length).toBe(49);
+    expect(keys.length).toBe(55);
     const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
     for (const loc of Object.keys(dicts)) {
       for (const k of keys) {
@@ -105,9 +106,21 @@ describe("Settings > Webhooks in the page", () => {
     const load = fnBody(app, "loadWebhooks");
     expect(load).toContain('const [r, s, p] = await Promise.all([api("/api/webhooks"), api("/api/sessions"), api("/api/projects").catch(() => ({}))]);');
     // the picker names a session as the cards do (never the server's raw "(untitled)") and groups by project
-    const render = fnBody(app, "renderWebhooks");
-    for (const x of ['el("option", "", webhookSessionName(s.title, s.id))', 'el("optgroup", "")', "g.label = projectLabel(p);"]) expect([x, render.includes(x)]).toEqual([x, true]);
-    expect(render).not.toContain("s.title ||");
+    // (one function for the create form's picker and an edit's: whSessionOptions)
+    const picker = fnBody(app, "whSessionOptions");
+    for (const x of ['el("option", "", webhookSessionName(s.title, s.id))', 'el("optgroup", "")', "g.label = projectLabel(p);"]) expect([x, picker.includes(x)]).toEqual([x, true]);
+    expect(picker).not.toContain("s.title ||");
+    expect(fnBody(app, "renderWebhooks")).toContain("whSessionOptions(sel, sel.value, current, null);");
+    // an edit (Stage 3.4x): Edit on each card, the form drawn from whDraft, only the changed fields POSTed to the hook
+    expect(fnBody(app, "whCard")).toContain('["edit", "hook.edit", "btn-outline", () => whStartEdit(h)]');
+    expect(fnBody(app, "whCard")).toContain("if (whDraft && whDraft.id === h.id) return whEditForm(h);");
+    const form = fnBody(app, "whEditForm");
+    for (const x of ["name.value = whDraft.name;", "instr.value = whDraft.instructions;", "whSessionOptions(session, whDraft.session, h.sessionGone ? \"\" : h.session,", "whDraft.session = session.value;", "whDraft.name = name.value;", "form.requestSubmit()"]) expect([x, form.includes(x)]).toEqual([x, true]);
+    expect(form).not.toMatch(/renderWebhooks\(/); // typing never re-renders (a render would take the focus away)
+    const save = fnBody(app, "whSaveEdit");
+    expect(save).toContain('await whChange(`/api/webhooks/${encodeURIComponent(h.id)}`, "POST", patch, () => t("hook.saved"));');
+    expect(save).toContain("if (whDraft.session && whDraft.session !== h.session) patch.session = whDraft.session;");
+    expect(fnBody(app, "whStartEdit")).toContain("whDraft = { id: h.id, name: h.name, session: h.sessionGone ? \"\" : h.session, instructions: h.instructions };");
     expect(load.split("\n").find((l) => l.trim().startsWith("if ("))?.trim()).toBe("if (whBusy) return;");
     expect(fnBody(app, "whRotate")).toContain("await confirmDanger({");
     expect(fnBody(app, "whRotate")).toContain('"POST", null');
@@ -121,6 +134,6 @@ describe("Settings > Webhooks in the page", () => {
     expect(publicSource("app.d/webhooks.js")).not.toMatch(/localStorage|sessionStorage/); // a secret is never kept in the browser
     expect(publicSource("app.d/webhooks.js")).toContain("adapted from pi-pocket (MIT)");
     const css = cssSource();
-    for (const s of [".swh-addr{ display:block;", "overflow-wrap:anywhere; word-break:break-all;", ".swh-copy-row{ display:flex;", ".swh-actions{ display:flex; flex-wrap:wrap;"]) expect([s, css.includes(s)]).toEqual([s, true]);
+    for (const s of [".swh-editing{ border-left:3px solid var(--accent); }", ".swh-edit{ display:flex; flex-direction:column;", ".swh-addr{ display:block;", "overflow-wrap:anywhere; word-break:break-all;", ".swh-copy-row{ display:flex;", ".swh-actions{ display:flex; flex-wrap:wrap;"]) expect([s, css.includes(s)]).toEqual([s, true]);
   });
 });

@@ -1599,6 +1599,13 @@
     "hook.deleteTitle": "删除这个 Webhook?",
     "hook.deleted": "已删除。",
     "hook.cancel": "取消", // SHORT
+    // Stage 3.4x: a hook edited in its card (POST /api/webhooks/<id>)
+    "hook.edit": "编辑", // SHORT
+    "hook.editTitle": "编辑 {name}",
+    "hook.editHint": "地址和密钥保持不变。要更换它们,请重新生成密钥。",
+    "hook.save": "保存", // SHORT
+    "hook.saved": "已保存。",
+    "hook.chooseSession": "选择一个会话",
     "ext.webhooks.title": "Webhook",
     "ext.webhooks.desc": "其他服务发到设置 > Webhook 中所建地址的内容,会作为消息发到会话。关闭时所有地址都返回 404。",
     "err.bad_webhook": "Webhook 内容无效。",

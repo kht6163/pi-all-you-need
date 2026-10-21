@@ -9,6 +9,8 @@
  * - Anything unknown, wrong or switched off answers 404, the same as no such hook. Before a body is read a post must
  *   name a hook and carry its address secret (generic) or something shaped like GitHub's signature (github): nobody
  *   makes the server read megabytes without one (`precheck`). 413 (over MAX_POST) only after that.
+ * - Edit (Stage 3.4x, hookEdit / WebhookStore.edit): a hook's name, instructions and session change in place; its id,
+ *   secret and kind stay, so its address and signature do too (a new kind is a new hook; a new secret is a rotate).
  * - Its switch: "webhooks" in Settings > Extensions (default off). Off: every /hook/ request is 404; Settings >
  *   Webhooks still lists and manages the hooks.
  * - Storage: $PIAYN_HOME/data/webhooks.json (600, atomic writes): {version: 1, hooks: [{id, secret, name, kind,
@@ -105,20 +107,53 @@ function readHook(x: any): Hook | undefined {
   };
 }
 
+/** A name as the store keeps it: one line, no brackets; 400 bad_webhook_name {max} when empty or past MAX_NAME. */
+export function hookName(v: unknown): string {
+  const name = typeof v === "string" ? hookLabel(v) : "";
+  if (!name) throw new WebhookRefused("give the webhook a name", "bad_webhook_name", 400, { max: MAX_NAME });
+  if (name.length > MAX_NAME) throw new WebhookRefused(`a webhook's name is at most ${MAX_NAME} characters`, "bad_webhook_name", 400, { max: MAX_NAME });
+  return name;
+}
+/** Instructions, trimmed ("" or none: DEFAULT_INSTRUCTIONS at send); 400 bad_webhook when not text, 413 webhook_too_long {max} past MAX_INSTRUCTIONS. */
+export function hookInstructions(v: unknown): string {
+  if (v !== undefined && typeof v !== "string") throw new WebhookRefused("instructions must be text", "bad_webhook", 400);
+  const instructions = (v ?? "").trim();
+  if (instructions.length > MAX_INSTRUCTIONS) throw new WebhookRefused(`instructions are at most ${MAX_INSTRUCTIONS} characters`, "webhook_too_long", 413, { max: MAX_INSTRUCTIONS });
+  return instructions;
+}
+/** A session id as text ("07" -> "7"); 400 bad_webhook when it is not 1–15 digits. */
+export function hookSessionId(v: unknown): string {
+  const session = typeof v === "string" || typeof v === "number" ? String(v) : "";
+  if (!/^\d{1,15}$/.test(session)) throw new WebhookRefused("choose the session its posts go to", "bad_webhook", 400);
+  return String(Number(session));
+}
+
 /** A create request's fields, checked: the name (one line, no brackets), the kind, the instructions (trimmed). */
 export function hookRequest(body: any): { name: string; kind: HookKind; instructions: string; session: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new WebhookRefused("send {name, session, kind, instructions?}", "bad_webhook", 400);
-  const name = typeof body.name === "string" ? hookLabel(body.name) : "";
-  if (!name) throw new WebhookRefused("give the webhook a name", "bad_webhook_name", 400, { max: MAX_NAME });
-  if (name.length > MAX_NAME) throw new WebhookRefused(`a webhook's name is at most ${MAX_NAME} characters`, "bad_webhook_name", 400, { max: MAX_NAME });
+  const name = hookName(body.name);
   const kind = body.kind === undefined ? "github" : body.kind;
   if (!HOOK_KINDS.includes(kind)) throw new WebhookRefused('kind is "github" or "generic"', "bad_webhook", 400);
-  if (body.instructions !== undefined && typeof body.instructions !== "string") throw new WebhookRefused("instructions must be text", "bad_webhook", 400);
-  const instructions = (body.instructions ?? "").trim();
-  if (instructions.length > MAX_INSTRUCTIONS) throw new WebhookRefused(`instructions are at most ${MAX_INSTRUCTIONS} characters`, "webhook_too_long", 413, { max: MAX_INSTRUCTIONS });
-  const session = typeof body.session === "string" || typeof body.session === "number" ? String(body.session) : "";
-  if (!/^\d{1,15}$/.test(session)) throw new WebhookRefused("choose the session its posts go to", "bad_webhook", 400);
-  return { name, kind, instructions, session: String(Number(session)) };
+  const instructions = hookInstructions(body.instructions);
+  return { name, kind, instructions, session: hookSessionId(body.session) };
+}
+
+/** An edit's fields (Stage 3.4x), each one checked as a create checks it; only the ones sent. */
+export type HookEdit = { name?: string; instructions?: string; session?: string };
+/**
+ * An edit request, checked: {name?, instructions?, session?}. Other keys (id, secret, count, ...) are ignored; `kind`
+ * may be repeated but not changed (it decides how posts are checked and what the address is: a new kind is a new hook);
+ * nothing to change is 400 bad_webhook. `instructions: ""` is a change: back to DEFAULT_INSTRUCTIONS.
+ */
+export function hookEdit(body: any, current: Pick<Hook, "kind">): HookEdit {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new WebhookRefused("send {name?, instructions?, session?}", "bad_webhook", 400);
+  if (body.kind !== undefined && body.kind !== current.kind) throw new WebhookRefused("a webhook's kind cannot change; make a new one", "bad_webhook", 400);
+  const patch: HookEdit = {};
+  if (body.name !== undefined) patch.name = hookName(body.name);
+  if (body.instructions !== undefined) patch.instructions = hookInstructions(body.instructions);
+  if (body.session !== undefined) patch.session = hookSessionId(body.session);
+  if (!Object.keys(patch).length) throw new WebhookRefused("nothing to change", "bad_webhook", 400);
+  return patch;
 }
 
 /**
@@ -174,6 +209,19 @@ export class WebhookStore {
     const hook = { ...old, secret: this.newSecret() };
     this.save(this.hooks.map((h) => (h.id === id ? hook : h)));
     return { hook: view(hook), secret: hook.secret, path: hookPath(hook) };
+  }
+  /** Changes a hook's name, instructions or session (the caller checked the session): its id, secret, kind, counts and address stay. */
+  edit(id: string, patch: HookEdit): HookView {
+    const old = this.get(id);
+    if (!old) throw new WebhookRefused("no such webhook", "no_such_webhook", 404);
+    const hook: Hook = {
+      ...old,
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.instructions !== undefined ? { instructions: patch.instructions } : {}),
+      ...(patch.session !== undefined ? { session: patch.session } : {}),
+    };
+    this.save(this.hooks.map((h) => (h.id === id ? hook : h)));
+    return view(hook);
   }
   remove(id: string): HookView {
     const hook = this.get(id);

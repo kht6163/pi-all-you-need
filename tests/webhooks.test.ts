@@ -9,6 +9,9 @@
 // ping, the idempotency keys (also two copies at once), a busy session (queued) and a running "!" command (waited for),
 // the hourly limit, the message the model gets (fence, defang, masking, its own address masked), the secrets absent
 // from list answers, SSE and the log, and a deleted session's hooks. tests/timing.serial.test.ts: the fence is linear.
+// Stage 3.4x: an edit (hookEdit, WebhookStore.edit, POST /api/webhooks/<id>): only the fields sent change, the id,
+// secret, kind and counts stay (the old address still works), a moved hook's posts go to its new session with its new
+// instructions and name, the refusals, nothing but ids and field names in the log. (An edit into PiP: tests/pip.test.ts.)
 // tests/session-routes.test.ts pins /hook/ ahead of the Origin / 415 / auth checks in token mode.
 // Run: bun test tests/webhooks.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -18,10 +21,11 @@ import { join } from "node:path";
 import { unfence } from "../src/fence.ts";
 import { maskAll } from "../src/mask.ts";
 import {
-  contentOf, DELIVERED, deliveryKey, hookMessage, hookRequest, HookRate, InFlight, MAX_HOOKS, PAYLOAD_CHARS, payloadText, precheck, same, trimPayload, verify,
+  contentOf, DELIVERED, deliveryKey, hookEdit, hookMessage, hookRequest, HookRate, InFlight, MAX_HOOKS, PAYLOAD_CHARS, payloadText, precheck, same, trimPayload, verify,
   WebhookRefused, WebhookStore, type Hook,
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { between, serverSource } from "./helpers/source.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
@@ -77,6 +81,39 @@ describe("the store and the checks", () => {
     writeFileSync(bad, JSON.stringify({ version: 1, hooks: [{ id: "abcdefgk", secret: loaded, name: "ld", kind: "generic", session: "3", createdAt: 1, count: 0 }] }));
     expect(new WebhookStore({ file: bad }).get("abcdefgk")?.secret).toBe(loaded);
     expect(maskAll(`/hook/abcdefgk/${loaded}`)).toBe("/hook/abcdefgk/[REDACTED]");
+  });
+
+  test("an edit (Stage 3.4x): only the fields sent, each checked as a create checks it; the store keeps id, secret, kind, counts", () => {
+    // hookEdit: partial; kind only unchanged; unknown keys (and id / secret / counts) ignored; nothing to change refused
+    expect(hookEdit({ name: "  CI  [main]\n" }, { kind: "github" })).toEqual({ name: "CI main" });
+    expect(hookEdit({ session: "07", kind: "generic", id: "zzzzzzzz", secret: "s".repeat(32), count: 9, lastAt: 1, createdAt: 2, other: 1 }, { kind: "generic" })).toEqual({ session: "7" });
+    expect(hookEdit({ instructions: "  " }, { kind: "github" })).toEqual({ instructions: "" }); // back to the default ones
+    expect(hookEdit({ name: "n", instructions: " do it ", session: 12 }, { kind: "github" })).toEqual({ name: "n", instructions: "do it", session: "12" });
+    expect([code(() => hookEdit(null, { kind: "github" })), code(() => hookEdit([], { kind: "github" })), code(() => hookEdit("x", { kind: "github" })),
+      code(() => hookEdit({}, { kind: "github" })), code(() => hookEdit({ kind: "github", id: "abcdefgh" }, { kind: "github" })), code(() => hookEdit({ kind: "generic", name: "x" }, { kind: "github" })),
+      code(() => hookEdit({ name: " [] " }, { kind: "github" })), code(() => hookEdit({ name: "x".repeat(61) }, { kind: "github" })), code(() => hookEdit({ name: 5 }, { kind: "github" })),
+      code(() => hookEdit({ instructions: "y".repeat(2001) }, { kind: "github" })), code(() => hookEdit({ instructions: null }, { kind: "github" })),
+      code(() => hookEdit({ session: "abc" }, { kind: "github" })), code(() => hookEdit({ session: "1".repeat(16) }, { kind: "github" }))])
+      .toEqual(["400 bad_webhook", "400 bad_webhook", "400 bad_webhook", "400 bad_webhook", "400 bad_webhook", "400 bad_webhook",
+        "400 bad_webhook_name", "400 bad_webhook_name", "400 bad_webhook_name", "413 webhook_too_long", "400 bad_webhook", "400 bad_webhook", "400 bad_webhook"]);
+    // the store: the fields change, nothing else; written 600; read back the same; an unknown id 404
+    const file = join(tmp, "store-edit.json");
+    let t = 100;
+    const s = new WebhookStore({ file, now: () => ++t });
+    const a = s.add(hookRequest({ name: "before", session: "3", kind: "generic", instructions: "old" }));
+    s.delivered(a.hook.id, 777);
+    const other = s.add(hookRequest({ name: "other", session: "3" }));
+    const was = s.get(a.hook.id)!;
+    expect(s.edit(a.hook.id, { name: "after", session: "4" })).toEqual({ ...a.hook, name: "after", session: "4", count: 1, lastAt: 777 });
+    expect(s.edit(a.hook.id, { instructions: "" })).toEqual({ ...a.hook, name: "after", session: "4", instructions: "", count: 1, lastAt: 777 });
+    const now = s.get(a.hook.id)!;
+    expect([now.id, now.secret, now.kind, now.createdAt, now.count, now.lastAt]).toEqual([was.id, was.secret, was.kind, was.createdAt, 1, 777]);
+    expect(s.get(other.hook.id)).toMatchObject({ name: "other", session: "3" }); // the others untouched
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(new WebhookStore({ file }).get(a.hook.id)).toEqual(now);
+    expect(JSON.stringify(s.list())).not.toContain(was.secret);
+    expect(maskAll(`POST ${a.path}`)).toBe(`POST /hook/${a.hook.id}/[REDACTED]`); // still masked: the secret did not change
+    expect([code(() => s.edit("zzzzzzzz", { name: "x" })), code(() => s.edit("../x", { name: "x" }))]).toEqual(["404 no_such_webhook", "404 no_such_webhook"]);
   });
 
   test("pre-check (before the body), verify (after), constant-time compare; idempotency keys; the hourly limit", () => {
@@ -144,12 +181,13 @@ describe("the store and the checks", () => {
 describe("over HTTP (stub server, auth off)", () => {
   const home = join(tmp, "home");
   const SECRET = "stub-secret-webhooks-0123456789abcdef";
-  let srv: Srv, c: Client, sid = "", sid2 = "";
+  let srv: Srv, c: Client, sid = "", sid2 = "", sid3 = "";
   beforeAll(async () => {
     srv = await startServer({ home, seedProject: true, env: { HOME: join(tmp, "fake-home"), PIAYN_STUB_SECRET: SECRET } });
     c = client(srv.base);
     sid = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
     sid2 = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
+    sid3 = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
   });
   afterAll(async () => { await srv?.stop(); });
   const sw = (on: boolean) => c.post("/api/extensions", { id: "webhooks", on });
@@ -269,6 +307,77 @@ describe("over HTTP (stub server, auth off)", () => {
     await waitReply(c, sid, "idem-1");
     expect((await hook(gen.path, body, { "idempotency-key": "k-1" })).status).toBe(200);
     expect((await users(sid)).length).toBe(n + 1);
+  });
+
+  test("an edit (Stage 3.4x): name, instructions, session change; the address, secret and counts stay; refusals; the log", async () => {
+    // a hook of its own (the others' names and sessions are pinned by the tests around), deleted at the end
+    const made = await c.post("/api/webhooks", { name: "edit sample", session: sid, kind: "generic", instructions: "old orders" });
+    const id = made.j.hook.id, path = made.j.path, secret = made.j.secret;
+    expect((await hook(path, JSON.stringify({ n: "before the edit" }))).status).toBe(202);
+    await waitReply(c, sid, "before the edit");
+    const [inSid, inSid3] = [(await users(sid)).length, (await users(sid3)).length];
+    const r = await c.post(`/api/webhooks/${id}`, { name: "edited sample", instructions: "STUB_EDITED new orders", session: sid3, kind: "generic", secret: "x".repeat(32), count: 0 });
+    expect([r.status, r.j.ok, "secret" in r.j, "path" in r.j, JSON.stringify(r.j).includes(secret)]).toEqual([200, true, false, false, false]);
+    expect(r.j.hook).toMatchObject({ id, name: "edited sample", kind: "generic", session: sid3, instructions: "STUB_EDITED new orders", count: 1, sessionGone: false });
+    expect(r.j.hook.createdAt).toBe(made.j.hook.createdAt);
+    expect(r.j.hooks.find((h: any) => h.id === id)).toEqual(r.j.hook);
+    // the same address (and secret): the post goes to the new session, with the new instructions and name
+    expect((await hook(path, JSON.stringify({ n: "after the edit" }))).status).toBe(202);
+    expect((await waitReply(c, sid3, "after the edit")).text).toContain("stub reply: STUB_EDITED new orders\n\n[via webhook edited sample]\n<webhook-payload>");
+    expect([(await users(sid)).length, (await users(sid3)).length]).toEqual([inSid, inSid3 + 1]);
+    // one field: the rest stays; "" instructions: the default ones
+    const one = await c.post(`/api/webhooks/${id}`, { instructions: "" });
+    expect([one.status, one.j.hook.name, one.j.hook.session, one.j.hook.instructions, one.j.hook.count]).toEqual([200, "edited sample", sid3, "", 2]);
+    // refused
+    const cases: [string, Promise<any>, number, string | undefined][] = [
+      ["no session", c.post(`/api/webhooks/${id}`, { session: "999999" }), 404, "webhook_no_session"],
+      ["kind change", c.post(`/api/webhooks/${id}`, { kind: "github" }), 400, "bad_webhook"],
+      ["nothing", c.post(`/api/webhooks/${id}`, {}), 400, "bad_webhook"],
+      ["a list", c.post(`/api/webhooks/${id}`, []), 400, "bad_webhook"],
+      ["empty name", c.post(`/api/webhooks/${id}`, { name: "" }), 400, "bad_webhook_name"],
+      ["long instructions", c.post(`/api/webhooks/${id}`, { instructions: "y".repeat(2001) }), 413, "webhook_too_long"],
+      ["unknown id", c.post("/api/webhooks/zzzzzzzz", { name: "x" }), 404, "no_such_webhook"],
+      ["GET", c.get(`/api/webhooks/${id}`), 405, undefined],
+      ["PUT", c.call(`/api/webhooks/${id}`, { method: "PUT", headers: { origin: srv.base, "content-type": "application/json" }, body: '{"name":"x"}' }), 405, undefined],
+      ["PATCH", c.call(`/api/webhooks/${id}`, { method: "PATCH", headers: { origin: srv.base, "content-type": "application/json" }, body: '{"name":"x"}' }), 405, undefined],
+    ];
+    for (const [name, p, status, want] of cases) { const x = await p; expect([name, x.status, x.j.code]).toEqual([name, status, want]); }
+    // a browser's checks still apply (no Origin: 403)
+    expect((await c.post(`/api/webhooks/${id}`, { name: "x" }, { "content-type": "application/json" })).status).toBe(403);
+    const listed = (await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === id);
+    expect([listed.name, listed.session, listed.instructions]).toEqual(["edited sample", sid3, ""]);
+    // the log: ids and field names, never the name or the instructions
+    expect(srv.log()).toContain(`webhook ${id} edited (name, instructions, session; session ${sid} -> ${sid3})`);
+    expect(srv.log()).toContain(`webhook ${id} edited (instructions)`);
+    for (const x of ["edited sample", "STUB_EDITED", secret]) expect([x, srv.log().includes(x)]).toEqual([x, false]);
+    expect((await c.call(`/api/webhooks/${id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
+  });
+
+  test("an edit or a create racing its session's delete (Stage 3.4x review): never a hook left for a gone session", async () => {
+    // the write is under the session's lock with the session checked again inside it (underSession): the delete either
+    // ends first (404 webhook_no_session, the edited hook where it was) or starts after (it takes the hook with it)
+    for (let i = 0; i < 4; i++) {
+      const target = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
+      const moved = (await c.post("/api/webhooks", { name: "race sample", session: sid3, kind: "generic" })).j.hook.id;
+      const [e, d, n] = await Promise.all([
+        c.post(`/api/webhooks/${moved}`, { session: target }),
+        c.post(`/api/sessions/${target}/delete`, {}),
+        c.post("/api/webhooks", { name: "race sample new", session: target, kind: "generic" }),
+      ]);
+      expect([d.status, [200, 404].includes(e.status), [201, 404].includes(n.status)]).toEqual([200, true, true]);
+      for (const x of [e, n]) if (x.status === 404) expect(x.j.code).toBe("webhook_no_session");
+      const hooks = (await c.get("/api/webhooks")).j.hooks;
+      expect(hooks.filter((h: any) => h.sessionGone || h.session === target)).toEqual([]);
+      const kept = hooks.find((h: any) => h.id === moved);
+      expect(kept?.session).toBe(e.status === 404 ? sid3 : undefined);
+      if (kept) expect((await c.call(`/api/webhooks/${moved}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
+    }
+    // (the window is a few awaits wide, so the loop above seldom meets it: the shape is pinned too: a create's and an
+    // edit's write that names a session runs under that session's lock, after the check made inside it)
+    const src = serverSource();
+    expect(between(src, "const underSession", "\n  };\n")).toContain("withSessionLock(String(first.id), async () => {\n      const conv = await hookSession(String(first.id));\n      return conv ? write(conv) : undefined;");
+    expect(src).toContain("await underSession(r.session, (conv) => store.add({ ...r, session: String(conv.id) }));");
+    expect(src).toContain("await underSession(patch.session, (conv) => { patch.session = String(conv.id); return store.edit(id, patch); });");
   });
 
   test("a busy session queues the post (follow-up); a running \"!\" command is waited for (send gate)", async () => {

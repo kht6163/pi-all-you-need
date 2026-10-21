@@ -7,8 +7,14 @@
 // each session as the cards do (webhookSessionName) and groups them by project (<optgroup>, projectLabel). Rotate and Delete ask first
 // (confirmDanger). While a change is in flight the buttons are disabled; a failed one says why. The "webhooks" switch
 // (Settings > Extensions) is off by default: the tab says so, and the hooks can be made meanwhile.
+// Edit (Stage 3.4x): a card's Edit button turns that card into a form (name, session, instructions; POST
+// /api/webhooks/<id> with the fields that changed; the address and the secret stay). One at a time: Edit on another card
+// drops the first's draft. What is typed lives in whDraft, so a render (a catch-up on focus, relocalize 188, another
+// change's answer) redraws the form with it and puts the focus back where it was.
 const { webhookView, webhookSecret, webhookAddress, webhookSessionName, webhookMeta } = window.PiaynLib;
 let whData = null, whSessions = [], whProjects = [], whBusy = false, whMade = null, whMsg = null, whLoadFailed = false, whSeq = 0;
+/** The hook being edited: {id, name, session ("": not chosen), instructions}, or null. */
+let whDraft = null;
 function setWhMsg(fn, kind) {
   whMsg = fn ? { fn, kind } : null;
   const m = $("swh-msg");
@@ -67,8 +73,9 @@ function renderWhMade() {
   kids.push(whButtons([["done", "hook.done", "btn-primary", () => { whMade = null; renderWebhooks(); $("swh-name").focus(); }]]));
   box.replaceChildren(...kids);
 }
-/** One hook's card: its name, what it is, its address, its instructions, its buttons. */
+/** One hook's card: its name, what it is, its address, its instructions, its buttons (the one being edited: its form). */
 function whCard(h) {
+  if (whDraft && whDraft.id === h.id) return whEditForm(h);
   const card = el("li", "card st-card swh-hook");
   card.dataset.hook = h.id;
   card.appendChild(el("h3", "card-title swh-name", h.name));
@@ -77,20 +84,19 @@ function whCard(h) {
   card.appendChild(el("code", "swh-addr", webhookAddress(location.origin, h)));
   if (h.instructions) card.appendChild(el("p", "swh-instr-text", h.instructions));
   card.appendChild(whButtons([
+    ["edit", "hook.edit", "btn-outline", () => whStartEdit(h)],
     ["rotate", "hook.rotate", "btn-outline", () => whRotate(h)],
     ["delete", "hook.delete", "btn-outline sp-danger", () => whDelete(h)],
   ]));
   return card;
 }
-function renderWebhooks() {
-  $("swh-off").hidden = !(whData && !whData.enabled);
-  renderWhMade();
-  const list = $("swh-list");
-  if (!whData) list.replaceChildren(el("li", "field-hint", t(whLoadFailed ? "hook.loadFailed" : "hook.loading")));
-  else if (!whData.hooks.length) list.replaceChildren(el("li", "field-hint swh-empty", t("hook.none")));
-  else list.replaceChildren(...whData.hooks.map(whCard));
-  const sel = $("swh-session"), keep = sel.value;
-  // one <optgroup> per project, in the projects' order; a session whose project is not known (yet): on its own, first
+/**
+ * A session picker's options (the create form's and an edit's): one <optgroup> per project, in the projects' order; a
+ * session whose project is not known (yet) on its own, first. `extra` ({id, label}): an option before them all, for a
+ * value the list does not have (an edit's hook whose session is gone: "" "Choose a session"; or one the list leaves out,
+ * such as an archived session). Chooses `keep`, else `fallback`, else the first.
+ */
+function whSessionOptions(sel, keep, fallback, extra) {
   const opt = (s) => { const o = el("option", "", webhookSessionName(s.title, s.id)); o.value = s.id; return o; };
   const known = new Set(whProjects.map((p) => p.id));
   const opts = whSessions.filter((s) => !known.has(s.projectId)).map(opt);
@@ -102,9 +108,101 @@ function renderWebhooks() {
     g.append(...mine.map(opt));
     opts.push(g);
   }
+  if (extra) { const o = el("option", "", extra.label); o.value = extra.id; opts.unshift(o); }
   if (!opts.length) { const o = el("option", "", t("hook.noSessions")); o.value = ""; opts.push(o); }
   sel.replaceChildren(...opts);
-  sel.value = whSessions.some((s) => s.id === keep) ? keep : whSessions.some((s) => s.id === current) ? current : (whSessions[0] || { id: "" }).id;
+  const has = (id) => (extra && extra.id === id) || whSessions.some((s) => s.id === id);
+  sel.value = has(keep) ? keep : has(fallback) ? fallback : (whSessions[0] || { id: "" }).id;
+}
+/** The card of the hook being edited: its form, drawn from whDraft (typing survives a render). */
+function whEditForm(h) {
+  const card = el("li", "card st-card swh-hook swh-editing");
+  card.dataset.hook = h.id;
+  const form = el("form", "swh-edit");
+  form.id = "swh-edit";
+  form.noValidate = true;
+  const field = (key, input) => { const lab = el("label", "field"); lab.append(el("span", "field-label", t(key)), input); return lab; };
+  const name = el("input", "input");
+  name.id = "swh-e-name";
+  name.type = "text";
+  name.autocomplete = "off";
+  name.maxLength = whData.limits.name;
+  name.value = whDraft.name;
+  name.oninput = () => { if (whDraft) whDraft.name = name.value; };
+  name.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
+  const session = el("select", "input");
+  session.id = "swh-e-session";
+  // the hook's own session stays a choice even when the list leaves it out; a gone one: "Choose a session" ("")
+  const listed = whSessions.some((s) => s.id === h.session);
+  // a chosen session no longer listed (deleted meanwhile; a catch-up redrew the form): the hook's own one again, and the
+  // draft follows what the select shows, so Save never sends a session other than the one on screen
+  whSessionOptions(session, whDraft.session, h.sessionGone ? "" : h.session, h.sessionGone ? { id: "", label: t("hook.chooseSession") }
+    : listed ? null : { id: h.session, label: webhookSessionName(h.sessionTitle, h.session) });
+  whDraft.session = session.value;
+  session.onchange = () => { if (whDraft) whDraft.session = session.value; };
+  const instr = el("textarea", "input swh-instr");
+  instr.id = "swh-e-instr";
+  instr.rows = 3;
+  instr.maxLength = whData.limits.instructions;
+  instr.placeholder = t("hook.instructionsPlaceholder");
+  instr.value = whDraft.instructions;
+  instr.oninput = () => { if (whDraft) whDraft.instructions = instr.value; };
+  instr.onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
+  for (const x of [name, session, instr]) x.disabled = whBusy;
+  form.append(el("h3", "card-title", t("hook.editTitle", { name: h.name })), field("hook.name", name), field("hook.target", session),
+    field("hook.instructions", instr), el("p", "field-hint", t("hook.editHint")),
+    whButtons([["save", "hook.save", "btn-primary", () => form.requestSubmit()], ["cancel", "hook.cancel", "btn-outline", whCancelEdit]]));
+  form.onsubmit = (e) => { e.preventDefault(); if (!whBusy) void whSaveEdit(h); };
+  card.appendChild(form);
+  return card;
+}
+/** Edit on a card: its form, from what the hook has now (another card's draft is dropped). */
+function whStartEdit(h) {
+  whDraft = { id: h.id, name: h.name, session: h.sessionGone ? "" : h.session, instructions: h.instructions };
+  renderWebhooks();
+  $("swh-e-name").focus();
+}
+/** Focus on a hook's Edit button (after its form closes), or on the form to make one. */
+function whFocusEdit(id) {
+  const b = $("swh-list").querySelector(`[data-hook="${id}"] [data-wh-act="edit"]`);
+  (b || $("swh-name")).focus();
+}
+function whCancelEdit() {
+  const id = whDraft && whDraft.id;
+  whDraft = null;
+  renderWebhooks();
+  whFocusEdit(id);
+}
+/** Save: only the fields that changed (nothing changed: the form just closes); failed: the draft stays, with why. */
+async function whSaveEdit(h) {
+  if (!whDraft || whDraft.id !== h.id) return;
+  const patch = {};
+  if (whDraft.name !== h.name) patch.name = whDraft.name;
+  if (whDraft.instructions !== h.instructions) patch.instructions = whDraft.instructions;
+  if (whDraft.session && whDraft.session !== h.session) patch.session = whDraft.session;
+  if (patch.name !== undefined && !patch.name.trim()) { setWhMsg(() => t("err.bad_webhook_name", { max: whData.limits.name }), "error"); $("swh-e-name").focus(); return; }
+  if (!Object.keys(patch).length) { whCancelEdit(); return; }
+  const r = await whChange(`/api/webhooks/${encodeURIComponent(h.id)}`, "POST", patch, () => t("hook.saved"));
+  if (r) { whDraft = null; renderWebhooks(); whFocusEdit(h.id); }
+  else if ($("swh-e-name")) $("swh-e-name").focus();
+}
+function renderWebhooks() {
+  $("swh-off").hidden = !(whData && !whData.enabled);
+  renderWhMade();
+  const list = $("swh-list");
+  // a render redraws an edit form: the focus (and the caret) goes back to the field it was in
+  const a = document.activeElement;
+  const back = a && /^swh-e-/.test(a.id) ? { id: a.id, from: a.selectionStart, to: a.selectionEnd } : null;
+  if (!whData) list.replaceChildren(el("li", "field-hint", t(whLoadFailed ? "hook.loadFailed" : "hook.loading")));
+  else if (!whData.hooks.length) list.replaceChildren(el("li", "field-hint swh-empty", t("hook.none")));
+  else list.replaceChildren(...whData.hooks.map(whCard));
+  const again = back && $(back.id);
+  if (again && !again.disabled) {
+    again.focus();
+    if (typeof back.from === "number") { try { again.setSelectionRange(back.from, back.to); } catch {} }
+  }
+  const sel = $("swh-session");
+  whSessionOptions(sel, sel.value, current, null);
   const full = !!whData && whData.hooks.length >= whData.limits.hooks;
   $("swh-name").maxLength = whData ? whData.limits.name : 60;
   $("swh-instr").maxLength = whData ? whData.limits.instructions : 2000;
@@ -114,7 +212,7 @@ function renderWebhooks() {
   setWhMsg(whMsg && whMsg.fn, whMsg && whMsg.kind);
 }
 async function loadWebhooks() {
-  // not under a change, nor while the form holds typing (a catch-up on focus must not lose it; the list still loads)
+  // not under a change (typing lives in the form's inputs and in whDraft, which a render keeps)
   if (whBusy) return;
   const seq = ++whSeq;
   try {
@@ -125,6 +223,8 @@ async function loadWebhooks() {
       .map((x) => ({ id: x.id, title: typeof x.title === "string" ? x.title : "", projectId: typeof x.projectId === "string" ? x.projectId : "" }));
     whProjects = (Array.isArray(p.projects) ? p.projects : []).filter((x) => x && typeof x.id === "string");
     whLoadFailed = false;
+    // the hook being edited was deleted meanwhile (another browser tab): its draft goes, and the tab says why
+    if (whDraft && !whData.hooks.some((h) => h.id === whDraft.id)) { whDraft = null; setWhMsg(() => t("err.no_such_webhook"), "error"); }
   } catch (err) { if (err.message === "unauthorized" || seq !== whSeq) return; whLoadFailed = true; whData = null; }
   renderWebhooks();
 }
@@ -138,6 +238,7 @@ async function whChange(path, method, body, done) {
   try {
     r = await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     whData = webhookView(r);
+    if (whDraft && !whData.hooks.some((h) => h.id === whDraft.id)) whDraft = null;
     setWhMsg(done, "ok");
   } catch (err) {
     r = undefined;
@@ -158,6 +259,7 @@ async function whRotate(h) {
 async function whDelete(h) {
   const yes = await confirmDanger({ title: () => t("hook.deleteTitle"), body: () => [["", h.name]], ok: () => t("hook.delete"), cancel: () => t("hook.cancel") });
   if (!yes) return;
+  if (whDraft && whDraft.id === h.id) whDraft = null;
   const r = await whChange(`/api/webhooks/${encodeURIComponent(h.id)}`, "DELETE", null, () => t("hook.deleted"));
   if (r && whMade && whMade.id === h.id) { whMade = null; renderWebhooks(); }
   const b = $("swh-list").querySelector(".swh-hook button");

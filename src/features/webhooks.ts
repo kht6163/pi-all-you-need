@@ -1,7 +1,7 @@
 /**
  * Webhooks' routes (Stage 3.2g, src/webhooks.ts; adapted from pi-pocket (MIT) src/server/hooks.ts and
  * src/server/http/hook-routes.ts).
- * - Settings > Webhooks (public/app.d/webhooks.js) lists, makes, rotates and deletes hooks through /api/webhooks
+ * - Settings > Webhooks (public/app.d/webhooks.js) lists, makes, edits (Stage 3.4x), rotates and deletes hooks through /api/webhooks
  *   (registered with src/server.ts route, behind the usual Origin / 415 / auth checks).
  * - Posts from other services, /hook/<id> (GitHub, signed) and /hook/<id>/<secret> (generic), come through `handle`,
  *   which src/server.ts fetch() calls from its one /hook/ branch: after the Host and peer-address checks, before the
@@ -17,10 +17,10 @@
  * - A deleted session's hooks go with it (agent.ts onSessionDeleted).
  * Nothing here imports src/server.ts.
  */
-import { getSession, InputRejected, onSessionDeleted, QueueFull, SendRefused, SessionGone, SessionMeta, context, sendMessage, submittedRequest, type Agent } from "../agent.ts";
+import { getSession, InputRejected, onSessionDeleted, QueueFull, SendRefused, SessionGone, SessionMeta, context, sendMessage, submittedRequest, withSessionLock, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import {
-  contentOf, DELIVERED, deliveryKey, HOOK_ID, HOOK_SECRET, hookMessage, hookRequest, HookRate, InFlight, MAX_POST, MAX_READING, MAX_READING_HOOK,
+  contentOf, DELIVERED, deliveryKey, HOOK_ID, HOOK_SECRET, hookEdit, hookMessage, hookRequest, HookRate, InFlight, MAX_POST, MAX_READING, MAX_READING_HOOK,
   POSTS_PER_HOUR, precheck, readBytes, READ_TIMEOUT_MS, verify, WEBHOOK_LIMITS, WEBHOOKS_EXTENSION, WebhookRefused, WebhookStore, type HookAnswer, type HookView,
 } from "../webhooks.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -65,6 +65,21 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
     const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
     return meta?.pip ? undefined : conv;
   };
+  /**
+   * A write that names a session (a create, an edit's session), under that session's lock with the session checked
+   * again inside it: a delete (agent.ts deleteSessionLocked: the tombstone, then onSessionDeleted's removeForSession,
+   * under the same lock) either ends before the check (undefined: 404 webhook_no_session) or starts after the write
+   * (and takes the hook with its session). Without it a delete finishing in the check's await left a hook saved for a
+   * session already gone, whose next post then removed it (Stage 3.4x review).
+   */
+  const underSession = async <T>(sid: string, write: (conv: any) => T): Promise<T | undefined> => {
+    const first = await hookSession(sid);
+    if (!first) return undefined;
+    return withSessionLock(String(first.id), async () => {
+      const conv = await hookSession(String(first.id));
+      return conv ? write(conv) : undefined;
+    });
+  };
   const withTitles = async (hooks: HookView[]) => Promise.all(hooks.map(async (h) => {
     const conv = await getSession(agent, h.session).catch(() => undefined);
     const meta: any = conv ? await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
@@ -83,6 +98,11 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   //   first; no secret, no generic address).
   // - POST /api/webhooks {name, session, kind, instructions?} -> 201 {ok, hook, secret, path, ...the list}: the secret
   //   (and for a generic hook the path that holds it) only here.
+  // - POST /api/webhooks/<id> {name?, instructions?, session?} -> 200 {ok, hook, ...the list} (Stage 3.4x): only the
+  //   fields sent change (instructions "" = the default ones); the id, secret, kind, counts and address stay, so the
+  //   service needs nothing new. `kind` may be sent only unchanged. No secret, no path in the answer. The session is
+  //   checked as a create checks it (hookSession: gone or PiP's -> 404 webhook_no_session), and the hook written under
+//   that session's lock (underSession), as a create's is.
   // - POST /api/webhooks/<id>/rotate -> 200 {ok, hook, secret, path, ...}: a new secret, the old one is dead.
   // - DELETE /api/webhooks/<id> -> 200 {ok, hook, ...}.
   // 400 bad_webhook / bad_webhook_name {max}, 413 webhook_too_long {max}, 404 no_such_webhook / webhook_no_session,
@@ -96,9 +116,8 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
         const { body, error } = await smallJson(4096 + 4 * 2000);
         if (error) return error;
         const r = hookRequest(body);
-        const conv = await hookSession(r.session);
-        if (!conv) return json(404, { error: "no such session", code: "webhook_no_session" });
-        const made = store.add({ ...r, session: String(conv.id) });
+        const made = await underSession(r.session, (conv) => store.add({ ...r, session: String(conv.id) }));
+        if (!made) return json(404, { error: "no such session", code: "webhook_no_session" });
         log(`webhook ${made.hook.id} (${made.hook.kind}) made for session ${made.hook.session}`);
         // (the secret is in the answer on purpose: the browser shows it once; json() does not mask)
         return json(201, await answer({ hook: maskDeep((await withTitles([made.hook]))[0]), secret: made.secret, path: made.path }));
@@ -110,6 +129,20 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
         const made = store.rotate(id);
         log(`webhook ${id}: secret rotated`);
         return json(200, await answer({ hook: maskDeep((await withTitles([made.hook]))[0]), secret: made.secret, path: made.path }));
+      }
+      if (req.method === "POST") {
+        const { body, error } = await smallJson(4096 + 4 * 2000);
+        if (error) return error;
+        const cur = store.get(id);
+        if (!cur) throw new WebhookRefused("no such webhook", "no_such_webhook", 404);
+        const patch = hookEdit(body, cur);
+        const hook = patch.session === undefined ? store.edit(id, patch)
+          : await underSession(patch.session, (conv) => { patch.session = String(conv.id); return store.edit(id, patch); });
+        if (!hook) return json(404, { error: "no such session", code: "webhook_no_session" });
+        // (field names and session ids only: never the name or the instructions)
+        const moved = patch.session !== undefined && patch.session !== cur.session ? `; session ${cur.session} -> ${patch.session}` : "";
+        log(`webhook ${id} edited (${Object.keys(patch).join(", ")}${moved})`);
+        return json(200, await answer({ hook: maskDeep((await withTitles([hook]))[0]) }));
       }
       if (req.method !== "DELETE") return json(405, { error: "method not allowed" });
       const hook = store.remove(id);
