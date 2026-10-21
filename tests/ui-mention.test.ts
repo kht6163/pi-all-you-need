@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -91,12 +91,9 @@ describe("lib.js @ mention helpers", () => {
     expect(UI.markedText(doc, "x", []).childNodes.map((n: N) => n.nodeName)).toEqual(["#text"]);
   });
   test("i18n: the popup's texts in every locale", () => {
-    for (const l of ["ko", "en", "ja", "zh-CN"]) {
-      const prev = I18N.locale();
-      I18N.setLocale(l, { persist: false });
-      try { for (const k of ["mention.label", "mention.loading", "mention.none", "mention.failed", "mention.truncated"]) expect(I18N.t(k)).not.toBe(k); }
-      finally { I18N.setLocale(prev, { persist: false }); }
-    }
+    for (const l of ["ko", "en", "ja", "zh-CN"]) withLocale(l, () => {
+      for (const k of ["mention.label", "mention.loading", "mention.none", "mention.failed", "mention.truncated"]) expect(I18N.t(k)).not.toBe(k);
+    });
   });
 });
 

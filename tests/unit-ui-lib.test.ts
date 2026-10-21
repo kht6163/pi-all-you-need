@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -601,7 +601,6 @@ describe("i18n (web UI languages)", () => {
   const placeholders = (v: string) => new Set([...v.matchAll(/\{\s*(\w+)\s*(?:,\s*plural\s*,|\})/g)].map((m) => m[1]));
   /** Plural groups of a value: [variable, [categories]]. */
   const plurals = (v: string) => [...v.matchAll(/\{\s*(\w+)\s*,\s*plural\s*,((?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => [m[1], [...m[2].matchAll(/(=\d+|zero|one|two|few|many|other)\s*\{/g)].map((c) => c[1])] as const);
-  const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
   test("locales: one list (src/static.ts = public/i18n.js), every dictionary registered, lang.name in its own script", () => {
     expect([...I18N_LOCALES]).toEqual(I18N.LOCALES);

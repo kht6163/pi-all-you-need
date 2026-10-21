@@ -9,13 +9,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, loadLib, menuEntry, overlayRegs } from "./helpers/source.ts";
+import { appSource, cssSource, hookFns, loadLib, menuEntry, overlayRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const inEnglish = <T,>(f: () => T): T => { const was = I18N.locale(); I18N.setLocale("en", { persist: false }); try { return f(); } finally { I18N.setLocale(was, { persist: false }); } };
 
 /** A Storage stand-in: a Map, or one whose every call throws (a private window, blocked site data). */
 function memStore(throws = false) {
@@ -141,7 +140,7 @@ describe("lib.d/files.js", () => {
   test("the \"?\" list has the row, not_a_folder has its text, every files.* text in every language", () => {
     const sessions = UI.SHORTCUTS.find(([s]: any) => s === "keys.sessions")[1];
     expect(sessions).toContainEqual(["Alt E", "keys.files"]);
-    inEnglish(() => {
+    withLocale("en", () => {
       expect(UI.requestErrorText("not_a_folder", "x")).toBe("Not a folder");
       expect(I18N.t("files.found", { count: 1 })).toBe("1 match");
       expect(I18N.t("files.hiddenGit", { count: 3 })).toBe("3 hidden or git-ignored entries (turn on Hidden to see)");

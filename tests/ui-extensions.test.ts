@@ -7,7 +7,7 @@
 // a real page and sends it an event and a stream open.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, publicSource, sseFns, sseRegs } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, publicSource, sseFns, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -22,8 +22,7 @@ describe("lib.d/extensions.js", () => {
     for (const code of ["unknown_extension", "bad_extension"]) expect(UI.requestErrorText(code, "server text")).toBe(I18N.t(`err.${code}`));
   });
 
-  test("extensionRows: the server's rows with their texts (an id without texts shows itself); malformed rows left out", () => {
-    I18N.setLocale("en");
+  test("extensionRows: the server's rows with their texts (an id without texts shows itself); malformed rows left out", () => withLocale("en", () => {
     const rows = UI.extensionRows({ extensions: [
       { id: "context-files", on: false, default: true, set: true },
       { id: "brand-new", on: true, default: true, set: false },
@@ -37,14 +36,13 @@ describe("lib.d/extensions.js", () => {
     for (const v of [null, undefined, {}, { extensions: "x" }]) expect(UI.extensionRows(v)).toEqual([]);
     // rows already made go through again unchanged (a language switch re-derives only the texts)
     expect(UI.extensionRows({ extensions: rows })).toEqual(rows);
-  });
+  }));
 
   test("extensionChoice: back at its default it follows the default (null); extensionNote: default or changed", () => {
     const row = { id: "context-files", on: true, default: true };
     expect([UI.extensionChoice(row, false), UI.extensionChoice({ ...row, on: false }, true)]).toEqual([{ id: "context-files", on: false }, { id: "context-files", on: null }]);
     expect(UI.extensionChoice({ id: "m", on: false, default: false }, true)).toEqual({ id: "m", on: true });
-    I18N.setLocale("en");
-    expect([UI.extensionNote(row), UI.extensionNote({ ...row, on: false }), UI.extensionNote({ id: "m", on: false, default: false })])
+    expect(withLocale("en", () => [UI.extensionNote(row), UI.extensionNote({ ...row, on: false }), UI.extensionNote({ id: "m", on: false, default: false })]))
       .toEqual(["Default: on", "Changed (default: on)", "Default: off"]);
   });
 

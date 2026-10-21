@@ -7,7 +7,7 @@
 // Run: bun test tests/ui-memory-call.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, hooks, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, hooks, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -71,19 +71,19 @@ describe("lib.d/memory.js (Stage 3.2f)", () => {
   });
 
   test("texts: every state has its line and badge; memory_changed has its error text", () => {
-    I18N.setLocale("en");
-    for (const s of ["approved", "edited", "applied", "removed", "kept", "replaced", "gone"]) expect([s, I18N.t(`mem.call.${s}`) !== `mem.call.${s}`]).toEqual([s, true]);
-    for (const s of ["waiting", "approved", "edited", "applied", "removed", "kept", "replaced", "gone"]) expect([s, I18N.t(`mem.call.badge.${s}`) !== `mem.call.badge.${s}`]).toEqual([s, true]);
-    expect(UI.requestErrorText("memory_changed", "server text")).toBe("This note changed since you looked. Check it again.");
-    expect(I18N.t("mem.call.update", { id: 3 })).toContain("[3]");
-    I18N.setLocale("ko");
-    expect(I18N.t("mem.call.badge.waiting")).toBe("대기 중");
-    expect(I18N.t("mem.call.kept")).toMatch(/요\.$/); // (the -요 style)
-    // "kept" claims no rejection: the owner may have edited the note, or a newer proposal came and went
-    expect([I18N.t("mem.call.badge.kept"), I18N.t("mem.call.kept")]).toEqual(["반영 안 됨", "반영되지 않았어요. 메모는 그대로예요."]);
-    I18N.setLocale("en");
-    expect([I18N.t("mem.call.badge.kept"), I18N.t("mem.call.badge.replaced")]).toEqual(["Not applied", "Replaced"]);
-    I18N.setLocale("en");
+    withLocale("en", () => {
+      for (const s of ["approved", "edited", "applied", "removed", "kept", "replaced", "gone"]) expect([s, I18N.t(`mem.call.${s}`) !== `mem.call.${s}`]).toEqual([s, true]);
+      for (const s of ["waiting", "approved", "edited", "applied", "removed", "kept", "replaced", "gone"]) expect([s, I18N.t(`mem.call.badge.${s}`) !== `mem.call.badge.${s}`]).toEqual([s, true]);
+      expect(UI.requestErrorText("memory_changed", "server text")).toBe("This note changed since you looked. Check it again.");
+      expect(I18N.t("mem.call.update", { id: 3 })).toContain("[3]");
+      withLocale("ko", () => {
+        expect(I18N.t("mem.call.badge.waiting")).toBe("대기 중");
+        expect(I18N.t("mem.call.kept")).toMatch(/요\.$/); // (the -요 style)
+        // "kept" claims no rejection: the owner may have edited the note, or a newer proposal came and went
+        expect([I18N.t("mem.call.badge.kept"), I18N.t("mem.call.kept")]).toEqual(["반영 안 됨", "반영되지 않았어요. 메모는 그대로예요."]);
+      });
+      expect([I18N.t("mem.call.badge.kept"), I18N.t("mem.call.badge.replaced")]).toEqual(["Not applied", "Replaced"]);
+    });
   });
 });
 

@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, overlayRegs } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, overlayRegs, withLocale } from "./helpers/source.ts";
 import { type FakeEl, type FakeNode, fakeDoc } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -12,7 +12,6 @@ for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
 // renderMarkdown renders into the shared fake DOM (tests/helpers/fakedom.ts)
 const doc = fakeDoc;

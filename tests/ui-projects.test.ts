@@ -4,13 +4,12 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, uiCode } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, uiCode, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 const proj = (o: any) => ({ id: "p0000000001", name: "", defaultName: "app", path: "/home/u/app", display: "~/app", color: "blue", colorAuto: false, createdAt: 1, lastUsed: 1, available: true, ...o });
 
 describe("project helpers (lib.js)", () => {

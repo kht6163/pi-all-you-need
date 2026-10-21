@@ -7,7 +7,7 @@
 // Browser-less (tests/e2e.d/pr-watch.ts uses it in Chrome). Run: bun test tests/ui-pr-watch.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, commandRunner, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource } from "./helpers/source.ts";
+import { appSource, commandRunner, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -38,9 +38,10 @@ describe("lib.d/pr-watch.js", () => {
   });
 
   test("every error code has its text (with its placeholders)", () => {
-    I18N.setLocale("en");
-    for (const code of CODES) expect([code, UI.requestErrorText(code, "server text", { number: 7, max: 20, state: "closed" })]).toEqual([code, I18N.t(`err.${code}`, { number: 7, max: 20, state: "closed" })]);
-    expect(UI.requestErrorText("prw_already", "x", { number: 7 })).toBe("This session watches PR #7 already. Stop that first.");
+    withLocale("en", () => {
+      for (const code of CODES) expect([code, UI.requestErrorText(code, "server text", { number: 7, max: 20, state: "closed" })]).toEqual([code, I18N.t(`err.${code}`, { number: 7, max: 20, state: "closed" })]);
+      expect(UI.requestErrorText("prw_already", "x", { number: 7 })).toBe("This session watches PR #7 already. Stop that first.");
+    });
   });
 });
 

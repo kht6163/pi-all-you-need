@@ -13,14 +13,13 @@ import { MIN_STREAM_WINDOW_MS, responseSpeed, TIMING_FIELD, timingModels } from 
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, loadLib, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const withLocale = <T,>(l: string, f: () => T): T => { const prev = I18N.locale(); I18N.setLocale(l, { persist: false }); try { return f(); } finally { I18N.setLocale(prev, { persist: false }); } };
 
 const ROOT = join(import.meta.dir, "..");
 const ctx = A.context;

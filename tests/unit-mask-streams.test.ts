@@ -371,7 +371,9 @@ describe("Stage 1.9 (PEM private-key display masking removed; streams hold only 
         sm.push(c); fed += c.length;
         maxHeld = Math.max(maxHeld, sm.held);
         if (firstAt < 0 && out > 0) firstAt = fed;
-        if ((fed & ((16 << 20) - 1)) < chunk) maxRss = Math.max(maxRss, process.memoryUsage().rss);
+        // sampled after a full GC: what the masker keeps, not garbage a busy process has not collected yet (in a serial
+        // `bun test`, after a hundred files in one process, an uncollected heap read +217 MiB here: Stage 3.3k)
+        if ((fed & ((16 << 20) - 1)) < chunk) { Bun.gc(true); maxRss = Math.max(maxRss, process.memoryUsage().rss); }
       }
       sm.flush();
       const ms = performance.now() - t;

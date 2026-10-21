@@ -6,7 +6,7 @@
 // Run: bun test tests/ui-webhooks.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -20,11 +20,12 @@ describe("lib.d/webhooks.js", () => {
     expect(tabs.indexOf("webhooks")).toBeGreaterThan(-1);
     expect(tabs.indexOf("webhooks")).toBeLessThan(tabs.indexOf("general"));
     expect(UI.settingsRoute("settings/webhooks")).toBe("webhooks");
-    I18N.setLocale("en");
-    for (const code of ["bad_webhook", "bad_webhook_name", "webhook_too_long", "no_such_webhook", "too_many_webhooks", "webhook_no_session"]) {
-      expect([code, UI.requestErrorText(code, "server text", { max: 7 })]).toEqual([code, I18N.t(`err.${code}`, { max: 7 })]);
-    }
-    expect(UI.requestErrorText("too_many_webhooks", "x", { max: 20 })).toBe("You can have 20 webhooks at most. Delete one first.");
+    withLocale("en", () => {
+      for (const code of ["bad_webhook", "bad_webhook_name", "webhook_too_long", "no_such_webhook", "too_many_webhooks", "webhook_no_session"]) {
+        expect([code, UI.requestErrorText(code, "server text", { max: 7 })]).toEqual([code, I18N.t(`err.${code}`, { max: 7 })]);
+      }
+      expect(UI.requestErrorText("too_many_webhooks", "x", { max: 20 })).toBe("You can have 20 webhooks at most. Delete one first.");
+    });
   });
 
   test("webhookView: malformed hooks out, limits defaulted, off unless the server says on; webhookSecret: only from a create / rotate answer", () => {
@@ -52,17 +53,18 @@ describe("lib.d/webhooks.js", () => {
   test("webhookAddress: never a generic hook's secret; webhookSessionName: the server's \"(untitled)\" is no title; webhookMeta: kind, session, posts", () => {
     expect(UI.webhookAddress(ORIGIN, { id: "abcdefgh", kind: "github" })).toBe(`${ORIGIN}/hook/abcdefgh`);
     expect(UI.webhookAddress(ORIGIN, { id: "abcdefgh", kind: "generic" })).toBe(`${ORIGIN}/hook/abcdefgh/…`);
-    I18N.setLocale("en");
-    const h = { kind: "github", session: "3", sessionTitle: "Build", sessionGone: false, count: 2 };
-    expect(UI.webhookMeta(h, "Oct 20")).toBe("GitHub (signed) · Session: Build · 2 posts, last Oct 20");
-    expect([UI.webhookSessionName("(untitled)", "2"), UI.webhookSessionName("", "2"), UI.webhookSessionName("  Fix\n the  build ", "2")]).toEqual(["New session #2", "New session #2", "Fix the build"]);
-    expect(UI.webhookMeta({ ...h, kind: "generic", sessionTitle: "", count: 0 }, "")).toBe("Generic (secret in the address) · Session: New session #3 · No posts yet");
-    expect(UI.webhookMeta({ ...h, sessionTitle: "(untitled)" }, "x")).toBe("GitHub (signed) · Session: New session #3 · 2 posts, last x");
-    expect(UI.webhookMeta({ ...h, sessionGone: true, count: 1 }, "x")).toBe("GitHub (signed) · Its session is gone · 1 post, last x");
-    I18N.setLocale("ko");
-    expect(UI.webhookMeta(h, "10월 20일")).toBe("GitHub (서명) · 세션: Build · 2번 받음, 마지막 10월 20일");
-    expect(UI.webhookSessionName("(untitled)", "2")).toBe("새 세션 #2");
-    I18N.setLocale("en");
+    withLocale("en", () => {
+      const h = { kind: "github", session: "3", sessionTitle: "Build", sessionGone: false, count: 2 };
+      expect(UI.webhookMeta(h, "Oct 20")).toBe("GitHub (signed) · Session: Build · 2 posts, last Oct 20");
+      expect([UI.webhookSessionName("(untitled)", "2"), UI.webhookSessionName("", "2"), UI.webhookSessionName("  Fix\n the  build ", "2")]).toEqual(["New session #2", "New session #2", "Fix the build"]);
+      expect(UI.webhookMeta({ ...h, kind: "generic", sessionTitle: "", count: 0 }, "")).toBe("Generic (secret in the address) · Session: New session #3 · No posts yet");
+      expect(UI.webhookMeta({ ...h, sessionTitle: "(untitled)" }, "x")).toBe("GitHub (signed) · Session: New session #3 · 2 posts, last x");
+      expect(UI.webhookMeta({ ...h, sessionGone: true, count: 1 }, "x")).toBe("GitHub (signed) · Its session is gone · 1 post, last x");
+      withLocale("ko", () => {
+        expect(UI.webhookMeta(h, "10월 20일")).toBe("GitHub (서명) · 세션: Build · 2번 받음, 마지막 10월 20일");
+        expect(UI.webhookSessionName("(untitled)", "2")).toBe("새 세션 #2");
+      });
+    });
   });
 });
 

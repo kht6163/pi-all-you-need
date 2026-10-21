@@ -9,7 +9,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
-import { appSource, cssSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, loadLib, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -110,17 +110,13 @@ describe("lib.js: the live line", () => {
     expect(UI.liveLine({ start: 0 }, true, 5, true).key).toBe("live.compacting");
   });
   test("i18n: the keys in every locale, with their placeholders", () => {
-    for (const l of I18N_LOCALES) {
-      const prev = I18N.locale();
-      I18N.setLocale(l, { persist: false });
-      try {
-        for (const k of ["live.working", "live.retrying", "live.retryingCompaction", "live.compacting", "note.compaction_summary"]) expect(I18N.has(k)).toBe(true);
-        expect(I18N.t("live.retryIn", { seconds: 7 })).toContain("7");
-        const title = I18N.t("live.retryTitle", { attempt: 3, error: "boom" });
-        expect(title).toContain("3");
-        expect(title).toContain("boom");
-      } finally { I18N.setLocale(prev, { persist: false }); }
-    }
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      for (const k of ["live.working", "live.retrying", "live.retryingCompaction", "live.compacting", "note.compaction_summary"]) expect(I18N.has(k)).toBe(true);
+      expect(I18N.t("live.retryIn", { seconds: 7 })).toContain("7");
+      const title = I18N.t("live.retryTitle", { attempt: 3, error: "boom" });
+      expect(title).toContain("3");
+      expect(title).toContain("boom");
+    });
   });
 });
 

@@ -11,7 +11,7 @@ import { childArgs, MAX_BACKOFF_MS, nextStep, RESTART_CODE, STABLE_MS, supervise
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { spawnServe } from "./helpers/server.ts";
-import { appSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -215,19 +215,15 @@ describe("Settings > General > Restart server", () => {
   });
 
   test("texts in every language", () => {
-    const was = I18N.locale(); // (the dictionaries are shared with the other test files: put it back)
-    for (const loc of I18N_LOCALES) {
-      I18N.setLocale(loc);
+    for (const loc of I18N_LOCALES) withLocale(loc, () => {
       for (const k of ["settings.restart", "settings.restart.hint", "settings.restart.button", "settings.restart.confirm", "settings.restart.waiting", "settings.restart.timeout", "err.not_supervised"]) {
         expect(I18N.has(k)).toBe(true);
         expect(I18N.t(k)).not.toBe(k);
       }
       expect(I18N.t("settings.restart.error", { error: "x" })).toContain("x");
-    }
+    });
     // only the clicking tab reloads (app.js): the hint must not promise that every open page does
-    I18N.setLocale("en");
-    expect(I18N.t("settings.restart.hint")).toContain("reload other open pages and devices by hand");
-    I18N.setLocale(was);
+    expect(withLocale("en", () => I18N.t("settings.restart.hint"))).toContain("reload other open pages and devices by hand");
   });
 
   test("index.html / app.js: a hidden card shown from /api/me supervised; POST /api/restart, then a reload", () => {

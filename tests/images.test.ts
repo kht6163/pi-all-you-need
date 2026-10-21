@@ -13,7 +13,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -178,9 +178,7 @@ describe("lib.js: images in Markdown", () => {
 
   test("i18n: the tool image keys in every locale", () => {
     for (const k of ["tool.image", "tool.imageFailed", "tool.images"]) for (const l of Object.keys(LOCALES)) expect([l, k, typeof LOCALES[l][k]]).toEqual([l, k, "string"]);
-    const prev = I18N.locale();
-    I18N.setLocale("en", { persist: false });
-    try { expect([I18N.t("tool.images", { count: 1 }), I18N.t("tool.images", { count: 3 })]).toEqual(["1 image", "3 images"]); } finally { I18N.setLocale(prev, { persist: false }); }
+    expect(withLocale("en", () => [I18N.t("tool.images", { count: 1 }), I18N.t("tool.images", { count: 3 })])).toEqual(["1 image", "3 images"]);
   });
 });
 

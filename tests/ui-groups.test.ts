@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, loadLib } from "./helpers/source.ts";
+import { appSource, cssSource, loadLib, withLocale } from "./helpers/source.ts";
 import { FakeEl } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -13,12 +13,6 @@ require("../public/i18n.js");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 
-/** Runs `fn` in locale `loc`, then puts the shared locale back (other test files read the same dictionaries). */
-function inLocale<T>(loc: string, fn: () => T): T {
-  const was = I18N.locale();
-  I18N.setLocale(loc);
-  try { return fn(); } finally { I18N.setLocale(was); }
-}
 const tool = (id: string, name: string, args: any = {}, status = "done") => ({ type: "tool", id, name, args, status, output: "" });
 
 describe("groupSummary", () => {
@@ -28,17 +22,17 @@ describe("groupSummary", () => {
       tool("4", "bash", { command: "ls" }), tool("5", "edit", { path: "a.ts" }), tool("6", "bash", { command: "ls" }),
       tool("7", "edit", { path: "c.ts" }), tool("8", "bash", { command: "bun test" }),
     ];
-    const s = inLocale("en", () => UI.groupSummary(calls));
+    const s = withLocale("en", () => UI.groupSummary(calls));
     expect(s).toEqual({ text: "Read 2 files, ran 3 commands, edited 2 files", tools: 8, failed: 0, interrupted: 0, running: 0 });
-    expect(inLocale("en", () => UI.groupSummary([tool("1", "write", { path: "x" }), tool("2", "codemode", { code: "1" })])).text).toBe("Wrote 1 file, ran 1 script");
+    expect(withLocale("en", () => UI.groupSummary([tool("1", "write", { path: "x" }), tool("2", "codemode", { code: "1" })])).text).toBe("Wrote 1 file, ran 1 script");
   });
 
   test("other tools by name (never capitalized), thinking ignored, a call without a path counted once", () => {
-    const s = inLocale("en", () => UI.groupSummary([tool("1", "grep"), { type: "thinking", text: "hm" }, tool("2", "grep"), tool("3", "read")]));
+    const s = withLocale("en", () => UI.groupSummary([tool("1", "grep"), { type: "thinking", text: "hm" }, tool("2", "grep"), tool("3", "read")]));
     expect(s.text).toBe("Used grep 2 times, read 1 file");
-    expect(inLocale("en", () => UI.groupSummary([tool("1", "myTool"), tool("2", "myTool")])).text).toBe("Used myTool 2 times");
-    expect(inLocale("ko", () => UI.groupSummary([tool("1", "grep"), tool("2", "read", { path: "a" })])).text).toBe("grep 1회 사용, 파일 1개 읽음");
-    expect(inLocale("en", () => UI.groupSummary([tool("1", "read"), tool("2", "read")])).text).toBe("Read 2 files");
+    expect(withLocale("en", () => UI.groupSummary([tool("1", "myTool"), tool("2", "myTool")])).text).toBe("Used myTool 2 times");
+    expect(withLocale("ko", () => UI.groupSummary([tool("1", "grep"), tool("2", "read", { path: "a" })])).text).toBe("grep 1회 사용, 파일 1개 읽음");
+    expect(withLocale("en", () => UI.groupSummary([tool("1", "read"), tool("2", "read")])).text).toBe("Read 2 files");
   });
 
   test("failed (error), interrupted (a warning, not a failure) and running (pending, running) counts", () => {
@@ -50,10 +44,10 @@ describe("groupSummary", () => {
 
   test("every language: its own separator and plural forms", () => {
     const calls = [tool("1", "read", { path: "a" }), tool("2", "edit", { path: "a" }), tool("3", "edit", { path: "b" }), tool("4", "bash")];
-    expect(inLocale("ko", () => UI.groupSummary(calls).text)).toBe("파일 1개 읽음, 파일 2개 수정, 명령 1개 실행");
-    expect(inLocale("ja", () => UI.groupSummary(calls).text)).toBe("ファイル 1 件を読み取り、ファイル 2 件を編集、コマンド 1 件を実行");
-    expect(inLocale("zh-CN", () => UI.groupSummary(calls).text)).toBe("读取 1 个文件，编辑 2 个文件，运行 1 条命令");
-    expect(inLocale("en", () => UI.groupSummary(calls).text)).toBe("Read 1 file, edited 2 files, ran 1 command");
+    expect(withLocale("ko", () => UI.groupSummary(calls).text)).toBe("파일 1개 읽음, 파일 2개 수정, 명령 1개 실행");
+    expect(withLocale("ja", () => UI.groupSummary(calls).text)).toBe("ファイル 1 件を読み取り、ファイル 2 件を編集、コマンド 1 件を実行");
+    expect(withLocale("zh-CN", () => UI.groupSummary(calls).text)).toBe("读取 1 个文件，编辑 2 个文件，运行 1 条命令");
+    expect(withLocale("en", () => UI.groupSummary(calls).text)).toBe("Read 1 file, edited 2 files, ran 1 command");
   });
 });
 
@@ -132,8 +126,8 @@ describe("tool-call group texts and wiring", () => {
   const KEYS = ["toolGroup.read", "toolGroup.edit", "toolGroup.write", "toolGroup.bash", "toolGroup.codemode", "toolGroup.other", "toolGroup.sep", "toolGroup.failed", "toolGroup.interrupted"];
   test("every text in every language", () => {
     for (const l of I18N_LOCALES) for (const k of KEYS) expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
-    expect(inLocale("en", () => I18N.t("toolGroup.failed", { count: 2 }))).toBe("2 failed");
-    expect(inLocale("en", () => I18N.t("toolGroup.interrupted", { count: 2 }))).toBe("2 interrupted");
+    expect(withLocale("en", () => I18N.t("toolGroup.failed", { count: 2 }))).toBe("2 failed");
+    expect(withLocale("en", () => I18N.t("toolGroup.interrupted", { count: 2 }))).toBe("2 interrupted");
   });
 
   test("app.js: both lists grouped, the group's body reconciled with its members' keys, the reader's choice kept", () => {

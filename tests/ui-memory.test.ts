@@ -6,7 +6,7 @@
 // Run: bun test tests/ui-memory.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -19,11 +19,12 @@ describe("lib.d/memory.js", () => {
     expect(tabs.indexOf("memory")).toBeGreaterThan(-1);
     expect(tabs.indexOf("memory")).toBeLessThan(tabs.indexOf("general"));
     expect(UI.settingsRoute("settings/memory")).toBe("memory");
-    I18N.setLocale("en");
-    for (const code of ["bad_memory", "memory_too_long", "no_such_memory", "too_many_memories", "too_many_proposals", "memory_exists"]) {
-      expect([code, UI.requestErrorText(code, "server text", { max: 7 })]).toEqual([code, I18N.t(`err.${code}`, { max: 7 })]);
-    }
-    expect(UI.requestErrorText("memory_too_long", "x", { max: 300 })).toBe("A note is 300 characters at most.");
+    withLocale("en", () => {
+      for (const code of ["bad_memory", "memory_too_long", "no_such_memory", "too_many_memories", "too_many_proposals", "memory_exists"]) {
+        expect([code, UI.requestErrorText(code, "server text", { max: 7 })]).toEqual([code, I18N.t(`err.${code}`, { max: 7 })]);
+      }
+      expect(UI.requestErrorText("memory_too_long", "x", { max: 300 })).toBe("A note is 300 characters at most.");
+    });
   });
 
   test("memoryView: notes split by status, malformed ones out, limits defaulted; memoryChip: only while proposals wait", () => {
@@ -50,13 +51,14 @@ describe("lib.d/memory.js", () => {
     expect(UI.memoryPick(ids, { counts })).toBe("p3");
     expect(UI.memoryPick(ids, {})).toBe("p1");
     expect(UI.memoryPick([], { want: "p1" })).toBe("");
-    I18N.setLocale("en");
-    expect([UI.memoryProjectText("web", 0), UI.memoryProjectText("web", 2)]).toEqual(["web", "web (2 waiting)"]);
-    expect([UI.memoryNoteMeta({ by: "agent" }, "Oct 20"), UI.memoryNoteMeta({ by: "user" }, "Oct 20")]).toEqual(["Proposed by the agent · Oct 20", "Added by you · Oct 20"]);
-    expect(I18N.t("mem.chipTitle", { count: 1 })).toBe("1 memory note waits for your approval. Click to review.");
-    I18N.setLocale("ko");
-    expect(UI.memoryProjectText("web", 3)).toBe("web (3개 대기)");
-    I18N.setLocale("en");
+    withLocale("en", () => {
+      expect([UI.memoryProjectText("web", 0), UI.memoryProjectText("web", 2)]).toEqual(["web", "web (2 waiting)"]);
+      expect([UI.memoryNoteMeta({ by: "agent" }, "Oct 20"), UI.memoryNoteMeta({ by: "user" }, "Oct 20")]).toEqual(["Proposed by the agent · Oct 20", "Added by you · Oct 20"]);
+      expect(I18N.t("mem.chipTitle", { count: 1 })).toBe("1 memory note waits for your approval. Click to review.");
+      withLocale("ko", () => {
+        expect(UI.memoryProjectText("web", 3)).toBe("web (3개 대기)");
+      });
+    });
   });
 });
 

@@ -6,17 +6,18 @@
 // public/lib.js / app.js / app.css by its own path, which would leave the fragments out); missingFrom (Stage 3.0k: the
 // ordered-subsequence check for append-only lists); the HTTP client, waitReply / runTools and piaynCli (Stage 3.0q); the
 // browser e2e step modules tests/e2e.d/*.ts and their loader (Stage 3.3b: their shape is checked here, without Chrome,
-// and the scans below read them too).
+// and the scans below read them too); withLocale (Stage 3.3k: the one way a test switches the shared i18n locale, so a
+// serial `bun test` gets every file's locale back).
 // Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadStatic, STATIC_ASSETS } from "../src/static.ts";
+import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { client, waitReply } from "./helpers/http.ts";
-import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
+import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { findChrome, snapWrapped } from "./helpers/browser.ts";
@@ -125,6 +126,33 @@ describe("source", () => {
     expect(missingFrom(["a", "c", "b"], ["a", "b", "c"])).toEqual(["c"]); // c only before b
     expect(missingFrom(["a", "c"], ["a", "b", "c"])).toEqual(["b", "c"]); // the rest from the first miss
     expect(missingFrom([[1, "a"], [2, "b"]], [[2, "b"]], (x, y) => x[0] === y[0] && x[1] === y[1])).toEqual([]);
+  });
+
+  test("withLocale (Stage 3.3k): the locale for f only, put back also when f throws, nested; no test file switches the locale itself", () => {
+    for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+    require("../public/i18n.js");
+    const I18N = (globalThis as any).PiaynI18n;
+    const was = I18N.locale();
+    const other = I18N_LOCALES.find((l) => l !== was)!;
+    expect(withLocale(other, () => [I18N.locale(), withLocale(was, () => I18N.locale()), I18N.locale()])).toEqual([other, was, other]);
+    expect(I18N.locale()).toBe(was);
+    expect(() => withLocale(other, () => { throw new Error("boom"); })).toThrow("boom");
+    expect(I18N.locale()).toBe(was);
+    expect(() => withLocale("xx-unknown", () => 1)).toThrow("no locale xx-unknown");
+    expect(() => withLocale(other, () => Promise.resolve(1))).toThrow("synchronous");
+    expect(I18N.locale()).toBe(was);
+    // the i18n runtime is one global for a whole serial run: a locale set and left (or set without a finally) changed
+    // the texts of every later file (3.3k: ui-extensions' "en" failed unit-sessions' Korean texts). Allowed: an unknown
+    // tag, which setLocale refuses without switching (unit-ui-lib tests that). Not scanned: the browser e2e files
+    // (e2e.test.ts, e2e.d/*), whose page code switches the page's own runtime.
+    const switches = (line: string) => /\.setLocale\(/.test(line) && !/\.setLocale\("fr", \{ persist: false \}\)\)\.toBe\(false\)/.test(line);
+    for (const l of ['    I18N.setLocale("en");', "  I18N.setLocale(l, { persist: false }); try {", "PiaynI18n.setLocale(was)"]) expect([l, switches(l)]).toEqual([l, true]);
+    for (const l of ['    expect(I18N.setLocale("fr", { persist: false })).toBe(false);', 'withLocale("en", () => I18N.t("k"))']) expect([l, switches(l)]).toEqual([l, false]);
+    const bad: string[] = [];
+    for (const f of testSources(".test.ts").filter((f) => !f.startsWith("e2e"))) {
+      readFileSync(join(ROOT, "tests", f), "utf8").split("\n").forEach((line, i) => { if (switches(line)) bad.push(`${f}:${i + 1}`); });
+    }
+    expect(bad).toEqual([]);
   });
   test("commandRunner (Stage 3.2b): one line when it closes there, else up to the next line starting with });", () => {
     const src = [

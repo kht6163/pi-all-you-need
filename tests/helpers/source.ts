@@ -27,6 +27,23 @@ export function loadLib(publicDir = PUBLIC): any {
   for (const f of fragmentFiles(publicDir, "lib.js")) require(join(publicDir, f));
   return (globalThis as any).PiaynLib;
 }
+/**
+ * Runs `f` with the i18n runtime (globalThis.PiaynI18n, loaded by the caller) in locale `loc`, not persisted, and puts
+ * the locale it found back afterwards, also when `f` throws (Stage 3.3k). The runtime is one global for the whole run
+ * (a serial `bun test` loads every file into one process), so a test that set "en" and left it made a later file's
+ * Korean texts English. Synchronous `f` only: a promise would restore the locale before its awaits ran. Nests.
+ */
+export function withLocale<T>(loc: string, f: () => T): T {
+  const I18N = (globalThis as any).PiaynI18n;
+  if (!I18N) throw new Error("withLocale: load public/i18n.js (and its dictionaries) first");
+  const prev = I18N.locale();
+  if (!I18N.setLocale(loc, { persist: false })) throw new Error(`withLocale: no locale ${loc}`);
+  try {
+    const r = f();
+    if (r && typeof (r as any).then === "function") throw new Error("withLocale: f must be synchronous");
+    return r;
+  } finally { I18N.setLocale(prev, { persist: false }); }
+}
 export const appSource = () => publicSource("app.js");
 export const libSource = () => publicSource("lib.js");
 export const cssSource = () => publicSource("app.css");

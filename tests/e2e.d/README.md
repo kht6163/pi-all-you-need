@@ -77,6 +77,26 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
 8. **Order.** Modules run in byte order of their file names; with rule 2 that order does not matter. A name the loader
    does not take (`Upper.ts`, `_draft.ts`) fails the shape test instead of being skipped quietly; `README.md` is the
    only other file here.
+9. **POSTs from the test process carry an Origin** *(by hand)*. The server refuses a state-changing request without an
+   `Origin` header (403 `origin required`, src/server.ts), and Bun's `fetch` sends none. Pass
+   `headers: { origin: ctx.fragSrv.base, "content-type": "application/json" }` (or `ctx.srv.base` for the main server),
+   or use `client(base).post` from `tests/helpers/http.ts`, which adds both. From the page, `postFromPage` needs none (the
+   browser adds the page's origin). Example: `pr-watch.ts`.
+10. **A `serverEnv` executable is a committed fixture** *(by hand)*. The fragment server starts in the main file's
+    `beforeAll`, before any step runs, and a module writes no file at load (rule 1), so a program the server should run
+    (a fake `gh`, say) cannot be made by the module: commit it under `tests/fixtures/` with its executable bit
+    (`git update-index --chmod=+x` when the file system does not keep it) and name it by an absolute path built from
+    `import.meta.dir` (`join(import.meta.dir, "..", "fixtures", "fake-gh")`). A fake stands in for any program that
+    would reach the network or read the developer's credentials (also point their config at a folder that does not
+    exist, e.g. `GH_CONFIG_DIR`). Example: `pr-watch.ts`.
+11. **A module that needs git makes its own project and removes it at the end** *(by hand)*. The fragment server's
+    seeded project (`TEST_PROJECT`, `<home>/workspace`) is not a git repository, and the main server's project is the
+    main file's own. A module that needs one (a branch, a remote, commits) makes a repository under `ctx.tmp` in a step
+    (host git with a `HOME` of its own, `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, so the developer's
+    `~/.gitconfig` is not read), adds it with `POST /api/projects` and makes its session there from the test process
+    (rule 9). Its last step deletes that session and removes the project (`POST /api/projects/<id>/remove`), even when an
+    earlier step failed (keep the ids in a module variable; return early when there are none), and turns off any switch
+    it turned on: later modules click New in the fragment server's own project. Example: `pr-watch.ts`.
 
 Run: `bun test tests/e2e.test.ts` (all modules; `CHROME_BIN=/path/to/chrome` when Chrome is not on PATH), and
 `bun test tests/helpers.test.ts -t "e2e step modules"` for the shape alone.

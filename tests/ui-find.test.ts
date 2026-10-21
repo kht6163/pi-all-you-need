@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntries, menuEntry } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntries, menuEntry, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -44,9 +44,7 @@ describe("lib.js find helpers", () => {
   });
 
   test("findWho and findCount", () => {
-    const prev = I18N.locale();
-    I18N.setLocale("en");
-    try {
+    withLocale("en", () => {
       expect([UI.findWho({ type: "user" }), UI.findWho({ type: "assistant" }), UI.findWho({ type: "thinking" }), UI.findWho({ type: "note" }), UI.findWho({ type: "tool", name: "bash" }), UI.findWho({ type: "tool" })]).toEqual(["You", "π", "Thinking", "Note", "bash", "Tool"]);
       expect(UI.findCount({ loading: true, q: "x" })).toBe("Searching…");
       expect(UI.findCount({ q: "" })).toBe("");
@@ -55,7 +53,7 @@ describe("lib.js find helpers", () => {
       expect(UI.findCount({ q: "x", total: 7, i: -1 })).toBe("7 matches");
       expect(UI.findCount({ q: "x", total: 7, i: 2 })).toBe("3 of 7");
       expect(UI.requestErrorText("bad_find_query", "x", { max: 200 })).toBe("Type 1 to 200 characters to find");
-    } finally { I18N.setLocale(prev); }
+    });
   });
 });
 

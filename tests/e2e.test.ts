@@ -404,7 +404,10 @@ if (!CHROME) {
     const pending = `document.querySelector('#sme-list .sme-pending[data-note="1"]')`;
     await page.eval(`fetch("/api/sessions/${sid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text: 'STUB_TOOL:remember {"text": "E2E note: run the tests with bun test."}' }))} }).then((r) => r.status)`);
     await page.until(`!document.getElementById("mem-chip").hidden`, "the memory pill");
-    expect(await page.eval(`[document.querySelector("#mem-chip .mem-chip-text").textContent, document.getElementById("mem-chip").previousElementSibling.id]`)).toEqual(["1 to approve", "sched-chip"]);
+    expect(await page.eval(`document.querySelector("#mem-chip .mem-chip-text").textContent`)).toBe("1 to approve");
+    // in the header's row of pills after the scheduled messages' (other features' pills may come between: 3.3k)
+    const pills: string[] = await page.eval(`[...document.getElementById("mem-chip").parentElement.children].map((e) => e.id).filter(Boolean)`);
+    expect(missingFrom(pills, ["goal-chip", "sched-chip", "mem-chip", "meter"])).toEqual([]);
     await page.eval(`document.getElementById("mem-chip").click()`);
     await page.until(`location.hash === "#settings/memory" && !document.getElementById("st-memory").hidden && !!${pending}`, "Settings > Memory with the proposal");
     expect(await page.eval(`${pending}.querySelector(".sme-text").textContent`)).toBe("E2E note: run the tests with bun test.");
