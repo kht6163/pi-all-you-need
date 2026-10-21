@@ -10,7 +10,9 @@
  * - DELETE /api/sessions/<id>/watch -> 200 {ok, stopped, prWatch?}: a watch that runs is stopped (a note says so), an
  *   ended one is dismissed; none: {stopped: false}.
  * Refusals {error, code, params?}: 409 prw_off / prw_subagent / prw_already {number} / prw_ambiguous / prw_not_open
- * {state} / prw_too_many {max} / project_unavailable {reason: "project_removed"} (PiP's conversation, Stage 3.3l), 400 prw_bad_pr / prw_not_session_repo, 404 prw_no_remote / prw_no_pr, 403
+ * {state} / prw_too_many {max} / project_unavailable {reason: "project_removed"} (PiP's conversation, Stage 3.3l) /
+ * gh_unsafe_project {project} (a registered project holds what gh depends on: no gh is run, Stage 3.4z) / gh_unsafe_config
+ * (gh's config sets http_unix_socket) / gh_changed (gh's binary changed since the server started), 400 prw_bad_pr / prw_not_session_repo, 404 prw_no_remote / prw_no_pr, 403
  * prw_no_access, 503 prw_gh_missing / prw_gh_signed_out / prw_gh_busy / prw_unavailable, 502 prw_gh_failed. Messages
  * are English, fixed and masked; no gh output is in any answer (what gh said on a failure goes to the server log, one
  * masked line; a prw_gh_busy refusal is logged with the session id and its reason only, Stage 3.3n). Nothing a PR says
@@ -36,15 +38,16 @@ import type { BranchFolder } from "./branches.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import type { Gh } from "../github.ts";
+import type { Gh, GuardedProject } from "../github.ts";
 
 /**
  * openAgent's `prWatch` option (src/server.ts): the gh runner (found once now: PIAYN_GH or gh on the server's PATH; it
- * runs in $PIAYN_HOME/data/run/gh) and, with PIAYN_PRWATCH_MS (tests), every wait that long.
+ * runs in $PIAYN_HOME/data/run/gh; refused while a registered project holds $PIAYN_HOME, gh's config or the like:
+ * src/github.ts hostGuard, Stage 3.4z) and, with PIAYN_PRWATCH_MS (tests), every wait that long.
  */
-export function prWatchOptions(o: { runDir: string; log: Log }): { gh: Gh; timing?: Partial<PrWatchTiming> } {
+export function prWatchOptions(o: { runDir: string; log: Log; home: string; projects: () => readonly GuardedProject[] }): { gh: Gh; timing?: Partial<PrWatchTiming> } {
   const ms = Number(process.env.PIAYN_PRWATCH_MS);
-  return { gh: createGhRunner({ path: ghPath(), cwd: join(o.runDir, "gh"), log: (l) => o.log(l) }), ...(ms > 0 ? { timing: shortTiming(ms) } : {}) };
+  return { gh: createGhRunner({ path: ghPath(), cwd: join(o.runDir, "gh"), home: o.home, projects: o.projects, log: (l) => o.log(l) }), ...(ms > 0 ? { timing: shortTiming(ms) } : {}) };
 }
 
 export type PrWatchRouteDeps = {

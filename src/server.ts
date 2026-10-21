@@ -482,7 +482,7 @@ export async function serve(opts: ServeOptions) {
     pip: true,
     projectModel: (id) => projects.get(id)?.defaultModel,
     provider,
-    prWatch: prWatchOptions({ runDir: paths.run, log }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts)
+    prWatch: prWatchOptions({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts; 3.4z: refused while a project holds what gh depends on)
     ready,
     runGoalCheck,
     scheduleTickMs,

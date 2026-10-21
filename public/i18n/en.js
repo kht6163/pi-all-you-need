@@ -783,6 +783,9 @@
     "err.prw_gh_busy": "GitHub is busy, or the hourly gh call budget is used up. Try again later.",
     "err.prw_gh_failed": "GitHub could not be asked. Try again later.",
     "err.prw_unavailable": "PR watch is not ready yet. Try again in a moment.",
+    "err.gh_unsafe_project": "gh is not run while the folder of project “{project}” holds files the server or gh depends on. Remove that project from the list (its folder is not deleted), then check gh's config.yml, hosts.yml and the gh program. If the project held gh's own folder, gh stays off until the server restarts.",
+    "err.gh_unsafe_config": "gh is not run because gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked). Remove that setting.",
+    "err.gh_changed": "gh is not run because the gh program changed after the server started. Check it, then restart the server.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

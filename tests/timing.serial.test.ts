@@ -58,7 +58,7 @@ describe("Stage 3.3j (PR watch: what GitHub says, read; src/pr-watch.ts, src/git
   test("every regular expression over GitHub's text stays linear on 1e6-character adversarial inputs (well under 100 ms each)", async () => {
     const { quoted, attribute, clip, oneLine } = await import("../src/fence.ts");
     const { mentionsAgent, cleanLog, logText, tailSafe, checkOf, composeReport } = await import("../src/pr-watch.ts");
-    const { parsePr, parseRepo, isBranch, allowedGhArgs, ghErrorKind } = await import("../src/github.ts");
+    const { parsePr, parseRepo, isBranch, allowedGhArgs, ghErrorKind, sensitiveHostPaths, unsafeProject } = await import("../src/github.ts");
     const N = 1e6;
     const inputs: [string, string][] = [
       ["blanks", " ".repeat(N)], ["newlines", "\n".repeat(N)], ["lt+blanks", "<" + " ".repeat(N)], ["backticks", "`".repeat(N)], ["fences", "```".repeat(N / 3)],
@@ -71,6 +71,9 @@ describe("Stage 3.3j (PR watch: what GitHub says, read; src/pr-watch.ts, src/git
       ["mentionsAgent", mentionsAgent], ["cleanLog", cleanLog], ["logText", (s) => logText(s)], ["tailSafe", (s) => tailSafe(s, 3000)],
       ["checkOf", (s) => checkOf({ status: "COMPLETED", conclusion: "FAILURE", name: s, detailsUrl: s })], ["parsePr", parsePr], ["parseRepo", parseRepo],
       ["isBranch", isBranch], ["allowedGhArgs", (s) => allowedGhArgs(["api", s])], ["ghErrorKind", ghErrorKind],
+      // Stage 3.4z: the unsafe-project guard (the server's D-Bus / tmux variables; a project's name)
+      ["sensitiveHostPaths", (s) => sensitiveHostPaths({ home: "/nonexistent-h", envs: [{ DBUS_SESSION_BUS_ADDRESS: s, TMUX: s, GH_CONFIG_DIR: s }], binaries: [] })],
+      ["unsafeProject", (s) => unsafeProject([{ path: "/nonexistent-p", name: s }], [{ path: "/nonexistent-p/x", what: "w" }])],
       ["composeReport", (s) => composeReport({ repo: "o/n", head: "o/n", number: 1, url: "https://github.com/o/n/pull/1", title: s, branch: "b", base: "main", by: "user", createdAt: 0, taskId: 1,
         status: "watching", next: 0, sent: 0, max: 10, since: "2026-01-01T00:00:00.000Z", seen: [], lastNewsAt: 0, errors: 0 },
       { state: "OPEN", title: s, head: "abc1234", base: "main", mergeable: "CONFLICTING", checks: [{ name: s, state: "failed" }], remarks: [{ id: "c1", kind: "comment", who: s, at: 1, text: s, where: s }], ignored: 0 },

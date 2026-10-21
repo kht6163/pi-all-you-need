@@ -46,6 +46,10 @@
     prw_no_remote: "err.prw_no_remote", prw_no_pr: "err.prw_no_pr", prw_ambiguous: "err.prw_ambiguous", prw_not_open: "err.prw_not_open",
     prw_already: "err.prw_already", prw_no_access: "err.prw_no_access", prw_too_many: "err.prw_too_many", prw_gh_missing: "err.prw_gh_missing",
     prw_gh_signed_out: "err.prw_gh_signed_out", prw_gh_busy: "err.prw_gh_busy", prw_gh_failed: "err.prw_gh_failed", prw_unavailable: "err.prw_unavailable",
+    // (Stage 3.4z: no gh while a registered project holds what gh depends on; params.project = its name)
+    gh_unsafe_project: "err.gh_unsafe_project",
+    // (the review of 3.4z: gh's config sets http_unix_socket; gh's binary changed since the server started)
+    gh_unsafe_config: "err.gh_unsafe_config", gh_changed: "err.gh_changed",
   });
   Object.assign(api, { prWatchView, prWatchStatusKey, prWatchChecksKey, prWatchArg, prWatchUrl });
 })(typeof window !== "undefined" ? window : globalThis);

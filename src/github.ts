@@ -23,9 +23,23 @@
  *   the model. Stdout is never logged; stderr only as one masked line.
  * - Limits: 60 s per call (job logs 120 s), then SIGKILL; stdout 4 MiB for JSON (over: refused, never parsed cut), job
  *   logs 8 MiB keeping the end; stderr 64 KiB; two gh processes at a time; GH_CALLS_PER_HOUR calls an hour in all.
+ * - Not while a project holds what gh depends on (Stage 3.4z, D117; security review S1): every call is refused, before
+ *   the budget and before any spawn, while ANY registered project's folder equals or contains $PIAYN_HOME, gh's config
+ *   folder, gh's own folder, $XDG_RUNTIME_DIR or tmux's socket folder (`hostGuard`, computed from the project list at
+ *   each call): that project's sandboxed agent could write gh's config (an `http_unix_socket` of its own: the token) or
+ *   the server's files, whichever session asks. gh's working folder counts too (a project inside $PIAYN_HOME/data
+ *   holding it), and a folder that does not exist yet is compared through its parents' links. The runner takes the
+ *   project list, so no caller can leave it out; it checks again once a call has its slot (a call that waited for one
+ *   of the two never spawns into a list that changed meanwhile). A host runner of Stage 3.5 (writes, host git) uses the
+ *   same hostGuard.
+ * - What such a project could have left behind (review of 3.4z): gh's config.yml / hosts.yml must not set
+ *   `http_unix_socket` (`ghConfigUnsafe`, read before each spawn: the key, or a YAML escape that could spell it), and
+ *   gh's file must be the one the server started with (`fileIdentity`: realpath, device, inode, size, mtime, ctime).
+ *   A project that held gh's own folder keeps gh off until the server restarts (its gh cannot be checked).
  * Nothing here imports src/agent.ts or src/server.ts.
  */
-import { chmodSync, mkdirSync, statSync } from "node:fs";
+import { chmodSync, closeSync, constants as fsc, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { maskAll, registerSecret } from "./mask.ts";
 
 /** Calls to gh an hour, in all (about 12% of GitHub's 5000/h REST quota; a look that finds none left waits). */
@@ -38,10 +52,14 @@ export const GH_JSON_MAX = 4 * 1024 * 1024;
 export const GH_LOG_MAX = 8 * 1024 * 1024;
 const STDERR_MAX = 64 * 1024;
 
-/** Why a call to gh failed: missing (no gh), signed_out, rate_limited, not_found, budget (our hourly budget), failed. */
-export type GhErrorKind = "missing" | "signed_out" | "rate_limited" | "not_found" | "budget" | "failed";
+/**
+ * Why a call to gh failed: missing (no gh), signed_out, rate_limited, not_found, budget (our hourly budget),
+ * unsafe_project (hostGuard: `params.project` is the project's name), unsafe_config (gh's config sets
+ * http_unix_socket), changed (gh's file is not the one the server started with), failed.
+ */
+export type GhErrorKind = "missing" | "signed_out" | "rate_limited" | "not_found" | "budget" | "unsafe_project" | "unsafe_config" | "changed" | "failed";
 export class GhError extends Error {
-  constructor(readonly kind: GhErrorKind, message: string) { super(message); }
+  constructor(readonly kind: GhErrorKind, message: string, readonly params?: { project: string; what: string }) { super(message); }
 }
 /** Runs gh with an argv `ghArgs` built; resolves to its stdout (RAW: mask before showing), rejects with a GhError. */
 export type Gh = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
@@ -187,12 +205,14 @@ export function ghEnv(from: Record<string, string | undefined> = process.env): R
 
 /**
  * The gh to run, found once when the server starts: PIAYN_GH (an absolute path to an executable file: the owner's
- * override, and the tests' fake) or `gh` on the server's PATH. Undefined: none (PR watch answers prw_gh_missing).
+ * override, and the tests' fake; resolved with realpath, Stage 3.4z) or `gh` on the server's PATH (as found: a snap's
+ * gh is a link that must keep its name; hostGuard checks the link's folder and its target's). Undefined: none (PR watch
+ * answers prw_gh_missing).
  */
 export function ghPath(from: Record<string, string | undefined> = process.env): string | undefined {
   const over = from.PIAYN_GH;
   if (over !== undefined && over !== "") {
-    try { if (over.startsWith("/") && statSync(over).isFile() && (statSync(over).mode & 0o111)) return over; } catch {}
+    try { if (over.startsWith("/") && statSync(over).isFile() && (statSync(over).mode & 0o111)) return realpathSync(over); } catch {}
     return undefined;
   }
   // only absolute PATH entries: a relative one ("", ".", "bin") would be looked up from the server's cwd, which may be a
@@ -200,6 +220,146 @@ export function ghPath(from: Record<string, string | undefined> = process.env): 
   const path = (from.PATH ?? "").split(":").filter((d) => d.startsWith("/")).join(":");
   const found = path ? Bun.which("gh", { PATH: path, cwd: "/" }) : null;
   return found && found.startsWith("/") ? found : undefined;
+}
+
+// ---- the unsafe-project guard (Stage 3.4z, D117; security review S1)
+/** A registered project as the guard sees it (src/projects.ts Project: its folder and its name). */
+export type GuardedProject = { readonly path: string; readonly name: string };
+/** A folder a host process of the server depends on, and what it is (for the log and the note: never shown as a path). */
+export type HostPath = { path: string; what: string };
+/** Which project made hostGuard refuse (its name: the one the user gave, else its folder's last part) and why. */
+export type UnsafeProject = { project: string; what: string };
+export type HostPathOptions = {
+  /** $PIAYN_HOME (the server's data: projects.json, the sandbox's runtime folder, gh's cwd, Stage 3.5's mirrors). */
+  home: string;
+  /** The environments to read the folders from (gh's own and the server's: every folder named in any of them counts). */
+  envs: readonly Record<string, string | undefined>[];
+  /** The host binaries (gh; Stage 3.5: the host git): each one's folder, and its target's when it is a link. */
+  binaries: readonly (string | undefined)[];
+  /** The server's uid (tmux's socket folder /tmp/tmux-<uid>). */
+  uid?: number;
+  /** More folders of the server's own (gh's working folder; Stage 3.5's mirrors). */
+  extra?: readonly HostPath[];
+};
+
+/**
+ * A folder as the guard compares it: its realpath, links followed; a path that does not exist (yet) through its
+ * deepest existing parent's realpath, the rest put back (a linked ~/.config whose gh folder is still to be made), a
+ * dangling link through its target. Over PATH_MAX, or past 64 steps: the absolute path as written.
+ */
+const realOr = (p: string, steps = 0): string => {
+  const a = resolve(p);
+  try { return realpathSync(a); } catch {}
+  if (a.length > 4096 || steps > 64) return a;
+  try { return realOr(resolve(dirname(a), readlinkSync(a)), steps + 1); } catch {}
+  const up = dirname(a);
+  return up === a ? a : join(realOr(up, steps + 1), basename(a));
+};
+const abs = (v: string | undefined): string | undefined => (typeof v === "string" && v !== "" && isAbsolute(v) && !v.includes("\0") ? v : undefined);
+/** Whether folder `outer` is `inner` or holds it (whole path segments: /tmp/tmux-1000x does not hold /tmp/tmux-1000). */
+export const holds = (outer: string, inner: string): boolean => outer === inner || inner.startsWith(outer.endsWith("/") ? outer : `${outer}/`);
+
+/**
+ * The folders a project must not hold while the server runs gh (and, from Stage 3.5, a host git): $PIAYN_HOME; gh's
+ * config folder ($GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else $HOME/.config/gh: hosts.yml, config.yml with its
+ * http_unix_socket); gh's folder (and its target's when gh is a link: a gh the agent can replace); $XDG_RUNTIME_DIR and
+ * the D-Bus socket's folder (the keyring that holds gh's token); tmux's socket folder (/tmp/tmux-<uid>, $TMUX_TMPDIR's,
+ * the running tmux's: the `piayn` session). Each one as written and as its realpath.
+ */
+export function sensitiveHostPaths(o: HostPathOptions): HostPath[] {
+  const out: HostPath[] = [];
+  const add = (p: string | undefined, what: string) => {
+    if (!p) return;
+    for (const v of new Set([resolve(p), realOr(p)])) if (!out.some((x) => x.path === v)) out.push({ path: v, what });
+  };
+  add(abs(o.home), "PIAYN_HOME");
+  for (const e of o.envs) {
+    add(ghConfigDir(e), "gh's config folder");
+    add(abs(e.XDG_RUNTIME_DIR), "XDG_RUNTIME_DIR");
+    const bus = /(?:^|[,;:])path=([^,;]+)/.exec(e.DBUS_SESSION_BUS_ADDRESS ?? "")?.[1];
+    add(abs(bus) && dirname(bus!), "the D-Bus socket's folder");
+    if (o.uid !== undefined) add(join(abs(e.TMUX_TMPDIR) ?? "/tmp", `tmux-${o.uid}`), "tmux's socket folder");
+    const tmux = abs((e.TMUX ?? "").split(",")[0]);
+    add(tmux && dirname(tmux), "tmux's socket folder");
+  }
+  if (o.uid !== undefined) add(`/tmp/tmux-${o.uid}`, "tmux's socket folder");
+  for (const x of o.extra ?? []) add(abs(x.path), x.what);
+  for (const b of o.binaries) {
+    if (!abs(b)) continue;
+    add(dirname(b!), "gh's folder");
+    add(dirname(realOr(b!)), "gh's folder");
+  }
+  return out;
+}
+
+/** A project's name for the log and the refusal: the one it was given, else its folder's last part (never the path). */
+const nameOf = (p: GuardedProject): string => maskAll(String(p.name || basename(p.path) || "/")).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim().slice(0, 80) || "?";
+
+/** The first project whose folder (as written, or its realpath) equals or holds one of `sensitive`; undefined: none. */
+export function unsafeProject(projects: readonly GuardedProject[], sensitive: readonly HostPath[]): UnsafeProject | undefined {
+  for (const p of projects) {
+    if (typeof p?.path !== "string" || !isAbsolute(p.path)) continue;
+    const folders = new Set([resolve(p.path), realOr(p.path)]);
+    for (const s of sensitive) for (const f of folders) if (holds(f, s.path)) return { project: nameOf(p), what: s.what };
+  }
+  return undefined;
+}
+
+export type HostGuardOptions = Omit<HostPathOptions, "binaries"> & {
+  /** The registered projects, read at each call (src/projects.ts ProjectStore.list). */
+  projects: () => readonly GuardedProject[];
+  binaries: () => readonly (string | undefined)[];
+};
+/**
+ * The server-wide guard for every host process the server runs for GitHub (Stage 3.4z): a function that answers which
+ * project makes it unsafe now (undefined: none), computed from the project list and the folders at each call (a few
+ * realpath calls: no cache to go stale when a project is added or a link changes).
+ */
+export function hostGuard(o: HostGuardOptions): () => UnsafeProject | undefined {
+  return () => unsafeProject(o.projects(), sensitiveHostPaths({ home: o.home, envs: o.envs, binaries: o.binaries(), uid: o.uid, extra: o.extra }));
+}
+/** The refusal hostGuard's answer becomes (kind unsafe_project; the name in its params, never a path). */
+export const unsafeError = (u: UnsafeProject): GhError =>
+  new GhError("unsafe_project", `refused: project "${u.project}" holds ${u.what}; gh is not run while it is a project`, { project: u.project, what: u.what });
+
+/** gh's config folder as gh finds it in its environment: GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else ~/.config/gh. */
+export function ghConfigDir(env: Record<string, string | undefined>): string | undefined {
+  return abs(env.GH_CONFIG_DIR) ?? (abs(env.XDG_CONFIG_HOME) ? join(env.XDG_CONFIG_HOME!, "gh") : abs(env.HOME) ? join(env.HOME!, ".config", "gh") : undefined);
+}
+/** The most of gh's config.yml / hosts.yml read (a bigger one is refused). */
+const CONFIG_MAX = 256 * 1024;
+/**
+ * Whether gh's config (config.yml, hosts.yml in `dir`) could send gh's requests to a socket: "config.yml" /
+ * "hosts.yml" (which file), undefined when neither does. Refused: `unix_socket` anywhere (any case, any indent, a
+ * comment too), a backslash (a YAML escape could spell the key), a NUL or a UTF-16 byte order mark, a file that is not a
+ * regular one or is over CONFIG_MAX, one that cannot be read; a missing file is fine. Never logged or shown (hosts.yml
+ * may hold the token).
+ */
+export function ghConfigUnsafe(dir: string | undefined): string | undefined {
+  if (!dir) return undefined;
+  for (const name of ["config.yml", "hosts.yml"]) {
+    let fd: number;
+    try { fd = openSync(join(dir, name), fsc.O_RDONLY | fsc.O_NONBLOCK); } // (a FIFO planted there never blocks the server)
+    catch (e: any) { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") continue; return name; }
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.size > CONFIG_MAX) return name;
+      const buf = Buffer.alloc(CONFIG_MAX + 1);
+      let n = 0;
+      for (let got = 0; n <= CONFIG_MAX && (got = readSync(fd, buf, n, CONFIG_MAX + 1 - n, null)) > 0;) n += got;
+      if (n > CONFIG_MAX) return name;
+      const b = buf.subarray(0, n);
+      if (b.includes(0) || (b[0] === 0xfe && b[1] === 0xff) || (b[0] === 0xff && b[1] === 0xfe)) return name;
+      const text = b.toString("latin1");
+      if (/unix_socket/i.test(text) || text.includes("\\")) return name;
+    } catch { return name; } finally { try { closeSync(fd); } catch {} }
+  }
+  return undefined;
+}
+/** A file as the runner pins it when it starts (its realpath, device, inode, size, mtime, ctime); undefined: none there. */
+export function fileIdentity(path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  try { const r = realpathSync(path), s = statSync(r); return [r, s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs].join("\0"); } catch { return undefined; }
 }
 
 /** One line of what gh said on stderr: masked, at most 300 characters. */
@@ -247,6 +407,12 @@ export type GhRunnerOptions = {
   path: string | undefined;
   /** The empty folder gh runs in ($PIAYN_HOME/data/run/gh): made 700 when needed. */
   cwd: string;
+  /** $PIAYN_HOME and the registered projects (read at each call): the unsafe-project guard (hostGuard, Stage 3.4z). */
+  home: string;
+  projects: () => readonly GuardedProject[];
+  /** The server's environment for the guard's folders (default process.env; gh's own env is read too). */
+  hostEnv?: Record<string, string | undefined>;
+  uid?: number;
   env?: Record<string, string>;
   log?: (line: string) => void;
   perHour?: number;
@@ -258,6 +424,30 @@ export type GhRunnerOptions = {
 export function createGhRunner(o: GhRunnerOptions): Gh {
   const env = o.env ?? ghEnv();
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (env[k]) registerSecret(env[k], `${k} (gh)`);
+  const unsafe = hostGuard({ home: o.home, projects: o.projects, envs: [env, o.hostEnv ?? process.env], binaries: () => [o.path], uid: o.uid ?? process.getuid?.(),
+    extra: [{ path: o.cwd, what: "gh's working folder" }] });
+  /** gh's file as the server started with it (a gh replaced since is never run: restart the server after checking it). */
+  const pinned = fileIdentity(o.path);
+  /** A project that held gh's own folder: gh stays off until the server restarts (that gh cannot be checked). */
+  let heldGh: UnsafeProject | undefined;
+  /** What refused last ("" once a call passes): logged once each, the project by name only, never a path or the config. */
+  let refusedFor = "";
+  const refuse = (key: string, line: string, e: GhError): never => {
+    if (refusedFor !== key) { refusedFor = key; o.log?.(line); }
+    throw e;
+  };
+  /** Everything that keeps gh from running now: before the budget, and again once the call has its slot. */
+  const check = () => {
+    const u = heldGh ?? unsafe();
+    if (u) {
+      if (u.what === "gh's folder") heldGh = u;
+      refuse(`project:${u.project}`, `gh: not run while project "${u.project}" holds ${u.what} (remove that project, then check gh's config.yml, hosts.yml and the gh binary${u.what === "gh's folder" ? "; gh stays off until the server restarts" : ""})`, unsafeError(u));
+    }
+    if (o.path && fileIdentity(o.path) !== pinned) refuse("changed", "gh: not run: gh's file changed since the server started (check it, then restart the server)", new GhError("changed", "refused: gh's file changed since the server started; restart the server"));
+    const bad = ghConfigUnsafe(ghConfigDir(env));
+    if (bad) refuse(`config:${bad}`, `gh: not run: gh's ${bad} sets http_unix_socket (or cannot be checked): remove that line`, new GhError("unsafe_config", `refused: gh's ${bad} sets http_unix_socket (or cannot be checked)`));
+    if (refusedFor) { refusedFor = ""; o.log?.("gh: runs again (no project holds what gh depends on; gh's config and file checked)"); }
+  };
   const perHour = o.perHour ?? GH_CALLS_PER_HOUR, limit = o.concurrency ?? GH_CONCURRENCY, now = o.now ?? Date.now;
   const calls: number[] = [];
   let running = 0;
@@ -277,6 +467,8 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
   const give = () => { running--; waiting.shift()?.(); };
   return async (args, signal) => {
     if (!allowedGhArgs(args)) throw new GhError("failed", "refused: not an allowed gh call");
+    // before the budget and any spawn: no gh while a project holds what it depends on (Stage 3.4z)
+    check();
     if (!o.path) throw new GhError("missing", "gh is not installed for the server (or PIAYN_GH is not an executable file)");
     signal?.throwIfAborted();
     const t = now();
@@ -285,8 +477,16 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
     calls.push(t);
     await take(signal);
     try {
+      // again now that it has its slot: the project list (or gh's config) may have changed while it waited; a refusal
+      // gives this call's budget back
+      try { check(); } catch (e) { const i = calls.indexOf(t); if (i >= 0) calls.splice(i, 1); throw e; }
       if (!told) { told = true; o.log?.(`gh: ${o.path}`); }
-      try { mkdirSync(o.cwd, { recursive: true, mode: 0o700 }); chmodSync(o.cwd, 0o700); } catch {}
+      try { mkdirSync(o.cwd, { recursive: true, mode: 0o700 }); } catch {}
+      // never through a link (a chmod or a cwd that follows one into somebody's folder)
+      let own = false;
+      try { own = lstatSync(o.cwd).isDirectory(); } catch {}
+      if (!own) throw new GhError("failed", "refused: gh's working folder is not a folder of the server's own");
+      try { chmodSync(o.cwd, 0o700); } catch {}
       const isLog = args[0] === "run";
       let p: ReturnType<typeof Bun.spawn>;
       try { p = Bun.spawn([o.path, ...args], { cwd: o.cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }

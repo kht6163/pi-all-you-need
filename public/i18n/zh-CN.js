@@ -784,6 +784,9 @@
     "err.prw_gh_busy": "GitHub 繁忙,或每小时的 gh 调用额度已用完。请稍后再试。",
     "err.prw_gh_failed": "无法询问 GitHub。请稍后再试。",
     "err.prw_unavailable": "PR 监视尚未就绪。请稍后再试。",
+    "err.gh_unsafe_project": "项目“{project}”的文件夹包含服务器或 gh 使用的文件,因此不会运行 gh。请将该项目从列表中移除(文件夹不会被删除),然后检查 gh 的 config.yml、hosts.yml 和 gh 程序。如果该项目包含 gh 自身所在的文件夹,在服务器重启之前不会运行 gh。",
+    "err.gh_unsafe_config": "gh 的 config.yml 或 hosts.yml 设置了 http_unix_socket(或无法检查),因此不会运行 gh。请删除该设置。",
+    "err.gh_changed": "服务器启动后 gh 程序发生了变化,因此不会运行 gh。请检查后重启服务器。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

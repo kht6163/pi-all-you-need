@@ -783,6 +783,9 @@
     "err.prw_gh_busy": "GitHub が混み合っているか、1 時間あたりの gh 呼び出し上限に達しました。後でもう一度お試しください。",
     "err.prw_gh_failed": "GitHub に問い合わせできませんでした。後でもう一度お試しください。",
     "err.prw_unavailable": "PR 監視はまだ準備できていません。少ししてからもう一度お試しください。",
+    "err.gh_unsafe_project": "プロジェクト「{project}」のフォルダーにサーバーや gh が使うファイルが含まれているため、gh を実行しません。そのプロジェクトを一覧から外し(フォルダーは削除されません)、gh の config.yml、hosts.yml と gh 本体を確認してください。gh 自体のフォルダーを含むプロジェクトだった場合、サーバーを再起動するまで gh は実行されません。",
+    "err.gh_unsafe_config": "gh の config.yml または hosts.yml に http_unix_socket が設定されている(または確認できない)ため、gh を実行しません。その設定を削除してください。",
+    "err.gh_changed": "サーバーの起動後に gh 本体が変更されたため、gh を実行しません。確認してからサーバーを再起動してください。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

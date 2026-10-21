@@ -20,12 +20,12 @@
 // tests/pr-watch-http.test.ts runs it over HTTP with the fake gh script (tests/fixtures/fake-gh).
 // Run: bun test tests/pr-watch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { attribute, clip, oneLine, quoted, unfence } from "../src/fence.ts";
-import { allowedGhArgs, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghPath, isBranch, LOGIN, parsePr, parseRepo, sameRepo, type Gh } from "../src/github.ts";
+import { allowedGhArgs, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghPath, holds, isBranch, LOGIN, parsePr, parseRepo, sameRepo, sensitiveHostPaths, unsafeError, unsafeProject, type Gh, type GuardedProject } from "../src/github.ts";
 import { SessionFailed, StorageRequestError } from "@earendil-works/pi-durable";
 import { maskAll, registerSecret } from "../src/mask.ts";
 import {
@@ -136,36 +136,38 @@ describe("the read-only allowlist and the runner", () => {
     const ok = script("ok", `echo "$PWD" > ${JSON.stringify(marker)}; printf '%s' '{"full_name":"o/n"}'`);
     const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
     const cwd = join(dir, "run", "gh");
-    let gh = createGhRunner({ path: ok, cwd, env });
+    // (no project: the unsafe-project guard passes; Stage 3.4z's own test below)
+    const G = { home: join(dir, "home"), projects: () => [], hostEnv: {} };
+    let gh = createGhRunner({ path: ok, cwd, env, ...G });
     expect(await gh(["pr", "merge", "7"]).catch((e) => `${e.kind}: ${e.message}`)).toBe("failed: refused: not an allowed gh call");
     expect(await Bun.file(marker).exists()).toBe(false); // never started
     expect(await gh(ghArgs.repo("o/n"))).toBe('{"full_name":"o/n"}');
     expect((await Bun.file(marker).text()).trim()).toBe(cwd); // in the empty folder made for it
-    expect(await createGhRunner({ path: undefined, cwd, env })(ghArgs.viewer()).catch((e) => e.kind)).toBe("missing");
-    expect(await createGhRunner({ path: join(dir, "nope"), cwd, env })(ghArgs.viewer()).catch((e) => e.kind)).toBe("missing");
+    expect(await createGhRunner({ path: undefined, cwd, env, ...G })(ghArgs.viewer()).catch((e) => e.kind)).toBe("missing");
+    expect(await createGhRunner({ path: join(dir, "nope"), cwd, env, ...G })(ghArgs.viewer()).catch((e) => e.kind)).toBe("missing");
     // gh found once: PIAYN_GH (an absolute executable file) or the server's PATH, absolute entries only
     script("gh", "exit 0");
     expect([ghPath({ PIAYN_GH: ok }), ghPath({ PIAYN_GH: "relative/gh" }), ghPath({ PIAYN_GH: join(dir, "nope") }), ghPath({ PATH: dir }), ghPath({ PATH: `.:${dir}` }), ghPath({ PATH: "." })])
       .toEqual([ok, undefined, undefined, join(dir, "gh"), join(dir, "gh"), undefined]);
-    gh = createGhRunner({ path: script("out", `echo "first line" >&2; echo "HTTP 401: Bad credentials ${TOKEN}" >&2; exit 1`), cwd, env });
+    gh = createGhRunner({ path: script("out", `echo "first line" >&2; echo "HTTP 401: Bad credentials ${TOKEN}" >&2; exit 1`), cwd, env, ...G });
     const e1: any = await gh(ghArgs.viewer()).catch((e) => e);
     expect([e1.kind, e1.message]).toEqual(["signed_out", "HTTP 401: Bad credentials [REDACTED]"]);
-    gh = createGhRunner({ path: script("big", `head -c 5000000 /dev/zero | tr '\\0' 'x'`), cwd, env });
+    gh = createGhRunner({ path: script("big", `head -c 5000000 /dev/zero | tr '\\0' 'x'`), cwd, env, ...G });
     expect(await gh(ghArgs.viewer()).catch((e) => e.message)).toBe("gh's answer was too large");
     // a job log keeps its end
-    gh = createGhRunner({ path: script("log", `head -c 9000000 /dev/zero | tr '\\0' 'x'; printf 'THE END'`), cwd, env });
+    gh = createGhRunner({ path: script("log", `head -c 9000000 /dev/zero | tr '\\0' 'x'; printf 'THE END'`), cwd, env, ...G });
     const log = await gh(ghArgs.jobLog("o/n", "1"));
     expect([log.length, log.endsWith("THE END")]).toEqual([8 * 1024 * 1024, true]);
     // the hourly budget
     let now = 1000;
-    gh = createGhRunner({ path: ok, cwd, env, perHour: 2, now: () => now });
+    gh = createGhRunner({ path: ok, cwd, env, ...G, perHour: 2, now: () => now });
     await gh(ghArgs.viewer()); await gh(ghArgs.viewer());
     expect(await gh(ghArgs.viewer()).catch((e) => e.kind)).toBe("budget");
     now += 3_600_001;
     expect(await gh(ghArgs.viewer())).toContain("full_name");
     // two at a time; an abort kills the one running
     const slow = script("slow", `echo start >> ${JSON.stringify(join(dir, "starts"))}; sleep 5; echo done`);
-    gh = createGhRunner({ path: slow, cwd, env });
+    gh = createGhRunner({ path: slow, cwd, env, ...G });
     const ac = new AbortController();
     const runs = [gh(ghArgs.viewer(), ac.signal), gh(ghArgs.viewer(), ac.signal), gh(ghArgs.viewer(), ac.signal)].map((p) => p.catch((e) => `x:${e?.name ?? e}`));
     await until(async () => (await Bun.file(join(dir, "starts")).exists()) && (await Bun.file(join(dir, "starts")).text()).split("\n").filter(Boolean).length === 2, 3000, "two started");
@@ -176,6 +178,155 @@ describe("the read-only allowlist and the runner", () => {
     const out = await Promise.all(runs);
     expect([out.every((o) => String(o).startsWith("x:")), Date.now() - t0 < 2000]).toEqual([true, true]);
   }, 20_000);
+
+  test("Stage 3.4z: the unsafe-project guard: the folders, equals or holds (whole segments, links followed); a project inside PIAYN_HOME is fine; the runner refuses before the budget and any spawn and logs the name once", async () => {
+    const dir = join(tmp, "guard");
+    const home = join(dir, "piayn-home"), xdg = join(dir, "xdg"), cfg = join(xdg, "gh"), bin = join(dir, "bin"), links = join(dir, "links"), runUser = join(dir, "run-user"), tmuxTmp = join(dir, "tmuxtmp");
+    for (const d of [home, join(home, "workspace"), cfg, bin, links, runUser, join(dir, "elsewhere")]) mkdirSync(d, { recursive: true });
+    const ran = join(dir, "ran");
+    const ghBin = join(bin, "gh");
+    writeFileSync(ghBin, `#!/bin/bash\ntouch ${JSON.stringify(ran)}\nprintf x\n`);
+    chmodSync(ghBin, 0o755);
+    symlinkSync(ghBin, join(links, "gh")); // gh as a link: the link's folder and its target's both count
+    const env = { HOME: join(dir, "h"), XDG_CONFIG_HOME: xdg, XDG_RUNTIME_DIR: runUser, TMUX_TMPDIR: tmuxTmp, DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(dir, "bus", "sock")},guid=1`, TMUX: `${join(dir, "tmux-sock", "default")},123,0` };
+    const paths = sensitiveHostPaths({ home, envs: [env], binaries: [join(links, "gh"), undefined], uid: 4242 });
+    expect(paths.map((p) => `${p.what}: ${p.path}`).sort()).toEqual([
+      `PIAYN_HOME: ${home}`, `XDG_RUNTIME_DIR: ${runUser}`, `gh's config folder: ${cfg}`, `gh's folder: ${bin}`, `gh's folder: ${links}`, `the D-Bus socket's folder: ${join(dir, "bus")}`,
+      "tmux's socket folder: /tmp/tmux-4242", `tmux's socket folder: ${join(dir, "tmux-sock")}`, `tmux's socket folder: ${join(tmuxTmp, "tmux-4242")}`,
+    ].sort());
+    // gh's config folder as gh finds it: GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else ~/.config/gh; unset or relative values name nothing
+    const cfgOf = (e: Record<string, string>) => sensitiveHostPaths({ home, envs: [e], binaries: [] }).filter((p) => p.what === "gh's config folder").map((p) => p.path);
+    expect([cfgOf({ GH_CONFIG_DIR: "/c/gh", XDG_CONFIG_HOME: "/x", HOME: "/h" }), cfgOf({ XDG_CONFIG_HOME: "/x", HOME: "/h" }), cfgOf({ HOME: "/h" }), cfgOf({ GH_CONFIG_DIR: "rel", HOME: "" }), cfgOf({})])
+      .toEqual([["/c/gh"], ["/x/gh"], ["/h/.config/gh"], [], []]);
+    expect(sensitiveHostPaths({ home, envs: [{ HOME: "/h" }], binaries: [] }).map((p) => p.what)).toEqual(["PIAYN_HOME", "gh's config folder"]); // no XDG_RUNTIME_DIR: none
+    // equals or holds, by whole path segments
+    expect([holds("/tmp", "/tmp/tmux-1000"), holds("/", "/x"), holds("/x", "/x"), holds("/tmp/tmux-100", "/tmp/tmux-1000"), holds("/tmp/tmux-1000x", "/tmp/tmux-1000"), holds("/tmp/tmux-1000/a", "/tmp/tmux-1000")])
+      .toEqual([true, true, true, false, false, false]);
+    const P = (path: string, name = "") => ({ path, name });
+    expect([
+      unsafeProject([P(join(dir, "elsewhere"), "fine"), P(xdg, "dotfiles")], paths), // holds gh's config folder
+      unsafeProject([P(cfg, "gh-config")], paths), // is it
+      unsafeProject([P(dir)], paths), // holds them all: named after its folder (no name given)
+      unsafeProject([P(join(home, "workspace"), "legacy"), P(join(cfg, "sub"), "inside"), P(join(dir, "elsewhere"), "fine"), P("relative/x", "odd")], paths), // inside one is fine
+    ]).toEqual([{ project: "dotfiles", what: "gh's config folder" }, { project: "gh-config", what: "gh's config folder" }, { project: "guard", what: "PIAYN_HOME" }, undefined]);
+    // a project given as a link: its realpath counts; a name is one masked line
+    symlinkSync(dir, join(tmp, "guard-link"));
+    expect(unsafeProject([P(join(tmp, "guard-link"), `two\nlines ${TOKEN}`)], paths)).toEqual({ project: "two lines [REDACTED]", what: "PIAYN_HOME" });
+    // the shape of the production layout (a project in ~/project, PIAYN_HOME ~/.piayn, gh in /usr/bin): nothing trips;
+    // a project at $HOME, /tmp or / does
+    const prod = sensitiveHostPaths({ home: "/home/u/.piayn", envs: [{ HOME: "/home/u", XDG_RUNTIME_DIR: "/run/user/1000", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" }], binaries: ["/usr/bin/gh"], uid: 1000 });
+    expect([unsafeProject([P("/home/u/project/app"), P("/home/u/.piayn/workspace")], prod), unsafeProject([P("/home/u")], prod)?.what, unsafeProject([P("/tmp")], prod)?.what, unsafeProject([P("/")], prod)?.what])
+      .toEqual([undefined, "PIAYN_HOME", "tmux's socket folder", "PIAYN_HOME"]);
+
+    // the runner: the list read at each call; refused before the budget (one call an hour) and before any spawn
+    const logs: string[] = [];
+    let projects = [P(join(dir, "elsewhere"), "fine"), P(xdg, "dotfiles")];
+    const gh = createGhRunner({ path: join(links, "gh"), cwd: join(dir, "cwd"), env: { PATH: "/usr/bin:/bin", XDG_CONFIG_HOME: xdg }, home, projects: () => projects, hostEnv: {}, uid: 4242, perHour: 1, log: (l) => logs.push(l) });
+    const e: any = await gh(ghArgs.viewer()).catch((x) => x);
+    expect([e instanceof GhError, e.kind, e.params]).toEqual([true, "unsafe_project", { project: "dotfiles", what: "gh's config folder" }]);
+    expect((await gh(ghArgs.repo("o/n")).catch((x) => x)).kind).toBe("unsafe_project");
+    expect(await Bun.file(ran).exists()).toBe(false);
+    expect(logs).toEqual([`gh: not run while project "dotfiles" holds gh's config folder (remove that project, then check gh's config.yml, hosts.yml and the gh binary)`]); // once, the name only
+    projects = [P(join(dir, "elsewhere"), "fine")];
+    expect(await gh(ghArgs.viewer())).toBe("x");
+    expect([await Bun.file(ran).exists(), logs.slice(1, 2)]).toEqual([true, ["gh: runs again (no project holds what gh depends on; gh's config and file checked)"]]);
+    expect(await gh(ghArgs.viewer()).catch((x) => x.kind)).toBe("budget"); // (the refusals took none of it)
+    // gh itself in a project (a gh the agent could replace): refused
+    projects = [P(bin, "tools")];
+    expect((await gh(ghArgs.viewer()).catch((x) => x)).params).toEqual({ project: "tools", what: "gh's folder" });
+    expect(logs.filter((l) => l.includes("project")).join("\n")).not.toContain(dir);
+    // the refusal a person sees (src/pr-watch.ts refusalOf): 409 gh_unsafe_project {project}, no path
+    const r = refusalOf(unsafeError({ project: "dotfiles", what: "gh's config folder" }));
+    expect([r.status, r.code, r.params, r.message]).toEqual([409, "gh_unsafe_project", { project: "dotfiles" }, "gh is not run while project “dotfiles” holds the server's or gh's own files: remove that project from the list, then check gh's config.yml, hosts.yml and the gh binary"]);
+    // PIAYN_GH resolved with realpath
+    expect(ghPath({ PIAYN_GH: join(links, "gh") })).toBe(ghBin);
+  });
+
+  test("Stage 3.4z (review): a missing folder through its parents' links; gh's working folder; a call that waited for its slot checks again; gh's config with http_unix_socket; gh's file changed; a project that held gh's folder keeps gh off; a linked working folder", async () => {
+    mkdirSync(join(tmp, "guard2"), { recursive: true });
+    const dir = realpathSync(join(tmp, "guard2"));
+    const home = join(dir, "piayn-home"), proj = join(dir, "dotfiles"), h = join(dir, "h"), h2 = join(dir, "h2"), bin = join(dir, "bin"), cfg = join(dir, "ghcfg");
+    for (const d of [home, join(proj, "cfg"), join(proj, "x"), h, join(h2, ".config"), bin, cfg]) mkdirSync(d, { recursive: true });
+    const P = (path: string, name = ""): GuardedProject => ({ path, name });
+    // ~/.config a link into a project and ~/.config/gh not made yet (gh signed in through GH_TOKEN): the project holds it
+    symlinkSync(join(proj, "cfg"), join(h, ".config"));
+    const linked = sensitiveHostPaths({ home, envs: [{ HOME: h }], binaries: [] });
+    expect(linked.filter((p) => p.what === "gh's config folder").map((p) => p.path)).toEqual([join(h, ".config", "gh"), join(proj, "cfg", "gh")]);
+    expect(unsafeProject([P(proj, "dotfiles")], linked)).toEqual({ project: "dotfiles", what: "gh's config folder" });
+    // ~/.config/gh a link to a folder a project could still make: through its target
+    symlinkSync(join(proj, "x", "gh"), join(h2, ".config", "gh"));
+    expect(unsafeProject([P(proj, "dotfiles")], sensitiveHostPaths({ home, envs: [{ HOME: h2 }], binaries: [] }))).toEqual({ project: "dotfiles", what: "gh's config folder" });
+
+    const ghBin = join(bin, "gh"), starts = join(dir, "starts"), release = join(dir, "release");
+    writeFileSync(ghBin, `#!/bin/bash\necho x >> ${JSON.stringify(starts)}\nwhile [ ! -e ${JSON.stringify(release)} ]; do sleep 0.02; done\nprintf ok\n`);
+    chmodSync(ghBin, 0o755);
+    const ran = () => (existsSync(starts) ? readFileSync(starts, "utf8").split("\n").filter(Boolean).length : 0);
+    const logs: string[] = [];
+    let projects: GuardedProject[] = [];
+    const base = { path: ghBin, cwd: join(home, "data", "run", "gh"), env: { PATH: "/usr/bin:/bin", GH_CONFIG_DIR: cfg }, home, projects: () => projects, hostEnv: {}, uid: 4242, log: (l: string) => logs.push(l) };
+    // one at a time: the second call passed the first check and waits for the slot; a project holding gh's working
+    // folder ($PIAYN_HOME/data/run, inside PIAYN_HOME) is added meanwhile: it never spawns and gives its budget back
+    let gh = createGhRunner({ ...base, concurrency: 1, perHour: 2 });
+    const first = gh(ghArgs.viewer());
+    await until(() => ran() === 1, 3000, "the first started");
+    const second = gh(ghArgs.viewer()).catch((e) => e);
+    projects = [P(join(home, "data", "run"), "runs")];
+    writeFileSync(release, "");
+    expect(await first).toBe("ok");
+    const e2 = await second;
+    expect([e2.kind, e2.params, ran()]).toEqual(["unsafe_project", { project: "runs", what: "gh's working folder" }, 1]);
+    projects = [];
+    expect(await gh(ghArgs.viewer())).toBe("ok"); // (two an hour: the refused call took none)
+    expect(await gh(ghArgs.viewer()).catch((e) => e.kind)).toBe("budget");
+    expect(ran()).toBe(2);
+
+    // gh's config (config.yml, hosts.yml) that could send gh's requests to a socket: never run, whichever form
+    gh = createGhRunner(base);
+    const kinds: string[] = [];
+    for (const [file, body] of [["config.yml", "version: 1\ngit_protocol: https\nhttp_unix_socket: /x/s.sock\n"], ["hosts.yml", "github.com:\n    user: u\n    http_unix_socket: /x/s.sock\n"],
+      ["hosts.yml", 'github.com:\n    "http\\x5funix_socket": /x/s.sock\n'], ["hosts.yml", "github.com: {HTTP_UNIX_SOCKET: /x/s.sock}\n"], ["config.yml", "a: 1\n".repeat(60_000)]] as const) {
+      writeFileSync(join(cfg, file), body);
+      kinds.push((await gh(ghArgs.viewer()).catch((e) => e)).kind);
+      rmSync(join(cfg, file));
+    }
+    // a FIFO in its place: refused, the server not held up
+    Bun.spawnSync(["mkfifo", join(cfg, "config.yml")]);
+    kinds.push((await gh(ghArgs.viewer()).catch((e) => e)).kind);
+    rmSync(join(cfg, "config.yml"));
+    expect([kinds, ran()]).toEqual([["unsafe_config", "unsafe_config", "unsafe_config", "unsafe_config", "unsafe_config", "unsafe_config"], 2]);
+    writeFileSync(join(cfg, "hosts.yml"), "github.com:\n    user: u\n    git_protocol: https\n");
+    expect(await gh(ghArgs.viewer())).toBe("ok");
+    // gh's file changed after the runner (the server) started: never run; a restart pins it as it is then
+    writeFileSync(ghBin, readFileSync(ghBin, "utf8") + "# changed\n");
+    expect([(await gh(ghArgs.viewer()).catch((e) => e)).kind, ran()]).toEqual(["changed", 3]);
+    gh = createGhRunner(base);
+    expect(await gh(ghArgs.viewer())).toBe("ok");
+    // a project that held gh's own folder: gh stays off until the server restarts, the project removed or not
+    projects = [P(bin, "tools")];
+    const e5 = await gh(ghArgs.viewer()).catch((e) => e);
+    projects = [];
+    const e6 = await gh(ghArgs.viewer()).catch((e) => e);
+    expect([e5.params, e6.params, ran()]).toEqual([{ project: "tools", what: "gh's folder" }, { project: "tools", what: "gh's folder" }, 4]);
+    expect(refusalOf(e6).message).toEndWith("then check gh's config.yml, hosts.yml and the gh binary (gh stays off until the server restarts)");
+    expect([refusalOf(new GhError("unsafe_config", "x")), refusalOf(new GhError("changed", "x"))].map((r) => `${r.status} ${r.code}`)).toEqual(["409 gh_unsafe_config", "409 gh_changed"]);
+    // gh's working folder a link (into somebody's folder): refused, nothing chmod-ed through it
+    const other = join(dir, "other");
+    mkdirSync(other);
+    chmodSync(other, 0o755);
+    symlinkSync(other, join(dir, "cwd-link"));
+    const e7 = await createGhRunner({ ...base, cwd: join(dir, "cwd-link") })(ghArgs.viewer()).catch((e) => e);
+    expect([e7.kind, e7.message, statSync(other).mode & 0o777, ran()]).toEqual(["failed", "refused: gh's working folder is not a folder of the server's own", 0o755, 4]);
+    // logged once each, never a path or what gh's config says
+    expect(logs.filter((l) => l.startsWith("gh: not run"))).toEqual([
+      `gh: not run while project "runs" holds gh's working folder (remove that project, then check gh's config.yml, hosts.yml and the gh binary)`,
+      "gh: not run: gh's config.yml sets http_unix_socket (or cannot be checked): remove that line",
+      "gh: not run: gh's hosts.yml sets http_unix_socket (or cannot be checked): remove that line",
+      "gh: not run: gh's config.yml sets http_unix_socket (or cannot be checked): remove that line",
+      "gh: not run: gh's file changed since the server started (check it, then restart the server)",
+      `gh: not run while project "tools" holds gh's folder (remove that project, then check gh's config.yml, hosts.yml and the gh binary; gh stays off until the server restarts)`,
+    ]);
+    expect(logs.filter((l) => !l.startsWith(`gh: ${ghBin}`)).join("\n")).not.toMatch(new RegExp(`${dir}|s\\.sock`)); // (the runner names gh's own file once)
+  });
 });
 
 describe("what GitHub says, read", () => {
@@ -558,6 +709,11 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await until(() => looks(repo, 4) >= n0 + 3, 10_000, "looks while rate limited");
     expect(logs.filter((l) => l.includes(`PR watch ${repo}#4 waits`))).toEqual([`session ${c.id}: PR watch ${repo}#4 waits (prw_gh_busy: GitHub said rate limited)`]);
     expect(logs.join("\n")).not.toContain("XYZZY");
+    // Stage 3.4z: a look the unsafe-project guard refuses is a failed look, its note naming the project
+    fake.fail.set(repo, unsafeError({ project: "dotfiles", what: "gh's config folder" }));
+    await until(async () => ((await watch(c))?.errors ?? 0) >= 1, 10_000, "an unsafe look");
+    expect([(await watch(c))?.status, (await watch(c))?.note]).toEqual(["watching", "gh is not run while project “dotfiles” holds the server's or gh's own files: remove that project from the list, then check gh's config.yml, hosts.yml and the gh binary"]);
+    expect(logs.filter((l) => l.includes(`PR watch ${repo}#4 look failed (1)`))).toEqual([`session ${c.id}: PR watch ${repo}#4 look failed (1): gh is not run while project “dotfiles” holds the server's or gh's own files: remove that project from the list, then check gh's config.yml, hosts.yml and the gh binary`]);
     fake.fail.set(repo, new GhError("failed", `boom ${TOKEN}`));
     await until(async () => ((await watch(c))?.errors ?? 0) >= 3, 10_000, "three failures");
     const w = (await watch(c))!;
@@ -684,6 +840,11 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect(await code(start(await session("o/n8"), "1"))).toBe("503 prw_gh_signed_out");
     fake.fail.set("o/n8", new GhError("missing", "no gh"));
     expect(await code(start(await session("o/n8"), "1"))).toBe("503 prw_gh_missing");
+    // Stage 3.4z: a registered project holds what gh depends on: 409 gh_unsafe_project {project}, logged with the name only
+    fake.fail.set("o/n8", unsafeError({ project: "dotfiles", what: "gh's config folder" }));
+    const unsafe = await session("o/n8");
+    expect(await code(start(unsafe, "1"))).toBe(`409 gh_unsafe_project {"project":"dotfiles"}`);
+    expect(logs.at(-1)).toBe(`session ${unsafe.id}: PR watch start refused (gh_unsafe_project: project “dotfiles”)`);
     // busy (the hourly budget, GitHub's rate limit): refused, and logged with ids and the reason only (Stage 3.3n)
     for (const [kind, said] of [["budget", "the gh call budget is used up"], ["rate_limited", "GitHub said rate limited"]] as const) {
       fake.fail.set("o/n8", new GhError(kind, "gh said XYZZY"));
@@ -716,6 +877,10 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     };
     expect(await tool({ action: "status" })).toBe("No PR is watched in this session.");
     expect(await tool({ action: "start", pr: "https://github.com/o/n9/pull/6" })).toContain("(prw_bad_pr)");
+    // Stage 3.4z: refused while a project holds what gh depends on (the name and the code)
+    fake.fail.set(repo, unsafeError({ project: "dotfiles", what: "gh's config folder" }));
+    expect(await tool({ action: "start" })).toBe("Could not start the watch: gh is not run while project “dotfiles” holds the server's or gh's own files: remove that project from the list, then check gh's config.yml, hosts.yml and the gh binary (gh_unsafe_project).");
+    fake.fail.delete(repo);
     expect(await tool({ action: "start" })).toBe(`Watching PR #6 “Fix the parser” (https://github.com/${repo}/pull/6). Messages starting "${PR_WATCH_PREFIX}" will come while you are idle; at most ${MAX_SENT}.`);
     expect((await watch(c))?.by).toBe("agent");
     await until(async () => (await watch(c))?.checks === "passed", 10_000, "look");

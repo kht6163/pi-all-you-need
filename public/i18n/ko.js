@@ -805,6 +805,9 @@
     "err.prw_gh_busy": "GitHub가 바쁘거나 시간당 gh 호출 한도를 다 썼어요. 나중에 다시 해 주세요.",
     "err.prw_gh_failed": "GitHub에 물어보지 못했어요. 나중에 다시 해 주세요.",
     "err.prw_unavailable": "PR 감시가 아직 준비되지 않았어요. 잠시 뒤에 다시 해 주세요.",
+    "err.gh_unsafe_project": "프로젝트 “{project}”의 폴더에 서버나 gh가 쓰는 파일이 들어 있어서 gh를 실행하지 않아요. 그 프로젝트를 목록에서 빼고(폴더는 지워지지 않아요) gh의 config.yml, hosts.yml과 gh 프로그램을 확인해 주세요. gh 자신의 폴더를 담은 프로젝트였다면 서버를 다시 시작할 때까지 gh를 실행하지 않아요.",
+    "err.gh_unsafe_config": "gh의 config.yml이나 hosts.yml에 http_unix_socket이 있어서(또는 확인할 수 없어서) gh를 실행하지 않아요. 그 설정을 지워 주세요.",
+    "err.gh_changed": "서버가 시작된 뒤 gh 프로그램이 바뀌어서 gh를 실행하지 않아요. 확인한 뒤 서버를 다시 시작해 주세요.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

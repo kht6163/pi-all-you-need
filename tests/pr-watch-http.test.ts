@@ -11,6 +11,9 @@
 // - refusals: another repository, a closed PR, gh's account without push, a bad body, PiP's conversation (409
 //   project_unavailable, no gh run; Stage 3.3l); DELETE stops (a note) and
 //   dismisses; a deleted session's watch ends; gh's own words on a failure in the log only;
+// - Stage 3.4z: a second project holding the fake gh's config folder: no gh run for any session (a start 409
+//   gh_unsafe_project {project}, a running watch's look fails with the project's name), removed: gh runs again; gh's
+//   config left with an http_unix_socket: 409 gh_unsafe_config, no gh run;
 // - a test server without a gh of its own (helpers NO_GH): prw_gh_missing, no gh run.
 // Run: bun test tests/pr-watch-http.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -204,6 +207,40 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     }
     expect(calls().length).toBe(ran);
     expect((await c.get(`/api/sessions/${pip}/watch`)).j).toEqual({ ok: true, enabled: true, maxSent: expect.any(Number) });
+  }, 30_000);
+
+  test("Stage 3.4z: a second project holding gh's config folder: no gh is run for any session (a running watch's looks fail with its name, a start is 409 gh_unsafe_project {project}); removed: gh runs again", async () => {
+    const id = await mk(), other = await mk();
+    expect((await c.post(`/api/sessions/${id}/watch`, {})).status).toBe(201);
+    await until(async () => (await state(id)).prWatch?.checks === "passed", 10_000, "a look");
+    // the attack's shape: a project whose sandboxed agent could write gh's config (an http_unix_socket of its own)
+    const q = await c.post("/api/projects", { path: cfg, name: "dotfiles" });
+    expect(q.status).toBe(201);
+    const qid = String(q.j.project?.id ?? q.j.id);
+    const note = "gh is not run while project “dotfiles” holds the server's or gh's own files: remove that project from the list, then check gh's config.yml, hosts.yml and the gh binary";
+    await until(async () => (await state(id)).prWatch?.note === note, 10_000, "a refused look");
+    const ran = calls().length;
+    const r = await c.post(`/api/sessions/${other}/watch`, { pr: "7" });
+    expect(r).toMatchObject({ status: 409, j: { code: "gh_unsafe_project", params: { project: "dotfiles" }, error: note } });
+    expect((await state(id)).prWatch).toMatchObject({ status: "watching", note });
+    await Bun.sleep(300); // (a negative check: several look intervals of PIAYN_PRWATCH_MS, no gh may run)
+    expect(calls().length).toBe(ran);
+    const lines = s.log().split("\n").filter((l) => l.includes("dotfiles"));
+    expect(lines.some((l) => l.includes(`gh: not run while project "dotfiles" holds gh's config folder`))).toBe(true);
+    expect(lines.some((l) => l.includes(`session ${other}: PR watch start refused (gh_unsafe_project: project “dotfiles”)`))).toBe(true);
+    expect(lines.join("\n")).not.toContain(cfg);
+    // the list is read at each call: the project removed, gh runs again
+    expect((await c.post(`/api/projects/${qid}/remove`, {})).status).toBe(200);
+    expect((await c.post(`/api/sessions/${other}/watch`, { pr: "7" })).status).toBe(201);
+    expect(calls().length).toBeGreaterThan(ran);
+    for (const x of [id, other]) expect((await del(`/api/sessions/${x}/watch`)).j).toMatchObject({ ok: true, stopped: true });
+    // what such a project could leave behind (the review of 3.4z): gh's config with an http_unix_socket — no gh is run
+    writeFileSync(join(cfg, "config.yml"), "http_unix_socket: /nowhere/s.sock\n");
+    try {
+      const before = calls().length;
+      expect(await c.post(`/api/sessions/${await mk()}/watch`, { pr: "7" })).toMatchObject({ status: 409, j: { code: "gh_unsafe_config" } });
+      expect([calls().length, s.log().includes("/nowhere")]).toEqual([before, false]);
+    } finally { rmSync(join(cfg, "config.yml"), { force: true }); }
   }, 30_000);
 
   test("a test server without a gh of its own (tests/helpers/server.ts NO_GH) never runs one: prw_gh_missing", async () => {
