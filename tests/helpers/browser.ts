@@ -43,8 +43,12 @@ export type Page = {
   eval: <T = any>(expr: string) => Promise<T>;
   /** Polls `expr` every 15 ms until it is truthy; rejects with `what` after `ms`. */
   until: (expr: string, what: string, ms?: number) => Promise<void>;
-  /** A real key press (keyDown + keyUp) on the focused element. */
-  key: (key: string, code: string, keyCode: number) => Promise<void>;
+  /**
+   * A real key press (keyDown + keyUp) on the focused element. `text` (Stage 3.5x) is what the keyDown types: "a" types
+   * a letter, "\r" with Enter makes an <input> submit its form. Without it no character goes in and no keypress fires;
+   * only keydown / keyup handlers see the press (enough for the app's Escape / Enter / arrow handlers).
+   */
+  key: (key: string, code: string, keyCode: number, text?: string) => Promise<void>;
   /** Uncaught exceptions, console.error / console.assert calls and error log entries (failed loads, CSP) so far. */
   errors: string[];
 };
@@ -140,8 +144,8 @@ function connect(ws: WebSocket): Page {
         await Bun.sleep(15);
       }
     },
-    async key(key, code, keyCode) {
-      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode });
+    async key(key, code, keyCode, text) {
+      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, ...(type === "keyDown" && text !== undefined ? { text } : {}) });
     },
   };
 }

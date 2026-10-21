@@ -7,7 +7,8 @@
 // ordered-subsequence check for append-only lists); the HTTP client, waitReply / runTools and piaynCli (Stage 3.0q); the
 // browser e2e step modules tests/e2e.d/*.ts and their loader (Stage 3.3b: their shape is checked here, without Chrome,
 // and the scans below read them too); withLocale (Stage 3.3k: the one way a test switches the shared i18n locale, so a
-// serial `bun test` gets every file's locale back); sseState (Stage 3.5u: an open /events stream and its waits).
+// serial `bun test` gets every file's locale back); sseState (Stage 3.5u: an open /events stream and its waits); fnBody
+// on a one-line function and Page.key's typed text (Stage 3.5x: the one test here that starts Chrome, skipped without it).
 // Run:
 //   bun test tests/helpers.test.ts
 import { describe, expect, test } from "bun:test";
@@ -20,8 +21,8 @@ import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { findChrome, snapWrapped } from "./helpers/browser.ts";
-import { E2E_DIR, E2E_MODULE_NAME, e2eServerEnv, loadE2ESteps } from "./helpers/e2e.ts";
+import { findChrome, launchBrowser, snapWrapped } from "./helpers/browser.ts";
+import { E2E_DIR, E2E_MODULE_NAME, E2E_STEP_MS, e2eServerEnv, loadE2ESteps } from "./helpers/e2e.ts";
 
 cleanEnv();
 
@@ -109,6 +110,20 @@ describe("source", () => {
     expect(() => fnBody("function e() {\n  f();\n}", "e")).toThrow("no closing brace"); // no "\n}\n" after it
     expect(() => fnBody("x = {\n  inner: function g() {\n  },\n};\n", "g")).toThrow("no closing brace"); // indented
     expect(fnBody(appSource(), "relocalize")).toStartWith("function relocalize(");
+  });
+
+  test("fnBody (Stage 3.5x): a function that closes on its own line is that line alone; a line that does not balance takes the column-0 cut", () => {
+    const src = "function one(x) { return x; }\nfunction many() {\n  more();\n}\n";
+    expect(fnBody(src, "one")).toBe("function one(x) { return x;"); // not the whole of many() after it
+    expect(fnBody(src, "many")).toBe("function many() {\n  more();");
+    for (const tail of ["", ";", " // why", "; // why {"]) // a ";" and/or a comment after the brace (braces in it do not count)
+      expect([tail, fnBody(`async function t({ a }) { if (a) { b(); } }${tail}\nfunction z() {\n}\n`, "t")]).toEqual([tail, "async function t({ a }) { if (a) { b(); }"]);
+    expect(fnBody("function u() { if (a) { b(); }\n  c();\n}\n", "u")).toBe("function u() { if (a) { b(); }\n  c();"); // opens a block it closes later
+    expect(fnBody('function s() { return "}"; }\n  d();\n}\n', "s")).toBe('function s() { return "}"; }\n  d();'); // a brace in a string: unbalanced, the old cut
+    expect(fnBody("function v() { w(); } x();\n}\n", "v")).toBe("function v() { w(); } x();"); // code after the brace: the old cut
+    expect(fnBody("function e() { f(); }", "e")).toBe("function e() { f();"); // at the end of the source
+    const fn = new Function(`${fnBody(src, "one")}\n}\nreturn one(7);`); // the harness shape: body + "\n}\n" is the function
+    expect(fn()).toBe(7);
   });
 
   test("between: from the first start to the next end (default the closing brace at column 0); a missing start or end throws", () => {
@@ -335,6 +350,25 @@ describe("browser (Stage 3.0g)", () => {
     expect(snapWrapped(w("chromium", "\x7fELF..."))).toBe(false);
     expect(snapWrapped(join(dir, "missing"))).toBe(false);
   });
+
+  const chrome = findChrome();
+  test.skipIf(!chrome)("Page.key (Stage 3.5x): text is what the keyDown types (a letter; \"\\r\" with Enter submits an <input>'s form); without it only key handlers see the press", async () => {
+    const { page, close } = await launchBrowser(chrome!);
+    try {
+      await page.eval(`document.body.innerHTML = '<form><input id="in"></form>'; window.seen = []; document.forms[0].addEventListener("submit", (e) => { e.preventDefault(); seen.push("submit"); }); document.getElementById("in").addEventListener("keydown", (e) => seen.push(e.key)); document.getElementById("in").focus(); true`);
+      await page.key("a", "KeyA", 65);
+      expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["", "a"]); // seen, not typed
+      await page.key("a", "KeyA", 65, "a");
+      await page.key("Enter", "Enter", 13);
+      expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["a", "a,a,Enter"]); // no submit without text
+      await page.key("Enter", "Enter", 13, "\r");
+      await page.until(`seen.includes("submit")`, "the form's submit");
+      expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["a", "a,a,Enter,Enter,submit"]);
+      expect(page.errors).toEqual([]);
+    } finally {
+      await close();
+    }
+  }, E2E_STEP_MS); // launchBrowser waits up to 15 s for a cold start; bun's default 5 s would fail with a bare timeout
 });
 
 describe("browser e2e step modules (Stage 3.3b)", () => {

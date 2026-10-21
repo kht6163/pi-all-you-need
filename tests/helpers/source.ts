@@ -100,13 +100,25 @@ export const serverFeatureFiles = (): string[] => readdirSync(join(ROOT, "src", 
 export const serverSource = (): string => ["src/server.ts", ...serverFeatureFiles()].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");
 
 /**
- * The text of `function name(` (or `async function name(`) up to its closing "\n}\n" (a top-level function: the brace
- * at column 0). Throws when there is no such function, so a renamed function fails the test instead of checking "",
- * and when no closing brace follows (an indented function), so it never checks the whole rest of the file instead.
+ * The text of `function name(` (or `async function name(`) up to, not including, its closing brace. A function that
+ * opens and closes on its own line (Stage 3.5x: `function f(x) { return x; }`, maybe with a trailing `;` and/or
+ * `// comment`) is that line up to the `}` where its braces balance; any other function ends at the next "\n}\n" (a
+ * top-level function: the brace at column 0). Either way the text has no closing brace, so `${fnBody(...)}\n}\n` is
+ * the whole function. Throws when there is no such function, so a renamed function fails the test instead of checking
+ * "", and when a multi-line one has no closing brace after it (an indented function), so it never checks the whole rest
+ * of the file instead.
  */
 export function fnBody(src: string, name: string): string {
   const m = new RegExp(`(async )?function ${name.replace(/[$]/g, "\\$")}\\(`).exec(src);
   if (!m) throw new Error(`fnBody: no function ${name}( in the source`);
+  const eol = src.indexOf("\n", m.index);
+  const line = src.slice(m.index, eol < 0 ? src.length : eol);
+  // A one-line function: the first "}" on the line that balances the braces before it and is followed only by ";" and/or
+  // a comment. A line that never balances (it opens a block, or a brace sits in a string) takes the column-0 cut below.
+  for (let i = 0, depth = 0; i < line.length && depth >= 0; i++) {
+    if (line[i] === "{") depth++;
+    else if (line[i] === "}" && --depth === 0 && /^\s*;?\s*(\/\/.*)?$/.test(line.slice(i + 1))) return line.slice(0, i).trimEnd();
+  }
   const j = src.indexOf("\n}\n", m.index);
   if (j < 0) throw new Error(`fnBody: function ${name}( has no closing brace at column 0`);
   return src.slice(m.index, j);
