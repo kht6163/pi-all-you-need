@@ -17,6 +17,7 @@ function takeExtensions(body, event) {
   if (!extensionNewer(rev, extRev, event)) return false;
   if (rev) extRev = rev;
   extList = extServer = extensionRows(body);
+  if (!event && typeof spendFromExtList === "function") spendFromExtList(body); // the "spend" switch (Stage 3.5n; events reach spend.js itself)
   return true;
 }
 function setExtMsg(fn, kind) {

@@ -13,11 +13,27 @@
 // the daily limit (Set, the chip's daily scope, No limit) and the cache-read setting (Don't count, Count); at 390 px
 // the chip fits the header. A refused send (409) is not made from the page (tests/spend-limits.test.ts); the module
 // leaves no limit and cache reads counted (the defaults) behind.
+// Stage 3.5n: switched off, a reload on Settings > Extensions (where spend skips its own GET at the stream's open) takes
+// the switch from that tab's list, so the session menu's Usage entry stays hidden after Settings closes. A step that
+// turns the switch off puts it back in a finally that keeps the step's own failure the one reported, then checks it.
 import { expect } from "bun:test";
-import { freshSession, layers, menuActs, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, menuActs, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const visible = (id: string) => `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 let sid = "";
+/** POST /api/extensions for the "spend" switch (null: back to its default); the status. */
+const setSpend = async (ctx: E2ECtx, on: boolean | null) =>
+  (await fetch(`${ctx.fragSrv.base}/api/extensions`, { method: "POST", headers: { origin: ctx.fragSrv.base, "content-type": "application/json" }, body: JSON.stringify({ id: "spend", on }) })).status;
+/** The open session's menu (opened from its row's ⋯, closed with Esc): its entries' acts. */
+const spendMenu = async ({ page }: E2ECtx) => {
+  await page.until(`!!document.querySelector('#sessions .s-row.active .s-more')`, "the open session's row");
+  await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
+  await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the session menu");
+  const acts = await page.eval<string[]>(menuActs("session-menu"));
+  await page.key("Escape", "Escape", 27);
+  await page.until(`document.getElementById("session-menu").hidden && ${layers(0)}`, "the menu closed");
+  return acts;
+};
 
 export default [
   {
@@ -103,34 +119,51 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const set = async (on: boolean | null) => {
-        const r = await fetch(`${ctx.fragSrv.base}/api/extensions`, { method: "POST", headers: { origin: ctx.fragSrv.base, "content-type": "application/json" }, body: JSON.stringify({ id: "spend", on }) });
-        expect(r.status).toBe(200);
-      };
       const usage = `launcherItems().some((i) => i.label === PiaynI18n.t("spend.launcher"))`;
-      const menu = async () => {
-        await page.until(`!!document.querySelector('#sessions .s-row.active .s-more')`, "the open session's row");
-        await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
-        await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the session menu");
-        const acts = await page.eval<string[]>(menuActs("session-menu"));
-        await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("session-menu").hidden && ${layers(0)}`, "the menu closed");
-        return acts;
-      };
-      await set(false);
+      expect(await setSpend(ctx, false)).toBe(200);
+      let reset = 0;
       try {
         // a reload (the page loaded afresh): the stream's open reads the switch
         await freshSession(ctx);
         await page.until(`spendOn === false`, "the switch read at the stream's open");
-        expect((await menu()).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
+        expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
         expect(await page.eval<boolean>(usage)).toBe(false);
-      } finally { await set(null); }
+      } finally { reset = await setSpend(ctx, null).catch(() => 0); } // (a failure above stays the one reported)
+      expect(reset).toBe(200);
       // on again (the event): the entry and the launcher's line show at once
       await page.until(`spendOn === true`, "the switch on again");
-      expect((await menu()).filter((a) => a.startsWith("spend"))).toEqual(["spend"]);
+      expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend"]);
       expect(await page.eval<boolean>(usage)).toBe(true);
       const ext = ((await (await fetch(`${ctx.fragSrv.base}/api/extensions`)).json()) as any).extensions.find((e: any) => e.id === "spend");
       expect([ext.on, ext.set]).toEqual([true, false]);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "spend (Stage 3.5n): switched off, a reload on Settings > Extensions takes the switch from that tab's list; the menu's Usage entry stays hidden",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      expect(await setSpend(ctx, false)).toBe(200);
+      let reset = 0;
+      try {
+        // a reload on Settings > Extensions: spend's own GET at the stream's open is skipped there; the tab's list is the source
+        await page.send("Page.navigate", { url: `${ctx.fragSrv.base}/#settings/extensions` }); // (only the hash: no load)
+        await page.until(`!document.getElementById("settings").hidden`, "Settings > Extensions");
+        await page.eval(`window.__e2eStale = true`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2eStale && document.readyState === "complete" && !document.getElementById("settings").hidden && !!document.querySelector('#se-list [data-ext="spend"]')`, "Settings > Extensions loaded afresh, its list shown");
+        await page.until(`spendOn === false`, "the switch from the tab's list");
+        await page.eval(`document.getElementById("st-close").click()`);
+        await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
+        if (!(await page.eval<boolean>(`!!document.querySelector('#sessions .s-row.active')`))) {
+          await page.until(`!!document.querySelector('#sessions .s-row[data-id="${sid}"] a')`, "the session's row");
+          await page.eval(`document.querySelector('#sessions .s-row[data-id="${sid}"] a').click()`);
+        }
+        expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
+      } finally { reset = await setSpend(ctx, null).catch(() => 0); }
+      expect(reset).toBe(200);
+      await page.until(`spendOn === true`, "the switch on again (its default)");
       expect(page.errors).toEqual([]);
     },
   },

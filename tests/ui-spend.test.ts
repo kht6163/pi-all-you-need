@@ -219,12 +219,14 @@ describe("the page", () => {
     for (const s of ['if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSpendDialog(true); return; }', 'e.key === "Tab"', 'panel.setAttribute("aria-modal", "true");', "document.body.append(box);"]) expect([s, build.includes(s)]).toEqual([s, true]);
     // the switch: the tab and the dialog load again; off: a way to Settings > Extensions
     expect(fnBody(app, "takeSpendSwitch")).toContain('e.id === "spend"');
+    // Settings > Extensions' own list (a GET or a save's answer; not an event: those come to onSpendSwitch) reaches it (Stage 3.5n)
+    expect(fnBody(app, "takeExtensions")).toContain('if (!event && typeof spendFromExtList === "function") spendFromExtList(body);');
     expect(fnBody(app, "spendOffNodes")).toContain('openSettings("extensions")');
     // a refresh only while it can fetch (a 409 from the page would be a console error)
     expect(fnBody(app, "spendPricesCard")).toContain("b.disabled = ssp.busy || !sv.canRefresh;");
   });
 
-  test("the switch at each stream open (a reload): GET /api/extensions sets it; an event meanwhile wins; a change reloads what shows; not on Settings > Extensions", async () => {
+  test("the switch at each stream open (a reload): GET /api/extensions sets it; an event meanwhile wins; a change reloads what shows; not on Settings > Extensions, whose own list sets it (3.5n)", async () => {
     let where = ["session", "general"];
     const run = (api: (p: string) => Promise<any>) => (...deps: unknown[]) => new Function("api", "spendTabShown", "loadSpend", "spdLoad", "spDlgOpen", "where", `
       let spendOn = null, spDlg = spDlgOpen ? {} : null;
@@ -235,9 +237,11 @@ describe("the page", () => {
       let spendSwitchSeq = 0;
       ${fnBody(app, "onSpendSwitch")}
 }
+      ${fnBody(app, "spendFromExtList")}
+}
       ${fnBody(app, "loadSpendSwitch")}
 }
-      return { load: loadSpendSwitch, ev: (b) => onSpendSwitch({ data: JSON.stringify(b) }), on: () => spendOn };`)(api, ...deps, where);
+      return { load: loadSpendSwitch, ev: (b) => onSpendSwitch({ data: JSON.stringify(b) }), tab: spendFromExtList, on: () => spendOn };`)(api, ...deps, where);
     const list = (on: boolean) => ({ extensions: [{ id: "sample", on: true }, { id: "spend", on }], rev: 2 });
     const calls: string[] = [];
     const deps = [() => true, () => calls.push("tab"), () => calls.push("dlg"), true] as const;
@@ -269,6 +273,19 @@ describe("the page", () => {
     s = run(async (p) => { calls.push(p); return list(false); })(...deps);
     await s.load();
     expect([s.on(), calls]).toEqual([null, []]);
+    // ... and that tab's list sets it (Stage 3.5n): unknown -> off, nothing reloads; a change from a known value reloads what shows
+    s.tab(list(false));
+    expect([s.on(), calls]).toEqual([false, []]);
+    s.tab(list(true));
+    expect([s.on(), calls]).toEqual([true, ["tab", "dlg"]]);
+    // the tab's list wins over a GET of spend's own still in flight
+    where = ["session", "general"];
+    s = run(() => new Promise((r) => { release = r; }))(...deps);
+    const q = s.load();
+    s.tab(list(false));
+    release(list(true));
+    await q;
+    expect(s.on()).toBe(false);
   });
 
   test("index.html: the tab between Memory and Webhooks (SETTINGS_TABS' order), its pane; the icon is the fragment's; CSS; no inline style", () => {
