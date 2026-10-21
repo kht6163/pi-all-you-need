@@ -4,6 +4,8 @@
 // requests, the secret shown once) and css.d/webhooks.css. Browser-less; tests/e2e.d/webhooks.ts makes, rotates and deletes a
 // hook in a real page and sends a post to it. Stage 3.4x: the edit form (whEditForm from whDraft, whSaveEdit's POST of
 // the changed fields, the session picker shared with the create form: whSessionOptions); e2e.d/webhooks.ts edits a hook.
+// Stage 3.4y: a GitHub hook's events (webhookEvents / webhookEventsText, the card's line with its events and ignored
+// count, the create form's #swh-events shown only for GitHub, the edit form's #swh-e-events, the events sent).
 // Run: bun test tests/ui-webhooks.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -22,7 +24,7 @@ describe("lib.d/webhooks.js", () => {
     expect(tabs.indexOf("webhooks")).toBeLessThan(tabs.indexOf("general"));
     expect(UI.settingsRoute("settings/webhooks")).toBe("webhooks");
     withLocale("en", () => {
-      for (const code of ["bad_webhook", "bad_webhook_name", "webhook_too_long", "no_such_webhook", "too_many_webhooks", "webhook_no_session"]) {
+      for (const code of ["bad_webhook", "bad_webhook_name", "webhook_too_long", "no_such_webhook", "too_many_webhooks", "webhook_no_session", "bad_webhook_events"]) {
         expect([code, UI.requestErrorText(code, "server text", { max: 7 })]).toEqual([code, I18N.t(`err.${code}`, { max: 7 })]);
       }
       expect(UI.requestErrorText("too_many_webhooks", "x", { max: 20 })).toBe("You can have 20 webhooks at most. Delete one first.");
@@ -34,10 +36,16 @@ describe("lib.d/webhooks.js", () => {
       { id: "abcdefgh", name: "CI", kind: "github", session: "3", sessionTitle: "Build", createdAt: 5, count: 2, lastAt: 9 },
       { id: "short", name: "x", kind: "github" }, { id: "abcdefgi", name: "y", kind: "svn" }, null,
       { id: "abcdefgj", name: "z", kind: "generic", session: "4", sessionGone: true },
+      { id: "abcdefgk", name: "f", kind: "github", events: ["push", "issues.opened"], ignored: 3 }, { id: "abcdefgl", name: "g", kind: "github", events: ["push", 5], ignored: -1 },
+      { id: "abcdefgm", name: "h", kind: "github", events: "push", ignored: "2" },
     ] });
-    expect(v).toEqual({ enabled: true, limits: { hooks: 20, name: 60, instructions: 2000, perHour: 30, payload: 8000 }, hooks: [
-      { id: "abcdefgh", name: "CI", kind: "github", session: "3", sessionTitle: "Build", sessionGone: false, instructions: "", createdAt: 5, count: 2, lastAt: 9 },
-      { id: "abcdefgj", name: "z", kind: "generic", session: "4", sessionTitle: "", sessionGone: true, instructions: "", createdAt: 0, count: 0, lastAt: 0 },
+    const none = { session: "", sessionTitle: "", sessionGone: false, instructions: "", createdAt: 0, count: 0, lastAt: 0 };
+    expect(v).toEqual({ enabled: true, limits: { hooks: 20, name: 60, instructions: 2000, perHour: 30, payload: 8000, events: 30 }, hooks: [
+      { id: "abcdefgh", name: "CI", kind: "github", session: "3", sessionTitle: "Build", sessionGone: false, instructions: "", events: [], createdAt: 5, count: 2, lastAt: 9, ignored: 0 },
+      { id: "abcdefgj", name: "z", kind: "generic", session: "4", sessionTitle: "", sessionGone: true, instructions: "", events: [], createdAt: 0, count: 0, lastAt: 0, ignored: 0 },
+      { id: "abcdefgk", name: "f", kind: "github", ...none, events: ["push", "issues.opened"], ignored: 3 },
+      { id: "abcdefgl", name: "g", kind: "github", ...none, events: [], ignored: 0 },
+      { id: "abcdefgm", name: "h", kind: "github", ...none, events: [], ignored: 0 },
     ] });
     for (const b of [null, {}, { hooks: "x" }]) expect(UI.webhookView(b)).toMatchObject({ enabled: false, hooks: [] });
     const secret = "S".repeat(32);
@@ -56,16 +64,29 @@ describe("lib.d/webhooks.js", () => {
     expect(UI.webhookAddress(ORIGIN, { id: "abcdefgh", kind: "generic" })).toBe(`${ORIGIN}/hook/abcdefgh/…`);
     withLocale("en", () => {
       const h = { kind: "github", session: "3", sessionTitle: "Build", sessionGone: false, count: 2 };
-      expect(UI.webhookMeta(h, "Oct 20")).toBe("GitHub (signed) · Session: Build · 2 posts, last Oct 20");
+      expect(UI.webhookMeta(h, "Oct 20")).toBe("GitHub (signed) · Session: Build · 2 posts, last Oct 20 · all events");
+      // Stage 3.4y: a GitHub hook's events and the posts its filter left out (a generic hook: neither)
+      expect(UI.webhookMeta({ ...h, events: ["push", "issues.opened"], ignored: 2 }, "Oct 20")).toBe("GitHub (signed) · Session: Build · 2 posts, last Oct 20 · only push, issues.opened · 2 ignored");
+      expect(UI.webhookMeta({ ...h, events: ["push"], ignored: 1, count: 0 }, "")).toBe("GitHub (signed) · Session: Build · No posts yet · only push · 1 ignored");
+      expect(UI.webhookMeta({ ...h, kind: "generic", events: ["push"], ignored: 4 }, "x")).toBe("Generic (secret in the address) · Session: Build · 2 posts, last x");
       expect([UI.webhookSessionName("(untitled)", "2"), UI.webhookSessionName("", "2"), UI.webhookSessionName("  Fix\n the  build ", "2")]).toEqual(["New session #2", "New session #2", "Fix the build"]);
       expect(UI.webhookMeta({ ...h, kind: "generic", sessionTitle: "", count: 0 }, "")).toBe("Generic (secret in the address) · Session: New session #3 · No posts yet");
-      expect(UI.webhookMeta({ ...h, sessionTitle: "(untitled)" }, "x")).toBe("GitHub (signed) · Session: New session #3 · 2 posts, last x");
-      expect(UI.webhookMeta({ ...h, sessionGone: true, count: 1 }, "x")).toBe("GitHub (signed) · Its session is gone · 1 post, last x");
+      expect(UI.webhookMeta({ ...h, sessionTitle: "(untitled)" }, "x")).toBe("GitHub (signed) · Session: New session #3 · 2 posts, last x · all events");
+      expect(UI.webhookMeta({ ...h, sessionGone: true, count: 1 }, "x")).toBe("GitHub (signed) · Its session is gone · 1 post, last x · all events");
       withLocale("ko", () => {
-        expect(UI.webhookMeta(h, "10월 20일")).toBe("GitHub (서명) · 세션: Build · 2번 받음, 마지막 10월 20일");
+        expect(UI.webhookMeta(h, "10월 20일")).toBe("GitHub (서명) · 세션: Build · 2번 받음, 마지막 10월 20일 · 모든 이벤트");
+        expect(UI.webhookMeta({ ...h, events: ["push", "issues.opened"], ignored: 2 }, "10월 20일")).toBe("GitHub (서명) · 세션: Build · 2번 받음, 마지막 10월 20일 · push, issues.opened만 · 2개 무시");
         expect(UI.webhookSessionName("(untitled)", "2")).toBe("새 세션 #2");
       });
     });
+  });
+
+  test("webhookEvents: the typed filter as a list (lower-cased, no blanks or repeats, in order); webhookEventsText: the list as the form shows it", () => {
+    expect(UI.webhookEvents(" Push, pull_request.opened\nissues  push,,workflow_run.completed ")).toEqual(["push", "pull_request.opened", "issues", "workflow_run.completed"]);
+    expect([UI.webhookEvents(""), UI.webhookEvents(" , \n "), UI.webhookEvents(null), UI.webhookEvents(undefined)]).toEqual([[], [], [], []]);
+    expect(UI.webhookEvents("Push!")).toEqual(["push!"]); // (the form is the server's to check: 400 bad_webhook_events)
+    expect([UI.webhookEventsText(["push", "issues.opened"]), UI.webhookEventsText([]), UI.webhookEventsText(undefined)]).toEqual(["push, issues.opened", "", ""]);
+    expect(UI.webhookEvents(UI.webhookEventsText(["push", "issues.opened"]))).toEqual(["push", "issues.opened"]);
   });
 });
 
@@ -73,7 +94,7 @@ describe("Settings > Webhooks in the page", () => {
   test("every language has the texts, with the same placeholders as English", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("hook.") || k.startsWith("settings.webhooks") || k.startsWith("ext.webhooks.") || /^err\.(bad_webhook|webhook_|no_such_webhook|too_many_webhooks)/.test(k));
-    expect(keys.length).toBe(55);
+    expect(keys.length).toBe(62);
     const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
     for (const loc of Object.keys(dicts)) {
       for (const k of keys) {
@@ -91,7 +112,8 @@ describe("Settings > Webhooks in the page", () => {
     expect(pane).toContain('role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden');
     for (const s of ['data-i18n="settings.webhooks.lede"', 'id="swh-off" class="pv-banner" data-i18n="hook.off" hidden', 'id="swh-made" class="card st-card swh-made" hidden',
       'id="swh-list"', '<form id="swh-add"', 'id="swh-name"', 'maxlength="60"', '<select id="swh-session" class="input">', '<option value="github" data-i18n="hook.kindGithub">',
-      '<option value="generic" data-i18n="hook.kindGeneric">', 'id="swh-instr"', 'maxlength="2000"', 'id="swh-add-ok" type="submit"', 'id="swh-msg" class="pv-meta" role="status" hidden']) {
+      '<option value="generic" data-i18n="hook.kindGeneric">', '<label id="swh-events-field" class="field">', '<input id="swh-events" class="input" type="text" aria-describedby="swh-events-hint"',
+      'data-i18n-placeholder="hook.eventsPlaceholder"', '<p id="swh-events-hint" class="field-hint" data-i18n="hook.eventsHint">', 'id="swh-instr"', 'maxlength="2000"', 'id="swh-add-ok" type="submit"', 'id="swh-msg" class="pv-meta" role="status" hidden']) {
       expect([s, pane.includes(s)]).toEqual([s, true]);
     }
     expect((html.match(/id="i-link"/g) ?? []).length).toBe(1);
@@ -120,7 +142,19 @@ describe("Settings > Webhooks in the page", () => {
     const save = fnBody(app, "whSaveEdit");
     expect(save).toContain('await whChange(`/api/webhooks/${encodeURIComponent(h.id)}`, "POST", patch, () => t("hook.saved"));');
     expect(save).toContain("if (whDraft.session && whDraft.session !== h.session) patch.session = whDraft.session;");
-    expect(fnBody(app, "whStartEdit")).toContain("whDraft = { id: h.id, name: h.name, session: h.sessionGone ? \"\" : h.session, instructions: h.instructions };");
+    expect(fnBody(app, "whStartEdit")).toContain("whDraft = { id: h.id, name: h.name, session: h.sessionGone ? \"\" : h.session, instructions: h.instructions, events: webhookEventsText(h.events) };");
+    // events (Stage 3.4y): the edit form's field only for a GitHub hook, from the draft; Save sends the list when it changed;
+    // the create form sends them for GitHub only and shows its field only then
+    for (const x of ['if (h.kind === "github") {', "events.value = whDraft.events;", "whDraft.events = events.value;", 'events.id = "swh-e-events";']) expect([x, form.includes(x)]).toEqual([x, true]);
+    expect(save).toContain('if (h.kind === "github" && webhookEventsText(webhookEvents(whDraft.events)) !== webhookEventsText(h.events)) patch.events = webhookEvents(whDraft.events);');
+    expect(app).toContain('events: kind === "github" ? webhookEvents($("swh-events").value) : [] }');
+    expect(fnBody(app, "whKindShown")).toContain('const generic = $("swh-kind").value !== "github";');
+    expect(fnBody(app, "renderWebhooks")).toContain("whKindShown();");
+    expect(app).toMatch(/^\$\("swh-kind"\)\.addEventListener\("change", whKindShown\);$/m);
+    // a refused filter keeps the focus on the events field (edit and create); whChange keeps the refusal's code
+    expect(save).toContain('(whFailCode === "bad_webhook_events" && $("swh-e-events")) ||');
+    expect(app).toContain('} else $(whFailCode === "bad_webhook_events" && kind === "github" ? "swh-events" : "swh-name").focus();');
+    expect(fnBody(app, "whChange")).toContain('whFailCode = err.code || "";');
     expect(load.split("\n").find((l) => l.trim().startsWith("if ("))?.trim()).toBe("if (whBusy) return;");
     expect(fnBody(app, "whRotate")).toContain("await confirmDanger({");
     expect(fnBody(app, "whRotate")).toContain('"POST", null');

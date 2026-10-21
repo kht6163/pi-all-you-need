@@ -1608,6 +1608,13 @@
     "hook.save": "保存", // SHORT
     "hook.saved": "已保存。",
     "hook.chooseSession": "选择一个会话",
+    // Stage 3.4y: a GitHub hook's event filter (events in a create and an edit) and its ignored count
+    "hook.events": "事件(GitHub)",
+    "hook.eventsPlaceholder": "例如:push, pull_request.opened, workflow_run.completed",
+    "hook.eventsHint": "留空则接收 GitHub 发送的所有事件。加上 .action 只接收该动作(pull_request.opened)。其他事件返回 200,不发到会话。也请在 GitHub 中选择事件。",
+    "hook.eventsAll": "所有事件",
+    "hook.eventsOnly": "仅 {list}",
+    "hook.ignored": "已忽略 {count} 次",
     "ext.webhooks.title": "Webhook",
     "ext.webhooks.desc": "其他服务发到设置 > Webhook 中所建地址的内容,会作为消息发到会话。关闭时所有地址都返回 404。",
     "err.bad_webhook": "Webhook 内容无效。",
@@ -1616,6 +1623,7 @@
     "err.no_such_webhook": "该 Webhook 已不存在。",
     "err.too_many_webhooks": "最多只能有 {max} 个 Webhook,请先删除一个。",
     "err.webhook_no_session": "该会话已不存在。",
+    "err.bad_webhook_events": "事件是 GitHub 事件名,如 push 或 issues.opened,最多 {max} 个;只写 ping 不构成筛选(ping 总会被应答)。通用 Webhook 不能设置事件。",
 
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors

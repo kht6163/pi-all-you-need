@@ -1607,6 +1607,13 @@
     "hook.save": "保存", // SHORT
     "hook.saved": "保存しました。",
     "hook.chooseSession": "セッションを選んでください",
+    // Stage 3.4y: a GitHub hook's event filter (events in a create and an edit) and its ignored count
+    "hook.events": "イベント(GitHub)",
+    "hook.eventsPlaceholder": "例: push, pull_request.opened, workflow_run.completed",
+    "hook.eventsHint": "空なら GitHub が送るすべてのイベントを受け取ります。.action を付けるとその動作だけを受け取ります(pull_request.opened)。ほかのイベントには 200 を返し、セッションには送りません。GitHub 側でもイベントを選んでください。",
+    "hook.eventsAll": "すべてのイベント",
+    "hook.eventsOnly": "{list} のみ",
+    "hook.ignored": "{count} 件無視",
     "ext.webhooks.title": "Webhook",
     "ext.webhooks.desc": "設定 > Webhook で作ったアドレスにほかのサービスが送った内容を、セッションへのメッセージにします。オフなら、どのアドレスも 404 を返します。",
     "err.bad_webhook": "Webhook の内容が正しくありません。",
@@ -1615,6 +1622,7 @@
     "err.no_such_webhook": "その Webhook はもうありません。",
     "err.too_many_webhooks": "Webhook は {max} 個までです。先に一つ削除してください。",
     "err.webhook_no_session": "そのセッションはもうありません。",
+    "err.bad_webhook_events": "イベントは push や issues.opened のような GitHub のイベント名で、{max} 個までです。ping だけではフィルターになりません(常に応答します)。汎用 Webhook には指定できません。",
 
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors

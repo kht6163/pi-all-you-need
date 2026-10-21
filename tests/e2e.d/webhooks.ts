@@ -10,7 +10,12 @@
 // changed), Edit again, typing kept through a render (renderWebhooks(): what a focus catch-up or relocalize 188 does),
 // a chosen session gone meanwhile (the select and the draft agree on the hook's own one), Save; the card's new name, the
 // same address, and the next post carries the new name.
+// Stage 3.4y: the create form's events field shows only while the kind is GitHub; the GitHub hook is made with " Push "
+// (its card: only push), a signed post of another event (from the test process) is answered 200 ignored and the card
+// counts it after a catch-up; its edit form holds "push", saved as "push, Issues.opened" (the card: only push,
+// issues.opened, the ignored count kept). A generic hook's edit form has no events field.
 import { expect } from "bun:test";
+import { createHmac } from "node:crypto";
 import { freshSession, type E2EStep } from "../helpers/e2e.ts";
 
 export default [
@@ -47,6 +52,7 @@ export default [
       const type = (id: string, v: string) => page.eval(`(() => { const n = document.getElementById(${JSON.stringify(id)}); n.value = ${JSON.stringify(v)}; n.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       await page.eval(`${editBtn}.click()`);
       await page.until(`!!document.getElementById("swh-edit") && document.activeElement === document.getElementById("swh-e-name") && document.getElementById("swh-e-name").value === "e2e hook" && document.getElementById("swh-e-session").value === ${JSON.stringify(wsid)}`, "the edit form, its name focused");
+      expect(await page.eval(`!document.getElementById("swh-e-events")`)).toBe(true); // a generic hook takes no events
       await type("swh-e-name", "cancelled name");
       await page.eval(`document.querySelector('#swh-edit [data-wh-act="cancel"]').click()`);
       await page.until(`!document.getElementById("swh-edit") && document.querySelector("#swh-list .swh-name").textContent === "e2e hook" && document.activeElement === ${editBtn}`, "cancelled: the card as it was, Edit focused");
@@ -84,13 +90,38 @@ export default [
       expect(await page.eval(`fetch("/api/webhooks").then((r) => r.json()).then((j) => j.hooks.length)`)).toBe(0);
       // the picker: the open session under its project's group, named as the cards name it (never the raw "(untitled)")
       expect(await page.eval(`(() => { const o = document.querySelector("#swh-session option[value=" + JSON.stringify(${JSON.stringify(wsid)}) + "]"); return [o.parentElement.tagName, o.textContent.includes("(untitled)"), !!o.textContent]; })()`)).toEqual(["OPTGROUP", false, true]);
-      // a GitHub hook: its made card has the secret with its own Copy button (clicked: copied or "could not copy", no error)
-      await page.eval(`(() => { document.getElementById("swh-name").value = "e2e github"; document.getElementById("swh-kind").value = "github"; document.getElementById("swh-add-ok").click(); })()`);
+      // the events field (Stage 3.4y): shown only while the kind is GitHub
+      const kind = (k: string) => page.eval(`(() => { const s = document.getElementById("swh-kind"); s.value = ${JSON.stringify(k)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      const eventsShown = `[document.getElementById("swh-events-field").hidden, document.getElementById("swh-events-hint").hidden]`;
+      await kind("generic");
+      expect(await page.eval(eventsShown)).toEqual([true, true]);
+      await kind("github");
+      expect(await page.eval(eventsShown)).toEqual([false, false]);
+      // a GitHub hook (taking push only): its made card has the secret with its own Copy button (clicked: copied or "could
+      // not copy", no error)
+      await page.eval(`(() => { document.getElementById("swh-name").value = "e2e github"; document.getElementById("swh-events").value = " Push "; document.getElementById("swh-add-ok").click(); })()`);
       await page.until(`!document.getElementById("swh-made").hidden && !!document.querySelector('#swh-made [data-wh-act="copy-secret"]')`, "the GitHub hook's secret, once");
+      const [ghUrl, ghSecret] = await page.eval(`[document.getElementById("swh-copy-copy-url").value, document.getElementById("swh-copy-copy-secret").value]`) as [string, string];
       await page.eval(`document.querySelector('#swh-made [data-wh-act="copy-secret"]').click()`);
       await page.until(`[t("hook.copied"), t("hook.copyFailed")].includes(document.getElementById("swh-msg").textContent)`, "secret copy answered");
       await page.eval(`document.querySelector('#swh-made [data-wh-act="done"]').click()`);
       await page.until(`document.getElementById("swh-made").hidden`, "the secret card gone");
+      const meta = `document.querySelector("#swh-list .swh-meta").textContent`;
+      expect(await page.eval(`[document.getElementById("swh-events").value, ${meta}.endsWith(" · " + t("hook.eventsOnly", { list: "push" }))]`)).toEqual(["", true]);
+      // a signed post of an event it does not take: 200 ignored (sent from here: the page must not post to /hook/), and
+      // the card counts it at the next catch-up
+      const issue = JSON.stringify({ action: "opened", e2e: "an ignored issue" });
+      const ignored = await fetch(ghUrl, { method: "POST", body: issue, headers: { "content-type": "application/json", "x-github-event": "issues", "x-hub-signature-256": `sha256=${createHmac("sha256", ghSecret).update(issue).digest("hex")}` } });
+      expect([ignored.status, ((await ignored.json()) as any).message]).toEqual([200, "ignored: this webhook does not take this event"]);
+      await page.eval(`loadWebhooks()`);
+      await page.until(`${meta}.endsWith(" · " + t("hook.eventsOnly", { list: "push" }) + " · " + t("hook.ignored", { count: 1 }))`, "the card: only push, 1 ignored");
+      // its edit form holds the events; Save sends the new list
+      await page.eval(`document.querySelector('#swh-list .swh-hook [data-wh-act="edit"]').click()`);
+      await page.until(`document.getElementById("swh-e-events")?.value === "push" && document.activeElement === document.getElementById("swh-e-name")`, "the GitHub hook's edit form, its events");
+      await type("swh-e-events", "push, Issues.opened");
+      await page.eval(`document.querySelector('#swh-edit [data-wh-act="save"]').click()`);
+      await page.until(`!document.getElementById("swh-edit") && ${meta}.endsWith(" · " + t("hook.eventsOnly", { list: "push, issues.opened" }) + " · " + t("hook.ignored", { count: 1 }))`, "saved: only push, issues.opened; the ignored count kept");
+      expect(await page.eval(`fetch("/api/webhooks").then((r) => r.json()).then((j) => j.hooks.map((h) => h.events))`)).toEqual([["push", "issues.opened"]]);
       expect(await page.eval(`fetch("/api/webhooks").then((r) => r.json()).then((j) => Promise.all(j.hooks.map((h) => fetch("/api/webhooks/" + h.id, { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status))))`)).toEqual([200]);
       await page.eval(`document.getElementById("st-close").click()`);
       await page.until(`document.getElementById("settings").hidden && location.hash === ${JSON.stringify(`#${wsid}`)}`, "settings closed");

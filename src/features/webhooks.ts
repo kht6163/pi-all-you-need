@@ -7,9 +7,10 @@
  *   which src/server.ts fetch() calls from its one /hook/ branch: after the Host and peer-address checks, before the
  *   browser-oriented ones (Origin, 415, login), which a service's post cannot pass. Its own checks, in order: the
  *   "webhooks" switch, the path, the method and the pre-check (all 404 alike), the declared size (413), the readers in
- *   flight (503), the body (413 / 408 / 400), the switch again and the secret or signature (404), GitHub's ping (200), a
- *   delivery seen before or being sent (200, or the first copy's answer), the hourly limit (429), the session (404), the
- *   send (202; 409 when the session takes no message now). A GitHub hook's post is not verified before its body is read
+ *   flight (503), the body (413 / 408 / 400), the switch again and the secret or signature (404), GitHub's ping (200),
+ *   a GitHub hook's event filter (Stage 3.4y: 200 "ignored", nothing sent, nothing counted but `ignored`), the session
+ *   (404), a delivery seen before or being sent (200, or the first copy's answer), the hourly limit (429), the send (202;
+ *   409 when the session takes no message now). A GitHub hook's post is not verified before its body is read
  *   (the signature covers the body), so for it every answer up to the signature check is the same 404 as an unknown id:
  *   only a generic hook's post, whose address already carried the secret, learns 413 / 503 / 408 / 400.
  * - A post becomes the session's next message as a scheduled one does (agent.ts sendMessage, queued as a follow-up
@@ -20,8 +21,9 @@
 import { getSession, InputRejected, onSessionDeleted, QueueFull, SendRefused, SessionGone, SessionMeta, context, sendMessage, submittedRequest, withSessionLock, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import {
-  contentOf, DELIVERED, deliveryKey, HOOK_ID, HOOK_SECRET, hookEdit, hookMessage, hookRequest, HookRate, InFlight, MAX_POST, MAX_READING, MAX_READING_HOOK,
-  POSTS_PER_HOUR, precheck, readBytes, READ_TIMEOUT_MS, verify, WEBHOOK_LIMITS, WEBHOOKS_EXTENSION, WebhookRefused, WebhookStore, type HookAnswer, type HookView,
+  actionOf, contentOf, DELIVERED, deliveryKey, HOOK_ID, HOOK_SECRET, hookEdit, hookMessage, hookRequest, HookRate, InFlight, MAX_POST, MAX_READING, MAX_READING_HOOK,
+  POSTS_PER_HOUR, precheck, readBytes, READ_TIMEOUT_MS, takesEvent, verify, WEBHOOK_LIMITS, WEBHOOKS_EXTENSION, WebhookRefused, WebhookStore, type HookAnswer,
+  type HookView,
 } from "../webhooks.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -39,6 +41,12 @@ export type WebhookRouteDeps = {
 
 /** A hook id as the trailing segment of /api/webhooks/<id>[/rotate]. */
 const ID_PART = /^[A-Za-z0-9_-]{8}$/;
+/** The largest settings request: the name, the instructions (4 bytes a character at most), the events (Stage 3.4y). */
+const SETTINGS_BODY = 4096 + 4 * 2000 + 4096;
+/** A header value as a log line may carry it: word characters, dots and dashes, short. */
+const safe = (s: string): string => s.replace(/[^\w.-]/g, "").slice(0, 40);
+/** What a GitHub post of an event its hook does not take is answered (Stage 3.4y): a 2xx, so GitHub shows it went. */
+const IGNORED: HookAnswer = { status: 200, body: { ok: true, message: "ignored: this webhook does not take this event" } };
 
 export function registerWebhookRoutes({ route, json, log, agent, file, extensions, gateWaitMs = 10_000, readTimeoutMs = READ_TIMEOUT_MS }: WebhookRouteDeps): { handle: (req: Request, url: URL) => Promise<Response>; store: WebhookStore } {
   const store = new WebhookStore({ file, log: (l) => log(l) });
@@ -48,11 +56,15 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   const sending = new InFlight();
   let reading = 0;
   const readingBy = new Map<string, number>();
+  /** Posts each hook's event filter left out since the server started (Stage 3.4y; memory only, kept through an edit). */
+  const ignoredBy = new Map<string, number>();
+  /** A hook that is gone: its hour and its ignored count go too. */
+  const forget = (id: string) => { rate.forget(id); ignoredBy.delete(id); };
 
   // a deleted session's hooks go with it (also every session of a deleted project: deleteSessionLocked)
   onSessionDeleted(async (cid) => {
     const gone = store.removeForSession(String(cid));
-    for (const h of gone) rate.forget(h.id);
+    for (const h of gone) forget(h.id);
     if (gone.length) log(`session ${cid}: its ${gone.length} webhook(s) were removed (${gone.map((h) => h.id).join(", ")})`);
   });
 
@@ -83,7 +95,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   const withTitles = async (hooks: HookView[]) => Promise.all(hooks.map(async (h) => {
     const conv = await getSession(agent, h.session).catch(() => undefined);
     const meta: any = conv ? await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
-    return { ...h, sessionTitle: typeof meta?.title === "string" ? meta.title : "", sessionGone: !conv };
+    return { ...h, sessionTitle: typeof meta?.title === "string" ? meta.title : "", sessionGone: !conv, ignored: ignoredBy.get(h.id) ?? 0 };
   }));
   const answer = async (extra: Record<string, unknown> = {}) =>
     ({ ok: true, enabled: enabled(), limits: WEBHOOK_LIMITS, hooks: maskDeep(await withTitles(store.list())), ...extra });
@@ -93,32 +105,35 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   };
 
   // Settings > Webhooks (Stage 3.2g). Names and instructions are never logged (only hook and session ids), secrets never.
-  // - GET /api/webhooks -> 200 {enabled, limits {hooks, name, instructions, perHour, payload}, hooks: [{id, name, kind
-  //   "github" | "generic", session, sessionTitle, sessionGone, instructions, createdAt, count, lastAt?}]} (oldest
-  //   first; no secret, no generic address).
-  // - POST /api/webhooks {name, session, kind, instructions?} -> 201 {ok, hook, secret, path, ...the list}: the secret
-  //   (and for a generic hook the path that holds it) only here.
-  // - POST /api/webhooks/<id> {name?, instructions?, session?} -> 200 {ok, hook, ...the list} (Stage 3.4x): only the
+  // - GET /api/webhooks -> 200 {enabled, limits {hooks, name, instructions, perHour, payload, events}, hooks: [{id, name,
+  //   kind "github" | "generic", session, sessionTitle, sessionGone, instructions, events, createdAt, count, lastAt?,
+  //   ignored}]} (oldest first; no secret, no generic address; `ignored`: posts the event filter left out since the
+  //   server started, Stage 3.4y).
+  // - POST /api/webhooks {name, session, kind, instructions?, events?} -> 201 {ok, hook, secret, path, ...the list}: the
+  //   secret (and for a generic hook the path that holds it) only here. `events` (Stage 3.4y): a GitHub hook's filter,
+  //   ["push", "pull_request.opened", ...]; none or []: every event; a generic hook takes none (400 bad_webhook_events).
+  // - POST /api/webhooks/<id> {name?, instructions?, session?, events?} -> 200 {ok, hook, ...the list} (Stage 3.4x): only the
   //   fields sent change (instructions "" = the default ones); the id, secret, kind, counts and address stay, so the
   //   service needs nothing new. `kind` may be sent only unchanged. No secret, no path in the answer. The session is
   //   checked as a create checks it (hookSession: gone or PiP's -> 404 webhook_no_session), and the hook written under
-//   that session's lock (underSession), as a create's is.
+  //   that session's lock (underSession), as a create's is. `events` (Stage 3.4y) as a create's; the ignored count stays.
   // - POST /api/webhooks/<id>/rotate -> 200 {ok, hook, secret, path, ...}: a new secret, the old one is dead.
   // - DELETE /api/webhooks/<id> -> 200 {ok, hook, ...}.
-  // 400 bad_webhook / bad_webhook_name {max}, 413 webhook_too_long {max}, 404 no_such_webhook / webhook_no_session,
-  // 409 too_many_webhooks {max}.
+  // 400 bad_webhook / bad_webhook_name {max} / bad_webhook_events {max}, 413 webhook_too_long {max}, 404 no_such_webhook /
+  // webhook_no_session, 409 too_many_webhooks {max}.
   route("/api/webhooks", { tree: true }, async ({ req, url, smallJson }) => {
     const parts = url.pathname.split("/").slice(3); // after "", "api", "webhooks"
     try {
       if (parts.length === 0) {
         if (req.method === "GET") return json(200, await answer());
         if (req.method !== "POST") return json(405, { error: "method not allowed" });
-        const { body, error } = await smallJson(4096 + 4 * 2000);
+        const { body, error } = await smallJson(SETTINGS_BODY);
         if (error) return error;
         const r = hookRequest(body);
         const made = await underSession(r.session, (conv) => store.add({ ...r, session: String(conv.id) }));
         if (!made) return json(404, { error: "no such session", code: "webhook_no_session" });
-        log(`webhook ${made.hook.id} (${made.hook.kind}) made for session ${made.hook.session}`);
+        // (how many events, not which: the log keeps to ids, kinds and counts)
+        log(`webhook ${made.hook.id} (${made.hook.kind}) made for session ${made.hook.session}${made.hook.events.length ? `, events: ${made.hook.events.length}` : ""}`);
         // (the secret is in the answer on purpose: the browser shows it once; json() does not mask)
         return json(201, await answer({ hook: maskDeep((await withTitles([made.hook]))[0]), secret: made.secret, path: made.path }));
       }
@@ -131,7 +146,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
         return json(200, await answer({ hook: maskDeep((await withTitles([made.hook]))[0]), secret: made.secret, path: made.path }));
       }
       if (req.method === "POST") {
-        const { body, error } = await smallJson(4096 + 4 * 2000);
+        const { body, error } = await smallJson(SETTINGS_BODY);
         if (error) return error;
         const cur = store.get(id);
         if (!cur) throw new WebhookRefused("no such webhook", "no_such_webhook", 404);
@@ -146,7 +161,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
       }
       if (req.method !== "DELETE") return json(405, { error: "method not allowed" });
       const hook = store.remove(id);
-      rate.forget(id);
+      forget(id);
       log(`webhook ${id} deleted`);
       return json(200, await answer({ hook: maskDeep(hook) }));
     } catch (e) {
@@ -203,9 +218,22 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
     const event = req.headers.get("x-github-event") ?? undefined;
     // GitHub says hello when a hook is added: a sign it works, nothing for the model
     if (now.kind === "github" && event === "ping") return json(200, { ok: true, message: "pong" });
+    const content = contentOf(body, req.headers.get("content-type") ?? "");
+    // a GitHub hook's event filter (Stage 3.4y), only now that the post is verified (an answer before that would tell
+    // anyone without the secret that the id is a hook): an event it does not take is answered 200 and goes no further
+    // (no session looked up, no hour taken, no count, no delivery recorded: the same delivery sent again after the
+    // filter takes it goes in)
+    if (now.kind === "github") {
+      const action = actionOf(content);
+      if (!takesEvent(now.events, event, action)) {
+        ignoredBy.set(id, (ignoredBy.get(id) ?? 0) + 1);
+        log(`webhook ${id}: GitHub ${event === undefined ? "(no event)" : safe(event)}${action ? `.${safe(action)}` : ""} ignored (not among its events)`);
+        return reply(IGNORED);
+      }
+    }
     const conv = await hookSession(now.session);
     if (!conv) {
-      for (const h of store.removeForSession(now.session)) rate.forget(h.id);
+      for (const h of store.removeForSession(now.session)) forget(h.id);
       log(`webhook ${id}: its session ${now.session} is gone; the hook was removed`);
       return notFound();
     }
@@ -213,20 +241,20 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
     const requestId = `hook-${id}-${key ?? crypto.randomUUID()}`;
     // the same delivery again (GitHub's redelivery, a retry with the same Idempotency-Key): answered, not sent twice
     // (submittedRequest below); a copy that comes while the first is being sent waits for the first's answer (InFlight)
-    return reply(await sending.once(requestId, () => deliver(conv, now, body, req.headers.get("content-type") ?? "", event, key, requestId)));
+    return reply(await sending.once(requestId, () => deliver(conv, now, content, body.byteLength, event, key, requestId)));
   };
-  /** One post's send (handle(), once its hook, signature and session are known). */
-  const deliver = async (conv: any, now: NonNullable<ReturnType<WebhookStore["get"]>>, body: Uint8Array, contentType: string, event: string | undefined, key: string | undefined, requestId: string): Promise<HookAnswer> => {
+  /** One post's send (handle(), once its hook, signature, event and session are known; `content`: contentOf the body). */
+  const deliver = async (conv: any, now: NonNullable<ReturnType<WebhookStore["get"]>>, content: ReturnType<typeof contentOf>, bytes: number, event: string | undefined, key: string | undefined, requestId: string): Promise<HookAnswer> => {
     const id = now.id;
     let at = 0;
     try {
       if (key && await submittedRequest(conv, requestId)) return DELIVERED;
       at = Date.now();
       if (!rate.take(id, at)) { at = 0; return { status: 429, body: { error: `a webhook takes ${POSTS_PER_HOUR} posts an hour at most` }, headers: { "retry-after": "600" } }; }
-      const text = hookMessage(now, contentOf(body, contentType), event);
+      const text = hookMessage(now, content, event);
       await send(conv, text, requestId);
       store.delivered(id, at);
-      log(`webhook ${id}: post sent to session ${now.session} (${body.byteLength} bytes${event ? `, GitHub ${event.replace(/[^\w.-]/g, "").slice(0, 40)}` : ""})`);
+      log(`webhook ${id}: post sent to session ${now.session} (${bytes} bytes${event ? `, GitHub ${safe(event)}` : ""})`);
       return { status: 202, body: { ok: true, message: "sent" } };
     } catch (e) {
       if (at) rate.giveBack(id, at);

@@ -1608,6 +1608,13 @@
     "hook.save": "Save", // SHORT
     "hook.saved": "Saved.",
     "hook.chooseSession": "Choose a session",
+    // Stage 3.4y: a GitHub hook's event filter (events in a create and an edit) and its ignored count
+    "hook.events": "Events (GitHub)",
+    "hook.eventsPlaceholder": "e.g. push, pull_request.opened, workflow_run.completed",
+    "hook.eventsHint": "Empty: every event GitHub sends. Add .action to take only that action (pull_request.opened). Other events are answered 200 and not sent. Choose the events in GitHub too.",
+    "hook.eventsAll": "all events",
+    "hook.eventsOnly": "only {list}",
+    "hook.ignored": "{count, plural, one {# ignored} other {# ignored}}",
     "ext.webhooks.title": "Webhooks",
     "ext.webhooks.desc": "Posts from other services to the addresses made in Settings > Webhooks become messages to a session. Off: every address answers 404.",
     "err.bad_webhook": "The webhook is not valid.",
@@ -1616,6 +1623,7 @@
     "err.no_such_webhook": "That webhook is gone.",
     "err.too_many_webhooks": "You can have {max} webhooks at most. Delete one first.",
     "err.webhook_no_session": "That session is gone.",
+    "err.bad_webhook_events": "Events are GitHub event names such as push or issues.opened, {max} at most; ping alone is not a filter (it is always answered). A generic webhook takes none.",
 
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors

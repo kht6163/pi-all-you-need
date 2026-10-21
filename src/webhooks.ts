@@ -11,10 +11,14 @@
  *   makes the server read megabytes without one (`precheck`). 413 (over MAX_POST) only after that.
  * - Edit (Stage 3.4x, hookEdit / WebhookStore.edit): a hook's name, instructions and session change in place; its id,
  *   secret and kind stay, so its address and signature do too (a new kind is a new hook; a new secret is a rotate).
+ * - Event filter (Stage 3.4y, hookEvents / takesEvent): a GitHub hook may take only some events, "<event>" or
+ *   "<event>.<action>" (GitHub's own settings choose events, never actions); none listed: every event. A signed post of
+ *   another event is answered 200 "ignored" (after the signature and ping, before the session), not counted against the
+ *   hourly limit, not counted as a post, not recorded as a delivery. A generic hook takes no filter.
  * - Its switch: "webhooks" in Settings > Extensions (default off). Off: every /hook/ request is 404; Settings >
  *   Webhooks still lists and manages the hooks.
  * - Storage: $PIAYN_HOME/data/webhooks.json (600, atomic writes): {version: 1, hooks: [{id, secret, name, kind,
- *   session, instructions, createdAt, count, lastAt?}]}. Every secret is registered with the secret masker when it is
+ *   session, instructions, events, createdAt, count, lastAt?}]} (events: Stage 3.4y; none in an older file: []). Every secret is registered with the secret masker when it is
  *   read or made (mask.ts registerSecret), so it never shows in a log, an SSE event, a tool's output or the prompt; the
  *   browser sees one only in the answer to a create or a rotate. An unreadable file is logged (masked) and read as no
  *   hooks; the next change replaces it.
@@ -48,11 +52,21 @@ export const MAX_READING = 8;
 export const MAX_READING_HOOK = 2;
 /** How long a post's body may take to arrive. */
 export const READ_TIMEOUT_MS = 15_000;
-export const WEBHOOK_LIMITS = { hooks: MAX_HOOKS, name: MAX_NAME, instructions: MAX_INSTRUCTIONS, perHour: POSTS_PER_HOUR, payload: PAYLOAD_CHARS };
+/** A GitHub hook's event filter (Stage 3.4y): at most this many entries. */
+export const MAX_EVENTS = 30;
+export const WEBHOOK_LIMITS = { hooks: MAX_HOOKS, name: MAX_NAME, instructions: MAX_INSTRUCTIONS, perHour: POSTS_PER_HOUR, payload: PAYLOAD_CHARS, events: MAX_EVENTS };
 
 /** A hook's id (randomBytes(6) as base64url) and secret (randomBytes(24)): the address segments, checked before a lookup. */
 export const HOOK_ID = /^[A-Za-z0-9_-]{8}$/;
 export const HOOK_SECRET = /^[A-Za-z0-9_-]{32}$/;
+/**
+ * An event filter's entry (Stage 3.4y): "<event>" or "<event>.<action>", each part lower-case snake_case of at most 50
+ * characters, as GitHub names them in X-GitHub-Event and a payload's `action`. The form only: GitHub adds events, so
+ * no list of them is kept here.
+ */
+export const HOOK_EVENT = /^[a-z][a-z0-9_]{0,49}(?:\.[a-z][a-z0-9_]{0,49})?$/;
+/** One part of it: an X-GitHub-Event header or a payload's `action` that a filter can name. */
+const EVENT_PART = /^[a-z][a-z0-9_]{0,49}$/;
 /** The fence around a post's content in the message. */
 export const PAYLOAD_TAG = "webhook-payload";
 /** What the model does with a post when its hook has no instructions (pi-pocket's). */
@@ -64,7 +78,10 @@ export type Hook = {
   id: string; secret: string; name: string; kind: HookKind;
   /** The session its posts go to (agent.ts conversation id, as a string). */
   session: string;
-  instructions: string; createdAt: number;
+  instructions: string;
+  /** The GitHub events it takes ("<event>" or "<event>.<action>"); empty: every one (a generic hook's is always empty). */
+  events: string[];
+  createdAt: number;
   /** Posts sent on as messages, and the last one's time. */
   count: number; lastAt?: number;
 };
@@ -93,15 +110,22 @@ export const hookPath = (hook: Pick<Hook, "id" | "kind" | "secret">): string => 
 
 const view = ({ secret: _secret, ...rest }: Hook): HookView => ({ ...rest });
 
-/** A stored hook, checked (a malformed one is dropped). */
+/**
+ * A stored hook, checked (a malformed one is dropped). Its events: none (a file from before Stage 3.4y) is every event;
+ * a filter that is there but malformed drops the hook as a malformed id would, rather than quietly taking every event.
+ */
 function readHook(x: any): Hook | undefined {
   if (!x || typeof x !== "object" || typeof x.id !== "string" || !HOOK_ID.test(x.id) || typeof x.secret !== "string" || !HOOK_SECRET.test(x.secret)) return undefined;
   if (!HOOK_KINDS.includes(x.kind) || typeof x.session !== "string" || !/^\d{1,15}$/.test(x.session) || typeof x.name !== "string") return undefined;
   const name = hookLabel(x.name).slice(0, MAX_NAME);
   if (!name) return undefined;
+  const events = x.events === undefined ? [] : x.events;
+  if (!Array.isArray(events) || events.length > MAX_EVENTS || !events.every((e) => typeof e === "string" && HOOK_EVENT.test(e))) return undefined;
+  if (x.kind === "generic" && events.length) return undefined;
   return {
     id: x.id, secret: x.secret, name, kind: x.kind, session: x.session,
     instructions: typeof x.instructions === "string" ? x.instructions.slice(0, MAX_INSTRUCTIONS) : "",
+    events: [...events],
     createdAt: Number(x.createdAt) || 0, count: Number.isSafeInteger(x.count) && x.count > 0 ? x.count : 0,
     ...(Number(x.lastAt) > 0 ? { lastAt: Number(x.lastAt) } : {}),
   };
@@ -128,30 +152,55 @@ export function hookSessionId(v: unknown): string {
   return String(Number(session));
 }
 
-/** A create request's fields, checked: the name (one line, no brackets), the kind, the instructions (trimmed). */
-export function hookRequest(body: any): { name: string; kind: HookKind; instructions: string; session: string } {
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new WebhookRefused("send {name, session, kind, instructions?}", "bad_webhook", 400);
+/**
+ * A GitHub hook's event filter (Stage 3.4y): a list of names, lower-cased, deduped, in order; "ping" left out (GitHub's
+ * ping is answered pong before any filter). 400 bad_webhook_events {max} when it is not a list of "<event>" /
+ * "<event>.<action>" names, has more than MAX_EVENTS, is not empty for a generic hook (whose posts have no event), or
+ * names only ping (nothing would be left, and an empty list is every event).
+ */
+export function hookEvents(v: unknown, kind: HookKind): string[] {
+  const refuse = (why: string) => new WebhookRefused(why, "bad_webhook_events", 400, { max: MAX_EVENTS });
+  if (!Array.isArray(v)) throw refuse("events is a list of GitHub event names");
+  const out: string[] = [];
+  for (const x of v) {
+    const e = typeof x === "string" ? x.trim().toLowerCase() : "";
+    if (!HOOK_EVENT.test(e)) throw refuse('an event is "<event>" or "<event>.<action>", such as push or issues.opened');
+    if (e === "ping" || e.startsWith("ping.") || out.includes(e)) continue;
+    out.push(e);
+    if (out.length > MAX_EVENTS) throw refuse(`at most ${MAX_EVENTS} events`);
+  }
+  if (kind === "generic" && v.length) throw refuse("a generic webhook takes every post: events are for GitHub webhooks");
+  // a filter of ping only would be stored as [] = every event: the narrowest ask quietly the widest
+  if (v.length && !out.length) throw refuse("ping is always answered pong; name the events to take");
+  return out;
+}
+
+/** A create request's fields, checked: the name (one line, no brackets), the kind, the instructions (trimmed), the events. */
+export function hookRequest(body: any): { name: string; kind: HookKind; instructions: string; session: string; events: string[] } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new WebhookRefused("send {name, session, kind, instructions?, events?}", "bad_webhook", 400);
   const name = hookName(body.name);
   const kind = body.kind === undefined ? "github" : body.kind;
   if (!HOOK_KINDS.includes(kind)) throw new WebhookRefused('kind is "github" or "generic"', "bad_webhook", 400);
   const instructions = hookInstructions(body.instructions);
-  return { name, kind, instructions, session: hookSessionId(body.session) };
+  const events = body.events === undefined ? [] : hookEvents(body.events, kind);
+  return { name, kind, instructions, session: hookSessionId(body.session), events };
 }
 
-/** An edit's fields (Stage 3.4x), each one checked as a create checks it; only the ones sent. */
-export type HookEdit = { name?: string; instructions?: string; session?: string };
+/** An edit's fields (Stage 3.4x; events 3.4y), each one checked as a create checks it; only the ones sent. */
+export type HookEdit = { name?: string; instructions?: string; session?: string; events?: string[] };
 /**
- * An edit request, checked: {name?, instructions?, session?}. Other keys (id, secret, count, ...) are ignored; `kind`
+ * An edit request, checked: {name?, instructions?, session?, events?}. Other keys (id, secret, count, ...) are ignored; `kind`
  * may be repeated but not changed (it decides how posts are checked and what the address is: a new kind is a new hook);
  * nothing to change is 400 bad_webhook. `instructions: ""` is a change: back to DEFAULT_INSTRUCTIONS.
  */
 export function hookEdit(body: any, current: Pick<Hook, "kind">): HookEdit {
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new WebhookRefused("send {name?, instructions?, session?}", "bad_webhook", 400);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new WebhookRefused("send {name?, instructions?, session?, events?}", "bad_webhook", 400);
   if (body.kind !== undefined && body.kind !== current.kind) throw new WebhookRefused("a webhook's kind cannot change; make a new one", "bad_webhook", 400);
   const patch: HookEdit = {};
   if (body.name !== undefined) patch.name = hookName(body.name);
   if (body.instructions !== undefined) patch.instructions = hookInstructions(body.instructions);
   if (body.session !== undefined) patch.session = hookSessionId(body.session);
+  if (body.events !== undefined) patch.events = hookEvents(body.events, current.kind);
   if (!Object.keys(patch).length) throw new WebhookRefused("nothing to change", "bad_webhook", 400);
   return patch;
 }
@@ -168,13 +217,15 @@ export class WebhookStore {
       const raw = JSON.parse(readFileSync(o.file, "utf8"));
       if (!raw || !Array.isArray(raw.hooks)) throw new Error('no "hooks" list');
       const seen = new Set<string>();
+      let dropped = 0;
       for (const x of raw.hooks) {
         const h = readHook(x);
-        if (!h || seen.has(h.id)) continue;
+        if (!h || seen.has(h.id)) { dropped++; continue; }
         seen.add(h.id);
         registerSecret(h.secret, `webhook ${h.id} secret`);
         this.hooks.push(h);
       }
+      if (dropped) o.log?.(maskAll(`warning: ${o.file}: ${dropped} webhook(s) could not be read and were dropped`));
     } catch (e: any) {
       o.log?.(`warning: ${o.file} cannot be used (${maskAll(String(e?.message ?? e)).slice(0, 200)}); no webhooks until the next change replaces it`);
     }
@@ -198,7 +249,7 @@ export class WebhookStore {
     if (this.hooks.length >= MAX_HOOKS) throw new WebhookRefused(`at most ${MAX_HOOKS} webhooks`, "too_many_webhooks", 409, { max: MAX_HOOKS });
     let id = "";
     do id = randomBytes(6).toString("base64url"); while (this.hooks.some((h) => h.id === id));
-    const hook: Hook = { id, secret: this.newSecret(), name: req.name, kind: req.kind, session: req.session, instructions: req.instructions, createdAt: this.now(), count: 0 };
+    const hook: Hook = { id, secret: this.newSecret(), name: req.name, kind: req.kind, session: req.session, instructions: req.instructions, events: [...req.events], createdAt: this.now(), count: 0 };
     this.save([...this.hooks, hook]);
     return { hook: view(hook), secret: hook.secret, path: hookPath(hook) };
   }
@@ -210,7 +261,7 @@ export class WebhookStore {
     this.save(this.hooks.map((h) => (h.id === id ? hook : h)));
     return { hook: view(hook), secret: hook.secret, path: hookPath(hook) };
   }
-  /** Changes a hook's name, instructions or session (the caller checked the session): its id, secret, kind, counts and address stay. */
+  /** Changes a hook's name, instructions, session (the caller checked it) or events: its id, secret, kind, counts and address stay. */
   edit(id: string, patch: HookEdit): HookView {
     const old = this.get(id);
     if (!old) throw new WebhookRefused("no such webhook", "no_such_webhook", 404);
@@ -219,6 +270,7 @@ export class WebhookStore {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.instructions !== undefined ? { instructions: patch.instructions } : {}),
       ...(patch.session !== undefined ? { session: patch.session } : {}),
+      ...(patch.events !== undefined ? { events: [...patch.events] } : {}),
     };
     this.save(this.hooks.map((h) => (h.id === id ? hook : h)));
     return view(hook);
@@ -321,6 +373,25 @@ export function contentOf(body: Uint8Array, contentType: string): { raw: string;
   let raw = new TextDecoder().decode(body);
   if (contentType.toLowerCase().includes("application/x-www-form-urlencoded")) raw = new URLSearchParams(raw).get("payload") ?? raw;
   try { return { raw, json: JSON.parse(raw) as unknown }; } catch { return { raw }; }
+}
+
+/** GitHub's `action` of a payload ("opened", "created", ...), when it has one a filter can name (Stage 3.4y). */
+export function actionOf(content: { json?: unknown }): string | undefined {
+  const j = content.json;
+  if (!j || typeof j !== "object" || Array.isArray(j)) return undefined;
+  const action = (j as Record<string, unknown>).action;
+  return typeof action === "string" && EVENT_PART.test(action) ? action : undefined;
+}
+
+/**
+ * Whether a GitHub hook with this filter takes a post of `event` (X-GitHub-Event, compared as it came) with `action`
+ * (actionOf): no filter takes everything; with one, a post without an event (or with one no filter can name) is not
+ * taken; "<event>" takes all its actions, "<event>.<action>" only that one.
+ */
+export function takesEvent(events: readonly string[], event: string | undefined, action: string | undefined): boolean {
+  if (!events.length) return true;
+  if (event === undefined || !EVENT_PART.test(event)) return false;
+  return events.includes(event) || (action !== undefined && EVENT_PART.test(action) && events.includes(`${event}.${action}`));
 }
 
 /** Text cut to `max` characters, keeping its lines. */

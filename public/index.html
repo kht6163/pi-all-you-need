@@ -415,7 +415,7 @@
         </section>
         <!-- Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session (GET / POST / DELETE
              /api/webhooks[/<id>[/rotate]]); a new address / secret shows once in #swh-made; a hook is edited in its own
-             card (POST /api/webhooks/<id>, Stage 3.4x); built by app.d/webhooks.js -->
+             card (POST /api/webhooks/<id>, Stage 3.4x); a GitHub hook's events (#swh-events, Stage 3.4y); built by app.d/webhooks.js -->
         <section id="st-webhooks" class="st-pane" role="tabpanel" aria-labelledby="st-tab-webhooks" tabindex="-1" hidden>
           <div class="pv-col">
             <p class="pv-lede" data-i18n="settings.webhooks.lede"></p>
@@ -430,6 +430,9 @@
                 <select id="swh-session" class="input"></select></label>
               <label class="field"><span class="field-label" data-i18n="hook.kind"></span>
                 <select id="swh-kind" class="input"><option value="github" data-i18n="hook.kindGithub"></option><option value="generic" data-i18n="hook.kindGeneric"></option></select></label>
+              <label id="swh-events-field" class="field"><span class="field-label" data-i18n="hook.events"></span>
+                <input id="swh-events" class="input" type="text" aria-describedby="swh-events-hint" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="hook.eventsPlaceholder"></label>
+              <p id="swh-events-hint" class="field-hint" data-i18n="hook.eventsHint"></p>
               <label class="field"><span class="field-label" data-i18n="hook.instructions"></span>
                 <textarea id="swh-instr" class="input swh-instr" rows="3" maxlength="2000" data-i18n-placeholder="hook.instructionsPlaceholder"></textarea></label>
               <p class="field-hint" data-i18n="hook.addHint"></p>

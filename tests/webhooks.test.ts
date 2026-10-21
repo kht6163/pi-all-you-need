@@ -12,6 +12,9 @@
 // Stage 3.4x: an edit (hookEdit, WebhookStore.edit, POST /api/webhooks/<id>): only the fields sent change, the id,
 // secret, kind and counts stay (the old address still works), a moved hook's posts go to its new session with its new
 // instructions and name, the refusals, nothing but ids and field names in the log. (An edit into PiP: tests/pip.test.ts.)
+// Stage 3.4y: a GitHub hook's event filter (hookEvents, takesEvent, actionOf; a stored filter read back, a malformed one
+// drops its hook; over HTTP: only its events go, the others 200 "ignored" after the signature and ping, uncounted, no
+// hour taken, the same delivery taken once the filter is widened; a generic hook takes none; the ignored count).
 // tests/session-routes.test.ts pins /hook/ ahead of the Origin / 415 / auth checks in token mode.
 // Run: bun test tests/webhooks.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -21,8 +24,8 @@ import { join } from "node:path";
 import { unfence } from "../src/fence.ts";
 import { maskAll } from "../src/mask.ts";
 import {
-  contentOf, DELIVERED, deliveryKey, hookEdit, hookMessage, hookRequest, HookRate, InFlight, MAX_HOOKS, PAYLOAD_CHARS, payloadText, precheck, same, trimPayload, verify,
-  WebhookRefused, WebhookStore, type Hook,
+  actionOf, contentOf, DELIVERED, deliveryKey, hookEdit, hookEvents, hookMessage, hookRequest, HookRate, InFlight, MAX_EVENTS, MAX_HOOKS, PAYLOAD_CHARS, payloadText,
+  precheck, same, takesEvent, trimPayload, verify, WebhookRefused, WebhookStore, type Hook,
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { between, serverSource } from "./helpers/source.ts";
@@ -41,7 +44,7 @@ describe("the store and the checks", () => {
     let t = 100;
     const s = new WebhookStore({ file, now: () => ++t });
     const a = s.add(hookRequest({ name: "  CI  [main]\n", session: "07", kind: "github", instructions: " look " }));
-    expect(a.hook).toEqual({ id: a.hook.id, name: "CI main", kind: "github", session: "7", instructions: "look", createdAt: 101, count: 0 });
+    expect(a.hook).toEqual({ id: a.hook.id, name: "CI main", kind: "github", session: "7", instructions: "look", events: [], createdAt: 101, count: 0 });
     expect([a.path, a.secret.length]).toEqual([`/hook/${a.hook.id}`, 32]);
     const b = s.add(hookRequest({ name: "deploy", session: 9, kind: "generic" }));
     expect(b.path).toBe(`/hook/${b.hook.id}/${b.secret}`);
@@ -74,7 +77,7 @@ describe("the store and the checks", () => {
     expect([s2.list(), logs.length, logs[0]]).toEqual([[], 1, expect.stringContaining("cannot be used")]);
     // malformed entries are dropped, good ones kept
     writeFileSync(bad, JSON.stringify({ version: 1, hooks: [{ id: "short" }, { id: "abcdefgh", secret: "s".repeat(32), name: "ok", kind: "generic", session: "3", createdAt: 1, count: 2 }, { id: "abcdefgi", secret: "s".repeat(32), name: "x", kind: "nope", session: "3" }] }));
-    expect(new WebhookStore({ file: bad }).list()).toEqual([{ id: "abcdefgh", name: "ok", kind: "generic", session: "3", instructions: "", createdAt: 1, count: 2 }]);
+    expect(new WebhookStore({ file: bad }).list()).toEqual([{ id: "abcdefgh", name: "ok", kind: "generic", session: "3", instructions: "", events: [], createdAt: 1, count: 2 }]);
     // a secret read from the file (never made in this process) is registered at load
     const loaded = "q7Zx9kLm2Pw4Rt8Yb3Nc6Vd1Hj5Gf0Kw";
     expect(maskAll(loaded)).toBe(loaded);
@@ -114,6 +117,63 @@ describe("the store and the checks", () => {
     expect(JSON.stringify(s.list())).not.toContain(was.secret);
     expect(maskAll(`POST ${a.path}`)).toBe(`POST /hook/${a.hook.id}/[REDACTED]`); // still masked: the secret did not change
     expect([code(() => s.edit("zzzzzzzz", { name: "x" })), code(() => s.edit("../x", { name: "x" }))]).toEqual(["404 no_such_webhook", "404 no_such_webhook"]);
+  });
+
+  test("the event filter (Stage 3.4y): hookEvents, takesEvent, actionOf; a stored filter read back, a malformed one drops its hook", () => {
+    // hookEvents: lower-cased, trimmed, deduped in order, ping left out; the form only (no list of GitHub's events)
+    expect(hookEvents([" Push ", "pull_request.opened", "push", "PING", "ping.x", "issues", "workflow_run.completed"], "github")).toEqual(["push", "pull_request.opened", "issues", "workflow_run.completed"]);
+    expect([hookEvents([], "github"), hookEvents([], "generic"), hookEvents(["x".repeat(50), `${"x".repeat(50)}.${"y".repeat(50)}`], "github").length]).toEqual([[], [], 2]);
+    const thirty = Array.from({ length: MAX_EVENTS }, (_, i) => `e${i}`);
+    expect(hookEvents([...thirty, "e0", "ping"], "github")).toEqual(thirty); // (counted after the duplicates and ping go)
+    const bad = (v: unknown, kind: "github" | "generic" = "github") => code(() => hookEvents(v, kind));
+    expect([bad([...thirty, "e30"]), bad(["Push!"]), bad(["a.b.c"]), bad(["x".repeat(51)]), bad([`push.${"y".repeat(51)}`]), bad(["1push"]), bad(["push."]), bad([".push"]),
+      bad([""]), bad([5]), bad([null]), bad("push"), bad(null), bad({ 0: "push" }), bad(["push"], "generic"), bad(["ping", "push"], "generic")])
+      .toEqual(Array(16).fill("400 bad_webhook_events"));
+    try { hookEvents("push", "github"); } catch (e: any) { expect(e.params).toEqual({ max: MAX_EVENTS }); }
+    // ping alone: refused, not stored as [] (= every event, the widest filter for the narrowest ask); generic too
+    expect([bad(["ping"]), bad(["PING", "ping.x", "ping"]), bad(["ping.x"]), bad(["ping"], "generic"), hookEvents(["ping", "push"], "github")]).toEqual([...Array(4).fill("400 bad_webhook_events"), ["push"]]);
+    try { hookEvents(["ping"], "github"); } catch (e: any) { expect(e.message).toContain("ping"); }
+    // a create's and an edit's
+    expect([hookRequest({ name: "x", session: "1" }).events, hookRequest({ name: "x", session: "1", events: ["Issues.Opened"] }).events, hookRequest({ name: "x", session: "1", kind: "generic", events: [] }).events]).toEqual([[], ["issues.opened"], []]);
+    expect([hookEdit({ events: [] }, { kind: "generic" }), hookEdit({ events: ["push"], name: "n" }, { kind: "github" })]).toEqual([{ events: [] }, { name: "n", events: ["push"] }]);
+    expect([code(() => hookRequest({ name: "x", session: "1", kind: "generic", events: ["push"] })), code(() => hookRequest({ name: "x", session: "1", events: "push" })),
+      code(() => hookEdit({ events: ["push"] }, { kind: "generic" })), code(() => hookEdit({ events: "push" }, { kind: "github" })), code(() => hookEdit({ events: [...thirty, "e30"] }, { kind: "github" }))])
+      .toEqual(Array(5).fill("400 bad_webhook_events"));
+    // takesEvent: no filter takes everything (no event too); "<event>" takes every action, "<event>.<action>" that one;
+    // the header compared as it came (GitHub's are lower-case), one no filter could name never taken
+    expect([takesEvent([], undefined, undefined), takesEvent([], "Anything!", undefined)]).toEqual([true, true]);
+    const f = ["push", "pull_request.opened"];
+    expect([takesEvent(f, "push", undefined), takesEvent(f, "push", "created"), takesEvent(f, "pull_request", "opened"), takesEvent(["pull_request"], "pull_request", "closed"),
+      takesEvent(f, undefined, undefined), takesEvent(f, "issues", "opened"), takesEvent(f, "pull_request", "closed"), takesEvent(f, "pull_request", undefined),
+      takesEvent(f, "Push", undefined), takesEvent([...f, "x".repeat(50)], "x".repeat(51), undefined), takesEvent(f, "pull_request", "Opened"), takesEvent(f, "pull_request.opened", undefined)])
+      .toEqual([true, true, true, true, false, false, false, false, false, false, false, false]);
+    // actionOf: a JSON object's `action`, when a filter could name it
+    expect([actionOf({ json: { action: "opened" } }), actionOf({ json: { action: "review_requested" } }), actionOf({ json: { action: "Opened" } }), actionOf({ json: { action: 5 } }),
+      actionOf({ json: [{ action: "opened" }] }), actionOf({ json: null }), actionOf({ json: "opened" }), actionOf({}), actionOf({ json: { action: "a".repeat(51) } }), actionOf({ json: { action: "a.b" } })])
+      .toEqual(["opened", "review_requested", undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+    // the store: a create's and an edit's filter, written and read back
+    const file = join(tmp, "store-events.json");
+    const s = new WebhookStore({ file });
+    const a = s.add(hookRequest({ name: "gh", session: "3", events: ["push", "issues.opened"] }));
+    expect(a.hook.events).toEqual(["push", "issues.opened"]);
+    expect(s.edit(a.hook.id, { events: ["release"] }).events).toEqual(["release"]);
+    expect(new WebhookStore({ file }).get(a.hook.id)?.events).toEqual(["release"]);
+    // a file from before Stage 3.4y (no events): every event; the next write puts `events: []` in the file
+    const old = join(tmp, "store-old.json"), logs: string[] = [];
+    const base = { secret: "s".repeat(32), name: "ok", session: "3", createdAt: 1, count: 0 };
+    writeFileSync(old, JSON.stringify({ version: 1, hooks: [{ ...base, id: "oldhook1", kind: "github" }, { ...base, id: "oldhook2", kind: "generic" }] }));
+    const s2 = new WebhookStore({ file: old, log: (l) => logs.push(l) });
+    expect([s2.list().map((h) => h.events), logs]).toEqual([[[], []], []]);
+    s2.delivered("oldhook1", 5);
+    expect(JSON.parse(readFileSync(old, "utf8")).hooks.map((h: any) => h.events)).toEqual([[], []]);
+    // a filter there but malformed: that hook is dropped (never read as "every event"), the others kept; one warning line
+    writeFileSync(old, JSON.stringify({ version: 1, hooks: [
+      { ...base, id: "badevt01", kind: "github", events: "push" }, { ...base, id: "badevt02", kind: "github", events: ["BAD!"] },
+      { ...base, id: "badevt03", kind: "generic", events: ["push"] }, { ...base, id: "badevt04", kind: "github", events: [...thirty, "e30"] },
+      { ...base, id: "badevt05", kind: "github", events: null }, { ...base, id: "goodevt1", kind: "github", events: ["push", "issues.opened"] }, { ...base, id: "goodevt2", kind: "generic", events: [] },
+    ] }));
+    expect([new WebhookStore({ file: old, log: (l) => logs.push(l) }).list().map((h) => [h.id, h.events]), logs]).toEqual([[["goodevt1", ["push", "issues.opened"]], ["goodevt2", []]],
+      [`warning: ${old}: 5 webhook(s) could not be read and were dropped`]]);
   });
 
   test("pre-check (before the body), verify (after), constant-time compare; idempotency keys; the hourly limit", () => {
@@ -378,6 +438,69 @@ describe("over HTTP (stub server, auth off)", () => {
     expect(between(src, "const underSession", "\n  };\n")).toContain("withSessionLock(String(first.id), async () => {\n      const conv = await hookSession(String(first.id));\n      return conv ? write(conv) : undefined;");
     expect(src).toContain("await underSession(r.session, (conv) => store.add({ ...r, session: String(conv.id) }));");
     expect(src).toContain("await underSession(patch.session, (conv) => { patch.session = String(conv.id); return store.edit(id, patch); });");
+  });
+
+  test("the event filter (Stage 3.4y): only its events go; the others 200 ignored after the signature, uncounted, no hour taken; widened, the same delivery goes", async () => {
+    const made = await c.post("/api/webhooks", { name: "filter sample", session: sid3, kind: "github", events: ["Push", "pull_request.opened", "push", "ping"] });
+    expect([made.status, made.j.hook.events, made.j.hook.ignored, made.j.hooks.find((h: any) => h.id === made.j.hook.id).events, made.j.limits.events]).toEqual([201, ["push", "pull_request.opened"], 0, ["push", "pull_request.opened"], MAX_EVENTS]);
+    const id = made.j.hook.id, path = made.j.path, secret = made.j.secret;
+    const post = (event: string | undefined, payload: unknown, extra: Record<string, string> = {}) => {
+      const b = JSON.stringify(payload);
+      return hook(path, b, { "x-hub-signature-256": sign(secret, b), ...(event === undefined ? {} : { "x-github-event": event }), ...extra });
+    };
+    const before = (await users(sid3)).length;
+    expect((await post("push", { n: "filter push" })).status).toBe(202);
+    await waitReply(c, sid3, "filter push");
+    expect((await post("pull_request", { action: "opened", n: "filter pr opened" })).status).toBe(202);
+    await waitReply(c, sid3, "filter pr opened");
+    const IGNORED = { status: 200, j: { ok: true, message: "ignored: this webhook does not take this event" } };
+    expect([await post("pull_request", { action: "closed", n: "filter pr closed" }, { "x-github-delivery": "filtered-1" }), await post("issues", { action: "opened", n: "filter issue" }),
+      await post(undefined, { n: "filter no event" }), await post("Push", { n: "filter Push" })]).toEqual([IGNORED, IGNORED, IGNORED, IGNORED]);
+    // GitHub's form-encoded delivery: the action read from its payload field
+    const form = `payload=${encodeURIComponent(JSON.stringify({ action: "closed", n: "filter form" }))}`;
+    expect(await hook(path, form, { "content-type": "application/x-www-form-urlencoded", "x-hub-signature-256": sign(secret, form), "x-github-event": "pull_request" })).toEqual(IGNORED);
+    expect(await post("ping", { zen: "z" })).toEqual({ status: 200, j: { ok: true, message: "pong" } });
+    // the signature first: a wrong one with an event the hook would ignore is the unknown id's 404, body and all
+    const closed = JSON.stringify({ action: "closed" });
+    const unknown = await hook("/hook/zzzzzzzz", closed, { "x-hub-signature-256": sign(secret, closed), "x-github-event": "pull_request" });
+    const wrong = [await hook(path, closed, { "x-hub-signature-256": sign("B".repeat(32), closed), "x-github-event": "pull_request" }), await hook(path, closed, { "x-github-event": "issues" })];
+    expect(wrong).toEqual([unknown, unknown]);
+    expect(unknown.status).toBe(404);
+    let listed = (await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === id);
+    expect([listed.count, listed.ignored, (await users(sid3)).length]).toEqual([2, 5, before + 2]);
+    // ignored posts take no place in the hour: 31 more, then a post it takes still goes (2 + 31 > 30)
+    for (let i = 0; i < 31; i++) expect([i, (await post("issues", { i })).status]).toEqual([i, 200]);
+    expect((await post("push", { n: "filter push after many" })).status).toBe(202);
+    await waitReply(c, sid3, "filter push after many");
+    // widened (every event): the delivery it ignored, sent again, goes (an ignored post was never recorded as delivered);
+    // the ignored count stays through the edit
+    const ed = await c.post(`/api/webhooks/${id}`, { events: [] });
+    expect([ed.status, ed.j.hook.events, ed.j.hook.ignored, ed.j.hook.count]).toEqual([200, [], 36, 3]);
+    expect((await post("pull_request", { action: "closed", n: "filter pr closed" }, { "x-github-delivery": "filtered-1" })).status).toBe(202);
+    expect((await waitReply(c, sid3, "filter pr closed")).text).toContain('<webhook-payload event="GitHub pull_request">');
+    // narrowed again by an edit: the filter applies to the next post
+    expect((await c.post(`/api/webhooks/${id}`, { events: ["release"] })).j.hook.events).toEqual(["release"]);
+    expect(await post("push", { n: "filter narrowed" })).toEqual(IGNORED);
+    listed = (await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === id);
+    expect([listed.count, listed.ignored]).toEqual([4, 37]);
+    // refused: a generic hook's filter (create and edit), not a list, too many, a bad name
+    const gen2 = (await c.post("/api/webhooks", { name: "filter generic sample", session: sid3, kind: "generic" })).j.hook.id;
+    const cases: [string, Promise<any>][] = [
+      ["generic create", c.post("/api/webhooks", { name: "x", session: sid3, kind: "generic", events: ["push"] })],
+      ["generic edit", c.post(`/api/webhooks/${gen2}`, { events: ["push"] })],
+      ["text", c.post(`/api/webhooks/${id}`, { events: "push" })],
+      ["too many", c.post(`/api/webhooks/${id}`, { events: Array.from({ length: 31 }, (_, i) => `e${i}`) })],
+      ["bad name", c.post("/api/webhooks", { name: "x", session: sid3, events: ["push!"] })],
+      ["ping only create", c.post("/api/webhooks", { name: "x", session: sid3, events: ["ping"] })],
+      ["ping only edit", c.post(`/api/webhooks/${id}`, { events: ["ping.x"] })],
+    ];
+    for (const [name, p] of cases) { const x = await p; expect([name, x.status, x.j.code, x.j.params]).toEqual([name, 400, "bad_webhook_events", { max: MAX_EVENTS }]); }
+    expect((await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === id).events).toEqual(["release"]);
+    // the log: ids, event names and counts; never the name, the instructions or the payload
+    for (const x of [`webhook ${id} (github) made for session ${sid3}, events: 2`, `webhook ${id}: GitHub pull_request.closed ignored (not among its events)`,
+      `webhook ${id}: GitHub (no event) ignored (not among its events)`, `webhook ${id}: GitHub Push ignored`, `webhook ${id} edited (events)`]) expect([x, srv.log().includes(x)]).toEqual([x, true]);
+    for (const x of ["filter sample", "filter issue", "filter no event", "filter narrowed", secret]) expect([x, srv.log().includes(x)]).toEqual([x, false]);
+    for (const h of [id, gen2]) expect((await c.call(`/api/webhooks/${h}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
   });
 
   test("a busy session queues the post (follow-up); a running \"!\" command is waited for (send gate)", async () => {

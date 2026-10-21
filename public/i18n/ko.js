@@ -1629,6 +1629,13 @@
     "hook.save": "저장", // SHORT
     "hook.saved": "저장했어요.",
     "hook.chooseSession": "세션을 고르세요",
+    // Stage 3.4y: a GitHub hook's event filter (events in a create and an edit) and its ignored count
+    "hook.events": "이벤트 (GitHub)",
+    "hook.eventsPlaceholder": "예: push, pull_request.opened, workflow_run.completed",
+    "hook.eventsHint": "비워 두면 GitHub이 보내는 모든 이벤트를 받아요. .action을 붙이면 그 동작만 받아요(pull_request.opened). 다른 이벤트는 200으로 답하고 세션에 보내지 않아요. GitHub에서도 이벤트를 고르세요.",
+    "hook.eventsAll": "모든 이벤트",
+    "hook.eventsOnly": "{list}만",
+    "hook.ignored": "{count}개 무시",
     "ext.webhooks.title": "웹훅",
     "ext.webhooks.desc": "설정 > 웹훅에서 만든 주소로 다른 서비스가 보낸 내용을 세션에 메시지로 넣어요. 꺼져 있으면 모든 주소가 404로 답해요.",
     "err.bad_webhook": "웹훅 내용이 올바르지 않아요.",
@@ -1637,6 +1644,7 @@
     "err.no_such_webhook": "그 웹훅은 이제 없어요.",
     "err.too_many_webhooks": "웹훅은 {max}개까지 만들 수 있어요. 먼저 하나를 삭제하세요.",
     "err.webhook_no_session": "그 세션은 이제 없어요.",
+    "err.bad_webhook_events": "이벤트는 push나 issues.opened 같은 GitHub 이벤트 이름이에요. {max}개까지 쓸 수 있고, ping만으로는 필터가 되지 않아요(늘 답해요). 일반 웹훅에는 쓸 수 없어요.",
 
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors

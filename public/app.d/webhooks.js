@@ -11,9 +11,14 @@
 // /api/webhooks/<id> with the fields that changed; the address and the secret stay). One at a time: Edit on another card
 // drops the first's draft. What is typed lives in whDraft, so a render (a catch-up on focus, relocalize 188, another
 // change's answer) redraws the form with it and puts the focus back where it was.
-const { webhookView, webhookSecret, webhookAddress, webhookSessionName, webhookMeta } = window.PiaynLib;
+// Event filter (Stage 3.4y): a GitHub hook's events ("push, pull_request.opened"; empty: every event) in the create form
+// (#swh-events, shown only while the kind is GitHub) and in a GitHub hook's edit form (#swh-e-events); the card's line
+// says which events it takes and how many posts the filter left out (webhookMeta).
+const { webhookView, webhookSecret, webhookAddress, webhookSessionName, webhookMeta, webhookEvents, webhookEventsText } = window.PiaynLib;
 let whData = null, whSessions = [], whProjects = [], whBusy = false, whMade = null, whMsg = null, whLoadFailed = false, whSeq = 0;
-/** The hook being edited: {id, name, session ("": not chosen), instructions}, or null. */
+/** The refusal code of the last change that failed ("" when it had none): a failed save puts focus on the field it names. */
+let whFailCode = "";
+/** The hook being edited: {id, name, session ("": not chosen), instructions, events (the text typed)}, or null. */
 let whDraft = null;
 function setWhMsg(fn, kind) {
   whMsg = fn ? { fn, kind } : null;
@@ -140,6 +145,20 @@ function whEditForm(h) {
     : listed ? null : { id: h.session, label: webhookSessionName(h.sessionTitle, h.session) });
   whDraft.session = session.value;
   session.onchange = () => { if (whDraft) whDraft.session = session.value; };
+  // a GitHub hook's events, as typed (webhookEvents makes the list at Save); a generic hook has none
+  let events = null;
+  if (h.kind === "github") {
+    events = el("input", "input");
+    events.id = "swh-e-events";
+    events.type = "text";
+    events.autocomplete = "off";
+    events.spellcheck = false;
+    events.placeholder = t("hook.eventsPlaceholder");
+    events.setAttribute("aria-describedby", "swh-e-events-hint");
+    events.value = whDraft.events;
+    events.oninput = () => { if (whDraft) whDraft.events = events.value; };
+    events.onkeydown = name.onkeydown;
+  }
   const instr = el("textarea", "input swh-instr");
   instr.id = "swh-e-instr";
   instr.rows = 3;
@@ -148,9 +167,14 @@ function whEditForm(h) {
   instr.value = whDraft.instructions;
   instr.oninput = () => { if (whDraft) whDraft.instructions = instr.value; };
   instr.onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
-  for (const x of [name, session, instr]) x.disabled = whBusy;
-  form.append(el("h3", "card-title", t("hook.editTitle", { name: h.name })), field("hook.name", name), field("hook.target", session),
-    field("hook.instructions", instr), el("p", "field-hint", t("hook.editHint")),
+  for (const x of [name, session, events, instr]) if (x) x.disabled = whBusy;
+  form.append(el("h3", "card-title", t("hook.editTitle", { name: h.name })), field("hook.name", name), field("hook.target", session));
+  if (events) {
+    const hint = el("p", "field-hint", t("hook.eventsHint"));
+    hint.id = "swh-e-events-hint";
+    form.append(field("hook.events", events), hint);
+  }
+  form.append(field("hook.instructions", instr), el("p", "field-hint", t("hook.editHint")),
     whButtons([["save", "hook.save", "btn-primary", () => form.requestSubmit()], ["cancel", "hook.cancel", "btn-outline", whCancelEdit]]));
   form.onsubmit = (e) => { e.preventDefault(); if (!whBusy) void whSaveEdit(h); };
   card.appendChild(form);
@@ -158,7 +182,7 @@ function whEditForm(h) {
 }
 /** Edit on a card: its form, from what the hook has now (another card's draft is dropped). */
 function whStartEdit(h) {
-  whDraft = { id: h.id, name: h.name, session: h.sessionGone ? "" : h.session, instructions: h.instructions };
+  whDraft = { id: h.id, name: h.name, session: h.sessionGone ? "" : h.session, instructions: h.instructions, events: webhookEventsText(h.events) };
   renderWebhooks();
   $("swh-e-name").focus();
 }
@@ -180,11 +204,16 @@ async function whSaveEdit(h) {
   if (whDraft.name !== h.name) patch.name = whDraft.name;
   if (whDraft.instructions !== h.instructions) patch.instructions = whDraft.instructions;
   if (whDraft.session && whDraft.session !== h.session) patch.session = whDraft.session;
+  // (the list, not the text, decides: "push,issues" for "push, issues" is no change)
+  if (h.kind === "github" && webhookEventsText(webhookEvents(whDraft.events)) !== webhookEventsText(h.events)) patch.events = webhookEvents(whDraft.events);
   if (patch.name !== undefined && !patch.name.trim()) { setWhMsg(() => t("err.bad_webhook_name", { max: whData.limits.name }), "error"); $("swh-e-name").focus(); return; }
   if (!Object.keys(patch).length) { whCancelEdit(); return; }
+  const was = document.activeElement && document.activeElement.id;
   const r = await whChange(`/api/webhooks/${encodeURIComponent(h.id)}`, "POST", patch, () => t("hook.saved"));
-  if (r) { whDraft = null; renderWebhooks(); whFocusEdit(h.id); }
-  else if ($("swh-e-name")) $("swh-e-name").focus();
+  if (r) { whDraft = null; renderWebhooks(); whFocusEdit(h.id); return; }
+  // failed: the field the refusal names (a bad filter: the events), else the one Save was pressed from, else the name
+  const back = (whFailCode === "bad_webhook_events" && $("swh-e-events")) || (/^swh-e-/.test(was || "") && $(was)) || $("swh-e-name");
+  if (back) back.focus();
 }
 function renderWebhooks() {
   $("swh-off").hidden = !(whData && !whData.enabled);
@@ -203,6 +232,7 @@ function renderWebhooks() {
   }
   const sel = $("swh-session");
   whSessionOptions(sel, sel.value, current, null);
+  whKindShown();
   const full = !!whData && whData.hooks.length >= whData.limits.hooks;
   $("swh-name").maxLength = whData ? whData.limits.name : 60;
   $("swh-instr").maxLength = whData ? whData.limits.instructions : 2000;
@@ -210,6 +240,12 @@ function renderWebhooks() {
   $("swh-full").hidden = !full;
   if (full) $("swh-full").textContent = t("err.too_many_webhooks", { max: whData.limits.hooks });
   setWhMsg(whMsg && whMsg.fn, whMsg && whMsg.kind);
+}
+/** The create form's events field and its hint: only while the kind is GitHub (a generic hook takes every post). */
+function whKindShown() {
+  const generic = $("swh-kind").value !== "github";
+  $("swh-events-field").hidden = generic;
+  $("swh-events-hint").hidden = generic;
 }
 async function loadWebhooks() {
   // not under a change (typing lives in the form's inputs and in whDraft, which a render keeps)
@@ -235,6 +271,7 @@ async function whChange(path, method, body, done) {
   whSeq++;
   renderWebhooks();
   let r;
+  whFailCode = "";
   try {
     r = await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
     whData = webhookView(r);
@@ -242,6 +279,7 @@ async function whChange(path, method, body, done) {
     setWhMsg(done, "ok");
   } catch (err) {
     r = undefined;
+    whFailCode = err.code || "";
     if (!(err.message === "unauthorized" && !err.code)) setWhMsg(whFailed(err), "error");
   }
   whBusy = false;
@@ -270,16 +308,19 @@ $("swh-add").addEventListener("submit", async (e) => {
   if (whBusy) return;
   const name = $("swh-name").value;
   if (!name.trim()) { setWhMsg(() => t("err.bad_webhook_name", { max: whData ? whData.limits.name : 60 }), "error"); $("swh-name").focus(); return; }
-  const r = await whChange("/api/webhooks", "POST", { name, session: $("swh-session").value, kind: $("swh-kind").value, instructions: $("swh-instr").value }, () => t("hook.added"));
+  const kind = $("swh-kind").value;
+  const r = await whChange("/api/webhooks", "POST", { name, session: $("swh-session").value, kind, instructions: $("swh-instr").value, events: kind === "github" ? webhookEvents($("swh-events").value) : [] }, () => t("hook.added"));
   if (r) {
     whMade = webhookSecret(r, location.origin);
     $("swh-name").value = "";
     $("swh-instr").value = "";
+    $("swh-events").value = "";
     renderWebhooks();
     const b = $("swh-made").querySelector('[data-wh-act="copy-url"]');
     if (b) b.focus();
-  } else $("swh-name").focus();
+  } else $(whFailCode === "bad_webhook_events" && kind === "github" ? "swh-events" : "swh-name").focus();
 });
+$("swh-kind").addEventListener("change", whKindShown);
 $("swh-instr").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); $("swh-add").requestSubmit(); }
 });
