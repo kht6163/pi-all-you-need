@@ -99,6 +99,10 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
     (rule 9). Its last step deletes that session and removes the project (`POST /api/projects/<id>/remove`), even when an
     earlier step failed (keep the ids in a module variable; return early when there are none), and turns off any switch
     it turned on: later modules click New in the fragment server's own project. Example: `pr-watch.ts`.
+12. **A width change waits for the app's sign, not `innerWidth`** *(by hand)*. After `Emulation.setDeviceMetricsOverride`
+    `innerWidth` is new at once, but the app's media query listeners run at the next rendering update (app.js `mobile`
+    "change" closes the drawer). Wait for what the listener does (at 390 px: `#sidebar` inert), and measure a panel
+    that slides in once `getAnimations()` on it is empty. Example: `teams.ts` (Stage 3.6c).
 
 Run: `bun test tests/e2e.test.ts` (all modules; `CHROME_BIN=/path/to/chrome` when Chrome is not on PATH), and
 `bun test tests/helpers.test.ts -t "e2e step modules"` for the shape alone.

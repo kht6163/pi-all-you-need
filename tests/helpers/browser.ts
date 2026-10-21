@@ -64,9 +64,14 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
   const profile = mkdtempSync(join(tmpdir(), "piayn-chrome-"));
   // --password-store=basic: without it the first http load waits 25 s (the D-Bus timeout) for the desktop keyring that
   // encrypts the cookie store; data: URLs never notice
+  // --disable-ipc-flooding-protection (Stage 3.6c): Chrome lets a frame make 200 navigations (pushState, replaceState,
+  // a hash change) in 10 s and then drops the rest silently (no exception; only a console warning, "Throttling
+  // navigation", crbug.com/1038223). The count survives a navigation to the same URL (freshSession's), so the e2e
+  // modules on the one shared page crossed it within a run, and the app's back-stack entry of a layer opened then was
+  // not written (history.state stayed null: layers(1) never came). A person cannot open 200 layers in 10 s.
   const flags = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--password-store=basic", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--disable-background-networking",
-    "--disable-sync", "--disable-component-update", "--mute-audio", "--window-size=1280,900", ...args];
+    "--disable-sync", "--disable-component-update", "--mute-audio", "--window-size=1280,900", "--disable-ipc-flooding-protection", ...args];
   if (process.getuid?.() === 0) flags.push("--no-sandbox"); // Chrome refuses its sandbox as root (a CI container)
   const proc = Bun.spawn([chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore" });
   let ws: WebSocket | null = null, page: Page | null = null;

@@ -126,11 +126,6 @@ export default [
       const row = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
       const toggle = `(${row(lead)} && ${row(lead)}.querySelector(".st-toggle"))`; // (null while the lead's row is not drawn)
       const stored = `JSON.parse(localStorage.getItem("${KEY}") || "[]")`;
-      // a real key press with its text (keyDown carries it: Enter's "\r" and Space's " " activate a focused button);
-      // temporary: once 3.5x's page.key(key, code, keyCode, text) is in this branch, use it and drop this copy
-      const press = async (key: string, code: string, keyCode: number, text: string) => {
-        for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, ...(type === "keyDown" ? { text } : {}) });
-      };
       const search = (q: string) => page.eval(`(() => { const s = document.getElementById("search"); s.value = ${JSON.stringify(q)}; s.dispatchEvent(new Event("input")); })()`);
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
@@ -151,10 +146,11 @@ export default [
         await page.eval(`${toggle}.click()`);
         await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && !${row(b)} && ${row(lead)}.querySelector(".st-count") && ${row(lead)}.querySelector(".st-count").textContent === "2" && document.activeElement === ${toggle} && ${stored}.includes("${lead}")`, "folded by a click");
         expect(await page.eval(`${toggle}.getAttribute("aria-label")`)).toBe(await page.eval(`PiaynI18n.t("tree.expand", { title: ${row(lead)}.querySelector("a.session").dataset.title, count: 2 })`));
-        // Enter unfolds, Space folds again (the native button), the focus stays on it
-        await press("Enter", "Enter", 13, "\r");
+        // Enter unfolds, Space folds again (the native button: a real key press with its text, Stage 3.5x page.key), the
+        // focus stays on it
+        await page.key("Enter", "Enter", 13, "\r");
         await page.until(`${toggle}.getAttribute("aria-expanded") === "true" && ${nested} && !${row(lead)}.querySelector(".st-count") && document.activeElement === ${toggle} && !${stored}.includes("${lead}")`, "unfolded by Enter");
-        await press(" ", "Space", 32, " ");
+        await page.key(" ", "Space", 32, " ");
         await page.until(`${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && document.activeElement === ${toggle} && ${stored}.includes("${lead}")`, "folded by Space");
         // a reload keeps the fold
         await page.eval(`window.__e2eTreeStale = true`);
@@ -179,11 +175,17 @@ export default [
         await search("");
         await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${toggle}.disabled && !${row(a)} && !${row(b)}`, "folded again without the search");
         // 390 px: the drawer; the toggle works with the drawer open; nothing scrolls sideways; Esc closes the drawer
+        // (Stage 3.6c) innerWidth reads 390 as soon as the override is set, but the app's media query listener (app.js
+        // mobile "change" -> setDrawer(false)) runs at the next rendering update: a menu click before it opened the
+        // drawer, which the listener then closed. So the step waits for the listener's sign instead: the sidebar inert
+        // (the closed drawer; at 1280 px it is not). The drawer slides in (a 160 ms transform transition): the sizes are
+        // measured once it has stopped (no running animation on the sidebar), not halfway (its left edge still < 0)
+        expect(await page.eval(`document.getElementById("sidebar").inert`)).toBe(false);
         await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         try {
-          await page.until(`innerWidth === 390`, "390 px");
+          await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the app's phone layout (the drawer closed)");
           await page.eval(`document.getElementById("menu").click()`);
-          await page.until(`document.body.classList.contains("drawer-open") && ${layers(1)} && !document.getElementById("sidebar").inert`, "the drawer open");
+          await page.until(`document.body.classList.contains("drawer-open") && ${layers(1)} && !document.getElementById("sidebar").inert && !document.getElementById("sidebar").getAnimations().length`, "the drawer open (slid in)");
           const fits = `(() => { const r = [${toggle}, ...[${row(a)}, ${row(b)}].filter(Boolean)].map((n) => n.getBoundingClientRect()); const s = document.getElementById("sessions"); return r.every((x) => x.right <= 390 && x.left >= 0) && document.documentElement.scrollWidth <= 390 && s.scrollWidth <= s.clientWidth; })()`;
           expect(await page.eval(fits)).toBe(true);
           await page.eval(`${toggle}.click()`);

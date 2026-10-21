@@ -8,10 +8,11 @@
 // browser e2e step modules tests/e2e.d/*.ts and their loader (Stage 3.3b: their shape is checked here, without Chrome,
 // and the scans below read them too); withLocale (Stage 3.3k: the one way a test switches the shared i18n locale, so a
 // serial `bun test` gets every file's locale back); sseState (Stage 3.5u: an open /events stream and its waits); fnBody
-// on a one-line function and Page.key's typed text (Stage 3.5x: the one test here that starts Chrome, skipped without it).
+// on a one-line function and Page.key's typed text (Stage 3.5x); launchBrowser's navigation-rate-limit flag (Stage 3.6c:
+// with Page.key, the two tests here that use Chrome, sharing one launch, skipped without it).
 // Run:
 //   bun test tests/helpers.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
@@ -21,7 +22,7 @@ import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { findChrome, launchBrowser, snapWrapped } from "./helpers/browser.ts";
+import { findChrome, launchBrowser, snapWrapped, type Browser } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_STEP_MS, e2eServerEnv, loadE2ESteps } from "./helpers/e2e.ts";
 
 cleanEnv();
@@ -352,23 +353,30 @@ describe("browser (Stage 3.0g)", () => {
   });
 
   const chrome = findChrome();
-  test.skipIf(!chrome)("Page.key (Stage 3.5x): text is what the keyDown types (a letter; \"\\r\" with Enter submits an <input>'s form); without it only key handlers see the press", async () => {
-    const { page, close } = await launchBrowser(chrome!);
-    try {
-      await page.eval(`document.body.innerHTML = '<form><input id="in"></form>'; window.seen = []; document.forms[0].addEventListener("submit", (e) => { e.preventDefault(); seen.push("submit"); }); document.getElementById("in").addEventListener("keydown", (e) => seen.push(e.key)); document.getElementById("in").focus(); true`);
-      await page.key("a", "KeyA", 65);
-      expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["", "a"]); // seen, not typed
-      await page.key("a", "KeyA", 65, "a");
-      await page.key("Enter", "Enter", 13);
-      expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["a", "a,a,Enter"]); // no submit without text
-      await page.key("Enter", "Enter", 13, "\r");
-      await page.until(`seen.includes("submit")`, "the form's submit");
-      expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["a", "a,a,Enter,Enter,submit"]);
-      expect(page.errors).toEqual([]);
-    } finally {
-      await close();
-    }
+  // one Chrome for the tests below (launched by the first that runs, closed after the describe)
+  let browser: Promise<Browser> | undefined;
+  const shared = () => (browser ??= launchBrowser(chrome!));
+  afterAll(async () => { if (browser) await (await browser).close(); });
+  test.skipIf(!chrome)("launchBrowser (Stage 3.6c): Chrome's navigation rate limit is off: 250 history writes in a row all land (with it, Chrome drops those after the 200th in 10 s without an error, and the e2e run crossed it)", async () => {
+    const { page } = await shared();
+    await page.send("Page.navigate", { url: "data:text/html,<p>history" });
+    await page.until(`location.protocol === "data:" && document.readyState === "complete"`, "the data: page");
+    expect(await page.eval(`(() => { for (let i = 0; i < 250; i++) { history.replaceState({ i }, ""); if (!history.state || history.state.i !== i) return i; } return 250; })()`)).toBe(250);
+    expect(page.errors).toEqual([]);
   }, E2E_STEP_MS); // launchBrowser waits up to 15 s for a cold start; bun's default 5 s would fail with a bare timeout
+  test.skipIf(!chrome)("Page.key (Stage 3.5x): text is what the keyDown types (a letter; \"\\r\" with Enter submits an <input>'s form); without it only key handlers see the press", async () => {
+    const { page } = await shared();
+    await page.eval(`document.body.innerHTML = '<form><input id="in"></form>'; window.seen = []; document.forms[0].addEventListener("submit", (e) => { e.preventDefault(); seen.push("submit"); }); document.getElementById("in").addEventListener("keydown", (e) => seen.push(e.key)); document.getElementById("in").focus(); true`);
+    await page.key("a", "KeyA", 65);
+    expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["", "a"]); // seen, not typed
+    await page.key("a", "KeyA", 65, "a");
+    await page.key("Enter", "Enter", 13);
+    expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["a", "a,a,Enter"]); // no submit without text
+    await page.key("Enter", "Enter", 13, "\r");
+    await page.until(`seen.includes("submit")`, "the form's submit");
+    expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["a", "a,a,Enter,Enter,submit"]);
+    expect(page.errors).toEqual([]);
+  }, E2E_STEP_MS);
 });
 
 describe("browser e2e step modules (Stage 3.3b)", () => {
