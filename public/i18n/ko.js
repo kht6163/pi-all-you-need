@@ -733,6 +733,8 @@
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
     "prw.chip": "PR #{number}", // SHORT
     "prw.chipTitle": "PR 감시 · PR #{number}: {status} · {checks}",
+    "prw.chipMore": "PR #{number} +{more}", // SHORT
+    "prw.chipTitleMany": "PR 감시 · {count, plural, other {#개의 PR}}",
     "prw.title": "PR 감시", // SHORT
     "prw.menu": "PR 감시…",
     "prw.close": "닫기", // SHORT
@@ -740,8 +742,10 @@
     "prw.openExtensions": "확장 기능 열기", // SHORT
     "prw.loading": "불러오는 중…",
     "prw.loadFailed": "PR 감시를 불러오지 못했어요.",
-    "prw.lede": "이 세션의 GitHub 풀 리퀘스트를 지켜봐요. 열려 있는 동안 실패한 체크, 충돌, 새 리뷰 댓글을 에이전트가 쉬고 있을 때만 알려 줘요(메시지는 최대 {max}개).",
+    "prw.lede": "이 세션의 GitHub 풀 리퀘스트를 한 번에 {per}개까지 지켜봐요. 감시하는 동안 실패한 체크, 충돌, 새 리뷰 댓글을 에이전트가 쉬고 있을 때만 알려 줘요(PR마다 메시지는 최대 {max}개).",
     "prw.prLabel": "풀 리퀘스트",
+    "prw.another": "다른 PR 감시하기",
+    "prw.sessionFull": "이 세션은 PR을 {max}개까지 감시할 수 있어요. 더 감시하려면 하나를 멈춰 주세요.",
     "prw.prPlaceholder": "번호나 주소(비우면 이 브랜치의 PR)",
     "prw.start": "감시", // SHORT
     "prw.stop": "감시 중지", // SHORT
@@ -771,7 +775,8 @@
     "prw.stopped": "PR #{number} 감시를 멈췄어요",
     "prw.dismissed": "지웠어요",
     "prw.none": "이 세션에서 감시하는 PR이 없어요.",
-    "prw.cmdUsage": "/watch 뒤에는 PR 번호나 주소, 또는 stop을 써요",
+    "prw.notWatched": "PR #{number}: 이 세션에서 감시하지 않는 PR이에요.",
+    "prw.cmdUsage": "/watch 뒤에는 PR 번호나 주소, stop [번호], 또는 list를 써요",
     "prw.openPr": "GitHub에서 열기",
     "prw.card": "PR 감시 · PR #{number}",
     "prw.cardFailed": "{count, plural, other {체크 #개 실패}}",
@@ -780,7 +785,7 @@
     "prw.cardMore": "다음 메시지에 {count}개 더 와요",
     "prw.cardCut": "여기서 잘렸어요. 에이전트는 메시지 전체를 받았어요.",
     "cmd.watch": "이 세션의 GitHub 풀 리퀘스트를 감시해요",
-    "cmd.watch.args": "[번호 | 주소 | stop]",
+    "cmd.watch.args": "[번호 | 주소 | stop [번호] | list]",
     "ext.pr-watch.title": "PR 감시",
     "ext.pr-watch.desc": "세션이 이 컴퓨터에 로그인된 gh로(읽기 전용) 자기 GitHub 풀 리퀘스트를 지켜봐요. 실패한 체크, 충돌, 리뷰 댓글을 에이전트에게 알려 줘요. 꺼져 있으면 감시는 기다리고 GitHub에 묻지 않아요.",
     "note.prw_started": "GitHub의 PR #{number} 감시를 시작했어요.",
@@ -798,7 +803,6 @@
     "err.prw_no_pr": "열린 PR을 찾지 못했어요. 먼저 PR을 열거나 번호를 써 주세요.",
     "err.prw_ambiguous": "이 브랜치에 열린 PR이 둘 이상이에요. 번호를 써 주세요.",
     "err.prw_not_open": "그 PR은 이미 열려 있지 않아요(머지됐거나 닫혔어요).",
-    "err.prw_already": "이 세션은 이미 PR #{number}을 감시 중이에요. 먼저 멈춰 주세요.",
     "err.prw_no_access": "이 컴퓨터의 gh 계정이 그 PR의 저장소에 푸시할 수 없어서 감시할 수 없어요.",
     "err.prw_too_many": "서버는 PR을 최대 {max}개까지 감시해요.",
     "err.prw_gh_missing": "서버에 gh가 설치되어 있지 않아요.",
@@ -810,6 +814,8 @@
     "err.gh_unsafe_config": "gh의 config.yml이나 hosts.yml에 http_unix_socket이 있어서(또는 확인할 수 없어서) gh를 실행하지 않아요. 그 설정을 지워 주세요.",
     "err.gh_changed": "서버가 시작된 뒤 gh 프로그램이 바뀌어서 gh를 실행하지 않아요. 확인한 뒤 서버를 다시 시작해 주세요.",
     "err.prw_host_signed_out": "서버의 gh가 {host}에 로그인되어 있지 않아요. 서버에서 gh auth login --hostname {host} 명령을 실행한 뒤 다시 해 주세요.",
+    "err.prw_session_full": "이 세션은 PR을 {max}개까지 감시할 수 있어요. 먼저 하나를 멈춰 주세요.",
+    "err.prw_which": "이 세션은 PR 여러 개({numbers})를 감시 중이에요. 어느 것인지 말해 주세요(예: /watch stop 12).",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

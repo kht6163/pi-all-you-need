@@ -712,6 +712,8 @@
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
     "prw.chip": "PR #{number}", // SHORT
     "prw.chipTitle": "PR 监视 · PR #{number}:{status} · {checks}",
+    "prw.chipMore": "PR #{number} +{more}", // SHORT
+    "prw.chipTitleMany": "PR 监视 · {count, plural, other {# 个 PR}}",
     "prw.title": "PR 监视", // SHORT
     "prw.menu": "监视 PR…",
     "prw.close": "关闭", // SHORT
@@ -719,8 +721,10 @@
     "prw.openExtensions": "打开扩展", // SHORT
     "prw.loading": "正在加载…",
     "prw.loadFailed": "无法加载 PR 监视。",
-    "prw.lede": "监视此会话在 GitHub 上的拉取请求。打开期间,只在智能体空闲时告诉它失败的检查、合并冲突和新的评审评论(最多 {max} 条消息)。",
+    "prw.lede": "监视此会话在 GitHub 上的拉取请求,一次最多 {per} 个。监视期间,只在智能体空闲时告诉它失败的检查、合并冲突和新的评审评论(每个 PR 最多 {max} 条消息)。",
     "prw.prLabel": "拉取请求",
+    "prw.another": "监视另一个 PR",
+    "prw.sessionFull": "此会话最多监视 {max} 个 PR。要监视其他 PR,请先停止一个。",
     "prw.prPlaceholder": "编号或地址(留空:此分支的 PR)",
     "prw.start": "监视", // SHORT
     "prw.stop": "停止监视", // SHORT
@@ -750,7 +754,8 @@
     "prw.stopped": "已停止监视 PR #{number}",
     "prw.dismissed": "已清除",
     "prw.none": "此会话没有监视的 PR。",
-    "prw.cmdUsage": "/watch 后面写 PR 编号或地址,或 stop",
+    "prw.notWatched": "此会话没有监视 PR #{number}。",
+    "prw.cmdUsage": "/watch 后面写 PR 编号或地址、stop [编号] 或 list",
     "prw.openPr": "在 GitHub 上打开",
     "prw.card": "PR 监视 · PR #{number}",
     "prw.cardFailed": "{count, plural, other {# 项检查失败}}",
@@ -759,7 +764,7 @@
     "prw.cardMore": "下一条消息还有 {count} 条",
     "prw.cardCut": "在此截断:智能体收到了完整的消息。",
     "cmd.watch": "监视此会话在 GitHub 上的拉取请求",
-    "cmd.watch.args": "[编号 | 地址 | stop]",
+    "cmd.watch.args": "[编号 | 地址 | stop [编号] | list]",
     "ext.pr-watch.title": "PR 监视",
     "ext.pr-watch.desc": "会话可以用本机已登录的 gh(只读)监视自己在 GitHub 上的拉取请求,并告诉智能体失败的检查、冲突和评审评论。关闭时监视会等待,不会询问 GitHub。",
     "note.prw_started": "正在监视 GitHub 上的 PR #{number}。",
@@ -777,7 +782,6 @@
     "err.prw_no_pr": "没有找到打开的 PR。请先打开一个,或给出编号。",
     "err.prw_ambiguous": "此分支有多个打开的 PR。请给出编号。",
     "err.prw_not_open": "该 PR 已不再打开(已合并或已关闭)。",
-    "err.prw_already": "此会话已在监视 PR #{number}。请先停止它。",
     "err.prw_no_access": "本机的 gh 账号无法推送到该 PR 的仓库,因此不能监视。",
     "err.prw_too_many": "服务器最多监视 {max} 个 PR。",
     "err.prw_gh_missing": "服务器上没有安装 gh。",
@@ -789,6 +793,8 @@
     "err.gh_unsafe_config": "gh 的 config.yml 或 hosts.yml 设置了 http_unix_socket(或无法检查),因此不会运行 gh。请删除该设置。",
     "err.gh_changed": "服务器启动后 gh 程序发生了变化,因此不会运行 gh。请检查后重启服务器。",
     "err.prw_host_signed_out": "服务器的 gh 未登录 {host}。请在服务器上运行 gh auth login --hostname {host},然后重试。",
+    "err.prw_session_full": "此会话最多监视 {max} 个 PR。请先停止一个。",
+    "err.prw_which": "此会话在监视多个 PR({numbers})。请指明是哪一个,例如 /watch stop 12。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

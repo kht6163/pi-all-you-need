@@ -711,6 +711,8 @@
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
     "prw.chip": "PR #{number}", // SHORT
     "prw.chipTitle": "PR 監視 · PR #{number}: {status} · {checks}",
+    "prw.chipMore": "PR #{number} +{more}", // SHORT
+    "prw.chipTitleMany": "PR 監視 · {count, plural, other {# 件の PR}}",
     "prw.title": "PR 監視", // SHORT
     "prw.menu": "PR を監視…",
     "prw.close": "閉じる", // SHORT
@@ -718,8 +720,10 @@
     "prw.openExtensions": "拡張機能を開く", // SHORT
     "prw.loading": "読み込み中…",
     "prw.loadFailed": "PR 監視を読み込めませんでした。",
-    "prw.lede": "このセッションの GitHub プルリクエストを見守ります。開いている間、失敗したチェック、コンフリクト、新しいレビューコメントを、エージェントが待機中のときだけ伝えます(メッセージは最大 {max} 件)。",
+    "prw.lede": "このセッションの GitHub プルリクエストを一度に {per} 件まで見守ります。監視中は、失敗したチェック、コンフリクト、新しいレビューコメントを、エージェントが待機中のときだけ伝えます(PR ごとにメッセージは最大 {max} 件)。",
     "prw.prLabel": "プルリクエスト",
+    "prw.another": "別の PR を監視",
+    "prw.sessionFull": "このセッションで監視できる PR は {max} 件までです。別の PR を監視するには 1 件止めてください。",
     "prw.prPlaceholder": "番号またはアドレス(空欄: このブランチの PR)",
     "prw.start": "監視", // SHORT
     "prw.stop": "監視を停止", // SHORT
@@ -749,7 +753,8 @@
     "prw.stopped": "PR #{number} の監視を止めました",
     "prw.dismissed": "消去しました",
     "prw.none": "このセッションで監視している PR はありません。",
-    "prw.cmdUsage": "/watch には PR の番号かアドレス、または stop を指定します",
+    "prw.notWatched": "PR #{number} はこのセッションで監視していません。",
+    "prw.cmdUsage": "/watch には PR の番号かアドレス、stop [番号]、または list を指定します",
     "prw.openPr": "GitHub で開く",
     "prw.card": "PR 監視 · PR #{number}",
     "prw.cardFailed": "{count, plural, other {チェック # 件失敗}}",
@@ -758,7 +763,7 @@
     "prw.cardMore": "次のメッセージでさらに {count} 件",
     "prw.cardCut": "ここで省略しています。エージェントはメッセージ全体を受け取りました。",
     "cmd.watch": "このセッションの GitHub プルリクエストを監視します",
-    "cmd.watch.args": "[番号 | アドレス | stop]",
+    "cmd.watch.args": "[番号 | アドレス | stop [番号] | list]",
     "ext.pr-watch.title": "PR 監視",
     "ext.pr-watch.desc": "セッションが、このマシンでサインイン済みの gh(読み取り専用)で自分の GitHub プルリクエストを見守ります。失敗したチェック、コンフリクト、レビューコメントをエージェントに伝えます。オフなら監視は待機し、GitHub には問い合わせません。",
     "note.prw_started": "GitHub の PR #{number} を監視しています。",
@@ -776,7 +781,6 @@
     "err.prw_no_pr": "開いている PR が見つかりません。先に PR を開くか、番号を指定してください。",
     "err.prw_ambiguous": "このブランチには開いている PR が複数あります。番号を指定してください。",
     "err.prw_not_open": "その PR はもう開いていません(マージ済みまたはクローズ)。",
-    "err.prw_already": "このセッションはすでに PR #{number} を監視しています。先に止めてください。",
     "err.prw_no_access": "このマシンの gh アカウントはその PR のリポジトリにプッシュできないため、監視できません。",
     "err.prw_too_many": "サーバーが監視できる PR は最大 {max} 件です。",
     "err.prw_gh_missing": "サーバーに gh がインストールされていません。",
@@ -788,6 +792,8 @@
     "err.gh_unsafe_config": "gh の config.yml または hosts.yml に http_unix_socket が設定されている(または確認できない)ため、gh を実行しません。その設定を削除してください。",
     "err.gh_changed": "サーバーの起動後に gh 本体が変更されたため、gh を実行しません。確認してからサーバーを再起動してください。",
     "err.prw_host_signed_out": "サーバーの gh は {host} にサインインしていません。サーバーで gh auth login --hostname {host} を実行してから、もう一度お試しください。",
+    "err.prw_session_full": "このセッションで監視できる PR は {max} 件までです。先に 1 件止めてください。",
+    "err.prw_which": "このセッションは複数の PR ({numbers}) を監視しています。どれかを指定してください(例: /watch stop 12)。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

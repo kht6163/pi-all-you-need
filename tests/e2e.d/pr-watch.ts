@@ -3,7 +3,9 @@
 // module makes its own git repository (origin github.com/o/n, branch feat-x) as a second project from the test process,
 // with one session in it, and turns the "pr-watch" switch on: "/watch" shows the header pill (PR #7); the pill opens
 // the dialog (the PR's link, its status), Stop asks first and the pill goes; the dialog's field starts it again; Esc
-// closes it; at 390 px the dialog fits the screen; "/watch stop" ends it; the notes are in the transcript. It turns the
+// closes it. Stage 3.4k (several PRs): the field starts PR #8 beside #7 (pill "PR #7 +1", two rows); at 390 px the
+// dialog fits the screen and #7's own Stop (asked in its row, confirmed) leaves #8 (pill "PR #8"); "/watch list" opens
+// the dialog; "/watch stop 9" says #9 is not watched; "/watch stop" ends the one left; the notes are in the transcript. It turns the
 // switch off again and deletes its session and project (later modules start in the fragment server's own project).
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -18,7 +20,7 @@ let made: { sid: string; pid: string } | undefined;
 
 export default [
   {
-    name: "pr-watch (Stage 3.3j): /watch shows the pill; the dialog's link, Stop (confirmed), Watch again, Esc; 390 px; /watch stop",
+    name: "pr-watch (Stage 3.3j, 3.4k): /watch shows the pill; the dialog's link, Stop (confirmed), Watch again, a second PR (two rows), Esc; 390 px: one row's Stop; /watch list; /watch stop",
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
@@ -66,23 +68,46 @@ export default [
       // the field: "7" and Watch
       await page.eval(`(() => { document.getElementById("prw-pr").value = "7"; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
       await page.until(`${visible("prw-chip")} && !!document.querySelector("#prw-body .prw-link")`, "watching again");
+      // Stage 3.4k: another PR from the same field: two rows, the pill "PR #7 +1", the field empty again
+      await page.eval(`(() => { document.getElementById("prw-pr").value = "8"; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
+      await page.until(`document.querySelectorAll("#prw-body .prw-row").length === 2 && document.getElementById("prw-chip").textContent.includes("PR #7 +1") && document.getElementById("prw-pr").value === ""`, "two watches");
+      const ids = await page.eval<string[]>(`[...document.querySelectorAll("#prw-body .prw-row")].map((r) => r.dataset.prwId + ":" + r.querySelector(".prw-link").textContent)`);
+      expect(ids.map((x) => x.split(":")[1]!.startsWith("PR #"))).toEqual([true, true]);
+      const id7 = ids[0]!.split(":")[0]!, id8 = ids[1]!.split(":")[0]!;
+      expect([ids[0]!.includes("#7"), ids[1]!.includes("#8"), id7 !== id8]).toEqual([true, true, true]);
       // Esc closes it; the focus goes back to the pill
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("prw-dialog").hidden && ${layers(0)} && !document.getElementById("app").inert`, "closed by Esc");
-      // 390 px: the dialog fits
+      // 390 px: the dialog (two rows) fits; #7's own Stop asks in its row, Cancel keeps it, Stop ends it and leaves #8
+      const row = (id: string, act: string) => `document.querySelector('#prw-body .prw-row[data-prw-id="${id}"] [data-prw-act="${act}"][data-prw-id="${id}"]')`;
       await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
       try {
         await page.eval(`document.getElementById("prw-chip").click()`);
-        await page.until(`${visible("prw-dialog")} && !!document.querySelector("#prw-body .prw-link")`, "the dialog at 390 px");
-        const r = await page.eval<number[]>(`(() => { const b = document.querySelector("#prw-dialog .prw-panel").getBoundingClientRect(); return [b.left, b.right, document.documentElement.scrollWidth]; })()`);
-        expect([r[0]! >= 0, r[1]! <= 390, r[2]! <= 390]).toEqual([true, true, true]);
+        await page.until(`${visible("prw-dialog")} && document.querySelectorAll("#prw-body .prw-row").length === 2`, "the dialog at 390 px");
+        const r = await page.eval<number[]>(`(() => { const b = document.querySelector("#prw-dialog .prw-panel").getBoundingClientRect(); const s = ${row(id8, "stop")}.getBoundingClientRect(); return [b.left, b.right, document.documentElement.scrollWidth, s.left, s.right]; })()`);
+        expect([r[0]! >= 0, r[1]! <= 390, r[2]! <= 390, r[3]! >= 0, r[4]! <= 390]).toEqual([true, true, true, true, true]);
+        await page.eval(`${row(id7, "stop")}.click()`);
+        await page.until(`!!document.querySelector('#prw-body .prw-row[data-prw-id="${id7}"] #prw-ask') && document.activeElement === ${row(id7, "keep")} && !!${row(id8, "stop")}`, "#7 asked, in its row");
+        await page.eval(`${row(id7, "keep")}.click()`);
+        await page.until(`!document.getElementById("prw-ask") && !!${row(id7, "stop")}`, "#7 kept");
+        await page.eval(`${row(id7, "stop")}.click()`);
+        await page.until(`!!${row(id7, "stop-yes")}`, "#7 asked again");
+        await page.eval(`${row(id7, "stop-yes")}.click()`);
+        await page.until(`document.querySelectorAll("#prw-body .prw-row").length === 1 && !!${row(id8, "stop")} && document.getElementById("prw-chip").textContent.trim() === "PR #8" && !document.getElementById("prw-msg").hidden`, "#7 stopped, #8 left");
         await page.eval(`document.getElementById("prw-close").click()`);
         await page.until(`document.getElementById("prw-dialog").hidden && ${layers(0)}`, "closed");
       } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
-      // /watch stop: the pill goes; the transcript has the notes
+      // /watch list: the dialog; /watch stop: the one left, the pill goes; the transcript has the notes
+      await submit(page, "/watch list");
+      await page.until(`${visible("prw-dialog")} && document.querySelectorAll("#prw-body .prw-row").length === 1`, "opened by /watch list");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("prw-dialog").hidden && ${layers(0)}`, "closed by Esc again");
+      // (review) /watch stop with a number not watched while one is: that number is not watched (no request)
+      await submit(page, "/watch stop 9");
+      await page.until(`!document.getElementById("notice").hidden && document.getElementById("notice").textContent === PiaynI18n.t("prw.notWatched", { number: 9 }) && !document.getElementById("prw-chip").hidden`, "#9 is not watched");
       await submit(page, "/watch stop");
       await page.until(`document.getElementById("prw-chip").hidden`, "stopped by /watch stop");
-      await page.until(`document.querySelectorAll("#log [data-itype=note]").length >= 4`, "the notes");
+      await page.until(`document.querySelectorAll("#log [data-itype=note]").length >= 6`, "the notes");
       expect(page.errors).toEqual([]);
     },
   },

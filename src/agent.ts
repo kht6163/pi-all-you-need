@@ -660,9 +660,9 @@ export async function openAgent(opts: AgentOptions) {
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
   // ---- PR watch (Stage 3.3j, pr-watch.ts; adapted from pi-pocket (MIT) watches.ts) ----
-  // A session watches one PR of its own repository: a background task looks with the host's read-only gh (github.ts)
-  // and sends one follow-up (entry kind piayn.pr-watch-report) when something needs the agent, never while the session
-  // works (sessionOccupied: an answer, queued messages, a "!" command). The watch_pr tool is in an extension of its own
+  // A session watches PRs of its own repository (several since Stage 3.4k): a background task per PR looks with the
+  // host's read-only gh (github.ts) and sends one follow-up (entry kind piayn.pr-watch-report) when something needs the
+  // agent, never while the session works (sessionOccupied: an answer, queued messages, a "!" command). The watch_pr tool is in an extension of its own
   // (installed while the "pr-watch" switch is on), the task in another, always installed. No prompt section.
   const sendPrReport = async (cid: string, text: string, requestId: string, entry: { kind: string; data: Record<string, unknown> }, signal?: AbortSignal): Promise<SendResult> => {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
@@ -920,7 +920,7 @@ export async function openAgent(opts: AgentOptions) {
     closeGoals: (): void => { goalsClosing = true; },
     /** The durable task behind each schedule (addSchedule creates one per schedule). */
     scheduleTask,
-    /** PR watch (Stage 3.3j, src/pr-watch.ts): start / stop / get / view, attach (the server); undefined without opts.prWatch. */
+    /** PR watch (Stage 3.3j, src/pr-watch.ts): start / stop / stopAll / get / list / view, attach (the server); undefined without opts.prWatch. */
     prWatch,
     /** Wait until the running title requests (Stage 2.5r) are done (tests; the shutdown, after closeTitles). */
     settleTitles: async (): Promise<void> => { while (titleJobs.size) await Promise.allSettled([...titleJobs.values()]); },

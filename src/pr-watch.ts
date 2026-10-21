@@ -1,9 +1,11 @@
 /**
  * PR watch (Stage 3.3j, D100; adapted from pi-pocket (MIT) src/server/watches.ts and extensions/triggers.ts): a session
- * watches ONE pull request of its own repository on github.com, or on a GitHub Enterprise host the server's gh is signed
- * in to (Stage 3.4j, D107: `PrWatch.host`; the gh runner's gate refuses any other host). A durable background task looks at it every few minutes
+ * watches pull requests of its own repository (up to MAX_PER_SESSION at once, Stage 3.4k, D108) on github.com, or on a
+ * GitHub Enterprise host the server's gh is signed in to (Stage 3.4j, D107: `PrWatch.host`; the gh runner's gate refuses
+ * any other host). Each watch is a durable background task of its own that looks at its PR every few minutes
  * with the host's signed-in gh (read-only, src/github.ts, D101) and, when something needs the agent, sends the session
- * one follow-up message (entry kind piayn.pr-watch-report, starting `[via PR watch]`), never while the session works:
+ * one follow-up message (entry kind piayn.pr-watch-report, starting `[via PR watch]`), never while the session works
+ * (and one at a time per session: two watches ready together send one after the other):
  * - checks that failed on the PR's head commit (once per commit, only once none is pending), with the end of up to 3
  *   GitHub Actions logs,
  * - a merge conflict with the base branch (once per commit),
@@ -22,9 +24,10 @@
  * push to (a contributor's fork) is watched without its failed checks' logs: the PR's author wrote its workflow and
  * what the log says. Sessions that work for another one (subagents, team members) cannot watch.
  *
- * Storage: the session's PrWatchDoc (fork: "initial": a fork starts without the watch). The ended watch stays until it
- * is dismissed (DELETE) so the header can say "PR #12 merged". Display notes (entry kind piayn.pr-watch) say when a
- * watch started and ended. Two pi-durable extensions (D94.3's pattern): the `watch_pr` tool alone (installed while the
+ * Storage: the session's PrWatchDoc v2 `{watches: PrWatch[]}` (Stage 3.4k; v1 `{watch?}` migrates on its first read;
+ * fork: "initial": a fork starts without watches). Each task finds its own entry by its task id. An ended watch stays
+ * until it is dismissed (DELETE) so the header can say "PR #12 merged", at most ENDED_KEPT per session (the oldest
+ * ended dropped first). Display notes (entry kind piayn.pr-watch) say when a watch started and ended. Two pi-durable extensions (D94.3's pattern): the `watch_pr` tool alone (installed while the
  * "pr-watch" switch is on) and the task alone (always installed: with the switch off a watch waits and calls no gh).
  * Nothing here imports src/agent.ts (it imports this): what the task and the tool need comes in PrWatchDeps.
  */
@@ -59,8 +62,12 @@ export const MENTION = "@piayn";
 
 /** Messages one watch sends. */
 export const MAX_SENT = 10;
-/** Live watches a server keeps. */
+/** Live watches a server keeps (Stage 3.4k: counted per watch, not per session). */
 export const MAX_WATCHES = 20;
+/** Live watches one session keeps (Stage 3.4k, D108): 409 prw_session_full {max} beyond. */
+export const MAX_PER_SESSION = 5;
+/** Ended watches one session keeps until dismissed (Stage 3.4k): the oldest ended (by endedAt) go first. */
+export const ENDED_KEPT = 5;
 /** Remark ids remembered as told (all a watch can send fit: none is told twice). */
 export const SEEN = 300;
 /** Remarks in one message. */
@@ -134,15 +141,49 @@ export type PrWatch = {
   note?: string;
   /** Remarks left out by the writer filter at the last look (the user sees the count; the model never). */
   ignored?: number;
+  /** When it ended (harness clock; Stage 3.4k: the oldest ended go first beyond ENDED_KEPT; absent on a v1 one: 0). */
+  endedAt?: number;
 };
-export const PrWatchDoc = defineDoc<{ watch?: PrWatch }>({
+/** A session's watches (Stage 3.4k, D108: v2, several; v1 was `{watch?}`). */
+export type PrWatchDocValue = { watches: PrWatch[] };
+/** v1 `{watch?}` -> v2 `{watches}` (pi-durable runs it on the first read of an older stored version; tests). */
+export function migratePrWatchDoc(value: any, fromVersion: number): PrWatchDocValue {
+  if (fromVersion >= 2) return { watches: Array.isArray(value?.watches) ? value.watches : [] };
+  const w = value?.watch;
+  return { watches: w && typeof w === "object" && !Array.isArray(w) ? [w] : [] };
+}
+export const PrWatchDoc = defineDoc<PrWatchDocValue>({
   kind: "piayn.pr-watch",
-  version: 1,
+  version: 2,
   scope: "conversation",
   history: "latest",
-  fork: "initial", // a fork (or a resend's fork) starts without the watch: the PR is the original session's
-  initial: () => ({}),
+  fork: "initial", // a fork (or a resend's fork) starts without watches: the PRs are the original session's
+  initial: () => ({ watches: [] }),
+  migrate: (value, fromVersion) => migratePrWatchDoc(value, fromVersion),
 });
+/** A watch's identity: at most one entry per key in a session (`host/o/n#12`, lowercase; github.com when no host). */
+export const watchKey = (w: { host?: string; repo: string; number: number }): string => `${w.host ?? GITHUB}/${w.repo}#${w.number}`.toLowerCase();
+/** The document's watches (a malformed document: none). */
+export const watchesOf = (doc: any): PrWatch[] => (Array.isArray(doc?.watches) ? doc.watches : []);
+/** Task `taskId`'s entry in the document. */
+export const mineIn = (doc: any, taskId: unknown): PrWatch | undefined => watchesOf(doc).find((w) => w?.taskId === Number(taskId));
+/** Removes task `taskId`'s entry (in place); whether it was there. */
+const dropIn = (doc: any, taskId: number): boolean => {
+  const ws = watchesOf(doc), i = ws.findIndex((w) => w?.taskId === taskId);
+  if (i < 0) return false;
+  ws.splice(i, 1);
+  return true;
+};
+/**
+ * Keeps at most ENDED_KEPT ended entries (in place): the oldest by endedAt (none: 0) go first. An entry that is not an
+ * object (a corrupt document) is dropped, so it can never make a start or an end throw.
+ */
+export function prunePrWatchDoc(doc: any): void {
+  const ws = watchesOf(doc);
+  for (let i = ws.length - 1; i >= 0; i--) if (!ws[i] || typeof ws[i] !== "object") ws.splice(i, 1);
+  const ended = ws.filter((w) => w.status !== "watching").sort((a, b) => (Number(a.endedAt) || 0) - (Number(b.endedAt) || 0));
+  for (const w of ended.slice(0, Math.max(0, ended.length - ENDED_KEPT))) ws.splice(ws.indexOf(w), 1);
+}
 
 /** A start or a stop the server refuses: {error, code, params?} with this status. */
 export class PrWatchRefused extends Error {
@@ -315,38 +356,59 @@ export function composeReport(w: PrWatch, look: Look, logs: { name: string; text
 
 /** How a watch reads in one line (the tool's status; values quoted). */
 export function describeWatch(w: PrWatch | undefined): string {
-  if (!w) return "No PR is watched in this session.";
+  if (!w) return NO_WATCH;
   const head = `PR #${w.number} ${quoted(maskAll(w.title), 120)} (${w.url})`;
   if (w.status !== "watching") return `${head}: the watch ended (${w.status}${w.note ? `: ${quoted(maskAll(w.note), 200)}` : ""}).`;
   return `${head}: watching; checks ${w.checks ?? "not looked at yet"}; ${w.sent} of ${w.max} messages sent${w.note ? `; ${quoted(maskAll(w.note), 200)}` : ""}.`;
 }
+const NO_WATCH = "No PR is watched in this session.";
+/** The session's watches, one line each, oldest first (the tool's status, Stage 3.4k). */
+export function describeWatches(ws: PrWatch[]): string {
+  const sorted = byAge(ws);
+  return sorted.length ? sorted.map(describeWatch).join("\n") : NO_WATCH;
+}
+/** Oldest first (createdAt, then task id). */
+const byAge = (ws: PrWatch[]): PrWatch[] => [...ws].sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || (Number(a.taskId) || 0) - (Number(b.taskId) || 0));
+/** "#7, #8": numbers as a refusal names them (params of prw_which; digits only). */
+const numbersOf = (ws: PrWatch[]): string => byAge(ws).map((w) => `#${Number(w.number)}`).join(", ");
 
 // ---- the browser's view
 export type PrWatchView = {
+  /** The watch's id (its task id, Stage 3.4k): DELETE /watch/<id> stops or dismisses it. */
+  id: number;
+  /** Its identity (watchKey: `host/o/n#12`, lowercase). */
+  key: string;
   repo: string; number: number; url: string; title: string; branch: string; status: PrWatchStatus; by: "agent" | "user";
   sent: number; max: number; errors: number; next: number; createdAt: number;
-  checks?: ChecksState; note?: string; unchecked?: true; ignored?: number; lastAt?: number;
+  checks?: ChecksState; note?: string; unchecked?: true; ignored?: number; lastAt?: number; endedAt?: number;
   /** The Enterprise host (Stage 3.4j): absent on github.com. */
   host?: string;
 };
-/** The session state's field: {prWatch} while the session has a watch (watching or ended), else nothing. */
-export function prWatchField(doc: any): { prWatch?: PrWatchView } {
-  const w: PrWatch | undefined = doc?.watch;
-  if (!w || typeof w !== "object" || !isRepo(w.repo) || !isPrNumber(w.number) || (w.host !== undefined && !isHost(w.host))) return {};
+/** One watch as the browser sees it (masked); undefined when it is malformed. */
+export function prWatchView(w: any): PrWatchView | undefined {
+  if (!w || typeof w !== "object" || !isRepo(w.repo) || !isPrNumber(w.number) || !Number.isSafeInteger(w.taskId) || w.taskId < 1 || (w.host !== undefined && !isHost(w.host))) return undefined;
   return {
-    prWatch: {
-      repo: w.repo, number: w.number, url: prUrl(w, w.number), title: safeLine(str(w.title), 200), branch: safeLine(str(w.branch), 200),
-      status: w.status, by: w.by === "agent" ? "agent" : "user", sent: Number(w.sent) || 0, max: Number(w.max) || MAX_SENT,
-      errors: Number(w.errors) || 0, next: Number(w.next) || 0, createdAt: Number(w.createdAt) || 0,
-      ...(w.checks ? { checks: w.checks } : {}), ...(w.note ? { note: safeLine(str(w.note), 300) } : {}),
-      ...(w.unchecked ? { unchecked: true as const } : {}), ...(w.ignored ? { ignored: w.ignored } : {}), ...(w.lastAt ? { lastAt: w.lastAt } : {}),
-      ...(w.host ? { host: w.host } : {}),
-    },
+    id: w.taskId, key: watchKey(w),
+    repo: w.repo, number: w.number, url: prUrl(w, w.number), title: safeLine(str(w.title), 200), branch: safeLine(str(w.branch), 200),
+    status: w.status, by: w.by === "agent" ? "agent" : "user", sent: Number(w.sent) || 0, max: Number(w.max) || MAX_SENT,
+    errors: Number(w.errors) || 0, next: Number(w.next) || 0, createdAt: Number(w.createdAt) || 0,
+    ...(w.checks ? { checks: w.checks } : {}), ...(w.note ? { note: safeLine(str(w.note), 300) } : {}),
+    ...(w.unchecked ? { unchecked: true as const } : {}), ...(w.ignored ? { ignored: w.ignored } : {}), ...(w.lastAt ? { lastAt: w.lastAt } : {}),
+    ...(w.endedAt ? { endedAt: w.endedAt } : {}),
+    ...(w.host ? { host: w.host } : {}),
   };
+}
+/**
+ * The session state's field (Stage 3.4k): {prWatches: views, oldest first} while the session has a watch (watching or
+ * ended), else nothing. Malformed entries are left out; at most MAX_PER_SESSION + ENDED_KEPT.
+ */
+export function prWatchesField(doc: any): { prWatches?: PrWatchView[] } {
+  const views = byAge(watchesOf(doc).filter((w) => w && typeof w === "object")).map(prWatchView).filter((v): v is PrWatchView => !!v).slice(0, MAX_PER_SESSION + ENDED_KEPT);
+  return views.length ? { prWatches: views } : {};
 }
 
 /** The tool's description (pi-pocket has no prompt section either: no prompt bytes change when a watch starts or ends). */
-export const PR_WATCH_GUIDE = `Watch this session's pull request on GitHub (github.com, or a GitHub Enterprise host the server's gh is signed in to). While a watch runs, a background look every few minutes tells you, as a message starting "${PR_WATCH_PREFIX}" that arrives only while you are idle: checks that failed on the PR's latest commit (with the end of their logs), a merge conflict with its base branch, and new comments and reviews from people who can write to the repository. At most ${MAX_SENT} messages; it ends when the PR is merged or closed. Start it when the user wants a PR they opened seen through. Actions: start (pr: the PR's number in this session's repository; none: the PR of the current branch), status, stop. You may not be able to push or comment on GitHub from here: the user does that.`;
+export const PR_WATCH_GUIDE = `Watch this session's pull requests on GitHub (github.com, or a GitHub Enterprise host the server's gh is signed in to), up to ${MAX_PER_SESSION} at once. While a watch runs, a background look every few minutes tells you, as a message starting "${PR_WATCH_PREFIX}" that arrives only while you are idle: checks that failed on the PR's latest commit (with the end of their logs), a merge conflict with its base branch, and new comments and reviews from people who can write to the repository. At most ${MAX_SENT} messages per PR; a watch ends when its PR is merged or closed. Start it when the user wants a PR they opened seen through. Actions: start (pr: the PR's number in this session's repository; none: the PR of the current branch), status (lists every watch), stop (pr: which one, needed when several are watched). You may not be able to push or comment on GitHub from here: the user does that.`;
 
 // ---- the watcher
 /** The session folder's remotes (`host`: an Enterprise host, Stage 3.4j; absent: github.com) and branch. */
@@ -388,8 +450,11 @@ type LiveTask = { cid: string; taskId: number };
 
 export function createPrWatch(deps: PrWatchDeps) {
   const T: PrWatchTiming = { ...PR_WATCH_TIMING, ...deps.timing };
-  /** Live watches by session (rebuilt as the tasks look at themselves after a restart; start adds liveTasks()): the MAX_WATCHES cap. */
-  const live = new Map<string, number>();
+  /**
+   * Live watches: task id -> session (rebuilt as the tasks look at themselves after a restart; start adds liveTasks()):
+   * the MAX_WATCHES cap, counted per watch (Stage 3.4k: a session may have several).
+   */
+  const live = new Map<number, string>();
   /**
    * Watch tasks that ended while a start was counting (`counting` starts in flight): a start's liveTasks() list is as
    * old as its call, seconds before its commit, and a task that ended since must not hold a place there (Stage 3.3n).
@@ -397,17 +462,23 @@ export function createPrWatch(deps: PrWatchDeps) {
    */
   const ended = new Set<number>();
   let counting = 0;
-  /** Drops session `cid`'s live entry when it is task `taskId`'s (an old task never drops a newer watch's). */
-  const unlist = (cid: string, taskId: number) => {
+  /** Drops task `taskId` from the index. */
+  const unlist = (taskId: number) => {
     if (counting) ended.add(taskId);
-    if (live.get(cid) === taskId) live.delete(cid);
+    live.delete(taskId);
   };
-  /** Sessions whose start is asking GitHub now: they count against MAX_WATCHES (taken with the check, synchronously). */
-  const starting = new Map<string, number>();
-  /** The sessions of liveTasks()'s tasks that have not ended since. */
-  const stillLive = (tasks: LiveTask[] = []) => tasks.filter((t) => !ended.has(t.taskId)).map((t) => t.cid);
-  /** Watches and starts of sessions other than `cid` (`withStarts`: the starts too; `tasks`: liveTasks()'s tasks still live). */
-  const others = (cid: string, withStarts: boolean, tasks?: LiveTask[]) => new Set([...live.keys(), ...stillLive(tasks), ...(withStarts ? starting.keys() : [])].filter((k) => k !== cid)).size;
+  /** Starts asking GitHub now (one entry each: its session): they count against MAX_WATCHES and MAX_PER_SESSION (taken with the checks, synchronously). */
+  const starting = new Map<symbol, string>();
+  const startingIn = (cid: string) => [...starting.values()].filter((c) => c === cid).length;
+  /** The task ids of liveTasks()'s tasks that have not ended since. */
+  const stillLive = (tasks: LiveTask[] = []) => tasks.filter((t) => !ended.has(t.taskId)).map((t) => t.taskId);
+  /** Live watches of the server (the index and liveTasks()'s tasks still live). */
+  const count = (tasks?: LiveTask[]) => new Set([...live.keys(), ...stillLive(tasks)]).size;
+  /**
+   * One message at a time per session (Stage 3.4k): two watches ready together must not both find the session idle
+   * and queue two follow-ups; the second finds it taken and looks again soon (memory only: the request id dedupes).
+   */
+  const sendingIn = new Set<string>();
   /**
    * A refusal, gh's own words (masked) only in the server log. A busy one (prw_gh_busy: the hourly gh call budget, or
    * GitHub's rate limit) is logged too (Stage 3.3n), with ids and the reason only: no gh output.
@@ -524,16 +595,13 @@ export function createPrWatch(deps: PrWatchDeps) {
   };
 
   // ---- the task's steps
-  const mine = async (runtime: Runtime, context: any): Promise<PrWatch | undefined> => {
-    const w: PrWatch | undefined = ((await runtime.snapshot(PrWatchDoc, runtime.conversationId, context)) as any)?.watch;
-    return w && w.taskId === Number(runtime.taskId) ? w : undefined;
-  };
+  const mine = async (runtime: Runtime, context: any): Promise<PrWatch | undefined> => mineIn(await runtime.snapshot(PrWatchDoc, runtime.conversationId, context), runtime.taskId);
   const cidOf = (runtime: Runtime) => String(runtime.conversationId);
   /** Look again in `after` ms, with what the look learned; `note`: why it waits (not a failure). */
   const again = async (runtime: Runtime, context: any, after: number, learned: Partial<PrWatch> = {}, note?: string) => {
     await runtime.commit(async (tx: any) => {
-      const w: PrWatch | undefined = (await tx.doc(PrWatchDoc, runtime.conversationId)).watch;
-      if (w?.taskId !== Number(runtime.taskId) || w.status !== "watching") return finished;
+      const w = mineIn(await tx.doc(PrWatchDoc, runtime.conversationId), runtime.taskId);
+      if (!w || w.status !== "watching") return finished;
       Object.assign(w, learned);
       w.next = runtime.now() + after;
       if (learned.checks !== undefined) { w.lastAt = runtime.now(); w.errors = 0; delete w.firstErrorAt; delete w.note; }
@@ -543,16 +611,23 @@ export function createPrWatch(deps: PrWatchDeps) {
     }, context);
     changed(runtime.conversationId);
   };
-  /** Ends watch `w` (the document's, in this commit) as `status`: the note, and the transcript's note. */
-  const endIn = async (tx: any, runtime: Runtime, w: PrWatch, status: Exclude<PrWatchStatus, "watching">, note?: string) => {
+  /**
+   * Ends watch `w` (the document `doc`'s, in this commit) as `status`: the note, and the transcript's note. Stage 3.4k:
+   * when it ended (endedAt), its told remark ids dropped (an ended watch tells nothing more), the oldest ended beyond
+   * ENDED_KEPT dropped.
+   */
+  const endIn = async (tx: any, runtime: Runtime, doc: any, w: PrWatch, status: Exclude<PrWatchStatus, "watching">, note?: string) => {
     w.status = status;
+    w.endedAt = runtime.now();
+    w.seen = [];
     if (note !== undefined) w.note = note;
+    prunePrWatchDoc(doc);
     await tx.appendEntry(runtime.conversationId, { kind: PR_WATCH_ENTRY_KIND, data: { event: status === "gave-up" ? "gave_up" : status, number: w.number, repo: w.repo, at: runtime.now() } });
     return finished;
   };
   /** After the commit that ended it (`ended`: the watch as it ended there, if it did): the index, the log, the state. */
   const afterEnd = (runtime: Runtime, ended: PrWatch | undefined, status: Exclude<PrWatchStatus, "watching">, note?: string) => {
-    unlist(cidOf(runtime), Number(runtime.taskId));
+    unlist(Number(runtime.taskId));
     if (ended) {
       deps.log(`session ${cidOf(runtime)}: PR watch ${refName(ended)}#${ended.number} ended (${status})${note ? `: ${maskAll(note).slice(0, 200)}` : ""}`);
       changed(runtime.conversationId);
@@ -562,9 +637,10 @@ export function createPrWatch(deps: PrWatchDeps) {
   const end = async (runtime: Runtime, context: any, status: Exclude<PrWatchStatus, "watching">, note?: string) => {
     let ended: PrWatch | undefined;
     await runtime.commit(async (tx: any) => {
-      const w: PrWatch | undefined = (await tx.doc(PrWatchDoc, runtime.conversationId)).watch;
-      if (w?.taskId !== Number(runtime.taskId) || w.status !== "watching") return finished;
-      await endIn(tx, runtime, w, status, note);
+      const doc = await tx.doc(PrWatchDoc, runtime.conversationId);
+      const w = mineIn(doc, runtime.taskId);
+      if (!w || w.status !== "watching") return finished;
+      await endIn(tx, runtime, doc, w, status, note);
       ended = { ...w };
       return finished;
     }, context);
@@ -575,15 +651,15 @@ export function createPrWatch(deps: PrWatchDeps) {
     const note = e.kind === "budget" ? "waiting: the gh call budget is used up for now" : "waiting: GitHub said rate limited";
     let w: PrWatch | undefined, fresh = false;
     await runtime.commit(async (tx: any) => {
-      const cur: PrWatch | undefined = (await tx.doc(PrWatchDoc, runtime.conversationId)).watch;
-      if (cur?.taskId !== Number(runtime.taskId) || cur.status !== "watching") return finished;
+      const cur = mineIn(await tx.doc(PrWatchDoc, runtime.conversationId), runtime.taskId);
+      if (!cur || cur.status !== "watching") return finished;
       fresh = cur.note !== note;
       cur.note = note;
       cur.next = runtime.now() + (e.kind === "budget" ? T.soon : T.rateLimited);
       w = { ...cur };
       return { status: "running", checkpoint: { phase: "wait" } };
     }, context);
-    if (!w) return unlist(cidOf(runtime), Number(runtime.taskId));
+    if (!w) return unlist(Number(runtime.taskId));
     if (fresh) deps.log(`session ${cidOf(runtime)}: PR watch ${refName(w)}#${w.number} waits (prw_gh_busy: ${busyWhy(e)})`);
     changed(runtime.conversationId);
   };
@@ -600,13 +676,14 @@ export function createPrWatch(deps: PrWatchDeps) {
       : (e instanceof GhError && unsafeText(e)) || `GitHub could not be asked: ${why(e)}`);
     let w: PrWatch | undefined, over = false, errors = 0;
     await runtime.commit(async (tx: any) => {
-      const cur: PrWatch | undefined = (await tx.doc(PrWatchDoc, runtime.conversationId)).watch;
-      if (cur?.taskId !== Number(runtime.taskId) || cur.status !== "watching") return finished;
+      const doc = await tx.doc(PrWatchDoc, runtime.conversationId);
+      const cur = mineIn(doc, runtime.taskId);
+      if (!cur || cur.status !== "watching") return finished;
       const now = runtime.now(), first = cur.firstErrorAt ?? now;
       errors = (cur.errors || 0) + 1;
       if (errors >= MIN_ERRORS && now - first >= T.failWindow) {
         over = true;
-        await endIn(tx, runtime, cur, "failed", text);
+        await endIn(tx, runtime, doc, cur, "failed", text);
         w = { ...cur };
         return finished;
       }
@@ -617,7 +694,7 @@ export function createPrWatch(deps: PrWatchDeps) {
       w = { ...cur };
       return { status: "running", checkpoint: { phase: "wait" } };
     }, context);
-    if (!w) return unlist(cidOf(runtime), Number(runtime.taskId));
+    if (!w) return unlist(Number(runtime.taskId));
     if (over) return afterEnd(runtime, w, "failed", text);
     deps.log(`session ${cidOf(runtime)}: PR watch ${refName(w)}#${w.number} look failed (${errors}): ${maskAll(text).slice(0, 200)}`);
     changed(runtime.conversationId);
@@ -633,7 +710,7 @@ export function createPrWatch(deps: PrWatchDeps) {
    */
   const guarded = async (runtime: Runtime, context: any, step: () => Promise<unknown>) => {
     const thrown = (e: unknown) => e instanceof SessionFailed || !!runtime.signal?.aborted || !!context?.abortSignal?.aborted;
-    const gone = () => { unlist(cidOf(runtime), Number(runtime.taskId)); return runtime.commit(() => finished, context); };
+    const gone = () => { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); };
     try { return await step(); } catch (e) {
       if (thrown(e)) throw e;
       if (e instanceof StorageRequestError) return gone();
@@ -677,8 +754,8 @@ export function createPrWatch(deps: PrWatchDeps) {
     }
     if (w.sent >= w.max) return end(runtime, context, "gave-up");
     await runtime.commit(async (tx: any) => {
-      const cur: PrWatch | undefined = (await tx.doc(PrWatchDoc, runtime.conversationId)).watch;
-      if (cur?.taskId !== Number(runtime.taskId) || cur.status !== "watching") return finished;
+      const cur = mineIn(await tx.doc(PrWatchDoc, runtime.conversationId), runtime.taskId);
+      if (!cur || cur.status !== "watching") return finished;
       Object.assign(cur, learned, { lastAt: runtime.now(), errors: 0 });
       delete cur.firstErrorAt;
       return { status: "running", checkpoint: { phase: "send", text: report.text, data: report.data, seen: report.seen, ...(report.failedSha ? { failedSha: report.failedSha } : {}), ...(report.conflictSha ? { conflictSha: report.conflictSha } : {}) } };
@@ -696,21 +773,28 @@ export function createPrWatch(deps: PrWatchDeps) {
     await runtime.commit(async (tx: any) => { sent = (await tx.submissionByRequest(runtime.conversationId, requestId)) !== undefined; return undefined; }, context);
     if (!sent) {
       if (!deps.enabled()) return again(runtime, context, T.quiet);
-      // nothing goes while the agent works: it would wait in line, about what may have changed (the look is redone:
-      // what it found is told only once a send commits)
-      if (await deps.working(cid)) return again(runtime, context, T.soon);
-      const signal = ctxOf(runtime, context);
-      let r: SendResult;
-      try { r = await deps.send(cid, st.text, requestId, { kind: PR_REPORT_ENTRY_KIND, data: st.data }, signal); }
-      catch (e) { if (signal?.aborted) throw e; r = { failed: why(e) }; }
-      if (r === "busy") return again(runtime, context, T.soon);
-      if (r === "gone") { unlist(cid, Number(runtime.taskId)); return runtime.commit(() => finished, context); }
+      // another watch of this session is sending now (Stage 3.4k): its message makes the session busy; look again soon
+      if (sendingIn.has(cid)) return again(runtime, context, T.soon);
+      sendingIn.add(cid);
+      let r: SendResult | "working";
+      try {
+        // nothing goes while the agent works: it would wait in line, about what may have changed (the look is redone:
+        // what it found is told only once a send commits)
+        if (await deps.working(cid)) r = "working";
+        else {
+          const signal = ctxOf(runtime, context);
+          try { r = await deps.send(cid, st.text, requestId, { kind: PR_REPORT_ENTRY_KIND, data: st.data }, signal); }
+          catch (e) { if (signal?.aborted) throw e; r = { failed: why(e) }; }
+        }
+      } finally { sendingIn.delete(cid); }
+      if (r === "working" || r === "busy") return again(runtime, context, T.soon);
+      if (r === "gone") { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
       if (r !== "sent") return failed(runtime, context, new Error(`the message could not be sent: ${r.failed}`));
       deps.log(`session ${cid}: PR watch ${refName(w)}#${w.number} sent message ${w.sent + 1}`);
     }
     await runtime.commit(async (tx: any) => {
-      const cur: PrWatch | undefined = (await tx.doc(PrWatchDoc, runtime.conversationId)).watch;
-      if (cur?.taskId !== Number(runtime.taskId)) return finished;
+      const cur = mineIn(await tx.doc(PrWatchDoc, runtime.conversationId), runtime.taskId);
+      if (!cur) return finished;
       cur.sent += 1;
       cur.seen = [...cur.seen, ...st.seen].slice(-SEEN);
       if (st.failedSha) cur.failedSha = st.failedSha;
@@ -740,13 +824,13 @@ export function createPrWatch(deps: PrWatchDeps) {
             meta = await runtime.snapshot(deps.meta, runtime.conversationId, context);
           } catch (e) {
             if (runtime.signal?.aborted || context?.abortSignal?.aborted) throw e;
-            if (e instanceof StorageRequestError) { unlist(cidOf(runtime), Number(runtime.taskId)); return runtime.commit(() => finished, context); }
+            if (e instanceof StorageRequestError) { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
             deps.log(`session ${cidOf(runtime)}: PR watch could not read its session: ${why(e)}`);
             await runtime.sleep(runtime.now() + T.tick, context);
             continue;
           }
-          if (!w || w.status !== "watching" || !meta?.createdAt || meta.deletedAt) { unlist(cidOf(runtime), Number(runtime.taskId)); return runtime.commit(() => finished, context); }
-          live.set(cidOf(runtime), Number(runtime.taskId));
+          if (!w || w.status !== "watching" || !meta?.createdAt || meta.deletedAt) { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
+          live.set(Number(runtime.taskId), cidOf(runtime));
           if (runtime.now() >= w.next) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "look" } }), context);
           await runtime.sleep(Math.min(w.next, runtime.now() + T.tick), context);
         }
@@ -757,18 +841,18 @@ export function createPrWatch(deps: PrWatchDeps) {
         return guarded(runtime, context, () => (st.phase === "send" ? send(st, runtime, context) : runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), context)));
       },
     },
-    // stopped (the user, the agent, a deleted session): the watch goes, and a stopped one says so
+    // stopped (the user, the agent, a deleted session): its watch goes (the session's others stay), and a stopped one says so
     abort: async (_task, runtime, context) => {
       await runtime.commit(async (tx: any) => {
         const doc = await tx.doc(PrWatchDoc, runtime.conversationId);
-        const w: PrWatch | undefined = doc.watch;
-        if (w?.taskId === Number(runtime.taskId)) {
+        const w = mineIn(doc, runtime.taskId);
+        if (w) {
           if (w.status === "watching") await tx.appendEntry(runtime.conversationId, { kind: PR_WATCH_ENTRY_KIND, data: { event: "stopped", number: w.number, repo: w.repo, at: runtime.now() } });
-          delete doc.watch;
+          dropIn(doc, w.taskId);
         }
         return { status: "terminal", outcome: { status: "aborted" } };
       }, context);
-      unlist(cidOf(runtime), Number(runtime.taskId));
+      unlist(Number(runtime.taskId));
       changed(runtime.conversationId);
     },
   });
@@ -777,8 +861,11 @@ export function createPrWatch(deps: PrWatchDeps) {
   /** Whether session `cid` works for another one (meta.parent of any kind: a subagent, a team member): it cannot watch. */
   const linked = async (cid: string): Promise<boolean> =>
     !!((await harness()?.snapshot(deps.meta, Number(cid) as any, ctx).catch(() => undefined)) as any)?.parent;
-  const get = async (cid: string): Promise<PrWatch | undefined> =>
-    ((await harness()?.snapshot(PrWatchDoc, Number(cid) as any, ctx).catch(() => undefined)) as any)?.watch;
+  /** Session `cid`'s watches, oldest first (Stage 3.4k; none when it cannot be read; an entry that is not an object: left out). */
+  const list = async (cid: string): Promise<PrWatch[]> =>
+    byAge(watchesOf(await harness()?.snapshot(PrWatchDoc, Number(cid) as any, ctx).catch(() => undefined)).filter((w) => w && typeof w === "object"));
+  /** Its newest watch (one-watch callers and tests). */
+  const get = async (cid: string): Promise<PrWatch | undefined> => (await list(cid)).at(-1);
   const refuse = (message: string, code: string, status: number, params?: Record<string, unknown>): never => { throw new PrWatchRefused(message, code, status, params); };
   /**
    * The sessions whose watch task is live now (Stage 3.3n), from pi-durable's inspect: also the tasks a restart brought
@@ -838,23 +925,25 @@ export function createPrWatch(deps: PrWatchDeps) {
     const asked = typeof req.pr === "string" ? req.pr.trim() : "";
     const parsed = asked ? parsePr(asked) : undefined;
     if (asked && (!parsed || (req.by === "agent" && parsed.repo))) refuse(req.by === "agent" ? "give the PR's number in this session's repository" : "give the PR's number, o/n#12, or its address", "prw_bad_pr", 400);
-    const cur = await get(cid);
-    if (cur?.status === "watching") {
-      if (!parsed || (parsed.number === cur.number && (!parsed.repo || sameRef(parsed as RepoRef, cur)))) return { watch: cur, created: false };
-      refuse(`this session watches PR #${cur.number} already: stop that first`, "prw_already", 409, { number: cur.number });
-    }
+    // a PR the session watches already (Stage 3.4k: by number, or number and repository; one match only): that watch,
+    // without asking GitHub. Otherwise the commit decides by key (the branch's PR is known only after gh)
+    const watching = (await list(cid)).filter((w) => w.status === "watching");
+    const same = parsed ? watching.filter((w) => w.number === parsed.number && (!parsed.repo || sameRef(parsed as RepoRef, w))) : [];
+    if (same.length === 1) return { watch: same[0]!, created: false };
     // the live tasks first (a restart's watches count before they look at themselves: exact, Stage 3.3n); then the
-    // check and the reservation together, synchronously: starts that ask GitHub at once cannot all pass. From the
+    // checks and the reservation together, synchronously: starts that ask GitHub at once cannot all pass. From the
     // call on, tasks that end are noted (`ended`): the list is not counted for them in the commit, seconds later
     counting++;
     try {
       const tasks = await liveTasks();
-      if (others(cid, true, tasks) >= MAX_WATCHES) refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
-      starting.set(cid, (starting.get(cid) ?? 0) + 1);
-      try { return await begin(cid, req, parsed, commit, tasks ?? []); } finally {
-        const k = (starting.get(cid) ?? 1) - 1;
-        if (k > 0) starting.set(cid, k); else starting.delete(cid);
-      }
+      // (Stage 3.4k, D108: the session's own cap too; its document read after the other awaits: from here to the
+      // reservation nothing waits)
+      const mineNow = (await list(cid)).filter((w) => w.status === "watching").length;
+      if (mineNow + startingIn(cid) >= MAX_PER_SESSION) refuse(`a session watches ${MAX_PER_SESSION} PRs at most: stop one first`, "prw_session_full", 409, { max: MAX_PER_SESSION });
+      if (count(tasks) + starting.size >= MAX_WATCHES) refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
+      const slot = Symbol("start");
+      starting.set(slot, cid);
+      try { return await begin(cid, req, parsed, commit, tasks ?? []); } finally { starting.delete(slot); }
     } finally { if (--counting === 0) ended.clear(); }
   }
   async function begin(cid: string, req: { pr?: string; by: "agent" | "user" }, parsed: { host?: string; repo?: string; number: number } | undefined, commit: Commit, tasks: LiveTask[]): Promise<{ watch: PrWatch; created: boolean }> {
@@ -934,15 +1023,22 @@ export function createPrWatch(deps: PrWatchDeps) {
       refuse("gh's account cannot push to this PR's base repository and did not open it from a repository it can push to: PR watch works only there", "prw_no_access", 403);
     }
     const now = deps.now();
-    let made: PrWatch | undefined, existing: PrWatch | undefined, full = false;
+    const key = watchKey({ ...(host ? { host } : {}), repo: base.repo, number: n });
+    let made: PrWatch | undefined, existing: PrWatch | undefined, full: "" | "server" | "session" = "";
     await commit(async (tx: any) => {
       const m2 = await tx.doc(deps.meta, Number(cid));
       const doc = await tx.doc(PrWatchDoc, Number(cid));
       if (!m2.createdAt || m2.deletedAt) return;
-      if (doc.watch?.status === "watching") { existing = { ...doc.watch }; return; }
-      // again where it counts (the index now, and the live tasks start counted that have not ended since: inspect
-      // cannot run in a commit)
-      if (others(cid, false, tasks) >= MAX_WATCHES) { full = true; return; }
+      if (!Array.isArray(doc.watches)) doc.watches = [];
+      const ws: PrWatch[] = doc.watches;
+      // the same PR (by key): watching, that watch; ended, replaced below (as a v1 start replaced its ended watch)
+      const had = ws.find((w) => w && watchKey(w) === key);
+      if (had?.status === "watching") { existing = { ...had }; return; }
+      // again where it counts (the session's watches in its document; the index now, and the live tasks start counted
+      // that have not ended since: inspect cannot run in a commit)
+      if (ws.filter((w) => w?.status === "watching").length >= MAX_PER_SESSION) { full = "session"; return; }
+      if (count(tasks) >= MAX_WATCHES) { full = "server"; return; }
+      if (had) dropIn(doc, had.taskId);
       const taskId = await tx.createTask(task, {}, { ownership: { kind: "conversation" }, background: true, conversationId: Number(cid) });
       const w: PrWatch = {
         repo: base.repo, head: head.repo, number: n, url: prUrl(base, n), ...(host ? { host } : {}), title: safeLine(str(pr.title), 200), branch: isBranch(pr.headRefName) ? pr.headRefName : "",
@@ -951,38 +1047,60 @@ export function createPrWatch(deps: PrWatchDeps) {
         next: now, // the first look at once: checks may have failed already
         sent: 0, max: MAX_SENT, since: new Date(now).toISOString(), seen: [], lastNewsAt: now, errors: 0,
       };
-      doc.watch = w;
+      ws.push(w);
+      prunePrWatchDoc(doc);
       await tx.appendEntry(Number(cid), { kind: PR_WATCH_ENTRY_KIND, data: { event: "started", number: n, repo: base.repo, by: req.by, at: now } });
       made = { ...w };
     });
-    if (full) refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
-    if (existing) {
-      if (existing.number === n && sameRef(existing, base)) return { watch: existing, created: false };
-      refuse(`this session watches PR #${existing.number} already: stop that first`, "prw_already", 409, { number: existing.number });
-    }
+    if (full === "server") refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
+    if (full === "session") refuse(`a session watches ${MAX_PER_SESSION} PRs at most: stop one first`, "prw_session_full", 409, { max: MAX_PER_SESSION });
+    if (existing) return { watch: existing, created: false };
     if (!made) refuse("no such session", "prw_gone", 404);
-    live.set(cid, made!.taskId);
+    live.set(made!.taskId, cid);
     deps.log(`session ${cid}: PR watch ${refName(base)}#${n} started (by ${req.by}${made!.unchecked ? ", owner's remarks only" : ""}${made!.foreignHead ? ", no logs" : ""})`);
     changed(cid);
     return { watch: made!, created: true };
   }
 
-  /** Stop session `cid`'s watch (its task aborted: a note says so), or dismiss one that ended. */
-  async function stop(cid: string, commit: Commit): Promise<{ stopped: boolean; watch?: PrWatch }> {
-    const w = await get(cid);
+  /**
+   * Which of session `cid`'s watches `sel` names (Stage 3.4k): `id` (a task id: the page), `pr` (a number, `#12`,
+   * `o/n#12`: the tool, the agent), or neither (the only one). Several match -> PrWatchRefused prw_which {numbers}.
+   */
+  const pick = (ws: PrWatch[], sel: { id?: number; pr?: string }): PrWatch | undefined => {
+    if (sel.id !== undefined) return ws.find((w) => w.taskId === sel.id);
+    let found = ws;
+    if (sel.pr !== undefined && sel.pr.trim()) {
+      const p = parsePr(sel.pr.trim());
+      if (!p) refuse("give the PR's number", "prw_bad_pr", 400);
+      found = ws.filter((w) => w.number === p!.number && (!p!.repo || sameRef(p as RepoRef, w)));
+    }
+    if (found.length > 1) refuse(`this session watches several PRs (${numbersOf(found)}): say which`, "prw_which", 409, { numbers: numbersOf(found) });
+    return found[0];
+  };
+  /** Stop one of session `cid`'s watches (its task aborted: a note says so), or dismiss one that ended (`sel`: pick). */
+  async function stop(cid: string, sel: { id?: number; pr?: string }, commit: Commit): Promise<{ stopped: boolean; watch?: PrWatch }> {
+    const w = pick(await list(cid), sel);
     if (!w) return { stopped: false };
+    return stopOne(cid, w, commit);
+  }
+  async function stopOne(cid: string, w: PrWatch, commit: Commit): Promise<{ stopped: boolean; watch: PrWatch }> {
     if (w.status === "watching") await harness()?.abortTask(w.taskId as any, ctx).catch(() => undefined);
     // whoever removes the watch (this, or the task's abort) says it stopped: one note
     await commit(async (tx: any) => {
       const doc = await tx.doc(PrWatchDoc, Number(cid));
-      if (doc.watch?.taskId !== w.taskId) return;
-      if (doc.watch.status === "watching") await tx.appendEntry(Number(cid), { kind: PR_WATCH_ENTRY_KIND, data: { event: "stopped", number: w.number, repo: w.repo, at: deps.now() } });
-      delete doc.watch;
+      const cur = mineIn(doc, w.taskId);
+      if (!cur) return;
+      if (cur.status === "watching") await tx.appendEntry(Number(cid), { kind: PR_WATCH_ENTRY_KIND, data: { event: "stopped", number: w.number, repo: w.repo, at: deps.now() } });
+      dropIn(doc, w.taskId);
     });
-    unlist(cid, w.taskId);
+    unlist(w.taskId);
     if (w.status === "watching") deps.log(`session ${cid}: PR watch ${refName(w)}#${w.number} stopped`);
     changed(cid);
     return { stopped: w.status === "watching", watch: w };
+  }
+  /** Session `cid` was deleted: every watch of it that runs is stopped (its task aborted; the task also sees the delete). */
+  async function stopAll(cid: string): Promise<void> {
+    for (const w of await list(cid)) if (w.status === "watching") await harness()?.abortTask(w.taskId as any, ctx).catch(() => undefined);
   }
 
   // ---- the tool
@@ -992,7 +1110,7 @@ export function createPrWatch(deps: PrWatchDeps) {
     description: PR_WATCH_GUIDE,
     parameters: Type.Object({
       action: Type.Union([Type.Literal("start"), Type.Literal("status"), Type.Literal("stop")]),
-      pr: Type.Optional(Type.String({ description: "start: the PR's number in this session's repository (12 or #12); leave it out for the PR of the current branch." })),
+      pr: Type.Optional(Type.String({ description: "start: the PR's number in this session's repository (12 or #12); leave it out for the PR of the current branch. stop: which watched PR (needed when several are watched)." })),
     }),
     // not run again after a crash: the model sees the interruption and asks for the status
     replay: "unsafe",
@@ -1002,10 +1120,11 @@ export function createPrWatch(deps: PrWatchDeps) {
       const action = String(args?.action ?? "");
       const commit: Commit = (fn) => api.commit(async (tx: any) => { await fn(tx); return undefined; }, context);
       try {
-        if (action === "status") return reply(describeWatch(await get(cid)));
+        if (action === "status") return reply(describeWatches(await list(cid)));
         if (action === "stop") {
-          const r = await stop(cid, commit);
-          return reply(r.watch ? (r.stopped ? `Stopped watching PR #${r.watch.number}.` : `Cleared the ended watch of PR #${r.watch.number}.`) : "No PR is watched in this session.");
+          const pr = typeof args?.pr === "string" ? args.pr : undefined;
+          const r = await stop(cid, { pr }, commit);
+          return reply(r.watch ? (r.stopped ? `Stopped watching PR #${r.watch.number}.` : `Cleared the ended watch of PR #${r.watch.number}.`) : pr?.trim() ? `PR ${quoted(pr.trim(), 40)} is not watched in this session.` : NO_WATCH);
         }
         if (action !== "start") return reply("Unknown action: start, status or stop.", true);
         const pr = typeof args?.pr === "string" ? args.pr : undefined;
@@ -1024,9 +1143,9 @@ export function createPrWatch(deps: PrWatchDeps) {
     toolExtension: defineExtension({ name: "piayn-pr-watch", tools: [tool] }),
     /** The task alone, always installed (a watch waits while the switch is off; its task must resolve after a restart). */
     taskExtension: defineExtension({ name: "piayn-pr-watch-tasks", tasks: [task as any] }),
-    start, stop, get,
-    /** The session state's field (src/features/pr-watch.ts registerState). */
-    view: async (cid: string) => ({ ...prWatchField({ watch: await get(cid) }), ...(await linked(cid) ? { prWatchRefused: "prw_subagent" as const } : {}) }),
+    start, stop, stopAll, get, list,
+    /** The session state's field (src/features/pr-watch.ts registerState): {prWatches?, prWatchRefused?}. */
+    view: async (cid: string) => ({ ...prWatchesField({ watches: await list(cid) }), ...(await linked(cid) ? { prWatchRefused: "prw_subagent" as const } : {}) }),
     /** The server's side (src/features/pr-watch.ts): the session folder's remotes (sandboxed git), and state pushes. */
     attach: (o: { remotes: (conversationId: string) => Promise<SessionRemotes>; onChange?: (conversationId: string) => void }) => { remotesOf = o.remotes; onChange = o.onChange; },
     /** Live watches (tests). */

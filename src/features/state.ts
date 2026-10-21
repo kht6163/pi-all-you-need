@@ -19,7 +19,7 @@
  *   forkedFrom 70 (src/server.ts).
  *   memory 80 (Stage 3.1b, src/features/memory.ts; hub).
  *   team 82 (Stage 3.3g, src/features/teams.ts; hub).
- *   prWatch 86 (Stage 3.3j, src/features/pr-watch.ts; hub).
+ *   prWatches 86 (Stage 3.3j, src/features/pr-watch.ts; hub; Stage 3.4k: was prWatch).
  *   subagents 89 (Stage 3.2h, src/features/subagents.ts; hub).
  * The hub places its own branch (head tracking, src/branch.ts) right after the summary, so a `hub` contributor's order
  * must be above branch's (30) for the SSE state's keys to stay in /state's order.

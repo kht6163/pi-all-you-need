@@ -17,7 +17,11 @@
 // - Stage 3.3n: a look or a send whose read of the watch throws (a fake task runtime) counts as a failed look (backoff,
 //   the fail window, the state pushed) instead of faulting the task with the watch left "watching"; prw_gh_busy logged
 //   (ids and the reason only, from start and from a look); MAX_WATCHES exact right after a restart (live tasks counted
-//   before they look at themselves), and a watch that ends while a start asks GitHub holds no place in its commit.
+//   before they look at themselves), and a watch that ends while a start asks GitHub holds no place in its commit;
+// - Stage 3.4k (several PRs per session): the document v1 -> v2 (pure, and through pi-durable with a v1 task resuming),
+//   prWatchesField / describeWatches, the ended ones pruned, one send at a time per session (a fake task runtime), two
+//   PRs watched independently, the same PR twice, stop by number / id and prw_which, an ended one replaced, the session's
+//   cap (before gh and in the commit), the tool, a deleted session ending them all, MAX_WATCHES counted per watch.
 // tests/pr-watch-http.test.ts runs it over HTTP with the fake gh script (tests/fixtures/fake-gh).
 // Run: bun test tests/pr-watch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -27,11 +31,11 @@ import * as A from "../src/agent.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { attribute, clip, oneLine, quoted, unfence } from "../src/fence.ts";
 import { allowedGhArgs, argvHost, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghHostListed, ghPath, holds, isBranch, isHost, LOGIN, parsePr, parseRemote, prUrl, prUrlParts, refName, sameRef, sameRepo, sensitiveHostPaths, unsafeError, unsafeProject, type Gh, type GuardedProject } from "../src/github.ts";
-import { SessionFailed, StorageRequestError } from "@earendil-works/pi-durable";
+import { defineDoc, SessionFailed, StorageRequestError } from "@earendil-works/pi-durable";
 import { maskAll, registerSecret } from "../src/mask.ts";
 import {
-  checkOf, cleanLog, composeReport, createPrWatch, describeWatch, FOREIGN_LOG, headSafe, logText, MAX_SENT, MAX_WATCHES, mentionsAgent, PR_WATCH_EXTENSION, PR_WATCH_PREFIX, PR_WATCH_TASK,
-  prWatchField, PrWatchDoc, PrWatchRefused, PR_WATCH_TIMING, refusalOf, safeLine, shortTiming, tailSafe, type Look, type PrWatch, type SessionRemotes,
+  checkOf, cleanLog, composeReport, createPrWatch, describeWatch, describeWatches, ENDED_KEPT, FOREIGN_LOG, headSafe, logText, MAX_PER_SESSION, MAX_SENT, MAX_WATCHES, mentionsAgent, migratePrWatchDoc, PR_WATCH_EXTENSION, PR_WATCH_PREFIX, PR_WATCH_TASK,
+  PrWatchDoc, prWatchesField, PrWatchRefused, prunePrWatchDoc, PR_WATCH_TIMING, refusalOf, safeLine, shortTiming, tailSafe, watchKey, type Look, type PrWatch, type SessionRemotes,
 } from "../src/pr-watch.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
@@ -605,27 +609,53 @@ describe("what GitHub says, read", () => {
     expect(composeReport(W({ unchecked: true }), L({ remarks: [hostile[1]!] }), [])!.text).toContain("from the owner of o/n, review bots");
   });
 
-  test("prWatchField and describeWatch: masked, malformed watches left out", () => {
+  test("prWatchesField and describeWatch(es): masked, malformed watches left out; Stage 3.4k: several, oldest first, an id and a key each", () => {
     const w = { repo: "o/n", head: "o/n", number: 3, url: "https://evil.example", title: `T ${SECRET}`, branch: "b", base: "main", by: "agent", createdAt: 1, taskId: 9, status: "watching",
       next: 5, sent: 2, max: 10, since: "x", seen: ["c1"], lastNewsAt: 1, errors: 0, note: `waiting ${TOKEN}`, checks: "pending", ignored: 2 };
-    expect(prWatchField({ watch: w })).toEqual({ prWatch: { repo: "o/n", number: 3, url: "https://github.com/o/n/pull/3", title: "T [REDACTED]", branch: "b", status: "watching", by: "agent", sent: 2, max: 10,
-      errors: 0, next: 5, createdAt: 1, checks: "pending", note: "waiting [REDACTED]", ignored: 2 } });
-    expect([prWatchField(undefined), prWatchField({}), prWatchField({ watch: { ...w, repo: "../x" } }), prWatchField({ watch: { ...w, number: 0 } })]).toEqual([{}, {}, {}, {}]);
+    const one = (x: any) => prWatchesField({ watches: [x] }).prWatches?.[0];
+    expect(prWatchesField({ watches: [w] })).toEqual({ prWatches: [{ id: 9, key: "github.com/o/n#3", repo: "o/n", number: 3, url: "https://github.com/o/n/pull/3", title: "T [REDACTED]", branch: "b", status: "watching", by: "agent", sent: 2, max: 10,
+      errors: 0, next: 5, createdAt: 1, checks: "pending", note: "waiting [REDACTED]", ignored: 2 }] });
+    expect([prWatchesField(undefined), prWatchesField({}), prWatchesField({ watches: [] }), prWatchesField({ watches: "x" }), prWatchesField({ watches: [{ ...w, repo: "../x" }] }), prWatchesField({ watches: [{ ...w, number: 0 }] }),
+      prWatchesField({ watches: [{ ...w, taskId: 0 }] }), prWatchesField({ watches: [{ ...w, taskId: "9" }] }), prWatchesField({ watches: [null, 5, "x"] })]).toEqual([{}, {}, {}, {}, {}, {}, {}, {}, {}]);
     // Stage 3.4j: an Enterprise watch's address on its host, the host last in the view; a host that is not one: left out
-    expect(prWatchField({ watch: { ...w, host: "ghe.example.com" } }).prWatch).toMatchObject({ url: "https://ghe.example.com/o/n/pull/3", host: "ghe.example.com" });
-    expect(Object.keys(prWatchField({ watch: { ...w, host: "ghe.example.com" } }).prWatch!).at(-1)).toBe("host");
-    expect([prWatchField({ watch: { ...w, host: "evil.example/x" } }), prWatchField({ watch: { ...w, host: "github.com" } }), prWatchField({ watch: { ...w, host: 5 } })]).toEqual([{}, {}, {}]);
+    expect(one({ ...w, host: "ghe.example.com" })).toMatchObject({ url: "https://ghe.example.com/o/n/pull/3", host: "ghe.example.com", key: "ghe.example.com/o/n#3" });
+    expect(Object.keys(one({ ...w, host: "ghe.example.com", endedAt: 7 })!).slice(-2)).toEqual(["endedAt", "host"]);
+    expect([one({ ...w, host: "evil.example/x" }), one({ ...w, host: "github.com" }), one({ ...w, host: 5 })]).toEqual([undefined, undefined, undefined]);
+    // Stage 3.4k: oldest first (createdAt, then id), malformed ones skipped, at most MAX_PER_SESSION + ENDED_KEPT
+    const many = Array.from({ length: 14 }, (_, i) => ({ ...w, number: 20 + i, taskId: 100 + i, createdAt: 50 - i, status: i < 4 ? "watching" : "merged" }));
+    const views = prWatchesField({ watches: [{ ...w, repo: "bad repo" }, ...many] }).prWatches!;
+    expect([views.length, views[0]!.number, views.at(-1)!.number]).toEqual([MAX_PER_SESSION + ENDED_KEPT, 33, 24]);
+    expect(watchKey({ host: "GHE.example.com", repo: "O/N", number: 4 })).toBe("ghe.example.com/o/n#4");
     expect(describeWatch(w as any)).toBe('PR #3 “T [REDACTED]” (https://evil.example): watching; checks pending; 2 of 10 messages sent; “waiting [REDACTED]”.');
     expect(describeWatch(undefined)).toBe("No PR is watched in this session.");
+    expect(describeWatches([])).toBe("No PR is watched in this session.");
+    expect(describeWatches([{ ...w, number: 8, createdAt: 9, status: "merged", note: undefined } as any, w as any])).toBe('PR #3 “T [REDACTED]” (https://evil.example): watching; checks pending; 2 of 10 messages sent; “waiting [REDACTED]”.\nPR #8 “T [REDACTED]” (https://evil.example): the watch ended (merged).');
     // a token across the 200-character cut of a title, a branch or a note: masked before the cut, never half shown
     for (const pad of [170, 180, 190, 195, 199]) {
       const long = `${"t".repeat(pad)} ${TOKEN} end`;
-      const f = prWatchField({ watch: { ...w, title: long, branch: long, note: long } }).prWatch!;
+      const f = one({ ...w, title: long, branch: long, note: long })!;
       const told = describeWatch({ ...w, title: long, note: long } as any);
       for (const v of [safeLine(long, 200), f.title, f.branch, f.note, told]) expect([pad, v.includes("ghp_"), v.includes("abcdefghij")]).toEqual([pad, false, false]);
       const sec = safeLine(`${"t".repeat(pad)} ${SECRET}`, 200);
       expect([pad, sec.includes("0123456789"), sec.includes("prwatch-unit")]).toEqual([pad, false, false]);
     }
+  });
+
+  test("Stage 3.4k: the document v1 {watch} -> v2 {watches}; ended ones pruned to ENDED_KEPT, the oldest by endedAt first", () => {
+    const w = { repo: "o/n", number: 3, taskId: 9, status: "watching" };
+    expect([migratePrWatchDoc({ watch: w }, 1), migratePrWatchDoc({}, 1), migratePrWatchDoc({ watch: "x" }, 1), migratePrWatchDoc({ watch: [w] }, 1)]).toEqual([{ watches: [w] }, { watches: [] }, { watches: [] }, { watches: [] }]);
+    expect(PrWatchDoc.definition).toMatchObject({ kind: "piayn.pr-watch", version: 2, scope: "conversation", history: "latest", fork: "initial" });
+    expect([PrWatchDoc.definition.initial(), PrWatchDoc.definition.migrate!({ watch: w }, 1)]).toEqual([{ watches: [] }, { watches: [w] }]);
+    const ended = (n: number, endedAt?: number) => ({ ...w, number: n, taskId: n, status: "merged", ...(endedAt === undefined ? {} : { endedAt }) });
+    const doc = { watches: [ended(1, 50), { ...w, number: 2, taskId: 2 }, ended(3), ended(4, 10), ended(5, 70), ended(6, 30), ended(7, 60), ended(8, 20)] };
+    prunePrWatchDoc(doc);
+    expect(doc.watches.map((x) => x.number)).toEqual([1, 2, 5, 6, 7, 8]); // (3: no endedAt = 0, then 4: 10 went)
+    prunePrWatchDoc(doc);
+    expect(doc.watches.length).toBe(6);
+    // (review) a corrupt entry (null, a string, a number) is dropped, not a TypeError in the sort
+    const bad: any = { watches: [null, ended(1, 5), "x", { ...w }, 7, ended(2, 9)] };
+    prunePrWatchDoc(bad);
+    expect(bad.watches.map((x: any) => [x.number, x.status])).toEqual([[1, "merged"], [3, "watching"], [2, "merged"]]);
   });
 
   test("refusalOf: gh's own words never in a refusal (generic prw_gh_failed / prw_gh_busy)", () => {
@@ -693,7 +723,7 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
     status: "watching", next: clock, sent: 0, max: MAX_SENT, since: iso(clock), seen: [], lastNewsAt: clock, errors: 0, ...o,
   });
   /** A task runtime over one watch document: `reads` snapshots throw `err` first, `docs` transaction reads throw. */
-  const runtime = (doc: { watch?: PrWatch }, o: { reads?: number; err?: unknown; docs?: number } = {}) => {
+  const runtime = (doc: { watches: PrWatch[] }, o: { reads?: number; err?: unknown; docs?: number; taskId?: number } = {}) => {
     let reads = o.reads ?? 0, docs = o.docs ?? 0;
     const entries: any[] = [], results: any[] = [];
     const tx = {
@@ -702,7 +732,7 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
       submissionByRequest: async () => undefined,
     };
     const rt = {
-      conversationId: 5, taskId: 9, signal: undefined, now: () => clock, sleep: async () => {},
+      conversationId: 5, taskId: o.taskId ?? 9, signal: undefined, now: () => clock, sleep: async () => {},
       snapshot: async () => { if (reads-- > 0) throw o.err ?? new Error(`read failed ${TOKEN}`); return structuredClone(doc); },
       commit: async (fn: (tx: any) => unknown) => { const r = await fn(tx); results.push(r); return r; },
     };
@@ -713,30 +743,30 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
   const sendIn = (rt: any) => phases.send({ state: { checkpoint: { phase: "send", text: "x", data: {}, seen: ["c1"] } } }, rt, ctx);
 
   test("a failed read in a look or a send: a failed look (backoff, note, state pushed), then the watch ends failed after the window", async () => {
-    const doc = { watch: watchOf() };
+    const doc = { watches: [watchOf()] };
     // a look: was a throw (the task faulted, the watch "watching" for good)
     let r = runtime(doc, { reads: 1 });
     await lookIn(r.rt);
     expect(r.results.at(-1)).toEqual(wait);
-    expect([doc.watch.status, doc.watch.errors, doc.watch.note, doc.watch.next]).toEqual(["watching", 1, "the watch could not go on: read failed [REDACTED]", clock + T.retry]);
+    expect([doc.watches[0]!.status, doc.watches[0]!.errors, doc.watches[0]!.note, doc.watches[0]!.next]).toEqual(["watching", 1, "the watch could not go on: read failed [REDACTED]", clock + T.retry]);
     expect(changes).toEqual(["5"]);
     expect(logs.at(-1)).toBe("session 5: PR watch o/f1#3 look failed (1): the watch could not go on: read failed [REDACTED]");
     // a send: nothing sent, its message dropped (the next look composes it again), counted the same way
     r = runtime(doc, { reads: 1 });
     await sendIn(r.rt);
-    expect([r.results.at(-1), doc.watch.errors, doc.watch.sent, doc.watch.seen, sent]).toEqual([wait, 2, 0, [], []]);
+    expect([r.results.at(-1), doc.watches[0]!.errors, doc.watches[0]!.sent, doc.watches[0]!.seen, sent]).toEqual([wait, 2, 0, [], []]);
     // the next good look clears it
     fake.prs.set("o/f1#3", prJson("o/f1", 3));
     r = runtime(doc);
     await lookIn(r.rt);
-    expect([doc.watch.errors, doc.watch.note, doc.watch.checks]).toEqual([0, undefined, "passed"]);
+    expect([doc.watches[0]!.errors, doc.watches[0]!.note, doc.watches[0]!.checks]).toEqual([0, undefined, "passed"]);
     // failures for the fail window (MIN_ERRORS at least): it ends "failed", with its note in the transcript
-    doc.watch.errors = 2;
-    doc.watch.firstErrorAt = clock - T.failWindow;
+    doc.watches[0]!.errors = 2;
+    doc.watches[0]!.firstErrorAt = clock - T.failWindow;
     r = runtime(doc, { reads: 1 });
     await sendIn(r.rt);
     expect(r.results.at(-1)).toMatchObject({ status: "terminal" });
-    expect([doc.watch.status, doc.watch.note]).toEqual(["failed", "the watch could not go on: read failed [REDACTED]"]);
+    expect([doc.watches[0]!.status, doc.watches[0]!.note]).toEqual(["failed", "the watch could not go on: read failed [REDACTED]"]);
     expect(r.entries.map((e) => [e.kind, e.data.event, e.data.number])).toEqual([["piayn.pr-watch", "failed", 3]]);
     expect(logs.at(-1)).toBe("session 5: PR watch o/f1#3 ended (failed): the watch could not go on: read failed [REDACTED]");
     expect(changes.length).toBe(4);
@@ -744,23 +774,57 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
   });
 
   test("an unknown conversation ends the task; an abort or a failed Session is thrown on; the failure unwritable: a tick, then wait", async () => {
-    const doc = { watch: watchOf() };
+    const doc = { watches: [watchOf()] };
     let r = runtime(doc, { reads: 1, err: new StorageRequestError("no such conversation") });
     await lookIn(r.rt);
-    expect([r.results, doc.watch.errors]).toEqual([[{ status: "terminal", outcome: { status: "completed", result: null } }], 0]);
+    expect([r.results, doc.watches[0]!.errors]).toEqual([[{ status: "terminal", outcome: { status: "completed", result: null } }], 0]);
     r = runtime(doc, { reads: 1, err: new SessionFailed(new Error("disk")) });
     await expect(lookIn(r.rt)).rejects.toBeInstanceOf(SessionFailed);
     const ac = new AbortController();
     ac.abort();
     r = runtime(doc, { reads: 1 });
     await expect(lookIn({ ...r.rt, signal: ac.signal })).rejects.toThrow("read failed");
-    expect(doc.watch.errors).toBe(0);
+    expect(doc.watches[0]!.errors).toBe(0);
     // the failure's own commit fails too: logged, a tick's sleep, back to wait (the wait phase reads again)
     const n = logs.length;
     r = runtime(doc, { reads: 1, docs: 1 });
     await sendIn(r.rt);
-    expect([r.results.at(-1), doc.watch.errors, doc.watch.status]).toEqual([wait, 0, "watching"]);
+    expect([r.results.at(-1), doc.watches[0]!.errors, doc.watches[0]!.status]).toEqual([wait, 0, "watching"]);
     expect(logs.slice(n)).toEqual(["session 5: PR watch could not record a failure: the store could not be read"]);
+  });
+
+  test("Stage 3.4k: two watches of a session ready at once send one message, the other looks again soon; each task finds its own entry; an end empties its told ids, stamps endedAt, prunes the oldest ended", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const told: string[] = [];
+    const pw2 = createPrWatch({
+      gh: fakeGh, meta: A.SessionMeta, harness: () => undefined, log: () => {}, enabled: () => true,
+      working: async () => false, send: async (_c, text) => { told.push(text); await held; return "sent"; }, now: () => clock, timing: shortTiming(25),
+    });
+    const ph: any = (pw2.task as any).definition.phases;
+    const sendAs = (rt: any, text: string, seen: string[]) => ph.send({ state: { checkpoint: { phase: "send", text, data: {}, seen } } }, rt, ctx);
+    const doc = { watches: [watchOf({ taskId: 9, number: 3 }), watchOf({ taskId: 10, number: 4, repo: "o/f2", url: "https://github.com/o/f2/pull/4" })] };
+    const a = runtime(doc, { taskId: 9 }), b = runtime(doc, { taskId: 10 });
+    const first = sendAs(a.rt, "a", ["c1"]);
+    await until(() => told.length === 1, 5000, "the first send");
+    await sendAs(b.rt, "b", ["c2"]); // the session's send is taken: look again soon, nothing sent, nothing told
+    expect([b.results.at(-1), doc.watches[1]!.sent, doc.watches[1]!.seen, doc.watches[1]!.next, told]).toEqual([wait, 0, [], clock + T.soon, ["a"]]);
+    release();
+    await first;
+    expect([doc.watches[0]!.sent, doc.watches[0]!.seen, doc.watches[1]!.sent]).toEqual([1, ["c1"], 0]);
+    await sendAs(runtime(doc, { taskId: 10 }).rt, "b", ["c2"]); // free again: it goes
+    expect([told, doc.watches[1]!.sent, doc.watches[1]!.seen]).toEqual([["a", "b"], 1, ["c2"]]);
+    // an end: endedAt, seen emptied, the oldest ended beyond ENDED_KEPT dropped; the session's other entries untouched
+    const old = Array.from({ length: ENDED_KEPT }, (_, i) => watchOf({ taskId: 20 + i, number: 20 + i, status: "merged", endedAt: clock - 1000 + i }));
+    doc.watches.push(...old);
+    fake.prs.set("o/f1#3", prJson("o/f1", 3, { state: "MERGED" }));
+    const e = runtime(doc, { taskId: 9 });
+    await ph.look({ state: { checkpoint: { phase: "look" } } }, e.rt, ctx);
+    const ended = doc.watches.find((w) => w.taskId === 9)!;
+    expect([ended.status, ended.endedAt, ended.seen]).toEqual(["merged", clock, []]);
+    expect(doc.watches.map((w) => w.taskId)).toEqual([9, 10, 21, 22, 23, 24]);
+    expect(e.entries.map((x) => [x.data.event, x.data.number])).toEqual([["merged", 3]]);
+    fake.prs.set("o/f1#3", prJson("o/f1", 3));
   });
 });
 
@@ -871,7 +935,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     const n2 = looks(repo, 7);
     await Bun.sleep(150);
     expect(looks(repo, 7)).toBe(n2); // an ended watch asks nothing
-    expect(await agent.prWatch!.stop(String(c.id), commit(c))).toMatchObject({ stopped: false, watch: { status: "merged" } });
+    expect(await agent.prWatch!.stop(String(c.id), {}, commit(c))).toMatchObject({ stopped: false, watch: { status: "merged" } });
     expect(await watch(c)).toBeUndefined();
     expect(changed.length).toBeGreaterThan(0);
   }, 40_000);
@@ -890,7 +954,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await c.waitForIdle(ctx);
     await until(async () => (await watch(c))?.sent === 1, 10_000, "told once idle");
     expect((await watch(c))?.errors).toBe(0);
-    expect((await agent.prWatch!.stop(String(c.id), commit(c))).stopped).toBe(true);
+    expect((await agent.prWatch!.stop(String(c.id), {}, commit(c))).stopped).toBe(true);
     await until(async () => (await items(c)).items.some((i: any) => i.code === "prw_stopped"), 5000, "the stopped note");
   }, 30_000);
 
@@ -921,17 +985,17 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await until(async () => (await watch(c))?.status === "failed", 10_000, "failed after an hour");
     expect((await items(c)).items.some((i: any) => i.code === "prw_failed")).toBe(true);
     fake.fail.delete(repo);
-    await agent.prWatch!.stop(String(c.id), commit(c));
+    await agent.prWatch!.stop(String(c.id), {}, commit(c));
     // 14 quiet days
     await start(c, "4");
     await until(async () => (await watch(c))?.checks === "passed", 10_000, "look");
     offset += 15 * 24 * 3_600_000;
     await until(async () => (await watch(c))?.status === "expired", 10_000, "expired");
-    await agent.prWatch!.stop(String(c.id), commit(c));
+    await agent.prWatch!.stop(String(c.id), {}, commit(c));
     // gave up: it sent all its messages and there is more
     await start(c, "4");
     await until(async () => (await watch(c))?.checks === "passed", 10_000, "look");
-    await c.commit(async (tx: any) => { const d = await tx.doc(PrWatchDoc, c.id); d.watch.sent = d.watch.max; }, ctx);
+    await c.commit(async (tx: any) => { const d = await tx.doc(PrWatchDoc, c.id); d.watches[0].sent = d.watches[0].max; }, ctx);
     fake.prs.set(`${repo}#4`, prJson(repo, 4, failing("fff6666aaa7777")));
     await until(async () => (await watch(c))?.status === "gave-up", 10_000, "gave up");
     expect((await items(c)).items.filter((i: any) => i.type === "note").map((i: any) => i.code)).toEqual(["prw_started", "prw_failed", "prw_started", "prw_expired", "prw_started", "prw_gave_up"]);
@@ -958,7 +1022,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await until(async () => (await watch(c))?.status === "expired", 10_000, "expired while off");
     expect(fake.calls.slice(m).filter((a) => a.join(" ").includes(repo))).toEqual([]);
     on = true;
-    await agent.prWatch!.stop(String(c.id), commit(c));
+    await agent.prWatch!.stop(String(c.id), {}, commit(c));
   }, 30_000);
 
   test("start: which PR (branch, number, address), access, and every refusal", async () => {
@@ -976,12 +1040,12 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     fake.repos.set(repo, { permissions: { push: false } });
     expect(await code(start(c, "8"))).toBe("403 prw_no_access");
     fake.repos.delete(repo);
-    // the branch's PR (none given); again: the same watch; another number: refused
+    // the branch's PR (none given); again: the same watch; (Stage 3.4k) a closed other number is still refused as closed
     const r = await start(c);
     expect([r.created, r.watch.number]).toEqual([true, 8]);
     expect((await start(c, `https://github.com/${repo}/pull/8`)).created).toBe(false);
-    expect(await code(start(c, "9"))).toBe('409 prw_already {"number":8}');
-    await agent.prWatch!.stop(String(c.id), commit(c));
+    expect(await code(start(c, "9"))).toBe('409 prw_not_open {"state":"closed"}');
+    await agent.prWatch!.stop(String(c.id), {}, commit(c));
     // no remote; no branch PR; two branch PRs; detached
     const bare: any = await A.createSession(agent, dir);
     expect(await code(start(bare))).toBe("404 prw_no_remote");
@@ -1002,7 +1066,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     const c3 = await session(fork, [{ name: "upstream", repo: up }]);
     const f = await start(c3);
     expect([f.watch.repo, f.watch.head, f.watch.unchecked, f.watch.foreignHead]).toEqual([up, fork, true, undefined]);
-    await agent.prWatch!.stop(String(c3.id), commit(c3));
+    await agent.prWatch!.stop(String(c3.id), {}, commit(c3));
     // a stranger's PR in the stranger's repository (a fork of the user's, set as a remote by an injected agent) whose
     // head is the user's repository: gh's account can push to the head only, and did not open it: refused, for the
     // agent (by number, or the branch's) and for a person alike
@@ -1033,7 +1097,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect([ev5.failed, ev5.text.includes(FOREIGN_LOG), ev5.text.includes("contributor's log")]).toEqual([["test"], true, false]);
     expect(fake.calls.some((a) => a[0] === "run" && a[3] === "78")).toBe(false);
     await c5.waitForIdle(ctx);
-    await agent.prWatch!.stop(String(c5.id), commit(c5));
+    await agent.prWatch!.stop(String(c5.id), {}, commit(c5));
     // gh missing / signed out
     fake.fail.set("o/n8", new GhError("signed_out", "gh auth login"));
     expect(await code(start(await session("o/n8"), "1"))).toBe("503 prw_gh_signed_out");
@@ -1086,7 +1150,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     for (const a of mine) expect([a, argvHost(a)]).toEqual([a, H]);
     // (review) the `upstream` on a host gh has no login for (it sorts first) was skipped, not a refusal of the start
     expect(fake.refusedHosts).toContain("nologin.example.com");
-    expect(prWatchField({ watch: await watch(c) }).prWatch).toMatchObject({ repo: "o/e1", number: 7, url: `https://${H}/o/e1/pull/7`, host: H });
+    expect(prWatchesField({ watches: [await watch(c)] }).prWatches![0]).toMatchObject({ repo: "o/e1", number: 7, url: `https://${H}/o/e1/pull/7`, host: H });
     expect(describeWatch(await watch(c))).toContain(`(https://${H}/o/e1/pull/7)`);
     // gh signs out of the host: a failed look that says so (the watch goes on until the fail window)
     fake.hosts.delete(H);
@@ -1094,7 +1158,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect((await watch(c))!.status).toBe("watching");
     expect(logs.some((l) => l === `session ${c.id}: PR watch ${H}/o/e1#7 look failed (1): gh is not signed in to ${H}`)).toBe(true);
     fake.hosts.add(H);
-    await agent.prWatch!.stop(String(c.id), commit(c));
+    await agent.prWatch!.stop(String(c.id), {}, commit(c));
     // gh answers about another host or repository: refused (the address must name the host and repository asked)
     fake.prs.set(`${ref}#8`, { ...prJson(ref, 8), url: "https://github.com/o/e1/pull/8" });
     expect(await code(start(c, "8"))).toBe("502 prw_gh_failed");
@@ -1111,7 +1175,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     const f = await start(c3, "3");
     expect([f.watch.host, f.watch.repo, f.watch.head, f.watch.unchecked]).toEqual([H, "up/e2", "me/e2", true]);
     expect(fake.calls.some((a) => a.join(" ") === `api --hostname ${H} user --jq .login`)).toBe(true);
-    await agent.prWatch!.stop(String(c3.id), commit(c3));
+    await agent.prWatch!.stop(String(c3.id), {}, commit(c3));
     // a remote on a host gh has no login for — a lookalike of github.com — is never reached: 403 prw_host_signed_out {host}
     for (const spoof of ["github.com.evil.example", "evil.example"]) {
       const c2 = await onHost("o/n", spoof);
@@ -1192,6 +1256,136 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect(maskAll(JSON.stringify(fake.calls))).not.toContain("[REDACTED]");
   }, 40_000);
 
+  test("Stage 3.4k: several PRs in one session: each its own task, looks and messages; same PR twice -> that watch; stop by number or id, prw_which; an ended one replaced; the session's cap (before gh and in the commit); the tool; a deleted session ends them all", async () => {
+    const repo = "o/m1";
+    for (const n of [1, 2, 3, 4, 5, 6]) fake.prs.set(`${repo}#${n}`, prJson(repo, n));
+    const c = await session(repo);
+    const list = () => agent.prWatch!.list(String(c.id));
+    const of = async (n: number) => (await list()).find((w) => w.number === n);
+    const a = await start(c, "1"), b = await start(c, "2", "agent");
+    expect([a.created, b.created, a.watch.taskId !== b.watch.taskId, (await list()).map((w) => w.number)]).toEqual([true, true, true, [1, 2]]);
+    await until(async () => (await list()).every((w) => w.checks === "passed"), 10_000, "both looked");
+    // independent: #2's checks fail -> one message about #2, none about #1; its own request id
+    fake.prs.set(`${repo}#2`, prJson(repo, 2, failing("aaa9999bbb8888")));
+    await until(async () => (await of(2))?.sent === 1, 10_000, "#2 told");
+    await c.waitForIdle(ctx);
+    expect([(await of(1))?.sent, (await items(c)).items.filter((i: any) => i.type === "pr-event").map((i: any) => i.number)]).toEqual([0, [2]]);
+    const sub = async (rid: string) => { let x: unknown; await c.commit(async (tx: any) => { x = await tx.submissionByRequest(c.id, rid); }, ctx); return x !== undefined; };
+    expect([await sub(`prwatch:${b.watch.taskId}-0`), await sub(`prwatch:${a.watch.taskId}-0`)]).toEqual([true, false]);
+    // the same PR again (number, address): that watch, no gh call
+    const calls0 = fake.calls.length;
+    for (const pr of ["#1", "1", `https://github.com/${repo}/pull/1`, `${repo}#1`]) expect([pr, (await start(c, pr)).watch.taskId]).toEqual([pr, a.watch.taskId]);
+    expect(fake.calls.length).toBe(calls0);
+    // stop: which one must be said when several are watched
+    expect(await code(agent.prWatch!.stop(String(c.id), {}, commit(c)))).toBe('409 prw_which {"numbers":"#1, #2"}');
+    expect(await code(agent.prWatch!.stop(String(c.id), { pr: "x y" }, commit(c)))).toBe("400 prw_bad_pr");
+    expect(await agent.prWatch!.stop(String(c.id), { pr: "9" }, commit(c))).toEqual({ stopped: false });
+    expect(await agent.prWatch!.stop(String(c.id), { id: 999_999 }, commit(c))).toEqual({ stopped: false });
+    expect(await agent.prWatch!.stop(String(c.id), { pr: "#2" }, commit(c))).toMatchObject({ stopped: true, watch: { number: 2 } });
+    expect((await list()).map((w) => [w.number, w.status])).toEqual([[1, "watching"]]);
+    await until(async () => (await agent.harness.getTask(b.watch.taskId as any, ctx) as any)?.state?.status === "terminal", 10_000, "#2's task ended");
+    // #1 merged: it ends (kept until dismissed); started again: a new watch replaces the ended entry
+    fake.prs.set(`${repo}#1`, prJson(repo, 1, { state: "MERGED" }));
+    await until(async () => (await of(1))?.status === "merged", 10_000, "#1 merged");
+    expect([(await of(1))?.seen, typeof (await of(1))?.endedAt]).toEqual([[], "number"]);
+    fake.prs.set(`${repo}#1`, prJson(repo, 1));
+    const again = await start(c, "1");
+    expect([again.created, again.watch.taskId !== a.watch.taskId, (await list()).map((w) => [w.number, w.status])]).toEqual([true, true, [[1, "watching"]]]);
+    // the session's cap: MAX_PER_SESSION watching, then 409 prw_session_full before any gh call
+    for (const n of [2, 3, 4, 5]) expect((await start(c, String(n))).created).toBe(true);
+    const calls1 = fake.calls.length;
+    expect(await code(start(c, "6"))).toBe(`409 prw_session_full {"max":${MAX_PER_SESSION}}`);
+    expect(fake.calls.length).toBe(calls1);
+    expect((await start(c, "5")).created).toBe(false); // (a PR it watches: that watch, even when full)
+    // the commit checks again: a start counted at 4 while a 5th watch landed meanwhile is refused there
+    expect((await agent.prWatch!.stop(String(c.id), { pr: "5" }, commit(c))).stopped).toBe(true);
+    const ghost = { ...(await of(4))!, number: 99, taskId: 999_999 };
+    midStart = { cid: String(c.id), run: async () => { await c.commit(async (tx: any) => { (await tx.doc(PrWatchDoc, c.id)).watches.push(ghost); }, ctx); } };
+    expect(await code(start(c, "6"))).toBe(`409 prw_session_full {"max":${MAX_PER_SESSION}}`);
+    expect(midStart).toBeUndefined();
+    await c.commit(async (tx: any) => { const d = await tx.doc(PrWatchDoc, c.id); d.watches = d.watches.filter((w: any) => w.taskId !== ghost.taskId); }, ctx);
+    // (review) a corrupt entry in the document: left out of the list, a start still works and its commit drops it
+    await c.commit(async (tx: any) => { (await tx.doc(PrWatchDoc, c.id)).watches.push(null); }, ctx);
+    expect((await list()).map((w) => w.number)).toEqual([1, 2, 3, 4]);
+    expect((await start(c, "5")).created).toBe(true);
+    let raw: any[] = [];
+    await c.commit(async (tx: any) => { raw = [...(await tx.doc(PrWatchDoc, c.id)).watches]; }, ctx);
+    expect([raw.length, raw.includes(null)]).toEqual([5, false]);
+    expect((await agent.prWatch!.stop(String(c.id), { pr: "5" }, commit(c))).stopped).toBe(true);
+    // the tool: status lists them (one line each), stop needs pr when several
+    const tool = async (args: unknown) => {
+      await A.sendMessage(c, `STUB_TOOL:watch_pr ${JSON.stringify(args)}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await c.waitForIdle(ctx);
+      return (await items(c)).items.filter((i: any) => i.type === "tool").at(-1).output as string;
+    };
+    const status = await tool({ action: "status" });
+    expect(status.split("\n").map((l) => /^PR #(\d+) /.exec(l)?.[1])).toEqual(["1", "2", "3", "4"]);
+    expect(await tool({ action: "stop" })).toBe("Could not stop the watch: this session watches several PRs (#1, #2, #3, #4): say which (prw_which).");
+    expect(await tool({ action: "stop", pr: "3" })).toBe("Stopped watching PR #3.");
+    expect(await tool({ action: "stop", pr: "3" })).toBe("PR “3” is not watched in this session.");
+    expect((await list()).map((w) => w.number)).toEqual([1, 2, 4]);
+    // a deleted session: every watch's task ends
+    const ids = (await list()).map((w) => w.taskId);
+    await A.deleteSession(c);
+    for (const id of ids) await until(async () => (await agent.harness.getTask(id as any, ctx) as any)?.state?.status === "terminal", 10_000, `task ${id} ended`);
+    expect(fake.calls.every((x) => allowedGhArgs(x))).toBe(true);
+  }, 40_000);
+
+  test("Stage 3.4k: two watches in one session both resume after a restart; neither message is sent twice", async () => {
+    const repo = "o/m3";
+    for (const n of [1, 2]) fake.prs.set(`${repo}#${n}`, prJson(repo, n));
+    const c = await session(repo);
+    const a = await start(c, "1"), b = await start(c, "2");
+    const sentOf = async (n: number) => (await agent.prWatch!.list(String(c.id))).find((w) => w.number === n)?.sent;
+    // both fail: one message each (one at a time in the session), each its own request id
+    fake.prs.set(`${repo}#1`, prJson(repo, 1, failing("aaa1111bbb2222", "81")));
+    fake.prs.set(`${repo}#2`, prJson(repo, 2, failing("ccc3333ddd4444", "82")));
+    await until(async () => (await sentOf(1)) === 1 && (await sentOf(2)) === 1, 15_000, "both told");
+    await c.waitForIdle(ctx);
+    const live0 = agent.prWatch!.liveCount();
+    await agent.harness.close(ctx);
+    await agent.codemode.close().catch(() => {});
+    agent = await open();
+    agent.harness.resume();
+    attach();
+    const c2: any = await A.getSession(agent, String(c.id));
+    const n1 = looks(repo, 1), n2 = looks(repo, 2);
+    await until(() => looks(repo, 1) >= n1 + 3 && looks(repo, 2) >= n2 + 3, 15_000, "both look after the restart");
+    await c2.waitForIdle(ctx);
+    const ws = await agent.prWatch!.list(String(c.id));
+    expect(ws.map((w) => [w.number, w.taskId, w.status, w.sent])).toEqual([[1, a.watch.taskId, "watching", 1], [2, b.watch.taskId, "watching", 1]]);
+    expect((await items(c2)).items.filter((i: any) => i.type === "pr-event").map((i: any) => i.number).sort()).toEqual([1, 2]);
+    for (const id of [a.watch.taskId, b.watch.taskId]) expect((await agent.harness.getTask(id as any, ctx) as any)?.state?.status).not.toBe("terminal");
+    await until(() => agent.prWatch!.liveCount() >= live0, 10_000, "the index rebuilt");
+    expect(agent.prWatch!.liveCount()).toBe(live0);
+    await agent.prWatch!.stopAll(String(c.id));
+  }, 40_000);
+
+  test("Stage 3.4k: MAX_WATCHES counts watches, not sessions: full sessions and the 21st refused", async () => {
+    const repo = "o/m2";
+    for (const n of [1, 2, 3, 4, 5]) fake.prs.set(`${repo}#${n}`, prJson(repo, n));
+    const already = (await agent.harness.inspect(ctx)).tasks.filter((t: any) => t.record.kind === PR_WATCH_TASK && !t.record.abortRequested).length;
+    const mine: { c: any; n: number }[] = [];
+    let cur: any, k = MAX_PER_SESSION;
+    for (let i = already; i < MAX_WATCHES; i++) {
+      if (k === MAX_PER_SESSION) { cur = await session(repo); k = 0; }
+      k++;
+      expect((await start(cur, String(k))).created).toBe(true);
+      mine.push({ c: cur, n: k });
+    }
+    expect(mine.length).toBeGreaterThan(MAX_PER_SESSION); // (several sessions with several watches each)
+    expect((await start(cur, String(k))).created).toBe(false); // (a PR it watches: that watch, even when full)
+    const next = await session(repo);
+    expect(await code(start(next, "1"))).toBe(`409 prw_too_many {"max":${MAX_WATCHES}}`);
+    // one stopped: a place again
+    const last = mine.pop()!;
+    expect((await agent.prWatch!.stop(String(last.c.id), { pr: String(last.n) }, commit(last.c))).stopped).toBe(true);
+    expect((await start(next, "1")).created).toBe(true);
+    expect(await code(start(await session(repo), "2"))).toBe(`409 prw_too_many {"max":${MAX_WATCHES}}`);
+    for (const { c, n } of mine) await agent.prWatch!.stop(String(c.id), { pr: String(n) }, commit(c));
+    await agent.prWatch!.stop(String(next.id), {}, commit(next));
+  }, 40_000);
+
   // (last here: it leaves the agent with MAX_WATCHES live watches)
   test("MAX_WATCHES right after a restart: watches whose tasks have not looked at themselves yet count (Stage 3.3n)", async () => {
     const repo = "o/cap";
@@ -1211,7 +1405,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect(await code(start(extra, "1"))).toBe(`409 prw_too_many {"max":${MAX_WATCHES}}`);
     // a watch stopped frees its place (its task asked to stop is not counted)
     const c0: any = await A.getSession(agent, String(cs[0].id));
-    expect((await agent.prWatch!.stop(String(c0.id), (fn) => c0.commit(fn, ctx))).stopped).toBe(true);
+    expect((await agent.prWatch!.stop(String(c0.id), {}, (fn) => c0.commit(fn, ctx))).stopped).toBe(true);
     const e2: any = await A.getSession(agent, String(extra.id));
     expect((await agent.prWatch!.start(String(e2.id), { pr: "1", by: "user" }, (fn) => e2.commit(fn, ctx))).created).toBe(true);
     agent.harness.resume();
@@ -1219,7 +1413,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect(agent.prWatch!.liveCount()).toBe(MAX_WATCHES);
     // a watch that ends while a start asks GitHub does not hold a place in that start's commit (its live-task list is
     // older): one place free when it counts; meanwhile one watch stops and another start takes that place
-    const stopOne = async (c: any) => { const s: any = await A.getSession(agent, String(c.id)); expect((await agent.prWatch!.stop(String(s.id), (fn) => s.commit(fn, ctx))).stopped).toBe(true); };
+    const stopOne = async (c: any) => { const s: any = await A.getSession(agent, String(c.id)); expect((await agent.prWatch!.stop(String(s.id), {}, (fn) => s.commit(fn, ctx))).stopped).toBe(true); };
     await stopOne(cs[1]);
     const late = await session(repo), other = await session(repo);
     midStart = { cid: String(late.id), run: async () => { await stopOne(cs[2]); expect((await start(other, "1")).created).toBe(true); } };
@@ -1227,4 +1421,56 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect(midStart).toBeUndefined();
     expect(agent.prWatch!.liveCount()).toBe(MAX_WATCHES);
   }, 40_000);
+});
+
+describe("Stage 3.4k: a session's v1 document (one watch) under this version (pi-durable migrate)", () => {
+  test("its watch is the list's only entry; its task, made before the upgrade, resumes, finds it by its id and looks; written back as v2", async () => {
+    const dir = join(tmp, "agent-v1");
+    mkdirSync(dir, { recursive: true });
+    const V1 = defineDoc<{ watch?: any }>({ kind: "piayn.pr-watch", version: 1, scope: "conversation", history: "latest", fork: "initial", initial: () => ({}) });
+    const open = () => A.openAgent({
+      stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {},
+      extensions: { isEnabled: (id: string) => (id === PR_WATCH_EXTENSION ? true : extensionDefaults.isEnabled(id)) },
+      prWatch: { gh: fakeGh, timing: shortTiming(25) },
+    });
+    const repo = "o/v1";
+    fake.prs.set(`${repo}#4`, prJson(repo, 4));
+    // before the upgrade (the scheduler not resumed): a v1 document and its task, in one commit
+    let agent = await open();
+    const c: any = await A.createSession(agent, dir);
+    const now = Date.now();
+    let taskId = 0;
+    await c.commit(async (tx: any) => {
+      taskId = Number(await tx.createTask(agent.prWatch!.task, {}, { ownership: { kind: "conversation" }, background: true, conversationId: c.id }));
+      (await tx.doc(V1, c.id)).watch = { repo, head: repo, number: 4, url: `https://github.com/${repo}/pull/4`, title: "t", branch: "feat-x", base: "main", by: "user", createdAt: now, taskId,
+        status: "watching", next: now, sent: 0, max: MAX_SENT, since: iso(now), seen: [], lastNewsAt: now, errors: 0 };
+    }, ctx);
+    await agent.harness.close(ctx);
+    await agent.codemode.close().catch(() => {});
+    // the upgrade: read as v2, the task resumes and looks
+    agent = await open();
+    try {
+      agent.prWatch!.attach({ remotes: async () => ({ remotes: [{ name: "origin", repo }], branch: "feat-x" }) });
+      const listed = await agent.prWatch!.list(String(c.id));
+      expect(listed.map((w) => [w.number, w.taskId, w.status])).toEqual([[4, taskId, "watching"]]);
+      expect((await agent.prWatch!.view(String(c.id))).prWatches!.map((v) => [v.id, v.key])).toEqual([[taskId, "github.com/o/v1#4"]]);
+      const before = fake.calls.filter((a) => a.join(" ").includes(repo)).length;
+      agent.harness.resume();
+      await until(async () => (await agent.prWatch!.get(String(c.id)))?.checks === "passed", 10_000, "the v1 task's look");
+      expect(fake.calls.filter((a) => a.join(" ").includes(repo)).length).toBeGreaterThan(before);
+      expect(agent.prWatch!.liveCount()).toBe(1);
+      // its look committed: stored as v2 now (an older binary would refuse it: "newer version")
+      const c2: any = await A.getSession(agent, String(c.id));
+      await expect(c2.commit(async (tx: any) => { await tx.doc(V1, c2.id); }, ctx)).rejects.toThrow(/newer version 2/);
+      // a second watch beside it, then stop the migrated one by its id: the other stays
+      fake.prs.set(`${repo}#5`, prJson(repo, 5));
+      const r2 = await agent.prWatch!.start(String(c.id), { pr: "5", by: "user" }, (fn) => c2.commit(fn, ctx));
+      expect((await agent.prWatch!.stop(String(c.id), { id: taskId }, (fn) => c2.commit(fn, ctx))).stopped).toBe(true);
+      expect((await agent.prWatch!.list(String(c.id))).map((w) => w.taskId)).toEqual([r2.watch.taskId]);
+      await agent.prWatch!.stop(String(c.id), {}, (fn) => c2.commit(fn, ctx));
+    } finally {
+      await agent.harness.close(ctx).catch(() => {});
+      await agent.codemode.close().catch(() => {});
+    }
+  }, 30_000);
 });

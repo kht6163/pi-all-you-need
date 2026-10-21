@@ -1,6 +1,7 @@
-/* PR watch (Stage 3.3j, public/app.d/pr-watch.js): the header pill (its dot: how the checks are), the dialog (the
-   confirmation's panel with the branch picker's head), the card of a watch's message (the reports card's looks). Long
-   titles and notes wrap at phone width; the buttons wrap under the text. */
+/* PR watch (Stage 3.3j, public/app.d/pr-watch.js): the header pill (its dot: how the checks are; 3.4k: the worst of
+   several), the dialog (the confirmation's panel with the branch picker's head; 3.4k: a row per watch), the card of a
+   watch's message (the reports card's looks). Long titles and notes wrap at phone width; the buttons wrap under the
+   text. */
 .prw-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--accent); }
 .prw-chip .i{ width:12px; height:12px; flex:none; }
 .prw-chip:hover, .prw-chip:focus-visible{ color:var(--fg); }
@@ -13,6 +14,12 @@
 .prw-panel{ width:min(480px, 100%); gap:0; padding:0; border-top-color:var(--accent); }
 .prw-body{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-2) var(--s-4) var(--s-4); min-width:0; font-size:14px; }
 .prw-body p{ margin:0; overflow-wrap:anywhere; }
+/* Stage 3.4k: several watches, one row each (its own actions), the start field below the list */
+.prw-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; min-width:0; }
+.prw-row{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3) 0; border-bottom:1px solid var(--border); min-width:0; }
+.prw-row:first-child{ padding-top:0; }
+.prw-row .prw-actions{ margin-top:0; }
+.prw-full{ margin-top:var(--s-2); }
 .prw-pr-head{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
 .prw-link{ font-weight:600; color:var(--accent); overflow-wrap:anywhere; text-underline-offset:2px; }
 .prw-link:hover, .prw-link:focus-visible{ color:var(--fg); }

@@ -711,6 +711,8 @@
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
     "prw.chip": "PR #{number}", // SHORT
     "prw.chipTitle": "PR watch · PR #{number}: {status} · {checks}",
+    "prw.chipMore": "PR #{number} +{more}", // SHORT
+    "prw.chipTitleMany": "PR watch · {count, plural, one {# PR} other {# PRs}}",
     "prw.title": "PR watch", // SHORT
     "prw.menu": "Watch a PR…",
     "prw.close": "Close", // SHORT
@@ -718,8 +720,10 @@
     "prw.openExtensions": "Open Extensions", // SHORT
     "prw.loading": "Loading…",
     "prw.loadFailed": "Could not load the PR watch.",
-    "prw.lede": "Watch this session's pull request on GitHub. While it is open, the agent hears about failed checks, conflicts and new review comments, only while it is idle (at most {max} messages).",
+    "prw.lede": "Watch this session's pull requests on GitHub, up to {per} at once. While a watch runs, the agent hears about failed checks, conflicts and new review comments, only while it is idle (at most {max} messages per PR).",
     "prw.prLabel": "Pull request",
+    "prw.another": "Watch another PR",
+    "prw.sessionFull": "This session watches {max} PRs at most. Stop one to watch another.",
     "prw.prPlaceholder": "Number or address (empty: this branch's PR)",
     "prw.start": "Watch", // SHORT
     "prw.stop": "Stop watching", // SHORT
@@ -749,7 +753,8 @@
     "prw.stopped": "Stopped watching PR #{number}",
     "prw.dismissed": "Cleared",
     "prw.none": "No PR is watched in this session.",
-    "prw.cmdUsage": "/watch takes a PR's number or address, or stop",
+    "prw.notWatched": "PR #{number} is not watched in this session.",
+    "prw.cmdUsage": "/watch takes a PR's number or address, stop [number], or list",
     "prw.openPr": "Open on GitHub",
     "prw.card": "PR watch · PR #{number}",
     "prw.cardFailed": "{count, plural, one {# check failed} other {# checks failed}}",
@@ -757,10 +762,10 @@
     "prw.cardRemarks": "{count, plural, one {# comment} other {# comments}}",
     "prw.cardMore": "{count} more come in the next message",
     "prw.cardCut": "Cut here: the agent got the whole message.",
-    "cmd.watch": "Watch this session's pull request on GitHub",
-    "cmd.watch.args": "[number | address | stop]",
+    "cmd.watch": "Watch this session's pull requests on GitHub",
+    "cmd.watch.args": "[number | address | stop [number] | list]",
     "ext.pr-watch.title": "PR watch",
-    "ext.pr-watch.desc": "Sessions can watch their pull request on GitHub with this machine's signed-in gh (read-only). The agent hears about failed checks, conflicts and review comments. Off: watches wait and GitHub is not asked.",
+    "ext.pr-watch.desc": "Sessions can watch their pull requests on GitHub with this machine's signed-in gh (read-only). The agent hears about failed checks, conflicts and review comments. Off: watches wait and GitHub is not asked.",
     "note.prw_started": "Watching PR #{number} on GitHub.",
     "note.prw_merged": "PR #{number} was merged. The watch ended.",
     "note.prw_closed": "PR #{number} was closed. The watch ended.",
@@ -776,7 +781,6 @@
     "err.prw_no_pr": "No open PR found. Open one first, or give its number.",
     "err.prw_ambiguous": "This branch has more than one open PR. Give its number.",
     "err.prw_not_open": "That PR is not open any more (merged or closed).",
-    "err.prw_already": "This session watches PR #{number} already. Stop that first.",
     "err.prw_no_access": "This machine's gh account can't push to that PR's repositories, so it can't be watched.",
     "err.prw_too_many": "The server watches {max} PRs at most.",
     "err.prw_gh_missing": "gh is not installed for the server.",
@@ -788,6 +792,8 @@
     "err.gh_unsafe_config": "gh is not run because gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked). Remove that setting.",
     "err.gh_changed": "gh is not run because the gh program changed after the server started. Check it, then restart the server.",
     "err.prw_host_signed_out": "The server's gh is not signed in to {host}. Run gh auth login --hostname {host} on the server, then try again.",
+    "err.prw_session_full": "This session watches {max} PRs at most. Stop one first.",
+    "err.prw_which": "This session watches several PRs ({numbers}). Say which one, e.g. /watch stop 12.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
