@@ -5,9 +5,10 @@
 // sessionOccupied only the occupying ones).
 // - On a stub agent (registerSpendRoutes with stand-ins for the server's route tables, its state push and its Stop):
 //   the gate and its wait, a subagent's usage toward its parent's limit (a team member's not; a booking pushes every
-//   conversation that shares the limit, Stage 3.5l), the cache-read setting,
-//   a deleted session's limit, the switch, limits kept across a restart and written before a first scan ended, and the
-//   daily limit's day ending at the (offset) midnight.
+//   conversation that shares the limit, Stage 3.5l), a mid-run stop (Stage 3.5m: a run that ended between stopOver's
+//   read and its Stop gets no note and no second Stop; a subagent's crossing stops its working parent, with the note),
+//   the cache-read setting, a deleted session's limit, the switch, limits kept across a restart and written before a
+//   first scan ended, and the daily limit's day ending at the (offset) midnight.
 // - Over HTTP (stub server): the refusal codes on a typed send, the bodies and their 400s, the state key only while a
 //   limit applies, and a run that crosses a limit stopped once with its note (STUB_BASH: a tool call between two answers).
 // - After a restart (Stage 3.5k, D119; a stub agent each): a send before the doc is read is refused 503 spend_loading
@@ -20,7 +21,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { UsageDoc } from "@earendil-works/pi-durable";
+import { LiveDoc, UsageDoc } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
 import { registerSpendRoutes } from "../src/features/spend.ts";
 import { createSpendLedger, localDate, SpendDoc } from "../src/spend.ts";
@@ -60,12 +61,24 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
   let agent: A.Agent;
   let spend: ReturnType<typeof registerSpendRoutes>;
   let offset = 0, on = true, pushes = 0;
+  /** What the Stop stand-in answers (it always aborts): "ended" as server.ts stopRun when the run ended on its own first. */
+  let stopMode: "stopped" | "ended" = "stopped";
+  /** While set, the Stop stand-in waits for it before it aborts (the run still works meanwhile). */
+  let stopHeld: Promise<void> | undefined;
+  /** Each Stop's answer, indexed as `stops` (both pushed together; stopOver goes on as soon as it settles). */
+  const stopCalls: Promise<boolean>[] = [];
   /** The sessions whose state was pushed one by one (refreshState), in order. */
   const pushed: string[] = [];
   let stateLoad: (conv: any) => Promise<Record<string, unknown>>;
   const routes = new Map<string, any>(), verbs = new Map<string, any>(), stops: string[] = [], logs: string[] = [];
   const listeners: ((v: { id: string; on: boolean }) => void)[] = [];
   const send = async (c: any, text: string) => { await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext); await c.waitForIdle(A.context); };
+  /** Starts a run without waiting for it (a STUB_BASH command keeps it working). */
+  const start = (c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  const running = (c: any) => c.commit(async (tx: any) => (await tx.doc(LiveDoc, c.id)).run !== undefined, A.context) as Promise<boolean>;
+  /** The transcript as the browser gets it (summarize). */
+  const itemsOf = async (c: any) => { const v = await c.viewState(A.context); try { return A.summarize(v.value).items as any[]; } finally { v.dispose?.(); } };
+  const spendNotes = async (c: any) => (await itemsOf(c)).filter((i) => i.type === "note" && String(i.code).startsWith("spend_"));
   const refused = (c: any) => A.sendMessage(c, "refused?", undefined, undefined, "steer", undefined, undefined, agent.chooseNext).then(() => undefined, (e) => e);
   const req = (method: string) => new Request("http://x/", { method });
   const postLimit = async (c: any, body: unknown) => {
@@ -97,7 +110,12 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
       registerState: (key, o) => { expect([key, o.order, o.hub]).toEqual(["spend", 85, true]); stateLoad = o.load; },
       refreshState: async (id) => { pushed.push(String(id)); },
       refreshStateAll: async () => { pushes++; },
-      stopRun: async (conv, id) => { stops.push(id); await A.stopSession(conv); return true; },
+      stopRun: (conv, id) => {
+        stops.push(id);
+        const p = (async () => { await stopHeld; await A.stopSession(conv); return stopMode === "stopped"; })();
+        stopCalls.push(p);
+        return p;
+      },
       countAfterMs: 60_000, refreshAfterMs: 10,
     });
     await spend.start();
@@ -191,6 +209,61 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
     expect([await refused(child), await refused(sibling)]).toEqual([undefined, undefined]);
     await child.waitForIdle(A.context);
     await sibling.waitForIdle(A.context);
+  }, 30000);
+
+  test("a run that ended between stopOver's read and its Stop gets no note, and the same crossing is not stopped again", async () => {
+    const c = await session(), id = String(c.id), s0 = stops.length;
+    let release!: () => void;
+    stopMode = "ended";
+    stopHeld = new Promise<void>((r) => { release = r; });
+    try {
+      await start(c, "STUB_BASH:sleep 30");
+      // the command runs, its first answer booked
+      await until(async () => (await running(c)) && spend.ledger.usedBy(id) > 0, "the command runs", 15000);
+      const used = spend.ledger.usedBy(id);
+      await postLimit(c, { limit: used + 1 });
+      await bump(c, { input: 10 });
+      await until(() => stops.slice(s0).includes(id), "stopOver called the Stop");
+      // the same crossing booked again while that Stop is under way (the run still works): no second Stop
+      const n0 = pushed.length;
+      await bump(c, { input: 10 });
+      await until(() => pushed.slice(n0).includes(id), "the second booking handled");
+      expect(await running(c)).toBe(true);
+      release();
+      // (stopOver awaited this answer before the test did: what it does next, the log line first, has run by now)
+      expect(await stopCalls[s0]).toBe(false);
+      expect([stops.slice(s0), logs.filter((l) => l.startsWith(`session ${id}: `) && l.includes("stopped at"))]).toEqual([[id], []]);
+      await c.waitForIdle(A.context);
+      expect(await spendNotes(c)).toEqual([]);
+    } finally {
+      release();
+      [stopMode, stopHeld] = ["stopped", undefined];
+      await A.stopSession(c).catch(() => {});
+      await postLimit(c, { limit: null });
+    }
+  }, 30000);
+
+  test("a subagent's crossing of its parent's limit stops the working parent, with the note in the parent", async () => {
+    const parent = await session(), child = await session(), pid = String(parent.id), s0 = stops.length;
+    await link(child, parent, "subagent", "crosser");
+    try {
+      await start(parent, "STUB_BASH:sleep 30");
+      await until(async () => (await running(parent)) && spend.ledger.usedBy(pid) > 0, "the parent's command runs", 15000);
+      const used = spend.ledger.usedBy(pid);
+      expect((await postLimit(parent, { limit: used + 1 })).status).toBe(200);
+      await send(child, "cross the parent's limit");
+      await until(() => stops.slice(s0).includes(pid), "the parent stopped");
+      await parent.waitForIdle(A.context);
+      await until(async () => (await spendNotes(parent)).length > 0, "the parent's note");
+      expect(logs).toContainEqual(expect.stringMatching(new RegExp(`^session ${pid}: stopped at the session token limit \\(\\d+ of ${used + 1} tokens\\)$`)));
+      expect(await spendNotes(parent)).toEqual([expect.objectContaining({ code: "spend_session_stopped", params: { limit: used + 1, used: expect.any(Number) } })]);
+      expect((await itemsOf(parent)).find((i) => i.type === "tool" && i.name === "bash")?.status).toBe("aborted"); // (not the 30 s command)
+    } finally {
+      [stopMode, stopHeld] = ["stopped", undefined];
+      await A.stopSession(parent).catch(() => {});
+      await postLimit(parent, { limit: null });
+      await child.waitForIdle(A.context);
+    }
   }, 30000);
 
   test("cache reads count toward the limits by default; \"exclude\" leaves them out (the wait ends on the change); bad settings 400", async () => {
