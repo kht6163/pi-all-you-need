@@ -21,6 +21,7 @@ import { extensionDefaults, type ExtensionSettings } from "./features/extensions
 import { createRememberTool, MEMORY_EXTENSION, memoryCall, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
 import { sectionTable } from "./features/sections.ts";
 import { entryViewTable, type EntryViewContext, type Stamp } from "./features/entry-views.ts";
+import { toolGuardTable } from "./features/tool-guards.ts"; // beforeTool's guard table (Stage 3.4u)
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
@@ -300,6 +301,8 @@ export async function openAgent(opts: AgentOptions) {
   // One table, built into the piayn extension below (the one durable extension): a feature registers its section next
   // to its own block with an explicit order (the orders are listed in features/sections.ts), instead of editing a list.
   const prompt = sectionTable();
+  // ---- beforeTool's guards (Stage 3.4u, src/features/tool-guards.ts): a feature registers next to its block ----
+  const toolGuards = toolGuardTable();
   /** The session's meta for a section (pi-durable's section input; a subagent without piayn meta: undefined). */
   const sectionMeta = (input: any): Promise<any> => input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
   prompt.register("preamble", {
@@ -345,6 +348,8 @@ export async function openAgent(opts: AgentOptions) {
       return meta?.plan?.on === true ? PLANNING : undefined;
     },
   });
+  // ... and beforeTool blocks what would change something (plan.ts; a script's nested calls too) while it is on
+  toolGuards.register("plan", { order: 30, reason: "plan mode", check: (call, meta) => meta?.plan?.on === true ? blockedInPlanMode(String(call?.name), call?.arguments ?? {}) : undefined });
   // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
   // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
   // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)
@@ -787,13 +792,16 @@ export async function openAgent(opts: AgentOptions) {
           opts.log(`tool call refused: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: over ${maxNested} calls in one script`);
           return { block: `refused: a script may make at most ${maxNested} tool calls` };
         }
-        // plan mode (plan.ts): the session's meta, read per call (a nested call carries the session's conversation id,
-        // so a script's tools.* calls get the same check); a subagent without piayn meta is never in plan mode
+        // the guards (features/tool-guards.ts, registered beside their features: plan mode first), in order, after the
+        // two checks above: the session's meta, read once per call (a nested call carries the session's conversation
+        // id, so a script's tools.* calls get the same checks); a subagent without piayn meta: undefined
+        const guards = toolGuards.list();
+        if (!guards.length) return undefined;
         const meta: any = await api?.snapshot?.(SessionMeta, api.conversationId, context).catch(() => undefined);
-        if (meta?.plan?.on === true) {
-          const why = blockedInPlanMode(String(call?.name), call?.arguments ?? {});
+        for (const g of guards) {
+          const why = g.check(call, meta);
           if (why) {
-            opts.log(`tool call blocked: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: plan mode`);
+            opts.log(`tool call blocked: ${String(call?.name).slice(0, 40)}${inner} in session ${api?.conversationId ?? "?"}: ${g.reason}`);
             return { block: why };
           }
         }
