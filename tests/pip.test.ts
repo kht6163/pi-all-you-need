@@ -9,12 +9,13 @@
 // refused, a report already queued taken back and sent once it is on again, a turn already going acts no more); no
 // webhook into PiP; PiP deleted (the next open makes a new one, its old follow reports nothing); a restart while a follow
 // waits with the switch off (the report and PiP's own schedule wait, then arrive once; PiP's schedule into a session
-// fires marked); the caps (a server with low ones); the pure parts.
+// fires marked); the caps and looks, kept in PipDoc (Stage 3.4l: a server with low ones keeps them through a restart; a
+// deleted PiP's successor starts afresh, its looks too); the pure parts.
 // Run: bun test tests/pip.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ago, fenced, HourlyCap, named, oneLine, PIP_TOOL_EXT, quoted, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
+import { ago, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_TOOL_EXT, quoted, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -111,6 +112,29 @@ describe("the pure parts", () => {
     expect([cap.take(), cap.take()]).toEqual([true, false]);
     t = 60 * 60_000;
     expect(cap.take()).toBe(true);
+  });
+
+  test("the caps and looks as PipDoc keeps them (3.4l): take / giveBack on a list, the hour's edge, limitsOf, looks pruned", () => {
+    const H = 60 * 60_000;
+    expect(HourlyCap.take([], 2, 5)).toEqual({ ok: true, at: [5] });
+    expect(HourlyCap.take([5, 6], 2, 7)).toEqual({ ok: false, at: [5, 6] });
+    // a take exactly an hour old is out of the hour; a newer one is not
+    expect(HourlyCap.take([0, 1], 2, H)).toEqual({ ok: true, at: [1, H] });
+    expect(HourlyCap.take([0, 1], 2, H + 1)).toEqual({ ok: true, at: [H + 1] });
+    // a lowered cap keeps only the newest `max` (the list stays bounded), still full
+    expect(HourlyCap.take([1, 2, 3, 4], 2, 10)).toEqual({ ok: false, at: [3, 4] });
+    expect(HourlyCap.giveBack([1, 2])).toEqual([1]);
+    expect(HourlyCap.giveBack([])).toEqual([]);
+    // as stored: absent or malformed parts are empty; looks only for session ids
+    expect(limitsOf(undefined)).toEqual({ starts: [], actions: [], looked: {} });
+    // parsed as from disk: JSON.parse makes "__proto__" an own key (an object literal would set the prototype instead)
+    expect(limitsOf({ limits: JSON.parse('{"starts":[1,"2",null],"actions":"x","looked":{"12":5,"__proto__":1,"x":2,"13":"6"}}') }))
+      .toEqual({ starts: [1], actions: [], looked: { "12": 5 } });
+    expect(limitsOf({ limits: { starts: [1, Infinity, NaN], actions: [2], looked: { "12": Infinity } } as any }))
+      .toEqual({ starts: [1], actions: [2], looked: {} });
+    const l = { starts: [], actions: [], looked: lookedNow({ "3": 0, "4": 100 }, ["5"], CHECKED_FOR_MS) };
+    expect(l.looked).toEqual({ "4": 100, "5": CHECKED_FOR_MS });
+    expect([lookedSince(l, "4", CHECKED_FOR_MS + 99), lookedSince(l, "4", CHECKED_FOR_MS + 100), lookedSince(l, "3", 1), lookedSince(l, "toString", 1)]).toEqual([true, false, false, false]);
   });
 
   test("readText: who said what, the last answer in full, tools, notes, commands; thinking left out", () => {
@@ -425,6 +449,9 @@ describe("over HTTP (stub server)", () => {
     expect(JSON.parse(readFileSync(join(home, "data", "pip.json"), "utf8"))).toEqual({ conversationId: pip });
     await send(pip, "STUB_TOOLS");
     expect(stubTools(answers(await answered(pip, 0)).at(-1)!).names).toEqual(PIP_TOOLS);
+    // the old PiP's looks went with it (3.4l): the new one reads first
+    const fresh = await call("session_send", { session: t, message: "hi", report: false });
+    expect([fresh.status, fresh.output]).toEqual(["error", expect.stringMatching(/^Check “/)]);
   }, 20_000);
 });
 
@@ -447,6 +474,9 @@ describe("a second server: a restart, the caps", () => {
     expect((await call("session_follow", { session: t }, c2, p2)).output).toStartWith("Following ");
     expect((await call("session_schedule", { action: "add", session: t, when: "in 30m", message: "check the build" }, c2, p2)).output).toStartWith("Scheduled 1 ");
     expect((await call("session_schedule", { action: "add", session: "self", when: "in 30m", message: "remind me" }, c2, p2)).output).toStartWith("Scheduled 1 for yourself");
+    // a look read here (no action) has expired on the later server (31 minutes on): looks come from PipDoc, pruned by time
+    const u = await newSession(c2);
+    expect((await call("session_read", { session: u }, c2, p2)).status).not.toBe("error");
     expect((await c2.post("/api/extensions", { id: "pip", on: false })).status).toBe(200);
     await s2.stop();
     s2 = await startServer({ home: h2, env: LATER });
@@ -465,29 +495,57 @@ describe("a second server: a restart, the caps", () => {
     expect(st.items.find((x: any) => x.type === "user" && x.scheduled)).toMatchObject({ text: "remind me", scheduled: true });
     await holds(p2, (s) => reports(s).length, 600, c2);
     expect(reports((await c2.get(`/api/sessions/${p2}/state`)).j).length).toBe(1);
+    // the look check runs before the cap take (the follow and two schedules spent all 3 actions): "Check" means the look expired
+    const late = await call("session_send", { session: u, message: "x", report: false }, c2, p2);
+    expect([late.status, late.output]).toEqual(["error", expect.stringMatching(/^Check “/)]);
   }, 90_000);
 
-  test("the caps: starts an hour (a failed start does not count), actions an hour, live follows", async () => {
-    // (the restart forgot the caps and what PiP read)
-    const made = async () => (await c2.get("/api/sessions")).j.sessions.length;
-    const n0 = await made();
-    const wt = await call("session_start", { project: TEST_PROJECT, worktree: true }, c2, p2); // (not a git folder)
-    expect([wt.status, wt.output]).toEqual(["error", expect.stringContaining("The session was not started (")]);
-    expect((await call("session_start", { project: TEST_PROJECT, title: "capped" }, c2, p2)).output).toStartWith("Started “capped”");
-    const over = await call("session_start", { project: TEST_PROJECT, title: "one more" }, c2, p2);
-    expect([over.status, over.output]).toEqual(["error", "You did 1 session starts in the last hour, the most allowed; tell the owner and wait."]);
-    expect(await made()).toBe(n0 + 1);
-    // actions: a send that follows (the one live follow), a follow refused as full (not counted), a send, then refused
-    const [a, b] = [await busyRead(3000, c2, p2), await busyRead(3000, c2, p2)];
-    expect((await call("session_send", { session: a, message: "one" }, c2, p2)).output).toContain("a report comes back when it answers");
-    const full = await call("session_follow", { session: b }, c2, p2);
-    expect([full.status, full.output]).toEqual(["error", "You follow 1 runs already, the most at once; wait for some reports."]);
-    expect((await call("session_send", { session: b, message: "two", report: false }, c2, p2)).output).toStartWith("Sent to ");
-    expect((await call("session_send", { session: b, message: "three", report: false }, c2, p2)).output).toStartWith("Sent to ");
-    const no = await call("session_send", { session: b, message: "four", report: false }, c2, p2);
-    expect([no.status, no.output]).toEqual(["error", "You did 3 actions in the last hour, the most allowed; tell the owner and wait."]);
-    expect((await state(b, c2)).items.filter((x: any) => x.type === "user" && x.via === "pip").map((x: any) => x.text)).toEqual(["two", "three"]);
-    for (const id of [a, b]) expect((await c2.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
+  test("the caps (a failed start and a full follow do not count) and looks are kept in PipDoc: a restart keeps them; a deleted PiP's successor starts afresh", async () => {
+    // its own home, no clock offset: the restart above spent actions and moved the clock past the looks
+    const h3 = join(tmp, "home-caps");
+    let s3 = await startServer({ home: h3, seedProject: true, env: CAPS });
+    try {
+      let c3 = client(s3.base);
+      const p3 = String((await c3.post("/api/pip/open", {})).j.id);
+      const made = async () => (await c3.get("/api/sessions")).j.sessions.length;
+      const n0 = await made();
+      const wt = await call("session_start", { project: TEST_PROJECT, worktree: true }, c3, p3); // (not a git folder)
+      expect([wt.status, wt.output]).toEqual(["error", expect.stringContaining("The session was not started (")]);
+      expect((await call("session_start", { project: TEST_PROJECT, title: "capped" }, c3, p3)).output).toStartWith("Started “capped”");
+      const over = await call("session_start", { project: TEST_PROJECT, title: "one more" }, c3, p3);
+      expect([over.status, over.output]).toEqual(["error", "You did 1 session starts in the last hour, the most allowed; tell the owner and wait."]);
+      expect(await made()).toBe(n0 + 1);
+      // actions: a send that follows (the one live follow), a follow refused as full (not counted), a send
+      const [a, b] = [await busyRead(3000, c3, p3), await busyRead(3000, c3, p3)];
+      expect((await call("session_send", { session: a, message: "one" }, c3, p3)).output).toContain("a report comes back when it answers");
+      const full = await call("session_follow", { session: b }, c3, p3);
+      expect([full.status, full.output]).toEqual(["error", "You follow 1 runs already, the most at once; wait for some reports."]);
+      expect((await call("session_send", { session: b, message: "two", report: false }, c3, p3)).output).toStartWith("Sent to ");
+      const viaPip = async () => (await state(b, c3)).items.filter((x: any) => x.type === "user" && x.via === "pip").map((x: any) => x.text);
+      expect(await viaPip()).toEqual(["two"]);
+      // a's report and PiP's turn on it end before the restart (a turn on the next server would race the calls below)
+      for (const id of [a, b]) expect((await c3.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
+      await reportOn(a, c3, p3);
+      await until(p3, (s) => !s.busy && s.items.at(-1)?.type === "assistant" && s, 20_000, c3);
+      await s3.stop();
+      s3 = await startServer({ home: h3, env: CAPS });
+      c3 = client(s3.base);
+      // b was read before the restart and not since: its look is kept; two actions were used, so one is left
+      expect((await call("session_send", { session: b, message: "three", report: false }, c3, p3)).output).toStartWith("Sent to ");
+      const no = await call("session_send", { session: b, message: "four", report: false }, c3, p3);
+      expect([no.status, no.output]).toEqual(["error", "You did 3 actions in the last hour, the most allowed; tell the owner and wait."]);
+      const again = await call("session_start", { project: TEST_PROJECT, title: "after" }, c3, p3);
+      expect([again.status, again.output]).toEqual(["error", "You did 1 session starts in the last hour, the most allowed; tell the owner and wait."]);
+      // aborting b may drop the queued "two" (timing); the rest is exact: "three" once, no "four"
+      expect((await viaPip()).filter((t: string) => t !== "two")).toEqual(["three"]);
+      // a deleted PiP takes its caps and looks along
+      expect((await c3.post(`/api/sessions/${p3}/delete`, {})).status).toBe(200);
+      const p4 = String((await c3.post("/api/pip/open", {})).j.id);
+      expect(p4).not.toBe(p3);
+      expect((await call("session_start", { project: TEST_PROJECT, title: "afresh" }, c3, p4)).output).toStartWith("Started “afresh”");
+      const unread = await call("session_send", { session: b, message: "five", report: false }, c3, p4);
+      expect([unread.status, unread.output]).toEqual(["error", expect.stringMatching(/^Check “/)]);
+    } finally { await s3.stop(); }
   }, 60_000);
 });
 

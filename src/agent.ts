@@ -748,6 +748,7 @@ export async function openAgent(opts: AgentOptions) {
   };
   const pip: Pip | undefined = opts.pip ? createPip({
     meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION),
+    ...(opts.now ? { now: opts.now } : {}), // the harness clock (PIAYN_CLOCK_OFFSET_MS in tests): caps, looks, follows
   }) : undefined;
   const piayn = defineExtension({
     name: "piayn",

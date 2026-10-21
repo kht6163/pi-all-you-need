@@ -21,7 +21,8 @@
  *
  * Checks (pi-pocket's): a session must have been read (session_read, a start, or a report) within CHECKED_FOR_MS before
  * PiP messages, stops, archives, follows or schedules into it; STARTS_PER_HOUR new sessions and ACTIONS_PER_HOUR actions
- * (messages, follows, schedules) an hour; MAX_FOLLOWS live follows. In memory: a restart forgets them (PiP reads again).
+ * (messages, follows, schedules) an hour; MAX_FOLLOWS live follows. The looks and the hourly counts are kept in PipDoc.limits
+ * (Stage 3.4l, D109): a restart keeps them; they go with PiP's conversation (a deleted PiP's successor starts afresh).
  * Models are the owner's: no tool takes a model; sessions start on their project's default (the text scan of pi-pocket's
  * #requireNoModelChoice is not carried over, D98).
  *
@@ -85,6 +86,10 @@ export type PipReportStatus = "answered" | "finished" | "stopped" | "failed" | "
 export const PIP_REPORT_STATUSES: readonly PipReportStatus[] = ["answered", "finished", "stopped", "failed", "gone"];
 export type PipReport = { sessionId: string; title: string; status: PipReportStatus; text: string };
 export type FollowRecord = { taskId: number; sessionId: string; at: number; doneAt?: number };
+/** PiP's caps and looks (Stage 3.4l, D109), so a restart keeps them: the times (ms) of the session starts and actions in
+ * the last hour (at most the cap's many), and when PiP last looked at each session (only looks of the last
+ * CHECKED_FOR_MS). Pruned on every write. */
+export type PipLimits = { starts: number[]; actions: number[]; looked: Record<string, number> };
 export type PipState = {
   /** By key "pip:<tool task id>": a tool call's follow (a follow is not made twice for one call). */
   follows: Record<string, FollowRecord>;
@@ -92,6 +97,8 @@ export type PipState = {
   sending?: { request: string; reports: PipReport[] };
   batches?: number;
   courier?: number;
+  /** Absent until PiP's first look or take (the doc's version stays 1: an absent field is empty limits). */
+  limits?: PipLimits;
 };
 export const PipDoc = defineDoc<PipState>({
   kind: "piayn.pip",
@@ -181,20 +188,48 @@ export function reportText(r: { sessionId: string; title: string; status: PipRep
   return `${REPORT_HEAD}${who} failed: ${r.why ?? "unknown"}${r.modelFailed ? ` ${MODEL_FAILED}` : ""}`;
 }
 
-/** An hourly cap (in memory): take() is false once `max` were taken in the last hour; giveBack() returns the last one
- * taken (what it was taken for did not happen). */
+const HOUR_MS = 60 * 60_000;
+/** An hourly cap: take() is false once `max` were taken in the last hour; giveBack() returns the last one taken (what it
+ * was taken for did not happen). The statics work on a list of take times (PiP keeps it in PipDoc.limits); an instance
+ * keeps its list in memory. */
 export class HourlyCap {
   private at: number[] = [];
   constructor(readonly max: number, private now: () => number = Date.now) {}
-  take(): boolean {
-    const t = this.now();
-    this.at = this.at.filter((x) => t - x < 60 * 60_000);
-    if (this.at.length >= this.max) return false;
-    this.at.push(t);
-    return true;
+  /** The times still in the hour (at most `max`, the newest) and, when one more fits, `now` after them. */
+  static take(at: readonly number[], max: number, now: number): { ok: boolean; at: number[] } {
+    const kept = at.filter((x) => Number.isFinite(x) && now - x < HOUR_MS).slice(-Math.max(1, max));
+    if (kept.length >= max) return { ok: false, at: kept };
+    return { ok: true, at: [...kept, now] };
   }
-  giveBack(): void { this.at.pop(); }
+  /** The list without its newest take. */
+  static giveBack(at: readonly number[]): number[] { return at.slice(0, -1); }
+  take(): boolean {
+    const r = HourlyCap.take(this.at, this.max, this.now());
+    this.at = r.at;
+    return r.ok;
+  }
+  giveBack(): void { this.at = HourlyCap.giveBack(this.at); }
 }
+
+/** A PipDoc's limits as stored (missing or malformed parts are empty). */
+export function limitsOf(state: Pick<PipState, "limits"> | undefined): PipLimits {
+  const l: any = state?.limits;
+  const times = (a: unknown): number[] => (Array.isArray(a) ? a.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : []);
+  const looked: Record<string, number> = {};
+  if (l?.looked && typeof l.looked === "object") {
+    for (const [k, v] of Object.entries(l.looked)) if (/^\d{1,15}$/.test(k) && typeof v === "number" && Number.isFinite(v)) looked[k] = v;
+  }
+  return { starts: times(l?.starts), actions: times(l?.actions), looked };
+}
+/** The looks still within CHECKED_FOR_MS at `now`, with `ids` looked at now. */
+export function lookedNow(looked: Record<string, number>, ids: readonly string[], now: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, t] of Object.entries(looked)) if (now - t < CHECKED_FOR_MS) out[k] = t;
+  for (const id of ids) out[String(id)] = now;
+  return out;
+}
+/** Whether session `id` was looked at within CHECKED_FOR_MS of `now`. */
+export const lookedSince = (l: PipLimits, id: string, now: number) => Object.hasOwn(l.looked, String(id)) && now - l.looked[String(id)]! < CHECKED_FOR_MS;
 
 // ---- the prompt (its own sections, in PIP_TOOL_EXT; not piayn's section table) ----
 
@@ -286,15 +321,43 @@ export function createPip(deps: PipDeps) {
   let attachServer!: (s: PipServer) => void;
   const serverP = new Promise<PipServer>((r) => { attachServer = r; });
   const metaOf = (read: any, id: unknown, context: any) => read.snapshot(deps.meta, Number(id), context).catch(() => undefined);
-  /** When PiP last looked at each session (read, started, reported): in memory. */
-  const looked = new Map<string, number>();
-  const markLooked = (id: string) => { looked.set(String(id), now()); };
-  const lookedLately = (id: string) => now() - (looked.get(String(id)) ?? -Infinity) < CHECKED_FOR_MS;
   const startsMax = envCap("PIAYN_PIP_STARTS_PER_HOUR", STARTS_PER_HOUR);
   const actionsMax = envCap("PIAYN_PIP_ACTIONS_PER_HOUR", ACTIONS_PER_HOUR);
   const maxFollows = envCap("PIAYN_PIP_MAX_FOLLOWS", MAX_FOLLOWS);
-  const starts = new HourlyCap(startsMax, now);
-  const actions = new HourlyCap(actionsMax, now);
+  // ---- the caps and looks, in PipDoc.limits (Stage 3.4l, D109): each take, give-back and look is its own commit (the
+  // tools run one at a time; the courier's looks go in its own commit). A tool that is not replay-safe and crashes after
+  // its take keeps it counted (on the safe side). ----
+  const capOf = (kind: "starts" | "actions") => (kind === "starts" ? startsMax : actionsMax);
+  /** Inside a commit: PiP looked at sessions `ids` now (older looks pruned). */
+  const lookIn = (state: PipState, ids: readonly string[]) => {
+    const l = limitsOf(state);
+    state.limits = { ...l, looked: lookedNow(l.looked, ids, now()) };
+  };
+  /** Takes one of `kind` from PiP's hourly cap: false when the cap is used up. */
+  const takeCap = (api: any, kind: "starts" | "actions", context: any): Promise<boolean> => api.commit(async (tx: any) => {
+    const state: PipState = await tx.doc(PipDoc, api.conversationId);
+    const l = limitsOf(state);
+    const r = HourlyCap.take(l[kind], capOf(kind), now());
+    l[kind] = r.at;
+    state.limits = { ...l, looked: lookedNow(l.looked, [], now()) };
+    return r.ok;
+  }, context);
+  /** Gives back the newest take of `kind` (what it was taken for did not happen). */
+  const giveCap = (api: any, kind: "starts" | "actions", context: any): Promise<void> => api.commit(async (tx: any) => {
+    const state: PipState = await tx.doc(PipDoc, api.conversationId);
+    const l = limitsOf(state);
+    l[kind] = HourlyCap.giveBack(l[kind]);
+    state.limits = { ...l, looked: lookedNow(l.looked, [], now()) };
+  }, context);
+  /** PiP looked at session `id` now (a read, a start, an idle follow's answer). */
+  const markLooked = (api: any, id: string, context: any): Promise<void> => api.commit(async (tx: any) => {
+    lookIn(await tx.doc(PipDoc, api.conversationId), [id]);
+  }, context);
+  /** Whether PiP looked at session `id` within CHECKED_FOR_MS. */
+  const lookedLately = async (api: any, id: string, context: any): Promise<boolean> => {
+    const state = (await api.snapshot(PipDoc, api.conversationId, context).catch(() => undefined)) as PipState | undefined;
+    return lookedSince(limitsOf(state), id, now());
+  };
 
   /** Whether session `id` runs now and how many messages wait in its queue. */
   const liveOf = async (read: any, id: string, context: any): Promise<{ busy: boolean; queued: number }> => {
@@ -376,6 +439,7 @@ export function createPip(deps: PipDeps) {
       send: (courier, runtime, context) => orRetry(courier, runtime, context, async () => {
         const pipId = runtime.conversationId;
         const sending = ((await runtime.snapshot(PipDoc, pipId, context)) as any)?.sending as PipState["sending"];
+        let delivered: string[] = [];
         if (sending) {
           // under its own request id (a batch sent before is not sent again); a follow-up, never a steer: a report must
           // not cut into PiP's answer to the owner; while the switch is off the send waits (pip_off says until when)
@@ -383,11 +447,13 @@ export function createPip(deps: PipDeps) {
           const sub = await deps.send(String(pipId), sending.reports.map((r) => r.text).join("\n\n"), sending.request, signalOf(runtime, context), { whenBusy: "followUp", entry: { kind: PIP_REPORT_KIND, data: { reports } }, wait: true });
           if (sub !== undefined) {
             await leftQueue(runtime, pipId, Number(sub), context);
-            for (const r of sending.reports) markLooked(r.sessionId);
+            delivered = sending.reports.map((r) => r.sessionId);
           } else deps.log(`PiP session ${pipId}: reports dropped (the session is gone)`);
         }
         await runtime.commit(async (tx: any) => {
           const state: PipState = await tx.doc(PipDoc, pipId);
+          // PiP looked at the sessions its delivered reports are about
+          if (delivered.length) lookIn(state, delivered);
           const record = sending ? await tx.submissionByRequest(pipId, sending.request) : undefined;
           if (state.sending && state.sending.request === sending?.request) {
             if (record === undefined) delete state.sending;
@@ -642,7 +708,7 @@ export function createPip(deps: PipDeps) {
       for (const sc of r.schedules) extra.push(`scheduled ${sc.id}: ${sc.every ? `${describeRepeat(sc.every)}, next` : "at"} ${new Date(sc.next).toISOString()} · ${oneLine(sc.text, 200)}`);
       if (r.subagents.length) extra.push(`subagents: ${r.subagents.map((a) => `${oneLine(a.name, 40)} (#${a.id}, ${a.status})`).join(", ")}`);
       const body = [...extra, ...(r.hasMore ? ["(earlier messages not shown)"] : []), readText(r.items) || "(no messages yet)"].join("\n");
-      markLooked(s.id);
+      await markLooked(api, s.id, context);
       return reply(`${head}\n${fenced(body)}`, false, { action: "read", sessionId: s.id });
     },
   });
@@ -669,10 +735,10 @@ export function createPip(deps: PipDeps) {
       if (!p.available) return reply(`The folder of project ${quoted(p.name || p.id, 60)} cannot be used now; tell the owner.`, true);
       const message = typeof args?.message === "string" ? args.message : "";
       if (message.length > MAX_PIP_MESSAGE) return reply(`The message is longer than ${MAX_PIP_MESSAGE} characters; send less.`, true);
-      if (!starts.take()) return reply(tooMany("session starts", startsMax), true);
+      if (!(await takeCap(api, "starts", context))) return reply(tooMany("session starts", startsMax), true);
       let made: { id: string; branch?: string };
       try { made = await server.newSession(p.id, { worktree: args?.worktree === true }); } catch (e: any) {
-        starts.giveBack(); // (no session was made)
+        await giveCap(api, "starts", context); // (no session was made)
         return reply(`The session was not started (${errCode(e) || "error"}): ${oneLine(maskAll(String(e?.message ?? e)), 300)}`, true);
       }
       const want = typeof args?.title === "string" ? oneLine(args.title, 200) : "";
@@ -680,7 +746,7 @@ export function createPip(deps: PipDeps) {
       if (want) {
         try { title = await server.rename(made.id, want); } catch (e: any) { untitled = ` (its title was not set: ${errCode(e) || "error"})`; }
       }
-      markLooked(made.id);
+      await markLooked(api, made.id, context);
       deps.log(`PiP session ${api.conversationId}: started session ${made.id} in project ${p.id}${made.branch ? " (worktree)" : ""}`);
       // (untitled: the first message names it, as agent.ts sendPip does)
       const s: PipSession = { id: made.id, meta: {}, title: title || oneLine(message, 80) || "(untitled)" };
@@ -711,10 +777,10 @@ export function createPip(deps: PipDeps) {
       const message = typeof args?.message === "string" ? args.message : "";
       if (!message.trim()) return reply("session_send needs a message.", true);
       if (message.length > MAX_PIP_MESSAGE) return reply(`The message is longer than ${MAX_PIP_MESSAGE} characters; send less.`, true);
-      if (!lookedLately(s.id)) return reply(notLooked(s), true);
-      if (!actions.take()) return reply(tooMany("actions", actionsMax), true);
+      if (!(await lookedLately(api, s.id, context))) return reply(notLooked(s), true);
+      if (!(await takeCap(api, "actions", context))) return reply(tooMany("actions", actionsMax), true);
       const sent = await sendAndFollow(api, context, s, message, args?.steer === true, args?.report !== false);
-      if (!sent.ok) { actions.giveBack(); return reply(sent.why, true, { action: "send", sessionId: s.id }); }
+      if (!sent.ok) { await giveCap(api, "actions", context); return reply(sent.why, true, { action: "send", sessionId: s.id }); }
       return reply(`Sent to ${named(s.id, s.title)}${sent.following ? "; a report comes back when it answers" : ""}.\n${await status(api, s, context)}`, false, { action: "send", sessionId: s.id });
     },
   });
@@ -734,13 +800,13 @@ export function createPip(deps: PipDeps) {
       if (!live.busy && !live.queued) {
         const conv = await deps.harness().conversation(Number(s.id), context).catch(() => undefined);
         const words = conv ? await lastWords(conv, context) : "";
-        markLooked(s.id);
+        await markLooked(api, s.id, context);
         return reply(`${named(s.id, s.title)} is idle. ${words ? `Its last answer:\n${fenced(cut(words, ANSWER_CHARS))}` : "It has no answer yet."}`, false, { action: "follow", sessionId: s.id });
       }
-      if (!lookedLately(s.id)) return reply(notLooked(s), true);
-      if (!actions.take()) return reply(tooMany("actions", actionsMax), true);
+      if (!(await lookedLately(api, s.id, context))) return reply(notLooked(s), true);
+      if (!(await takeCap(api, "actions", context))) return reply(tooMany("actions", actionsMax), true);
       const f = await startFollow(api, context, s);
-      if (f === "full") { actions.giveBack(); return reply(`You follow ${maxFollows} runs already, the most at once; wait for some reports.`, true); }
+      if (f === "full") { await giveCap(api, "actions", context); return reply(`You follow ${maxFollows} runs already, the most at once; wait for some reports.`, true); }
       return reply(`Following ${named(s.id, s.title)}; a report comes back when its run ends.\n${await status(api, s, context)}`, false, { action: "follow", sessionId: s.id });
     },
   });
@@ -756,7 +822,7 @@ export function createPip(deps: PipDeps) {
       if (off) return off;
       const s = await target(api, args?.session, context);
       if (typeof s === "string") return reply(s, true);
-      if (!lookedLately(s.id)) return reply(notLooked(s), true);
+      if (!(await lookedLately(api, s.id, context))) return reply(notLooked(s), true);
       const server = await serverP;
       const ran = await server.stop(s.id);
       deps.log(`PiP session ${api.conversationId}: stopped session ${s.id}`);
@@ -779,7 +845,7 @@ export function createPip(deps: PipDeps) {
       const s = await target(api, args?.session, context);
       if (typeof s === "string") return reply(s, true);
       const archived = args?.archived !== false;
-      if (archived && !lookedLately(s.id)) return reply(notLooked(s), true);
+      if (archived && !(await lookedLately(api, s.id, context))) return reply(notLooked(s), true);
       const server = await serverP;
       await server.archive(s.id, archived);
       deps.log(`PiP session ${api.conversationId}: ${archived ? "archived" : "brought back"} session ${s.id}`);
@@ -813,7 +879,7 @@ export function createPip(deps: PipDeps) {
       if (action !== "add" && action !== "cancel") return reply(`Unknown action ${oneLine(action, 20)}: add, list or cancel.`, true);
       const off = offNow();
       if (off) return off;
-      if (!self && !lookedLately(s.id)) return reply(notLooked(s as PipSession), true);
+      if (!self && !(await lookedLately(api, s.id, context))) return reply(notLooked(s as PipSession), true);
       if (action === "cancel") {
         const id = typeof args?.id === "string" ? args.id.trim() : "";
         if (!/^\d{1,15}$/.test(id)) return reply("cancel needs the schedule's id, from list.", true);
@@ -823,7 +889,7 @@ export function createPip(deps: PipDeps) {
       const message = typeof args?.message === "string" ? args.message.trim() : "";
       const when = typeof args?.when === "string" ? args.when.trim() : "";
       if (!message || !when) return reply("add needs when and a message.", true);
-      if (!actions.take()) return reply(tooMany("actions", actionsMax), true);
+      if (!(await takeCap(api, "actions", context))) return reply(tooMany("actions", actionsMax), true);
       try {
         const v = await server.scheduleAdd(s.id, when, self ? message : `${VIA_PREFIX}${message}`);
         deps.log(`PiP session ${api.conversationId}: scheduled message ${v.id} for session ${s.id}`);
@@ -873,7 +939,6 @@ export function createPip(deps: PipDeps) {
     toolExtension, taskExtension, Follow, Courier,
     /** The server's part (src/features/pip.ts): tools and tasks that started before it wait for it. */
     attach: (s: PipServer) => attachServer(s),
-    markLooked,
     hold,
   };
 }
