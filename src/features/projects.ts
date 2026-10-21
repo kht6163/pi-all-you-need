@@ -124,7 +124,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
     }
     return json(404, { error: "not found" });
   }
-  // /api/projects*, /api/fs* (README "HTTP"): the project list, add / rename / recolor / remove, and the folder picker's
+  // /api/projects*, /api/fs* (GUIDE.md "HTTP"): the project list, add / rename / recolor / remove, and the folder picker's
   // browse and mkdir (host-side). Behind every global check; small bodies; responses display-masked.
   route(["/api/projects", "/api/fs"], { tree: true }, async (c) => {
     try { return await projectRoutes(c); } catch (e) { return codedError(e); }

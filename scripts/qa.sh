@@ -250,8 +250,10 @@ cp "$LW/orig.txt" "$LW/edit.css"; printf '%s\n' '.sk-folding-cube-animation-wrap
 SL=$(newsess)
 send $SL "STUB_TOOL:write $(jq -cn --rawfile c "$LW/orig.txt" '{path:"look/w.txt",content:$c}')"; wait_idle $SL
 check "r3 write: byte-identical" cmp -s "$LW/orig.txt" "$LW/w.txt"
-send $SL "STUB_TOOL:write $(jq -cn --rawfile c README.md '{path:"look/README.md",content:$c}')"; wait_idle $SL
-check "README.md (its example keys/JWT/sk- names) written through the write tool byte-identical" cmp -s README.md "$LW/README.md"
+# GUIDE.md's masking section (since Stage 3.6d the lookalikes live there; the whole GUIDE.md is over the 128 KiB argv cap)
+sed -n '/^### Secrets and masking/,/^### Projects and the sandbox/p' GUIDE.md > "$LW/masking-src.md"
+send $SL "STUB_TOOL:write $(jq -cn --rawfile c "$LW/masking-src.md" '{path:"look/masking.md",content:$c}')"; wait_idle $SL
+check "GUIDE.md masking section (its example keys/JWT/sk- names) written through the write tool byte-identical" bash -c "grep -q 'sk-ant-' '$LW/masking-src.md' && grep -q 'xoxb-' '$LW/masking-src.md' && cmp -s '$LW/masking-src.md' '$LW/masking.md'"
 send $SL 'STUB_READ_EDIT:look/edit.css'; for _ in $(seq 1 100); do [ "$(state $SL | jq '[.items[]|select(.type=="tool")]|length')" -ge 3 ] && [ "$(state $SL | jq -r .busy)" = false ] && break; sleep 0.1; done
 check "r3 read-edit: applied (first line now ends with // edited)" bash -c "[ \"\$(head -1 '$LW/edit.css')\" = '.sk-folding-cube-animation-wrapper { display: grid; } // edited' ] && [ \"\$(tail -n +2 '$LW/edit.css')\" = \"\$(tail -n +2 '$LW/orig.txt')\" ]"
 send $SL "STUB_BASH:grep -c 'sk-folding-cube-animation-wrapper' look/bash.css; echo 'OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' > look/b2.env"; wait_idle $SL

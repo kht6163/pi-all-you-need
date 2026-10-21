@@ -72,9 +72,10 @@ describe("Stage 2.5v: Settings > General > About", () => {
     });
   });
 
-  test("README lists GET /api/version and the CLI's --help / --version", () => {
+  test("GUIDE lists GET /api/version and README the CLI's --help / --version", () => {
+    // the HTTP route table lives in GUIDE.md (the full reference) since Stage 3.6d; README.md keeps the quick start
+    expect(readFileSync(join(ROOT, "GUIDE.md"), "utf8")).toContain("| `GET /api/version` |");
     const readme = readFileSync(join(ROOT, "README.md"), "utf8");
-    expect(readme).toContain("| `GET /api/version` |");
     expect(readme).toContain("piayn --help");
     expect(readme).toContain("piayn --version");
   });

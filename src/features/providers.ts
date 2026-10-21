@@ -42,7 +42,7 @@ export function registerProviderRoutes({ route, json, log, codedError, agent, di
     const rows = await directory.list();
     return maskDeep({ providers: rows, sweep, anyConfigured: rows.some((r) => r.configured) });
   };
-  /** /api/providers*, /api/models* (see the route table in README "HTTP"). */
+  /** /api/providers*, /api/models* (see the route table in GUIDE.md "HTTP"). */
   async function providerRoutes({ req, url, smallJson }: RouteContext): Promise<Response> {
     const p = url.pathname, method = req.method;
     const post = async (max: number) => {

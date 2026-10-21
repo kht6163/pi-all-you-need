@@ -2,7 +2,7 @@
 // their credentials in FileCredentialStore, three masking choke points, credential validation for login, and the
 // provider directory (status rows, sign-in sweep, available-model rows) behind the providers sheet and model picker.
 //
-// Masking choke points (README "Security model"):
+// Masking choke points (GUIDE.md "Security model"):
 //   1. FileCredentialStore: every loaded credential and every modify() result (login, OAuth refresh rotation).
 //   2. maskingAuthContext: every non-empty env value pi-ai reads while resolving auth (ambient env keys).
 //   3. wrapProvider's stream hook: the apiKey, secret-looking headers and secret-named env values each request is sent

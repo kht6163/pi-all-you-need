@@ -67,7 +67,7 @@ export const context = BACKGROUND_CONTEXT;
 // - projectId: the project the session belongs to (projects.ts), fixed at creation (the conversation's cwd is that
 //   project's root); every new session stores it. Absent or "default" (sessions of the old default project, before
 //   Stage 2.1i): the project marked legacy in projects.json (legacy.ts migrates at startup; AgentOptions.legacyProject).
-//   An older binary ignores it and runs such a session in its workspace (README "Downgrade").
+//   An older binary ignores it and runs such a session in its workspace (GUIDE.md "Projects in the meta; downgrade").
 // - worktree: the session's own git worktree (Stage 2.3b, worktrees.ts) {path, branch, source}; the conversation's cwd
 //   is then its path (inside the project root). Removed (Remove worktree) or absent: the cwd is the project root.
 // - forkedFrom: the session it was forked from (Stage 2.3e, forkSession) {sessionId, entryId}: its history is that
@@ -1741,7 +1741,7 @@ export async function deleteSessionLocked(conv: any): Promise<void> {
   }, context);
   for (const hook of deleteHooks) await hook(String(conv.id)).catch(() => {});
   // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
-  // old default project): those are the user's files in the project (the agent may have used them elsewhere); the README says so.
+  // old default project): those are the user's files in the project (the agent may have used them elsewhere); GUIDE.md says so.
   await conv.abort(context);
 }
 
