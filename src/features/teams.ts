@@ -19,10 +19,12 @@
  * members that work in its worktree (onSessionDeleted `after`, as a subagent's parent does: a worktree goes with its
  * owner, so none is left shared with nobody owning it; their open streams end with `event: gone`); the others stay, as
  * sessions of their own, their state saying the lead is gone (the tool refuses them).
+ * GET /api/sessions/:id/team (Stage 3.4w, D113) tells the browser's delete confirmation which members go with a lead
+ * (`inLeadWorktree`, the same test as the delete); a member's list row carries its link (src/agent.ts linkField).
  */
 import { context, deleteSession, getSession, onPersonMessage, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
-import { maskAll } from "../mask.ts";
+import { maskAll, maskDeep } from "../mask.ts";
 import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -62,6 +64,15 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
     const link = meta?.parent;
     if (link) return linkKind(link) === "team" && ID.test(String(link.sessionId)) ? String(Number(link.sessionId)) : undefined;
     return records(await teamOf(id)).length ? String(Number(id)) : undefined;
+  };
+  /**
+   * Whether a live member works in its lead's worktree (its folder is the worktree's path): it goes when the lead is
+   * deleted. One test for the delete below and for GET /team (Stage 3.4w), so what the confirmation says is what happens.
+   */
+  const inLeadWorktree = async (leadMeta: any, member: any): Promise<boolean> => {
+    const wt = typeof leadMeta?.worktree?.path === "string" ? leadMeta.worktree.path : undefined;
+    if (!wt) return false;
+    return (await member.agent(context).catch(() => undefined))?.cwd === wt;
   };
   /** Sets the relay count back to 0 (a person is in the loop again); true when it changed. */
   const resume = async (leadId: string, why: string): Promise<boolean> => {
@@ -150,13 +161,11 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
     const recs = records(await teamOf(id));
     if (!recs.length) return;
     seen.delete(id);
-    const wt = typeof meta?.worktree?.path === "string" ? meta.worktree.path : undefined;
     for (const [name, r] of recs) {
       if (r.deletedAt) continue;
       const member = await getSession(agent, String(r.sessionId));
       if (!member) continue;
-      const cwd = wt ? (await member.agent(context).catch(() => undefined))?.cwd : undefined;
-      if (wt && cwd === wt) {
+      if (await inLeadWorktree(meta, member)) {
         try { await deleteSession(member); } catch (e) { if (!(e instanceof SessionGone)) { log(`session ${r.sessionId} (team member ${name} of ${id}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); continue; } }
         closeStreamsOf(String(member.id));
         log(`session ${member.id} deleted (team member ${name} of deleted session ${id}, in its worktree)`);
@@ -164,8 +173,24 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
     }
   }, { after: true });
 
-  // Continue: the relay count back to 0 without a message (the lead's id or a member's)
+  // Continue: the relay count back to 0 without a message (the lead's id or a member's). GET (Stage 3.4w, D113: what a
+  // lead's delete confirmation says): a lead's live members in start order, each with whether it works in the lead's
+  // worktree (deleted with it) -> {role: "lead", members: [{name, id, inWorktree}]}; a member -> {role: "member"}; a
+  // session in no team -> {role: null}.
   sessionRoute("team", {}, async ({ req, smallJson, conv, id }) => {
+    if (req.method === "GET") {
+      const meta = await metaOf(id);
+      if (meta?.parent) return json(200, { role: linkKind(meta.parent) === "team" ? "member" : null });
+      const members: { name: string; id: string; inWorktree: boolean }[] = [];
+      const recs = records(await teamOf(id));
+      for (const [name, r] of recs) {
+        if (r.deletedAt) continue;
+        const member = await getSession(agent, String(r.sessionId));
+        if (!member) continue;
+        members.push({ name, id: String(r.sessionId), inWorktree: await inLeadWorktree(meta, member) });
+      }
+      return json(200, maskDeep(recs.length ? { role: "lead", members } : { role: null }));
+    }
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(4096);
     if (error) return error;

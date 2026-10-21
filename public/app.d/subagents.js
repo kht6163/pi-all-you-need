@@ -10,8 +10,8 @@
 // is hidden otherwise (a child is in no list, so its card offers none). Children are not in the session list (the server
 // leaves them out), so the header takes a child's own title (its name) from the state, not its first message.
 // Agent Teams (Stage 3.3g, D97): a lead's team members (state.team, lib.d/teams.js teamMembers: kind "team") are linked
-// sessions too: their start cards (item "team-member", the same card with the link icon), the pill (which counts both
-// kinds), the list (one group per kind, the team's with its relay count and Continue) and the session menus' entries
+// sessions too: their start cards (item "team-member", the same card with the users icon since Stage 3.4w), the pill
+// (which counts both kinds), the list (one group per kind, the team's with its relay count and Continue) and the session menus' entries
 // are this file's; a member's line under the header (its lead, the other members) is #sa-parent's. This file alone draws
 // #sa-chip, #sa-list and #sa-parent; public/app.d/teams.js draws the team's own parts (message cards, the relay bar).
 const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, teamMembers, teamParent, teamStatusKey } = window.PiaynLib;
@@ -19,7 +19,7 @@ let saChildren = []; // the open session's linked sessions: its children (state.
 /** Whether an item of the list is a team member's (else a subagent's). */
 function saTeam(s) { return !!s && s.kind === "team"; }
 /** The icon of a kind. */
-function saIcon(team) { return team ? "link" : "sparkle"; }
+function saIcon(team) { return team ? "users" : "sparkle"; } // (a team: users since Stage 3.4w, app.d/teams.js adds it to the sprite)
 /** The list's (and its menu entries') name: subagents only, a team only, or both. */
 function saTitleKey() {
   const team = saChildren.some(saTeam), sub = saChildren.some((s) => !saTeam(s));
@@ -185,7 +185,7 @@ function saSyncParent(state) {
   const team = saTeam(p);
   const line = el("div", "forked-line sa-parent-line");
   if (team) line.dataset.kind = "team";
-  line.append(icon(team ? "link" : "corner-left-up"));
+  line.append(icon(team ? "users" : "corner-left-up"));
   if (p.gone) line.append(el("span", "", t(team ? "team.parentGone" : "sa.parentGone", { name: p.name })));
   else {
     const a = el("a", "forked-link sa-parent-link", t(team ? "team.parent" : "sa.parent", { name: p.name, title: p.title ? sessionTitle(p.title) : `#${p.sessionId}` }));
@@ -366,4 +366,7 @@ function syncSubagents(state) {
 App.on("state", syncSubagents, 189);
 App.on("sessionOpen", () => { closeSubagents(); saChildren = []; saSyncChip(); saSyncParent(null); }, 189);
 App.on("sessionClose", () => { closeSubagents(); saChildren = []; saSyncChip(); saSyncParent(null); }, 159);
+// a delete confirmation (Stage 3.4w, D113): the open session's subagents are deleted with it (from the state, no fetch;
+// a subagent is in no list, so another row's delete cannot know them)
+App.on("deleteConfirm", (s, add) => { const n = s.id === current ? subagentCounts(saChildren.filter((c) => !saTeam(c))) : null; if (n) add(() => ["cf-warn", t("sa.deleteChildren", { count: n.count })]); }, 22);
 App.on("relocalize", () => { labelSubagents(); for (const n of $("col").querySelectorAll(".sa-card")) n.__saSig = ""; if (saOpen) saOpen.sig = ""; syncSubagents(lastState); }, 279);

@@ -1390,6 +1390,8 @@
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions
+    // Stage 3.4w: a delete confirmation's line (the open session's subagents are deleted with it)
+    "sa.deleteChildren": "此会话的{count, plural, other {# 个子代理}}也会一并删除。",
     "sa.card": "子代理 {name}",
     "sa.open": "打开",
     "sa.openTitle": "打开子代理的会话",
@@ -1422,6 +1424,11 @@
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the
     // header, a team message's card, the paused bar and Continue; the "teams" switch in Settings > Extensions
+    // Stage 3.4w: the sidebar's team marks (a member's row, a lead's: the row link's tooltip), a lead's delete confirmation
+    "team.rowMember": "团队成员“{name}” · 负责人：{lead}",
+    "team.rowLead": "团队负责人 · {count, plural, other {# 名成员}}",
+    "team.deleteMembers": "在负责人工作树中工作的{count, plural, other {# 名团队成员}}（{names}）也会一并删除。",
+    "team.deleteOthers": "{count, plural, other {# 名团队成员}}（{names}）会作为独立会话保留，但没有负责人后团队就结束了。",
     "team.card": "团队成员 {name}",
     "team.openTitle": "打开团队成员的会话",
     "team.status.working": "工作中",

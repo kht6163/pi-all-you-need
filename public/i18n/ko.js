@@ -1411,6 +1411,8 @@
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions
+    // Stage 3.4w: a delete confirmation's line (the open session's subagents are deleted with it)
+    "sa.deleteChildren": "이 세션의 {count, plural, other {서브에이전트 #개}}도 함께 삭제돼요.",
     "sa.card": "서브에이전트 {name}",
     "sa.open": "열기",
     "sa.openTitle": "서브에이전트의 세션 열기",
@@ -1443,6 +1445,11 @@
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the
     // header, a team message's card, the paused bar and Continue; the "teams" switch in Settings > Extensions
+    // Stage 3.4w: the sidebar's team marks (a member's row, a lead's: the row link's tooltip), a lead's delete confirmation
+    "team.rowMember": "팀원 “{name}” · 리더: {lead}",
+    "team.rowLead": "팀 리더 · {count, plural, other {팀원 #명}}",
+    "team.deleteMembers": "리더의 워크트리에서 일하는 {count, plural, other {팀원 #명}}({names})도 함께 삭제돼요.",
+    "team.deleteOthers": "{count, plural, other {팀원 #명}}({names})은 자기 세션으로 남지만, 리더가 없어 팀은 끝나요.",
     "team.card": "팀원 {name}",
     "team.openTitle": "팀원의 세션 열기",
     "team.status.working": "작업 중",

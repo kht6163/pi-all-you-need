@@ -1390,6 +1390,8 @@
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
     // parent line; the "subagents" switch in Settings > Extensions
+    // Stage 3.4w: a delete confirmation's line (the open session's subagents are deleted with it)
+    "sa.deleteChildren": "{count, plural, one {# subagent} other {# subagents}} of this session will be deleted too.",
     "sa.card": "Subagent {name}",
     "sa.open": "Open",
     "sa.openTitle": "Open the subagent's session",
@@ -1422,6 +1424,11 @@
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the
     // header, a team message's card, the paused bar and Continue; the "teams" switch in Settings > Extensions
+    // Stage 3.4w: the sidebar's team marks (a member's row, a lead's: the row link's tooltip), a lead's delete confirmation
+    "team.rowMember": "Team member “{name}” of {lead}",
+    "team.rowLead": "Team lead: {count, plural, one {# member} other {# members}}",
+    "team.deleteMembers": "{count, plural, one {# team member} other {# team members}} working in its worktree ({names}) will be deleted too.",
+    "team.deleteOthers": "{count, plural, one {# team member stays} other {# team members stay}} in the list ({names}), but the team ends without its lead.",
     "team.card": "Team member {name}",
     "team.openTitle": "Open the team member's session",
     "team.status.working": "Working",

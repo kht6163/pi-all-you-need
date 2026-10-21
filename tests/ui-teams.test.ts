@@ -3,11 +3,14 @@
 // app.d/teams.js (the team message card, the paused bar with Continue: hooks with orders ending in 2) and what
 // app.d/subagents.js does for a team (the start card "team-member" through the same card, the pill and the list counting
 // both kinds, a group per kind with the relay count and Continue, a member's line with its lead and the others), on a
-// fake DOM and in the source; CSS and CSP. Browser-less (tests/e2e.d/teams.ts runs it in Chrome).
+// fake DOM and in the source; CSS and CSP. Stage 3.4w (D113): the users icon (into the sprite once; the kind's icon
+// everywhere), the sidebar's marks (hook sessionRow 12: a member's row by its link, a lead's by its listed members), a
+// lead's delete confirmation lines (hook deleteConfirm 12: GET /team) and the open session's subagents' line (22).
+// Browser-less (tests/e2e.d/teams.ts runs it in Chrome).
 // Run: bun test tests/ui-teams.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -130,12 +133,12 @@ describe("on a fake DOM", () => {
     return new Function(...keys, "children", `"use strict";\nlet saChildren = children;\nconst teamResume = () => {};\n${names.map((f) => `${fnBody(app, f)}\n}\n`).join("")}${extra}`)(...keys.map((k) => (env as any)[k]), children);
   };
 
-  test("the start card of a team member: the link icon, its name, its live status, Open; no status when the state does not list it", () => {
+  test("the start card of a team member: the users icon (Stage 3.4w), its name, its live status, Open; no status when the state does not list it", () => {
     const f = make(["saTeam", "saIcon", "saBadge", "saMoreButton", "saLabelMore", "saSyncCard", "fillSubagentCard"], "return { fillSubagentCard };", [{ kind: "team", name: "rev", id: "16", status: "working", asked: "review it" }, { name: "rev", id: "17", status: "idle" }]);
     const n = el("div");
     f.fillSubagentCard(n, { type: "team-member", name: "rev", sessionId: "16" });
     expect([n.className, n.dataset.kind, n.dataset.status]).toEqual(["sa-card", "team", "working"]);
-    expect(ser(n)).toContain('<div class="sa-head"><svg class="i link"></svg><span class="sa-label">Team member rev</span><span class="badge sa-badge">Working</span><a class="sa-open">Open</a>');
+    expect(ser(n)).toContain('<div class="sa-head"><svg class="i users"></svg><span class="sa-label">Team member rev</span><span class="badge sa-badge">Working</span><a class="sa-open">Open</a>');
     expect(ser(n)).toContain('<p class="sa-asked">sa.asked</p>');
     // a subagent of the same session with another id is not this card's (kinds do not mix)
     const m = el("div");
@@ -162,5 +165,148 @@ describe("on a fake DOM", () => {
     const b = f.teamResumeButton("tm-resume tm-resume-bar");
     expect(ser(b)).toBe('<button class="btn btn-outline btn-sm tm-resume tm-resume-bar">Continue</button>');
     expect([b.type, b.title, typeof b.onclick]).toEqual(["button", "Again", "function"]);
+  });
+});
+
+describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confirmation", () => {
+  const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
+  const T = (k: string, p: any = {}) => (globalThis as any).PiaynI18n.t(k, p);
+
+  test("the users symbol goes into the page's sprite once (loading twice adds none); every team icon is users", () => {
+    const iife = between(frag, "(() => {\n  const sprite", "\n})();") + "\n})();";
+    const sprite = new FakeEl("svg");
+    const byId = new Map<string, FakeEl>();
+    const document = { ...fakeDoc, querySelector: (sel: string) => (sel === "svg.sprite" ? sprite : null), getElementById: (id: string) => byId.get(id) ?? null };
+    const run = () => new Function("document", `"use strict";\n${iife}`)(document);
+    run();
+    expect(sprite.children.length).toBe(1);
+    const sym = sprite.children[0] as FakeEl;
+    expect([sym.nodeName, sym.id, sym.getAttribute("viewBox"), sym.children.map((c) => c.nodeName)]).toEqual(["symbol", "i-users", "0 0 24 24", ["path", "circle", "path", "path"]]);
+    byId.set("i-users", sym);
+    run();
+    expect(sprite.children.length).toBe(1);
+    // no page: nothing (a fragment loaded without a sprite)
+    expect(() => new Function("document", `"use strict";\n${iife}`)({ querySelector: () => null, getElementById: () => null })).not.toThrow();
+    // the kind's icon (cards, pill, list, menus), a member's line under the header and the paused bar
+    expect(fnBody(app, "saIcon")).toContain('return team ? "users" : "sparkle";');
+    expect(fnBody(app, "saSyncParent")).toContain('line.append(icon(team ? "users" : "corner-left-up"));');
+    expect(fnBody(app, "tmBarNode")).toContain('b.append(icon("users"), el("span", "tm-bar-text")');
+    expect(`${frag}\n${sub}`).not.toMatch(/icon\([^)]*"link"/);
+  });
+
+  test("hooks: sessionRow 12 (tmRowMark), deleteConfirm 12 (teams) and 22 (subagents), nobody else's numbers", () => {
+    expect(hooks(frag, "sessionRow")).toEqual([{ fn: "tmRowMark", order: 12 }]);
+    expect(hooks(frag, "deleteConfirm").map((h) => h.order)).toEqual([12]);
+    expect(hooks(sub, "deleteConfirm").map((h) => h.order)).toEqual([22]);
+    for (const [hook, order] of [["sessionRow", 12], ["deleteConfirm", 12], ["deleteConfirm", 22]] as const) expect([hook, order, hooks(app, hook).filter((x) => x.order === order).length]).toEqual([hook, order, 1]);
+  });
+
+  test("texts: in every language, with English's placeholders; ko in the -요 style", () => {
+    const holes = (x: string) => [...x.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
+    for (const l of ["en", "ko", "ja", "zh-CN"]) for (const k of ["team.rowMember", "team.rowLead", "team.deleteMembers", "team.deleteOthers", "sa.deleteChildren"]) {
+      expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
+      expect([l, k, holes(dicts[l]![k]!)]).toEqual([l, k, holes(dicts.en![k]!)]);
+    }
+    for (const k of ["team.deleteMembers", "team.deleteOthers", "sa.deleteChildren"]) expect(dicts.ko![k]).toEndWith("요.");
+    withLocale("en", () => {
+      expect(T("team.deleteMembers", { count: 2, names: "a, b" })).toBe("2 team members working in its worktree (a, b) will be deleted too.");
+      expect(T("sa.deleteChildren", { count: 1 })).toBe("1 subagent of this session will be deleted too.");
+    });
+  });
+
+  test("CSS: the marks' looks", () => {
+    const css = cssSource();
+    for (const sel of [".s-team{", ".s-team.lead{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+  });
+
+  // the row marks and the confirmation's lines on a fake DOM, with app.js's names as test doubles
+  const el = (tag: string, cls?: string) => { const n = new FakeEl(tag.toUpperCase()); if (cls) n.className = cls; return n; };
+  const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
+  const tt = (k: string, p: any = {}) => `${k}${JSON.stringify(p)}`;
+  /** The fragment's functions over app.js's lists (L: their first values; `set` replaces one, as app.js does) and `env`. */
+  const build = (L: { sessionList: any[]; archivedList: any[]; projLists: Record<string, any> }, env: Record<string, unknown>) => {
+    const keys = Object.keys(env);
+    const fns = ["tmIndex", "tmRowMark", "tmMaybeLead", "tmDeleteLines"].map((f) => `${fnBody(frag, f)}\n}\n`).join("");
+    const lists = "let sessionList = L.sessionList, archivedList = L.archivedList, projLists = L.projLists, scans = 0;\nconst knownSessions = () => { scans++; return [...sessionList, ...archivedList, ...Object.values(projLists).flatMap((e) => e.rows || [])]; };\n";
+    return new Function("L", ...keys, `"use strict";\n${lists}let tmLeadsKey = null, tmLeads = null;\n${fns}return { tmIndex, tmRowMark, tmMaybeLead, tmDeleteLines, reg: ${hooks(frag, "deleteConfirm")[0]!.fn}, scans: () => scans, index: () => tmLeads, setArchived: (v) => { archivedList = v; } };`)(L, ...keys.map((k) => env[k]));
+  };
+  const BASE = { t: tt, icon, sessionTitle: (x: string) => x, window: { PiaynLib: UI } };
+  const LEAD = { id: "4", title: "Lead work" };
+  const MEMBER = { id: "5", title: "rev", link: { kind: "team", sessionId: "4", name: "rev" } };
+  const MEMBER2 = { id: "6", title: "fix", link: { kind: "team", sessionId: "4", name: "fix" } };
+  const ORPHAN = { id: "7", title: "old", link: { kind: "team", sessionId: "99", name: "old" } };
+  const PLAIN = { id: "8", title: "Plain" };
+  /** A row as sessionRow builds it: the hook gets the line before it is in the link (and the link in the row). */
+  const rowOf = () => { const row = el("div", "s-row"), a = el("a", "session"), line = el("span", "s-line"); a.title = "T"; return { row, a, line, done: () => { a.append(line); row.append(a); } }; };
+
+  test("sessionRow: a member's row (its lead's title, or #id when unlisted), a lead's (its listed members, each once), none on another row", async () => {
+    const f = build({ sessionList: [LEAD, MEMBER, ORPHAN, PLAIN], archivedList: [MEMBER2], projLists: { p: { rows: [MEMBER] } } }, { ...BASE, current: null, lastState: null, api: null });
+    const mark = async (s: any) => { const r = rowOf(); f.tmRowMark(s, r.line, r.row); r.done(); await Promise.resolve(); return { line: ser(r.line), title: r.a.title }; };
+    expect(await mark(MEMBER)).toEqual({ line: '<span class="s-line"><svg class="i users s-team"></svg></span>', title: `T · team.rowMember{"name":"rev","lead":"Lead work"}` });
+    expect((await mark(ORPHAN)).title).toBe(`T · team.rowMember{"name":"old","lead":"#99"}`);
+    expect(await mark(LEAD)).toEqual({ line: '<span class="s-line"><svg class="i users s-team lead"></svg></span>', title: `T · team.rowLead{"count":2}` });
+    expect(await mark(PLAIN)).toEqual({ line: '<span class="s-line"></span>', title: "T" });
+    // counted once for the same lists, again when a list is replaced
+    const ix = f.index();
+    expect(f.tmIndex()).toBe(ix);
+    f.setArchived([]);
+    expect((await mark(LEAD)).title).toBe(`T · team.rowLead{"count":1}`);
+    expect(f.index()).not.toBe(ix);
+  });
+
+  test("sessionRow: a lead renamed in place (app.js renameSession: list[i] = row, same array) shows its new title on its members' rows", async () => {
+    const L = { sessionList: [LEAD, MEMBER], archivedList: [], projLists: { p: { rows: [LEAD] } } };
+    const f = build(L, { ...BASE, current: null, lastState: null, api: null });
+    const mark = async (s: any) => { const r = rowOf(); f.tmRowMark(s, r.line, r.row); r.done(); await Promise.resolve(); return r.a.title; };
+    expect(await mark(MEMBER)).toBe(`T · team.rowMember{"name":"rev","lead":"Lead work"}`);
+    expect(await mark(LEAD)).toBe(`T · team.rowLead{"count":1}`);
+    const ix = f.index();
+    L.sessionList[0] = { ...LEAD, title: "Renamed lead" };
+    L.projLists.p.rows[0] = L.sessionList[0];
+    expect(await mark(MEMBER)).toBe(`T · team.rowMember{"name":"rev","lead":"Renamed lead"}`);
+    expect(await mark(LEAD)).toBe(`T · team.rowLead{"count":1}`);
+    expect(f.index()).toBe(ix); // the arrays are the same: the count is not rebuilt
+  });
+
+  test("deleteConfirm: a lead (by the open session's state, else by a listed member) fetches GET /team once: who goes, who stays; others fetch nothing", async () => {
+    const calls: string[] = [];
+    let answer: any = { role: "lead", members: [{ name: "a", id: "5", inWorktree: true }, { name: "b", id: "6", inWorktree: true }, { name: "c", id: "7", inWorktree: false }, { bad: 1 }] };
+    const api = async (path: string) => { calls.push(path); if (answer instanceof Error) throw answer; return answer; };
+    const f = build({ sessionList: [LEAD, MEMBER, PLAIN], archivedList: [], projLists: {} }, { ...BASE, current: null, lastState: null, api });
+    const ask = async (s: any) => { const added: any[] = []; f.reg(s, (p: any) => added.push(p)); return Promise.all(added.map((p) => Promise.resolve(p).then((fn) => (typeof fn === "function" ? fn() : fn), () => "rejected"))); };
+    expect(await ask(LEAD)).toEqual([["cf-warn", `team.deleteMembers{"count":2,"names":"a, b"}`], ["cf-note", `team.deleteOthers{"count":1,"names":"c"}`]]);
+    expect(calls).toEqual(["/api/sessions/4/team"]);
+    answer = { role: "lead", members: [{ name: "c", id: "7", inWorktree: false }] };
+    expect(await ask(LEAD)).toEqual([null, ["cf-note", `team.deleteOthers{"count":1,"names":"c"}`]]);
+    answer = { role: null };
+    expect(await ask(LEAD)).toEqual([null, null]);
+    answer = new Error("down");
+    expect(await ask(LEAD)).toEqual(["rejected", "rejected"]); // (removeSession drops a rejected line)
+    calls.length = 0;
+    expect([await ask(PLAIN), await ask(MEMBER)]).toEqual([[], []]);
+    expect(calls).toEqual([]);
+  });
+
+  test("deleteConfirm: the open session's state decides for it (a lead with live members, else nothing, whatever the list says)", () => {
+    const maybe = (cur: string | null, st: any, s: any) => build({ sessionList: [LEAD, MEMBER], archivedList: [], projLists: {} }, { ...BASE, api: null, current: cur, lastState: st }).tmMaybeLead(s);
+    const lead = (status: string) => ({ team: { role: "lead", members: [{ name: "a", id: "5", status }], relay: { sent: 0, max: 20 } } });
+    expect(maybe("8", lead("idle"), PLAIN)).toBe(true);
+    expect(maybe("4", lead("deleted"), LEAD)).toBe(false);
+    expect(maybe("4", {}, LEAD)).toBe(false);
+    expect(maybe("4", null, LEAD)).toBe(true); // (no state yet: the list)
+    expect(maybe(null, null, LEAD)).toBe(true);
+  });
+
+  test("deleteConfirm (subagents, 22): the open session's live subagents, not its team members, not another row", () => {
+    const reg = hooks(sub, "deleteConfirm")[0]!.fn;
+    const run = (current: string, children: any[], s: any) => {
+      const added: any[] = [];
+      new Function("current", "saChildren", "subagentCounts", "saTeam", "t", `"use strict";\n(${reg})(arguments[5], (p) => arguments[6].push(p));`)(current, children, UI.subagentCounts, (x: any) => x?.kind === "team", tt, s, added);
+      return added.map((p) => (typeof p === "function" ? p() : p));
+    };
+    const kids = [{ name: "x", id: "11", status: "idle" }, { name: "y", id: "12", status: "deleted" }, { name: "z", id: "13", status: "working" }, { kind: "team", name: "m", id: "14", status: "idle" }];
+    expect(run("4", kids, LEAD)).toEqual([["cf-warn", `sa.deleteChildren{"count":2}`]]);
+    expect(run("4", kids.slice(3), LEAD)).toEqual([]);
+    expect(run("9", kids, LEAD)).toEqual([]);
   });
 });

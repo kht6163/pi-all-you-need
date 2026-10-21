@@ -29,7 +29,7 @@ import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GO
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
-import { hiddenLink, linkInstructions, withoutLinkInstructions, type SessionLink } from "./links.ts";
+import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limits' stop note (Stage 3.4i)
@@ -1094,7 +1094,7 @@ export function normalizeTitle(raw: unknown): string {
 // `status` adds busy / endedAt (Stage 2.5c, Agent.activity): only while it works, once a run ended in this process.
 type ProjectOfFn = (m: any) => string;
 type StatusFn = (id: string) => RowStatus;
-const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...status?.(id) });
+const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...linkField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...status?.(id) });
 const statusOf = (agent?: Partial<Pick<Agent, "activity">>): StatusFn | undefined => { const a = agent?.activity; return a ? (id) => a.field(id) : undefined; };
 /** The session's list row (as GET /api/sessions shows it). */
 export async function sessionRow(agent: Agent, conv: any) {
@@ -1108,6 +1108,12 @@ export const forkedField = (m: any): { forkedFrom?: ForkedFrom } => {
   const f = m?.forkedFrom;
   return f && typeof f.sessionId === "string" && Number.isSafeInteger(f.entryId) ? { forkedFrom: { sessionId: f.sessionId, entryId: f.entryId } } : {};
 };
+/**
+ * A team member's link for its list row (Stage 3.4w, D113: the sidebar's team mark): {kind: "team", sessionId (its lead),
+ * name}, or nothing (a subagent's link, which `?all=1` lists, too). From the meta the row reads anyway: no extra read.
+ */
+export const linkField = (m: any): { link?: { kind: "team"; sessionId: string; name: string } } =>
+  m?.parent && linkKind(m.parent) === "team" && /^\d{1,15}$/.test(String(m.parent.sessionId)) ? { link: { kind: "team", sessionId: String(Number(m.parent.sessionId)), name: maskAll(String(m.parent.name ?? "")) } } : {};
 /** A session of the old default project: no stored projectId, or "default" (legacy.ts). */
 export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "string" && m.projectId && m.projectId !== "default");
 /**

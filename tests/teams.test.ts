@@ -21,6 +21,8 @@
 //   the tool's error (counted, nothing delivered); a command that ends sooner lets the message through.
 // - a call whose arguments hold a known secret is refused (nothing sent); the export, search. The pure parts: one call is
 //   one request id (a direct call run twice); a long message is clipped in the state, whole in the export.
+// - Stage 3.4w (D113): a member's list row carries its link (not a lead's, not a subagent's under ?all=1); GET /team
+//   says a lead's live members and which work in its worktree (the delete's own test), a member's role, none.
 // Run: bun test tests/teams.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
@@ -174,6 +176,10 @@ describe("over HTTP (stub server)", () => {
     expect(answer).toStartWith(`stub reply: Message from the lead of your agent team (session ${lead})`);
     // the member: in the session list (not hidden as a subagent is), its own title, no worktree, the lead's project
     expect(await listed()).toContain(member);
+    // its row carries its link (the sidebar's team mark, Stage 3.4w); the lead's row has none
+    const rows = (await c.get("/api/sessions")).j.sessions as any[];
+    expect(rows.find((x) => x.id === member).link).toEqual({ kind: "team", sessionId: lead, name: "reviewer" });
+    expect(rows.find((x) => x.id === lead).link).toBeUndefined();
     expect(ms.team).toEqual({ role: "member", name: "reviewer", lead: { id: lead, title: expect.any(String), gone: false }, members: [], relay: { sent: 1, max: MAX_RELAYED, paused: false } });
     expect(ms.subagentOf).toBeUndefined();
     expect(ms.projectId).toBe(TEST_PROJECT);
@@ -185,6 +191,9 @@ describe("over HTTP (stub server)", () => {
     const t = ls.items.find((x: any) => x.type === "tool" && x.name === "team");
     expect(t.output).toBe(`Started reviewer (session ${member}) on piayn-stub/stub, thinking at off: no higher than yours. Nothing comes back by itself: ask it to send you what it finds.`);
     expect(ls.team).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, status: expect.stringMatching(/^(working|idle)$/), asked: "STUB_CWD", askedAt: expect.any(Number) }], relay: { sent: 1, max: MAX_RELAYED, paused: false } });
+    // GET /team (Stage 3.4w: the lead's delete confirmation): its live members, none in a worktree; a member's role
+    expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, inWorktree: false }] });
+    expect((await c.get(`/api/sessions/${member}/team`)).j).toEqual({ role: "member" });
     // its instructions: the member's own, then the lead's; its model: the lead's
     const instr = (await c.get(`/api/sessions/${member}/instructions`)).j;
     expect(instr.text).toBe(`${memberInstructions("reviewer")}\n\nLead rule: be brief.`);
@@ -277,7 +286,9 @@ describe("over HTTP (stub server)", () => {
     expect([bad.status, bad.j.code]).toEqual([400, "bad_team_action"]);
     const other = await newSession();
     expect((await c.post(`/api/sessions/${other}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: false });
-    expect((await c.get(`/api/sessions/${lead}/team`)).status).toBe(405);
+    // GET: a session in no team (Stage 3.4w); other methods 405
+    expect((await c.get(`/api/sessions/${other}/team`)).j).toEqual({ role: null });
+    expect((await c.call(`/api/sessions/${lead}/team`, { method: "PUT", headers: { origin: srv.base, "content-type": "application/json" }, body: "{}" })).status).toBe(405);
   }, 60_000);
 
   test("PiP: no team tool; a message it sends into a team session leaves the relay count (D102); a person's resets it", async () => {
@@ -333,6 +344,10 @@ describe("over HTTP (stub server)", () => {
     await send(lead, `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "sub-x", message: "hi" })}`);
     const sub = await until(lead, (s) => !s.busy && (s.subagents ?? []).find((x: any) => x.name === "sub-x")?.id);
     await until(sub, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    // a subagent's row (listed with ?all=1 only) carries no link (Stage 3.4w), and it is in no team
+    expect(((await c.get("/api/sessions?all=1")).j.sessions as any[]).find((x) => x.id === sub)).toMatchObject({ id: sub });
+    expect(((await c.get("/api/sessions?all=1")).j.sessions as any[]).find((x) => x.id === sub).link).toBeUndefined();
+    expect((await c.get(`/api/sessions/${sub}/team`)).j).toEqual({ role: null });
     const stt = await askTools(sub);
     expect([stt.includes("team"), stt.includes("subagent")]).toEqual([false, false]);
     // (the filter took the tool away: the call is not run)
@@ -367,6 +382,8 @@ describe("over HTTP (stub server)", () => {
     const b = await start(lead, "del-b", "hi");
     expect((await c.post(`/api/sessions/${a}/delete`, {})).status).toBe(200);
     await until(lead, (s) => s.team.members.find((m: any) => m.name === "del-a")?.status === "deleted");
+    // GET /team: the deleted member is gone from it; the other stays when the lead goes (not in a worktree)
+    expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "del-b", id: b, inWorktree: false }] });
     expect((await state(b)).team.members).toEqual([]);
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
     const bs = await until(b, (s) => s.team?.lead?.gone && s);
@@ -487,6 +504,8 @@ describe("over HTTP (stub server)", () => {
     expect((await state(m)).worktree).toEqual({ branch });
     const rm = await c.call(`/api/sessions/${lead}/worktree`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
     expect([rm.status, rm.j.code, rm.j.params]).toEqual([409, "subagents_in_worktree", { count: 1 }]);
+    // GET /team says the member goes with the lead (the delete's own test, Stage 3.4w), and it does
+    expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "wt-member", id: m, inWorktree: true }] });
     // a member in the project root (another lead's) is not touched by this delete
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
     await until(lead, () => !existsSync(wtPath) || undefined).catch(() => undefined);

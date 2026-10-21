@@ -4,7 +4,25 @@
 // team is paused (state.team.relay.paused: 20 messages without a person), a bar above the composer says so with
 // Continue (POST /api/sessions/:id/team {action: "resume"}; writing a message resumes it too). The start cards, the
 // header pill, the list and a member's line under the header are public/app.d/subagents.js's (linked sessions).
+// Stage 3.4w (D113): the team's icon (users, added to the page's sprite here), the sidebar's marks on a member's row and
+// a lead's (hook sessionRow), and what a lead's delete confirmation says goes with it (hook deleteConfirm, GET /team).
 const { teamPaused } = window.PiaynLib;
+
+// the icon (Lucide's users, ISC), into the page's sprite once (as app.d/pr-watch.js adds its own)
+(() => {
+  const sprite = document.querySelector("svg.sprite");
+  if (!sprite || document.getElementById("i-users")) return;
+  const NS = "http://www.w3.org/2000/svg";
+  const sym = document.createElementNS(NS, "symbol");
+  sym.id = "i-users";
+  sym.setAttribute("viewBox", "0 0 24 24");
+  for (const [tag, attrs] of [["path", { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" }], ["circle", { cx: "9", cy: "7", r: "4" }], ["path", { d: "M22 21v-2a4 4 0 0 0-3-3.87" }], ["path", { d: "M16 3.13a4 4 0 0 1 0 7.75" }]]) {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    sym.appendChild(n);
+  }
+  sprite.appendChild(sym);
+})();
 
 /** A team message's card: from (a link to the sender's session) -> to, the message, its time. */
 function fillTeamMessage(n, item) {
@@ -62,7 +80,7 @@ function tmBarNode() {
   b.id = "tm-bar";
   b.hidden = true;
   b.setAttribute("role", "status");
-  b.append(icon("link"), el("span", "tm-bar-text"), teamResumeButton("tm-resume tm-resume-bar"));
+  b.append(icon("users"), el("span", "tm-bar-text"), teamResumeButton("tm-resume tm-resume-bar"));
   $("notice").before(b);
   return b;
 }
@@ -101,3 +119,63 @@ App.on("state", syncTeam, 192);
 App.on("sessionOpen", () => { tmPausedNow = null; tmSyncBar(); }, 192);
 App.on("sessionClose", () => { tmPausedNow = null; tmSyncBar(); }, 162);
 App.on("relocalize", () => { for (const n of $("col").querySelectorAll(".tm-msg")) if (n.__tmItem) { n.__tmSig = ""; fillTeamMessage(n, n.__tmItem); } tmSyncBar(); }, 282);
+
+// ---- the sidebar's marks (Stage 3.4w, D113): a member's row (its `link`, src/agent.ts linkField) and a lead's (a row
+// some listed member links to) get the users icon after the fork / worktree icons; what it means goes into the row
+// link's tooltip, as the fork's and the worktree's do (the icon is aria-hidden). A lead whose members are in no list
+// the browser holds shows no mark.
+let tmLeadsKey = null; // the lists the count below was built from (sessionList, archivedList, the projects' rows)
+let tmLeads = new Map(); // lead id -> its listed members
+/**
+ * How many listed members each lead has: counted again when a list is replaced (rows come and go only that way). Only
+ * the count is kept: a rename or a worktree removal swaps a row inside the same array, so a row is looked up fresh.
+ */
+function tmIndex() {
+  const key = [sessionList, archivedList, ...Object.values(projLists).map((e) => e.rows)];
+  if (tmLeadsKey && key.length === tmLeadsKey.length && key.every((x, i) => x === tmLeadsKey[i])) return tmLeads;
+  tmLeadsKey = key;
+  const count = new Map(), seen = new Set();
+  for (const x of knownSessions()) {
+    if (!x || seen.has(x.id)) continue;
+    seen.add(x.id);
+    if (x.link && x.link.kind === "team") count.set(x.link.sessionId, (count.get(x.link.sessionId) || 0) + 1);
+  }
+  tmLeads = count;
+  return tmLeads;
+}
+function tmRowMark(s, line, row) {
+  const link = s.link && s.link.kind === "team" ? s.link : null;
+  const count = link ? 0 : tmIndex().get(s.id) || 0;
+  if (!link && !count) return;
+  let text;
+  if (link) {
+    // the lead's row as the lists hold it now (as the fork mark does): its current title
+    const lead = knownSessions().find((x) => x && x.id === link.sessionId);
+    text = t("team.rowMember", { name: link.name, lead: lead ? sessionTitle(lead.title) : `#${link.sessionId}` });
+  } else text = t("team.rowLead", { count });
+  line.append(icon("users", link ? "s-team" : "s-team lead"));
+  // the row's link takes the line once sessionRow is done (the hook runs before): its tooltip says what the mark means
+  queueMicrotask(() => { const a = line.parentNode; if (a && a.nodeName === "A") a.title += ` · ${text}`; });
+}
+App.on("sessionRow", tmRowMark, 12);
+
+// ---- a lead's delete confirmation (Stage 3.4w, D113): the members working in its worktree go with it, the others
+// stay as sessions of their own and the team ends (src/features/teams.ts, the same test as the delete)
+/** Whether `s` may lead a team: the open session's state says so, else a listed member links to it (no fetch otherwise). */
+function tmMaybeLead(s) {
+  if (s.id === current && lastState) {
+    const tm = window.PiaynLib.teamOf(lastState);
+    return !!tm && tm.role === "lead" && tm.members.some((m) => m.status !== "deleted");
+  }
+  return tmIndex().has(s.id);
+}
+/** GET /team -> two promises of a line each (or null): who goes with the lead, who stays. */
+function tmDeleteLines(sid) {
+  const p = api(`/api/sessions/${encodeURIComponent(sid)}/team`).then((r) => {
+    const ms = r && r.role === "lead" && Array.isArray(r.members) ? r.members.filter((m) => m && typeof m.name === "string") : [];
+    return { gone: ms.filter((m) => m.inWorktree === true).map((m) => m.name), stay: ms.filter((m) => m.inWorktree !== true).map((m) => m.name) };
+  });
+  const line = (which, cls, key) => p.then((r) => (r[which].length ? () => [cls, t(key, { count: r[which].length, names: r[which].join(", ") })] : null));
+  return [line("gone", "cf-warn", "team.deleteMembers"), line("stay", "cf-note", "team.deleteOthers")];
+}
+App.on("deleteConfirm", (s, add) => { if (tmMaybeLead(s)) for (const l of tmDeleteLines(s.id)) add(l); }, 12);
