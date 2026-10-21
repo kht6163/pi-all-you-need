@@ -124,6 +124,12 @@ export type AgentOptions = {
   onMemory?: (projectId: string) => void;
   /** The `subagent` tool and its tasks (Stage 3.2h; the server: on). Absent (tests of a bare agent): neither. */
   subagents?: boolean;
+  /**
+   * The models linked sessions (subagent spawn, team start) may run on besides their session's own (Stage 3.4r, D111:
+   * the owner's list, data/provider.json subagentModels, read on every use) and why one cannot be used now (undefined:
+   * it can; the server: modelProblem). Absent (tests of a bare agent): none allowed. src/linked-models.ts picks with it.
+   */
+  linkedModels?: { allowed: () => readonly string[]; problem: (ref: ModelRef) => Promise<string | undefined> };
   /** A session's subagents changed (Stage 3.2h, subagents.ts: spawned, messaged, stopped, reported): the server pushes its state. */
   onSubagents?: (parentId: string) => void;
   /** PiP's tools and tasks (Stage 3.3h, src/pip.ts; the server: on, then src/features/pip.ts attaches its part). */
@@ -1444,6 +1450,19 @@ export async function checkModelChoice(agent: Agent, input: any, checks: Provide
   if (checks.needsSignIn(provider)) throw choiceError("needs_sign_in", 409, "sign-in expired; sign in again under Providers");
   const ref = { provider, modelId };
   return { ref, thinkingLevel: agent.clampThinking(ref, typeof level === "string" ? level : agent.defaultThinking(ref)) };
+}
+/**
+ * Why a model cannot be used now, as a short English clause for the agent (Stage 3.4r: AgentOptions.linkedModels'
+ * problem, a linked session's model), or undefined when it can: checked in checkModelChoice's order (the registry,
+ * the provider set up, a sign-in that needs renewing). No pin check: the caller looks at the pin itself.
+ */
+export async function modelProblem(agent: Pick<Agent, "registry">, checks: ProviderChecks, ref: ModelRef): Promise<string | undefined> {
+  let m: any;
+  try { m = agent.registry.getModel(ref.provider, ref.modelId); } catch { m = undefined; }
+  if (!m) return "it is not in the model list now";
+  if (ref.provider !== STUB_PROVIDER && !(await checks.isConfigured(ref.provider))) return "its provider is not set up";
+  if (checks.needsSignIn(ref.provider)) return "its sign-in expired";
+  return undefined;
 }
 /**
  * Picks the session's own model ({provider, modelId, thinkingLevel?}) or makes it follow the default again

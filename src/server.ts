@@ -52,12 +52,14 @@ import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes } from "./features/shell.ts";
 import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
+import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { notePersonMessage } from "./agent.ts"; // (a person's message taken: Agent Teams' relay count, Stage 3.3g)
+import { modelProblem } from "./agent.ts"; // (why a linked session's model cannot be used now, Stage 3.4r)
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 
@@ -472,6 +474,7 @@ export async function serve(opts: ServeOptions) {
     extensions,
     goalTimeoutMs,
     legacyProject: () => projects.legacyId,
+    linkedModels: { allowed: () => provider.subagentModels(), problem: (ref) => modelProblem(agent, directory, ref) }, // Stage 3.4r: the owner's list (Settings > Models); called only on a tool call, after agent and directory exist
     log,
     memory,
     modelPrices: prices,
@@ -947,6 +950,7 @@ export async function serve(opts: ServeOptions) {
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
   registerSettingsRoutes({ route, json, codedError, provider });
+  registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
   registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh

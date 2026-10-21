@@ -194,7 +194,9 @@ export type DefaultModel = { provider: string; modelId: string; thinkingLevel?: 
 // on its next write (a downgrade resets it to off).
 // autoTitles: Settings -> Models' model-written session titles (Stage 2.5r, titles.ts); only `true` is stored (absent = off).
 // favorites: the starred models of every model menu (Stage 2.5s), "provider/modelId" keys; only a non-empty list is stored.
-type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode; autoTitles?: true; favorites?: string[] };
+// subagentModels: the models subagents and team members may run on besides their session's own (Stage 3.4r, D111),
+// "provider/modelId" keys; only a non-empty list is stored.
+type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode; autoTitles?: true; favorites?: string[]; subagentModels?: string[] };
 export type ModelRef = { provider: string; modelId: string };
 export type ModelSource = "flag" | "env" | "saved" | "default";
 type Registry = { setProvider(p: any): void; deleteProvider(id: string): void; getModel(provider: string, id: string): any; getProvider?(id: string): any };
@@ -217,10 +219,24 @@ export function isFavoriteKey(v: unknown): v is string {
  * is not in the registry now (a signed-out provider, a refresh that dropped it) keeps its star until it is unstarred.
  */
 export function readFavorites(v: unknown): string[] {
+  return readModelKeys(v, MAX_FAVORITES);
+}
+/** "provider/modelId" keys from a stored list: the valid ones in order, deduplicated, at most `max`. Shape only. */
+function readModelKeys(v: unknown, max: number): string[] {
   if (!Array.isArray(v)) return [];
   const out = new Set<string>();
-  for (const k of v) { if (out.size >= MAX_FAVORITES) break; if (isFavoriteKey(k)) out.add(k); }
+  for (const k of v) { if (out.size >= max) break; if (isFavoriteKey(k)) out.add(k); }
   return [...out];
+}
+/** At most this many models are allowed for subagents and team members (pi-pocket's limit). */
+export const MAX_SUBAGENT_MODELS = 50;
+/**
+ * The subagentModels of provider.json (Stage 3.4r): the valid keys in order, deduplicated, at most MAX_SUBAGENT_MODELS.
+ * Shape only: a model gone from the registry (a signed-out provider, a refresh that dropped it) stays listed until the
+ * owner removes it (a spawn on it is refused as "cannot be used now").
+ */
+export function readSubagentModels(v: unknown): string[] {
+  return readModelKeys(v, MAX_SUBAGENT_MODELS);
 }
 
 /**
@@ -288,6 +304,7 @@ export class ProviderStore {
       // legacy files: "model" alone is a CLIProxyAPI model id
       const defaultModel = readDefaultModel(s?.defaultModel) ?? (model ? { provider: PROVIDER_ID, modelId: model } : undefined);
       const favorites = readFavorites(s?.favorites);
+      const subagentModels = readSubagentModels(s?.subagentModels);
       return {
         v: 1,
         baseUrl: typeof s?.baseUrl === "string" ? s.baseUrl : undefined,
@@ -300,6 +317,7 @@ export class ProviderStore {
         ...(isCodeMode(s?.codeMode) && s.codeMode !== "off" ? { codeMode: s.codeMode } : {}),
         ...(s?.autoTitles === true ? { autoTitles: true as const } : {}),
         ...(favorites.length ? { favorites } : {}),
+        ...(subagentModels.length ? { subagentModels } : {}),
       };
     } catch { return { v: 1, model: null }; }
   }
@@ -627,6 +645,42 @@ export class ProviderStore {
     this.saveSettingsOrThrow();
     this.opts.log(`favorite models: ${next.length}`);
     return this.favorites();
+  }
+
+  /** The models subagents and team members may run on besides their session's own (Stage 3.4r): "provider/modelId" keys. */
+  subagentModels(): string[] { return [...(this.settings.subagentModels ?? [])]; }
+  /**
+   * Settings > Models' card "Subagent and team member models" (POST /api/settings/subagent-models, Stage 3.4r): either
+   * the whole list ({subagentModels: string[]}) or one model added / removed ({model: "provider/modelId", on}) against
+   * the saved list (two tabs never undo each other's changes). An addition must be a model the registry knows now
+   * (`known`); a removal takes any key (a model gone from the list can still be removed). Allowed under a --model pin
+   * too (used once the pin is gone). Errors: bad_subagent_models 400 (shape, more than MAX_SUBAGENT_MODELS),
+   * unknown_model 400 (an addition the registry does not know), fs 500.
+   */
+  setSubagentModels(body: unknown, known: (ref: ModelRef) => boolean): string[] {
+    const b = body && typeof body === "object" ? body as { subagentModels?: unknown; model?: unknown; on?: unknown } : {};
+    const { subagentModels: old, ...rest } = this.readSettings();
+    const cur = old ?? [];
+    const refOf = (k: string): ModelRef => { const i = k.indexOf("/"); return { provider: k.slice(0, i), modelId: k.slice(i + 1) }; };
+    const unknown = (k: string) => new ProviderError("unknown_model", 400, `${k} is not available; reload the list`);
+    let next: string[];
+    if (Array.isArray(b.subagentModels)) {
+      if (b.subagentModels.length > MAX_SUBAGENT_MODELS || !b.subagentModels.every(isFavoriteKey)) throw new ProviderError("bad_subagent_models", 400, `subagentModels must be at most ${MAX_SUBAGENT_MODELS} "provider/modelId" keys`);
+      next = readSubagentModels(b.subagentModels);
+      // only the keys this list adds must be known now (one already allowed stays, known or not)
+      for (const k of next) if (!cur.includes(k) && !known(refOf(k))) throw unknown(k);
+    } else if (isFavoriteKey(b.model) && typeof b.on === "boolean") {
+      const key = b.model as string, rest2 = cur.filter((k) => k !== key);
+      if (b.on && !cur.includes(key)) {
+        if (rest2.length >= MAX_SUBAGENT_MODELS) throw new ProviderError("bad_subagent_models", 400, `at most ${MAX_SUBAGENT_MODELS} models`);
+        if (!known(refOf(key))) throw unknown(key);
+      }
+      next = b.on ? (cur.includes(key) ? cur : [...rest2, key]) : rest2;
+    } else throw new ProviderError("bad_subagent_models", 400, 'send {subagentModels: ["provider/modelId", ...]} or {model: "provider/modelId", on: true|false}');
+    this.settings = { ...rest, ...(next.length ? { subagentModels: next } : {}) };
+    this.saveSettingsOrThrow();
+    this.opts.log(`subagent models: ${next.length}`);
+    return this.subagentModels();
   }
 
   /** What the page shows. Never contains the key (only whether one is stored). */

@@ -491,6 +491,21 @@
     "launcher.settings": "Settings: {tab}",
     "launcher.archived": "Archived",
 
+    // ---- linked-models
+    // Settings > Models' card "Subagent and team member models" (Stage 3.4r): the models a subagent or a team member
+    // may run on besides its session's own (public/app.d/subagent-models.js)
+    "sml.title": "Subagent and team member models",
+    "sml.hint": "Subagents and team members run on their session's model. The agent may also pick one of the models chosen here. Other models may cost differently.",
+    "sml.none": "None chosen: subagents and team members use their session's model only.",
+    "sml.some": "{count, plural, one {# model can be picked: {names}} other {# models can be picked: {names}}}",
+    "sml.pinned": "The server pins every session's model with --model, so this list is not used now.",
+    "sml.gone": "Unavailable", // SHORT
+    "sml.goneGroup": "Not in the model list",
+    "sml.failed": "Could not load the list: {error}",
+    "sml.saveFailed": "Could not save: {error}",
+    "sml.search": "Search models",
+    "sml.err.bad": "The model list is not valid. Up to 50 models can be chosen.",
+
     // ---- login
     "login.tokenPlaceholder": "Login token (piayn token)",
     "login.tokenLabel": "Login token",

@@ -513,6 +513,21 @@
     "launcher.settings": "설정: {tab}",
     "launcher.archived": "보관됨",
 
+    // ---- linked-models
+    // Settings > Models' card "Subagent and team member models" (Stage 3.4r): the models a subagent or a team member
+    // may run on besides its session's own (public/app.d/subagent-models.js)
+    "sml.title": "서브에이전트·팀원 모델",
+    "sml.hint": "서브에이전트와 팀원은 자기 세션의 모델로 돌아요. 여기서 고른 모델은 에이전트가 따로 골라 쓸 수 있어요. 다른 모델은 비용이 다를 수 있어요.",
+    "sml.none": "고른 모델이 없어요. 서브에이전트와 팀원은 세션의 모델만 써요.",
+    "sml.some": "모델 {count}개를 고를 수 있어요: {names}",
+    "sml.pinned": "서버가 --model로 모든 세션의 모델을 고정해서 이 목록은 지금 쓰이지 않아요.",
+    "sml.gone": "지금 못 씀", // SHORT
+    "sml.goneGroup": "모델 목록에 없는 모델",
+    "sml.failed": "목록을 불러오지 못했어요: {error}",
+    "sml.saveFailed": "저장하지 못했어요: {error}",
+    "sml.search": "모델 검색",
+    "sml.err.bad": "모델 목록이 올바르지 않아요. 50개까지 고를 수 있어요.",
+
     // ---- login
     "login.tokenPlaceholder": "로그인 토큰 (piayn token)",
     "login.tokenLabel": "로그인 토큰",

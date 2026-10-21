@@ -491,6 +491,21 @@
     "launcher.settings": "設定: {tab}",
     "launcher.archived": "アーカイブ済み",
 
+    // ---- linked-models
+    // Settings > Models' card "Subagent and team member models" (Stage 3.4r): the models a subagent or a team member
+    // may run on besides its session's own (public/app.d/subagent-models.js)
+    "sml.title": "サブエージェント・メンバーのモデル",
+    "sml.hint": "サブエージェントとチームメンバーは自分のセッションのモデルで動きます。ここで選んだモデルはエージェントが別に選んで使えます。他のモデルは料金が異なる場合があります。",
+    "sml.none": "選択なし：サブエージェントとメンバーはセッションのモデルだけを使います。",
+    "sml.some": "{count} 個のモデルを選べます：{names}",
+    "sml.pinned": "サーバーが --model ですべてのセッションのモデルを固定しているため、このリストは現在使われません。",
+    "sml.gone": "使用不可", // SHORT
+    "sml.goneGroup": "モデル一覧にないモデル",
+    "sml.failed": "リストを読み込めませんでした：{error}",
+    "sml.saveFailed": "保存できませんでした：{error}",
+    "sml.search": "モデルを検索",
+    "sml.err.bad": "モデルリストが正しくありません。選べるのは 50 個までです。",
+
     // ---- login
     "login.tokenPlaceholder": "ログイントークン (piayn token)",
     "login.tokenLabel": "ログイントークン",

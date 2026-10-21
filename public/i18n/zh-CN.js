@@ -492,6 +492,21 @@
     "launcher.settings": "设置：{tab}",
     "launcher.archived": "已归档",
 
+    // ---- linked-models
+    // Settings > Models' card "Subagent and team member models" (Stage 3.4r): the models a subagent or a team member
+    // may run on besides its session's own (public/app.d/subagent-models.js)
+    "sml.title": "子代理与团队成员模型",
+    "sml.hint": "子代理和团队成员使用其会话的模型。代理还可以选用这里选中的模型。其他模型的费用可能不同。",
+    "sml.none": "未选择：子代理和团队成员只使用会话的模型。",
+    "sml.some": "可选用 {count} 个模型：{names}",
+    "sml.pinned": "服务器用 --model 固定了所有会话的模型，因此此列表目前不会使用。",
+    "sml.gone": "不可用", // SHORT
+    "sml.goneGroup": "不在模型列表中",
+    "sml.failed": "无法加载列表：{error}",
+    "sml.saveFailed": "无法保存：{error}",
+    "sml.search": "搜索模型",
+    "sml.err.bad": "模型列表无效。最多可选 50 个。",
+
     // ---- login
     "login.tokenPlaceholder": "登录令牌 (piayn token)",
     "login.tokenLabel": "登录令牌",

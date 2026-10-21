@@ -1,0 +1,5 @@
+/* Settings > Models' card "Subagent and team member models" (Stage 3.4r, public/app.d/subagent-models.js): the model
+   lists' rows (.pv-model) with a checkbox each; the summary line wraps at phone width. */
+.sml-sum{ margin:0; color:var(--fg-muted); font-size:13px; overflow-wrap:anywhere; }
+.sml-card .pv-name, .sml-card .pv-id{ overflow-wrap:anywhere; }
+.sml-list:empty{ display:none; }
