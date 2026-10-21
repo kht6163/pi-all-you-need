@@ -6483,7 +6483,7 @@ $("instr-chip").onclick = () => { if (current) editInstructions(current); };
 // folder picker). Cancel has the focus; Esc, the backdrop and Cancel answer false, the red button true; Tab stays on
 // the two buttons. The texts are functions (a language switch re-renders them). confirmDanger(o) -> Promise<boolean>.
 // Every confirmation goes through it (no window.confirm / alert / prompt left, Stage 2.5q).
-let cf = null; // { o: {title, body: () => [[class, text]], ok, cancel, plain?}, resolve, opener }
+let cf = null; // { o: {title, body: () => [[class, text]], ok, cancel, plain?}, resolve, opener, again }
 function renderConfirm() {
   if (!cf) return;
   $("cf-title").textContent = cf.o.title();
@@ -6497,8 +6497,12 @@ function confirmDanger(o) {
   closeConfirm(false);
   App.closeOverlays("open:overlay");
   const a = document.activeElement;
+  // a sidebar row's or project header's ⋯: a list re-render while the dialog is open (a new title, a locale switch)
+  // replaces it, so closeConfirm finds the new one by this selector (Stage 3.5h)
+  const row = a && a.matches("#sessions .s-row .s-more") ? a.closest(".s-row") : null, head = a && !row && a.matches("#sessions .proj-head .proj-more") ? a.closest(".proj-head") : null;
+  const again = row ? `.s-row[data-id="${CSS.escape(row.dataset.id)}"] .s-more` : head ? `.proj-head[data-project="${CSS.escape(head.dataset.project)}"] .proj-more` : null;
   return new Promise((resolve) => {
-    cf = { o, resolve, opener: a && a !== document.body ? a : null };
+    cf = { o, resolve, opener: a && a !== document.body ? a : null, again };
     renderConfirm();
     $("confirm").hidden = false;
     backStack.open("confirm", () => closeConfirm(false)); // Back answers no
@@ -6508,12 +6512,13 @@ function confirmDanger(o) {
 }
 function closeConfirm(answer) {
   if (!cf) return;
-  const { resolve, opener } = cf;
+  const { resolve, opener: o0, again } = cf;
   cf = null;
   backStack.close("confirm");
   $("confirm").hidden = true;
   $("app").inert = !$("changes").hidden; // a confirmation over the Changes view (Revert): the app stays behind it
   syncInert(); // the drawer / settings state of the sidebar and the chat
+  const opener = o0 && !o0.isConnected && again ? $("sessions").querySelector(again) : o0; // its row drawn again (gone: none)
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
   resolve(answer);
 }

@@ -4,8 +4,11 @@
 // left. A keyboard opener that runs App.closeOverlays("open:overlay") (here "?", the shortcuts list) closes the model
 // menu while the focus is outside it (a click on its title leaves the focus on <body>): only the dialog's layer stays.
 // The sidebar is back on the Recent view at the end.
+// Stage 3.5h: a destructive confirmation opened from a row's ⋯ (Delete) or a project header's ⋯ (Delete project) gives
+// the focus back to that ⋯ after Esc although the list was drawn again while it was open (renderSessions, a locale
+// switch): the new button of the same row / header. Every case only cancels; nothing is deleted. The locale is back.
 import { expect } from "bun:test";
-import { freshSession, layers, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 /** A real click (CDP mouse pressed + released) at the centre of the first element `sel` matches. */
 async function clickAt(ctx: E2ECtx, sel: string): Promise<void> {
@@ -43,6 +46,25 @@ async function loginAgain(ctx: E2ECtx, id: string, open: () => Promise<void>): P
   if (!got) throw new Error(`${id}: closed by a re-render 3 times before the login`);
   expect([id, got]).toEqual([id, allHidden]);
   await page.until(`window.__cmShown && !document.getElementById("app").hidden && document.getElementById("login").hidden && ${layers(0)}`, `${id}: the app back, no layer`);
+}
+/**
+ * `menu` ("session-menu" / "project-head-menu") opened from the ⋯ `btn` (a selector inside #sessions), its "delete"
+ * entry clicked (the menu gives the focus back to the ⋯), the confirmation open over it; then `redraw` (a page
+ * expression) draws the list again while it is open, and Esc: the focus is on the new ⋯ of the same row / header.
+ */
+async function cancelAfterRedraw(ctx: E2ECtx, menu: string, btn: string, redraw: string): Promise<void> {
+  const { page } = ctx;
+  const b = `document.querySelector(${JSON.stringify(`#sessions ${btn}`)})`;
+  await page.until(b, `${btn} in the list`);
+  await page.eval(`(() => { window.__cfOld = ${b}; window.__cfOld.focus(); window.__cfOld.click(); })()`);
+  await page.until(`!document.getElementById(${JSON.stringify(menu)}).hidden && ${layers(1)}`, `${menu} open`);
+  await page.eval(`document.querySelector(${JSON.stringify(`#${menu} [data-act="delete"]`)}).click()`);
+  await page.until(`!document.getElementById("confirm").hidden && document.activeElement === document.getElementById("cf-cancel") && ${layers(1)}`, `${btn}: the confirmation open`);
+  await page.eval(`(${redraw})`);
+  await page.until(`!window.__cfOld.isConnected && ${b} && !document.getElementById("confirm").hidden`, `${btn}: the list drawn again under the confirmation`);
+  await page.key("Escape", "Escape", 27);
+  await page.until(`document.getElementById("confirm").hidden && ${layers(0)}`, `${btn}: the confirmation cancelled`);
+  expect([btn, await page.eval<boolean>(`document.activeElement === ${b}`)]).toEqual([btn, true]);
 }
 
 export default [
@@ -84,6 +106,40 @@ export default [
       expect(await page.eval<string>(`document.getElementById("model-chip").getAttribute("aria-expanded")`)).toBe("false");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("keys").hidden && document.getElementById("model-menu").hidden && ${layers(0)}`, "the list closed, no layer");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "core-menus (Stage 3.5h): Esc on a row's Delete confirmation gives the focus to the row's new ⋯ after a re-render and after a locale switch",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await page.eval<string>(shown);
+      expect(typeof sid).toBe("string");
+      const btn = `.s-row[data-id="${sid}"] .s-more`;
+      await cancelAfterRedraw(ctx, "session-menu", btn, "renderSessions()");
+      const was = await page.eval<string>(`PiaynI18n.locale()`);
+      const to = was === "en" ? "ko" : "en";
+      try {
+        await cancelAfterRedraw(ctx, "session-menu", btn, `PiaynI18n.setLocale(${JSON.stringify(to)}, { persist: false })`);
+      } finally {
+        await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)}, { persist: false })`);
+      }
+      expect(await page.eval<string>(`PiaynI18n.locale()`)).toBe(was);
+      expect(await page.eval<string>(`(${shown})`)).toBe(sid); // nothing deleted
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "core-menus (Stage 3.5h): Esc on the Delete project confirmation gives the focus to the header's new ⋯ after a re-render",
+    async run(ctx) {
+      const { page } = ctx;
+      await page.eval(`document.querySelector('#side-view [data-side="projects"]').click()`);
+      await page.until(`document.querySelector("#sessions .proj-head .proj-more")`, "the Projects view");
+      const pid = await page.eval<string>(`document.querySelector("#sessions .proj-head .proj-more").closest(".proj-head").dataset.project`);
+      await cancelAfterRedraw(ctx, "project-head-menu", `.proj-head[data-project="${pid}"] .proj-more`, "renderSessions()");
+      await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
+      await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
       expect(page.errors).toEqual([]);
     },
   },
