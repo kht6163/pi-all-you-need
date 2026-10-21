@@ -809,7 +809,10 @@ async function pipCompact(focus) {
   else if (r.outcome === "aborted") info("ctx.compactAborted");
   else {
     pipCompactLine({ key: "ctx.compactFailed", params: { error: String(r.error || "") }, kind: "error" });
-    pipCompactPending = "told"; // (the failure it made is learned when its state shows it, not told again)
+    if (typeof r.task === "number") { // (Stage 3.5p: the answer names its task - learned now, so its state's failure is not news)
+      if (pipCompactSeen == null || r.task > pipCompactSeen) pipCompactSeen = r.task;
+      pipCompactPending = null;
+    } else pipCompactPending = "told"; // (an answer without one: the failure it made is learned when its state shows it, not told again)
     if (pipLast) pipCompactWatch(pipLast);
     return null;
   }

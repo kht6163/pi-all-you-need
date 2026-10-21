@@ -121,14 +121,14 @@ describe("compact / reset / instructions over HTTP", () => {
 
   test("compact: nothing on a short session (200), a real one with a focus (the summary note), caps", async () => {
     let r = await c.post(`/api/sessions/${sid}/compact`, {});
-    expect([r.status, r.j]).toEqual([200, { ok: true, outcome: "nothing" }]);
+    expect([r.status, r.j]).toEqual([200, { ok: true, outcome: "nothing", task: expect.any(Number) }]); // (task on every outcome, Stage 3.5p)
     await say(c, sid, `STUB_BIG:${"lorem ipsum ".repeat(8000)}`);
     await say(c, sid, `STUB_BIG:${"dolor sit amet ".repeat(7000)}`);
     await say(c, sid, "short one");
     r = await c.post(`/api/sessions/${sid}/compact`, { instructions: "the parser" });
     expect([200, 202]).toContain(r.status);
     expect(["done", "started"]).toContain(r.j.outcome);
-    if (r.j.outcome === "started") expect(typeof r.j.task).toBe("number"); // compactionFailure.taskId when it fails
+    expect(typeof r.j.task).toBe("number"); // compactionFailure.taskId when it fails
     const st = await idleState(c, sid);
     // the note carries the summary (Stage 2.2e): what the stub summarizer wrote, without pi-durable's wrapping
     const note = st.items.find((i: any) => i.type === "note" && i.code === "compaction");

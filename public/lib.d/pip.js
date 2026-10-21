@@ -210,8 +210,9 @@
    * is there: shown before, or never the panel's; null: none); only a newer task is news (an older one comes back
    * when the server restarts: its pipCompact is memory, pi-durable's compactionFailure is kept). `pending`: a manual
    * compaction of the panel's - null (none), "post" (POST /compact not answered yet: its answer tells, so no failure
-   * is told or learned meanwhile, not even by the first state), "told" (answered "failed": the next newer failure is
-   * its own, learned and not told again; with nothing learned before, the first failure there is) or the task id of
+   * is told or learned meanwhile, not even by the first state), "told" (answered "failed" without its task - one
+   * that carries it, Stage 3.5p, sets `seen` itself: the next newer failure is its own, learned and not told again;
+   * with nothing learned before, the first failure there is) or the task id of
    * one still summarizing (answered 202: its failure or its end is told). -> { seen, pending, line: null | { key, params, kind: "info" | "error" } }.
    */
   function pipCompactNews(state, seen, pending) {

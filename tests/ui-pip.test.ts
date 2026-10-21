@@ -626,7 +626,7 @@ describe("rendered on a fake DOM", () => {
       "return { pipCompact, pipStop, state(s) { pipLast = s; pipCompactWatch(s); }, setId(x) { pipNow = { id: x }; }, get pending() { return pipCompactPending; }, again() { pipSetErr(pipErr, pipErrKind); } };")(
       tt, UI.pipCompactNews, api, (c: string) => `E:${c}`, err);
     const line = () => (err.hidden ? null : [err.dataset.kind ?? "", err.attrs.role, err.textContent]);
-    return { h, calls, answers, line };
+    return { h, calls, answers, line, err };
   }
 
   test("PiP's compactions: each outcome a line (info or error); a summary still running ends from the state; Stop; automatic failures told once", async () => {
@@ -708,6 +708,26 @@ describe("rendered on a fake DOM", () => {
     expect(await first).toBeNull();
     expect([h.pending, line()]).toEqual([null, ["", "alert", 'ctx.compactFailed{"error":"mine"}']]);
     h.state({ compacting: false, pipCompact: { taskId: 4, error: "auto" } });
+    expect(line()).toEqual(["", "alert", 'pip.compactAutoFailed{"error":"auto"}']);
+  });
+
+  test("PiP's compaction failed before the panel learned anything (Stage 3.5p): the answer's task is learned, so an older failure in the first state does not make it told twice", async () => {
+    const { h, err, answers, line } = compactHarness();
+    // the POST waits; the panel's first state comes meanwhile with an older failure (learned nothing: it is "post")
+    let release: (v: any) => void = () => {};
+    answers.push(() => new Promise((r) => { release = r; }));
+    const first = h.pipCompact("");
+    h.state({ compacting: false, pipCompact: { taskId: 4, error: "older" } });
+    expect([h.pending, line()]).toEqual(["post", null]);
+    // the answer: failed, with its task (src/server.ts: task on every outcome) - told once, nothing left pending
+    release({ ok: true, outcome: "failed", error: "mine", task: 5 });
+    expect(await first).toBeNull();
+    expect([h.pending, line()]).toEqual([null, ["", "alert", 'ctx.compactFailed{"error":"mine"}']]);
+    err.hidden = true; // (any line from here on is a second tell)
+    h.state({ compacting: false, pipCompact: { taskId: 5, error: "mine" } });
+    expect([h.pending, line()]).toEqual([null, null]);
+    // a newer failure is still news (automatic)
+    h.state({ compacting: false, pipCompact: { taskId: 6, error: "auto" } });
     expect(line()).toEqual(["", "alert", 'pip.compactAutoFailed{"error":"auto"}']);
   });
 });

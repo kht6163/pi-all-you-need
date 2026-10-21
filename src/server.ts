@@ -1297,8 +1297,8 @@ export async function serve(opts: ServeOptions) {
   // (a CJK character is 3 bytes, a JSON escape up to 6). Refusals are {error, code, params?} (ContextRefused).
   // - compact {instructions?}: the send gate first (a summary is a model request); waits up to 2.5 s for the
   //   outcome -> 200 {outcome: done|nothing|failed|aborted, error?}, else 202 {outcome: "started"} (the state's
-  //   compacting / compactionFailure follow it; `task` is the compaction's task id, compactionFailure.taskId when it
-  //   fails). 409 compacting while one runs.
+  //   compacting / compactionFailure follow it). `task` on every outcome (Stage 3.5p): the compaction's task id,
+  //   compactionFailure.taskId when it fails. 409 compacting while one runs.
   // - reset {handoff?}: a new context, with the handoff as its first message. While busy: at the next boundary.
   // - instructions: GET -> {text, masked} (display-masked; masked: parts are hidden, see setSessionInstructions);
   //   POST {text} -> {ok, text} ("" clears them). 400 instructions_masked: an edit kept hidden parts.
@@ -1324,7 +1324,7 @@ export async function serve(opts: ServeOptions) {
       const task = await compactSession(agent, conv, body.instructions);
       log(`session ${id} compaction started (task ${task})`);
       const r = await compactOutcome(agent, task);
-      return json(r.outcome === "started" ? 202 : 200, { ok: true, ...r, ...(r.outcome === "started" ? { task } : {}) });
+      return json(r.outcome === "started" ? 202 : 200, { ok: true, ...r, task });
     } catch (e) {
       if (e instanceof ContextRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
       if (e instanceof SessionGone) return gone();

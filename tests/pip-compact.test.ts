@@ -321,6 +321,7 @@ describe("end to end (stub)", () => {
     const k = await c.post(`/api/sessions/${pip}/compact`, { instructions: "keep it" });
     expect(k.status).toBe(200);
     expect(k.j).toMatchObject({ ok: true, outcome: "failed", error: "PiP's summary failed: stub summary model failed" });
+    expect(typeof k.j.task).toBe("number"); // (Stage 3.5p: the failed answer names its task, as the state below does)
     const st = await state(pip);
     expect(st.compacting).toBe(false);
     expect(st.pipCompact).toMatchObject({ error: "PiP's summary failed: stub summary model failed" });
@@ -330,6 +331,7 @@ describe("end to end (stub)", () => {
     await untilLog(failedLine);
     // the state names the task that failed (the server logs a manual compaction's task when it starts)
     expect(st.pipCompact.taskId).toBe((await untilStarted(pip, 1))[0]!);
+    expect(st.pipCompact.taskId).toBe(k.j.task);
     // the open stream's state carries it too (a hub contributor)
     const s = await sseState(pip, (x) => x.pipCompact !== undefined);
     expect(s.pipCompact).toEqual(st.pipCompact);
