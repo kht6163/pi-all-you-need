@@ -405,10 +405,10 @@ export async function serve(opts: ServeOptions) {
    * a failure (project gone or unavailable, git refusing) is logged, never the delete's failure.
    */
   const dropWorktree = async (sid: string, pid: string, wt: { path: string; branch: string; shared?: true } | undefined) => {
-    if (!wt || wt.shared) return; // (a subagent's: its parent's worktree, Stage 3.2h)
-    // a linked session (a subagent) its delete did not take still works in it (logged there): the folder stays with it
+    if (!wt || wt.shared) return; // (a linked session's: its parent's worktree, Stage 3.2h)
+    // a linked session (a subagent or a team member) its delete did not take still works in it (logged there): the folder stays with it
     const left = (await worktreeSharers(agent, sid, wt.path).catch(() => [])).length;
-    if (left) { log(`session ${sid}: its worktree ${maskAll(wt.path)} kept: ${left} subagent(s) still work in it`); return; }
+    if (left) { log(`session ${sid}: its worktree ${maskAll(wt.path)} kept: ${left} linked session(s) still work in it`); return; }
     try {
       const p = projects.resolveFor({ conversationId: sid, projectId: pid || null });
       await removeWorktree(sandboxes.get(p), p.path, wt);
@@ -1075,7 +1075,7 @@ export async function serve(opts: ServeOptions) {
   // MAX_DIFF bytes, display-masked). POST /changes/revert {path} -> {ok, path, kind: restored | deleted}: under the
   // session lock, refused while the session works (409 session_busy; an answer, queued messages or a "!" command:
   // agent.ts sessionOccupied, Stage 3.3a) and while another session working in the same folder does (409 sessions_busy
-  // {busy}: the project root's sessions, or a worktree's owner and its subagents; features/branches.ts folderSharing).
+  // {busy}: the project root's sessions, or a worktree's owner and its linked sessions; features/branches.ts folderSharing).
   // Only the caller's lock is held (nested session locks are branches.ts' withLocks' alone): another session can start
   // work right after the check, as it could right after the revert. A transcript note tells the agent.
   // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed.
@@ -1320,7 +1320,7 @@ export async function serve(opts: ServeOptions) {
   // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
   // body. Under the session lock: refused while the session works (409 session_busy: an answer, queued messages or a
   // "!" command, agent.ts sessionOccupied, Stage 3.3a; its tools would lose their
-  // folder), 409 subagents_in_worktree {count} while subagents of it work there (Stage 3.2h), 404 no_worktree, 409
+  // folder), 409 subagents_in_worktree {count} while linked sessions of it work there (Stage 3.2h), 404 no_worktree, 409
   // project_unavailable. The folder goes (forced: uncommitted changes in it too) and
   // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
   // -> 200 {ok, branch, session (the list row)}; 500 worktree_remove_failed (nothing changed in the session).
@@ -1331,12 +1331,12 @@ export async function serve(opts: ServeOptions) {
     try {
       const wt = await withSessionLock(String(conv.id), async () => {
         const wt = await sessionWorktree(agent, conv);
-        if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: its parent's, Stage 3.2h)
+        if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: a linked session in its parent's, Stage 3.2h)
         if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
-        // its linked sessions (subagents, Stage 3.2h) working in it: their folder would go under them; moving them out would
+        // its linked sessions (subagents, Stage 3.2h; team members, 3.3g) working in it: their folder would go under them; moving them out would
         // take their locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
         const kids = (await worktreeSharers(agent, String(conv.id), wt.path)).length;
-        if (kids) throw new WorktreeError(409, "subagents_in_worktree", "subagents of this session work in its worktree: delete them first", { count: kids });
+        if (kids) throw new WorktreeError(409, "subagents_in_worktree", "linked sessions of this session work in its worktree: delete them first", { count: kids });
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
         try { await removeWorktree(sandboxes.get(p), p.path, wt); } catch (e: any) {
           log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);

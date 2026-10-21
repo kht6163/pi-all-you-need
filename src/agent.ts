@@ -810,7 +810,16 @@ export async function openAgent(opts: AgentOptions) {
   ext.onChange?.((v) => { if (v.id === TEAMS_EXTENSION) syncTeamTool(); });
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
-  const defaultExtensions = [CodingTools, piayn, ...(memoryExt ? [memoryExt] : []), ...(opts.subagents ? [subagents.toolExtension] : []), ...(prWatch ? [prWatch.toolExtension] : []), ...(opts.teams ? [teams.toolExtension] : []), ...(opts.extraExtensions ?? [])];
+  // one per line — parallel tracks insert their own line (AGENTS 1c)
+  const defaultExtensions = [
+    CodingTools,
+    piayn,
+    ...(memoryExt ? [memoryExt] : []),
+    ...(opts.subagents ? [subagents.toolExtension] : []),
+    ...(prWatch ? [prWatch.toolExtension] : []),
+    ...(opts.teams ? [teams.toolExtension] : []),
+    ...(opts.extraExtensions ?? []),
+  ];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,
