@@ -6,10 +6,14 @@
 // Stage 3.4w (D113): the team's icon is users (the card, the pill); the sidebar marks the member's row and the lead's;
 // the open lead's delete confirmation (its row's ⋯ -> Delete) adds who stays (its member) and what goes with it (its
 // subagent); Esc cancels it, the lead stays.
+// Stage 3.6a (D125): the sidebar nests a lead's members right under its row (data-depth 1, aligned, indented); the
+// lead's fold button folds them (a click, Enter, Space; the count badge; the focus stays on the button), the fold is kept
+// across a reload (localStorage piayn.tree.collapsed, removed at the end) and opening a member unfolds its lead; a search
+// shows a member whose lead does not match at top level and ignores the fold; the 390 px drawer.
 // The module turns the "teams" switch on (POST /api/extensions) and leaves it on: the other modules use no team tool,
 // and no step pins the offered tools (harmless, README rule 3).
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, shown, type E2EStep } from "../helpers/e2e.ts";
 
 const toolCall = (args: unknown) => `STUB_TOOL:team ${JSON.stringify(args)}`;
 const post = (sid: string, text: string) => `fetch("/api/sessions/${sid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text }))} }).then((r) => r.status)`;
@@ -103,6 +107,91 @@ export default [
       await page.until(`document.getElementById("confirm").hidden && ${layers(0)} && document.activeElement === ${row(lead)}.querySelector(".s-more")`, "cancelled, the focus back on the row's ⋯");
       expect(await page.eval(`fetch("/api/sessions/${lead}/state").then((r) => r.status)`)).toBe(200);
       expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "teams (Stage 3.6a): the sidebar nests a lead's members; fold by click and keys, kept across a reload, unfolded by opening a member; search; the 390px drawer",
+    timeout: 60_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const lead = await freshSession(ctx);
+      const KEY = "piayn.tree.collapsed";
+      const row = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
+      const toggle = `(${row(lead)} && ${row(lead)}.querySelector(".st-toggle"))`; // (null while the lead's row is not drawn)
+      const stored = `JSON.parse(localStorage.getItem("${KEY}") || "[]")`;
+      // a real key press with its text (keyDown carries it: Enter's "\r" and Space's " " activate a focused button);
+      // temporary: once 3.5x's page.key(key, code, keyCode, text) is in this branch, use it and drop this copy
+      const press = async (key: string, code: string, keyCode: number, text: string) => {
+        for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, ...(type === "keyDown" ? { text } : {}) });
+      };
+      const search = (q: string) => page.eval(`(() => { const s = document.getElementById("search"); s.value = ${JSON.stringify(q)}; s.dispatchEvent(new Event("input")); })()`);
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
+        const start = (name: string) => ["team", { action: "start", name, message: "hi" }];
+        expect(await page.eval(post(lead, `STUB_CALLS:${JSON.stringify([start("e2e-tree-a"), start("e2e-tree-b")])}`))).toBe(202);
+        await page.until(`document.querySelectorAll('#col .sa-card[data-kind="team"][data-status]').length === 2`, "two members started");
+        const [a, b] = await page.eval<string[]>(`[...document.querySelectorAll('#col .sa-card[data-kind="team"]')].map((n) => n.dataset.sid)`);
+        const pair = JSON.stringify([a, b].sort());
+        // the members are the lead row's next two siblings, nested (data-depth 1), aligned under the lead's link, indented
+        const nested = `(() => { const l = ${row(lead)}; const n1 = l && l.nextElementSibling, n2 = n1 && n1.nextElementSibling; return !!(n1 && n2) && JSON.stringify([n1.dataset.id, n2.dataset.id].sort()) === ${JSON.stringify(pair)} && n1.dataset.depth === "1" && n2.dataset.depth === "1" && !l.dataset.depth; })()`;
+        await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "true" && ${nested}`, "the members nested under the lead, its toggle expanded");
+        const geo = await page.eval<number[]>(`[${row(lead)}.getBoundingClientRect().left, ${row(lead)}.querySelector("a.session").getBoundingClientRect().left, ${row(a)}.querySelector("a.session").getBoundingClientRect().left, ${row(b)}.querySelector("a.session").getBoundingClientRect().left, ${row(lead)}.firstElementChild === ${toggle} ? 1 : 0]`);
+        expect(Math.abs(geo[2]! - geo[1]!)).toBeLessThanOrEqual(1);
+        expect(Math.abs(geo[3]! - geo[1]!)).toBeLessThanOrEqual(1);
+        expect(geo[2]! - geo[0]!).toBeGreaterThanOrEqual(20);
+        expect(geo[4]).toBe(1); // (the button first in the row, before the link)
+        // a click folds: the members are not drawn, the badge counts them, the focus on the new button, stored
+        await page.eval(`${toggle}.click()`);
+        await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && !${row(b)} && ${row(lead)}.querySelector(".st-count") && ${row(lead)}.querySelector(".st-count").textContent === "2" && document.activeElement === ${toggle} && ${stored}.includes("${lead}")`, "folded by a click");
+        expect(await page.eval(`${toggle}.getAttribute("aria-label")`)).toBe(await page.eval(`PiaynI18n.t("tree.expand", { title: ${row(lead)}.querySelector("a.session").dataset.title, count: 2 })`));
+        // Enter unfolds, Space folds again (the native button), the focus stays on it
+        await press("Enter", "Enter", 13, "\r");
+        await page.until(`${toggle}.getAttribute("aria-expanded") === "true" && ${nested} && !${row(lead)}.querySelector(".st-count") && document.activeElement === ${toggle} && !${stored}.includes("${lead}")`, "unfolded by Enter");
+        await press(" ", "Space", 32, " ");
+        await page.until(`${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && document.activeElement === ${toggle} && ${stored}.includes("${lead}")`, "folded by Space");
+        // a reload keeps the fold
+        await page.eval(`window.__e2eTreeStale = true`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2eTreeStale && document.readyState === "complete" && !document.getElementById("app").hidden && ${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && !${row(b)}`, "still folded after the reload");
+        // opening a member unfolds its lead (and stores that)
+        await page.eval(`location.hash = "#${a}"`);
+        await page.until(`${shown} === "${a}" && ${nested} && ${toggle}.getAttribute("aria-expanded") === "true" && !${stored}.includes("${lead}")`, "the open member's lead unfolded");
+        // search: a member whose lead does not match is top level (with its mark), no toggle; a matching lead nests them
+        // and the fold is ignored while searching
+        expect(await postFromPage(page, `/api/sessions/${lead}/rename`, { title: "e2e-tree-lead" })).toBe(200);
+        await page.eval(`refreshSessions()`);
+        await page.until(`${row(lead)} && ${row(lead)}.querySelector("a.session").dataset.title === "e2e-tree-lead"`, "the lead renamed");
+        await search("e2e-tree-a");
+        await page.until(`${row(a)} && !${row(a)}.dataset.depth && ${row(a)}.querySelector("svg.s-team:not(.lead)") && !${row(lead)} && !document.querySelector("#sessions .st-toggle")`, "the member alone at top level");
+        await search("");
+        await page.until(`${toggle} && ${nested}`, "the search cleared");
+        await page.eval(`${toggle}.click()`);
+        await page.until(`${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && ${stored}.includes("${lead}")`, "folded again");
+        await search("e2e-tree");
+        await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "true" && ${toggle}.disabled && ${nested}`, "the fold ignored while searching (the toggle disabled)");
+        await search("");
+        await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${toggle}.disabled && !${row(a)} && !${row(b)}`, "folded again without the search");
+        // 390 px: the drawer; the toggle works with the drawer open; nothing scrolls sideways; Esc closes the drawer
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        try {
+          await page.until(`innerWidth === 390`, "390 px");
+          await page.eval(`document.getElementById("menu").click()`);
+          await page.until(`document.body.classList.contains("drawer-open") && ${layers(1)} && !document.getElementById("sidebar").inert`, "the drawer open");
+          const fits = `(() => { const r = [${toggle}, ...[${row(a)}, ${row(b)}].filter(Boolean)].map((n) => n.getBoundingClientRect()); const s = document.getElementById("sessions"); return r.every((x) => x.right <= 390 && x.left >= 0) && document.documentElement.scrollWidth <= 390 && s.scrollWidth <= s.clientWidth; })()`;
+          expect(await page.eval(fits)).toBe(true);
+          await page.eval(`${toggle}.click()`);
+          await page.until(`${toggle}.getAttribute("aria-expanded") === "true" && ${nested} && document.body.classList.contains("drawer-open") && ${layers(1)}`, "390 px: unfolded, the drawer still open");
+          expect(await page.eval(fits)).toBe(true);
+          expect(await page.eval<boolean>(`${row(a)}.querySelector("a.session").getBoundingClientRect().left - ${row(a)}.getBoundingClientRect().left >= 20`)).toBe(true);
+          await page.eval(`${toggle}.click()`);
+          await page.until(`${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && document.body.classList.contains("drawer-open") && ${layers(1)}`, "390 px: folded, the drawer still open");
+          await page.key("Escape", "Escape", 27);
+          await page.until(`!document.body.classList.contains("drawer-open") && ${layers(0)}`, "Esc: the drawer closed");
+        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        expect(page.errors).toEqual([]);
+      } finally {
+        await page.eval(`(() => { try { localStorage.removeItem("${KEY}"); } catch {} const s = document.getElementById("search"); if (s && s.value) { s.value = ""; s.dispatchEvent(new Event("input")); } })()`);
+      }
     },
   },
 ] satisfies E2EStep[];

@@ -50,6 +50,11 @@ addEventListener("popstate", () => backStack.onPop());
 //   function by 1.5 s (late, rejected, null) adds nothing, nor does one that throws or returns no [class, text]; a
 //   handler that throws during the emit keeps the lines added so far and skips the handlers after it (the delete still
 //   asks). Without an add the confirmation opens at once, as before
+// Stage 3.6a (D125): the sidebar's order:
+// - "sessionTree" (list, ctx): renderSessions, per list part (a project's group; the Recent / Archived / search list),
+//   through App.first: the first handler that returns an array gives the rows to draw, in order, [{ s, depth }]
+//   (depth 1: nested under the row above, data-depth, no day heading of its own; a row left out is not drawn);
+//   ctx { searching }. None (or a throw): the list as it is
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -65,6 +70,7 @@ const App = window.PiaynLib.hookRegistry([
   "userCard",
   "settingsTab",
   "sessionRow",
+  "sessionTree",
   "deleteConfirm"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
@@ -445,6 +451,15 @@ function projSq(p, cls) {
 // While a row is renamed in place its <input> lives in the list, so a list refresh must not rebuild the list: it only
 // marks it dirty and the rename's finally re-renders (refreshTimes already skips while focus is inside the list).
 let renaming = null;
+/**
+ * (Stage 3.6a, D125) One list part's rows in the order they show: a feature's (hook "sessionTree": a team's members
+ * right under their lead, a folded lead's left out) or the list as it is (also when a handler throws).
+ */
+function listRows(list, q) {
+  let r;
+  try { r = App.first("sessionTree", list, { searching: !!q }); } catch {}
+  return Array.isArray(r) ? r : list.map((s) => ({ s, depth: 0 }));
+}
 function renderSessions() {
   if (renaming) return;
   seeOpen(); // the open session's last answer is seen before its row is drawn (Stage 2.5c)
@@ -466,17 +481,17 @@ function renderSessions() {
       if (empty === "none") out.push(el("p", "s-empty proj-empty", t("project.noSessions")));
       else if (empty === "loading") out.push(el("p", "s-empty proj-empty", t("project.loadingSessions")));
       else if (empty === "failed") out.push(el("p", "s-empty proj-empty", t("project.sessionsFailed", { error: e.error })));
-      for (const s of g.sessions) out.push(sessionRow(s, now));
+      for (const { s, depth } of listRows(g.sessions, q)) out.push(sessionRow(s, now, depth));
     }
   } else {
     // Recent: day groups (also while searching); Archived and a search in the Projects view: one flat list
     const shown = filterSessions(base, q, projectOfSession);
     let group = "";
     if (archived && shown.length) out.push(el("div", "group", t("group.archived"))); // one group, no day groups
-    for (const s of shown) {
+    for (const { s, depth } of listRows(shown, q)) {
       const g = dayGroup(s.updatedAt, now);
-      if (sideView === "recent" && g !== group) { out.push(el("div", "group", g)); group = g; }
-      out.push(sessionRow(s, now));
+      if (sideView === "recent" && !depth && g !== group) { out.push(el("div", "group", g)); group = g; } // (a nested row: under its lead's heading)
+      out.push(sessionRow(s, now, depth));
     }
     if (!out.length && base.length) out.push(el("p", "s-empty", t("sessions.noMatch")));
     else if (!out.length && archived) out.push(el("p", "s-empty", t("sessions.noArchived")));
@@ -491,9 +506,10 @@ App.on("sessionClose", renderSessions, 180);
  * interactive content). It carries data-id, so refreshTimes finds its row and time text. The project's color square
  * leads the title (its tooltip names the project).
  */
-function sessionRow(s, now) {
+function sessionRow(s, now, depth = 0) {
   const row = el("div", s.id === current ? "s-row active" : "s-row");
   row.dataset.id = s.id;
+  if (depth) row.dataset.depth = String(depth); // (Stage 3.6a) nested under the row above it: css.d/session-tree.css indents it
   const a = el("a", s.id === current ? "session active" : "session");
   a.href = `#${s.id}`;
   a.dataset.id = s.id;
@@ -684,7 +700,7 @@ function refreshTimes() {
     if (!s) continue;
     const t = n.querySelector(".s-time"), txt = relTime(s.updatedAt, now);
     if (t && t.textContent !== txt) t.textContent = txt;
-    if (sideView === "recent" && dayGroup(s.updatedAt, now) !== group) regroup = true; // only the Recent view has day groups
+    if (sideView === "recent" && !n.dataset.depth && dayGroup(s.updatedAt, now) !== group) regroup = true; // only the Recent view has day groups (a nested row sits under its lead's)
   }
   if (regroup && !nav.contains(document.activeElement) && $("session-menu").hidden) renderSessions(); // never under an open menu
   if (page === "settings" && settingsTab === "providers" && provider && !pvBusy) renderPvMeta(); // "fetched N minutes ago"

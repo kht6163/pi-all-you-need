@@ -1109,6 +1109,11 @@
     "note.schedule_failed": "定时消息未能发送。",
     "note.schedule_queue_full": "定时消息未能发送：队列已满。",
 
+    // ---- session-tree
+    // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
+    "tree.collapse": "折叠“{title}”的成员",
+    "tree.expand": "展开“{title}”的{count, plural, other {# 名成员}}",
+
     // ---- sessions
     // sidebar, session list
     "sidebar.label": "会话",

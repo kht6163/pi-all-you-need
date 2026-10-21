@@ -270,6 +270,7 @@ describe("app.js registrations", () => {
       userCard: ["", "n", "n, item"], // (Stage 3.3i)
       settingsTab: ["", "tab"], // (Stage 3.4b)
       sessionRow: ["", "s", "s, line", "s, line, row"], // (Stage 3.4b)
+      sessionTree: ["", "list", "list, ctx"], // (Stage 3.6a)
       deleteConfirm: ["", "s", "s, add"], // (Stage 3.4b)
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);

@@ -1108,6 +1108,11 @@
     "note.schedule_failed": "A scheduled message could not be sent.",
     "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
 
+    // ---- session-tree
+    // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
+    "tree.collapse": "Collapse the members of “{title}”",
+    "tree.expand": "Expand {count, plural, one {# member} other {# members}} of “{title}”",
+
     // ---- sessions
     // sidebar, session list
     "sidebar.label": "Sessions",

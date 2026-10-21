@@ -1,0 +1,9 @@
+/* ---- session tree (Stage 3.6a, D125): a lead's fold button, its members' indent (data-depth: app.js sessionRow) */
+.st-toggle{ flex:none; width:24px; height:28px; display:grid; place-items:center; border-radius:var(--r-sm); color:var(--fg-muted); }
+.st-toggle:hover{ background:var(--surface-3); color:var(--fg); }
+.st-toggle:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }
+.st-toggle .i{ transition:transform var(--dur) var(--ease); }
+.st-toggle[aria-expanded=false] .i{ transform:rotate(-90deg); }
+.s-row[data-depth="1"]{ padding-left:24px; }
+.st-count{ flex:none; min-width:16px; padding:0 4px; border-radius:var(--r-sm); background:var(--surface-3); color:var(--fg-muted); font-size:11px; line-height:16px; text-align:center; }
+@media (hover: none), (pointer: coarse){ .st-toggle{ width:36px; height:36px; } .s-row[data-depth="1"]{ padding-left:36px; } }

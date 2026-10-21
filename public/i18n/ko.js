@@ -1130,6 +1130,11 @@
     "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
     "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
 
+    // ---- session-tree
+    // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
+    "tree.collapse": "“{title}” 팀원 접기",
+    "tree.expand": "“{title}” 팀원 {count, plural, other {#명}} 펼치기",
+
     // ---- sessions
     // sidebar, session list
     "sidebar.label": "세션",

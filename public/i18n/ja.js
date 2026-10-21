@@ -1108,6 +1108,11 @@
     "note.schedule_failed": "予約メッセージを送れませんでした。",
     "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
 
+    // ---- session-tree
+    // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
+    "tree.collapse": "「{title}」のメンバーを折りたたむ",
+    "tree.expand": "「{title}」のメンバー{count, plural, other {#人}}を展開",
+
     // ---- sessions
     // sidebar, session list
     "sidebar.label": "セッション",
