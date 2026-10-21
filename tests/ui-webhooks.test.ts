@@ -6,9 +6,13 @@
 // the changed fields, the session picker shared with the create form: whSessionOptions); e2e.d/webhooks.ts edits a hook.
 // Stage 3.4y: a GitHub hook's events (webhookEvents / webhookEventsText, the card's line with its events and ignored
 // count, the create form's #swh-events shown only for GitHub, the edit form's #swh-e-events, the events sent).
+// Stage 3.5j: a change refused with no_such_webhook (whChange, whSaveEdit, loadWebhooks run on a fake DOM): the edit form
+// closes and the card goes at once, the list is loaded again, the reason stays; a Rotate or Delete so refused focuses the
+// create form's name.
 // Run: bun test tests/ui-webhooks.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
+import { FakeEl } from "./helpers/fakedom.ts";
 import { appSource, cssSource, fnBody, hooks, htmlSource, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -169,5 +173,88 @@ describe("Settings > Webhooks in the page", () => {
     expect(publicSource("app.d/webhooks.js")).toContain("adapted from pi-pocket (MIT)");
     const css = cssSource();
     for (const s of [".swh-editing{ border-left:3px solid var(--accent); }", ".swh-edit{ display:flex; flex-direction:column;", ".swh-addr{ display:block;", "overflow-wrap:anywhere; word-break:break-all;", ".swh-copy-row{ display:flex;", ".swh-actions{ display:flex; flex-wrap:wrap;"]) expect([s, css.includes(s)]).toEqual([s, true]);
+  });
+
+  test("Stage 3.5j: a change refused with no_such_webhook (the hook deleted in another tab) closes its form, drops the card and loads the list again", async () => {
+    const app = appSource();
+    // whChange, whSaveEdit, whRotate, whDelete, loadWebhooks and setWhMsg as the page has them (multi-line functions), on a
+    // fake DOM and a stubbed api; loadWebhooks is the real one under another name, counted
+    const fns = [fnBody(app, "setWhMsg"), fnBody(app, "whChange"), fnBody(app, "whSaveEdit"), fnBody(app, "whRotate"), fnBody(app, "whDelete"), fnBody(app, "loadWebhooks").replace("async function loadWebhooks(", "async function loadWebhooksReal(")].join("\n}\n") + "\n}\n";
+    const make = (answer: (path: string, opts?: { method?: string }) => unknown) => {
+      const els = new Map<string, any>();
+      const focused: string[] = [];
+      const $ = (id: string) => {
+        if (!els.has(id)) {
+          const e: any = new FakeEl("DIV");
+          e.id = id;
+          e.focus = () => focused.push(id);
+          // the list's card buttons (what Rotate / Delete focus after a change that worked); no secret shown
+          e.querySelector = () => (id === "swh-list" ? { focus: () => focused.push("swh-list button") } : null);
+          els.set(id, e);
+        }
+        return els.get(id);
+      };
+      const env: Record<string, unknown> = {
+        $, focused, document: { activeElement: null }, t: (k: string) => k, webhookView: (r: any) => ({ ...r, hooks: [...r.hooks] }),
+        webhookEvents: UI.webhookEvents, webhookEventsText: UI.webhookEventsText, encodeURIComponent,
+        whFailed: (err: any) => () => `E:${err.code}`, whFocusEdit: (id: string) => focused.push(`edit:${id}`),
+        whCancelEdit: () => { throw new Error("whCancelEdit: not expected"); },
+        confirmDanger: async () => true, webhookSecret: () => { throw new Error("webhookSecret: not expected"); }, location: { origin: "http://x" },
+        api: async (path: string, opts?: { method?: string }) => answer(path, opts),
+      };
+      const keys = Object.keys(env);
+      return new Function(...keys, `"use strict";
+let whData = null, whSessions = [], whProjects = [], whBusy = false, whMsg = null, whLoadFailed = false, whSeq = 0, whFailCode = "", whDraft = null, whMade = null;
+const rendered = [];
+let loads = 0;
+function renderWebhooks() { rendered.push({ ids: whData ? whData.hooks.map((h) => h.id) : null, draft: whDraft && whDraft.id }); }
+function loadWebhooks() { loads++; return loadWebhooksReal(); }
+${fns}return {
+  whChange, whSaveEdit, whRotate, whDelete, rendered, focused,
+  get loads() { return loads; }, get whDraft() { return whDraft; }, get whData() { return whData; }, get whMsg() { return whMsg; },
+  set whData(v) { whData = v; }, set whDraft(v) { whDraft = v; },
+};`)(...keys.map((k) => env[k]));
+    };
+    const hook = (id: string, name: string) => ({ id, name, kind: "generic", session: "s1", instructions: "", events: [] });
+    const a = hook("wa", "alpha"), b = hook("wb", "beta");
+    const listed = { hooks: [b], enabled: true, limits: { name: 60, instructions: 2000, hooks: 20 } }; // the server's list: wa is gone
+    const gone = Object.assign(new Error("no such webhook"), { code: "no_such_webhook" });
+    const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+    const answer = (fail: Error | null) => (path: string, opts?: { method?: string }) => {
+      if (opts?.method) { if (fail) throw fail; return { ...listed, hooks: [a, b] }; }
+      return path === "/api/webhooks" ? listed : path === "/api/sessions" ? { sessions: [{ id: "s1", title: "S" }] } : { projects: [] };
+    };
+    // Save on a hook deleted meanwhile: the form closes at once (no second Save, no second 404), its card goes, the focus
+    // goes to the create form's name, the list is loaded again once, and the reason stays on the status line
+    const save = make(answer(gone));
+    save.whData = { ...listed, hooks: [a, b] };
+    save.whDraft = { id: "wa", name: "alpha 2", session: "s1", instructions: "", events: "" };
+    await save.whSaveEdit(a);
+    expect([save.whDraft, save.whData.hooks.map((h: any) => h.id), save.rendered.at(-1), save.focused]).toEqual([null, ["wb"], { ids: ["wb"], draft: null }, ["swh-name"]]);
+    expect(save.loads).toBe(1);
+    await flush();
+    expect([save.loads, save.whDraft, save.whData.hooks.map((h: any) => h.id), save.whMsg.kind, save.whMsg.fn()]).toEqual([1, null, ["wb"], "error", "E:no_such_webhook"]);
+    // Rotate / Delete refused the same way (no draft): the list is loaded again, which drops the gone card, and the focus
+    // goes to the create form's name (not a button of the list the reload redraws)
+    for (const act of ["whRotate", "whDelete"] as const) {
+      const rot = make(answer(gone));
+      rot.whData = { ...listed, hooks: [a, b] };
+      await rot[act](a);
+      await flush();
+      expect([act, rot.loads, rot.whData.hooks.map((h: any) => h.id), rot.rendered.at(-1)?.ids, rot.whMsg.fn(), rot.focused]).toEqual([act, 1, ["wb"], ["wb"], "E:no_such_webhook", ["swh-name"]]);
+    }
+    // another refusal keeps the draft and loads nothing; a success closes the form and loads nothing either
+    const bad = make(answer(Object.assign(new Error("bad name"), { code: "bad_webhook_name" })));
+    bad.whData = { ...listed, hooks: [a, b] };
+    bad.whDraft = { id: "wa", name: "x", session: "s1", instructions: "", events: "" };
+    await bad.whSaveEdit(a);
+    await flush();
+    expect([bad.loads, bad.whDraft?.id, bad.whData.hooks.map((h: any) => h.id), bad.focused]).toEqual([0, "wa", ["wa", "wb"], ["swh-e-name"]]);
+    const ok = make(answer(null));
+    ok.whData = { ...listed, hooks: [a, b] };
+    ok.whDraft = { id: "wa", name: "alpha 2", session: "s1", instructions: "", events: "" };
+    await ok.whSaveEdit(a);
+    await flush();
+    expect([ok.loads, ok.whDraft, ok.focused, ok.whMsg.fn()]).toEqual([0, null, ["edit:wa"], "hook.saved"]);
   });
 });

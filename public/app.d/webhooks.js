@@ -11,6 +11,9 @@
 // /api/webhooks/<id> with the fields that changed; the address and the secret stay). One at a time: Edit on another card
 // drops the first's draft. What is typed lives in whDraft, so a render (a catch-up on focus, relocalize 188, another
 // change's answer) redraws the form with it and puts the focus back where it was.
+// Gone (Stage 3.5j): a change refused with no_such_webhook (the hook deleted in another tab) loads the list again; a Save
+// refused so closes its form and drops its card at once, with the reason; after it (and after a Rotate or Delete refused so)
+// the focus goes to the create form's name, outside the list the reload redraws.
 // Event filter (Stage 3.4y): a GitHub hook's events ("push, pull_request.opened"; empty: every event) in the create form
 // (#swh-events, shown only while the kind is GitHub) and in a GitHub hook's edit form (#swh-e-events); the card's line
 // says which events it takes and how many posts the filter left out (webhookMeta).
@@ -197,7 +200,7 @@ function whCancelEdit() {
   renderWebhooks();
   whFocusEdit(id);
 }
-/** Save: only the fields that changed (nothing changed: the form just closes); failed: the draft stays, with why. */
+/** Save: only the fields that changed (nothing changed: the form just closes); failed: the draft stays, with why (the hook gone: the form closes). */
 async function whSaveEdit(h) {
   if (!whDraft || whDraft.id !== h.id) return;
   const patch = {};
@@ -211,6 +214,8 @@ async function whSaveEdit(h) {
   const was = document.activeElement && document.activeElement.id;
   const r = await whChange(`/api/webhooks/${encodeURIComponent(h.id)}`, "POST", patch, () => t("hook.saved"));
   if (r) { whDraft = null; renderWebhooks(); whFocusEdit(h.id); return; }
+  // the hook is gone (deleted in another tab): its form closes and its card goes now (a second Save would only fail again)
+  if (whFailCode === "no_such_webhook") { whDraft = null; if (whData) whData.hooks = whData.hooks.filter((x) => x.id !== h.id); renderWebhooks(); $("swh-name").focus(); return; }
   // failed: the field the refusal names (a bad filter: the events), else the one Save was pressed from, else the name
   const back = (whFailCode === "bad_webhook_events" && $("swh-e-events")) || (/^swh-e-/.test(was || "") && $(was)) || $("swh-e-name");
   if (back) back.focus();
@@ -284,6 +289,8 @@ async function whChange(path, method, body, done) {
   }
   whBusy = false;
   renderWebhooks();
+  // the hook was deleted meanwhile (another tab): the list again, which drops its card (and an edit's draft)
+  if (whFailCode === "no_such_webhook") void loadWebhooks();
   return r;
 }
 async function whRotate(h) {
@@ -291,6 +298,8 @@ async function whRotate(h) {
   if (!yes) return;
   const r = await whChange(`/api/webhooks/${encodeURIComponent(h.id)}/rotate`, "POST", null, () => t("hook.rotated"));
   if (r) { whMade = webhookSecret(r, location.origin); renderWebhooks(); }
+  // the hook is gone: its card goes with the list whChange loads again, so the focus waits outside that list
+  if (!r && whFailCode === "no_such_webhook") { $("swh-name").focus(); return; }
   const b = $("swh-made").querySelector('[data-wh-act="copy-url"]') || $("swh-list").querySelector(`[data-hook="${h.id}"] button`);
   if (b) b.focus();
 }
@@ -300,6 +309,7 @@ async function whDelete(h) {
   if (whDraft && whDraft.id === h.id) whDraft = null;
   const r = await whChange(`/api/webhooks/${encodeURIComponent(h.id)}`, "DELETE", null, () => t("hook.deleted"));
   if (r && whMade && whMade.id === h.id) { whMade = null; renderWebhooks(); }
+  if (!r && whFailCode === "no_such_webhook") { $("swh-name").focus(); return; } // gone: as in whRotate
   const b = $("swh-list").querySelector(".swh-hook button");
   (b || $("swh-name")).focus();
 }
