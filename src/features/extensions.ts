@@ -12,8 +12,10 @@
  * changing the call sites. These are piayn-level switches, not pi-durable's extension selection (piayn stays one durable
  * extension, D81).
  *
- * Orders (the list's order in Settings > Extensions; a new switch takes a free number):
- *   context-files 10, memory 20 (src/memory.ts, Stage 3.1b).
+ * Orders (the list's order in Settings > Extensions; a new switch takes a free number). One entry per line (Stage 3.4c):
+ * a feature adds or edits its own line only, so two features never edit the same one:
+ *   context-files 10 (src/context-files.ts, Stage 3.1a).
+ *   memory 20 (src/memory.ts, Stage 3.1b).
  *   webhooks 30 (src/webhooks.ts, Stage 3.2g).
  *   pr-watch 36 (src/pr-watch.ts, Stage 3.3j; default off).
  *   subagents 40 (src/subagents.ts, Stage 3.2h).

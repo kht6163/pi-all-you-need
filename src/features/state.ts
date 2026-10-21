@@ -6,12 +6,21 @@
  * assembly points; after it changes what its load returns it calls src/server.ts refreshState(id, key), which loads it
  * again for the session's open hubs and pushes them. Nothing here imports src/server.ts.
  *
- * Orders (the keys' old place in /state; a new key takes a free number between them):
- *   projectId 10, worktree 20, branch 30 (src/server.ts), plan 40 (src/features/plan.ts), goal 50 (goals.ts),
- *   schedules 60 (schedules.ts), shell 64 (Stage 3.1c, shell.ts), forkedFrom 70 (src/server.ts), memory 80 (Stage 3.1b,
- *   memory.ts), team 82 (Stage 3.3g, teams.ts), prWatch 86 (Stage 3.3j, pr-watch.ts), subagents 89 (Stage 3.2h,
- *   subagents.ts). Hub contributors: plan, goal, schedules, shell, memory, team, prWatch, subagents
- *   (`grep -rn "registerState(\|sessionState.register(" src` lists them).
+ * Orders (the keys' old place in /state; a new key takes a free number between them). One entry per line (Stage 3.4c):
+ * a feature adds or edits its own line only, so two features never edit the same one; "hub" marks a hub contributor
+ * (`grep -rn "registerState(\|sessionState.register(" src` lists them all):
+ *   projectId 10 (src/server.ts).
+ *   worktree 20 (src/server.ts).
+ *   branch 30 (src/server.ts).
+ *   plan 40 (src/features/plan.ts; hub).
+ *   goal 50 (src/features/goals.ts; hub).
+ *   schedules 60 (src/features/schedules.ts; hub).
+ *   shell 64 (Stage 3.1c, src/features/shell.ts; hub).
+ *   forkedFrom 70 (src/server.ts).
+ *   memory 80 (Stage 3.1b, src/features/memory.ts; hub).
+ *   team 82 (Stage 3.3g, src/features/teams.ts; hub).
+ *   prWatch 86 (Stage 3.3j, src/features/pr-watch.ts; hub).
+ *   subagents 89 (Stage 3.2h, src/features/subagents.ts; hub).
  * The hub places its own branch (head tracking, src/branch.ts) right after the summary, so a `hub` contributor's order
  * must be above branch's (30) for the SSE state's keys to stay in /state's order.
  */
