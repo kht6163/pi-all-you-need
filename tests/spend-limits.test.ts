@@ -4,7 +4,8 @@
 // todayUsed / limitsFor), and agent.ts registerSendGate's new option (sendMessage asks every gate, sendRefusal /
 // sessionOccupied only the occupying ones).
 // - On a stub agent (registerSpendRoutes with stand-ins for the server's route tables, its state push and its Stop):
-//   the gate and its wait, a subagent's usage toward its parent's limit (a team member's not), the cache-read setting,
+//   the gate and its wait, a subagent's usage toward its parent's limit (a team member's not; a booking pushes every
+//   conversation that shares the limit, Stage 3.5l), the cache-read setting,
 //   a deleted session's limit, the switch, limits kept across a restart and written before a first scan ended, and the
 //   daily limit's day ending at the (offset) midnight.
 // - Over HTTP (stub server): the refusal codes on a typed send, the bodies and their 400s, the state key only while a
@@ -151,8 +152,9 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
   }, 30000);
 
   test("a subagent's usage counts toward its parent's limit (and its sends are refused with it); a team member's does not", async () => {
-    const parent = await session(), child = await session(), member = await session();
+    const parent = await session(), child = await session(), sibling = await session(), member = await session();
     await link(child, parent, "subagent", "helper");
+    await link(sibling, parent, "subagent", "checker");
     await link(member, parent, "team", "reviewer");
     await bump(parent, { input: 100 });
     await bump(child, { output: 400 });
@@ -167,21 +169,28 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
     expect(await refused(member)).toBeUndefined(); // (its own session: no limit)
     await member.waitForIdle(A.context);
     expect(await stateLoad(child)).toEqual({ spend: { used: 500, limit: 450, of: pid } });
-    // a booking pushes the state of the sessions it concerns (the child's and the parent's), not every open one's
-    const p0 = pushes, n0 = pushed.length;
+    // a booking pushes the state of every conversation that shares the limit (Stage 3.5l: the child's, its sibling's and
+    // the parent's; the parent's booking both children's), not every open one's nor a team member's
+    const p0 = pushes, n0 = pushed.length, all = [String(child.id), String(sibling.id), pid];
     await bump(child, { output: 1 });
-    await until(() => [String(child.id), pid].every((x) => pushed.slice(n0).includes(x)), "the child's and the parent's state pushed");
+    await until(() => all.every((x) => pushed.slice(n0).includes(x)), "the child's, its sibling's and the parent's state pushed");
     expect([pushes, pushed.slice(n0).includes(String(member.id))]).toEqual([p0, false]);
+    expect(await stateLoad(sibling)).toEqual({ spend: { used: 501, limit: 450, of: pid } });
+    const n1 = pushed.length;
+    await bump(parent, { input: 1 });
+    await until(() => all.every((x) => pushed.slice(n1).includes(x)), "the parent's and both children's state pushed");
+    expect([pushes, pushed.slice(n1).includes(String(member.id))]).toEqual([p0, false]);
     expect([await A.sessionOccupied(parent), await A.sessionOccupied(child)]).toEqual([false, false]);
     // the parent's own view: its limit, its tokens toward it with the child's
     const v = await (await verbs.get("spend")({ req: req("GET"), conv: parent })).json();
-    expect(v).toMatchObject({ limit: 450, limitUsed: 501, used: 501, children: [expect.objectContaining({ id: String(child.id), tokens: 401 })] });
+    expect(v).toMatchObject({ limit: 450, limitUsed: 502, used: 502, children: [expect.objectContaining({ id: String(child.id), tokens: 401 }), expect.objectContaining({ id: String(sibling.id), tokens: 0 })] });
     // a deleted session's limit goes (its usage stays)
     await A.deleteSession(parent);
     await until(() => spend.ledger.limits().sessions[pid] === undefined, "the limit dropped");
     expect((await agent.harness.snapshot(SpendDoc, A.context) as any).limits.sessions[pid]).toBeUndefined();
-    expect(await refused(child)).toBeUndefined();
+    expect([await refused(child), await refused(sibling)]).toEqual([undefined, undefined]);
     await child.waitForIdle(A.context);
+    await sibling.waitForIdle(A.context);
   }, 30000);
 
   test("cache reads count toward the limits by default; \"exclude\" leaves them out (the wait ends on the change); bad settings 400", async () => {

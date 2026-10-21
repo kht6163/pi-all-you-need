@@ -169,8 +169,8 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
   };
   registerState("spend", { order: 85, hub: true, load: async (conv) => stateOf(String(conv.id)) });
   const pushAll = () => { if (!closed) void refreshStateAll("spend").catch(() => {}); };
-  // after bookings (a second later, once for several): the sessions they concern, or every open one while a daily
-  // limit is set (its used is everyone's)
+  // after bookings (a second later, once for several): every conversation that shares a limit with a booked one (its
+  // parent, its siblings, its children: Stage 3.5l), or every open one while a daily limit is set (its used is everyone's)
   let pushTimer: ReturnType<typeof setTimeout> | undefined;
   let pushEvery = false;
   const pushIds = new Set<string>();
@@ -218,7 +218,7 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
     const more = new Set<string>();
     for (const cid of ids) {
       const l = ledger.limitsFor(cid);
-      if (l.session) { concerned.add(cid); concerned.add(l.session.of); }
+      if (l.session) for (const x of ledger.limitSharers(cid)) concerned.add(x);
       const hit = check(cid, l);
       if (hit?.scope === "daily") for (const b of agent.activity.snapshot().busy) more.add(b);
       else if (hit?.of && hit.of !== cid) more.add(hit.of);

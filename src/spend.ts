@@ -532,6 +532,18 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     if (validLimit(L.daily)) out.daily = { used: todayUsed(), limit: L.daily };
     return out;
   };
+  /**
+   * Every conversation whose limit is one of `cid`'s (Stage 3.5l): `cid`, the limited conversations on its chain, and
+   * each indexed one whose chain reaches one of them (its siblings, its children, the parent). A booking for `cid` moves
+   * all their chips. A team member's chain is its own (no hidden link), so it is never one. One pass over the index.
+   */
+  const limitSharers = (cid: string): string[] => {
+    const L = limits();
+    const with_ = new Set(chain(cid).filter((a) => validLimit(L.sessions[a])));
+    const out = new Set<string>([cid, ...with_]);
+    if (with_.size) for (const [id] of index) if (!out.has(id) && chain(id).some((a) => with_.has(a))) out.add(id);
+    return [...out];
+  };
   const setLimits = async (change: () => void): Promise<void> => {
     change();
     dirtyLimits = true;
@@ -683,7 +695,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     hasLimits: (): boolean => { const L = limits(); return validLimit(L.daily) || Object.keys(L.sessions).length > 0; },
     limits: (): { daily?: number; sessions: Readonly<Record<string, number>> } => limits(),
     cacheReads,
-    limitsFor, todayUsed,
+    limitsFor, todayUsed, limitSharers,
     /** A conversation's lifetime tokens toward its limit (its folded conversations' included). */
     usedBy: (cid: string): number => usedOf(new Set([cid])).get(cid) ?? 0,
     /** Sets (a number) or removes (null) a session's limit; written at once. */
