@@ -933,30 +933,81 @@ export function createPrWatch(deps: PrWatchDeps) {
     // the live tasks first (a restart's watches count before they look at themselves: exact, Stage 3.3n); then the
     // checks and the reservation together, synchronously: starts that ask GitHub at once cannot all pass. From the
     // call on, tasks that end are noted (`ended`): the list is not counted for them in the commit, seconds later
+    let full: "session" | "server" | undefined;
     counting++;
     try {
       const tasks = await liveTasks();
       // (Stage 3.4k, D108: the session's own cap too; its document read after the other awaits: from here to the
       // reservation nothing waits)
       const mineNow = (await list(cid)).filter((w) => w.status === "watching").length;
-      if (mineNow + startingIn(cid) >= MAX_PER_SESSION) refuse(`a session watches ${MAX_PER_SESSION} PRs at most: stop one first`, "prw_session_full", 409, { max: MAX_PER_SESSION });
-      if (count(tasks) + starting.size >= MAX_WATCHES) refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
-      const slot = Symbol("start");
-      starting.set(slot, cid);
-      try { return await begin(cid, req, parsed, commit, tasks ?? []); } finally { starting.delete(slot); }
+      if (mineNow + startingIn(cid) >= MAX_PER_SESSION) full = "session";
+      else if (count(tasks) + starting.size >= MAX_WATCHES) full = "server";
+      if (!full) {
+        const slot = Symbol("start");
+        starting.set(slot, cid);
+        try { return await begin(cid, req, parsed, commit, tasks ?? []); } finally { starting.delete(slot); }
+      }
     } finally { if (--counting === 0) ended.clear(); }
+    // full (Stage 3.5s, D108): the branch form asks gh which PR the branch has (no reservation, no task); one the
+    // session watches is that watch, as the number form's above. Anything else, a gh error too: the cap. The number
+    // form asks gh nothing
+    if (!parsed && remotesOf) {
+      let mine: PrWatch | undefined;
+      try {
+        const found = await remotesOf(cid);
+        const [r, n] = await branchPr(found, refsOf(found));
+        const hit = (await list(cid)).filter((w) => w.status === "watching" && w.number === n && sameRef(r, w));
+        if (hit.length === 1) mine = hit[0];
+      } catch (e) { if ((e as any)?.name === "AbortError") throw e; }
+      if (mine) return { watch: mine, created: false };
+    }
+    if (full === "session") refuse(`a session watches ${MAX_PER_SESSION} PRs at most: stop one first`, "prw_session_full", 409, { max: MAX_PER_SESSION });
+    return refuse(`a server watches ${MAX_WATCHES} PRs at most`, "prw_too_many", 409, { max: MAX_WATCHES });
   }
-  async function begin(cid: string, req: { pr?: string; by: "agent" | "user" }, parsed: { host?: string; repo?: string; number: number } | undefined, commit: Commit, tasks: LiveTask[]): Promise<{ watch: PrWatch; created: boolean }> {
-    if (!remotesOf) refuse("PR watch is not ready yet", "prw_unavailable", 503);
-    let found: SessionRemotes;
-    try { found = await remotesOf!(cid); } catch { found = { remotes: [] }; }
-    // upstream first: a fork's PR is the upstream's; one entry per repository on its host (Stage 3.4j: the same `o/n` on
-    // github.com and on an Enterprise host are two repositories)
+  /**
+   * The session's GitHub repositories (Stage 3.5s: begin's, out of it): upstream first (a fork's PR is the upstream's);
+   * one entry per repository on its host (Stage 3.4j: the same `o/n` on github.com and on an Enterprise host are two).
+   */
+  const refsOf = (found: SessionRemotes): RepoRef[] => {
     const refs: RepoRef[] = [];
     for (const r of found.remotes.filter((x) => isRepo(x.repo) && (x.host === undefined || isHost(x.host))).sort((a, b) => (a.name === "upstream" ? 0 : 1) - (b.name === "upstream" ? 0 : 1))) {
       const ref: RepoRef = r.host ? { host: r.host, repo: r.repo } : { repo: r.repo };
       if (!refs.some((x) => refName(x).toLowerCase() === refName(ref).toLowerCase())) refs.push(ref);
     }
+    return refs;
+  };
+  /**
+   * The open PR of the session's branch (Stage 3.5s: begin's, out of it): [its repository, its number]. Refused when
+   * the folder is on no branch, when no PR or more than one has it; a remote on a host gh has no login for is skipped,
+   * and when no other has one that refusal is thrown.
+   */
+  const branchPr = async (found: SessionRemotes, refs: RepoRef[]): Promise<[RepoRef, number]> => {
+    if (!isBranch(found.branch)) refuse("this session's folder is on no branch: say which PR (/watch 12)", "prw_no_pr", 404);
+    // the owners of the session's repositories, per host: a PR whose head is one of them is the branch's
+    const owners = new Set(refs.map((r) => `${refHost(r) ?? GITHUB} ${r.repo.split("/")[0]!}`.toLowerCase()));
+    const hits = new Map<string, [RepoRef, number]>();
+    let skipped: GhError | undefined;
+    for (const r of refs) {
+      let listed: unknown;
+      try { listed = await json(ghArgs.prByBranch(r, found.branch!)); } catch (e) { if (hostRefused(e)) { skipped ??= e; continue; } throw e; }
+      for (const x of arr(listed)) {
+        // (gh's own address of the PR: on the host and repository asked, the number it says)
+        const u = prUrlParts(str(x?.url));
+        if (!u || !sameRef(u, r) || u.number !== Number(x?.number) || !owners.has(`${refHost(r) ?? GITHUB} ${str(x?.headRepositoryOwner?.login)}`.toLowerCase())) continue;
+        const hit: RepoRef = refHost(r) ? { host: refHost(r)!, repo: u.repo } : { repo: u.repo };
+        hits.set(`${refName(hit).toLowerCase()}#${u.number}`, [hit, u.number]);
+      }
+    }
+    if (hits.size === 0 && skipped) throw skipped;
+    if (hits.size === 0) refuse("this branch has no open PR yet: open one first, or say which (/watch 12)", "prw_no_pr", 404);
+    if (hits.size > 1) refuse("this branch has more than one open PR: say which (/watch 12)", "prw_ambiguous", 409);
+    return [...hits.values()][0]!;
+  };
+  async function begin(cid: string, req: { pr?: string; by: "agent" | "user" }, parsed: { host?: string; repo?: string; number: number } | undefined, commit: Commit, tasks: LiveTask[]): Promise<{ watch: PrWatch; created: boolean }> {
+    if (!remotesOf) refuse("PR watch is not ready yet", "prw_unavailable", 503);
+    let found: SessionRemotes;
+    try { found = await remotesOf!(cid); } catch { found = { remotes: [] }; }
+    const refs = refsOf(found);
     if (!refs.length) refuse("this session's folder has no GitHub remote (origin or upstream) on github.com or on a host the server's gh is signed in to", "prw_no_remote", 404);
     let base: RepoRef = refs[0]!, pr: any;
     try {
@@ -971,26 +1022,7 @@ export function createPrWatch(deps: PrWatchDeps) {
         if (!got) refuse(`there is no PR #${parsed.number} in this session's repository`, "prw_no_pr", 404);
         [base, pr] = got!;
       } else {
-        if (!isBranch(found.branch)) refuse("this session's folder is on no branch: say which PR (/watch 12)", "prw_no_pr", 404);
-        // the owners of the session's repositories, per host: a PR whose head is one of them is the branch's
-        const owners = new Set(refs.map((r) => `${refHost(r) ?? GITHUB} ${r.repo.split("/")[0]!}`.toLowerCase()));
-        const hits = new Map<string, [RepoRef, number]>();
-        let skipped: GhError | undefined;
-        for (const r of refs) {
-          let listed: unknown;
-          try { listed = await json(ghArgs.prByBranch(r, found.branch!)); } catch (e) { if (hostRefused(e)) { skipped ??= e; continue; } throw e; }
-          for (const x of arr(listed)) {
-            // (gh's own address of the PR: on the host and repository asked, the number it says)
-            const u = prUrlParts(str(x?.url));
-            if (!u || !sameRef(u, r) || u.number !== Number(x?.number) || !owners.has(`${refHost(r) ?? GITHUB} ${str(x?.headRepositoryOwner?.login)}`.toLowerCase())) continue;
-            const hit: RepoRef = refHost(r) ? { host: refHost(r)!, repo: u.repo } : { repo: u.repo };
-            hits.set(`${refName(hit).toLowerCase()}#${u.number}`, [hit, u.number]);
-          }
-        }
-        if (hits.size === 0 && skipped) throw skipped;
-        if (hits.size === 0) refuse("this branch has no open PR yet: open one first, or say which (/watch 12)", "prw_no_pr", 404);
-        if (hits.size > 1) refuse("this branch has more than one open PR: say which (/watch 12)", "prw_ambiguous", 409);
-        const [r, n] = [...hits.values()][0]!;
+        const [r, n] = await branchPr(found, refs);
         const got = await viewIn([r], n);
         if (!got) refuse(`there is no PR #${n} in ${refName(r)}`, "prw_no_pr", 404);
         [base, pr] = got!;

@@ -1297,6 +1297,15 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect(await code(start(c, "6"))).toBe(`409 prw_session_full {"max":${MAX_PER_SESSION}}`);
     expect(fake.calls.length).toBe(calls1);
     expect((await start(c, "5")).created).toBe(false); // (a PR it watches: that watch, even when full)
+    // (Stage 3.5s) the branch form when full: gh says the branch's PR; one it watches -> that watch; any other -> the cap
+    fake.lists.set(`${repo} feat-x`, [{ number: 5, url: `https://github.com/${repo}/pull/5`, headRepositoryOwner: { login: "o" } }]);
+    expect([(await start(c)).created, (await start(c)).watch.taskId]).toEqual([false, (await of(5))!.taskId]);
+    fake.lists.set(`${repo} feat-x`, [{ number: 6, url: `https://github.com/${repo}/pull/6`, headRepositoryOwner: { login: "o" } }]);
+    expect(await code(start(c))).toBe(`409 prw_session_full {"max":${MAX_PER_SESSION}}`);
+    fake.lists.set(`${repo} feat-x`, [5, 6].map((n) => ({ number: n, url: `https://github.com/${repo}/pull/${n}`, headRepositoryOwner: { login: "o" } })));
+    expect(await code(start(c))).toBe(`409 prw_session_full {"max":${MAX_PER_SESSION}}`); // (not prw_ambiguous)
+    fake.lists.delete(`${repo} feat-x`);
+    expect(await code(start(c))).toBe(`409 prw_session_full {"max":${MAX_PER_SESSION}}`); // (no branch PR: not prw_no_pr)
     // the commit checks again: a start counted at 4 while a 5th watch landed meanwhile is refused there
     expect((await agent.prWatch!.stop(String(c.id), { pr: "5" }, commit(c))).stopped).toBe(true);
     const ghost = { ...(await of(4))!, number: 99, taskId: 999_999 };
@@ -1377,6 +1386,29 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect((await start(cur, String(k))).created).toBe(false); // (a PR it watches: that watch, even when full)
     const next = await session(repo);
     expect(await code(start(next, "1"))).toBe(`409 prw_too_many {"max":${MAX_WATCHES}}`);
+    // (Stage 3.5s) the branch form: the branch's PR a session watches -> that watch; a session that does not -> the cap.
+    // (review) cur under its own cap on a full server (else this is the session's cap again): it gives one place back,
+    // another session takes it
+    if (k === MAX_PER_SESSION) {
+      const [freed] = mine.splice(mine.findIndex((m) => m.c === cur && m.n !== k), 1);
+      expect((await agent.prWatch!.stop(String(freed!.c.id), { pr: String(freed!.n) }, commit(freed!.c))).stopped).toBe(true);
+      const filler = await session(repo);
+      expect((await start(filler, "1")).created).toBe(true);
+      mine.push({ c: filler, n: 1 });
+    }
+    expect((await agent.prWatch!.list(String(cur.id))).filter((w) => w.status === "watching").length).toBeLessThan(MAX_PER_SESSION);
+    expect(await code(start(await session(repo), "1"))).toBe(`409 prw_too_many {"max":${MAX_WATCHES}}`); // (the server full)
+    fake.lists.set(`${repo} feat-x`, [{ number: k, url: `https://github.com/${repo}/pull/${k}`, headRepositoryOwner: { login: "o" } }]);
+    const mineK = (await agent.prWatch!.list(String(cur.id))).find((w) => w.number === k)!;
+    expect([(await start(cur)).created, (await start(cur)).watch.taskId]).toEqual([false, mineK.taskId]);
+    expect(await code(start(next))).toBe(`409 prw_too_many {"max":${MAX_WATCHES}}`);
+    fake.lists.delete(`${repo} feat-x`);
+    // (Stage 3.5s) gh failing on that lookup: the cap, not gh's error (nor its log line)
+    const odd = await session("o/m2-odd"), logged = logs.length;
+    fake.fail.set("o/m2-odd", new GhError("failed", "boom"));
+    expect(await code(start(odd))).toBe(`409 prw_too_many {"max":${MAX_WATCHES}}`);
+    fake.fail.delete("o/m2-odd");
+    expect(logs.slice(logged).filter((l) => l.includes(`session ${odd.id}:`))).toEqual([]);
     // one stopped: a place again
     const last = mine.pop()!;
     expect((await agent.prWatch!.stop(String(last.c.id), { pr: String(last.n) }, commit(last.c))).stopped).toBe(true);
