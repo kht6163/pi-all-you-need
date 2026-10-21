@@ -36,7 +36,10 @@ addEventListener("popstate", () => backStack.onPop());
 // Stage 3.2f: a tool card's own parts:
 // - "toolCard" (n, item, body): fillTool, after it filled a (non-script) tool card: a feature adds what its tool's card
 //   shows beyond the call (memory: Approve / Edit / Reject under a remember call); it checks item.name itself
-const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit", "sessionForget", "sessionClose", "toolCard"]);
+// Stage 3.3i: a user message's own parts:
+// - "userCard" (n, item): fillUser, after it filled a user message's row: a feature adds a mark of its own (PiP: "via
+//   PiP" over a message PiP sent); it checks the item itself
+const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit", "sessionForget", "sessionClose", "toolCard", "userCard"]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
 // fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
@@ -1509,6 +1512,7 @@ function fillUser(n, item) {
     kids.push(meta);
   }
   n.replaceChildren(...kids);
+  App.emit("userCard", n, item);
 }
 App.itemType("user", { fill: fillUser });
 // A note: one quiet line (also every item type nobody registered: its text). A note's own parts (a server note's

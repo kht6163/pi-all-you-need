@@ -1,0 +1,73 @@
+/* ---------- PiP (Stage 3.3i, public/app.d/pip.js): the header button (a dot while PiP works or has an unread answer),
+   the panel - a floating window in the bottom-right corner from 900px (over the Files tile, under the menus and the
+   modals), a bottom sheet over a scrim below - its rows, and "via PiP" over a message PiP sent. State through data-*
+   attributes and classes only (CSP: no inline styles). Existing tokens only, light and dark. ---------- */
+.pip-btn{ position:relative; }
+.pip-btn[hidden]{ display:none; }
+.pip-dot{ position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--accent); display:none; }
+.pip-btn[data-state=unread] .pip-dot{ display:block; }
+.pip-btn[data-state=busy] .pip-dot{ display:block; box-shadow:0 0 0 0 var(--ring); animation:pulse 1.8s var(--ease) infinite; }
+.pip-btn[aria-expanded="true"]{ color:var(--accent); }
+.pip{ position:fixed; z-index:35; right:var(--s-4); bottom:var(--s-4); width:min(400px, calc(100vw - 2 * var(--s-4))); height:min(600px, calc(100vh - 2 * var(--s-6)));
+  display:flex; flex-direction:column; min-height:0; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow); overflow:hidden; }
+.pip[hidden], .pip-scrim[hidden]{ display:none; }
+/* the window keeps clear of the main composer (its Send and Stop) while it shows (body.pip-window, app.d/pip.js): from
+   1200px the chat makes room beside it, as beside the docked Files tile; narrower, or with that tile docked, it sits
+   above the composer (its usual height and a line of the queue bar or a notice) and below the top bar instead */
+.pip[data-form=window]{ bottom:calc(140px + env(safe-area-inset-bottom)); height:min(600px, calc(100vh - var(--topbar) - 140px - var(--s-2))); }
+@media (min-width: 1200px){
+  body.pip-window:not(.files-open) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(400px + var(--s-4) + var(--s-3)); }
+  body.pip-window:not(.files-open) .pip[data-form=window]{ bottom:var(--s-4); height:min(600px, calc(100vh - 2 * var(--s-6))); }
+}
+.pip-scrim{ position:fixed; inset:0; z-index:34; background:var(--scrim); }
+.pip[data-form=sheet]{ left:0; right:0; bottom:0; width:100%; height:min(85vh, 720px); height:min(85dvh, 720px); border-radius:var(--r-xl) var(--r-xl) 0 0; border-bottom:0;
+  padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.pip-head{ display:flex; align-items:center; gap:var(--s-1); flex:none; min-height:44px; padding:0 var(--s-1) 0 var(--s-3); border-bottom:1px solid var(--border); }
+.pip-icon{ width:16px; height:16px; flex:none; color:var(--accent); }
+.pip-title{ margin:0 0 0 var(--s-1); font-size:14px; font-weight:600; white-space:nowrap; }
+.pip-state{ flex:1; min-width:0; font-size:12px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pip-log{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3); font-size:14px; }
+.pip-msg{ display:flex; flex-direction:column; gap:4px; min-width:0; }
+.pip-user{ align-items:flex-end; }
+.pip-bubble{ max-width:88%; padding:8px 12px; border-radius:var(--r-lg); background:var(--surface-2); white-space:pre-wrap; overflow-wrap:anywhere; }
+.pip-user.queued .pip-bubble{ opacity:.7; }
+.pip-mark{ font-size:11px; color:var(--fg-muted); }
+.pip-md{ min-width:0; overflow-wrap:anywhere; line-height:1.5; }
+.pip-md > :first-child{ margin-top:0; }
+.pip-md > :last-child{ margin-bottom:0; }
+.pip-ref{ color:var(--accent); text-decoration:underline; text-underline-offset:2px; border-radius:var(--r-sm); }
+.pip-ref:hover, .pip-ref:focus-visible{ color:var(--fg); }
+.pip-steps, .pip-working, .pip-note{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-muted); min-width:0; overflow-wrap:anywhere; }
+.pip-steps .i, .pip-working .i{ width:14px; height:14px; flex:none; }
+.pip-steps.running .i, .pip-working .i{ color:var(--accent); animation:spin 1s linear infinite; }
+.pip-report{ border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); font-size:13px; min-width:0; }
+.pip-report > summary{ padding:6px var(--s-3); cursor:pointer; color:var(--fg-muted); }
+.pip-report > summary:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; border-radius:var(--r-md); }
+.pip-report-list{ margin:0; padding:0 var(--s-3) var(--s-2); list-style:none; display:flex; flex-direction:column; gap:2px; }
+.pip-report-list li{ display:flex; gap:var(--s-2); align-items:baseline; min-width:0; }
+.pip-report-list .pip-ref{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pip-status{ flex:none; font-size:11px; color:var(--fg-muted); }
+.pip-status.failed{ color:var(--danger); }
+.pip-status.stopped{ color:var(--warning); }
+.pip-report-text{ max-height:240px; overflow:auto; padding:var(--s-2) var(--s-3); border-top:1px solid var(--border); white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.5 var(--font-mono); color:var(--fg-muted); }
+.pip-welcome{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); color:var(--fg-muted); }
+.pip-welcome p{ margin:0; }
+.pip-suggest{ max-width:100%; padding:6px 10px; border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg); font-size:13px; text-align:left; cursor:pointer; }
+.pip-suggest:hover, .pip-suggest:focus-visible{ background:var(--surface-2); }
+.pip-err{ flex:none; padding:var(--s-1) var(--s-3); font-size:12px; color:var(--danger); overflow-wrap:anywhere; }
+.pip-form{ flex:none; display:flex; align-items:flex-end; gap:var(--s-1); padding:var(--s-2); border-top:1px solid var(--border); }
+.pip-text{ flex:1; min-width:0; min-height:36px; max-height:160px; field-sizing:content; resize:none; padding:7px var(--s-2); border:1px solid var(--border); border-radius:var(--r-md);
+  background:var(--surface); color:var(--fg); font:14px/1.45 var(--font-sans); }
+.pip-text:focus-visible{ outline:2px solid var(--accent); outline-offset:-1px; }
+.pip-form .icon-btn{ flex:none; }
+.pip-send:not(:disabled){ color:var(--accent); }
+.pip-send:disabled{ opacity:.5; }
+.pip-form .icon-btn[hidden]{ display:none; }
+/* a message PiP sent to a session (the main log; the schedules mark's looks) */
+.pip-via{ display:inline-flex; align-items:center; gap:4px; align-self:flex-end; font-size:12px; color:var(--fg-muted); }
+.pip-via .i{ width:12px; height:12px; }
+@media (hover: none), (pointer: coarse){
+  .pip-head .icon-btn, .pip-form .icon-btn{ width:40px; height:40px; }
+  .pip-text{ font-size:16px; } /* 16px: no zoom on focus (iOS) */
+}
+@media (prefers-reduced-motion: reduce){ .pip-btn[data-state=busy] .pip-dot, .pip-steps.running .i, .pip-working .i{ animation:none; } }
