@@ -28,7 +28,7 @@
  *
  * Compaction (Stage 3.4m, D109): every summary of PiP's conversation is PiP's own (src/pip-compact.ts, the beforeCompact
  * hook of PIP_TOOL_EXT): written with what sessions said left out, declined (never pi-durable's summary) when it fails;
- * its usage is added to pi.usage once per compaction task (PipDoc.counted).
+ * its usage is added to pi.usage once per compaction task and cut (PipDoc.counted, Stage 3.5q).
  *
  * Every tool masks its own output (piayn's afterTool masking hook is in the piayn extension, which PiP does not select);
  * session text is fenced as data between <session-output> tags (unfence), titles are quoted on one line.
@@ -104,8 +104,9 @@ export type PipState = {
   courier?: number;
   /** Absent until PiP's first look or take (the doc's version stays 1: an absent field is empty limits). */
   limits?: PipLimits;
-  /** Compaction tasks whose summary usage was added to pi.usage (Stage 3.4m, src/pip-compact.ts countOnce). */
-  counted?: number[];
+  /** Summaries whose usage was added to pi.usage (Stage 3.4m, src/pip-compact.ts countOnce): `<task>:<firstKept>` keys
+   * (Stage 3.5q); a bare task id is one kept before 3.5q (that task counted once). */
+  counted?: (number | string)[];
 };
 export const PipDoc = defineDoc<PipState>({
   kind: "piayn.pip",
@@ -909,10 +910,11 @@ export function createPip(deps: PipDeps) {
 
   const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
   const ownTools = [sessionsTool, readTool, startTool, sendTool, followTool, stopTool, archiveTool, scheduleTool];
-  // ---- PiP's own compaction summary (Stage 3.4m, src/pip-compact.ts): its usage counted once per compaction task ----
-  const countSummary = (conversationId: unknown, taskId: number, made: Made, context: any): Promise<void> => deps.harness().commit(async (tx: any) => {
+  // ---- PiP's own compaction summary (Stage 3.4m, src/pip-compact.ts): its usage counted once per compaction task and
+  // cut (Stage 3.5q) ----
+  const countSummary = (conversationId: unknown, key: string, made: Made, context: any): Promise<void> => deps.harness().commit(async (tx: any) => {
     const state: PipState = await tx.doc(PipDoc, conversationId);
-    countOnce(state, (await tx.doc(UsageDoc, conversationId)).models, taskId, made);
+    countOnce(state, (await tx.doc(UsageDoc, conversationId)).models, key, made);
   }, context);
   const compaction = createPipCompaction({ log: (line) => deps.log(line), now, ownTools: new Set(ownTools.map((t: any) => String(t.name))), count: countSummary });
   /** PiP's tools and sections, selected only by PiP's conversation (its agent: extensions [toolExtension]). */

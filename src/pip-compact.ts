@@ -16,8 +16,8 @@
  * (no paid retry after every answer while the model is down); a manual or overflow one always tries.
  *
  * The summary is kept in the compaction task's memo (a restart before the summary is placed asks the model once), and
- * its usage is added to PiP's pi.usage once per task (deps.count, src/pip.ts: PipDoc.counted), as pi-durable counts its
- * own summaries. Imports pi-durable, ./fence.ts and ./mask.ts only (src/pip.ts imports this file).
+ * its usage is added to PiP's pi.usage once per task and cut (deps.count with the key `<task>:<firstKept>`, as the memo is
+ * named; src/pip.ts: PipDoc.counted), as pi-durable counts its own summaries. Imports pi-durable, ./fence.ts and ./mask.ts only (src/pip.ts imports this file).
  */
 import { AgentDoc, DEFAULT_COMPACTION_POLICY, ProviderDoc } from "@earendil-works/pi-durable";
 import { clip, unfence } from "./fence.ts";
@@ -32,7 +32,7 @@ export const RESULT_CHARS = 600;
 export const ARGUMENTS_CHARS = 400;
 /** Failed summaries whose reason is kept (by compaction task). */
 export const FAILURES = 20;
-/** Compaction tasks whose summary cost was counted, remembered in PipDoc.counted. */
+/** Summaries whose cost was counted (`<task>:<firstKept>` keys, Stage 3.5q), remembered in PipDoc.counted. */
 export const COUNTED = 50;
 /** After a failure, threshold compactions wait this long before PiP's model is asked again. */
 export const RETRY_AFTER_MS = 30 * 60_000;
@@ -144,14 +144,16 @@ export function plainUsage(u: any): Counts {
 }
 
 /**
- * Inside a commit (src/pip.ts): adds a summary's usage to PiP's pi.usage `models` once for compaction `taskId`
- * (`state.counted` remembers the newest COUNTED tasks). Whether it was added. A new key is defined, not assigned (a
- * model id may be "__proto__").
+ * Inside a commit (src/pip.ts): adds a summary's usage to PiP's pi.usage `models` once for `key` (Stage 3.5q, D121:
+ * `<task>:<firstKept>`, `…:failed` for a failed summary's cost: a task that summarizes again at a later cut makes a second
+ * paid call, counted too). `state.counted` remembers the newest COUNTED keys; a bare task id kept before 3.5q still counts
+ * that whole task once. Whether it was added. A new key is defined, not assigned (a model id may be "__proto__").
  */
-export function countOnce(state: { counted?: number[] }, models: Record<string, any>, taskId: number, made: Made): boolean {
-  const counted = Array.isArray(state.counted) ? state.counted.filter((x) => typeof x === "number") : [];
-  if (counted.includes(taskId)) return false;
-  state.counted = [...counted, taskId].slice(-COUNTED);
+export function countOnce(state: { counted?: (number | string)[] }, models: Record<string, any>, key: string, made: Made): boolean {
+  const counted = Array.isArray(state.counted) ? state.counted.filter((x) => (typeof x === "number" && Number.isFinite(x)) || typeof x === "string") : [];
+  const task = Number(key.split(":")[0]);
+  if (counted.includes(key) || counted.includes(task)) return false;
+  state.counted = [...counted, key].slice(-COUNTED);
   const u = plainUsage(made.usage);
   const total = Object.hasOwn(models, made.model) ? models[made.model] : undefined;
   if (total === undefined || total === null || typeof total !== "object") {
@@ -176,8 +178,8 @@ export type PipCompactionDeps = {
   now: () => number;
   /** PiP's own tools (src/pip.ts): their results are kept in the source (fences left out); others' are not. */
   ownTools: ReadonlySet<string>;
-  /** Adds a summary's usage to PiP's pi.usage once for its compaction task (src/pip.ts, countOnce in a commit). */
-  count: (conversationId: unknown, taskId: number, made: Made, context: any) => Promise<void>;
+  /** Adds a summary's usage to PiP's pi.usage once for `key` (`<task>:<firstKept>`; src/pip.ts, countOnce in a commit). */
+  count: (conversationId: unknown, key: string, made: Made, context: any) => Promise<void>;
 };
 /** A failed summary: its compaction task, why, when, and whose conversation (a deleted PiP's does not pass to the next). */
 export type CompactFailure = { taskId: number; error: string; at: number; conversationId: string };
@@ -198,6 +200,8 @@ export function createPipCompaction(deps: PipCompactionDeps) {
     // keyed by the cut: a select phase run again (a restart, a thrown place) may pick a later cut, and an old summary
     // placed with the new firstKept would drop the entries between the two cuts unsummarized; the same cut reuses it
     const memoName = `${SUMMARY_MEMO}:${String(compaction.firstKept)}`;
+    // counted by the same cut (Stage 3.5q, D121): a summary written again at a later cut is a second paid call
+    const countKey = `${taskId}:${String(compaction.firstKept)}`;
     let made = await api.memo(memoName, ctx) as Made | undefined;
     if (made === undefined) {
       const ref = (await api.snapshot(AgentDoc, id, ctx).catch(() => undefined))?.model;
@@ -223,14 +227,14 @@ export function createPipCompaction(deps: PipCompactionDeps) {
       const key = `${String(message?.provider ?? ref.provider)}/${String(message?.model ?? ref.modelId)}`;
       if (summary === undefined) {
         // what it cost counts, as a failed summary of pi-durable's does
-        await deps.count(id, taskId, { summary: "", model: key, usage: plainUsage(message?.usage) }, ctx);
+        await deps.count(id, `${countKey}:failed`, { summary: "", model: key, usage: plainUsage(message?.usage) }, ctx);
         throw new Error(`PiP's summary failed: ${message?.errorMessage ?? (message?.stopReason === "length" ? "it ran out of room" : String(message?.stopReason ?? "no answer"))}`);
       }
       // placed between <summary> tags by pi-durable, and read back as PiP's notes: neither fence may end early
       const text = unfence(unfence(clip(maskAll(summary), SUMMARY_CHARS), "summary"), FENCE);
       made = await api.memo(memoName, { summary: text, model: key, usage: plainUsage(message?.usage) }, ctx) as Made;
     }
-    await deps.count(id, taskId, made, ctx);
+    await deps.count(id, countKey, made, ctx);
     return made.summary;
   };
 

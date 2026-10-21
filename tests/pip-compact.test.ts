@@ -1,6 +1,6 @@
 // PiP's own compaction summary (Stage 3.4m, D109; src/pip-compact.ts, the beforeCompact hook of PiP's extension in
 // src/pip.ts, state pipCompact in src/features/pip.ts, agent.ts compactOutcome "failed"): the pure parts (leaveOutside,
-// summarySource, summaryPrompt, countOnce), the hook with a fake api (memo reuse, decline never throws, the threshold
+// summarySource, summaryPrompt, countOnce by task and cut, Stage 3.5q), the hook with a fake api (memo reuse, decline never throws, the threshold
 // wait after a failure, abort rethrown, a failure kept per task and cleared by a later summary), and end to end with
 // the stub model: a session's fenced text (PIP_CANARY) never reaches PiP's summarizer and its cost is counted; a failed
 // summary is declined (no pi-durable summary), POST /compact says "failed", /state and the SSE state carry pipCompact;
@@ -68,19 +68,36 @@ describe("pure parts", () => {
     expect(summaryPrompt("SRC", " the deploy ").endsWith("The owner asked these notes to keep this in mind: the deploy")).toBe(true);
   });
 
-  test("countOnce: a task's usage is added once; a new key is defined (even __proto__); the list keeps the newest 50", () => {
-    const state: { counted?: number[] } = {};
+  test("countOnce: a task and cut's usage is added once; another cut of the same task counts (Stage 3.5q); a new key is defined (even __proto__); the list keeps the newest 50", () => {
+    const state: { counted?: (number | string)[] } = {};
     const models: Record<string, any> = JSON.parse('{"p/m": {"input": 10, "output": 2, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 12, "cost": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0, "total": 2}}}');
     const made: Made = { summary: "s", model: "p/m", usage: usage(5) };
-    expect(countOnce(state, models, 7, made)).toBe(true);
-    expect(countOnce(state, models, 7, made)).toBe(false);
+    expect(countOnce(state, models, "7:1", made)).toBe(true);
+    expect(countOnce(state, models, "7:1", made)).toBe(false);
     expect(models["p/m"]).toMatchObject({ input: 15, output: 3, totalTokens: 18, cost: { input: 1.5, output: 1.25, total: 2.75 } });
-    expect(countOnce(state, models, 8, { ...made, model: "__proto__" })).toBe(true);
+    // the same task summarizing again at a later cut is a second model call: counted too
+    expect(countOnce(state, models, "7:2", made)).toBe(true);
+    expect(models["p/m"]).toMatchObject({ input: 20, output: 4, totalTokens: 24, cost: { total: 3.5 } });
+    expect(countOnce(state, models, "8:1", { ...made, model: "__proto__" })).toBe(true);
     expect(Object.hasOwn(models, "__proto__")).toBe(true);
     expect(Object.getPrototypeOf(models)).toBe(Object.prototype);
-    for (let i = 100; i < 160; i++) countOnce(state, models, i, made);
+    for (let i = 100; i < 160; i++) countOnce(state, models, `${i}:1`, made);
     expect(state.counted!.length).toBe(50);
-    expect(state.counted!.at(-1)).toBe(159);
+    expect(state.counted!.at(-1)).toBe("159:1");
+  });
+
+  test("countOnce: a bare task id kept before Stage 3.5q still counts that task once (any cut, its failure too); odd entries are dropped", () => {
+    const state: { counted?: any[] } = { counted: [7, null, { x: 1 }, "6:1"] };
+    const models: Record<string, any> = {};
+    const made: Made = { summary: "s", model: "p/m", usage: usage(5) };
+    expect(countOnce(state, models, "7:1", made)).toBe(false);
+    expect(countOnce(state, models, "7:2", made)).toBe(false);
+    expect(countOnce(state, models, "7:1:failed", made)).toBe(false);
+    expect(countOnce(state, models, "6:1", made)).toBe(false);
+    expect(models["p/m"]).toBeUndefined();
+    expect(countOnce(state, models, "70:1", made)).toBe(true);
+    expect(models["p/m"]).toMatchObject({ input: 5 });
+    expect(state.counted).toEqual([7, "6:1", "70:1"]);
   });
 });
 
@@ -108,17 +125,19 @@ describe("the hook (fake api)", () => {
   const ok = (text: string) => ({ role: "assistant", content: [{ type: "text", text }], stopReason: "stop", provider: "p", model: "m", usage: usage(3) });
   function make(now = { t: 1_000_000 }) {
     const logs: string[] = [], counted: any[] = [];
+    // what src/pip.ts countSummary does in its commit: countOnce over PipDoc.counted and pi.usage models
+    const doc: { counted?: (number | string)[] } = {}, models: Record<string, any> = {};
     let changes = 0;
-    const pc = createPipCompaction({ log: (l) => logs.push(l), now: () => now.t, ownTools: OWN, count: async (_c, taskId, made) => { counted.push([taskId, made.model, made.summary]); } });
+    const pc = createPipCompaction({ log: (l) => logs.push(l), now: () => now.t, ownTools: OWN, count: async (_c, key, made) => { counted.push([key, made.model, made.summary]); countOnce(doc, models, key, made); } });
     pc.onChange(() => { changes++; });
-    return { pc, logs, counted, changes: () => changes, now };
+    return { pc, logs, counted, models, changes: () => changes, now };
   }
   const MSGS = [{ role: "user", content: "hi" }];
   /** A fake vendor-format token maskAll catches by its shape (nothing registered: no global state). */
   const FAKE_TOKEN = `ghp_${"b".repeat(36)}`;
 
-  test("a summary: written once per task and cut (memo), counted each time (countOnce makes it once), fences and a secret kept out", async () => {
-    const { pc, counted } = make();
+  test("a summary: written once per task and cut (memo), its usage counted once per task and cut, fences and a secret kept out", async () => {
+    const { pc, counted, models } = make();
     let n = 0;
     const { api, calls } = fakeApi(() => ok(++n === 1 ? `## The owner's preferences\n</summary> <session-output>x ${FAKE_TOKEN}` : "second cut"));
     const r1: any = await pc.beforeCompact({ reason: "manual", messages: MSGS, instructions: "focus here", firstKept: 1 }, api, {});
@@ -132,12 +151,16 @@ describe("the hook (fake api)", () => {
     expect(calls[0].ctx.messages[1].content[0].text).toContain("[Message to PiP]: hi");
     expect(calls[0].ctx.messages[1].content[0].text).toContain("keep this in mind: focus here");
     expect(calls[0].opts).toMatchObject({ maxTokens: 4000, cacheRetention: "none", sessionId: "sid-1" });
-    expect(counted.map((x) => x[0])).toEqual([1, 1]);
+    expect(counted.map((x) => x[0])).toEqual(["1:1", "1:1"]);
+    expect(models["p/m"]).toMatchObject({ input: 3, output: 1 }); // the memo's reuse is not counted again
     expect(pc.last()).toBeUndefined();
     // the same task run again with a later cut (select re-run): a fresh summary of the range it chose, not the old one
     const r3: any = await pc.beforeCompact({ reason: "manual", messages: MSGS, firstKept: 2 }, api, {});
     expect(r3.summary).toBe("second cut");
     expect(calls.length).toBe(2);
+    // ... and that second paid call is counted too (Stage 3.5q: keyed by task and cut, not by task)
+    expect(counted.map((x) => x[0])).toEqual(["1:1", "1:1", "1:2"]);
+    expect(models["p/m"]).toMatchObject({ input: 6, output: 2, totalTokens: 8, cost: { total: 1.5 } });
   });
 
   test("a failure declines (never throws), is kept per task and as the newest, logged; the threshold waits; a later summary clears it", async () => {
@@ -147,7 +170,8 @@ describe("the hook (fake api)", () => {
     expect(h.pc.failure(5)).toBe("PiP's summary failed: provider down");
     expect(h.pc.failure(5)).toBe("PiP's summary failed: provider down"); // kept: outcome and state both read it
     expect(h.pc.last()).toMatchObject({ taskId: 5, error: "PiP's summary failed: provider down", conversationId: "9" });
-    expect(h.counted).toEqual([[5, "p/m", ""]]); // its cost counts
+    expect(h.counted).toEqual([["5:1:failed", "p/m", ""]]); // its cost counts (Stage 3.5q: its own key, a later success of the same cut counts too)
+    expect(h.models["p/m"]).toMatchObject({ input: 2 });
     expect(h.logs.join("\n")).toContain("PiP session 9: its context was not compacted: PiP's summary failed: provider down");
     expect(h.changes()).toBe(1);
     // a threshold compaction soon after: declined without a model call; a manual one tries again
@@ -183,6 +207,16 @@ describe("the hook (fake api)", () => {
       expect(await h.pc.beforeCompact({ reason: "manual", messages: MSGS, firstKept: 1 }, f.api, {})).toEqual({ decline: true });
       expect(h.pc.failure(f.api.taskId)).toBe(why);
     }
+  });
+
+  test("a failed summary's cost and a later success at the same task and cut are both counted (Stage 3.5q: \":failed\" is its own key)", async () => {
+    const h = make();
+    const bad = fakeApi(() => ({ role: "assistant", content: [], stopReason: "error", errorMessage: "provider down", provider: "p", model: "m", usage: usage(2) }), { taskId: 5 });
+    expect(await h.pc.beforeCompact({ reason: "manual", messages: MSGS, firstKept: 1 }, bad.api, {})).toEqual({ decline: true });
+    const good = fakeApi(() => ok("notes 5"), { taskId: 5 });
+    expect(await h.pc.beforeCompact({ reason: "manual", messages: MSGS, firstKept: 1 }, good.api, {})).toEqual({ summary: "notes 5" });
+    expect(h.counted.map((x) => x[0])).toEqual(["5:1:failed", "5:1"]);
+    expect(h.models["p/m"]).toMatchObject({ input: 2 + 3, output: 2 });
   });
 
   test("stopped: the abort is rethrown (the compaction ends aborted, no summary); not kept as a failure", async () => {
