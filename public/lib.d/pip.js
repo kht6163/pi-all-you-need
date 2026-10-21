@@ -3,7 +3,8 @@
 // docs/aux-streams.md); the panel draws its own short view of PiP's state, not the main log: pipRows folds the state's
 // items into user bubbles, answers, one "steps" line per run of tool calls, PiP's report batches, notes and a working
 // row (thinking left out, the last PIP_ROWS rows). pipRefs finds the session references (#12, [title](#12)) in PiP's
-// text, which the panel turns into links; pipUnread says when the header button shows a dot; pipShortcut is Alt+A.
+// text, which the panel turns into links; pipUnread says when the header button shows a dot; pipShortcut is Alt+A;
+// PIP_SIZE / pipSizeRead / pipSizeStep / pipSizeKey are the window's stepped size (Stage 3.4n).
 "use strict";
 (function (root) {
   const api = root.PiaynLib;
@@ -107,8 +108,42 @@
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || env.altGraph || (env.mac && env.typing)) return false;
     return String(e.code || "") === "KeyA";
   }
+  // ---- the window's size (Stage 3.4n, D110): stepped, so CSS can follow it (data-pip-w / data-pip-h on <body>, one
+  // custom property per step in css.d/pip.css: no inline style under the CSP); remembered per browser.
+  /** The steps: width 320..720 px and height 360..960 px, 40 px apart; `def` = today's 400 x 600. */
+  const PIP_SIZE = Object.freeze({ w: Object.freeze({ min: 320, step: 40, steps: 11, def: 2 }), h: Object.freeze({ min: 360, step: 40, steps: 16, def: 6 }) });
+  const pipSizeAxis = (axis, v) => {
+    const a = PIP_SIZE[axis];
+    return Number.isInteger(v) ? Math.max(0, Math.min(a.steps - 1, v)) : a.def;
+  };
+  /** The stored size (localStorage piayn.pip.size, `{"w":k,"h":k}`) read safely: integers clamped, anything else the default. */
+  function pipSizeRead(raw) {
+    let v = null;
+    try { v = typeof raw === "string" ? JSON.parse(raw) : null; } catch { v = null; }
+    const o = v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    return { w: pipSizeAxis("w", o.w), h: pipSizeAxis("h", o.h) };
+  }
+  /** The step nearest to `px` on an axis ("w" or "h"), clamped to its ends; not a number: the default step. */
+  function pipSizeStep(axis, px) {
+    const a = PIP_SIZE[axis];
+    if (typeof px !== "number" || !Number.isFinite(px)) return a.def;
+    return Math.max(0, Math.min(a.steps - 1, Math.round((px - a.min) / a.step)));
+  }
+  /**
+   * A key on the grip (the window's top-left corner, anchored bottom-right): ArrowLeft / ArrowRight one width step wider
+   * / narrower, ArrowUp / ArrowDown taller / shorter (the new `{ w, h }`, the same at an end), Home "reset"; anything
+   * else (another key, a modifier, IME composition) null.
+   */
+  function pipSizeKey(e, cur) {
+    if (!e || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
+    if (e.key === "Home") return "reset";
+    const c = { w: pipSizeAxis("w", cur && cur.w), h: pipSizeAxis("h", cur && cur.h) };
+    const d = { ArrowLeft: ["w", 1], ArrowRight: ["w", -1], ArrowUp: ["h", 1], ArrowDown: ["h", -1] }[e.key];
+    if (!d) return null;
+    return { ...c, [d[0]]: pipSizeAxis(d[0], c[d[0]] + d[1]) };
+  }
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
   api.registerErrors({ pip_off: "err.pip_off" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut });
+  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -2,6 +2,38 @@
    the panel - a floating window in the bottom-right corner from 900px (over the Files tile, under the menus and the
    modals), a bottom sheet over a scrim below - its rows, and "via PiP" over a message PiP sent. State through data-*
    attributes and classes only (CSP: no inline styles). Existing tokens only, light and dark. ---------- */
+/* the window's size (Stage 3.4n, D110): <body>'s data-pip-w / data-pip-h (app.d/pip.js, steps of lib.d PIP_SIZE; none
+   at the default 400 x 600) give --pip-w / --pip-h; --pip-max keeps the window inside the screen and, from 1200px, 800px
+   for the sidebar and the main column. The sheet never takes them. */
+:root{ --pip-max:calc(100vw - 2 * var(--s-4)); }
+@media (min-width: 1200px){ :root{ --pip-max:max(320px, calc(100vw - 800px)); } }
+body[data-pip-w="0"]{ --pip-w:320px; }
+body[data-pip-w="1"]{ --pip-w:360px; }
+body[data-pip-w="2"]{ --pip-w:400px; }
+body[data-pip-w="3"]{ --pip-w:440px; }
+body[data-pip-w="4"]{ --pip-w:480px; }
+body[data-pip-w="5"]{ --pip-w:520px; }
+body[data-pip-w="6"]{ --pip-w:560px; }
+body[data-pip-w="7"]{ --pip-w:600px; }
+body[data-pip-w="8"]{ --pip-w:640px; }
+body[data-pip-w="9"]{ --pip-w:680px; }
+body[data-pip-w="10"]{ --pip-w:720px; }
+body[data-pip-h="0"]{ --pip-h:360px; }
+body[data-pip-h="1"]{ --pip-h:400px; }
+body[data-pip-h="2"]{ --pip-h:440px; }
+body[data-pip-h="3"]{ --pip-h:480px; }
+body[data-pip-h="4"]{ --pip-h:520px; }
+body[data-pip-h="5"]{ --pip-h:560px; }
+body[data-pip-h="6"]{ --pip-h:600px; }
+body[data-pip-h="7"]{ --pip-h:640px; }
+body[data-pip-h="8"]{ --pip-h:680px; }
+body[data-pip-h="9"]{ --pip-h:720px; }
+body[data-pip-h="10"]{ --pip-h:760px; }
+body[data-pip-h="11"]{ --pip-h:800px; }
+body[data-pip-h="12"]{ --pip-h:840px; }
+body[data-pip-h="13"]{ --pip-h:880px; }
+body[data-pip-h="14"]{ --pip-h:920px; }
+body[data-pip-h="15"]{ --pip-h:960px; }
 .pip-btn{ position:relative; }
 .pip-btn[hidden]{ display:none; }
 .pip-dot{ position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--accent); display:none; }
@@ -14,11 +46,26 @@
 /* the window keeps clear of the main composer (its Send and Stop) while it shows (body.pip-window, app.d/pip.js): from
    1200px the chat makes room beside it, as beside the docked Files tile; narrower, or with that tile docked, it sits
    above the composer (its usual height and a line of the queue bar or a notice) and below the top bar instead */
-.pip[data-form=window]{ bottom:calc(140px + env(safe-area-inset-bottom)); height:min(600px, calc(100vh - var(--topbar) - 140px - var(--s-2))); }
+.pip[data-form=window]{ bottom:calc(140px + env(safe-area-inset-bottom)); width:min(var(--pip-w, 400px), var(--pip-max));
+  height:min(var(--pip-h, 600px), calc(100vh - var(--topbar) - 140px - var(--s-2))); }
+/* an empty session's composer sits higher (app.css :root[data-view=empty] .composer-wrap: max(18vh, --s-6) under it
+   instead of --s-4): the window rises by the same amount (Stage 3.4n). From 1200px without the Files tile the rule
+   below (more specific) keeps the window in its own column at the bottom instead. */
+:root[data-view=empty] .pip[data-form=window]{ bottom:calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom));
+  height:min(var(--pip-h, 600px), calc(100vh - var(--topbar) - 140px + var(--s-4) - max(18vh, var(--s-6)) - var(--s-2))); }
 @media (min-width: 1200px){
-  body.pip-window:not(.files-open) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(400px + var(--s-4) + var(--s-3)); }
-  body.pip-window:not(.files-open) .pip[data-form=window]{ bottom:var(--s-4); height:min(600px, calc(100vh - 2 * var(--s-6))); }
+  body.pip-window:not(.files-open) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-w, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }
+  body.pip-window:not(.files-open) .pip[data-form=window]{ bottom:var(--s-4); height:min(var(--pip-h, 600px), calc(100vh - 2 * var(--s-6))); }
 }
+/* the grip in the window's top-left corner (drag or arrow keys; app.d/pip.js): two short diagonal strokes inside the
+   corner, clear of the rounded edge; the window's head starts after it */
+.pip-grip{ position:absolute; z-index:1; top:0; left:0; width:16px; height:16px; padding:0; border:0; border-radius:var(--r-lg) 0 var(--r-sm) 0; cursor:nwse-resize; touch-action:none;
+  background:linear-gradient(135deg, transparent 0 24%, var(--fg-muted) 24% 31%, transparent 31% 39%, var(--fg-muted) 39% 46%, transparent 46%); opacity:.6; }
+.pip-grip:hover, .pip-grip:focus-visible{ opacity:1; }
+.pip-grip:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.pip[data-form=window] .pip-head{ padding-left:var(--s-5); }
+.pip[data-form=sheet] .pip-grip{ display:none; }
+body.pip-resizing{ cursor:nwse-resize; user-select:none; -webkit-user-select:none; }
 .pip-scrim{ position:fixed; inset:0; z-index:34; background:var(--scrim); }
 .pip[data-form=sheet]{ left:0; right:0; bottom:0; width:100%; height:min(85vh, 720px); height:min(85dvh, 720px); border-radius:var(--r-xl) var(--r-xl) 0 0; border-bottom:0;
   padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
@@ -68,6 +115,7 @@
 .pip-via .i{ width:12px; height:12px; }
 @media (hover: none), (pointer: coarse){
   .pip-head .icon-btn, .pip-form .icon-btn{ width:40px; height:40px; }
+  .pip-grip{ width:20px; height:20px; }
   .pip-text{ font-size:16px; } /* 16px: no zoom on focus (iOS) */
 }
 @media (prefers-reduced-motion: reduce){ .pip-btn[data-state=busy] .pip-dot, .pip-steps.running .i, .pip-working .i{ animation:none; } }

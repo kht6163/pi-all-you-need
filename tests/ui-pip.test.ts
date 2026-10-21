@@ -3,7 +3,9 @@
 // app.d/pip.js: its registrations (orders ending in 4, track 3.3-pip: hooks, the "pip" overlay, the stream handlers, the
 // aux stream kind, /pip), the userCard hook in fillUser (Stage 3.3i: its one emit), the rows and the "via PiP" mark
 // rendered on a fake DOM, the isolation from the main view (no render / fillItem / attachSse / EventSource of its own),
-// Esc and drops kept in the panel, CSS and CSP. Browser-less (tests/e2e.d/pip.ts drives the panel in Chrome).
+// Esc and drops kept in the panel, CSS and CSP; the window's stepped size (Stage 3.4n, D110: PIP_SIZE, pipSizeRead,
+// pipSizeStep, pipSizeKey, the grip, data-pip-w / data-pip-h and their CSS steps). Browser-less (tests/e2e.d/pip.ts
+// drives the panel in Chrome).
 // Run: bun test tests/ui-pip.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
@@ -107,6 +109,36 @@ describe("lib.d/pip.js", () => {
     expect(cmd).toMatchObject({ name: "pip", args: true });
     expect(cmd.session).toBeFalsy(); // (works with no session open)
   });
+
+  test("the window's size (Stage 3.4n): steps 320..720 x 360..960 by 40; read safely, the px's nearest step, the grip's keys", () => {
+    expect(UI.PIP_SIZE).toEqual({ w: { min: 320, step: 40, steps: 11, def: 2 }, h: { min: 360, step: 40, steps: 16, def: 6 } });
+    const px = (axis: "w" | "h", k: number) => UI.PIP_SIZE[axis].min + k * UI.PIP_SIZE[axis].step;
+    expect([px("w", UI.PIP_SIZE.w.def), px("h", UI.PIP_SIZE.h.def), px("w", 10), px("h", 15)]).toEqual([400, 600, 720, 960]); // (the default: today's 400 x 600)
+    // read: integers clamped per axis; bad JSON, floats, strings, arrays, null: that axis's default
+    const def = { w: 2, h: 6 };
+    expect(UI.pipSizeRead('{"w":7,"h":9}')).toEqual({ w: 7, h: 9 });
+    expect(UI.pipSizeRead('{"w":99,"h":-3}')).toEqual({ w: 10, h: 0 });
+    expect(UI.pipSizeRead('{"w":3.5,"h":"4"}')).toEqual(def);
+    expect(UI.pipSizeRead('{"w":0}')).toEqual({ w: 0, h: 6 });
+    for (const bad of [null, undefined, "", "{", "[1,2]", "null", "7", '"x"', 5]) expect([bad, UI.pipSizeRead(bad)]).toEqual([bad, def]);
+    // the nearest step, clamped at both ends; not a number: the default
+    expect([UI.pipSizeStep("w", 400), UI.pipSizeStep("w", 600), UI.pipSizeStep("w", 619), UI.pipSizeStep("w", 621)]).toEqual([2, 7, 7, 8]);
+    expect([UI.pipSizeStep("w", 0), UI.pipSizeStep("w", 5000), UI.pipSizeStep("h", -1e9), UI.pipSizeStep("h", 1e9)]).toEqual([0, 10, 0, 15]);
+    expect([UI.pipSizeStep("w", NaN), UI.pipSizeStep("h", Infinity), UI.pipSizeStep("h", "600")]).toEqual([2, 6, 6]);
+    // keys: left / right = wider / narrower, up / down = taller / shorter (the same at an end), Home resets
+    const key = (k: string, o: object = {}) => ({ key: k, ...o });
+    expect(UI.pipSizeKey(key("ArrowLeft"), { w: 2, h: 6 })).toEqual({ w: 3, h: 6 });
+    expect(UI.pipSizeKey(key("ArrowRight"), { w: 2, h: 6 })).toEqual({ w: 1, h: 6 });
+    expect(UI.pipSizeKey(key("ArrowUp"), { w: 2, h: 6 })).toEqual({ w: 2, h: 7 });
+    expect(UI.pipSizeKey(key("ArrowDown"), { w: 2, h: 6 })).toEqual({ w: 2, h: 5 });
+    expect([UI.pipSizeKey(key("ArrowLeft"), { w: 10, h: 0 }), UI.pipSizeKey(key("ArrowDown"), { w: 10, h: 0 })]).toEqual([{ w: 10, h: 0 }, { w: 10, h: 0 }]);
+    expect(UI.pipSizeKey(key("ArrowRight"), { w: 0, h: 15 })).toEqual({ w: 0, h: 15 });
+    expect(UI.pipSizeKey(key("ArrowUp"), null)).toEqual({ w: 2, h: 7 }); // (a bad current size: from the default)
+    expect(UI.pipSizeKey(key("Home"), { w: 9, h: 9 })).toBe("reset");
+    for (const e of [key("End"), key("a"), key("ArrowLeft", { altKey: true }), key("ArrowLeft", { ctrlKey: true }), key("ArrowUp", { metaKey: true }), key("ArrowUp", { shiftKey: true }), key("Home", { isComposing: true }), key("ArrowUp", { keyCode: 229 }), null]) {
+      expect([e, UI.pipSizeKey(e, { w: 2, h: 6 })]).toEqual([e, null]);
+    }
+  });
 });
 
 describe("the page", () => {
@@ -185,6 +217,40 @@ describe("the page", () => {
     expect(frag).toContain('if ($("app").hidden || $("app").inert || pk || e.defaultPrevented || !pipNow.enabled) return;');
   });
 
+  test("the window's size (Stage 3.4n): a grip in the panel, <body>'s data-* only, remembered through pipGet / pipPut", () => {
+    const build = fnBody(frag, "pipBuild");
+    expect(build).toContain('const grip = el("button", "pip-grip");');
+    expect(build).toContain('grip.type = "button";');
+    for (const ev of ['"pointerdown", pipGripDown', '"pointermove", pipGripMove', '"keydown", pipGripKey', '"dblclick", pipGripReset']) expect(build).toContain(`grip.addEventListener(${ev})`);
+    expect(build).toContain('for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(type, pipGripStop);');
+    expect(fnBody(frag, "pipTexts")).toContain('label(d.grip, "pip.resize");'); // (again on a language switch: relocalize 284)
+    // the size lives on <body> (ready before the first open), from the load on; none at the default
+    expect(frag).toMatch(/^let pipSize = pipSizeRead\(pipGet\("local", "piayn\.pip\.size"\)\);$/m);
+    expect(frag).toMatch(/^pipApplySize\(\);$/m);
+    const apply = fnBody(frag, "pipApplySize");
+    expect(apply).toContain("const b = document.body.dataset;");
+    expect(apply).toContain("delete b.pipW;");
+    expect(apply).toContain("delete b.pipH;");
+    // stored only through the try/catch wrappers (a private window or blocked storage: works, not remembered)
+    const save = fnBody(frag, "pipSaveSize");
+    expect(save).toContain('pipPut("local", "piayn.pip.size", def ? null :');
+    for (const fn of ["pipSaveSize", "pipApplySize", "pipGripDown", "pipGripMove", "pipGripStop", "pipGripKey", "pipGripReset"]) expect([fn, /localStorage|sessionStorage|\.style\b|getBoundingClientRect/.test(fnBody(frag, fn))]).toEqual([fn, false]);
+    // a drag starts from the step's px (not the drawn rect, which --pip-max may clamp); left / up = wider / taller
+    expect(fnBody(frag, "pipGripDown")).toContain("w: PIP_SIZE.w.min + pipSize.w * PIP_SIZE.w.step, h: PIP_SIZE.h.min + pipSize.h * PIP_SIZE.h.step");
+    expect(fnBody(frag, "pipGripDown")).toContain("if (e.button !== 0 || !pipShown || pipShown.sheet) return;");
+    expect(fnBody(frag, "pipGripMove")).toContain('pipSizeStep("w", pipDrag.w + (pipDrag.x - e.clientX))');
+    expect(fnBody(frag, "pipGripMove")).not.toContain("buttons"); // (pointer capture marks the drag; CDP moves carry no buttons)
+    // it ends on a resize and when the panel closes (body.pip-resizing never stays); saved only when it moved
+    expect(frag).toMatch(/^addEventListener\("resize", pipGripStop\);$/m);
+    expect(fnBody(frag, "closePip")).toContain("pipGripStop();");
+    expect(fnBody(frag, "pipGripStop")).toContain('document.body.classList.remove("pip-resizing");');
+    expect(fnBody(frag, "pipGripStop")).toContain("if (moved) pipSaveSize();");
+    // the keys: Esc is not taken (it goes on to the panel's own handler and closes it)
+    const key = fnBody(frag, "pipGripKey");
+    expect(key).toContain("const k = pipSizeKey(e, pipSize);");
+    expect(key).not.toContain("stopPropagation");
+  });
+
   test("CSS: the window and the sheet forms, hidden rules, the button's dot by data-state, tokens only", () => {
     const pcss = publicSource("css.d/pip.css");
     expect(css).toContain(pcss.trim().slice(0, 80)); // (served after app.css)
@@ -192,7 +258,25 @@ describe("the page", () => {
     expect(pcss).not.toMatch(/#[0-9a-f]{3,8}\b/i); // (colors from the theme's tokens: light and dark)
     // the window clear of the main composer: above it, or from 1200px (no docked Files tile) the chat makes room
     expect(pcss).toContain(".pip[data-form=window]{ bottom:calc(140px + env(safe-area-inset-bottom));");
-    expect(pcss).toContain("body.pip-window:not(.files-open) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(400px + var(--s-4) + var(--s-3)); }");
+    // the size (Stage 3.4n): the window takes --pip-w / --pip-h within --pip-max, the room beside it the same width
+    expect(pcss).toContain("width:min(var(--pip-w, 400px), var(--pip-max));");
+    expect(pcss).toContain("body.pip-window:not(.files-open) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-w, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }");
+    expect(pcss.split("height:min(var(--pip-h, 600px), ").length).toBe(4); // (above the composer, above an empty session's higher one; from 1200px at the bottom)
+    // an empty session's composer has max(18vh, --s-6) under it instead of --s-4 (app.css): the window rises as much
+    expect(css).toContain(":root[data-view=empty] .composer-wrap{ background:none; padding-bottom:max(18vh, var(--s-6)); }");
+    expect(pcss).toContain(":root[data-view=empty] .pip[data-form=window]{ bottom:calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom));");
+    expect(pcss).toContain("calc(100vh - var(--topbar) - 140px + var(--s-4) - max(18vh, var(--s-6)) - var(--s-2))");
+    expect(pcss).toContain(":root{ --pip-max:calc(100vw - 2 * var(--s-4)); }");
+    expect(pcss).toContain("@media (min-width: 1200px){ :root{ --pip-max:max(320px, calc(100vw - 800px)); } }"); // (800px for the sidebar and the main column)
+    // one rule per step, exactly once each, at its px
+    for (const [axis, a] of [["w", UI.PIP_SIZE.w], ["h", UI.PIP_SIZE.h]] as const) {
+      const rules = [...pcss.matchAll(new RegExp(`body\\[data-pip-${axis}="(\\d+)"\\]\\{ --pip-${axis}:(\\d+)px; \\}`, "g"))].map((m) => [Number(m[1]), Number(m[2])]);
+      expect(rules).toEqual(Array.from({ length: a.steps }, (_, k) => [k, a.min + k * a.step]));
+    }
+    // the stored size is the window's only: the --pip-* variables appear in no sheet rule, and the sheet hides the grip
+    for (const rule of pcss.split("}").filter((r) => r.includes("[data-form=sheet]"))) expect([rule, rule.includes("--pip-")]).toEqual([rule, false]);
+    expect(pcss).toContain(".pip[data-form=sheet] .pip-grip{ display:none; }");
+    expect(pcss).toContain("body.pip-resizing{ cursor:nwse-resize; user-select:none;");
   });
 });
 

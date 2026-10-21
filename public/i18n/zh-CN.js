@@ -696,6 +696,7 @@
     "pip.failed": "PiP：{error}",
     "pip.gone": "PiP 已被删除；再次打开会新建一个",
     "pip.notSent": "未能发送给 PiP（见面板）",
+    "pip.resize": "调整 PiP 大小：拖动或用方向键；按 Home 或双击恢复默认",
     "cmd.pip": "打开 PiP，或把文字发给 PiP",
     "cmd.pip.args": "[文字]",
     "keys.pip": "打开或关闭 PiP",

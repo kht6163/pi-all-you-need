@@ -5,8 +5,11 @@
 // reload keeps it open. Then a long code block's fold and copy in an answer, Stop and Start fresh, /pip <text>, a
 // session's ⋯ "Ask PiP about this", and a message PiP sends to a session showing "via PiP" there. Last, a reload on and
 // a visit to #<PiP's id> open the panel and not a page (no page requests), the phone's bottom sheet closes by Back and
-// by its scrim, and the "pip" switch off hides the button and closes the panel.
-// The module leaves the switch at its default (on), the panel closed and its sessionStorage key gone. PiP itself (one
+// by its scrim, and the "pip" switch off hides the button and closes the panel. Stage 3.4n (D110): the window's grip
+// resizes it in steps (a mouse drag, the arrow keys, a double click back to the default), within 800px kept for the
+// sidebar and the main column from 1200px (the composer's Send and Stop stay reachable), remembered across a reload;
+// the phone's sheet ignores it.
+// The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
 import { expect } from "bun:test";
 import { freshSession, layers, postFromPage, shown, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
@@ -18,6 +21,13 @@ const reachable = (id: string) => `(() => { const b = document.getElementById("$
 const altA = async (ctx: E2ECtx) => {
   for (const type of ["keyDown", "keyUp"]) await ctx.page.send("Input.dispatchKeyEvent", { type, key: "a", code: "KeyA", modifiers: 1, windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65 });
 };
+/** A CDP mouse event (the left button) at (x, y). */
+const mouse = (ctx: E2ECtx, type: string, x: number, y: number, clickCount = 1) => ctx.page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
+/** An element's rect, rounded: [left, top, width, height]. */
+const rectOf = (ctx: E2ECtx, id: string) => ctx.page.eval<number[]>(`(() => { const b = document.getElementById("${id}").getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); })()`);
+/** The window's width cap at the page's width: from 1200px 800px stay for the sidebar and the main column (pip.css --pip-max). */
+const pipMax = (w: number) => (w >= 1200 ? Math.max(320, w - 800) : w - 32);
+const sizeNow = `[document.body.dataset.pipW ?? null, document.body.dataset.pipH ?? null, localStorage.getItem("piayn.pip.size")]`;
 /** PiP's id on the fragment server (made by the panel's first open). */
 async function pipId(ctx: E2ECtx): Promise<string> {
   const r = await (await fetch(`${ctx.fragSrv.base}/api/pip`)).json() as { id?: string };
@@ -190,6 +200,103 @@ export default [
       await page.until(`${pipClosed} && document.getElementById("pip-btn").hidden && sessionStorage.getItem("piayn.pip.open") === null`, "the switch off: no panel, no button");
       expect(await postFromPage(page, "/api/extensions", { id: "pip", on: null })).toBe(200);
       await page.until(`!document.getElementById("pip-btn").hidden && ${pipClosed}`, "the switch at its default (on): the button again");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "pip (Stage 3.4n): the grip resizes the window in steps (drag, keys, double click), within the room kept for the main column; remembered across a reload; not the phone's sheet",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      expect(await page.eval(sizeNow)).toEqual([null, null, null]); // (the default: no attribute, no stored size)
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button"); // (alone with -t, the step can start on a loading page)
+      await page.eval(`document.getElementById("pip-btn").click()`);
+      await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window" && document.getElementById("pip-grip").getClientRects().length`, "the window and its grip");
+      const [iw, ih] = await page.eval<number[]>(`[innerWidth, innerHeight]`);
+      const cap = pipMax(iw);
+      expect((await rectOf(ctx, "pip"))[2]).toBe(Math.min(400, cap));
+      expect(await page.eval(`document.getElementById("pip-grip").getAttribute("aria-label")`)).toBe(await tr(page, "pip.resize"));
+      // a drag from the top-left corner, 200px left and 80px up: 600 x 680 (steps 7 and 8), drawn within the cap
+      const g = await rectOf(ctx, "pip-grip");
+      const [x, y] = [g[0]! + g[2]! / 2, g[1]! + g[3]! / 2];
+      await mouse(ctx, "mousePressed", x, y);
+      await page.until(`document.body.classList.contains("pip-resizing")`, "dragging");
+      await mouse(ctx, "mouseMoved", x - 100, y - 40);
+      await mouse(ctx, "mouseMoved", x - 200, y - 80);
+      await mouse(ctx, "mouseReleased", x - 200, y - 80);
+      await page.until(`!document.body.classList.contains("pip-resizing")`, "the drag ended");
+      expect(await page.eval(sizeNow)).toEqual(["7", "8", JSON.stringify({ w: 7, h: 8 })]);
+      const big = await rectOf(ctx, "pip");
+      expect([big[2], big[3]]).toEqual([Math.min(600, cap), Math.min(680, iw >= 1200 ? ih - 64 : ih - 48 - 140 - 8)]);
+      // narrower than 1200px an empty session's composer sits higher (18vh under it): the bigger window rises above
+      // it, the whole composer (its textarea and Send) clear
+      for (const [w, h] of [[1024, 768], [1100, 1100]]) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+        try {
+          await page.until(`innerWidth === ${w} && innerHeight === ${h} && document.documentElement.dataset.view === "empty" && ${pipOpen} && ${reachable("send")} && ${reachable("text")}`, `Send and the textarea reachable in an empty session at ${w} x ${h}`);
+          const [p, f] = [await rectOf(ctx, "pip"), await rectOf(ctx, "form")];
+          expect(p[2]).toBe(600);
+          expect(p[1]! + p[3]!).toBeLessThanOrEqual(f[1]!); // (the window ends above the composer)
+        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      }
+      await page.until(`innerWidth === ${iw} && ${pipOpen}`, "the usual width again");
+      // the main composer's Send and Stop stay reachable beside the bigger window
+      await page.until(`!document.getElementById("send").hidden && ${reachable("send")}`, "Send not under the bigger window");
+      await submit(page, "STUB_LONG:300");
+      await page.until(`!document.getElementById("stop").hidden && ${reachable("stop")}`, "Stop not under the bigger window");
+      await page.eval(`document.getElementById("stop").click()`);
+      await page.until(`document.getElementById("stop").hidden`, "the session stopped");
+      // the keys on the focused grip: up = taller, right = narrower, left = wider again; Esc still closes the panel
+      await page.eval(`document.getElementById("pip-grip").focus()`);
+      await page.key("ArrowUp", "ArrowUp", 38);
+      await page.key("ArrowRight", "ArrowRight", 39);
+      expect(await page.eval(sizeNow)).toEqual(["6", "9", JSON.stringify({ w: 6, h: 9 })]);
+      await page.key("ArrowLeft", "ArrowLeft", 37);
+      expect(await page.eval(sizeNow)).toEqual(["7", "9", JSON.stringify({ w: 7, h: 9 })]);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`${pipClosed} && !document.body.classList.contains("pip-window")`, "Esc on the grip closed the panel");
+      expect(await page.eval(`document.body.dataset.pipW`)).toBe("7"); // (closed, the size stays)
+      await page.eval(`document.getElementById("pip-btn").click()`);
+      await page.until(pipOpen, "open again");
+      const before = await rectOf(ctx, "pip");
+      // a reload: the same size from the load on (before the panel opens again), the same window
+      await page.eval(`window.__e2ePipStale = true`);
+      await page.send("Page.reload", {});
+      await page.until(`!window.__e2ePipStale && document.readyState === "complete" && document.getElementById("pip") && ${pipOpen}`, "open again after the reload");
+      expect(await page.eval(sizeNow)).toEqual(["7", "9", JSON.stringify({ w: 7, h: 9 })]);
+      expect(await rectOf(ctx, "pip")).toEqual(before);
+      // a wider screen: the stored 600px fits (1600 - 800 = 800); a narrower one (1024): above the composer, Send clear
+      for (const [w, h] of [[1600, 900], [1024, 768]]) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+        try {
+          await page.until(`innerWidth === ${w} && ${pipOpen} && ${reachable("send")}`, `Send reachable at ${w}px`);
+          expect((await rectOf(ctx, "pip"))[2]).toBe(Math.min(600, pipMax(w)));
+        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      }
+      await page.until(`innerWidth === ${iw} && ${pipOpen}`, "the usual width again");
+      // the phone's sheet: full width, no grip, whatever the stored size
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      try {
+        await page.until(`matchMedia("(max-width: 899px)").matches && ${pipClosed}`, "a phone's width (the window closed)");
+        await page.eval(`document.getElementById("pip-btn").click()`);
+        await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && ${layers(1)}`, "the sheet");
+        expect(await page.eval(`[Math.round(document.getElementById("pip").getBoundingClientRect().width), document.getElementById("pip-grip").getClientRects().length, document.documentElement.scrollWidth, document.body.dataset.pipW]`)).toEqual([390, 0, 390, "7"]);
+        await page.eval(`history.back()`);
+        await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
+      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
+      // a double click on the grip: the default size, nothing stored
+      await page.eval(`document.getElementById("pip-btn").click()`);
+      await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window"`, "the window again");
+      const g2 = await rectOf(ctx, "pip-grip");
+      const [x2, y2] = [g2[0]! + g2[2]! / 2, g2[1]! + g2[3]! / 2];
+      for (const n of [1, 2]) { await mouse(ctx, "mousePressed", x2, y2, n); await mouse(ctx, "mouseReleased", x2, y2, n); }
+      await page.until(`document.body.dataset.pipW === undefined && document.body.dataset.pipH === undefined`, "the default size");
+      expect(await page.eval(sizeNow)).toEqual([null, null, null]);
+      expect((await rectOf(ctx, "pip"))[2]).toBe(Math.min(400, cap));
+      await page.eval(`document.getElementById("pip-close").click()`);
+      await page.until(pipClosed, "closed");
       expect(page.errors).toEqual([]);
     },
   },

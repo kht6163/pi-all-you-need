@@ -695,6 +695,7 @@
     "pip.failed": "PiP: {error}",
     "pip.gone": "PiP was deleted; open it again to start a new one",
     "pip.notSent": "Not sent to PiP (see the panel)",
+    "pip.resize": "Resize PiP: drag, or the arrow keys; Home or a double click resets",
     "cmd.pip": "Open PiP, or send it the text",
     "cmd.pip.args": "[text]",
     "keys.pip": "Open or close PiP",

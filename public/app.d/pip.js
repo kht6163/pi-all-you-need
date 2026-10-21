@@ -9,8 +9,11 @@
 // and "/pip <text>" (opens it and sends the text). Esc and file drops inside it stay in it (the main Esc-Esc stop and
 // the main composer's drop never see them). The "pip" switch off: the button and the panel go. PiP is never shown as
 // a page: #<PiP's id> opens the panel instead (pipRoute; pipNotAPage after a reload on it). Messages PiP sent to a
-// session show "via PiP" above their bubble in the main log (the userCard hook).
-const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey } = window.PiaynLib;
+// session show "via PiP" above their bubble in the main log (the userCard hook). The window's size (Stage 3.4n, D110):
+// a grip in its top-left corner, dragged or moved by the arrow keys, in 40 px steps that <body>'s data-pip-w / data-pip-h
+// carry to css.d/pip.css (no inline style: the CSP), remembered per browser (localStorage piayn.pip.size); the sheet
+// never takes it.
+const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey } = window.PiaynLib;
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
 // what the server said about PiP (GET /api/pip, the `extensions` and `sessions` events): { enabled, id, busy, endedAt? }
@@ -27,6 +30,67 @@ const pipGet = (kind, key) => { try { return pipStore(kind)?.getItem(key) ?? nul
 const pipPut = (kind, key, v) => { try { const s = pipStore(kind); if (!s) return; if (v === null) s.removeItem(key); else s.setItem(key, v); } catch {} };
 /** PiP's id as this browser last knew it (null: none), for the load's route check below. */
 const pipRemember = (id) => pipPut("local", "piayn.pip.id", id || null);
+// the window's size: the step on each axis (lib.d PIP_SIZE), on <body> from the load on (before the first open)
+let pipSize = pipSizeRead(pipGet("local", "piayn.pip.size"));
+let pipDrag = null; // while the grip is dragged: { id (the pointer), x, y, w, h (the step's px at the start), moved }
+/** <body>'s data-pip-w / data-pip-h follow pipSize (none at the default: pip.css's own 400 x 600). */
+function pipApplySize() {
+  const b = document.body.dataset;
+  if (pipSize.w === PIP_SIZE.w.def) delete b.pipW; else b.pipW = String(pipSize.w);
+  if (pipSize.h === PIP_SIZE.h.def) delete b.pipH; else b.pipH = String(pipSize.h);
+}
+pipApplySize();
+/** Remembers the size in this browser (the default: the key goes). */
+function pipSaveSize() {
+  const def = pipSize.w === PIP_SIZE.w.def && pipSize.h === PIP_SIZE.h.def;
+  pipPut("local", "piayn.pip.size", def ? null : JSON.stringify({ w: pipSize.w, h: pipSize.h }));
+}
+/** A new size (steps); true when it changed. */
+function pipSetSize(next) {
+  if (next.w === pipSize.w && next.h === pipSize.h) return false;
+  pipSize = { w: next.w, h: next.h };
+  pipApplySize();
+  return true;
+}
+/** The grip pressed: a drag from the current steps' px (never the drawn rect: --pip-max may clamp it). */
+function pipGripDown(e) {
+  if (e.button !== 0 || !pipShown || pipShown.sheet) return;
+  e.preventDefault();
+  pipGripStop();
+  const g = e.currentTarget;
+  pipDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, w: PIP_SIZE.w.min + pipSize.w * PIP_SIZE.w.step, h: PIP_SIZE.h.min + pipSize.h * PIP_SIZE.h.step, moved: false };
+  try { g.setPointerCapture(e.pointerId); } catch {}
+  document.body.classList.add("pip-resizing");
+  g.focus();
+}
+/** Dragging: left / up = wider / taller (the window sits in the bottom-right corner). */
+function pipGripMove(e) {
+  if (!pipDrag || e.pointerId !== pipDrag.id) return;
+  const next = { w: pipSizeStep("w", pipDrag.w + (pipDrag.x - e.clientX)), h: pipSizeStep("h", pipDrag.h + (pipDrag.y - e.clientY)) };
+  if (pipSetSize(next)) pipDrag.moved = true;
+}
+/** The drag ends (the button up, a cancel, the capture lost, the window resized, the panel closed): saved if it moved. */
+function pipGripStop() {
+  if (!pipDrag) return;
+  const { id, moved } = pipDrag;
+  pipDrag = null;
+  document.body.classList.remove("pip-resizing");
+  if (pipDom) { try { if (pipDom.grip.hasPointerCapture(id)) pipDom.grip.releasePointerCapture(id); } catch {} }
+  if (moved) pipSaveSize();
+}
+addEventListener("resize", pipGripStop);
+/** The grip's keys (lib.d pipSizeKey): arrows one step, Home the default. Esc goes on to the panel (closes it). */
+function pipGripKey(e) {
+  const k = pipSizeKey(e, pipSize);
+  if (!k) return;
+  e.preventDefault();
+  if (pipSetSize(k === "reset" ? { w: PIP_SIZE.w.def, h: PIP_SIZE.h.def } : k)) pipSaveSize();
+}
+/** A double click on the grip: the default size again. */
+function pipGripReset() {
+  pipGripStop();
+  if (pipSetSize({ w: PIP_SIZE.w.def, h: PIP_SIZE.h.def })) pipSaveSize();
+}
 // A load on #<PiP's id> (a reload on it, a bookmark): PiP is not a page. This runs before boot reads the route (boot is a
 // microtask queued by app.js; the fragments' top level comes first), so the address drops it here (syncHash: nothing is
 // open yet) and the panel opens once GET /api/pip has answered (pipSync, as after a reload with the panel open): no
@@ -138,13 +202,21 @@ function pipBuild() {
   send.type = "submit";
   send.classList.add("pip-send");
   form.append(text, stop, send);
-  box.append(head, log, err, form);
+  const grip = el("button", "pip-grip");
+  grip.id = "pip-grip";
+  grip.type = "button";
+  box.append(head, log, err, form, grip);
   $("app").append(scrim, box);
-  pipDom = { box, scrim, title, state, fresh, close, log, err, form, text, stop, send };
+  pipDom = { box, scrim, title, state, fresh, close, log, err, form, text, stop, send, grip };
   text.value = pipGet("local", "piayn.pip.draft") || "";
   close.onclick = () => closePip(true);
   scrim.onclick = () => closePip(true);
   fresh.onclick = () => pipFresh();
+  grip.addEventListener("pointerdown", pipGripDown);
+  grip.addEventListener("pointermove", pipGripMove);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(type, pipGripStop);
+  grip.addEventListener("keydown", pipGripKey);
+  grip.addEventListener("dblclick", pipGripReset);
   stop.onclick = () => pipStop();
   form.onsubmit = (e) => { e.preventDefault(); pipSend(); };
   text.addEventListener("keydown", (e) => {
@@ -198,6 +270,7 @@ function pipTexts() {
   d.title.textContent = t("pip.title");
   label(d.fresh, "pip.fresh");
   label(d.close, "pip.close");
+  label(d.grip, "pip.resize");
   label(d.stop, "pip.stop");
   label(d.send, "pip.send");
   d.text.placeholder = t("pip.ask");
@@ -252,6 +325,7 @@ function closePip(refocus) {
   if (!pipShown) return Promise.resolve();
   const { opener } = pipShown;
   pipShown = null;
+  pipGripStop();
   pipSeq++; // (an open request in flight opens nothing now)
   if (pipSource) { const s = pipSource; pipSource = null; s.close(); }
   const d = pipBuild(), had = d.box.contains(document.activeElement);

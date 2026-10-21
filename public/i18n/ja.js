@@ -695,6 +695,7 @@
     "pip.failed": "PiP: {error}",
     "pip.gone": "PiP は削除されました。もう一度開くと新しく作ります",
     "pip.notSent": "PiP に送れませんでした（パネルを見てください）",
+    "pip.resize": "PiP のサイズ変更: ドラッグか矢印キーで。Home かダブルクリックで元に戻ります",
     "cmd.pip": "PiP を開く、またはテキストを PiP に送る",
     "cmd.pip.args": "[テキスト]",
     "keys.pip": "PiP を開く・閉じる",
