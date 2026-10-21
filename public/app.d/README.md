@@ -23,7 +23,12 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   order)` (`openSession`, once the composer holds the new session's text: `fn(id)`), `App.on("relocalize", fn, order)` (a
   language switch: `fn()`), and since Stage 3.0p `App.on("sessionForget", fn, order)` (`forgetSession`, a session
   deleted, open or not: drop what the feature keeps for it, `fn(id)`) and `App.on("sessionClose", fn, order)` (right after,
-  only when it was the open one: reset what showed it; `current` is already `null`, `fn(id)`). One line at column 0
+  only when it was the open one: reset what showed it; `current` is already `null`, `fn(id)`), and since Stage 3.4b
+  `App.on("settingsTab", fn, order)` (`selectTab`, and `catchUp` while settings is open: add to a built-in tab, `fn(tab)`;
+  check `tab`), `App.on("sessionRow", fn, order)` (`sessionRow`, before the status mark: a mark of the feature's own,
+  `fn(s, line, row)`) and `App.on("deleteConfirm", fn, order)` (`removeSession`, before the confirmation: `fn(s, add)`,
+  `add(promise of () => [class, text])` adds a line, waited for at most 1.5 s; the other hooks: the comment over the
+  hook list in app.js). One line at column 0
   each; the order is a number not yet taken in that hook, placed between
   the handlers it must follow and precede (`tests/hooks.test.ts` pins today's order; the feature's own test checks its
   registration with `hookFns`).

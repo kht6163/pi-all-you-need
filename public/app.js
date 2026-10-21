@@ -39,7 +39,34 @@ addEventListener("popstate", () => backStack.onPop());
 // Stage 3.3i: a user message's own parts:
 // - "userCard" (n, item): fillUser, after it filled a user message's row: a feature adds a mark of its own (PiP: "via
 //   PiP" over a message PiP sent); it checks the item itself
-const App = window.PiaynLib.hookRegistry(["state", "sessionOpen", "relocalize", "launcher", "sessionMenu", "headMenu", "submit", "sessionForget", "sessionClose", "toolCard", "userCard"]);
+// Stage 3.4b (D104): seams for features that add to a built-in page part (handlers come with the features):
+// - "settingsTab" (tab): selectTab, after the tab's own data load, before the URL names it; and catchUp (back to this
+//   tab, not under a running sign-in), only while settings is open: a feature adds to a built-in tab (a card in
+//   Settings > Models); it checks tab itself and keeps what it added if it is still there (a pane is not rebuilt)
+// - "sessionRow" (s, line, row): sessionRow, after the fork/worktree icons, before the status mark: a feature adds a
+//   mark of its own to a list row (s the row's session, line its .s-line, row its .s-row)
+// - "deleteConfirm" (s, add): removeSession, before the confirmation: add(p), during the emit, adds a line to its text,
+//   p a value or a promise of a function () => [class, text] (called at each render: a language switch redraws it); what is not a
+//   function by 1.5 s (late, rejected, null) adds nothing, nor does one that throws or returns no [class, text]; a
+//   handler that throws during the emit keeps the lines added so far and skips the handlers after it (the delete still
+//   asks). Without an add the confirmation opens at once, as before
+// The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
+const App = window.PiaynLib.hookRegistry([
+  "state",
+  "sessionOpen",
+  "relocalize",
+  "launcher",
+  "sessionMenu",
+  "headMenu",
+  "submit",
+  "sessionForget",
+  "sessionClose",
+  "toolCard",
+  "userCard",
+  "settingsTab",
+  "sessionRow",
+  "deleteConfirm"
+]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
 // fill(n, item) fills (and refills) the row; make(item, key, parent), when given, builds it (filled) instead of a plain
@@ -483,6 +510,7 @@ function sessionRow(s, now) {
   line.append(el("span", "s-title", a.dataset.title));
   if (forked) line.append(icon("git-fork", "s-fork")); // (the source is in the link's tooltip)
   if (wt) line.append(icon("git-branch", "s-wt")); // (the branch is in the link's tooltip)
+  App.emit("sessionRow", s, line, row); // (Stage 3.4b) a feature's own mark, before the status mark
   // the status mark (Stage 2.5c): a spinner while it works, a dot for an answer not seen yet (syncRowStates updates it)
   const st = rowStatus(s, seen, since), mark = el("span", "s-state");
   fillState(mark, st);
@@ -1252,9 +1280,13 @@ App.on("sessionMenu", (menu) => menu.item({ act: "export", icon: "download", lab
 App.on("launcher", (L) => { if (current) L.act(t("menu.export"), "download", () => { leaveSettings(); exportSession(currentRow()); }, { keywords: "markdown" }); }, 50);
 let deleting = null; // the session this tab is deleting: its own `gone` event shows no notice
 async function removeSession(s) {
+  // what features add to the text (Stage 3.4b, hook deleteConfirm): each a function () => [class, text], or nothing by 1.5 s
+  const more = [];
+  try { App.emit("deleteConfirm", s, (p) => { more.push(p); }); } catch {} // (a throwing handler: the lines added so far, the rest skipped)
+  const extra = more.length ? (await Promise.all(more.map((p) => Promise.race([Promise.resolve(p), new Promise((r) => setTimeout(() => r(null), 1500))]).catch(() => null)))).filter((f) => typeof f === "function") : [];
   const ok = await confirmDanger({
     title: () => t("delete.title"),
-    body: () => [["cf-warn", t(s.id === current && busy ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) })]],
+    body: () => [["cf-warn", t(s.id === current && busy ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) })], ...extra.flatMap((f) => { try { const l = f(); return Array.isArray(l) ? [l] : []; } catch { return []; } })],
     ok: () => t("menu.delete"),
     cancel: () => t("ctx.cancel"),
   });
@@ -3466,6 +3498,7 @@ function selectTab(tab, focus) {
   else if (tab === "projects") loadSettingsProjects();
   else if (settingsPanes.has(tab)) settingsPanes.get(tab)();
   else { syncSettingsGeneral(); loadAbout(); }
+  App.emit("settingsTab", tab); // (Stage 3.4b) what features add to a built-in tab
   syncHash(); // #settings/<tab> (written once the back stack's own go(-n) has landed, if one is under way)
 }
 /** Closes the dialog without touching the history (Back, an edited URL, or a session opened while it is open). */
@@ -3605,6 +3638,7 @@ function catchUp() {
   else if (settingsTab === "projects") loadSettingsProjects();
   else if (settingsPanes.has(settingsTab)) settingsPanes.get(settingsTab)();
   else refreshMe().catch(() => {});
+  if (page === "settings") App.emit("settingsTab", settingsTab); // (Stage 3.4b) as selectTab
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUp(); });
 addEventListener("focus", catchUp);

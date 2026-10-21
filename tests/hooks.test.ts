@@ -257,7 +257,8 @@ describe("app.js registrations", () => {
 
   test("a handler named by itself takes the hook's arguments as its own: only one whose parameters match them", () => {
     // state handlers get (state), sessionOpen ones (id), relocalize ones nothing, launcher ones (L), the menus' (menu, s)
-    // / (menu, p), submit ones ({ value, full }), sessionForget / sessionClose ones (id): a
+    // / (menu, p), submit ones ({ value, full }), sessionForget / sessionClose ones (id), settingsTab ones (tab),
+    // sessionRow ones (s, line, row), deleteConfirm ones (s, add) (Stage 3.4b): a
     // named function must take that (or a prefix of it) or none. Every
     // declared hook is listed, so a new one gets its parameters here too.
     const params = (name: string) => /^\(([^)]*)\)/.exec(fnBody(app, name).replace(/^(async )?function \w+/, ""))![1];
@@ -267,6 +268,9 @@ describe("app.js registrations", () => {
       sessionForget: ["", "id", "sid"], sessionClose: ["", "id", "sid"],
       toolCard: ["", "n", "n, item", "n, item, body"], // (Stage 3.2f)
       userCard: ["", "n", "n, item"], // (Stage 3.3i)
+      settingsTab: ["", "tab"], // (Stage 3.4b)
+      sessionRow: ["", "s", "s, line", "s, line, row"], // (Stage 3.4b)
+      deleteConfirm: ["", "s", "s, add"], // (Stage 3.4b)
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());
