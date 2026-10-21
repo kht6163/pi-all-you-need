@@ -20,11 +20,12 @@
  * Deleting a member marks it deleted in its lead's record (its name can be used again). Deleting the lead deletes the
  * members that work in its worktree (onSessionDeleted `after`, as a subagent's parent does: a worktree goes with its
  * owner, so none is left shared with nobody owning it; their open streams end with `event: gone`); the others stay, as
- * sessions of their own, their state saying the lead is gone (the tool refuses them).
+ * sessions of their own, their state saying the lead is gone (the tool refuses them), their link marked `ended` (Stage
+ * 3.5v, D124: their list rows carry no `link`, so no team mark).
  * GET /api/sessions/:id/team (Stage 3.4w, D113) tells the browser's delete confirmation which members go with a lead
  * (`inLeadWorktree`, the same test as the delete); a member's list row carries its link (src/agent.ts linkField).
  */
-import { context, deleteSession, getSession, onModelChanged, onPersonMessage, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
+import { context, deleteSession, getSession, onModelChanged, onPersonMessage, onSessionDeleted, SessionGone, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
@@ -183,7 +184,15 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
         try { await deleteSession(member); } catch (e) { if (!(e instanceof SessionGone)) { log(`session ${r.sessionId} (team member ${name} of ${id}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); continue; } }
         closeStreamsOf(String(member.id));
         log(`session ${member.id} deleted (team member ${name} of deleted session ${id}, in its worktree)`);
-      } else await refreshState(String(r.sessionId), "team").catch(() => {});
+      } else {
+        // its link is marked ended (Stage 3.5v, D124): its list row loses the team mark (src/agent.ts linkField); the
+        // link itself stays (the tool's refusal, leadOf). Written before the refresh, under the member's own lock.
+        await withSessionLock(String(member.id), () => member.commit(async (tx: any) => {
+          const m = await tx.doc(SessionMeta, member.id);
+          if (m.parent && linkKind(m.parent) === "team" && String(Number(m.parent.sessionId)) === id && !m.parent.ended) m.parent.ended = Date.now();
+        }, context)).catch((e: any) => log(`session ${r.sessionId} (team member ${name} of deleted session ${id}): its link not marked ended: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+        await refreshState(String(r.sessionId), "team").catch(() => {});
+      }
     }
   }, { after: true });
 

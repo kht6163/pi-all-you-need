@@ -385,10 +385,15 @@ describe("over HTTP (stub server)", () => {
     // GET /team: the deleted member is gone from it; the other stays when the lead goes (not in a worktree)
     expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "del-b", id: b, inWorktree: false }] });
     expect((await state(b)).team.members).toEqual([]);
+    const rowOf = async (id: string) => ((await c.get("/api/sessions")).j.sessions as any[]).find((x) => x.id === id);
+    expect((await rowOf(b)).link).toEqual({ kind: "team", sessionId: lead, name: "del-b" });
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
     const bs = await until(b, (s) => s.team?.lead?.gone && s);
     expect(bs.team).toMatchObject({ role: "member", name: "del-b", lead: { id: lead, title: "", gone: true }, members: [] });
     expect(await listed()).toContain(b);
+    // the team is over (Stage 3.5v, D124): its row carries no link, so the sidebar draws no team mark; the link itself
+    // stays, so the tool still refuses with "lead was deleted"
+    expect((await rowOf(b)).link).toBeUndefined();
     const r = await call(b, { action: "list" });
     expect([r.output, failed(r)]).toEqual(["The team's lead was deleted: the team is over. Do not work around it: tell the user.", true]);
     expect(await section(b, "team")).toBe("(none)");

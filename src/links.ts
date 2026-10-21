@@ -9,8 +9,12 @@
  */
 
 export type LinkKind = "subagent" | "team";
-/** How a session links to the one it works for. */
-export type SessionLink = { sessionId: string; kind: LinkKind; name: string };
+/**
+ * How a session links to the one it works for. `ended` (Stage 3.5v, D124): when a team member's lead was deleted (the
+ * team is over; src/features/teams.ts): the link stays (the tool's refusal, the lead's id) but the list row carries no
+ * `link` (src/agent.ts linkField), so the sidebar draws no team mark.
+ */
+export type SessionLink = { sessionId: string; kind: LinkKind; name: string; ended?: number };
 
 /** A linked session's name (its address in its kind's tool): kebab-case, at most 40 characters. */
 export const LINK_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;

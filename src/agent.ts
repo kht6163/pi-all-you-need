@@ -87,7 +87,8 @@ export const context = BACKGROUND_CONTEXT;
 // - parent: the session this one works for (src/links.ts SessionLink {sessionId, kind, name}, Stage 3.2h / 3.3f): kind
 //   "subagent", one the parent's `subagent` tool made (same project and folder, no worktree of its own; left out of the
 //   session list (listSessions, unless `all`); deleting the parent deletes it); kind "team", a member of the parent's
-//   agent team (listed). A link with no known kind reads as a subagent's. Absent: a top-level session.
+//   agent team (listed; `ended` once its lead was deleted, Stage 3.5v: its row then has no `link`). A link with no known
+//   kind reads as a subagent's. Absent: a top-level session.
 // - toolset: "read-only" (Stage 3.4v, D112): a subagent its parent spawned with toolset read-only (subagents.ts): the
 //   read_only section says so and the read_only tool guard blocks what would change something (plan.ts, plan mode's
 //   policy; a script's nested calls too). Set only at the spawn; nothing lifts it. A fork or a resend does not copy it
@@ -1163,10 +1164,11 @@ export const forkedField = (m: any): { forkedFrom?: ForkedFrom } => {
 };
 /**
  * A team member's link for its list row (Stage 3.4w, D113: the sidebar's team mark): {kind: "team", sessionId (its lead),
- * name}, or nothing (a subagent's link, which `?all=1` lists, too). From the meta the row reads anyway: no extra read.
+ * name}, or nothing (a subagent's link, which `?all=1` lists, too; a member whose lead was deleted, its link `ended`:
+ * Stage 3.5v, D124). From the meta the row reads anyway: no extra read.
  */
 export const linkField = (m: any): { link?: { kind: "team"; sessionId: string; name: string } } =>
-  m?.parent && linkKind(m.parent) === "team" && /^\d{1,15}$/.test(String(m.parent.sessionId)) ? { link: { kind: "team", sessionId: String(Number(m.parent.sessionId)), name: maskAll(String(m.parent.name ?? "")) } } : {};
+  m?.parent && linkKind(m.parent) === "team" && /^\d{1,15}$/.test(String(m.parent.sessionId)) && !m.parent.ended ? { link: { kind: "team", sessionId: String(Number(m.parent.sessionId)), name: maskAll(String(m.parent.name ?? "")) } } : {};
 /** A session of the old default project: no stored projectId, or "default" (legacy.ts). */
 export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "string" && m.projectId && m.projectId !== "default");
 /**
