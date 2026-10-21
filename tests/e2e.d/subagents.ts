@@ -7,12 +7,20 @@
 // Stage 3.3e (second step): the menus of the card's, a list row's and the parent line's ⋯ have no sidebar row: the
 // card's offers no Rename (a child is in no list), a list row's ⋯ closes the list and opens the menu at the pill (Esc:
 // the focus back on the pill), the parent line's Rename edits the header's title.
+// Stage 3.5w (D111, D112): a child spawned on another allowed model (stub-key/stub-key-model) with toolset read-only
+// shows the model chip (.sa-model) and the read-only chip (.sa-ro) on its card and its list row, and .sa-ro on its own
+// parent line; a child on the parent's model with no toolset shows neither. The step sets the owner's list
+// (POST /api/settings/subagent-models) and empties it again at its end (the server's default, so the later modules see
+// none), even when it failed.
 import { expect } from "bun:test";
-import { freshSession, layers, menuActs, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
 
 // the fragment server's courier waits 50 ms, not its default, for more reports before it brings a child's answer to an
-// idle parent (src/subagents.ts gatherMs)
-export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50" };
+// idle parent (src/subagents.ts gatherMs). Stage 3.5w: the stub providers (src/registry.ts createStubProviders: stub-key,
+// stub-oauth, ...; no network) and a made-up stub-key key (a fixed string, no file), so a second model can be allowed;
+// the default model stays piayn-stub/stub. All modules share the fragment server: the model list has those rows too.
+export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000" };
+const OTHER = "stub-key/stub-key-model";
 
 export default [
   {
@@ -92,6 +100,52 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("title-input").hidden && !document.getElementById("title-btn").hidden && document.getElementById("title").textContent === "e2e-rowmenu"`, "the edit cancelled");
       expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "subagents (Stage 3.5w): a child on another allowed model, read-only: the model and read-only chips on its card, its list row and its parent line; a child on the parent's model: neither",
+    async run(ctx) {
+      const { page } = ctx;
+      const psid = await freshSession(ctx);
+      const spawn = (args: Record<string, string>) => page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", message: "hi", ...args })}` }))} }).then((r) => r.status)`);
+      const card = (name: string) => `document.querySelector('#col .sa-card[data-name="${name}"]')`;
+      const chips = (node: string) => `(() => { const n = ${node}; return n ? [!!n.querySelector(".sa-model"), !!n.querySelector(".sa-ro")] : null; })()`;
+      try {
+        expect(await postFromPage(page, "/api/settings/subagent-models", { subagentModels: [OTHER] })).toBe(200);
+        // the other model, read-only: both chips on the card, the model's after the label, the read-only one before the badge
+        expect(await spawn({ name: "e2e-other", model: OTHER, toolset: "read-only" })).toBe(202);
+        await page.until(`${card("e2e-other")} && ${card("e2e-other")}.dataset.status === "idle" && ${card("e2e-other")}.querySelector(".sa-model") && ${card("e2e-other")}.querySelector(".sa-ro")`, "the other model's read-only card with its chips");
+        const other = await page.eval(`${card("e2e-other")}.dataset.sid`) as string;
+        expect(await page.eval(`[...${card("e2e-other")}.querySelector(".sa-head").children].map((c) => c.classList.contains("sa-label") ? "label" : c.classList.contains("sa-model") ? "model" : c.classList.contains("sa-ro") ? "ro" : c.classList.contains("sa-badge") ? "badge" : "").filter(Boolean)`)).toEqual(["label", "model", "ro", "badge"]);
+        expect(await page.eval(`[${card("e2e-other")}.querySelector(".sa-model").title, ${card("e2e-other")}.querySelector(".sa-ro").title]`))
+          .toEqual([await page.eval(`PiaynI18n.t("sa.modelTitle", { model: ${JSON.stringify(OTHER)} })`), await page.eval(`PiaynI18n.t("sa.readOnlyTitle")`)]);
+        // the parent's own model (named) and no toolset: neither chip
+        expect(await spawn({ name: "e2e-same", model: "piayn-stub/stub" })).toBe(202);
+        await page.until(`${card("e2e-same")} && ${card("e2e-same")}.dataset.status === "idle" && ${card("e2e-same")}.querySelector(".sa-badge")`, "the parent's model's card");
+        expect(await page.eval(chips(card("e2e-same")))).toEqual([false, false]);
+        expect(await page.eval(chips(card("e2e-other")))).toEqual([true, true]);
+        // the list: the same chips on the rows
+        const row = (id: string) => `(document.querySelector('#sa-rows a.sa-row-link[href="#${id}"]') || null)`;
+        const same = await page.eval(`${card("e2e-same")}.dataset.sid`) as string;
+        await page.eval(`document.getElementById("sa-chip").click()`);
+        await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && ${row(other)} && ${row(same)}`, "the list with both rows");
+        expect([await page.eval(chips(row(other))), await page.eval(chips(row(same)))]).toEqual([[true, true], [false, false]]);
+        expect(await page.eval(`${row(other)}.querySelector(".sa-model").title`)).toBe(await page.eval(`PiaynI18n.t("sa.modelTitle", { model: ${JSON.stringify(OTHER)} })`));
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("sa-list").hidden && ${layers(0)}`, "the list closed");
+        // the read-only child's own session: its parent line has the read-only chip
+        await page.eval(`${card("e2e-other")}.querySelector(".sa-open").click()`);
+        await page.until(`location.hash === "#${other}" && !document.getElementById("sa-parent").hidden && document.querySelector("#sa-parent .sa-parent-line .sa-ro")`, "the read-only child's parent line with its chip");
+        expect(await page.eval(`document.querySelector("#sa-parent .sa-ro").title`)).toBe(await page.eval(`PiaynI18n.t("sa.readOnlyTitle")`));
+        // the other child's parent line: no chip
+        await page.eval(`location.hash = "#${same}"`);
+        await page.until(`location.hash === "#${same}" && !document.getElementById("sa-parent").hidden && document.querySelector('#sa-parent .sa-parent-link[href="#${psid}"]') && document.getElementById("title").textContent === "e2e-same"`, "the other child's parent line");
+        expect(await page.eval(`!!document.querySelector("#sa-parent .sa-ro")`)).toBe(false);
+        expect(page.errors).toEqual([]);
+      } finally {
+        // the owner's list empty again (the server's default): the later modules' spawns may pick no other model
+        await postFromPage(page, "/api/settings/subagent-models", { subagentModels: [] });
+      }
     },
   },
 ] satisfies E2EStep[];

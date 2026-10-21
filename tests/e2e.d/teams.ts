@@ -10,10 +10,17 @@
 // lead's fold button folds them (a click, Enter, Space; the count badge; the focus stays on the button), the fold is kept
 // across a reload (localStorage piayn.tree.collapsed, removed at the end) and opening a member unfolds its lead; a search
 // shows a member whose lead does not match at top level and ignores the fold; the 390 px drawer.
+// Stage 3.5w (D111): a member started on another allowed model (stub-key/stub-key-model: the stub providers and key this
+// module's serverEnv asks of the fragment server, the same values as tests/e2e.d/subagents.ts') shows the model chip
+// (.sa-model) on its start card and its list row; a member on the lead's model shows none. The step sets the owner's
+// list and empties it at its end.
 // The module turns the "teams" switch on (POST /api/extensions) and leaves it on: the other modules use no team tool,
 // and no step pins the offered tools (harmless, README rule 3).
 import { expect } from "bun:test";
 import { freshSession, layers, postFromPage, shown, type E2EStep } from "../helpers/e2e.ts";
+
+/** The stub providers and key for the 3.5w step's second allowed model (rule 4; the same values as subagents.ts'). */
+export const serverEnv = { PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000" };
 
 const toolCall = (args: unknown) => `STUB_TOOL:team ${JSON.stringify(args)}`;
 const post = (sid: string, text: string) => `fetch("/api/sessions/${sid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text }))} }).then((r) => r.status)`;
@@ -191,6 +198,36 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         await page.eval(`(() => { try { localStorage.removeItem("${KEY}"); } catch {} const s = document.getElementById("search"); if (s && s.value) { s.value = ""; s.dispatchEvent(new Event("input")); } })()`);
+      }
+    },
+  },
+  {
+    name: "teams (Stage 3.5w): a member on another allowed model shows the model chip on its start card and its list row; a member on the lead's model shows none",
+    async run(ctx) {
+      const { page } = ctx;
+      const lead = await freshSession(ctx);
+      const OTHER = "stub-key/stub-key-model";
+      const card = (name: string) => `document.querySelector('#col .sa-card[data-kind="team"][data-name="${name}"]')`;
+      const title = () => page.eval(`PiaynI18n.t("sa.modelTitle", { model: ${JSON.stringify(OTHER)} })`);
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
+        expect(await postFromPage(page, "/api/settings/subagent-models", { subagentModels: [OTHER] })).toBe(200);
+        const start = (name: string, model?: string) => ["team", { action: "start", name, message: "hi", ...(model ? { model } : {}) }];
+        expect(await page.eval(post(lead, `STUB_CALLS:${JSON.stringify([start("e2e-model", OTHER), start("e2e-lead-model")])}`))).toBe(202);
+        await page.until(`${card("e2e-model")} && ${card("e2e-model")}.querySelector(".sa-model") && ${card("e2e-lead-model")} && ${card("e2e-lead-model")}.querySelector(".sa-badge") && !document.getElementById("sa-chip").hidden`, "the two start cards, the other model's chip");
+        expect(await page.eval(`[${card("e2e-model")}.querySelector(".sa-model").title, !!${card("e2e-lead-model")}.querySelector(".sa-model")]`)).toEqual([await title(), false]);
+        const [onOther, onLead] = await page.eval<string[]>(`[${card("e2e-model")}.dataset.sid, ${card("e2e-lead-model")}.dataset.sid]`);
+        // the list's team rows: the same chip on the other model's member only
+        const row = (id: string) => `document.querySelector('#sa-rows .sa-row[data-kind="team"] a.sa-row-link[href="#${id}"]')`;
+        await page.eval(`document.getElementById("sa-chip").click()`);
+        await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && ${row(onOther)} && ${row(onLead)}`, "the list with both members");
+        expect(await page.eval(`[${row(onOther)}.querySelector(".sa-model") && ${row(onOther)}.querySelector(".sa-model").title, !!${row(onLead)}.querySelector(".sa-model")]`)).toEqual([await title(), false]);
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("sa-list").hidden && ${layers(0)}`, "the list closed");
+        expect(page.errors).toEqual([]);
+      } finally {
+        // the owner's list empty again (the server's default)
+        await postFromPage(page, "/api/settings/subagent-models", { subagentModels: [] });
       }
     },
   },
