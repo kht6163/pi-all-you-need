@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { CALL_ROWS_HEAD, codemodeCalls, MAX_CALL_ROWS } from "../src/codemode.ts";
-import { appSource, cssSource, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, htmlSource, loadLib, missingFrom, publicSource, sseFns, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -415,8 +415,14 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     expect(app).toContain('if (noticeAction === signInAction) { if (next) showSignIn(next); else notice(""); }');
     // a send, a command, a plan approval or a "!" command (Stage 3.1c) clears the notice line but not a standing sign-in notice
     expect(app).toContain('function clearNotice() { if (noticeAction !== signInAction || !signInMarks.has(signInNoticeFor)) notice(""); }');
-    expect((app.match(/^  clearNotice\(\);$/gm) ?? []).length).toBe(4);
-    expect((app.match(/notice\(""\)/g) ?? []).length).toBe(5); // its comment, clearNotice, the link's click, the last mark's going, the archive undo's timer (only its own notice, Stage 2.5q)
+    // pinned per caller, not by count (Stage 3.5y): another fragment may clear the notice too
+    for (const f of ["runCommand", "runShell"]) expect(fnBody(app, f)).toContain("clearNotice();");
+    for (const h of ['$("form").onsubmit = async (e) => {', '$("plan-approve").onclick = async () => {']) {
+      expect(between(app, h, "\n};\n")).toContain("clearNotice();"); // a message's send, a plan approval
+    }
+    // the other plain notice("") callers: the link's click, the archive undo's timer (only its own notice, Stage 2.5q)
+    expect(fnBody(app, "notice")).toContain('const run = noticeAction && noticeAction.run; notice(""); if (run) run();');
+    expect(fnBody(app, "archive")).toContain('if (noticeAction === action) notice("");');
     expect(app).toContain("if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction);"); // a language switch keeps the link
     expect(app).toContain("if (!flowActive()) afterProviderChange();");
   });
