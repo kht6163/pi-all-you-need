@@ -35,6 +35,7 @@ import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes 
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (AGENTS 1c)
 import { registerAboutRoutes } from "./features/about.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
+import { registerDebugRoutes } from "./features/debug.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
@@ -86,9 +87,9 @@ const LOGIN_STATUS: Record<string, number> = {
 };
 /**
  * The /api/<area> paths fetch() still answers itself, ahead of the global route table (login, logout) or after it
- * (debug, the session list, feed and routes); src/features/route.ts routeTable refuses them.
+ * (the session list, feed and routes); src/features/route.ts routeTable refuses them.
  */
-export const INLINE_AREAS: readonly string[] = ["login", "logout", "debug", "sessions"];
+export const INLINE_AREAS: readonly string[] = ["login", "logout", "sessions"];
 export type AuthMode = "off" | "token";
 /** Parses --auth / PIAYN_AUTH: "off" (alias "none") or "token"; undefined/empty means "off". Throws on anything else. */
 export function parseAuthMode(v: string | undefined): AuthMode {
@@ -937,6 +938,7 @@ export async function serve(opts: ServeOptions) {
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE) }); // /api/version, /api/me, /api/restart (Stage 3.4d)
+  registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
   registerSettingsRoutes({ route, json, codedError, provider });
@@ -1674,11 +1676,9 @@ export async function serve(opts: ServeOptions) {
         auth.endSession(cookieOf(req));
         return json(200, { ok: true }, { "set-cookie": `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
       }
-      // The global routes (routeTable, registered above Bun.serve: src/features/{about,providers,projects,settings,...}.ts).
+      // The global routes (routeTable, registered above Bun.serve: src/features/{about,debug,providers,projects,settings,...}.ts).
       const global = findRoute(url.pathname);
       if (global) return global({ req, url, smallJson });
-      if (url.pathname === "/api/debug/streams" && req.method === "GET" && opts.stub) return json(200, { streams: streams.size, ...hubStats() });
-      if (url.pathname === "/api/debug/sandboxes" && req.method === "GET" && opts.stub) return json(200, { pools: sandboxes.pools, helpers: sandboxes.helpers, budget: sandboxes.budget.used, pids: sandboxes.helperPids(), codemode: agent.codemode.stats() });
       // ?archived=1: archived sessions only; anything else: active only. ?project=<id>: that project's only. Deleted
       // sessions are never listed. Every row carries projectId (the legacy project for sessions of the old default project; "" when
       // a session belongs to no project). busy: true while a session works, endedAt: when its last run ended (this

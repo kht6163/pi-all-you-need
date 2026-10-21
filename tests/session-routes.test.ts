@@ -114,7 +114,7 @@ describe("global routes by path (Stage 3.0v)", () => {
     const big = "x".repeat(MiB + 1);
     const paths = ["/api/providers", "/api/providers/check", "/api/providers/x/login", "/api/models/default", "/api/provider", "/api/provider/model",
       "/api/settings/codemode", "/api/settings/favorites", "/api/projects", `/api/projects/${P}/rename`, "/api/fs/mkdir", "/api/settings/nosuch", "/api/nosuch", "/api/providersx",
-      "/api/version", "/api/me", "/api/restart", "/api/debug/streams"];
+      "/api/version", "/api/me", "/api/restart", "/api/debug/streams", "/api/debug/sandboxes"];
     for (const p of paths) {
       const a = await call("POST", p, { type: "text/plain", body: big });
       expect([p, a.status, a.j?.code]).toEqual([p, 413, "too_large"]);
@@ -189,6 +189,29 @@ describe("global routes by path (Stage 3.0v)", () => {
     // startServer runs without --supervise: nothing would start it again
     expect(await call("POST", "/api/restart", { auth: true, body: "{}" })).toEqual({ status: 409, j: { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" } });
     for (const path of ["/api/version/", "/api/version/x", "/api/versionx", "/api/me/", "/api/me/x", "/api/mex", "/api/restart/", "/api/restart/x", "/api/restartx"]) {
+      for (const method of ["GET", "POST"]) {
+        const r = await call(method, path, { auth: true, ...(method === "POST" ? { body: "{}" } : {}) });
+        expect([method, path, r.status, r.j?.error]).toEqual([method, path, 404, "not found"]);
+      }
+    }
+  });
+
+  // Stage 3.4e: /api/debug/streams and /api/debug/sandboxes moved from fetch()'s inline lines to src/features/debug.ts
+  // (route). Written before the move and run against the inline lines: GET on the stub server answers; any other
+  // method, and a path next to them, is 404 "not found" (the inline lines let it fall through). A server without
+  // PIAYN_STUB answers 404 to them too (tests/features.test.ts calls the handlers without a server).
+  test("debug streams and sandboxes answer as before (Stage 3.4e)", async () => {
+    const st = await call("GET", "/api/debug/streams", { auth: true });
+    expect([st.status, Object.keys(st.j)]).toEqual([200, ["streams", "hubs"]]);
+    expect([typeof st.j.streams, typeof st.j.hubs]).toEqual(["number", "number"]);
+    const sb = await call("GET", "/api/debug/sandboxes", { auth: true });
+    expect([sb.status, Object.keys(sb.j)]).toEqual([200, ["pools", "helpers", "budget", "pids", "codemode"]]);
+    for (const path of ["/api/debug/streams", "/api/debug/sandboxes"]) {
+      for (const method of ["POST", "PUT", "DELETE"]) {
+        expect([method, path, await call(method, path, { auth: true, body: "{}" })]).toEqual([method, path, { status: 404, j: { error: "not found" } }]);
+      }
+    }
+    for (const path of ["/api/debug", "/api/debug/", "/api/debug/x", "/api/debug/streams/", "/api/debug/streams/x", "/api/debug/streamsx", "/api/debug/sandboxes/", "/api/debugx"]) {
       for (const method of ["GET", "POST"]) {
         const r = await call(method, path, { auth: true, ...(method === "POST" ? { body: "{}" } : {}) });
         expect([method, path, r.status, r.j?.error]).toEqual([method, path, 404, "not found"]);

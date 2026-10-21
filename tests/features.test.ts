@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT } from "./helpers/env.ts";
 import { registerAboutRoutes } from "../src/features/about.ts";
+import { registerDebugRoutes } from "../src/features/debug.ts";
 import { registerGoalRoutes } from "../src/features/goals.ts";
 import { registerPlanRoutes } from "../src/features/plan.ts";
 import { registerProjectRoutes } from "../src/features/projects.ts";
@@ -103,6 +104,33 @@ describe("global routes (Stage 3.0v)", () => {
     expect(routed(registerSettingsRoutes)).toEqual(["codemode", "titles", "favorites"].map((x) => ({ paths: [`/api/settings/${x}`], opts: {} })));
     // Stage 3.4d: fetch()'s old inline version / me / restart blocks, each one exact path (their answers: session-routes)
     expect(routed(registerAboutRoutes)).toEqual(["version", "me", "restart"].map((x) => ({ paths: [`/api/${x}`], opts: {} })));
+    // Stage 3.4e: fetch()'s old inline debug lines, each one exact path, registered whether or not PIAYN_STUB is set
+    expect(routed(registerDebugRoutes)).toEqual(["streams", "sandboxes"].map((x) => ({ paths: [`/api/debug/${x}`], opts: {} })));
+  });
+
+  test("debug routes: 404 not found without PIAYN_STUB (any method) and for a non-GET with it; GET with it answers (Stage 3.4e)", async () => {
+    const handlers = (stub: boolean) => {
+      const got = new Map<string, RouteHandler>();
+      const json = (status: number, body: unknown) => Response.json(body, { status });
+      const sandboxes = { pools: 1, helpers: 2, budget: { used: 3 }, helperPids: () => [4] };
+      registerDebugRoutes({ route: (p, _o, h) => { got.set(p as string, h); }, json, stub, streamCount: () => 5, hubStats: () => ({ hubs: 6 }), sandboxes: sandboxes as any, agent: { codemode: { stats: () => ({ n: 7 }) } } as any });
+      return got;
+    };
+    const answer = async (path: string, h: RouteHandler, method: string) => {
+      const r = await h({ req: new Request("http://x" + path, { method }), url: new URL("http://x" + path), smallJson: async () => ({}) });
+      return [r.status, method === "HEAD" ? null : await r.json()];
+    };
+    const off = handlers(false), on = handlers(true);
+    expect([...off.keys()]).toEqual(["/api/debug/streams", "/api/debug/sandboxes"]);
+    for (const [path, h] of off) {
+      for (const method of ["GET", "POST", "DELETE"]) expect([path, method, await answer(path, h, method)]).toEqual([path, method, [404, { error: "not found" }]]);
+    }
+    for (const [path, h] of on) {
+      for (const method of ["POST", "PUT", "DELETE"]) expect([path, method, await answer(path, h, method)]).toEqual([path, method, [404, { error: "not found" }]]);
+      expect([path, (await answer(path, h, "HEAD"))[0]]).toEqual([path, 404]);
+    }
+    expect(await answer("/api/debug/streams", on.get("/api/debug/streams")!, "GET")).toEqual([200, { streams: 5, hubs: 6 }]);
+    expect(await answer("/api/debug/sandboxes", on.get("/api/debug/sandboxes")!, "GET")).toEqual([200, { pools: 1, helpers: 2, budget: 3, pids: [4], codemode: { n: 7 } }]);
   });
 
   test("routeTable: exact and tree paths, nearest tree above; bad, inline and overlapping paths throw", async () => {
@@ -121,7 +149,7 @@ describe("global routes (Stage 3.0v)", () => {
     for (const [p, want] of cases) expect([p, await name(p)]).toEqual([p, want]);
     for (const [p, o] of [
       ["/api/providers", {}], ["/api/providers/check", {}], ["/api/providers/x", { tree: true }], ["/api/settings/codemode", { tree: true }], ["/api/settings", { tree: true }], ["/api/a-b", { tree: true }],
-      ["/api/login", {}], ["/api/logout", {}], ["/api/sessions", {}], ["/api/sessions/x", { tree: true }], ["/api/debug/x", {}],
+      ["/api/login", {}], ["/api/logout", {}], ["/api/sessions", {}], ["/api/sessions/x", { tree: true }],
       ["/api/X", {}], ["api/x", {}], ["/api/x/", {}], ["/api//x", {}], ["/api", {}], ["/api/x/../y", {}], ["/x/y", {}],
     ] as [string, RouteOpts][]) expect([p, o, (() => { try { route(p, o, h("x")); return "added"; } catch { return "threw"; } })()]).toEqual([p, o, "threw"]);
     route("/api/settings/titles", {}, h("other")); // a sibling of an exact path is free
@@ -130,10 +158,10 @@ describe("global routes (Stage 3.0v)", () => {
 
   test("src/server.ts: one table, the four register calls, no inline block left; every /api path it answers itself is an inline area", () => {
     const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
-    for (const call of ["routeTable(INLINE_AREAS)", "registerAboutRoutes({ route,", "registerProviderRoutes({ route,", "registerProjectRoutes({ route,", "registerSettingsRoutes({ route,", "findRoute(url.pathname)"]) {
+    for (const call of ["routeTable(INLINE_AREAS)", "registerAboutRoutes({ route,", "registerDebugRoutes({ route,", "registerProviderRoutes({ route,", "registerProjectRoutes({ route,", "registerSettingsRoutes({ route,", "findRoute(url.pathname)"]) {
       expect([call, server.split(call).length - 1]).toEqual([call, 1]);
     }
-    for (const gone of ["function providerRoutes", "function projectRoutes", '"/api/settings/', '"/api/provider', '"/api/projects', '"/api/fs', '"/api/models', '"/api/version"', '"/api/me"', '"/api/restart"']) expect([gone, server.includes(gone)]).toEqual([gone, false]);
+    for (const gone of ["function providerRoutes", "function projectRoutes", '"/api/settings/', '"/api/provider', '"/api/projects', '"/api/fs', '"/api/models', '"/api/version"', '"/api/me"', '"/api/restart"', '"/api/debug/']) expect([gone, server.includes(gone)]).toEqual([gone, false]);
     const areas = new Set([...server.matchAll(/"\/api\/([a-z][a-z0-9-]*)/g), ...server.matchAll(/\^\\\/api\\\/([a-z][a-z0-9-]*)/g)].map((m) => m[1]));
     expect([...areas].sort()).toEqual([...INLINE_AREAS].sort());
   });
