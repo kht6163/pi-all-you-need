@@ -7,7 +7,9 @@
 // - refusals: a member's start, a subagent's call, names (lead, taken, bad), the cap of 8, to itself, unknown members.
 // - relay: 20 messages without a person pause the team (one STUB_CALLS answer of 21 sends); a person's message to any team
 //   session and POST /team {action: "resume"} set it back; a webhook's post into a team session (a server-made message,
-//   as a scheduled one) does not.
+//   as a scheduled one) does not; nor does a message PiP sends into a team session (D102: PiP is an agent, not the person).
+// - PiP (Stage 3.3l): its agent has no team tool; the tool refuses PiP's conversation as a caller and as a target (a
+//   direct call: nothing sent, nothing counted).
 // - tools: a member has team but no subagent; a subagent has neither team nor (as before) subagent.
 // - the switch off: no tool, no section; the team stays. The section's text (lead, member).
 // - deletes: a member -> its lead's record says deleted; the lead (root) -> members stay, told the lead is gone; the lead
@@ -135,6 +137,19 @@ describe("the pure parts", () => {
     const sendTo = async (taskId: number) => (await live.execute({ action: "send", to: "mate", message: "m" }, lapi(taskId), {})).output[0].text;
     for (const id of [41, 41, 42]) expect(await sendTo(id)).toStartWith("Sent to mate.");
     expect(sent).toEqual(["team:41", "team:41", "team:42"]);
+    // PiP (Stage 3.3l): its conversation neither calls the tool nor is sent to; a refused send counts nothing
+    expect(await out({ action: "list" }, { createdAt: 1, pip: true })).toEqual(["PiP does not lead or join an agent team.", true]);
+    const pteam = { members: { mate: { sessionId: "9", startedAt: 1 } }, relay: { sent: 0 } };
+    const papi = (caller: number, metas: Record<number, any>) => ({
+      conversationId: caller, taskId: 50,
+      snapshot: async (doc: unknown, id: number) => (doc === "META" ? metas[id] : doc === TeamDoc && id === 3 ? pteam : undefined),
+      commit: async (fn: (tx: any) => unknown) => fn({ doc: async () => pteam }),
+    });
+    const member = { createdAt: 1, parent: { sessionId: "3", kind: "team", name: "mate" } };
+    const refusedTo = async (caller: number, to: string, metas: Record<number, any>) => { const r = await live.execute({ action: "send", to, message: "m" }, papi(caller, metas), {}); return [r.output[0].text, r.isError === true]; };
+    expect(await refusedTo(3, "mate", { 3: { createdAt: 1 }, 9: { ...member, pip: true } })).toEqual(["mate is PiP's conversation: the team sends nothing there. Do not work around it: tell the user.", true]);
+    expect(await refusedTo(9, LEAD, { 3: { createdAt: 1, pip: true }, 9: member })).toEqual(["lead is PiP's conversation: the team sends nothing there. Do not work around it: tell the user.", true]);
+    expect([sent.length, pteam.relay.sent]).toEqual([3, 0]);
     // a long team message keeps its start in the state (clipItems); search reads its text
     const items = clipItems([{ type: "team-message", text: "y".repeat(MAX_TOOL_OUTPUT + 3) }, { type: "team-message", text: "short" }]);
     expect([items[0].text.length, items[0].clipped, items[1].clipped]).toEqual([MAX_TOOL_OUTPUT + 1, true, undefined]);
@@ -263,6 +278,30 @@ describe("over HTTP (stub server)", () => {
     const other = await newSession();
     expect((await c.post(`/api/sessions/${other}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: false });
     expect((await c.get(`/api/sessions/${lead}/team`)).status).toBe(405);
+  }, 60_000);
+
+  test("PiP: no team tool; a message it sends into a team session leaves the relay count (D102); a person's resets it", async () => {
+    const pip = String((await c.post("/api/pip/open", {})).j.id);
+    expect((await askTools(pip)).includes("team")).toBe(false);
+    const lead = await newSession();
+    const m = await start(lead, "via-pip", "hi");
+    await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    expect((await state(lead)).team.relay.sent).toBe(1);
+    /** One PiP tool call (STUB_TOOL in PiP's conversation), its card once done. */
+    const pipCall = async (name: string, args: unknown) => {
+      const before = tools(await state(pip)).length;
+      await send(pip, `STUB_TOOL:${name} ${JSON.stringify(args)}`);
+      return until(pip, (st) => { const t = tools(st); return !st.busy && t.length > before && done(t[t.length - 1]) ? t[t.length - 1] : undefined; });
+    };
+    expect((await pipCall("session_read", { session: m })).status).toBe("done");
+    expect((await pipCall("session_send", { session: m, message: "check the team" })).status).toBe("done");
+    // the member took it (marked via PiP) and answered; PiP is an agent, not the person: the count stays
+    await until(m, (s) => !s.busy && s.items.findLast((x: any) => x.type === "user")?.via === "pip" && s.items.at(-1)?.type === "assistant");
+    expect((await state(lead)).team.relay.sent).toBe(1);
+    expect((await state(m)).team.relay.sent).toBe(1);
+    // a person's message in the same session does reset it
+    await send(m, "a person writes");
+    expect((await state(lead)).team.relay.sent).toBe(0);
   }, 60_000);
 
   test("the cap of 8 live members; a deleted member frees its place and its name", async () => {

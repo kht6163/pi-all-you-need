@@ -10,7 +10,7 @@
  * - DELETE /api/sessions/<id>/watch -> 200 {ok, stopped, prWatch?}: a watch that runs is stopped (a note says so), an
  *   ended one is dismissed; none: {stopped: false}.
  * Refusals {error, code, params?}: 409 prw_off / prw_subagent / prw_already {number} / prw_ambiguous / prw_not_open
- * {state} / prw_too_many {max}, 400 prw_bad_pr / prw_not_session_repo, 404 prw_no_remote / prw_no_pr, 403
+ * {state} / prw_too_many {max} / project_unavailable {reason: "project_removed"} (PiP's conversation, Stage 3.3l), 400 prw_bad_pr / prw_not_session_repo, 404 prw_no_remote / prw_no_pr, 403
  * prw_no_access, 503 prw_gh_missing / prw_gh_signed_out / prw_gh_busy / prw_unavailable, 502 prw_gh_failed. Messages
  * are English, fixed and masked; no gh output is in any answer (what gh said on a failure goes to the server log, one
  * masked line). Nothing a PR says is logged (only ids, numbers and outcomes). The state's `note` (why a watch waits or

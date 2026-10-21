@@ -8,7 +8,8 @@
 //   where it was started, with the environment it was given, as a real gh may); the remote read in the sandbox;
 // - a failing check reaches the model once, fenced, as a `[via PR watch]` message (card "pr-event"), the state over SSE;
 //   a token in the PR's title masked in the state and absent from the log;
-// - refusals: another repository, a closed PR, gh's account without push, a bad body; DELETE stops (a note) and
+// - refusals: another repository, a closed PR, gh's account without push, a bad body, PiP's conversation (409
+//   project_unavailable, no gh run; Stage 3.3l); DELETE stops (a note) and
 //   dismisses; a deleted session's watch ends; gh's own words on a failure in the log only;
 // - a test server without a gh of its own (helpers NO_GH): prw_gh_missing, no gh run.
 // Run: bun test tests/pr-watch-http.test.ts
@@ -165,7 +166,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     answer("log-55", null);
   }, 40_000);
 
-  test("refusals: another repository, a closed PR, no push access, a bad body", async () => {
+  test("refusals: another repository, a closed PR, no push access, a bad body, PiP's conversation", async () => {
     const id = await mk();
     const post = (body: unknown) => c.post(`/api/sessions/${id}/watch`, body);
     expect(await post({ pr: "https://github.com/someone/else/pull/3" })).toMatchObject({ status: 400, j: { code: "prw_not_session_repo" } });
@@ -193,6 +194,16 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     expect(s.log()).not.toContain(TOKEN);
     answer("pr-7.fail", null);
     expect((await c.post("/api/sessions/999999/watch", {})).status).toBe(404);
+    // PiP's conversation (Stage 3.3l): no project, so no repository: refused as its other project-bound verbs, before
+    // any gh (or git) is run; nothing to show on GET
+    const pip = (await c.post("/api/pip/open", {})).j.id;
+    expect(pip).toMatch(/^\d+$/);
+    const ran = calls().length;
+    for (const body of [{}, { pr: "7" }]) {
+      expect(await c.post(`/api/sessions/${pip}/watch`, body)).toMatchObject({ status: 409, j: { code: "project_unavailable", params: { reason: "project_removed" } } });
+    }
+    expect(calls().length).toBe(ran);
+    expect((await c.get(`/api/sessions/${pip}/watch`)).j).toEqual({ ok: true, enabled: true, maxSent: expect.any(Number) });
   }, 30_000);
 
   test("a test server without a gh of its own (tests/helpers/server.ts NO_GH) never runs one: prw_gh_missing", async () => {

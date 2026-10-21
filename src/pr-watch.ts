@@ -681,6 +681,9 @@ export function createPrWatch(deps: PrWatchDeps) {
     if (!deps.enabled()) refuse("PR watch is off in Settings > Extensions", "prw_off", 409);
     const meta: any = await harness()?.snapshot(deps.meta, Number(cid) as any, ctx).catch(() => undefined);
     if (!meta?.createdAt || meta.deletedAt) refuse("no such session", "prw_gone", 404);
+    // PiP's conversation (Stage 3.3l, D102 log): no project, no folder, no repository; as its other project-bound verbs
+    // (D98) it fails closed, before any gh or git is run
+    if (meta.pip) refuse("PiP belongs to no project: it has no repository whose PR it could watch", "project_unavailable", 409, { reason: "project_removed" });
     // a session that works for another one (a subagent, a team member: meta.parent of any kind) watches nothing: the
     // session it works for can
     if (meta.parent) refuse("this session works for another session (a subagent or a team member): that session can watch the PR", "prw_subagent", 409);

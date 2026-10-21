@@ -12,7 +12,9 @@
  * entry kind (MESSAGE_ENTRY_KIND), fenced as data, queued as a follow-up while the target works (`steer`: at its next
  * pause), under the request id `team:<the tool call's task id>` (one call, one message). Members never start subagents
  * (their tool filter removes the subagent tool, which refuses linked sessions anyway), subagents never get this tool
- * (their filter removes it, and it refuses them).
+ * (their filter removes it, and it refuses them). PiP's conversation (meta.pip) is never a caller nor a target (Stage
+ * 3.3l: its agent has no such tool, and the tool refuses it both ways); a message PiP sends into a team session (its
+ * session_send) is no person's: it leaves the relay count alone (D102).
  *
  * The team's record lives in the lead's conversation (TeamDoc: the members by name, the relay count); a member keeps only
  * its meta link. The relay count stops a team that talks to itself: MAX_RELAYED messages (and starts) without a person
@@ -164,6 +166,8 @@ export function createTeams(deps: TeamDeps) {
       const callerId = String(api.conversationId);
       const meta: any = await metaOf(api, api.conversationId, context);
       if (!alive(meta)) return reply("Agent teams work only in a piayn session.", true);
+      // PiP (Stage 3.3l): it never has this tool (its agent selects its own extension only); refused all the same
+      if (meta.pip) return reply("PiP does not lead or join an agent team.", true);
       const link = meta.parent as SessionLink | undefined;
       if (link && linkKind(link) !== "team") return reply("You are a subagent: you cannot use the team tool. Do the work yourself.", true);
       const leadId = link ? String(Number(link.sessionId)) : callerId;
@@ -203,6 +207,9 @@ export function createTeams(deps: TeamDeps) {
           if (!rec || !(await isLive(rec))) return reply(`No member named ${to || "(none)"}${rec ? " (it was deleted)" : ""}: send to "${LEAD}" or a member the list action names.`, true);
           target = rec.sessionId;
         }
+        // never into PiP's conversation (Stage 3.3l; as webhooks' hookSession): it holds the tools over every session.
+        // Checked before the relay count: a refused send counts nothing
+        if ((await metaOf(api, target, context))?.pip) return reply(`${to} is PiP's conversation: the team sends nothing there.${DONT}`, true);
         // counted on the lead's record first: a team over the cap sends nothing
         const ok: boolean = await api.commit(async (tx: any) => {
           const state: TeamState = await tx.doc(TeamDoc, Number(leadId));
