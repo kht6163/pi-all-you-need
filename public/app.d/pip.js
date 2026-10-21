@@ -12,8 +12,10 @@
 // session show "via PiP" above their bubble in the main log (the userCard hook). The window's size (Stage 3.4n, D110):
 // a grip in its top-left corner, dragged or moved by the arrow keys, in 40 px steps that <body>'s data-pip-w / data-pip-h
 // carry to css.d/pip.css (no inline style: the CSP), remembered per browser (localStorage piayn.pip.size); the sheet
-// never takes it.
-const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey } = window.PiaynLib;
+// never takes it. PiP's model (Stage 3.4o, D110): a chip under its box (the model its next message uses) opens PiP's own
+// model menu inside the panel, on PiP's GET / POST /api/sessions/<id>/model (the composer's model menu stays the open
+// session's); the change applies to PiP's next message.
+const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions } = window.PiaynLib;
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
 // what the server said about PiP (GET /api/pip, the `extensions` and `sessions` events): { enabled, id, busy, endedAt? }
@@ -205,9 +207,36 @@ function pipBuild() {
   const grip = el("button", "pip-grip");
   grip.id = "pip-grip";
   grip.type = "button";
-  box.append(head, log, err, form, grip);
+  // the foot under the box: PiP's model chip; its menu opens above it, inside the panel
+  const foot = el("div", "pip-foot"), model = el("button", "pip-model"), modelName = el("span", "pip-model-label"), modelLevel = el("span", "pip-model-lv");
+  model.id = "pip-model";
+  model.type = "button";
+  model.hidden = true;
+  model.setAttribute("aria-haspopup", "dialog");
+  model.setAttribute("aria-controls", "pip-model-menu");
+  model.setAttribute("aria-expanded", "false");
+  modelLevel.hidden = true;
+  model.append(icon("box"), modelName, modelLevel, icon("chevron-down"));
+  foot.append(model);
+  const menu = el("div", "pip-model-menu"), lock = el("p", "pip-model-note"), search = el("label", "search pip-model-search"), q = el("input"), list = el("div", "pip-model-list"), msg = el("p", "pip-model-note");
+  menu.id = "pip-model-menu";
+  menu.hidden = true;
+  menu.setAttribute("role", "dialog");
+  lock.hidden = true;
+  search.hidden = true;
+  q.id = "pip-model-q";
+  q.type = "search";
+  q.autocomplete = "off";
+  q.setAttribute("enterkeyhint", "go");
+  search.append(icon("search"), q);
+  list.id = "pip-model-list";
+  list.setAttribute("role", "listbox");
+  msg.setAttribute("role", "status");
+  msg.hidden = true;
+  menu.append(lock, search, list, msg);
+  box.append(head, log, err, form, foot, menu, grip);
   $("app").append(scrim, box);
-  pipDom = { box, scrim, title, state, fresh, close, log, err, form, text, stop, send, grip };
+  pipDom = { box, scrim, title, state, fresh, close, log, err, form, text, stop, send, grip, model, modelName, modelLevel, menu, lock, search, q, list, msg };
   text.value = pipGet("local", "piayn.pip.draft") || "";
   close.onclick = () => closePip(true);
   scrim.onclick = () => closePip(true);
@@ -217,6 +246,16 @@ function pipBuild() {
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(type, pipGripStop);
   grip.addEventListener("keydown", pipGripKey);
   grip.addEventListener("dblclick", pipGripReset);
+  model.onclick = () => pipModelMenu();
+  q.addEventListener("input", () => pipModelFill());
+  list.addEventListener("click", pipModelClick);
+  menu.addEventListener("keydown", pipModelKeys);
+  // Tab (or a click elsewhere that takes the focus) out of the menu closes it; a null relatedTarget (a refill removing
+  // the focused node, the window losing focus) keeps it
+  // the chip counts as inside (Shift+Tab from the first option lands there), so a Tab on out of the chip closes it too
+  const tabOut = (e) => { const to = e.relatedTarget; if (pipModelOpen && to && !menu.contains(to) && !model.contains(to)) pipModelClose(false); };
+  menu.addEventListener("focusout", tabOut);
+  model.addEventListener("focusout", tabOut);
   stop.onclick = () => pipStop();
   form.onsubmit = (e) => { e.preventDefault(); pipSend(); };
   text.addEventListener("keydown", (e) => {
@@ -237,11 +276,12 @@ function pipBuild() {
     const id = a.dataset.sid;
     closePip(false).then(() => { location.hash = `#${id}`; }); // (after the sheet's Back has landed)
   });
-  // Esc closes it (and never counts as the main view's Esc-Esc stop); the sheet keeps Tab inside it
+  // Esc closes it (and never counts as the main view's Esc-Esc stop), or only its model menu while that shows; the
+  // sheet keeps Tab inside it
   box.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); closePip(true); }
+    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (pipModelOpen) pipModelClose(true); else closePip(true); }
     else if (e.key === "Tab" && pipShown && pipShown.sheet) {
-      const f = [...box.querySelectorAll("button, textarea, a[href], summary")].filter((x) => !x.disabled && x.tabIndex >= 0 && !x.closest("[hidden]") && x.getClientRects().length);
+      const f = [...box.querySelectorAll("button, textarea, input, a[href], summary")].filter((x) => !x.disabled && x.tabIndex >= 0 && !x.closest("[hidden]") && x.getClientRects().length);
       if (!f.length) return;
       const i = f.indexOf(document.activeElement);
       e.preventDefault();
@@ -275,6 +315,12 @@ function pipTexts() {
   label(d.send, "pip.send");
   d.text.placeholder = t("pip.ask");
   d.text.setAttribute("aria-label", t("pip.ask"));
+  d.menu.setAttribute("aria-label", t("pip.modelMenu"));
+  d.list.setAttribute("aria-label", t("pip.modelMenu"));
+  d.q.placeholder = t("pip.modelSearch");
+  d.q.setAttribute("aria-label", t("pip.modelSearch"));
+  pipModelChip();
+  if (pipModelOpen) { pipModelFill(); pipModelSetMsg(pipModelMsg && pipModelMsg.fn, pipModelMsg && pipModelMsg.kind); }
 }
 /** Opens the panel (the switch on); already open: the focus goes to its box. `focus: false` for a reload's reopening. */
 async function openPip({ focus = true } = {}) {
@@ -295,6 +341,8 @@ async function openPip({ focus = true } = {}) {
   pipSetErr(null);
   pipSyncButton();
   pipRender();
+  clearInterval(pipModelTick);
+  pipModelTick = setInterval(pipModelFollow, 1000);
   if (focus) (sheet && coarse.matches ? d.close : d.text).focus(); // (a phone's keyboard would cover the panel)
   await pipConnect();
 }
@@ -326,6 +374,10 @@ function closePip(refocus) {
   const { opener } = pipShown;
   pipShown = null;
   pipGripStop();
+  pipModelClose(false);
+  pipModelSig = ""; // (opened again: PiP's model is read again)
+  clearInterval(pipModelTick);
+  pipModelTick = 0;
   pipSeq++; // (an open request in flight opens nothing now)
   if (pipSource) { const s = pipSource; pipSource = null; s.close(); }
   const d = pipBuild(), had = d.box.contains(document.activeElement);
@@ -350,6 +402,9 @@ function pipStreamState(state, h) {
   if (!pipShown || h.id !== pipNow.id) return;
   pipLast = state;
   pipNow = { ...pipNow, busy: !!state.busy };
+  // PiP's model or level changed (here, in another tab, the first state after an open): GET /model again
+  const sig = `${state.model || ""}|${state.thinking || ""}`;
+  if (sig !== pipModelSig) { pipModelSig = sig; pipModelLoad(); }
   pipSeeNow();
   pipRender();
   pipSyncButton();
@@ -361,7 +416,10 @@ function pipStreamClosed(h, why) {
   pipNow = { ...pipNow, id: null, busy: false };
   pipRemember(null);
   pipLast = null;
+  pipModelInfo = null;
+  pipModelSig = "";
   if (!pipShown) return;
+  pipModelClose(false);
   pipRender();
   if (Date.now() - pipRemadeAt < PIP_REMAKE_MS) { pipSetErr(() => t("pip.gone")); return; }
   pipRemadeAt = Date.now();
@@ -394,8 +452,230 @@ function pipRender() {
   reconcile(d.log, rows.map((r) => r.key), rows, rows.map((r) => loc + JSON.stringify(r)), pipMakeRow, pipFillRow);
   if (stick) d.log.scrollTop = d.log.scrollHeight;
   pipSyncForm();
+  pipModelFollow();
+  pipModelChip();
 }
 App.on("relocalize", () => { pipTexts(); pipRender(); pipSetErr(pipErr); pipSyncButton(); }, 284);
+// ---- PiP's model (Stage 3.4o, D110): the chip and PiP's own model menu (lib.d pipModelLabel / pipModelOptions; the
+// models' list and the stars are app.js's loadModels / modelRows / favoritesState, shared with the main menu)
+let pipModelInfo = null; // GET / POST /api/sessions/<PiP>/model's answer, with PiP's id: { id, model, thinkingLevel, modelSet, pinned, state }
+let pipModelOpen = false; // the menu shows
+let pipModelSig = ""; // the stream's last "model|thinking": a change reads pipModelInfo again
+let pipModelGen = 0; // drops an answer a newer request overtook
+let pipModelMsg = null; // the menu's line: { fn, kind } or null
+let pipModelMeSig = null; // app.js's meSig (the default, the --model pin, the default's state) when PiP's model was last read (null: not yet: the stream's first state reads it)
+let pipModelTick = 0; // while the panel shows: pipModelFollow every second
+/**
+ * The default changed (applyMe's meSig: this tab's /api/me after a save, a sign-in, a focus's catch-up): a PiP that
+ * follows the default runs on the new one, though its own stream state stays the same until it runs, so GET /model
+ * again. Called on each render and every second while the panel shows (no hook of app.js runs after /api/me).
+ */
+function pipModelFollow() { if (pipShown && pipNow.id && pipModelMeSig !== null && meSig !== pipModelMeSig) pipModelLoad(); }
+/** PiP's model as GET /model says it, for PiP as it is now (null: not read yet). */
+const pipModelNow = () => (pipModelInfo && pipModelInfo.id === pipNow.id ? pipModelInfo : null);
+/** Reads PiP's next model (GET /model) and the models' names (the shared 30 s cache); the chip and an open menu follow. */
+async function pipModelLoad() {
+  const id = pipNow.id, gen = ++pipModelGen;
+  if (!id) return;
+  pipModelMeSig = meSig; // (a default changed while this request runs: read again on the next check)
+  loadModels().then(() => { pipModelChip(); if (pipModelOpen) pipModelFill(); }).catch(() => {}); // (the names only: the chip shows ids without them)
+  let r;
+  try { r = await api(`/api/sessions/${id}/model`); }
+  catch (err) {
+    if (gen === pipModelGen && pipModelOpen && (err.message !== "unauthorized" || err.code)) pipModelSetMsg(() => t("model.load_failed", { error: requestErrorText(err.code, err.message, err.params) }), "error");
+    return;
+  }
+  if (gen !== pipModelGen || id !== pipNow.id) return;
+  pipModelInfo = { id, ...r };
+  pipModelChip();
+  if (pipModelOpen) pipModelFill();
+}
+/** The chip: the model PiP's next message uses (GET /model's, else the stream's), its thinking level, a warning when it cannot be sent. */
+function pipModelChip() {
+  if (!pipDom) return;
+  const d = pipDom, info = pipModelNow(), s = pipLast;
+  const ref = info ? info.model : s && s.model ? s.model : null;
+  d.model.hidden = !info && !s;
+  const name = pipModelLabel(ref, modelRows) || t("model.unset");
+  const full = !ref ? name : typeof ref === "string" ? ref : modelKey(ref.provider, ref.modelId);
+  const m = ref ? (modelRows || []).find((x) => modelKey(x.provider, x.id) === full) : undefined;
+  const level = info ? info.thinkingLevel : s ? s.thinking : "";
+  d.modelName.textContent = name;
+  d.modelLevel.hidden = !level || level === "off" || (m ? !m.reasoning : false);
+  d.modelLevel.textContent = d.modelLevel.hidden ? "" : thinkingLabel(level);
+  const warn = !!info && typeof info.state === "string" && info.state !== "ok";
+  d.model.classList.toggle("warn", warn);
+  d.model.classList.toggle("own", !!info && info.modelSet === true);
+  const title = t("pip.model", { model: full }) + (info && info.modelSet !== true ? ` · ${t("model.following")}` : "") + (warn ? ` · ${requestErrorText(info.state)}` : "");
+  d.model.title = title;
+  d.model.setAttribute("aria-label", title);
+  d.model.setAttribute("aria-expanded", String(pipModelOpen));
+}
+function pipModelSetMsg(fn, kind) {
+  pipModelMsg = fn ? { fn, kind } : null;
+  if (!pipDom) return;
+  pipDom.msg.hidden = !fn;
+  pipDom.msg.textContent = fn ? fn() : "";
+  pipDom.msg.className = `pip-model-note ${kind || ""}`.trim();
+}
+/** Opens PiP's model menu above the chip (open: closes it); the app's other menus close first. */
+function pipModelMenu() {
+  if (pipModelOpen) { pipModelClose(true); return; }
+  if (!pipShown || !pipNow.id || !pipDom) return;
+  App.closeOverlays("open:menu");
+  pipModelOpen = true;
+  pipDom.menu.hidden = false;
+  pipDom.q.value = "";
+  pipModelSetMsg(null);
+  pipModelFill();
+  addEventListener("pointerdown", pipModelOutside, true);
+  pipModelFocus();
+  pipModelChip();
+  pipModelLoad();
+}
+/** The focus into the menu: its search field (not on a phone: its keyboard), else the chosen option, else the first. */
+function pipModelFocus() {
+  const d = pipDom;
+  if (!d.search.hidden && !mobile.matches) { d.q.focus(); return; }
+  const n = d.list.querySelector('.pip-model-opt[aria-selected="true"]') || d.list.querySelector(".pip-model-opt");
+  if (n) n.focus();
+}
+/** Closes the menu; `refocus` (or the focus was in it while the panel stays): the focus goes back to the chip. */
+function pipModelClose(refocus) {
+  if (!pipModelOpen) return;
+  pipModelOpen = false;
+  removeEventListener("pointerdown", pipModelOutside, true);
+  if (!pipDom) return;
+  const had = pipDom.menu.contains(document.activeElement);
+  pipDom.menu.hidden = true;
+  pipModelChip();
+  if ((refocus === true || had) && pipShown) pipDom.model.focus();
+}
+App.overlay("pip-model", { close: () => pipModelClose(false), closeOn: { "open:overlay": 14, "open:menu": 14, "open:launcher": 34 } }); // (closePip closes it too: no login / settings / hashchange of its own)
+function pipModelOutside(e) { if (pipDom && !pipDom.menu.contains(e.target) && !pipDom.model.contains(e.target)) pipModelClose(false); }
+/** Fills the menu (lib.d pipModelOptions): follow the default, the starred models, then by provider; the levels of the current reasoning model. */
+function pipModelFill() {
+  if (!pipDom) return;
+  const d = pipDom, rows = modelRows || [], info = pipModelNow() || {}, locked = info.pinned === true;
+  d.search.hidden = rows.length <= 8;
+  d.lock.hidden = !locked;
+  d.lock.textContent = locked ? t("model.pinned", { model: info.model ? modelKey(info.model.provider, info.model.modelId) : "" }) : "";
+  const q = d.search.hidden ? "" : d.q.value;
+  const a = document.activeElement, had = d.menu.contains(a) && a !== d.q;
+  const focusKey = had && a.dataset ? a.dataset.key : null, focusLevel = had && a.dataset ? a.dataset.level : null;
+  // "Follow the default": the default PiP follows now (GET /model's model while it follows), else the global one
+  const def = info.model && info.modelSet !== true ? pipModelLabel(info.model, rows) : meDefault ? pipModelLabel({ provider: meDefault.provider, modelId: meDefault.modelId }, rows) : t("model.unset");
+  const kids = [];
+  let group = null, models = 0;
+  for (const o of pipModelOptions(rows, info, favoritesState, q)) {
+    if (o.kind === "group") {
+      group = el("div", "pip-model-group");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", o.label);
+      group.append(el("div", "pip-model-group-h", o.label));
+      kids.push(group);
+      continue;
+    }
+    const b = el("button", o.selected ? "pip-model-opt selected" : "pip-model-opt"), txt = el("span", "pip-model-text");
+    b.type = "button";
+    b.dataset.key = o.key;
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-selected", String(o.selected));
+    if (o.locked) b.setAttribute("aria-disabled", "true");
+    b.append(txt);
+    if (o.kind === "follow") {
+      b.dataset.follow = "1";
+      txt.append(el("span", "pip-model-name", t("pip.modelFollow", { model: def })));
+      b.append(icon("check", "pip-model-check"));
+      kids.push(b);
+      continue;
+    }
+    models++;
+    txt.append(el("span", "pip-model-name", o.label));
+    if (o.sub) txt.append(el("span", "pip-model-id", o.sub));
+    if (o.needsSignIn) b.append(el("span", "tag warn", t("prov.needs_sign_in")));
+    b.append(icon("check", "pip-model-check"));
+    group.append(b);
+    if (o.levels.length) {
+      const row = el("div", "pip-model-think");
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", t("model.thinking"));
+      row.append(el("span", "pip-model-think-h", t("model.thinking")));
+      for (const lv of o.levels) {
+        const lb = el("button", "seg-btn pip-model-level", thinkingLabel(lv));
+        lb.type = "button";
+        lb.dataset.level = lv;
+        lb.setAttribute("aria-pressed", String(lv === (info.thinkingLevel || "off")));
+        lb.disabled = o.locked;
+        row.append(lb);
+      }
+      group.append(row);
+    }
+  }
+  if (!rows.length) kids.push(el("p", "pip-model-empty", t(modelsLoading ? "pip.loading" : "model.empty")));
+  else if (q.trim() && !models) kids.push(el("p", "pip-model-empty", t("model.no_match", { query: q.trim() })));
+  d.list.replaceChildren(...kids);
+  // the keyboard stays in the menu across a refill: the same level or option, else the chosen one
+  if (had && pipModelOpen) {
+    const n = (focusLevel && [...d.list.querySelectorAll(".pip-model-level")].find((x) => x.dataset.level === focusLevel && !x.disabled))
+      || (focusKey && [...d.list.querySelectorAll(".pip-model-opt")].find((x) => x.dataset.key === focusKey));
+    if (n) n.focus(); else pipModelFocus();
+  }
+}
+/** A click in the menu: an option picks that model (or the default), a level PiP's current model at that level. */
+function pipModelClick(e) {
+  const lv = e.target.closest(".pip-model-level");
+  if (lv) {
+    const info = pipModelNow();
+    if (info && info.model && !lv.disabled) pipModelChoose({ provider: info.model.provider, modelId: info.model.modelId, thinkingLevel: lv.dataset.level }, false);
+    return;
+  }
+  const o = e.target.closest(".pip-model-opt");
+  if (!o || o.getAttribute("aria-disabled") === "true") return;
+  if (o.dataset.follow) { pipModelChoose({ follow: true }, true); return; }
+  const m = (modelRows || []).find((x) => modelKey(x.provider, x.id) === o.dataset.key);
+  if (m) pipModelChoose({ provider: m.provider, modelId: m.id }, true);
+}
+/** POST PiP's model (the server keeps PiP out of code mode); the answer is PiP's model now. `close`: the menu closes. */
+async function pipModelChoose(body, close) {
+  const id = pipNow.id, info = pipModelNow();
+  if (!id || (info && info.pinned === true)) return;
+  const gen = ++pipModelGen;
+  try {
+    const r = await api(`/api/sessions/${id}/model`, { method: "POST", body: JSON.stringify(body) });
+    if (id !== pipNow.id) return;
+    pipModelInfo = { id, ...r };
+    pipModelSetMsg(null);
+    pipModelChip();
+    if (close) pipModelClose(true); else if (pipModelOpen) pipModelFill();
+  } catch (err) {
+    if (err.message === "unauthorized" && !err.code) return;
+    pipModelSetMsg(() => t("model.change_failed", { error: requestErrorText(err.code, err.message, err.params) }), "error");
+    if (gen === pipModelGen) pipModelLoad();
+  }
+}
+/** The menu's keys: Esc closes it (a search text first: cleared), never the panel; arrows / Home / End move between options; Enter in the search picks the first model. */
+function pipModelKeys(e) {
+  const d = pipDom;
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation(); // (the panel's own Esc would close the panel)
+    if (e.target === d.q && d.q.value) { d.q.value = ""; pipModelFill(); return; }
+    pipModelClose(true);
+    return;
+  }
+  const opts = [...d.list.querySelectorAll(".pip-model-opt")], inSearch = e.target === d.q;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp" || (!inSearch && (e.key === "Home" || e.key === "End"))) {
+    e.preventDefault();
+    const j = stepIndex(opts.length, opts.indexOf(document.activeElement), e.key);
+    if (j >= 0) { opts[j].focus(); opts[j].scrollIntoView({ block: "nearest" }); }
+  } else if (e.key === "Enter" && inSearch) {
+    e.preventDefault();
+    const first = opts.find((o) => !o.dataset.follow && o.getAttribute("aria-disabled") !== "true");
+    if (first) first.click();
+  }
+}
 function pipMakeRow(row) {
   const n = el(row.kind === "report" ? "details" : "div");
   pipFillRow(n, row);

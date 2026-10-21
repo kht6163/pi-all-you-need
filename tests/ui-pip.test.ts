@@ -4,8 +4,9 @@
 // aux stream kind, /pip), the userCard hook in fillUser (Stage 3.3i: its one emit), the rows and the "via PiP" mark
 // rendered on a fake DOM, the isolation from the main view (no render / fillItem / attachSse / EventSource of its own),
 // Esc and drops kept in the panel, CSS and CSP; the window's stepped size (Stage 3.4n, D110: PIP_SIZE, pipSizeRead,
-// pipSizeStep, pipSizeKey, the grip, data-pip-w / data-pip-h and their CSS steps). Browser-less (tests/e2e.d/pip.ts
-// drives the panel in Chrome).
+// pipSizeStep, pipSizeKey, the grip, data-pip-w / data-pip-h and their CSS steps); PiP's model (Stage 3.4o, D110:
+// pipModelLabel, pipModelOptions, the chip and its own menu, the "pip-model" overlay, Esc closing the menu before the
+// panel, no use of the main #model-menu). Browser-less (tests/e2e.d/pip.ts drives the panel in Chrome).
 // Run: bun test tests/ui-pip.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
@@ -139,6 +140,45 @@ describe("lib.d/pip.js", () => {
       expect([e, UI.pipSizeKey(e, { w: 2, h: 6 })]).toEqual([e, null]);
     }
   });
+
+  // a sample catalog (not the real providers): two providers, a reasoning model with levels, an id holding "/"
+  const ROWS = [
+    { provider: "zeta", providerName: "Zeta", id: "z-1", name: "Zeta One", reasoning: false, thinkingLevels: ["off"] },
+    { provider: "alpha", providerName: "Alpha", id: "org/a-big", name: "A Big", reasoning: true, thinkingLevels: ["off", "low", "high"] },
+    { provider: "alpha", providerName: "Alpha", id: "a-small", name: "", reasoning: true, thinkingLevels: ["off", "high"], needsSignIn: true },
+  ];
+  test("pipModelLabel (Stage 3.4o): the stream's \"provider/id\" matched whole (ids may hold /) or GET /model's ref; the name, else the id", () => {
+    expect(UI.pipModelLabel("alpha/org/a-big", ROWS)).toBe("A Big");
+    expect(UI.pipModelLabel({ provider: "alpha", modelId: "org/a-big" }, ROWS)).toBe("A Big");
+    expect(UI.pipModelLabel("alpha/a-small", ROWS)).toBe("a-small"); // (no name: its id)
+    expect(UI.pipModelLabel("gone/x/y", ROWS)).toBe("gone/x/y"); // (not in the list: the string as is)
+    expect(UI.pipModelLabel({ provider: "gone", modelId: "x" }, ROWS)).toBe("x");
+    expect(UI.pipModelLabel("alpha/org/a-big", null)).toBe("alpha/org/a-big");
+    for (const none of ["", null, undefined, {}, { provider: "a" }, 5]) expect([none, UI.pipModelLabel(none, ROWS)]).toEqual([none, ""]);
+  });
+
+  test("pipModelOptions (Stage 3.4o): follow first, favorites first then providers by name, the current model's levels, a search, pinned locks", () => {
+    const view = (os: any[]) => os.map((o) => (o.kind === "model" ? `${o.key}${o.selected ? "*" : ""}${o.current ? "@" : ""}${o.levels.length ? `[${o.levels}]` : ""}` : o.kind === "group" ? `#${o.label}` : `follow${o.selected ? "*" : ""}`));
+    // following the default (alpha/org/a-big now): "follow" chosen, no model chosen, the current one's levels shown
+    const follow = { model: { provider: "alpha", modelId: "org/a-big" }, thinkingLevel: "low", modelSet: false, pinned: false };
+    expect(view(UI.pipModelOptions(ROWS, follow, [], ""))).toEqual(["follow*", "#Alpha", "alpha/org/a-big@[off,low,high]", "alpha/a-small", "#Zeta", "zeta/z-1"]);
+    // its own pick, a starred model: the favorites group first (the provider in its sub), the pick chosen
+    const own = { model: { provider: "zeta", modelId: "z-1" }, thinkingLevel: "off", modelSet: true, pinned: false };
+    const os = UI.pipModelOptions(ROWS, own, ["alpha/a-small"], "");
+    expect(view(os)).toEqual(["follow", `#${UI.groupModelRows(ROWS, ["alpha/a-small"])[0].label}`, "alpha/a-small", "#Alpha", "alpha/org/a-big", "#Zeta", "zeta/z-1*@"]);
+    expect(os.find((o: any) => o.key === "alpha/a-small")).toMatchObject({ kind: "model", provider: "alpha", modelId: "a-small", label: "a-small", sub: "Alpha · a-small", needsSignIn: true, locked: false });
+    expect(os.find((o: any) => o.key === "zeta/z-1").levels).toEqual([]); // (not a reasoning model)
+    expect(os.find((o: any) => o.key === "alpha/org/a-big")).toMatchObject({ label: "A Big", sub: "org/a-big" });
+    // a search: no "follow" row, only the matching models and their groups
+    expect(view(UI.pipModelOptions(ROWS, own, [], "big"))).toEqual(["#Alpha", "alpha/org/a-big"]);
+    expect(view(UI.pipModelOptions(ROWS, own, [], "nothing here"))).toEqual([]);
+    // pinned (--model): every row locked
+    const pinned = UI.pipModelOptions(ROWS, { ...own, pinned: true }, [], "");
+    expect(pinned.filter((o: any) => o.kind !== "group").every((o: any) => o.locked === true)).toBe(true);
+    // no info yet, a bad list: follow chosen, the rows without a provider / id left out
+    expect(view(UI.pipModelOptions([null, { id: "x" }, ...ROWS.slice(0, 1)], null, null, undefined))).toEqual(["follow*", "#Zeta", "zeta/z-1"]);
+    expect(UI.pipModelOptions(null, null, null, "")).toEqual([{ kind: "follow", key: "@follow", selected: true, locked: false }]);
+  });
 });
 
 describe("the page", () => {
@@ -190,7 +230,7 @@ describe("the page", () => {
     for (const bad of ["render(", "fillItem(", "makeItem(", "App.attachSse(", "new EventSource", ".style.", "innerHTML", "lastState", "events.", "listEvents"]) expect([bad, frag.includes(bad)]).toEqual([bad, false]);
     expect(frag).toContain('App.openAux("pip", pipNow.id)');
     const build = fnBody(frag, "pipBuild");
-    expect(build).toContain('if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); closePip(true); }');
+    expect(build).toContain('if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (pipModelOpen) pipModelClose(true); else closePip(true); }');
     expect(build).toContain('for (const type of ["dragover", "drop"]) box.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation();');
     expect(build).toContain('$("app").append(scrim, box);'); // (inside #app: a modal's #app.inert covers it)
     // opening: the sheet only gets a Back entry; closing gives it back and closes the stream
@@ -251,6 +291,48 @@ describe("the page", () => {
     expect(key).not.toContain("stopPropagation");
   });
 
+  test("PiP's model (Stage 3.4o): a chip in the foot, its own menu in the panel on PiP's /model; the overlay; Esc closes the menu first", () => {
+    const build = fnBody(frag, "pipBuild");
+    expect(build).toContain('const foot = el("div", "pip-foot"), model = el("button", "pip-model")');
+    expect(build).toContain('box.append(head, log, err, form, foot, menu, grip);'); // (the menu inside the panel: #app.inert covers it)
+    expect(build).toContain('const f = [...box.querySelectorAll("button, textarea, input, a[href], summary")]'); // (the sheet's Tab reaches the search field)
+    expect(build).toContain('menu.addEventListener("keydown", pipModelKeys);');
+    // the menu: one overlay line, closed with the other menus and overlays and by the launcher; the panel's close closes
+    // it too (so no login / settings / hashchange / open:settings of its own)
+    const ov = overlayRegs(app).find((o) => o.name === "pip-model");
+    expect(ov).toMatchObject({ close: "() => pipModelClose(false)" });
+    expect(ov!.closeOn).toEqual({ "open:overlay": 14, "open:menu": 14, "open:launcher": 34 });
+    expect(fnBody(frag, "closePip")).toContain("pipModelClose(false);");
+    const open = fnBody(frag, "pipModelMenu");
+    expect(open.indexOf('App.closeOverlays("open:menu");')).toBeGreaterThan(-1);
+    expect(open.indexOf('App.closeOverlays("open:menu");')).toBeLessThan(open.indexOf("pipModelOpen = true;"));
+    expect(open).toContain('addEventListener("pointerdown", pipModelOutside, true);');
+    expect(fnBody(frag, "pipModelClose")).toContain('removeEventListener("pointerdown", pipModelOutside, true);');
+    // Esc in the menu closes it (a search text first) and never reaches the panel's own Esc
+    const keys = fnBody(frag, "pipModelKeys");
+    expect(keys).toContain("e.stopPropagation(); // (the panel's own Esc would close the panel)");
+    expect(keys).toContain("pipModelClose(true);");
+    // PiP's own /model (GET on open and when the stream's model changes, POST to choose); never the main menu's code
+    expect(fnBody(frag, "pipModelLoad")).toContain("await api(`/api/sessions/${id}/model`)");
+    expect(fnBody(frag, "pipModelChoose")).toContain("await api(`/api/sessions/${id}/model`, { method: \"POST\", body: JSON.stringify(body) })");
+    expect(fnBody(frag, "pipStreamState")).toContain("if (sig !== pipModelSig) { pipModelSig = sig; pipModelLoad(); }");
+    // a PiP that follows the default: the default changing (app.js meSig) reads PiP's /model again, though PiP's own
+    // stream state stays the same until it runs (on each draw and every second while the panel shows)
+    expect(fnBody(frag, "pipModelFollow")).toContain("if (pipShown && pipNow.id && pipModelMeSig !== null && meSig !== pipModelMeSig) pipModelLoad();");
+    expect(fnBody(frag, "pipModelLoad")).toContain("pipModelMeSig = meSig;");
+    expect(fnBody(frag, "pipRender")).toContain("pipModelFollow();");
+    expect(fnBody(frag, "openPip")).toContain("pipModelTick = setInterval(pipModelFollow, 1000);");
+    expect(fnBody(frag, "closePip")).toContain("clearInterval(pipModelTick);");
+    // Tab out of the menu or of the chip (the chip counts as inside) closes it
+    expect(build).toContain('menu.addEventListener("focusout", tabOut);');
+    expect(build).toContain('model.addEventListener("focusout", tabOut);');
+    for (const bad of [".mm-opt", "#model-menu", '$("model-', "chipRef(", "chooseModel(", "renderModelMenu(", "sessionInfo", "ensureSession("]) expect([bad, frag.includes(bad)]).toEqual([bad, false]);
+    // the chip follows PiP's state (every draw) and the language (pipTexts: relocalize 284)
+    expect(fnBody(frag, "pipRender")).toContain("pipModelChip();");
+    expect(fnBody(frag, "pipTexts")).toContain("pipModelChip();");
+    for (const k of ["pip.model", "pip.modelFollow", "pip.modelSearch", "pip.modelMenu"]) expect([k, frag.includes(`"${k}"`)]).toEqual([k, true]);
+  });
+
   test("CSS: the window and the sheet forms, hidden rules, the button's dot by data-state, tokens only", () => {
     const pcss = publicSource("css.d/pip.css");
     expect(css).toContain(pcss.trim().slice(0, 80)); // (served after app.css)
@@ -277,6 +359,12 @@ describe("the page", () => {
     for (const rule of pcss.split("}").filter((r) => r.includes("[data-form=sheet]"))) expect([rule, rule.includes("--pip-")]).toEqual([rule, false]);
     expect(pcss).toContain(".pip[data-form=sheet] .pip-grip{ display:none; }");
     expect(pcss).toContain("body.pip-resizing{ cursor:nwse-resize; user-select:none;");
+    // PiP's model (Stage 3.4o): the menu inside the panel above the foot (its height: the menu's bottom), at most 60% high
+    expect(pcss).toContain(".pip-model-menu{ position:absolute; z-index:2; left:var(--s-2); bottom:34px;");
+    expect(pcss).toContain("max-height:60%;");
+    expect(pcss).toContain(".pip-foot{ flex:none; display:flex; align-items:center; gap:var(--s-2); height:32px;");
+    expect(pcss).toContain(".pip[data-form=sheet] .pip-model-menu{ bottom:calc(34px + env(safe-area-inset-bottom)); }");
+    expect(pcss).toContain(".pip-model[hidden], .pip-model-lv[hidden], .pip-model-menu[hidden], .pip-model-note[hidden], .pip-model-search[hidden]{ display:none; }");
   });
 });
 

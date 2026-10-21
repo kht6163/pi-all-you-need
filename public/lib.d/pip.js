@@ -4,7 +4,8 @@
 // items into user bubbles, answers, one "steps" line per run of tool calls, PiP's report batches, notes and a working
 // row (thinking left out, the last PIP_ROWS rows). pipRefs finds the session references (#12, [title](#12)) in PiP's
 // text, which the panel turns into links; pipUnread says when the header button shows a dot; pipShortcut is Alt+A;
-// PIP_SIZE / pipSizeRead / pipSizeStep / pipSizeKey are the window's stepped size (Stage 3.4n).
+// PIP_SIZE / pipSizeRead / pipSizeStep / pipSizeKey are the window's stepped size (Stage 3.4n); pipModelLabel /
+// pipModelOptions are PiP's model chip and menu (Stage 3.4o).
 "use strict";
 (function (root) {
   const api = root.PiaynLib;
@@ -142,8 +143,49 @@
     if (!d) return null;
     return { ...c, [d[0]]: pipSizeAxis(d[0], c[d[0]] + d[1]) };
   }
+  // ---- PiP's model (Stage 3.4o, D110): the chip under PiP's box and its own menu in the panel (app.d/pip.js), on PiP's
+  // GET / POST /api/sessions/<id>/model like any session (the server keeps PiP out of code mode). The main #model-menu
+  // stays the open session's.
+  /**
+   * The chip's name for PiP's model: `ref` as the stream's state has it ("provider/modelId": matched whole against the
+   * rows' modelKey, never split at "/": ids may hold one) or as GET /model has it ({ provider, modelId }); its catalog
+   * name when the list has it, else the id (a string: as is); nothing: "".
+   */
+  function pipModelLabel(ref, rows) {
+    const key = typeof ref === "string" ? ref : ref && typeof ref.provider === "string" && typeof ref.modelId === "string" ? api.modelKey(ref.provider, ref.modelId) : "";
+    if (!key) return "";
+    const m = (Array.isArray(rows) ? rows : []).find((x) => x && api.modelKey(x.provider, x.id) === key);
+    return m ? m.name || m.id : typeof ref === "string" ? ref : ref.modelId;
+  }
+  /**
+   * The rows of PiP's model menu from /api/models' `rows`, GET /model's `info` ({ model, thinkingLevel, modelSet,
+   * pinned }), the starred keys and the search text: { kind: "follow", key: "@follow", selected } first (not while
+   * searching), then per group (lib groupModelRows: favorites first) { kind: "group", key, label } and its matching
+   * models { kind: "model", key (modelKey), provider, modelId, label, sub, selected (PiP's own pick), current (the model
+   * its next message uses), levels (the current reasoning model's thinking levels, else []), needsSignIn }. Everything
+   * `locked` while --model pins the model.
+   */
+  function pipModelOptions(rows, info, favorites, query) {
+    const list = Array.isArray(rows) ? rows.filter((m) => m && typeof m.provider === "string" && typeof m.id === "string") : [];
+    const i = info && typeof info === "object" ? info : {};
+    const locked = i.pinned === true, own = i.modelSet === true, q = String(query ?? "");
+    const cur = i.model && typeof i.model.provider === "string" && typeof i.model.modelId === "string" ? api.modelKey(i.model.provider, i.model.modelId) : "";
+    const keep = api.filterModelRows(list, q), out = [];
+    if (!q.trim()) out.push({ kind: "follow", key: "@follow", selected: !own, locked });
+    for (const g of api.groupModelRows(list, favorites)) {
+      const ms = g.models.filter((m) => keep.has(api.modelKey(m.provider, m.id)));
+      if (!ms.length) continue;
+      out.push({ kind: "group", key: `g:${g.favorites ? "@favorites" : g.provider}`, label: g.label });
+      for (const m of ms) {
+        const key = api.modelKey(m.provider, m.id), txt = api.modelRowText(m, g.favorites);
+        const levels = key === cur && m.reasoning && Array.isArray(m.thinkingLevels) && m.thinkingLevels.length > 1 ? m.thinkingLevels.map(String) : [];
+        out.push({ kind: "model", key, provider: m.provider, modelId: m.id, label: txt.label, sub: txt.sub, selected: own && key === cur, current: key === cur, levels, needsSignIn: !!m.needsSignIn, locked });
+      }
+    }
+    return out;
+  }
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
   api.registerErrors({ pip_off: "err.pip_off" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey });
+  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_SIZE, pipSizeRead, pipSizeStep, pipSizeKey, pipModelLabel, pipModelOptions });
 })(typeof window !== "undefined" ? window : globalThis);

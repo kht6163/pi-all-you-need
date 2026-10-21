@@ -8,8 +8,10 @@
 // by its scrim, and the "pip" switch off hides the button and closes the panel. Stage 3.4n (D110): the window's grip
 // resizes it in steps (a mouse drag, the arrow keys, a double click back to the default), within 800px kept for the
 // sidebar and the main column from 1200px (the composer's Send and Stop stay reachable), remembered across a reload;
-// the phone's sheet ignores it.
-// The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone. PiP itself (one
+// the phone's sheet ignores it. Stage 3.4o: PiP's model chip under its box opens PiP's own model menu inside the panel
+// (a thinking level, Follow the default; Esc, a click outside and the launcher close only the menu), also in the sheet.
+// The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
+// following the default model. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
 import { expect } from "bun:test";
 import { freshSession, layers, postFromPage, shown, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
@@ -297,6 +299,105 @@ export default [
       expect((await rectOf(ctx, "pip"))[2]).toBe(Math.min(400, cap));
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "pip (Stage 3.4o): PiP's model chip opens its own menu in the panel: a thinking level picks PiP's model (its GET /model says so), Esc and a click outside close the menu only, Follow the default; the phone's sheet",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
+      await page.eval(`document.getElementById("pip-btn").click()`);
+      await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window"`, "the window");
+      const pip = await pipId(ctx), base = ctx.fragSrv.base;
+      const model = async () => await (await fetch(`${base}/api/sessions/${pip}/model`)).json() as any;
+      // (PiP follows the default: from the test process, with the origin the server asks of a POST)
+      expect((await fetch(`${base}/api/sessions/${pip}/model`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ follow: true }) })).status).toBe(200);
+      const before = await model();
+      const ref = `${before.model.provider}/${before.model.modelId}`;
+      const following = `${await tr(page, "pip.model", { model: ref })} · ${await tr(page, "model.following")}`;
+      await page.until(`!document.getElementById("pip-model").hidden && document.getElementById("pip-model").title === ${JSON.stringify(following)} && !document.getElementById("pip-model").classList.contains("own")`, "PiP's model chip, following the default");
+      const chip = await page.eval<number[]>(`(() => { const c = document.getElementById("pip-model").getBoundingClientRect(), p = document.getElementById("pip").getBoundingClientRect(), f = document.getElementById("pip-form").getBoundingClientRect(); return [c.left >= p.left, c.right <= p.right, c.top >= f.bottom, c.bottom <= p.bottom].map(Number); })()`);
+      expect(chip).toEqual([1, 1, 1, 1]); // (in the foot under PiP's box)
+      // its menu: inside the panel, above the chip, PiP following the default chosen; the arrows move between options
+      await page.eval(`document.getElementById("pip-model").click()`);
+      await page.until(`!document.getElementById("pip-model-menu").hidden && document.querySelector('#pip-model-list .pip-model-opt[data-key="${ref}"]') && document.getElementById("pip-model").getAttribute("aria-expanded") === "true"`, "PiP's model menu with the models");
+      expect(await page.eval(`document.querySelector("#pip-model-list .pip-model-opt[data-follow]").getAttribute("aria-selected")`)).toBe("true");
+      const inside = `(() => { const m = document.getElementById("pip-model-menu").getBoundingClientRect(), p = document.getElementById("pip").getBoundingClientRect(), c = document.getElementById("pip-model").getBoundingClientRect(), n = document.elementFromPoint(m.left + m.width / 2, m.top + Math.min(16, m.height / 2)); return [m.left >= p.left, m.right <= p.right, m.top >= p.top, m.bottom <= c.top, !!n && !!n.closest("#pip-model-menu")].map(Number); })()`;
+      expect(await page.eval(inside)).toEqual([1, 1, 1, 1, 1]);
+      await page.eval(`document.querySelector("#pip-model-list .pip-model-opt").focus()`);
+      await page.key("ArrowDown", "ArrowDown", 40);
+      expect(await page.eval(`document.activeElement === document.querySelectorAll("#pip-model-list .pip-model-opt")[1]`)).toBe(true);
+      // a thinking level of the model PiP uses: PiP's own model at that level, the menu stays
+      const lv = await page.eval<string>(`[...document.querySelectorAll("#pip-model-list .pip-model-level")].map((b) => b.dataset.level).filter((l) => l !== "off" && l !== ${JSON.stringify(before.thinkingLevel)}).pop() || ""`);
+      expect(lv).not.toBe("");
+      await page.eval(`document.querySelector('#pip-model-list .pip-model-level[data-level="${lv}"]').click()`);
+      await page.until(`document.querySelector('#pip-model-list .pip-model-level[data-level="${lv}"]').getAttribute("aria-pressed") === "true" && document.querySelector('#pip-model-list .pip-model-opt[data-key="${ref}"]').getAttribute("aria-selected") === "true" && !document.getElementById("pip-model-menu").hidden`, "PiP's own model at that level");
+      const own = await model();
+      expect([own.modelSet, own.thinkingLevel, own.model]).toEqual([true, lv, before.model]);
+      const levelText = await tr(page, `think.${lv}`);
+      await page.until(`document.getElementById("pip-model").classList.contains("own") && !document.querySelector("#pip-model .pip-model-lv").hidden && document.querySelector("#pip-model .pip-model-lv").textContent === ${JSON.stringify(levelText)}`, "the chip: PiP's own model, its level");
+      // Esc in the menu: the menu closes, the panel stays, the focus on the chip; Esc there again closes the panel
+      await page.eval(`document.querySelector("#pip-model-list .pip-model-opt").focus()`);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("pip-model-menu").hidden && ${pipOpen} && document.activeElement === document.getElementById("pip-model") && document.getElementById("esc-hint").hidden`, "Esc closed the menu only");
+      // a click outside the menu (PiP's title) closes it; the panel stays
+      await page.eval(`document.getElementById("pip-model").click()`);
+      await page.until(`!document.getElementById("pip-model-menu").hidden`, "the menu again");
+      const t = await rectOf(ctx, "pip-title");
+      await mouse(ctx, "mousePressed", t[0]! + t[2]! / 2, t[1]! + t[3]! / 2);
+      await mouse(ctx, "mouseReleased", t[0]! + t[2]! / 2, t[1]! + t[3]! / 2);
+      await page.until(`document.getElementById("pip-model-menu").hidden && ${pipOpen}`, "a click outside closed the menu");
+      // Follow the default: the menu closes, PiP follows again
+      await page.eval(`document.getElementById("pip-model").click()`);
+      await page.until(`!document.getElementById("pip-model-menu").hidden`, "the menu again");
+      await page.eval(`document.querySelector("#pip-model-list .pip-model-opt[data-follow]").click()`);
+      await page.until(`document.getElementById("pip-model-menu").hidden && !document.getElementById("pip-model").classList.contains("own") && document.activeElement === document.getElementById("pip-model")`, "following the default again");
+      expect((await model()).modelSet).toBe(false);
+      // the default changing under a following PiP (elsewhere: here from the test process): PiP's own state stays the
+      // same until it runs, yet its chip follows once this tab reads /api/me again (a focus's catch-up), no menu opened
+      const lvNow = `(() => { const l = document.querySelector("#pip-model .pip-model-lv"); return l.hidden ? "" : l.textContent; })()`;
+      const lvBefore = await page.eval<string>(lvNow);
+      const setDefault = async (body: unknown) => expect((await fetch(`${base}/api/models/default`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(body) })).status).toBe(200);
+      await setDefault({ provider: before.model.provider, modelId: before.model.modelId, thinkingLevel: lv });
+      await page.eval(`dispatchEvent(new Event("focus"))`);
+      await page.until(`${lvNow} === ${JSON.stringify(levelText)} && !document.getElementById("pip-model").classList.contains("own") && document.getElementById("pip-model-menu").hidden`, "PiP's chip: the new default's level");
+      await setDefault({ model: null }); // (back to the automatic default: nothing but a sign-in saves one here)
+      await page.eval(`dispatchEvent(new Event("focus"))`);
+      await page.until(`${lvNow} === ${JSON.stringify(lvBefore)}`, "PiP's chip: the default as it was");
+      expect((await model()).thinkingLevel).toBe(before.thinkingLevel);
+      // Tab out of the menu through the chip (Shift+Tab from its first option, then on) closes it
+      await page.eval(`document.getElementById("pip-model").click()`);
+      await page.until(`!document.getElementById("pip-model-menu").hidden && document.querySelector("#pip-model-list .pip-model-opt")`, "the menu again");
+      await page.eval(`document.getElementById("pip-model").focus()`);
+      await page.until(`!document.getElementById("pip-model-menu").hidden && document.activeElement === document.getElementById("pip-model")`, "the chip focused, the menu open");
+      await page.eval(`document.getElementById("pip-text").focus()`);
+      await page.until(`document.getElementById("pip-model-menu").hidden && ${pipOpen}`, "leaving the chip closed the menu");
+      // another menu opening (the launcher) closes PiP's
+      await page.eval(`document.getElementById("pip-model").click()`);
+      await page.until(`!document.getElementById("pip-model-menu").hidden`, "the menu again");
+      await page.eval(`document.getElementById("launch-btn").click()`);
+      await page.until(`!document.getElementById("launcher").hidden && document.getElementById("pip-model-menu").hidden && ${pipOpen}`, "the launcher closed PiP's menu");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("launcher").hidden && ${layers(0)}`, "the launcher closed");
+      await page.eval(`document.getElementById("pip-close").click()`);
+      await page.until(pipClosed, "closed");
+      // the phone's sheet: the chip and its menu fit (no sideways scroll); Back closes the sheet and the menu with it
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      try {
+        await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
+        await page.eval(`document.getElementById("pip-btn").click()`);
+        await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && ${layers(1)} && !document.getElementById("pip-model").hidden`, "the sheet and its chip");
+        await page.eval(`document.getElementById("pip-model").click()`);
+        await page.until(`!document.getElementById("pip-model-menu").hidden && document.querySelector("#pip-model-list .pip-model-opt")`, "the menu in the sheet");
+        expect(await page.eval(inside)).toEqual([1, 1, 1, 1, 1]);
+        expect(await page.eval(`document.documentElement.scrollWidth`)).toBe(390);
+        await page.eval(`history.back()`);
+        await page.until(`${pipClosed} && ${layers(0)} && document.getElementById("pip-model-menu").hidden`, "Back closed the sheet and its menu");
+      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);
     },
   },

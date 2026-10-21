@@ -110,12 +110,53 @@ body.pip-resizing{ cursor:nwse-resize; user-select:none; -webkit-user-select:non
 .pip-send:not(:disabled){ color:var(--accent); }
 .pip-send:disabled{ opacity:.5; }
 .pip-form .icon-btn[hidden]{ display:none; }
+/* PiP's model (Stage 3.4o, app.d/pip.js): the chip in the foot under the box (the composer's chip's looks, smaller),
+   its menu inside the panel above the foot (the foot is 32px high, 40px on touch screens: the menu's bottom follows),
+   at most 60% of the panel high, scrolling */
+.pip-foot{ flex:none; display:flex; align-items:center; gap:var(--s-2); height:32px; min-width:0; padding:0 var(--s-2) var(--s-1); }
+.pip-model{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:100%; height:24px; padding:0 var(--s-2); border-radius:var(--r-full); color:var(--fg-muted); font-size:12px; }
+.pip-model[hidden], .pip-model-lv[hidden], .pip-model-menu[hidden], .pip-model-note[hidden], .pip-model-search[hidden]{ display:none; }
+.pip-model:hover, .pip-model[aria-expanded="true"]{ background:var(--surface-2); color:var(--fg); }
+.pip-model:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.pip-model .i{ width:12px; height:12px; flex:none; }
+.pip-model.own{ color:var(--fg); }
+.pip-model.warn{ color:var(--warning); }
+.pip-model-label{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pip-model-lv{ flex:none; font-size:11px; padding:0 6px; border-radius:var(--r-full); background:var(--surface-2); }
+.pip-model-menu{ position:absolute; z-index:2; left:var(--s-2); bottom:34px; width:min(340px, calc(100% - 2 * var(--s-2))); max-height:60%; display:flex; flex-direction:column; gap:var(--s-1);
+  padding:var(--s-1); background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow); }
+.pip[data-form=sheet] .pip-model-menu{ bottom:calc(34px + env(safe-area-inset-bottom)); }
+.pip-model-note{ margin:0; padding:2px var(--s-2); font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.pip-model-note.error{ color:var(--danger); }
+.pip-model-search{ flex:none; height:32px; }
+.pip-model-list{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; }
+.pip-model-group{ display:flex; flex-direction:column; }
+.pip-model-group-h{ position:sticky; top:0; z-index:1; background:var(--surface); font-size:11px; font-weight:600; color:var(--fg-subtle); padding:var(--s-2) var(--s-2) 2px; }
+.pip-model-opt{ display:flex; align-items:center; gap:var(--s-2); width:100%; min-height:36px; padding:4px var(--s-2); border-radius:var(--r-sm); text-align:left; color:var(--fg); }
+.pip-model-opt:hover, .pip-model-opt:focus-visible{ background:var(--surface-2); outline:none; }
+.pip-model-opt:focus-visible{ box-shadow:inset 0 0 0 2px var(--ring); }
+.pip-model-opt.selected{ background:var(--accent-soft); }
+.pip-model-opt[aria-disabled=true]{ opacity:.6; cursor:default; }
+.pip-model-text{ display:flex; flex-direction:column; min-width:0; flex:1; }
+.pip-model-name{ font-size:13px; overflow-wrap:anywhere; }
+.pip-model-id{ font:11px/1.4 var(--font-mono); color:var(--fg-muted); overflow-wrap:anywhere; }
+.pip-model-check{ flex:none; width:14px; height:14px; color:var(--accent); visibility:hidden; }
+.pip-model-opt.selected .pip-model-check{ visibility:visible; }
+.pip-model-think{ display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:2px var(--s-2) var(--s-2) var(--s-4); }
+.pip-model-think-h{ font-size:12px; color:var(--fg-muted); margin-right:var(--s-1); }
+.pip-model-level{ padding:2px 10px; border:1px solid var(--border); }
+.pip-model-level:disabled{ opacity:.5; cursor:default; }
+.pip-model-empty{ margin:0; padding:var(--s-2); font-size:12px; color:var(--fg-muted); }
 /* a message PiP sent to a session (the main log; the schedules mark's looks) */
 .pip-via{ display:inline-flex; align-items:center; gap:4px; align-self:flex-end; font-size:12px; color:var(--fg-muted); }
 .pip-via .i{ width:12px; height:12px; }
 @media (hover: none), (pointer: coarse){
   .pip-head .icon-btn, .pip-form .icon-btn{ width:40px; height:40px; }
   .pip-grip{ width:20px; height:20px; }
+  .pip-foot{ height:40px; }
+  .pip-model{ height:32px; }
+  .pip-model-menu{ bottom:42px; }
+  .pip[data-form=sheet] .pip-model-menu{ bottom:calc(42px + env(safe-area-inset-bottom)); }
   .pip-text{ font-size:16px; } /* 16px: no zoom on focus (iOS) */
 }
 @media (prefers-reduced-motion: reduce){ .pip-btn[data-state=busy] .pip-dot, .pip-steps.running .i, .pip-working .i{ animation:none; } }
