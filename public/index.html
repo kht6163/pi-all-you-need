@@ -245,6 +245,8 @@
           <button type="button" id="attach" class="icon-btn attach" data-i18n-aria-label="att.label" data-i18n-title="att.title"><svg class="i"><use href="#i-paperclip"/></svg></button>
           <input type="file" id="file-input" multiple hidden>
           <button type="button" id="model-chip" class="model-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-menu"><svg class="i"><use href="#i-box"/></svg><span id="model-chip-text" class="mc-text"></span><span id="model-chip-think" class="mc-think" hidden></span><svg class="i mc-chev"><use href="#i-chevron-down"/></svg></button>
+          <!-- the thinking level the next message runs with (Stage 3.6i, public/app.d/think-chip.js): a click lists the model's levels -->
+          <span class="think-wrap"><button type="button" id="think-chip" class="think-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="think-menu" hidden><svg class="i"><use href="#i-lightbulb"/></svg><span id="think-chip-text" class="tc-text"></span><span id="think-chip-bars" class="tc-bars" aria-hidden="true"></span></button><div id="think-menu" class="menu think-menu" role="menu" data-i18n-aria-label="tc.menu" hidden></div></span>
           <!-- plan mode on / off for the open session (Stage 2.5f) -->
           <button type="button" id="plan-chip" class="plan-chip" aria-pressed="false" data-i18n-title="plan.chipTitle" hidden><svg class="i"><use href="#i-list-checks"/></svg><span data-i18n="plan.chip"></span></button>
           <span class="hint hide-mobile" data-i18n="composer.hint"></span>

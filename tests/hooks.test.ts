@@ -272,6 +272,7 @@ describe("app.js registrations", () => {
       sessionRow: ["", "s", "s, line", "s, line, row"], // (Stage 3.4b)
       sessionTree: ["", "list", "list, ctx"], // (Stage 3.6a)
       deleteConfirm: ["", "s", "s, add"], // (Stage 3.4b)
+      modelChip: ["", "c", "c, m"], // (Stage 3.6i)
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());

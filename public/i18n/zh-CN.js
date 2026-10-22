@@ -1498,6 +1498,11 @@
     "ext.teams.title": "代理团队",
     "ext.teams.desc": "代理可以用 team 工具启动团队成员：同一项目中的独立会话，会显示在列表中，你也可以直接与其对话；负责人和成员相互发送消息。不会自动返回任何内容，无人参与发送 20 条消息后团队会暂停。关闭后工具会被移除（团队的会话保留）。",
 
+    // ---- think-chip
+    // the composer's thinking chip and its menu (Stage 3.6i)
+    "tc.label": "推理级别：{level}",
+    "tc.menu": "推理级别",
+
     // ---- thinking
     // thinking levels
     "think.off": "关闭",

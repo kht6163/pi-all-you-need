@@ -54,7 +54,9 @@ addEventListener("popstate", () => backStack.onPop());
 // - "sessionTree" (list, ctx): renderSessions, per list part (a project's group; the Recent / Archived / search list),
 //   through App.first: the first handler that returns an array gives the rows to draw, in order, [{ s, depth }]
 //   (depth 1: nested under the row above, data-depth, no day heading of its own; a row left out is not drawn);
-//   ctx { searching }. None (or a throw): the list as it is
+//   ctx { searching, grouped }. None (or a throw): the list as it is
+// Stage 3.6i (D130): - "modelChip" (c, m): renderChip, at its end: c the chip's chipRef(), m the model's row (or
+//   undefined): a feature beside the model chip follows it (app.d/think-chip.js)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -71,7 +73,8 @@ const App = window.PiaynLib.hookRegistry([
   "settingsTab",
   "sessionRow",
   "sessionTree",
-  "deleteConfirm"
+  "deleteConfirm",
+  "modelChip"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -4467,6 +4470,7 @@ function renderChip() {
   const title = t("model.chip_label", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : label }) + (c.own ? "" : ` · ${t(c.project ? "model.following_project" : "model.following")}`);
   chip.title = title;
   chip.setAttribute("aria-label", title);
+  App.emit("modelChip", c, m); // (Stage 3.6i) the thinking chip beside it (app.d/think-chip.js)
 }
 function loadModels(force) {
   if (modelRows && !force && Date.now() - modelsAt < 30000) return Promise.resolve(modelRows);

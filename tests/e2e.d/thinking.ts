@@ -1,4 +1,4 @@
-// Stage 3.6h (D129): "/thinking " in the composer lists the thinking levels the chip's model takes (the head names the
+// Stage 3.6h (D129) and 3.6i (D130, second step: the thinking chip beside the model chip): "/thinking " in the composer lists the thinking levels the chip's model takes (the head names the
 // model, each level its id, label and what it does, the current one marked "now"), filtered as a level is typed; Tab
 // fills "/thinking <level>"; Esc closes it until the text changes. A model without levels: a note and the models that
 // have them ("/model provider/id"). The step sets the model catalogue and the session's model in the page (the e2e
@@ -63,6 +63,45 @@ export default [
         await page.until(`document.getElementById("text").value === "/model alpha/deep"`, "Tab filled /model");
       } finally {
         await page.eval(`(() => { const t = document.getElementById("text"); t.value = ""; closeCommands(); modelsAt = 0; refreshSessionModel(); })()`);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "thinking chip (Stage 3.6i): beside the model chip for a model with levels (word + bars), a click lists the levels with the current one checked, arrows move, Esc closes; hidden for a model without levels, disabled when pinned",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`current && sessionInfo && sessionInfo.sid === current`, "the session's model state");
+      const use = (ref: string, level: string, pinned = false) => page.eval(`(() => {
+        modelRows = ${JSON.stringify(ROWS)}; modelsAt = Date.now();
+        sessionInfo = { ...sessionInfo, model: ${ref}, thinkingLevel: ${JSON.stringify(level)}, modelSet: true, pinned: ${pinned} };
+        renderChip();
+      })()`);
+      try {
+        await use(`{ provider: "alpha", modelId: "deep" }`, "medium");
+        const chip = await page.eval<any>(`(() => { const c = document.getElementById("think-chip"); return { hidden: c.hidden, text: document.getElementById("think-chip-text").textContent, on: c.querySelectorAll(".tc-bar[data-on]").length, bars: c.querySelectorAll(".tc-bar").length, label: c.getAttribute("aria-label"), think: document.getElementById("model-chip-think").hidden }; })()`);
+        expect(chip.hidden).toBe(false);
+        expect([chip.on, chip.bars, chip.think]).toEqual([2, 3, true]);
+        expect(chip.label).toContain(chip.text);
+        // a real click opens the menu: the four levels, the current one checked and focused
+        const [x, y] = await page.eval<number[]>(`(() => { const r = document.getElementById("think-chip").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+        for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+        await page.until(`!document.getElementById("think-menu").hidden && document.activeElement && document.activeElement.dataset.level === "medium"`, "the menu, medium focused");
+        expect(await page.eval<string[]>(`[...document.querySelectorAll("#think-menu button")].map((b) => b.dataset.level + ":" + b.getAttribute("aria-checked"))`)).toEqual(["off:false", "low:false", "medium:true", "high:false"]);
+        expect(await page.eval<string>(`document.getElementById("think-chip").getAttribute("aria-expanded")`)).toBe("true");
+        await page.key("ArrowDown", "ArrowDown", 40);
+        expect(await page.eval<string>(`document.activeElement.dataset.level`)).toBe("high");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("think-menu").hidden && document.activeElement === document.getElementById("think-chip")`, "Esc closed it, the focus back on the chip");
+        // a model without levels: no chip; a pinned model: the chip disabled
+        await use(`{ provider: "zeta", modelId: "flat" }`, "");
+        expect(await page.eval<boolean>(`document.getElementById("think-chip").hidden`)).toBe(true);
+        await use(`{ provider: "alpha", modelId: "deep" }`, "high", true);
+        expect(await page.eval<any>(`[document.getElementById("think-chip").hidden, document.getElementById("think-chip").disabled]`)).toEqual([false, true]);
+      } finally {
+        await page.eval(`(() => { tcClose(false); modelsAt = 0; refreshSessionModel(); })()`);
       }
       expect(page.errors).toEqual([]);
     },

@@ -1498,6 +1498,11 @@
     "ext.teams.title": "Agent teams",
     "ext.teams.desc": "The agent can start team members with the team tool: sessions of their own in the same project that you see in the list and can talk to; the lead and the members message each other. Nothing comes back by itself, and 20 messages without you pause the team. Off: the tool is taken away (the team's sessions stay).",
 
+    // ---- think-chip
+    // the composer's thinking chip and its menu (Stage 3.6i)
+    "tc.label": "Thinking level: {level}",
+    "tc.menu": "Thinking level",
+
     // ---- thinking
     // thinking levels
     "think.off": "Off",

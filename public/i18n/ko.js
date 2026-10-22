@@ -1519,6 +1519,11 @@
     "ext.teams.title": "에이전트 팀",
     "ext.teams.desc": "에이전트가 team 도구로 팀원을 시작할 수 있어요. 팀원은 같은 프로젝트의 별도 세션이라 목록에 보이고 직접 대화할 수 있어요. 리더와 팀원은 서로 메시지를 보내요. 아무것도 저절로 돌아오지 않고, 사람 없이 메시지 20개를 보내면 팀이 멈춰요. 끄면 도구가 빠져요 (팀의 세션은 남아요).",
 
+    // ---- think-chip
+    // the composer's thinking chip and its menu (Stage 3.6i)
+    "tc.label": "추론 수준: {level}",
+    "tc.menu": "추론 수준",
+
     // ---- thinking
     // thinking levels
     "think.off": "끔", // SHORT

@@ -1497,6 +1497,11 @@
     "ext.teams.title": "エージェントチーム",
     "ext.teams.desc": "エージェントが team ツールでチームメンバーを始められます。メンバーは同じプロジェクトの独立したセッションで、一覧に表示され、直接話しかけられます。リーダーとメンバーは互いにメッセージを送ります。自動では何も戻らず、人なしで 20 件送るとチームは一時停止します。オフにするとツールが外れます（チームのセッションは残ります）。",
 
+    // ---- think-chip
+    // the composer's thinking chip and its menu (Stage 3.6i)
+    "tc.label": "推論レベル: {level}",
+    "tc.menu": "推論レベル",
+
     // ---- thinking
     // thinking levels
     "think.off": "オフ",

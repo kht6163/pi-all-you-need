@@ -69,3 +69,33 @@ describe("app.js \"/thinking\" list", () => {
     });
   });
 });
+
+// ---- Stage 3.6i (D130): the thinking chip beside the model chip (lib.d/app.d/css.d think-chip, hook "modelChip")
+describe("lib.d thinkBars", () => {
+  test("a bar per level other than off, lit up to the chosen one; off or an unknown level: none lit", () => {
+    expect(UI.thinkBars(["off", "low", "medium", "high"], "medium")).toEqual({ total: 3, on: 2 });
+    expect(UI.thinkBars(["off", "low", "high"], "off")).toEqual({ total: 2, on: 0 });
+    expect(UI.thinkBars(["low", "high"], "high")).toEqual({ total: 2, on: 2 });
+    expect(UI.thinkBars(["off", "low"], "max")).toEqual({ total: 1, on: 0 });
+    expect(UI.thinkBars(null, "low")).toEqual({ total: 0, on: 0 });
+  });
+});
+describe("think-chip wiring", () => {
+  const frag = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "../public/app.d/think-chip.js"), "utf8");
+  const html = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "../public/index.html"), "utf8");
+  test("renderChip emits modelChip (c, m) last; the fragment follows it and registers its menu as an overlay", () => {
+    const r = fnBody(app, "renderChip");
+    expect(r.trim().split("\n").at(-1)).toContain('App.emit("modelChip", c, m);');
+    expect(frag.split("\n")).toContain('App.on("modelChip", tcRender, 10);');
+    expect(frag).toContain('App.overlay("think-menu", { close: () => tcClose(false), closeOn: { login: 26');
+    expect(frag).not.toMatch(/\.style\b|setProperty|cssText/);
+  });
+  test("the chip sits right after the model chip, a real button with the menu it controls; hidden until a model with levels", () => {
+    const at = html.indexOf('id="model-chip"'), chip = html.indexOf('id="think-chip"'), plan = html.indexOf('id="plan-chip"');
+    expect(at).toBeGreaterThan(0);
+    expect(chip).toBeGreaterThan(at);
+    if (plan > 0) expect(chip).toBeLessThan(plan);
+    expect(html).toMatch(/<button type="button" id="think-chip" class="think-chip" aria-haspopup="menu" aria-expanded="false" aria-controls="think-menu" hidden>/);
+    expect(html).toContain('<div id="think-menu" class="menu think-menu" role="menu" data-i18n-aria-label="tc.menu" hidden></div>');
+  });
+});
