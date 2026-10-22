@@ -5,12 +5,13 @@
 // remembered in this browser (localStorage piayn.tree.collapsed); while searching nothing is folded (a lead's button shows
 // expanded and is disabled). Opening a member unfolds its lead once (at the first render that lists the member), so a
 // reload on #<member> shows it too.
-const { sessionTreeRows, readTreeCollapsed, writeTreeCollapsed } = window.PiaynLib;
+const { sessionTreeRows, sessionTreeLines, readTreeCollapsed, writeTreeCollapsed } = window.PiaynLib;
 let stCollapsed = readTreeCollapsed(store()); // folded leads (localStorage piayn.tree.collapsed)
 const stEntries = new Map(); // lead id -> its entry of the last render ({ kids, open, searching? }): its row's button
 let stPending = null; // a session just opened: its lead unfolds at the first render whose list part holds its row
 
-/** One list part's rows to draw ([{ s, depth, kids, open }]); the open member's lead unfolds first (once per open). */
+/** One list part's rows to draw ([{ s, depth, kids, open, tree }]; tree: the connector lines, Stage 3.6g — ctx.grouped in a
+    Projects view group); the open member's lead unfolds first (once per open). */
 function stTree(list, ctx) {
   if (stPending) {
     const s = list.find((x) => x && x.id === stPending);
@@ -19,7 +20,7 @@ function stTree(list, ctx) {
   const searching = !!(ctx && ctx.searching);
   const rows = sessionTreeRows(list, { collapsed: stCollapsed, searching });
   for (const e of rows) if (e.kids) stEntries.set(e.s.id, searching ? { ...e, searching } : e); else stEntries.delete(e.s.id);
-  return rows;
+  return sessionTreeLines(rows, !!(ctx && ctx.grouped));
 }
 App.on("sessionTree", stTree, 16);
 

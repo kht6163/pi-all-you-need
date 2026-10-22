@@ -1,6 +1,7 @@
 // Stage 3.6a (D125): the sidebar tree. A team's members are drawn right under their lead's row (one level), a lead's
 // fold button hides them, the fold is remembered in this browser, opening a member unfolds its lead once.
-// - lib.d/session-tree.js: sessionTreeRows (the order of one list part), readTreeCollapsed / writeTreeCollapsed
+// - lib.d/session-tree.js: sessionTreeRows (the order of one list part), sessionTreeLines (Stage 3.6g: the connector
+//   lines), readTreeCollapsed / writeTreeCollapsed
 // - the hub seam in app.js (listRows / renderSessions / sessionRow / refreshTimes, run as served over stubs and the real
 //   hook registry): without a handler the list is drawn as before; with one, the given order, data-depth, no day heading
 //   for a nested row; a throwing or non-array handler: the list as it is; refreshTimes does not regroup for a nested row
@@ -103,6 +104,37 @@ describe("lib.d/session-tree.js storage", () => {
   });
 });
 
+describe("lib.d/session-tree.js sessionTreeLines (Stage 3.6g, D128)", () => {
+  const R = (...d: number[]) => d.map((depth, i) => ({ s: { id: String(i) }, depth }));
+  const t = (rows: any[], g: boolean) => UI.sessionTreeLines(rows, g).map((e: any) => e.tree);
+  test("grouped: every row hangs under the project; a nested row keeps its lead's line while the lead has siblings below", () => {
+    expect(t(R(0, 0, 0), true)).toEqual(["t", "t", "l"]);
+    expect(t(R(0, 1, 1, 0), true)).toEqual(["t", "|t", "|l", "l"]);
+    expect(t(R(0, 0, 1, 1), true)).toEqual(["t", "l", "_t", "_l"]); // the last lead: its line ended
+    expect(t(R(0), true)).toEqual(["l"]);
+  });
+  test("not grouped: only nested rows hang, under their lead", () => {
+    expect(t(R(0, 1, 1, 0, 1), false)).toEqual(["", "t", "l", "", "l"]);
+    expect(t(R(0, 0), false)).toEqual(["", ""]);
+  });
+  test("the entries are copies with the other fields kept; not an array: []", () => {
+    const rows = [{ s: { id: "1" }, depth: 0, kids: 2, open: true }];
+    const out = UI.sessionTreeLines(rows, true);
+    expect(out).toEqual([{ s: { id: "1" }, depth: 0, kids: 2, open: true, tree: "l" }]);
+    expect((rows[0] as any).tree).toBe(undefined);
+    for (const bad of [null, undefined, "x", {}]) expect(UI.sessionTreeLines(bad, true)).toEqual([]);
+  });
+  test("app.js projectHead: the fold chevron first, then the label with a folder in the project's color (no square)", () => {
+    const head = fnBody(app, "projectHead");
+    expect(head).toContain('const folder = icon("folder", "proj-folder");');
+    expect(head).toContain("folder.dataset.color = projectColor(p);");
+    expect(head).toContain("h.append(fold, lab, plus);");
+    expect(head).not.toContain("projSq(p)");
+    expect(head).not.toContain("h.append(fold);");
+    expect(cssSource()).toContain(".proj-folder{ flex:none; width:16px; height:16px; color:var(--proj, var(--fg-muted)); }");
+  });
+});
+
 // ---- the hub seam (app.js as served)
 const NOW = Date.UTC(2026, 9, 21, 12);
 const TODAY = NOW - 3600e3, YESTERDAY = NOW - 30 * 3600e3;
@@ -128,8 +160,10 @@ function hub(App: any, view: string, list: any[], q = "") {
   return nav;
 }
 /** #sessions' children as [kind, id or heading, depth]. */
+const lines = (nav: any) => nav.children.filter((n: any) => n.className !== "group" && n.className !== "proj-head").map((n: any) => `${n.dataset.id}:${n.dataset.tree ?? ""}`);
 const drawn = (nav: any) => nav.children.map((n: any) => (n.className === "group" ? ["group", n.textContent] : n.className === "proj-head" ? ["head", n.textContent] : ["row", n.dataset.id, n.dataset.depth ?? ""]));
 const tree = (collapsed = new Set<string>()) => (list: any[], ctx: any) => UI.sessionTreeRows(list, { collapsed, searching: ctx.searching });
+const treeLines = (collapsed = new Set<string>()) => (list: any[], ctx: any) => UI.sessionTreeLines(UI.sessionTreeRows(list, { collapsed, searching: ctx.searching }), ctx.grouped);
 // a lead from yesterday with two members from today, a plain row from today (the list's order: updatedAt desc)
 const fam = () => {
   const lead = { id: "1", title: "lead", updatedAt: YESTERDAY, projectId: "p1" };
@@ -142,11 +176,12 @@ const fam = () => {
 describe("app.js sessionTree seam (Stage 3.6a)", () => {
   test("declared in the hook list after sessionRow; renderSessions' two loops go through listRows; sessionRow writes data-depth", () => {
     expect(declared.indexOf("sessionTree")).toBe(declared.indexOf("sessionRow") + 1);
-    expect(fnBody(app, "listRows")).toContain('App.first("sessionTree", list, { searching: !!q })');
+    expect(fnBody(app, "listRows")).toContain('App.first("sessionTree", list, { searching: !!q, grouped: !!grouped })');
     const r = fnBody(app, "renderSessions");
-    expect(r).toContain("listRows(g.sessions, q)");
+    expect(r).toContain("listRows(g.sessions, q, true)"); // (Stage 3.6g) a project group: grouped
     expect(r).toContain("listRows(shown, q)");
     expect(fnBody(app, "sessionRow")).toContain("if (depth) row.dataset.depth = String(depth);");
+    expect(fnBody(app, "sessionRow")).toContain("if (tree) row.dataset.tree = tree;");
   });
   test("no handler: the Recent view as before (a heading per day, no data-depth)", () => {
     expect(drawn(hub(makeApp(), "recent", fam()))).toEqual([["group", "Today"], ["row", "2", ""], ["row", "3", ""], ["row", "4", ""], ["group", "Yesterday"], ["row", "1", ""]]);
@@ -171,6 +206,19 @@ describe("app.js sessionTree seam (Stage 3.6a)", () => {
     App.on("sessionTree", tree(), 16);
     expect(drawn(hub(App, "projects", fam()))).toEqual([["head", "p1"], ["row", "4", ""], ["row", "1", ""], ["row", "2", "1"], ["row", "3", "1"]]);
     expect(drawn(hub(makeApp(), "projects", fam()))).toEqual([["head", "p1"], ["row", "2", ""], ["row", "3", ""], ["row", "4", ""], ["row", "1", ""]]);
+  });
+  test("tree lines (Stage 3.6g): a project group's rows hang under it, a nested row under its lead; #sessions[data-grouped] only in a group", () => {
+    const App = makeApp();
+    App.on("sessionTree", treeLines(), 16);
+    const p = hub(App, "projects", fam());
+    expect(lines(p)).toEqual(["4:t", "1:l", "2:_t", "3:_l"]);
+    expect(p.dataset.grouped).toBe("1");
+    const r = hub(App, "recent", fam());
+    expect(lines(r)).toEqual(["4:", "1:", "2:t", "3:l"]);
+    expect(r.dataset.grouped).toBe(undefined);
+    expect(hub(App, "projects", fam(), "a").dataset.grouped).toBe(undefined); // a search in the Projects view: one flat list
+    // no handler: no lines
+    expect(lines(hub(makeApp(), "projects", fam()))).toEqual(["2:", "3:", "4:", "1:"]);
   });
   test("a handler that throws or returns no array: the flat list as it is, no throw", () => {
     const flat = drawn(hub(makeApp(), "recent", fam()));
@@ -210,7 +258,7 @@ function fragment(opts: { known?: any[]; store?: any } = {}) {
   const focused: any[] = [], selectors: string[] = [], queued: (() => void)[] = [];
   const btn = { focus() { focused.push(this); } };
   const env = {
-    sessionTreeRows: UI.sessionTreeRows, readTreeCollapsed: UI.readTreeCollapsed, writeTreeCollapsed: UI.writeTreeCollapsed,
+    sessionTreeRows: UI.sessionTreeRows, sessionTreeLines: UI.sessionTreeLines, readTreeCollapsed: UI.readTreeCollapsed, writeTreeCollapsed: UI.writeTreeCollapsed,
     store: () => st, el, icon, t: I18N.t, sessionTitle: UI.sessionTitle, renderSessions: () => { renders++; },
     $: (id: string) => ({ querySelector: (sel: string) => { selectors.push(`#${id} ${sel}`); return btn; } }), CSS: { escape: (x: string) => x },
     knownSessions: () => opts.known ?? [], queueMicrotask: (fn: () => void) => { queued.push(fn); },
@@ -229,7 +277,7 @@ describe("app.d/session-tree.js", () => {
     expect(hookFns(app, "sessionOpen")).toContain("stReveal");
     for (const l of ['App.on("sessionTree", stTree, 16);', 'App.on("sessionRow", stRowToggle, 16);', 'App.on("sessionOpen", stReveal, 66);']) expect(frag.split("\n")).toContain(l);
     expect(frag.split("\n").filter((l) => l.includes("App.on(")).length).toBe(3);
-    expect(frag).toContain("const { sessionTreeRows, readTreeCollapsed, writeTreeCollapsed } = window.PiaynLib;");
+    expect(frag).toContain("const { sessionTreeRows, sessionTreeLines, readTreeCollapsed, writeTreeCollapsed } = window.PiaynLib;");
     expect(frag).toContain("let stCollapsed = readTreeCollapsed(store());");
   });
   test("stRowToggle: a lead's button first in the row (type, aria-expanded, label and title from i18n, the chevron); folded: the count; others: nothing", () => {
@@ -322,9 +370,13 @@ describe("app.d/session-tree.js", () => {
   });
   test("CSS: the indent and the folded chevron; the fragment sets no inline style (CSP)", () => {
     const css = cssSource();
-    expect(css).toContain('.s-row[data-depth="1"]{ padding-left:24px; }');
+    expect(css).toContain('.s-row[data-depth="1"]:not([data-tree]){ padding-left:24px; }');
     expect(css).toContain(".st-toggle[aria-expanded=false] .i{ transform:rotate(-90deg); }");
-    expect(css).toMatch(/@media \(hover: none\), \(pointer: coarse\)\{ \.st-toggle\{ width:36px; height:36px; \} \.s-row\[data-depth="1"\]\{ padding-left:36px; \} \}/);
+    expect(css).toMatch(/@media \(hover: none\), \(pointer: coarse\)\{ \.st-toggle\{ width:36px; height:36px; \} \.s-row\[data-depth="1"\]:not\(\[data-tree\]\)\{ padding-left:36px; \} \}/);
+    // (Stage 3.6g) the lines: the row's ::before backgrounds per data-tree form; the group hides the rows' project squares
+    for (const r of ['.s-row[data-tree]::before{', '#sessions[data-grouped] .s-row[data-tree]::before{ --w:var(--tc1); }',
+      '.s-row[data-tree^="|"]::before{ --anc:', '.s-row[data-tree$="l"]::before{ --vh:50%; }', '#sessions[data-grouped] .s-line > .proj-sq{ display:none; }',
+      '@media (hover: none), (pointer: coarse){ #sessions{ --tc1:36px; --tc2:36px; } }']) expect(css).toContain(r);
     expect(frag).not.toMatch(/\.style\b|setProperty|cssText/);
     expect(publicSource("lib.d/session-tree.js")).not.toMatch(/\.style\b/);
   });

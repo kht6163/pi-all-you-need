@@ -862,7 +862,7 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .s-row[data-state=unread] .s-title{ font-weight:600; }
 @media (prefers-reduced-motion: reduce){ .s-state.busy{ animation:none; border-right-color:var(--accent); } }
 /* Projects view: one header per project (rows stay direct children of #sessions; a folded group renders none) */
-.proj-head{ display:flex; align-items:center; gap:2px; margin-top:var(--s-3); padding:0 0 0 var(--s-3); min-height:32px; border-radius:var(--r-md); }
+.proj-head{ display:flex; align-items:center; gap:2px; margin-top:var(--s-3); padding:0; min-height:32px; border-radius:var(--r-md); }
 .proj-head:first-child{ margin-top:var(--s-2); }
 .proj-label{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; cursor:pointer; font-size:13px; }
 .proj-name{ font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:none; max-width:60%; }
@@ -876,6 +876,7 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .proj-fold .i{ transition:transform var(--dur) var(--ease); }
 .proj-fold[aria-expanded=false] .i{ transform:rotate(-90deg); }
 .proj-head.unavailable .proj-name{ color:var(--fg-muted); }
+.proj-folder{ flex:none; width:16px; height:16px; color:var(--proj, var(--fg-muted)); } /* (Stage 3.6g) in the project's color */
 .proj-empty{ padding:2px var(--s-3) var(--s-1) calc(var(--s-3) + 18px); font-size:12px; }
 @media (hover: none), (pointer: coarse){ .proj-btn{ width:36px; height:36px; } }
 /* the project chooser (position:fixed next to the chevron, like the session menu) */

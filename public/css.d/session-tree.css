@@ -4,6 +4,25 @@
 .st-toggle:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }
 .st-toggle .i{ transition:transform var(--dur) var(--ease); }
 .st-toggle[aria-expanded=false] .i{ transform:rotate(-90deg); }
-.s-row[data-depth="1"]{ padding-left:24px; }
+.s-row[data-depth="1"]:not([data-tree]){ padding-left:24px; } /* (with tree lines the lines' column is the indent) */
 .st-count{ flex:none; min-width:16px; padding:0 4px; border-radius:var(--r-sm); background:var(--surface-3); color:var(--fg-muted); font-size:11px; line-height:16px; text-align:center; }
-@media (hover: none), (pointer: coarse){ .st-toggle{ width:36px; height:36px; } .s-row[data-depth="1"]{ padding-left:36px; } }
+@media (hover: none), (pointer: coarse){ .st-toggle{ width:36px; height:36px; } .s-row[data-depth="1"]:not([data-tree]){ padding-left:36px; } }
+/* ---- tree lines (Stage 3.6g, D128): data-tree (lib.d sessionTreeLines; app.js sessionRow) = one char per column left of
+   the row: "|" an ancestor's line goes on below, "_" it ended above, then the row's own "t" (├) or "l" (└). In a Projects
+   view group (#sessions[data-grouped], app.js renderSessions) the first column sits under the project's fold chevron
+   (--tc1 = .proj-btn's width) and a nested row's own column under its lead's fold button (--tc2 = .st-toggle's width);
+   in the other lists only a nested row has a column, under its lead's button. Drawn as background lines of the row's
+   ::before (no element, no inline style); the hover and active backgrounds stay on the link right of it. */
+#sessions{ --tc1:28px; --tc2:24px; --tl:var(--border-strong); }
+.s-row[data-tree]::before{ --x0:0px; --w:var(--tc2); --line:linear-gradient(var(--tl), var(--tl));
+  content:""; flex:none; align-self:stretch; width:calc(var(--x0) + var(--w)); background-repeat:no-repeat;
+  background-image:var(--line), var(--line), var(--anc, none);
+  background-size:1px var(--vh, 100%), calc(var(--w) / 2) 1px, 1px 100%;
+  background-position:calc(var(--x0) + var(--w) / 2) 0, calc(var(--x0) + var(--w) / 2) 50%, calc(var(--tc1) / 2) 0; }
+#sessions[data-grouped] .s-row[data-tree]::before{ --w:var(--tc1); }
+#sessions[data-grouped] .s-row[data-tree^="|"]::before, #sessions[data-grouped] .s-row[data-tree^="_"]::before{ --x0:var(--tc1); --w:var(--tc2); }
+.s-row[data-tree^="|"]::before{ --anc:linear-gradient(var(--tl), var(--tl)); }
+.s-row[data-tree$="l"]::before{ --vh:50%; }
+#sessions[data-grouped] .s-line > .proj-sq{ display:none; } /* (the group's folder names the project) */
+#sessions[data-grouped] .s-line + .s-time{ padding-left:0; } /* (no square to line up with) */
+@media (hover: none), (pointer: coarse){ #sessions{ --tc1:36px; --tc2:36px; } }

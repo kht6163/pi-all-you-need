@@ -455,9 +455,9 @@ let renaming = null;
  * (Stage 3.6a, D125) One list part's rows in the order they show: a feature's (hook "sessionTree": a team's members
  * right under their lead, a folded lead's left out) or the list as it is (also when a handler throws).
  */
-function listRows(list, q) {
+function listRows(list, q, grouped) {
   let r;
-  try { r = App.first("sessionTree", list, { searching: !!q }); } catch {}
+  try { r = App.first("sessionTree", list, { searching: !!q, grouped: !!grouped }); } catch {}
   return Array.isArray(r) ? r : list.map((s) => ({ s, depth: 0 }));
 }
 function renderSessions() {
@@ -467,6 +467,7 @@ function renderSessions() {
   const nav = $("sessions"), now = Date.now(), archived = sideView === "archived", q = $("search").value.trim();
   const base = archived ? archivedList : sessionList;
   const out = [];
+  if (sideView === "projects" && !q) nav.dataset.grouped = "1"; else delete nav.dataset.grouped; // (Stage 3.6g) rows hang under their project
   if (sideView === "projects" && !q) {
     // one group per project (projects without sessions too); a folded group shows only its header. While the global
     // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
@@ -481,17 +482,17 @@ function renderSessions() {
       if (empty === "none") out.push(el("p", "s-empty proj-empty", t("project.noSessions")));
       else if (empty === "loading") out.push(el("p", "s-empty proj-empty", t("project.loadingSessions")));
       else if (empty === "failed") out.push(el("p", "s-empty proj-empty", t("project.sessionsFailed", { error: e.error })));
-      for (const { s, depth } of listRows(g.sessions, q)) out.push(sessionRow(s, now, depth));
+      for (const { s, depth, tree } of listRows(g.sessions, q, true)) out.push(sessionRow(s, now, depth, tree));
     }
   } else {
     // Recent: day groups (also while searching); Archived and a search in the Projects view: one flat list
     const shown = filterSessions(base, q, projectOfSession);
     let group = "";
     if (archived && shown.length) out.push(el("div", "group", t("group.archived"))); // one group, no day groups
-    for (const { s, depth } of listRows(shown, q)) {
+    for (const { s, depth, tree } of listRows(shown, q)) {
       const g = dayGroup(s.updatedAt, now);
       if (sideView === "recent" && !depth && g !== group) { out.push(el("div", "group", g)); group = g; } // (a nested row: under its lead's heading)
-      out.push(sessionRow(s, now, depth));
+      out.push(sessionRow(s, now, depth, tree));
     }
     if (!out.length && base.length) out.push(el("p", "s-empty", t("sessions.noMatch")));
     else if (!out.length && archived) out.push(el("p", "s-empty", t("sessions.noArchived")));
@@ -506,10 +507,11 @@ App.on("sessionClose", renderSessions, 180);
  * interactive content). It carries data-id, so refreshTimes finds its row and time text. The project's color square
  * leads the title (its tooltip names the project).
  */
-function sessionRow(s, now, depth = 0) {
+function sessionRow(s, now, depth = 0, tree = "") {
   const row = el("div", s.id === current ? "s-row active" : "s-row");
   row.dataset.id = s.id;
   if (depth) row.dataset.depth = String(depth); // (Stage 3.6a) nested under the row above it: css.d/session-tree.css indents it
+  if (tree) row.dataset.tree = tree; // (Stage 3.6g) its connector lines (lib.d sessionTreeLines; css.d/session-tree.css)
   const a = el("a", s.id === current ? "session active" : "session");
   a.href = `#${s.id}`;
   a.dataset.id = s.id;
@@ -546,15 +548,18 @@ function sessionRow(s, now, depth = 0) {
   return row;
 }
 /**
- * A project group's header: color, name, ~/path (a click folds), "+" (a new session there), "⋯" (the project menu:
- * settings, delete; not on a stand-in group of a project no longer in the list), the fold chevron.
+ * A project group's header: the fold chevron (first, Stage 3.6g: its rows' tree line starts under it), a folder in the
+ * project's color, name, ~/path (a click folds), "+" (a new session there), "⋯" (the project menu: settings, delete; not
+ * on a stand-in group of a project no longer in the list).
  */
 function projectHead(g) {
   const p = g.project, closed = closedProjects.has(p.id), name = projectLabel(p), down = p.available === false;
   const h = el("div", down ? "proj-head unavailable" : "proj-head");
   h.dataset.project = p.id;
   const lab = el("div", "proj-label");
-  lab.append(projSq(p), el("span", "proj-name", name));
+  const folder = icon("folder", "proj-folder"); // (Stage 3.6g) the project's color; its sessions hang below it
+  folder.dataset.color = projectColor(p);
+  lab.append(folder, el("span", "proj-name", name));
   if (p.display || p.path) lab.append(el("span", "proj-path", p.display || p.path));
   if (down) lab.append(icon("triangle-alert", "proj-warn"));
   lab.title = `${p.path || name}${down ? ` · ${projectReasonText(p)}` : ""}`;
@@ -574,7 +579,7 @@ function projectHead(g) {
   fold.title = fold.getAttribute("aria-label");
   fold.append(icon("chevron-down"));
   fold.onclick = () => toggleProject(p.id, true);
-  h.append(lab, plus);
+  h.append(fold, lab, plus); // (Stage 3.6g) the fold chevron first: the rows' tree line starts under it
   const known = projectById(p.id);
   if (known) {
     const more = el("button", "proj-btn proj-more");
@@ -587,7 +592,6 @@ function projectHead(g) {
     more.onclick = (e) => { e.stopPropagation(); openHeadMenu(known, more); };
     h.append(more);
   }
-  h.append(fold);
   return h;
 }
 function toggleProject(id, refocus) {

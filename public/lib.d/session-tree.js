@@ -42,6 +42,25 @@
     }
     return out;
   }
+  /**
+   * Tree lines (Stage 3.6g, D128): the drawn rows (sessionTreeRows' order) -> the same entries with `tree`, the
+   * connectors css.d/session-tree.css draws left of a row. One char per column: an ancestor's column is "|" (its line
+   * goes on below this row) or "_" (it ended above), then the row's own "t" (├) or "l" (└, the last of its siblings).
+   * grouped (the Projects view's project group): every row hangs under the project ("t"/"l"; a nested row "|t", "|l",
+   * "_t", "_l"); else only nested rows hang, under their lead ("t"/"l"), a top-level row has "". Not an array: [].
+   */
+  function sessionTreeLines(rows, grouped) {
+    const out = (Array.isArray(rows) ? rows : []).map((e) => ({ ...e, tree: "" }));
+    let lastTop = -1;
+    out.forEach((e, i) => { if (!e.depth) lastTop = i; });
+    let lead = -1;
+    out.forEach((e, i) => {
+      if (!e.depth) { lead = i; if (grouped) e.tree = i === lastTop ? "l" : "t"; return; }
+      const own = out[i + 1] && out[i + 1].depth ? "t" : "l";
+      e.tree = grouped ? (lead >= 0 && lead < lastTop ? "|" : "_") + own : own;
+    });
+    return out;
+  }
   /** The folded leads (a Set of ids) from storage; nothing on any failure. */
   function readTreeCollapsed(store) {
     try {
@@ -57,5 +76,5 @@
       if (ids.length) store.setItem(KEY, JSON.stringify(ids)); else store.removeItem(KEY);
     } catch {}
   }
-  Object.assign(api, { sessionTreeRows, readTreeCollapsed, writeTreeCollapsed });
+  Object.assign(api, { sessionTreeRows, sessionTreeLines, readTreeCollapsed, writeTreeCollapsed });
 })(typeof window !== "undefined" ? window : globalThis);
