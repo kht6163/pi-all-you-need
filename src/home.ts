@@ -21,7 +21,7 @@ import { join, resolve } from "node:path";
 
 let resolvedHome: string | undefined;
 
-const expand = (p: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
+export const expand = (p: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
 
 /** Resolve PIAYN_HOME once: --home > env > ~/.piayn; ~ expanded, relative resolved, created 700, symlinks resolved. */
 export function initHome(cliHome?: string): string {

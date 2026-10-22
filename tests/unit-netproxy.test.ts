@@ -5,7 +5,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createAllowlist, startProxy, upstreamHead } from "../src/netproxy.ts";
+import { addressClass, createAllowlist, isDeniedAddress, isOwnAddress, refreshOwnAddresses, resolveChecked, startProxy, upstreamHead } from "../src/netproxy.ts";
 import { writeSandboxShell } from "../src/sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
@@ -240,4 +240,42 @@ describe("sandbox network", async () => {
     expect((await run(offsh, "echo ${HTTPS_PROXY:-none}")).trim()).toBe("none");
     expect(await code(offsh, "https://registry.npmjs.org/")).toMatch(/^000 /);
   }, 90000);
+});
+
+// Stage 3.7e (remote MCP, docs/mcp-design.md §4.2): the address classes. Public is exactly what the sandbox proxy allows.
+describe("addressClass (remote MCP)", () => {
+  const own = refreshOwnAddresses().find((a) => !a.includes(":") && !a.startsWith("127.")) ?? "127.0.0.1";
+  const table: Array<[string, string]> = [
+    ["127.0.0.1", "loopback"], ["127.255.0.9", "loopback"], ["::1", "loopback"], [own, "loopback"],
+    ["100.64.0.1", "tailnet"], ["100.127.255.254", "tailnet"], ["100.100.100.100", "tailnet"], ["fd7a:115c:a1e0::53", "tailnet"], ["fd7a:115c:a1e0:ab12::1", "tailnet"],
+    ["10.0.0.1", "private"], ["172.16.0.1", "private"], ["172.31.255.1", "private"], ["192.168.1.1", "private"], ["fc00::1", "private"], ["fd00::1", "private"],
+    ["169.254.169.254", "never"], ["169.254.0.1", "never"], ["fe80::1", "never"], ["fe80::1%eth0", "never"], ["fec0::1", "never"],
+    ["::ffff:127.0.0.1", "never"], ["::ffff:8.8.8.8", "never"], ["::8.8.8.8", "never"], ["0.0.0.0", "never"], ["::", "never"],
+    ["224.0.0.1", "never"], ["239.1.1.1", "never"], ["255.255.255.255", "never"], ["240.0.0.1", "never"], ["ff02::1", "never"],
+    ["192.0.2.1", "never"], ["198.51.100.1", "never"], ["203.0.113.1", "never"], ["198.18.0.1", "never"], ["2001:db8::1", "never"], ["3fff::1", "never"],
+    ["192.0.0.1", "never"], ["192.88.99.1", "never"], ["100::1", "never"], ["2001:10::1", "never"], ["2001::1", "never"], ["64:ff9b:1::1", "never"],
+    ["64:ff9b::7f00:1", "never"], ["64:ff9b::a00:1", "never"], ["2002:7f00:1::1", "never"], ["2002:c0a8:101::1", "never"],
+    ["64:ff9b::808:808", "public"], ["2002:808:808::1", "public"], ["8.8.8.8", "public"], ["1.1.1.1", "public"], ["172.32.0.1", "public"], ["100.128.0.1", "public"],
+    ["2606:4700::1111", "public"], ["2001:4860:4860::8888", "public"],
+    ["not-an-ip", "never"], ["", "never"], ["1.2.3", "never"],
+  ];
+  test("the class table; public <=> !isDeniedAddress on every row (the sandbox proxy's policy byte for byte)", () => {
+    for (const [ip, c] of table) {
+      expect([ip, addressClass(ip)]).toEqual([ip, c]);
+      expect([ip, addressClass(ip) === "public"]).toEqual([ip, !isDeniedAddress(ip)]);
+    }
+    expect(isOwnAddress(own)).toBe(true);
+    expect(isOwnAddress("8.8.8.8")).toBe(false);
+  });
+  test("resolveChecked: the default check is unchanged; an allow predicate replaces it", async () => {
+    const lk = (addrs: string[]) => async () => addrs.map((a) => ({ address: a, family: a.includes(":") ? 6 : 4 }));
+    expect(await resolveChecked("x.test", lk(["127.0.0.1"]) as any)).toEqual({ ok: false, reason: "denied address 127.0.0.1" });
+    expect(await resolveChecked("x.test", lk(["8.8.8.8"]) as any)).toEqual({ ok: true, ip: "8.8.8.8", family: 4 });
+    expect(await resolveChecked("127.0.0.1")).toEqual({ ok: false, reason: "denied address 127.0.0.1" });
+    const loop = (ip: string) => addressClass(ip) === "loopback";
+    expect(await resolveChecked("x.test", lk(["::1", "127.0.0.1"]) as any, 5000, loop)).toEqual({ ok: true, ip: "127.0.0.1", family: 4 });
+    expect(await resolveChecked("x.test", lk(["127.0.0.1", "8.8.8.8"]) as any, 5000, loop)).toEqual({ ok: false, reason: "denied address 8.8.8.8" });
+    expect(await resolveChecked("127.0.0.1", undefined, 5000, loop)).toEqual({ ok: true, ip: "127.0.0.1", family: 4 });
+    expect(await resolveChecked("x.test", (() => new Promise(() => {})) as any, 30, loop)).toEqual({ ok: false, reason: "dns timeout" });
+  });
 });

@@ -31,6 +31,8 @@
 .tok
 *.pem
 *.key
+# the remote MCP tests' throwaway self-signed certificate (Stage 3.7e; trusted only by tests/mcp-remote.test.ts)
+!/tests/fixtures/mcp-tls/*.pem
 # test artifacts
 /*.png
 /tmp/

@@ -16,6 +16,8 @@
 //   soon as the client goes away, generic deny messages (details, incl. resolved IPs, only in the log).
 // - Plain HTTP: Host is rewritten to the target, Transfer-Encoding is refused (no chunked bodies, so TE/CL smuggling is
 //   impossible), bare LF line endings are refused, exactly Content-Length body bytes are forwarded and nothing after.
+// Remote MCP (Stage 3.7e, src/mcp/http.ts) shares the address rules: addressClass sorts what isDeniedAddress denies into
+// loopback / tailnet / private / never (public is exactly what the proxy allows), and resolveChecked takes an `allow`.
 import { lookup } from "node:dns/promises";
 import { chmodSync, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
@@ -88,14 +90,52 @@ export function isDeniedAddress(ip: string): boolean {
   return false;
 }
 
+/** Whether `ip` is one of this box's own interface addresses (refreshOwnAddresses). */
+export function isOwnAddress(ip: string): boolean {
+  return ownAddresses.has(ip.split("%")[0].toLowerCase());
+}
+
+export type AddressClass = "public" | "loopback" | "tailnet" | "private" | "never";
+/**
+ * The class of an address for remote MCP servers (Stage 3.7e, docs/mcp-design.md §4.2). Public is exactly what the
+ * sandbox proxy allows (`addressClass(ip) === "public"` <=> `!isDeniedAddress(ip)`, tests/unit-netproxy.test.ts); the
+ * denied rest is loopback (127/8, ::1 and this box's own addresses, its tailnet IP too), tailnet (100.64/10,
+ * fd7a:115c:a1e0::/48), private (10/8, 172.16/12, 192.168/16, the rest of fc00::/7) or never (unspecified, link-local
+ * with 169.254.169.254, multicast and reserved, documentation and benchmark ranges, IPv4-mapped and -compatible, NAT64
+ * and 6to4 with a non-public IPv4 inside, Teredo, ORCHID, site-local, discard-only, and anything that is not an IP).
+ */
+export function addressClass(ip: string): AddressClass {
+  if (!isDeniedAddress(ip)) return "public";
+  const fam = net.isIP(ip);
+  if (fam === 0) return "never";
+  if (isOwnAddress(ip)) return "loopback";
+  if (fam === 4) {
+    const n = v4int(ip);
+    const inside = (base: string, bits: number) => n >= v4int(base) && n < v4int(base) + 2 ** (32 - bits);
+    if (inside("127.0.0.0", 8)) return "loopback";
+    if (inside("100.64.0.0", 10)) return "tailnet";
+    if (inside("10.0.0.0", 8) || inside("172.16.0.0", 12) || inside("192.168.0.0", 16)) return "private";
+    return "never";
+  }
+  const w = v6Words(ip);
+  if (!w) return "never";
+  if (w.slice(0, 7).every((x) => x === 0) && w[7] === 1) return "loopback"; // ::1
+  if (w[0] === 0xfd7a && w[1] === 0x115c && w[2] === 0xa1e0) return "tailnet"; // fd7a:115c:a1e0::/48
+  if ((w[0] & 0xfe00) === 0xfc00) return "private"; // the rest of fc00::/7
+  return "never";
+}
+
 export const DNS_TIMEOUT_MS = 5_000;
 export const HEAD_DEADLINE_MS = 10_000;
 export const MAX_HEAD_BYTES = 16 * 1024;
 
 export type Resolved = { ok: true; ip: string; family: number } | { ok: false; reason: string };
-/** Resolve once and check every address; return the single IP to connect to. */
-type LookupFn = (host: string, opts: { all: true; verbatim: true }) => Promise<Array<{ address: string; family: number }>>;
-export async function resolveChecked(host: string, lookupFn: LookupFn = lookup as any, timeoutMs = DNS_TIMEOUT_MS): Promise<Resolved> {
+/**
+ * Resolve once and check every address; return the single IP to connect to. `allow` decides each address (default: what
+ * the sandbox proxy allows; remote MCP passes "the class the server was saved with", Stage 3.7e).
+ */
+export type LookupFn = (host: string, opts: { all: true; verbatim: true }) => Promise<Array<{ address: string; family: number }>>;
+export async function resolveChecked(host: string, lookupFn: LookupFn = lookup as any, timeoutMs = DNS_TIMEOUT_MS, allow: (ip: string) => boolean = (ip) => !isDeniedAddress(ip)): Promise<Resolved> {
   const bare = host.replace(/^\[|\]$/g, "");
   let addrs: Array<{ address: string; family: number }>;
   if (net.isIP(bare)) addrs = [{ address: bare, family: net.isIP(bare) }];
@@ -115,7 +155,7 @@ export async function resolveChecked(host: string, lookupFn: LookupFn = lookup a
     addrs = r.addrs;
   }
   if (addrs.length === 0) return { ok: false, reason: "no address" };
-  const bad = addrs.find((a) => isDeniedAddress(a.address));
+  const bad = addrs.find((a) => !allow(a.address));
   if (bad) return { ok: false, reason: `denied address ${bad.address}` };
   const pick = addrs.find((a) => a.family === 4) ?? addrs[0];
   return { ok: true, ip: pick.address, family: pick.family };
