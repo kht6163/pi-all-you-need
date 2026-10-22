@@ -1507,6 +1507,18 @@
     "think.high": "高",
     "think.xhigh": "很高",
     "think.max": "最高",
+    // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
+    "think.hint.off": "不思考，直接回答",
+    "think.hint.minimal": "非常简短地思考",
+    "think.hint.low": "轻度思考",
+    "think.hint.medium": "适度思考",
+    "think.hint.high": "深入思考（较慢）",
+    "think.hint.xhigh": "更深入地思考（更慢）",
+    "think.hint.max": "最深入地思考（最慢）",
+    "think.listHead": "推理级别 · {model}",
+    "think.now": "当前",
+    "think.pickModel": "切换到支持推理的模型即可选择级别",
+    "think.reasoningModels": "支持推理的模型",
 
     // ---- topbar
     // sidebar footer, top bar

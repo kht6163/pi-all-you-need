@@ -1506,6 +1506,18 @@
     "think.high": "高",
     "think.xhigh": "非常に高い",
     "think.max": "最大",
+    // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
+    "think.hint.off": "考えずにすぐ答えます",
+    "think.hint.minimal": "ごく短く考えます",
+    "think.hint.low": "軽く考えます",
+    "think.hint.medium": "ほどほどに考えます",
+    "think.hint.high": "深く考えます（遅くなります）",
+    "think.hint.xhigh": "さらに深く考えます（さらに遅くなります）",
+    "think.hint.max": "最も深く考えます（最も遅くなります）",
+    "think.listHead": "推論レベル · {model}",
+    "think.now": "現在",
+    "think.pickModel": "推論に対応したモデルに切り替えるとレベルを選べます",
+    "think.reasoningModels": "推論に対応したモデル",
 
     // ---- topbar
     // sidebar footer, top bar

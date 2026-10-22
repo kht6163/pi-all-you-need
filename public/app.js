@@ -112,7 +112,7 @@ addEventListener("online", () => App.auxWake());
 App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { login: 67 } }); // the login form: every aux stream ends (owners reopen theirs)
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
-let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands")
+let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands"); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
 // plan mode (see "plan mode" below; here because syncHeader runs before that part of the file): the newest answer's time
 // per session when "Keep planning" was chosen, and an approval in flight
 const planKept = new Map();
@@ -203,7 +203,7 @@ async function api(path, opts = {}) {
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
-const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor } = window.PiaynLib;
+const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
 const { planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount } = window.PiaynLib;
 
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
@@ -2910,6 +2910,13 @@ App.on("sessionOpen", closeCommands, 20); // (the commands offered depend on a s
 /** Shows (or hides) the popup for a "/name" being typed: true while it shows (the @ popup then stays closed). */
 function updateCommands() {
   const q = browsing || text.selectionStart !== text.selectionEnd ? null : commandQuery(text.value);
+  // (Stage 3.6h) "/thinking <level>" being typed in a session: the open model's levels (or models that have them)
+  const ta = q === null && current && !browsing && text.selectionStart === text.selectionEnd ? thinkingArgQuery(text.value) : null;
+  if (ta !== null) {
+    if (text.value === cmdClosedFor) { closeCommands(); return false; }
+    cmdClosedFor = null;
+    return showThinkingArgs(ta);
+  }
   if (q === null || text.value !== cmdClosedFor) cmdClosedFor = null;
   if (q === null || current) cmdAll = false;
   if (q !== null) loadCommands(commandSource());
@@ -2920,9 +2927,67 @@ function updateCommands() {
   renderCommands();
   return true;
 }
+/**
+ * "/thinking " and a level being typed (Stage 3.6h, D129): the popup lists the levels the chip's model takes (its head
+ * names the model; each level's id, label, what it does, the current one marked), filtered by what is typed. A model
+ * without levels: why, and the models that have them (starred first; picking one fills "/model provider/id"). A pinned
+ * model: only why. The model list is loaded first when it is not here yet.
+ */
+function showThinkingArgs(partial) {
+  if (!modelRows) {
+    loadModels().then(() => { if (thinkingArgQuery(text.value) !== null) updateCommands(); }, () => {});
+    closeCommands();
+    return false;
+  }
+  const c = chipRef(), m = findModel(c.ref), model = c.ref ? modelRefLabel(c.ref, modelRows) : t("model.unset");
+  const levels = m && m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : [];
+  const hint = (lv) => { const k = `think.hint.${lv}`, v = t(k); return v === k ? "" : v; };
+  let items = [], note = null;
+  if (c.pinned) note = { text: t("cmd.modelPinned") };
+  else if (levels.length > 1) {
+    const now = c.level || "off";
+    items = thinkingOptions(levels, partial).map((lv) => ({ fill: `/thinking ${lv}`, name: lv, label: thinkingLabel(lv), desc: hint(lv), now: lv === now }));
+  } else {
+    note = { text: t("cmd.noThinking", { model }), sub: t("think.pickModel") };
+    items = reasoningModels(modelRows, favoritesState).map((x) => ({
+      fill: `/model ${x.provider}/${x.id}`, name: "/model", label: modelRefLabel({ provider: x.provider, modelId: x.id }, modelRows), desc: x.thinkingLevels.map(thinkingLabel).join(" · "), now: false,
+    }));
+    if (items.length) note.group = t("think.reasoningModels");
+  }
+  const key = text.value, again = cmdPop && cmdPop.arg && cmdPop.key === key;
+  const pick = again ? Math.min(cmdPop.pick, Math.max(0, items.length - 1)) : Math.max(0, items.findIndex((x) => x.now));
+  cmdPop = { arg: { head: t("think.listHead", { model }), note }, items, pick, key };
+  closeMention();
+  renderCommands();
+  return true;
+}
+function renderThinkingArgs(box) {
+  const { head, note } = cmdPop.arg, kids = [el("div", "cmd-head", head)];
+  if (note) {
+    const n = el("div", "cmd-note"), txt = el("div", "cmd-note-text");
+    txt.append(el("span", null, note.text));
+    if (note.sub) txt.append(el("span", "cmd-note-sub", note.sub));
+    n.append(icon("alert"), txt);
+    kids.push(n);
+    if (note.group) kids.push(el("div", "cmd-head", note.group));
+  }
+  cmdPop.items.forEach((it, i) => {
+    const o = el("div", "mn-opt cmd-opt cmd-arg");
+    o.id = `cm-${i}`;
+    o.setAttribute("role", "option");
+    o.setAttribute("aria-selected", String(i === cmdPop.pick));
+    o.dataset.i = String(i);
+    o.append(el("span", "cmd-name", it.name), el("span", it.now ? "cmd-level now" : "cmd-level", it.label));
+    if (it.desc) o.append(el("span", "cmd-desc", it.desc));
+    if (it.now) o.append(el("span", "cmd-now", t("think.now")), icon("check", "cmd-check"));
+    kids.push(o);
+  });
+  box.replaceChildren(...kids);
+}
 function renderCommands() {
   const box = $("cmd");
-  box.replaceChildren(...cmdPop.items.map((c, i) => {
+  if (cmdPop.arg) renderThinkingArgs(box);
+  else box.replaceChildren(...cmdPop.items.map((c, i) => {
     const off = c.session && !current; // (listed by /help only) picking it says it needs a session
     const o = el("div", off ? "mn-opt cmd-opt cmd-off" : "mn-opt cmd-opt");
     if (off) o.setAttribute("aria-disabled", "true");
@@ -2948,7 +3013,7 @@ function renderCommands() {
   box.hidden = false;
   text.setAttribute("aria-controls", "cmd");
   text.setAttribute("aria-expanded", "true");
-  text.setAttribute("aria-activedescendant", `cm-${cmdPop.pick}`);
+  if (cmdPop.items.length) text.setAttribute("aria-activedescendant", `cm-${cmdPop.pick}`); else text.removeAttribute("aria-activedescendant");
   const on = box.querySelector(`#cm-${cmdPop.pick}`);
   if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
 }
@@ -2960,6 +3025,15 @@ function fillCommand(c) {
   text.setSelectionRange(text.value.length, text.value.length);
   autosize(); syncComposer(); scheduleDraft();
   updateCommands();
+}
+/** A picked "/thinking" list entry (Stage 3.6h): its text goes into the box; `run` sends it (the command runs). */
+function chooseArg(it, run) {
+  if (!it) return;
+  text.value = it.fill;
+  text.focus();
+  text.setSelectionRange(text.value.length, text.value.length);
+  autosize(); syncComposer(); scheduleDraft();
+  if (run) { closeCommands(); $("form").requestSubmit(); } else updateCommands();
 }
 /** A picked command: one that takes an argument waits for it, the others run at once (through the form's submit). */
 function chooseCommand(c) {
@@ -2973,6 +3047,11 @@ function commandKey(e) {
   if (!cmdPop || $("cmd").hidden || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return false;
   const n = cmdPop.items.length, c = cmdPop.items[cmdPop.pick];
   if (e.key === "Escape") { e.preventDefault(); cmdClosedFor = text.value; closeCommands(); return true; }
+  if (!n) return false; // (a "/thinking" note with nothing to pick: Enter sends as typed)
+  if (cmdPop.arg && (e.key === "Tab" || e.key === "Enter") && !e.shiftKey) {
+    if (e.key === "Enter" && text.value.trim() === c.fill) return false; // typed out: sent as typed
+    e.preventDefault(); chooseArg(c, e.key === "Enter"); return true;
+  }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     cmdPop.pick = (cmdPop.pick + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
@@ -2988,7 +3067,7 @@ function commandKey(e) {
 $("cmd").addEventListener("mousedown", (e) => e.preventDefault());
 $("cmd").addEventListener("click", (e) => {
   const o = e.target.closest && e.target.closest(".cmd-opt");
-  if (o && cmdPop) chooseCommand(cmdPop.items[Number(o.dataset.i)]);
+  if (o && cmdPop) { const it = cmdPop.items[Number(o.dataset.i)]; if (cmdPop.arg) chooseArg(it, true); else chooseCommand(it); }
 });
 /** POST the open session's model choice (body as the model menu's) and keep its answer. */
 async function commandModel(sid, body) {

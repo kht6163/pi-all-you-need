@@ -1528,6 +1528,18 @@
     "think.high": "높음", // SHORT
     "think.xhigh": "매우 높음", // SHORT
     "think.max": "최대", // SHORT
+    // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
+    "think.hint.off": "생각하지 않고 바로 답해요",
+    "think.hint.minimal": "아주 짧게 생각해요",
+    "think.hint.low": "가볍게 생각해요",
+    "think.hint.medium": "적당히 생각해요",
+    "think.hint.high": "깊게 생각해요 (느려요)",
+    "think.hint.xhigh": "더 깊게 생각해요 (더 느려요)",
+    "think.hint.max": "가장 깊게 생각해요 (가장 느려요)",
+    "think.listHead": "추론 수준 · {model}",
+    "think.now": "지금", // SHORT
+    "think.pickModel": "추론을 지원하는 모델로 바꾸면 수준을 고를 수 있어요",
+    "think.reasoningModels": "추론을 지원하는 모델",
 
     // ---- topbar
     // sidebar footer, top bar

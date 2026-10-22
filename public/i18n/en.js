@@ -1507,6 +1507,18 @@
     "think.high": "High",
     "think.xhigh": "Extra high",
     "think.max": "Max",
+    // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
+    "think.hint.off": "Answers right away, no thinking",
+    "think.hint.minimal": "Thinks very briefly",
+    "think.hint.low": "Thinks lightly",
+    "think.hint.medium": "Thinks moderately",
+    "think.hint.high": "Thinks deeply (slower)",
+    "think.hint.xhigh": "Thinks more deeply (slower still)",
+    "think.hint.max": "Thinks the deepest (slowest)",
+    "think.listHead": "Thinking level · {model}",
+    "think.now": "Now",
+    "think.pickModel": "Switch to a model with thinking levels to choose one",
+    "think.reasoningModels": "Models with thinking levels",
 
     // ---- topbar
     // sidebar footer, top bar

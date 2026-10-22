@@ -2720,7 +2720,33 @@
     const a = lower(arg).trim();
     return (levels || []).find((lv) => lower(lv) === a || lower(thinkingLabel(lv)) === a) ?? null;
   }
-  Object.assign(api, { commandTyped, commandOfItem, matchModels, thinkingFor });
+  /**
+   * The level being typed after "/thinking " (Stage 3.6h): the word so far ("" right after the space), lowercased, or
+   * null when the text is anything else (another command, a second word, text after it).
+   */
+  function thinkingArgQuery(text) {
+    const m = /^\/thinking[ \t]+(\S*)$/i.exec(String(text ?? ""));
+    return m ? m[1].toLowerCase() : null;
+  }
+  /** The levels of `levels` that start with `partial` (by id or by the label in the UI language); all of them for "" or no match. */
+  function thinkingOptions(levels, partial) {
+    const list = Array.isArray(levels) ? levels.filter((lv) => typeof lv === "string" && lv) : [];
+    const q = lower(partial).trim();
+    if (!q) return list;
+    const hit = list.filter((lv) => lower(lv).startsWith(q) || lower(thinkingLabel(lv)).startsWith(q));
+    return hit.length ? hit : list;
+  }
+  /**
+   * Models whose thinking level can be chosen (reasoning and two levels or more), for "/thinking" on a model without
+   * them: the starred ones first (favorites: "provider/id" keys), then the rest in the list's order, at most `limit`.
+   */
+  function reasoningModels(rows, favorites, limit = 4) {
+    const ok = (Array.isArray(rows) ? rows : []).filter((m) => m && m.reasoning && Array.isArray(m.thinkingLevels) && m.thinkingLevels.length > 1);
+    const fav = new Set(Array.isArray(favorites) ? favorites : []);
+    const starred = ok.filter((m) => fav.has(`${m.provider}/${m.id}`));
+    return [...starred, ...ok.filter((m) => !fav.has(`${m.provider}/${m.id}`))].slice(0, Math.max(0, limit));
+  }
+  Object.assign(api, { commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels });
 
   // ---- composer drafts and sent-message history (Stage 2.4e). Storage is passed in (the page gives localStorage) and
   // every access is in try/catch: a private window, blocked site data or a full quota only loses the stored copy.

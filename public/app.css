@@ -807,6 +807,18 @@ textarea.flow-input{ height:auto; min-height:40px; padding:var(--s-2) var(--s-3)
 .cmd-args{ flex:none; font:12px/1.4 var(--font-mono); color:var(--fg-muted); white-space:nowrap; }
 .cmd-desc{ flex:1; min-width:0; font-size:12px; line-height:1.4; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
 .cmd-off{ opacity:.55; } /* needs a session (shown by /help with none open) */
+/* "/thinking <level>" (Stage 3.6h): the list's head, a note when there is nothing to choose, the levels with the current marked */
+.cmd-head{ font-size:11px; font-weight:600; color:var(--fg-subtle); padding:var(--s-2) var(--s-2) var(--s-1); }
+.cmd-note{ display:flex; align-items:flex-start; gap:var(--s-2); padding:var(--s-1) var(--s-2) var(--s-2); color:var(--fg); }
+.cmd-note > .i{ margin-top:3px; color:var(--fg-muted); }
+.cmd-note-text{ display:flex; flex-direction:column; gap:2px; font-size:14px; line-height:1.4; min-width:0; }
+.cmd-note-sub{ font-size:12px; color:var(--fg-muted); }
+.cmd-arg .cmd-name{ min-width:5.5em; }
+.cmd-level{ flex:none; font-size:13px; line-height:1.4; min-width:4.5em; }
+.cmd-level.now{ font-weight:600; }
+.cmd-arg .cmd-desc{ text-align:left; }
+.cmd-now{ flex:none; font-size:11px; line-height:1.5; padding:0 6px; border-radius:var(--r-full); background:var(--accent-soft); color:var(--accent); }
+.cmd-check{ color:var(--accent); }
 /* a template / skill (Stage 2.5e): its name may be long; a quiet tag says which it is */
 .cmd-opt .cmd-name, .cmd-opt .cmd-args{ max-width:45%; overflow:hidden; text-overflow:ellipsis; }
 .cmd-kind{ flex:none; font-size:11px; line-height:1.4; padding:0 6px; border:1px solid var(--border); border-radius:var(--r-sm); color:var(--fg-muted); }
@@ -821,6 +833,7 @@ textarea.flow-input{ height:auto; min-height:40px; padding:var(--s-2) var(--s-3)
   .mn-opt{ min-height:44px; }
   .cmd-opt{ flex-wrap:wrap; row-gap:0; }
   .cmd-desc{ flex-basis:100%; text-align:left; white-space:normal; }
+  .cmd-arg .cmd-now, .cmd-arg .cmd-check{ order:1; } .cmd-arg .cmd-now{ margin-left:auto; } .cmd-arg .cmd-desc{ order:2; } /* (3.6h) "now" stays on the level's line */
 }
 /* phones: the chip gets its own line under the text (the text field keeps the row's width) */
 @media (max-width: 599px){
