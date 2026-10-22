@@ -288,6 +288,17 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(handler).toMatch(/else if \(r === "missing" && current\) syncHash\(\);/); // (#current again, through syncHash: Stage 2.5t)
     expect(app).toMatch(/if \(current && !\$\("app"\)\.hidden\) openSession\(current, ""\);/);
   });
+  test("3.7n: a list refresh keeps an open session's kept title and a session menu that is no sidebar row's", () => {
+    // (the browser proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open)
+    const app = appSource();
+    const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
+    expect(usable).toContain("if (r.state && !extraTitle[id]) extraTitle[id] = rawTitleFromState(r.state);");
+    const render = app.slice(app.indexOf("function renderSessions()"), app.indexOf("function sessionRow"));
+    expect(render).toContain("closeRowMenu(); // its row is about to be replaced");
+    expect(render).not.toContain("closeMenu(");
+    const rowMenu = app.slice(app.indexOf("function closeRowMenu()"), app.indexOf("function menuOutside"));
+    expect(rowMenu).toContain('if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) closeHeadMenu(false); else closeMenu(false);'); // (a detached ⋯: its session went, the menu closes)
+  });
   test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays linear and correct", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t);
     const long = "https://e.example/" + "a".repeat(200000);

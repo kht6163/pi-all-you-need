@@ -466,7 +466,7 @@ function listRows(list, q, grouped) {
 function renderSessions() {
   if (renaming) return;
   seeOpen(); // the open session's last answer is seen before its row is drawn (Stage 2.5c)
-  closeMenu(false); // its row is about to be replaced
+  closeRowMenu(); // its row is about to be replaced
   const nav = $("sessions"), now = Date.now(), archived = sideView === "archived", q = $("search").value.trim();
   const base = archived ? archivedList : sessionList;
   const out = [];
@@ -640,7 +640,10 @@ function syncWorktreePill(entry, state) {
   if (b) { pill.title = b.title; pill.setAttribute("aria-label", b.title); }
 }
 const fetchState = (path) => fetch(path, { credentials: "same-origin" });
-let extraTitle = {}; // own titles ("" = none) of opened sessions that are older than the list's 200 (from their state)
+// own titles ("" = none) of opened sessions outside the lists (older than the list's 200, or a subagent / team member):
+// the first message from their state when opened, then a rename, the model's title (event: title) or a child's own
+// name (app.d/subagents.js); a list refresh (sessionUsable) fills a missing one only, never undoes a kept one (Stage 3.7n)
+let extraTitle = {};
 /**
  * Can the session named by #id be opened? The list holds only the most recent 200, so an id outside it is checked
  * with its state endpoint (PiaynLib.checkSession): only a 404 drops it ("missing"); a 401 shows the login form and
@@ -651,7 +654,7 @@ async function sessionUsable(id) {
   if (r.status === "login") { showLogin(); return "login"; }
   if (r.status === "missing") return "missing";
   if (r.status === "error") notice(() => t("session.checkFailed", { id, error: r.error }));
-  if (r.state) extraTitle[id] = rawTitleFromState(r.state);
+  if (r.state && !extraTitle[id]) extraTitle[id] = rawTitleFromState(r.state); // (a title kept already wins: see extraTitle)
   if (r.state && typeof r.state.projectId === "string") sessionProjects[id] = r.state.projectId; // the topbar chip
   if (r.state) { if (r.state.worktree) sessionWorktrees[id] = r.state.worktree; else delete sessionWorktrees[id]; } // the branch pill
   return "ok";
@@ -1091,6 +1094,17 @@ function closeMenu(refocus) {
   m.__btn = m.__s = null;
   removeEventListener("pointerdown", menuOutside, true);
   if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
+}
+/**
+ * Before the sidebar's rows are replaced (renderSessions): the session menu closes if a row's ⋯ opened it; one opened
+ * elsewhere (a subagent card's, the parent line's, a list row's ⋯: rowless, Stage 3.3e) stays open while that ⋯ is
+ * still in the page (Stage 3.7n: a list refresh landing just then closed it under the user's click). Once its ⋯ is gone
+ * (its session closed or deleted: sessionClose empties the parent line, a gone child's card goes) the refresh closes it,
+ * as before. The project header menu closes either way.
+ */
+function closeRowMenu() {
+  const m = $("session-menu");
+  if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) closeHeadMenu(false); else closeMenu(false);
 }
 function menuOutside(e) { const m = $("session-menu"); if (!m.contains(e.target) && e.target !== m.__btn && !(m.__btn && m.__btn.contains(e.target))) closeMenu(false); }
 App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { login: 15, "open:menu": 10, "open:overlay": 10, "open:ctx-dialog": 20, "open:launcher": 10, "open:picker": 20, "open:settings": 20, settings: 10 } }); // (the project header menu with it)

@@ -12,6 +12,9 @@
 // parent line; a child on the parent's model with no toolset shows neither. The step sets the owner's list
 // (POST /api/settings/subagent-models) and empties it again at its end (the server's default, so the later modules see
 // none), even when it failed.
+// Stage 3.7n: the flaky "the other child's parent line" (and, under load, the child's title / its menus in the first two
+// steps) was the app's: a list refresh landing while a child was open put its first message back in the header and
+// closed a session menu opened from its card or parent line. The third step now refreshes the list itself.
 import { expect } from "bun:test";
 import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
 
@@ -141,6 +144,21 @@ export default [
         await page.eval(`location.hash = "#${same}"`);
         await page.until(`location.hash === "#${same}" && !document.getElementById("sa-parent").hidden && document.querySelector('#sa-parent .sa-parent-link[href="#${psid}"]') && document.getElementById("title").textContent === "e2e-same"`, "the other child's parent line");
         expect(await page.eval(`!!document.querySelector("#sa-parent .sa-ro")`)).toBe(false);
+        // Stage 3.7n: a list refresh (here the app's own; in use: a `sessions` event about a working child no list holds,
+        // a send, a delete) keeps the child's own name in the header (not its first message "hi") and leaves the parent
+        // line's open menu open (it is no sidebar row's)
+        await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
+        await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the parent line's menu");
+        await page.eval(`refreshSessions()`);
+        expect(await page.eval(`[document.getElementById("session-menu").hidden, document.getElementById("title").textContent, document.querySelector("#sa-parent .sa-parent-more").getAttribute("aria-expanded")]`)).toEqual([false, "e2e-same", "true"]);
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.querySelector("#sa-parent .sa-parent-more") && document.getElementById("title").textContent === "e2e-same"`, "the menu closed, the name kept");
+        // ...but not once its ⋯ is gone: the child deleted elsewhere with that menu open, the refresh that follows closes
+        // it (sessionClose emptied the parent line; the deleted child's entries must not stay over the parent)
+        await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
+        await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the parent line's menu again");
+        expect(await postFromPage(page, `/api/sessions/${same}/delete`, {})).toBe(200);
+        await page.until(`location.hash !== "#${same}" && document.getElementById("sa-parent").hidden && document.getElementById("session-menu").hidden && !document.getElementById("session-menu").__s && ${layers(0)}`, "the deleted child's menu closed");
         expect(page.errors).toEqual([]);
       } finally {
         // the owner's list empty again (the server's default): the later modules' spawns may pick no other model
