@@ -26,7 +26,7 @@ import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
-import { createMcpTools, MCP_PROJECT, mcpExtensionName, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f)
+import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
@@ -99,6 +99,12 @@ export const context = BACKGROUND_CONTEXT;
 // - titleTried: when the model-written title (Stage 2.5r, titles.ts; writeTitle in openAgent) looked at the session
 //   after its first answer: set once, whether it then asked the model or not, so it never asks twice (also not after a
 //   restart that cut the request off). Absent: not looked at yet. A fork copies no meta field but its own (forkSession).
+// - mcpGate: the unattended gate (Stage 3.7g, D141; src/mcp/tools.ts) {source, at}: set by a message a person did not
+//   send (a webhook, a PR watch report, a schedule, a team message, subagents' reports, PiP; sendMessage's meta commit,
+//   before the message is queued; pending: their request ids), opened by a person's message (onPersonMessage notes it,
+//   its sendMessage opens the gate once admitted, unless one of the pending messages is still queued). While set, only
+//   MCP servers with `unattended` on run (the tool guard mcp_turn; a subagent or team member also follows its parent's).
+//   A fork starts without it. Absent: a person's turns.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 /**
  * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
@@ -106,7 +112,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only" }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -792,12 +798,24 @@ export async function openAgent(opts: AgentOptions) {
     ...(opts.now ? { now: opts.now } : {}), // the harness clock (PIAYN_CLOCK_OFFSET_MS in tests): caps, looks, follows
   }) : undefined;
   // ---- MCP servers' tools (Stage 3.7f, D140; src/mcp/tools.ts, docs/mcp-design.md §5) ----
+  /**
+   * A call's unattended gates (Stage 3.7g): its session's own and its parent's (one level; not once the link ended, nor
+   * for a parent that is gone). A live link whose parent meta cannot be read: closed (GATE_UNREADABLE).
+   */
+  const mcpGates = async (api: any): Promise<{ own?: McpGate; parent?: McpGate }> => {
+    const meta: any = await api?.snapshot?.(SessionMeta, api.conversationId, context).catch(() => undefined);
+    const link = meta?.parent;
+    if (!link || link.ended || !/^\d+$/.test(String(link.sessionId))) return { own: gateOf(meta) };
+    let pm: any;
+    try { pm = await api.snapshot(SessionMeta, Number(link.sessionId), context); } catch { return { own: gateOf(meta), parent: GATE_UNREADABLE }; }
+    return { own: gateOf(meta), parent: pm?.createdAt && !pm.deletedAt ? gateOf(pm) : undefined };
+  };
   // Not in the default selection (settings.extensions is every session's): each project's tools are one extension of
   // its own, `piayn-mcp:<projectId>`, which a session of that project selects once (createSession; chooseNext for older
   // sessions) and keeps; an extension that is not installed is skipped, so PiP and sessions in no project never get one.
   // The tools come from the manager's cache (no server starts to be listed) and are rebuilt when the config, a tool
   // list or a switch changes; a call starts its server lazily. The results are fenced data (the `mcp` section says so).
-  mcpTools = opts.mcp ? createMcpTools({ source: opts.mcp, registry, log: (l) => opts.log(l), wrap: (t) => lockedTool(t, "shared"), syncMs: opts.mcpSyncMs }) : undefined;
+  mcpTools = opts.mcp ? createMcpTools({ source: opts.mcp, registry, log: (l) => opts.log(l), wrap: (t) => lockedTool(t, "shared"), syncMs: opts.mcpSyncMs, gates: mcpGates }) : undefined;
   ext.onChange?.(() => mcpTools?.changed()); // (the "mcp" switch: effective servers are [] while it is off)
   // the section: the servers of the session's project with tools, their instructions (fenced), tool_search when deferred
   prompt.register("mcp", { order: 77, render: async (input: any) => {
@@ -809,6 +827,12 @@ export async function openAgent(opts: AgentOptions) {
   } });
   // plan mode and read-only sessions: an MCP tool passes only when the user marked it read-only (never its annotations)
   if (mcpTools) registerReadOnlyCheck((tool, meta: any) => !!mcpTools && tool.startsWith("mcp__") && mcpTools.userReadOnly(memoryProject(meta) ?? "", tool));
+  // The unattended gate (Stage 3.7g, D141; docs/mcp-design.md §5.9): in a turn a person did not start (meta.mcpGate, set
+  // by sendMessage) only servers with `unattended` on run. The guard reads the session's own meta; execute also follows
+  // a subagent's or team member's parent (gates below). A person's message opens the gate (one layer, no taint, Q4): the
+  // hook only notes it; its sendMessage opens the gate once the message is admitted (mcpPersonNoted, there).
+  toolGuards.register("mcp_turn", { order: 37, reason: "unattended turn", check: (call, meta) => mcpTools?.turnBlock(memoryProject(meta) ?? "", String(call?.name), gateOf(meta)) });
+  if (mcpTools) onPersonMessage((cid) => { mcpPersonNoted.add(String(cid)); });
   const piayn = defineExtension({
     name: "piayn",
     tasks: [scheduleTask as any],
@@ -1134,9 +1158,12 @@ export async function sessionOccupied(conv: any): Promise<boolean> {
  * notePersonMessage once the message passed its checks, right before sendMessage, so what a hook changes is in place
  * before the run it starts), not for messages the server sends on its own (scheduled, webhook, a plan's approval,
  * subagents' reports, team messages) nor a resend. Agent Teams sets its relay count back to 0 (a person is in the loop
- * again). A hook's failure is ignored. Returns the unregister function.
+ * again); MCP's unattended gate notes the session (Stage 3.7g: sendMessage opens the gate once the message is admitted).
+ * A hook's failure is ignored. Returns the unregister function.
  */
 const personHooks = new Set<(conversationId: string) => Promise<void> | void>();
+/** Sessions where a person's message was noted and its sendMessage has not run yet (the unattended gate, Stage 3.7g). */
+const mcpPersonNoted = new Set<string>();
 export function onPersonMessage(hook: (conversationId: string) => Promise<void> | void): () => void {
   personHooks.add(hook);
   return () => { personHooks.delete(hook); };
@@ -1438,6 +1465,9 @@ export function checkSendable(text: string): void {
  * `input`: the input's entry kind and data instead (Stage 3.2h: subagents' reports to their parent, subagents.ts).
  */
 export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string }, input?: { kind: string; data: Record<string, unknown> }) {
+  // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below
+  // (InputRejected, SendRefused, QueueFull) opens nothing; only a send that looks like a person's takes the note
+  const personNoted = mcpOrigin(requestId, input) === "person" && mcpPersonNoted.delete(String(conv?.id));
   const refs = attachments?.refs ?? [];
   checkSendable(text);
   // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
@@ -1468,13 +1498,27 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
       // since the cap bounds the display size of the state, it is not a security bound. Queued writes (compaction
       // summary, reset) are not the user's messages and do not count.
       const known = requestId !== undefined && await tx.submissionByRequest(conv.id, requestId);
-      if (!known && (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length >= MAX_QUEUED) return true;
+      const queued = (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length;
+      if (!known && queued >= MAX_QUEUED) return true;
+      // a person's message opens the unattended gate (Stage 3.7g), but not ahead of a message that set it and is still
+      // queued (its own turn has not started): those stay pending (reads, before the writes below)
+      let stillQueued: string[] | undefined;
+      if (personNoted && gateOf(m)) {
+        stillQueued = [];
+        for (const rid of gatePending(gateOf(m))) {
+          if (rid === "" ? queued > 0 : (await tx.submissionByRequest(conv.id, rid))?.status === "queued") stillQueued.push(rid);
+        }
+      }
       // a title the user set (rename) is never replaced by the first message
       // (an attachment-only message is titled by its file names)
       const titleSrc = command ? command.typed : text.trim() ? text : refs.map((r) => r.display).join(", ");
       if (!m.title && !m.titleSet) m.title = maskAll(titleSrc).replace(/\s+/g, " ").trim().slice(0, TITLE_MAX);
       if (m.archivedAt) delete m.archivedAt; // a new message brings an archived session back to the list
       m.updatedAt = Date.now();
+      // the unattended gate (Stage 3.7g, D141): a message a person did not send sets it before it is queued (this commit
+      // runs before the submit below), so its turn never runs ahead of the gate; one the cap above refused sets nothing
+      if (stillQueued) openMcpGate(m, stillQueued);
+      else noteMcpOrigin(m, requestId, input);
       return false;
     }, context);
     if (full) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);

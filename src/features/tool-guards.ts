@@ -12,7 +12,8 @@
  * rule needs no meta).
  *
  * Orders (a new guard takes a free number):
- *   plan 30 (plan mode, src/plan.ts blockedInPlanMode), read_only 33 (Stage 3.4v, a read-only subagent).
+ *   plan 30 (plan mode, src/plan.ts blockedInPlanMode), read_only 33 (Stage 3.4v, a read-only subagent),
+ *   mcp_turn 37 (Stage 3.7g, D141: an MCP server without `unattended` in a turn a person did not start, src/mcp/tools.ts).
  * tests/tool-guards.test.ts pins the texts, the log lines and the order of the checks.
  */
 

@@ -1,7 +1,7 @@
 // beforeTool's checks (src/agent.ts) and the tool guard table (Stage 3.4u, src/features/tool-guards.ts): the pinned
 // behaviour of today's checks (their texts, log lines and order: the secret refusal, then the nested-call cap, then
 // the guards, of which plan mode is the first, also for a codemode script's nested calls; the read-only guard of
-// Stage 3.4v after it, from meta.toolset, nested calls included), the table itself (order,
+// Stage 3.4v after it, from meta.toolset, nested calls included; the MCP unattended gate's line, Stage 3.7g), the table itself (order,
 // a key or an order taken twice, a bad order), and the source order in beforeTool. The stub model drives tools; no
 // network. Run:
 //   bun test tests/tool-guards.test.ts
@@ -179,5 +179,7 @@ describe("the tool guard table", () => {
     expect(regs.some((l) => l.startsWith(`  toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? `))).toBe(true);
     const ro = src.split("\n").filter((l) => l.includes("blockedReadOnly"));
     expect([ro.length, ro[0]!.startsWith("import "), ro[1]!.startsWith(`  toolGuards.register("read_only", `)]).toEqual([2, true, true]);
+    // the MCP unattended gate (Stage 3.7g, D141): 37, after read-only's; its behaviour is pinned in tests/mcp-agent.test.ts
+    expect(regs.some((l) => l.startsWith(`  toolGuards.register("mcp_turn", { order: 37, reason: "unattended turn", check: (call, meta) => mcpTools?.turnBlock(`))).toBe(true);
   });
 });

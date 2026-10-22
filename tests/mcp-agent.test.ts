@@ -11,7 +11,12 @@
 // - plan mode and read-only sessions block MCP tools (annotations do not help) unless the user marked them read-only;
 // - changed / new tools offered from the next request with a log line, ack only clears the badge, the same list does not
 //   reinstall; a server that cannot start, a lost connection (one call, never retried), Stop (notifications/cancelled);
-//   a restart during a call: interrupted, called once (replay unsafe).
+//   a restart during a call: interrupted, called once (replay unsafe);
+// - the unattended gate (Stage 3.7g, D141): turns a person did not start (a webhook, a PR watch report, a schedule, a
+//   team message, subagents' reports, PiP) run only servers with `unattended` on (the guard mcp_turn 37: its text and log
+//   line, a script's nested calls too, plan mode's guard first; a server that reaches home never runs unattended); a
+//   subagent and a team member follow their parent's gate (execute); only a person's message opens it again (also after
+//   a webhook: no session taint, Q4); a message the queue cap refused sets no gate.
 // No network, no MCP process, no real model.
 // Run:
 //   bun test tests/mcp-agent.test.ts
@@ -22,7 +27,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import * as A from "../src/agent.ts";
 import { effectiveServers } from "../src/mcp/config.ts";
 import { createToolCache } from "../src/mcp/tool-cache.ts";
-import type { McpToolSource } from "../src/mcp/tools.ts";
+import { mcpGateText, type McpToolSource } from "../src/mcp/tools.ts";
 import { MCP_LIMIT_DEFAULTS, type McpConfigStatus, type McpDoc, type McpInstanceView, type McpServer } from "../src/mcp/types.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -30,6 +35,7 @@ import { stubTools } from "./helpers/http.ts";
 import { waitFor } from "./helpers/mcp.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { fakeMcpServer, type FakeOptions, type FakeTool } from "./fixtures/fake-mcp.ts";
+import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
 
 cleanEnv();
 const ctx = A.context;
@@ -390,5 +396,176 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
       await a2.harness.close(ctx).catch(() => {});
       await a2.codemode.close().catch(() => {});
     }
+  }, 60_000);
+});
+
+describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
+  /** A message as a feature sends it (its request id, its entry), then the turn it starts. */
+  async function sendAs(c: any, text: string, requestId: string, input?: { kind: string; data: Record<string, unknown> }) {
+    await A.sendMessage(c, text, requestId, undefined, "steer", undefined, undefined, agent.chooseNext, undefined, undefined, input);
+    await c.waitForIdle(ctx);
+    return state(c);
+  }
+  const gate = async (c: any) => ((await agent.harness.snapshot(A.SessionMeta, c.id, ctx)) as any)?.mcpGate;
+  const echo = (srv: string, text = "x") => `STUB_TOOL:mcp__${srv}__echo ${JSON.stringify({ text })}`;
+  const blockLines = (from: number) => logs.slice(from).filter((l) => l.startsWith("tool call "));
+  /** A person writes (POST /messages: onPersonMessage, then the send); its answer done. */
+  const personWrites = async (c: any, text = "a person writes") => { await A.notePersonMessage(String(c.id)); return run(c, text); };
+  let k = 0;
+  const PIP = { kind: ATTACH_ENTRY_KIND, data: { userText: 1, attachments: [], via: "pip" } };
+
+  test("turns a person did not start run only unattended servers: the guard's text and log line per source; a person's message opens it", async () => {
+    const P = pid();
+    const f = await fx.add(server("att", { scope: "project", projectId: P }));
+    const u = await fx.add(server("unat", { scope: "project", projectId: P, unattended: true }));
+    const c: any = await session(P);
+    // a person's turn: both run, no gate
+    expect([(await call(c, "mcp__att__echo", { text: "p" })).status, await gate(c)]).toEqual(["done", undefined]);
+    const sources: [string, string, any, string][] = [
+      ["a webhook", "hook-h1-", undefined, "webhook"], ["a PR watch report", "prwatch:7-", undefined, "pr-watch"],
+      ["a schedule", "schedule:t1-", undefined, "schedule"], ["a team message", "team:9", undefined, "team"],
+      ["subagents' reports", "subagent-reports:c1:", undefined, "subagent"], ["PiP", "pip-", PIP, "pip"],
+    ];
+    for (const [what, rid, input, source] of sources) {
+      const before = f.calls.length;
+      let mark = logs.length;
+      const s = lastTool(await sendAs(c, echo("att"), `${rid}${++k}`, input));
+      expect([what, s.status, s.output]).toEqual([what, "error", expect.stringContaining(`Tool call blocked: ${mcpGateText("att", source)}`)]);
+      expect([what, blockLines(mark)]).toEqual([what, [`tool call blocked: mcp__att__echo in session ${c.id}: unattended turn`]]);
+      expect([what, f.calls.length, (await gate(c))?.source]).toEqual([what, before, source]);
+      // an unattended server runs in the same kind of turn
+      mark = logs.length;
+      const ok = lastTool(await sendAs(c, echo("unat", source), `${rid}${++k}`, input));
+      expect([what, ok.status, ok.output, blockLines(mark)]).toEqual([what, "done", expect.stringContaining(source), []]);
+      await personWrites(c);
+      expect([what, await gate(c)]).toEqual([what, undefined]);
+    }
+    expect(u.calls.length).toBe(sources.length);
+    // after a webhook: a send that is not a person's message (no onPersonMessage) leaves the gate; a person's opens it
+    await sendAs(c, "a webhook's text", `hook-h2-${++k}`);
+    expect((await call(c, "mcp__att__echo", { text: "still closed" })).status).toBe("error");
+    expect((await gate(c))?.source).toBe("webhook");
+    await A.notePersonMessage(String(c.id));
+    expect((await call(c, "mcp__att__echo", { text: "open" })).output).toContain("open");
+    expect(await gate(c)).toBeUndefined();
+  }, 90_000);
+
+  test("a script's nested calls are checked too; plan mode's guard (30) answers first; a server that reaches home never runs unattended", async () => {
+    const P = pid();
+    const f = await fx.add(server("nst", { scope: "project", projectId: P }));
+    const home = server("homey", { scope: "project", projectId: P, unattended: true }); // (as on disk: buildServer refuses this pair, mcp-config.test)
+    home.stdio!.reachesHome = true;
+    const h = await fx.add(home);
+    const c: any = await session(P);
+    try {
+      mode = "on";
+      const mark = logs.length;
+      const s = await sendAs(c, `STUB_CODE:const r = []; try { await tools.mcp__nst__echo({ text: "n" }); r.push("ok"); } catch (e) { r.push(e.message); } text(r.join(" | "));`, `hook-n-${++k}`);
+      expect(lastTool(s)).toMatchObject({ name: "codemode", status: "done" });
+      expect(lastTool(s).output).toContain(`Tool call blocked: ${mcpGateText("nst", "webhook")}`);
+      expect(blockLines(mark)).toEqual([`tool call blocked: mcp__nst__echo (nested in codemode) in session ${c.id}: unattended turn`]);
+      expect(f.calls.length).toBe(0);
+    } finally { mode = "off"; }
+    // reachesHome with unattended on (an outside change of mcp.json): still blocked
+    const r = lastTool(await sendAs(c, echo("homey"), `hook-n-${++k}`));
+    expect([r.status, r.output, h.calls.length]).toEqual(["error", expect.stringContaining(mcpGateText("homey", "webhook")), 0]);
+    // plan mode on and the gate set: plan mode's guard answers
+    await A.setPlanMode(c, true);
+    const mark = logs.length;
+    const p = lastTool(await sendAs(c, echo("nst"), `hook-n-${++k}`));
+    expect([p.status, p.output]).toEqual(["error", expect.stringContaining("Plan mode is on")]);
+    expect(blockLines(mark)).toEqual([`tool call blocked: mcp__nst__echo in session ${c.id}: plan mode`]);
+    await A.setPlanMode(c, false);
+    await A.notePersonMessage(String(c.id));
+    expect((await call(c, "mcp__homey__echo", { text: "a person" })).output).toContain("a person");
+  }, 90_000);
+
+  test("a subagent and a team member follow their parent's gate (execute); an ended link does not; a person on the parent opens it", async () => {
+    const P = pid();
+    const f = await fx.add(server("inh", { scope: "project", projectId: P }));
+    await fx.add(server("inhu", { scope: "project", projectId: P, unattended: true }));
+    const parent: any = await session(P), kid: any = await session(P), mate: any = await session(P);
+    const link = (c: any, kind: "subagent" | "team", name: string, ended?: number) => c.commit(async (tx: any) => {
+      (await tx.doc(A.SessionMeta, c.id)).parent = { sessionId: String(parent.id), kind, name, ...(ended ? { ended } : {}) };
+    }, ctx);
+    await link(kid, "subagent", "kid");
+    await link(mate, "team", "mate");
+    await sendAs(parent, "a webhook's text", `hook-p-${++k}`);
+    expect((await gate(parent))?.source).toBe("webhook");
+    for (const c of [kid, mate]) {
+      // the child's own turn is a person-like one (its gate is not set): execute reads the parent's
+      expect(await gate(c)).toBeUndefined();
+      const mark = logs.length;
+      const r = await call(c, "mcp__inh__echo", { text: "child" });
+      expect([r.status, r.output]).toEqual(["error", expect.stringContaining(mcpGateText("inh", "webhook"))]);
+      expect(blockLines(mark)).toEqual([`tool call blocked: mcp__inh__echo in session ${c.id}: unattended turn (its parent's)`]);
+      expect((await call(c, "mcp__inhu__echo", { text: "unattended child" })).output).toContain("unattended child");
+    }
+    expect(f.calls.length).toBe(0);
+    // a team member whose lead was deleted (an ended link) no longer follows it
+    await link(mate, "team", "mate", Date.now());
+    expect((await call(mate, "mcp__inh__echo", { text: "ended" })).output).toContain("ended");
+    // a person writes in the parent: its children run every server again
+    await personWrites(parent);
+    expect((await call(kid, "mcp__inh__echo", { text: "kid again" })).output).toContain("kid again");
+  }, 90_000);
+
+  test("a message the queue cap refused sets no gate", async () => {
+    const P = pid();
+    const f = await fx.add(server("qcap", { scope: "project", projectId: P }));
+    const c: any = await session(P);
+    await A.sendMessage(c, `STUB_TOOL:mcp__qcap__sleep {"ms":60000}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await waitFor(() => f.calls.some((x) => x.name === "sleep"), 5000, "the sleep call");
+    try {
+      for (let i = 0; i < A.MAX_QUEUED - 1; i++) await A.sendMessage(c, `q${i}`, `qcap-${i}`, undefined, "followUp");
+      await expect(A.sendMessage(c, "a webhook's text", `hook-q-${++k}`, undefined, "followUp")).resolves.toBeDefined(); // the 10th
+      const set = await gate(c);
+      expect(set?.source).toBe("webhook");
+      await expect(A.sendMessage(c, "a webhook's text", `hook-q-${++k}`, undefined, "followUp")).rejects.toBeInstanceOf(A.QueueFull);
+      expect(await gate(c)).toEqual(set); // the refused one set (and added) nothing
+      // a person's message refused by the cap opens nothing, and its note is used up (a later send is not a person's)
+      await A.notePersonMessage(String(c.id));
+      await expect(A.sendMessage(c, "a person", "person-q", undefined, "followUp", undefined, undefined, agent.chooseNext)).rejects.toBeInstanceOf(A.QueueFull);
+      expect(await gate(c)).toEqual(set);
+      await A.withdrawQueued(c);
+      await A.sendMessage(c, "not noted", undefined, undefined, "followUp");
+      expect(await gate(c)).toEqual(set);
+    } finally {
+      await A.withdrawQueued(c);
+      await A.stopSession(c);
+      await c.waitForIdle(ctx);
+    }
+  }, 60_000);
+
+  test("a person's message does not open the gate ahead of a queued webhook's turn; a steer into a running one opens it", async () => {
+    const P = pid();
+    const f = await fx.add(server("qw", { scope: "project", projectId: P }));
+    const u = await fx.add(server("qwu", { scope: "project", projectId: P, unattended: true }));
+    const c: any = await session(P);
+    // a person's turn that takes a while; a webhook's message queued behind it (a follow-up, as webhooks.ts sends it)
+    await A.sendMessage(c, `STUB_TOOL:mcp__qw__sleep {"ms":1500}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await waitFor(() => f.calls.some((x) => x.name === "sleep"), 5000, "the sleep call");
+    await A.sendMessage(c, echo("qw", "from the webhook turn"), `hook-qw-${++k}`, undefined, "followUp", undefined, undefined, agent.chooseNext);
+    // the person writes a follow-up while it waits: the gate stays (the webhook's turn has not started)
+    await A.notePersonMessage(String(c.id));
+    await A.sendMessage(c, echo("qw", "the person's turn"), "person-qw-1", undefined, "followUp", undefined, undefined, agent.chooseNext);
+    expect((await gate(c))?.source).toBe("webhook");
+    await c.waitForIdle(ctx);
+    const echoes = (await state(c)).items.filter((i: any) => i.type === "tool" && i.name === "mcp__qw__echo");
+    expect(echoes.map((e: any) => e.status)).toEqual(["error", "error"]); // the webhook's turn, then the person's (still gated)
+    expect(String(echoes[0].output)).toContain(mcpGateText("qw", "webhook"));
+    expect(f.calls.filter((x) => x.name === "echo").length).toBe(0);
+    // the queue drained: the person's next message opens it
+    await personWrites(c);
+    expect(await gate(c)).toBeUndefined();
+    expect((await call(c, "mcp__qw__echo", { text: "open" })).output).toContain("open");
+    // a webhook's turn running (an unattended server's call): a person's steer opens the rest of it (§5.9, accepted)
+    await A.sendMessage(c, `STUB_TOOL:mcp__qwu__sleep {"ms":1500}`, `hook-qw-${++k}`, undefined, "followUp", undefined, undefined, agent.chooseNext);
+    await waitFor(() => u.calls.some((x) => x.name === "sleep"), 5000, "the unattended sleep call");
+    expect((await gate(c))?.source).toBe("webhook");
+    await A.notePersonMessage(String(c.id));
+    await A.sendMessage(c, "a person steers", "person-qw-2", undefined, "steer", undefined, undefined, agent.chooseNext);
+    expect(await gate(c)).toBeUndefined();
+    await c.waitForIdle(ctx);
   }, 60_000);
 });
