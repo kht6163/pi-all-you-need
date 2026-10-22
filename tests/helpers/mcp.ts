@@ -51,6 +51,8 @@ export type FakeHttpOptions = {
   retryZero?: boolean;
   /** Bodies gzip-compressed (content-encoding: gzip). */
   gzip?: boolean;
+  /** (Stage 3.7m) sse mode: every answer's stream but initialize's starts with this many comment events (": n"). */
+  sseEvents?: number;
 } & Pick<FakeOptions, "name" | "version" | "instructions" | "listChanged" | "tools">;
 
 export type FakeHttpRequest = { method: string; path: string; headers: Record<string, string>; body: string; rpc: string[] };
@@ -126,7 +128,8 @@ export function fakeMcpHttp(o: FakeHttpOptions = {}) {
       if (!answers.length) return new Response(null, { status: 202, headers });
       const one = msgs.length === 1 ? answers[0] : answers;
       if (o.mode === "sse") {
-        const parts = (o.retryZero ? "retry: 0\n\n" : "") + answers.map((a) => `event: message\ndata: ${JSON.stringify(a)}\n\n`).join("");
+        const pad = !init && o.sseEvents ? Array.from({ length: o.sseEvents }, (_, i) => `: ${i}\n\n`).join("") : "";
+        const parts = (o.retryZero ? "retry: 0\n\n" : "") + pad + answers.map((a) => `event: message\ndata: ${JSON.stringify(a)}\n\n`).join("");
         return body(parts, { ...headers, "content-type": "text/event-stream", "cache-control": "no-cache" });
       }
       return body(JSON.stringify(one), { ...headers, "content-type": "application/json" });

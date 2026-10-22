@@ -22,7 +22,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { configure } from "@earendil-works/pi-durable";
-import { addSchedule, archiveSession, cancelSchedule, context, getSession, historyItems, listSessions, onSessionDeleted, registerSendGate, renameSession, SendRefused, SessionMeta, sessionSchedules, sessionWorktree, stoppedTasks, TITLE_MAX, type Agent } from "../agent.ts";
+import { addSchedule, archiveSession, cancelSchedule, context, getSession, historyItems, listSessions, mcpCardFor, onSessionDeleted, registerSendGate, renameSession, SendRefused, SessionMeta, sessionSchedules, sessionWorktree, stoppedTasks, TITLE_MAX, type Agent } from "../agent.ts";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll } from "../mask.ts";
 import { PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, type PipServer } from "../pip.ts";
@@ -153,7 +153,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     read: async (id, n) => {
       const conv = await getSession(agent, id);
       if (!conv) return undefined;
-      const { items, hasMore } = await historyItems(conv, undefined, n, await stoppedTasks(agent, conv));
+      const { items, hasMore } = await historyItems(conv, undefined, n, await stoppedTasks(agent, conv), undefined, await mcpCardFor(agent, conv)); // (Stage 3.7m: an MCP call's card from its start)
       const wt = await sessionWorktree(agent, conv);
       const doc: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
       const subagents = [];

@@ -255,14 +255,16 @@ const withTimeout = <T>(p: Promise<T>, ms: number, code: McpErrorCode): Promise<
 const PROCESS_FAILURES: ReadonlySet<McpErrorCode> = new Set(["mcp_exited", "mcp_start_timeout", "mcp_message_too_large", "mcp_protocol"]);
 /**
  * A refusal's params as an instance error carries them (Stage 3.7k): only the code's own (MCP_ERRORS[code].params), each
- * a finite number, a boolean or a masked string of at most 100 characters; none: no field.
+ * a finite number, a boolean or a masked string of at most 100 characters (a docker image reference, `pull`: 400, so an
+ * image@sha256:<64 hex> is never cut, Stage 3.7m); none: no field.
  */
+const PARAM_CHARS: Record<string, number> = { pull: 400 };
 function errorParams(err: McpRefused): { params?: Record<string, unknown> } {
   const out: Record<string, unknown> = {};
   for (const k of MCP_ERRORS[err.code]?.params ?? []) {
     const v = err.params?.[k];
     if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") out[k] = v;
-    else if (typeof v === "string") out[k] = maskAll(v).slice(0, 100);
+    else if (typeof v === "string") out[k] = maskAll(v).slice(0, PARAM_CHARS[k] ?? 100);
   }
   return Object.keys(out).length ? { params: out } : {};
 }
@@ -462,7 +464,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const digest = keyed ? String(rec.digest ?? rec.lockSha256 ?? "").replace(/^sha256:/, "").slice(0, 12) : "";
       return {
         state, version: keyed ? rec.version ?? rec.tag ?? null : null, digest12: digest || null, at: keyed ? rec.at : null,
-        error: state === "failed" ? f!.text : null, check: checks.get(s.id) ?? null,
+        error: state === "failed" ? f!.text : null, ...(state === "failed" && f!.params ? { params: f!.params } : {}), check: checks.get(s.id) ?? null,
       };
     },
     installs() {

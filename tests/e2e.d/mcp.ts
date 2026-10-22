@@ -269,11 +269,12 @@ export default [
           expect(await fits(tc)).toEqual(ok);
           await phone(360);
           expect(await fits(tc)).toEqual(ok);
-          // a running call has no badge yet (item.mcp comes with its result): its long mcp__… name gives way too
+          // (Stage 3.7m) a running call has its badge from its start (item.mcp from the project's index): the server's
+          // tool name as the verb, never the mcp__… name first (the verb does not switch when the result comes)
           await submit(page, `STUB_TOOL:${KEY}sleep {"ms":2500}`);
           const sl = byVerb(`${KEY}sleep`, "sleep");
           await page.until(`!!(${sl}) && (${sl}).dataset.status === "running"`, "the sleep call running", 15000);
-          expect(await page.eval(`[(${sl}).querySelector(".verb").textContent, !!(${sl}).querySelector(".smc-tc")]`)).toEqual([`${KEY}sleep`, false]);
+          expect(await page.eval(`[(${sl}).querySelector(".verb").textContent, !!(${sl}).querySelector(".smc-tc")]`)).toEqual(["sleep", true]);
           expect(await fits(sl)).toEqual(ok);
           await page.until(`(${sl}).dataset.status === "done" && !!(${sl}).querySelector(".smc-tc")`, "the sleep call done, its badge", 30000);
           expect(await page.eval(`(${sl}).querySelector(".verb").textContent`)).toBe("sleep");

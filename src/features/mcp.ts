@@ -75,7 +75,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const send = (config: boolean) => {
     const ev: McpEvent = {
       rev: store.rev(), boot: store.boot, config,
-      instances: manager.status().map((i) => ({ id: i.id, project: i.project, state: i.state, tools: i.tools, error: i.error?.code ?? null, ...(i.retryInSec !== undefined ? { retryInSec: i.retryInSec } : {}) })),
+      instances: manager.status().map((i) => ({ id: i.id, project: i.project, state: i.state, tools: i.tools, error: i.error?.code ?? null, ...(i.retryInSec !== undefined ? { retryInSec: i.retryInSec } : {}), ...(i.closed ? { closed: true as const } : {}) })),
       install: manager.installs(),
     };
     notify?.(JSON.stringify(ev), "mcp");

@@ -12,7 +12,10 @@
  *   a new folder mcp/pkgs/<id>/<version>-<8 hex>/ with its own package.json (--ignore-scripts and
  *   NPM_CONFIG_IGNORE_SCRIPTS unless allowInstallScripts); pypi: `uv tool install <pkg>==<ver>` with UV_TOOL_DIR /
  *   UV_TOOL_BIN_DIR in that folder and UV_NO_BUILD=1 unless allowBuild, then `uv pip freeze` into requirements.lock;
- *   docker: `docker pull` then `docker image inspect` for the repo digest (image@sha256:..., a local build's image id).
+ *   docker: `docker pull` then `docker image inspect` for the repo digest (image@sha256:...). Only images a registry
+ *   serves are installed (user decision 2026-10-22, Stage 3.7m): a pull that fails, or a pulled image with no digest of
+ *   its repo, is mcp_install_failed {pull: <image:tag>} ("must be pullable from a registry"); a local build's image id
+ *   is never pinned.
  * - mcp/pkgs/<id>/install.json (the pin's only record, outside the hash, written by the job only) is keyed on
  *   (install.seq, specHash): specHash covers the install's fields only (kind, package, version, bin, with, python,
  *   image, tag, digest, the opt-in of the kind, the runtimes' realpaths), so an env or argument edit needs a new
@@ -104,7 +107,7 @@ export type PackageRecord = {
   entry?: string; exec?: "node" | "direct"; entryIdentity?: string; sha256?: string;
   integrity?: string | null; lockSha256?: string | null;
   files?: PinnedFile[];
-  /** docker: the image, tag, the digest and the reference run (image@sha256:..., or a local build's image id). */
+  /** docker: the image, tag, the repo digest and the reference run (always image@sha256:...: no image-id pin, Stage 3.7m). */
   image?: string; tag?: string; digest?: string; ref?: string;
 };
 /** Whether install.json is this server's install for its current seq and specHash. */
@@ -117,13 +120,13 @@ const fileSha = (p: string) => sha256hex(readFileSync(p));
 /**
  * The pin of an npm / pypi / docker server (§3.7): needs_install without a record for its seq and specHash; pin_changed
  * when a recorded file is gone, its link points elsewhere, or its sha256 differs (an identity that moved with the same
- * sha256 is updated); null when it is in place. A docker image is pinned by its digest (`docker run` gets the digest
- * and --pull=never): nothing to check on disk.
+ * sha256 is updated); null when it is in place. A docker image is pinned by its repo digest (`docker run` gets
+ * image@sha256:... and --pull=never): nothing to check on disk; a record without one (an image id) is no pin (Stage 3.7m).
  */
 export function packagePin(s: McpServer, mp: McpPaths): "needs_install" | "pin_changed" | null {
   const rec = readInstall(mp, s.id);
   if (!packageKeyed(s, rec)) return "needs_install";
-  if (rec.kind === "docker") return typeof rec.ref === "string" && rec.ref ? null : "needs_install";
+  if (rec.kind === "docker") return typeof rec.ref === "string" && /^[^@\s]+@sha256:[0-9a-f]{64}$/.test(rec.ref) ? null : "needs_install";
   if (!Array.isArray(rec.files) || !rec.files.length) return "needs_install";
   let moved = false;
   for (const f of rec.files) {
@@ -388,7 +391,8 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
   ensureMcpDirs(j.mp);
   for (const [name, p] of runtimesOf(s)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
   /** One host step: `tool` the runtime's name, `args` what follows the program(s) in argv (shown in the output). */
-  const step = async (runtime: string, program: string[], args: string[], cwd: string, extra: Record<string, string> = {}, capture?: number): Promise<string> => {
+  // `exitFail`: the refusal of a step that ran and exited non-zero (a docker pull's own, Stage 3.7m), else the default
+  const step = async (runtime: string, program: string[], args: string[], cwd: string, extra: Record<string, string> = {}, capture?: number, exitFail?: () => McpRefused): Promise<string> => {
     j.recheck();
     if (j.signal.aborted) throw failed("the install was cancelled");
     const nonce = newNonce();
@@ -398,7 +402,7 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
     const r = await runHost({ argv, cwd, env, nonce, mp: j.mp, id: s.id, setpriv: j.setpriv, timeoutMs, line: j.line, capture, signal: j.signal, runtime });
     if (r.aborted) throw failed("the install was cancelled");
     if (r.timedOut) throw failed(`${runtime} did not finish in ${Math.round(timeoutMs / 60_000) || 1} minutes`);
-    if (r.code !== 0) throw failed(`${runtime} failed (${r.signal ? `signal ${r.signal}` : `exit ${r.code}`})`);
+    if (r.code !== 0) throw exitFail?.() ?? failed(`${runtime} failed (${r.signal ? `signal ${r.signal}` : `exit ${r.code}`})`);
     return r.stdout;
   };
   const base = { seq: s.install.seq, specHash: specHash(s), approval: s.approval?.hash ?? "", kind: l.kind, scripts: st.allowInstallScripts, build: st.allowBuild };
@@ -464,7 +468,9 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
       ownDir(j.mp.cwds);
       ownDir(cwd);
       const given = l.digest ? `${l.image}@${l.digest}` : `${l.image}:${l.tag}`;
-      await step("docker", [docker], ["pull", given], cwd);
+      // (Stage 3.7m) only images a registry serves: a pull that fails says so (its own output is in the log above)
+      const notPullable = (why: string) => refuse("mcp_install_failed", `docker ${why} ${given}: an MCP docker image must be pullable from a registry (a local build is not supported)`, { pull: given });
+      await step("docker", [docker], ["pull", given], cwd, {}, undefined, () => notPullable("could not pull"));
       const out = (await step("docker", [docker], ["image", "inspect", "--format", "{{json .RepoDigests}}|{{.Id}}", given], cwd, {}, 64 * 1024)).trim();
       const bar = out.lastIndexOf("|");
       let digests: unknown = [];
@@ -477,8 +483,7 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
       let digest: string, ref: string;
       if (l.digest) { digest = l.digest; ref = given; }
       else if (repo) { digest = repo.digest; ref = `${l.image}@${repo.digest}`; }
-      else if (DOCKER_DIGEST.test(imageId)) { digest = imageId; ref = imageId; } // a local build: its image id
-      else throw failed(`docker gave no digest for ${l.image}:${l.tag}`);
+      else throw notPullable(`gave no registry digest${DOCKER_DIGEST.test(imageId) ? " (only a local image id)" : ""} for`); // never its image id (Stage 3.7m)
       j.recheck();
       rec = { ...base, kind: "docker", at: now(), runtime: { name: "docker", path: docker, version: null }, image: l.image, tag: l.tag, digest, ref };
     }

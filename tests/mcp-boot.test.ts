@@ -1,0 +1,65 @@
+// MCP and the boot order (Stage 3.7m; docs/mcp.md §16): a run the server stopped goes on in the next process only after
+// the MCP routes attached the store, so its first model request already has the project's MCP tools (the agent's MCP
+// tools sync every registered project at the attach, Stage 3.7j). Two real `piayn serve` processes on one home (NO_MCP:
+// no host runtime, no network; the only MCP process is the fake stdio server the first one runs for [test], stopped
+// before the restart), the stub model slowed so the restart lands in the middle of the answer. The order itself is
+// pinned by the first test (the source); the second is a smoke test of the whole path — it passes with the old order too
+// (the resumed run's first request comes after the attach's synchronous sync either way: the window is too narrow to
+// observe), so it is no coverage of the order. Run:
+//   bun test tests/mcp-boot.test.ts
+import { afterAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, stubTools, waitReply } from "./helpers/http.ts";
+import { approveForTest, FAKE_MCP, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
+import { seedTestProject, spawnServe, TEST_PROJECT, type Proc } from "./helpers/server.ts";
+
+cleanEnv();
+const home = join(tmpHome("piayn-mcp-boot-"), "home");
+const procs: Proc[] = [];
+const stop = async (p: Proc) => { p.p.kill("SIGTERM"); await Promise.race([p.p.exited, Bun.sleep(10_000).then(() => { p.p.kill("SIGKILL"); return p.p.exited; })]); };
+afterAll(async () => { for (const p of procs) if (p.p.exitCode === null) await stop(p); });
+
+test("src/server.ts resumes the runs after registerMcpRoutes (the attach), with no await between", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "src", "server.ts"), "utf8");
+  const attach = src.indexOf("registerMcpRoutes({"), resume = src.indexOf("agent.harness.resume();");
+  expect(attach).toBeGreaterThan(0);
+  expect(resume).toBeGreaterThan(attach);
+  expect(src.slice(attach, resume)).not.toMatch(/\bawait\b/);
+  expect(src.split("agent.harness.resume();").length).toBe(2); // once
+});
+
+test("a run resumed after a restart offers the project's MCP tools in its first request; the boot starts no MCP server", async () => {
+  seedTestProject(home);
+  const a = await spawnServe({ home, env: { PIAYN_STUB_TPS: "4" } });
+  procs.push(a);
+  expect(a.out()).toContain("piayn listening");
+  const c = client(a.base);
+  expect((await c.post("/api/extensions", { id: "mcp", on: true })).status).toBe(200);
+  const made = await c.post("/api/mcp", { name: "boot", scope: "project", projectId: TEST_PROJECT, transport: "stdio", stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [FAKE_MCP, "--name", "boot"] } } });
+  expect(made.status).toBe(201);
+  const id = made.j.server.id;
+  await approveForTest(a.base, id);
+  expect((await c.post(`/api/mcp/${id}/enable`, { on: true })).status).toBe(200);
+  expect((await c.post(`/api/mcp/${id}/test`, {})).j.ok).toBe(true); // the tool list cached (mcp/pkgs/<id>/tools.json)
+  expect((await c.post(`/api/mcp/${id}/stop`, {})).status).toBe(200);
+  const sid = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+  expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_TOOLS" })).status).toBe(202);
+  // the answer streams slowly (about 12 s): the server stops in its middle (SIGTERM: the harness closes, the run
+  // resumes next time)
+  await waitFor(async () => { const j = (await c.get(`/api/sessions/${sid}/state`)).j; return j.busy && j.live?.now - j.live?.startedAt > 1500; }, 15_000, "the answer streaming");
+  await stop(a);
+
+  const b = await spawnServe({ home });
+  procs.push(b);
+  expect(b.out()).toContain("piayn listening");
+  const cb = client(b.base);
+  const { text, state } = await waitReply(cb, sid, "codemode=", 20_000);
+  expect(state.items.some((x: any) => x.type === "note" && x.code === "resumed")).toBe(true); // the restart's own answer, not the first one
+  expect(stubTools(text).names).toContain("mcp__boot__echo");
+  // nothing started an MCP server: the extension came from the cached list
+  const v = (await cb.get("/api/mcp")).j.servers.find((s: any) => s.id === id);
+  expect([v.status.config, v.instances]).toEqual(["ok", []]);
+  await stop(b);
+}, 90_000);

@@ -461,7 +461,7 @@ function mcpCardHint(s, st, inst) {
   if (st.id === "needs_install") return t("mcp.hint.install");
   if (st.id === "install_failed" && s.install.error) return mcpClip(s.install.error, 300);
   // the server's own sentence only from a public remote server (design §6.2-9; a host process's text stays in the log)
-  if (st.id === "error" && inst && inst.error && inst.error.text && s.http && s.http.net === "public") return mcpClip(inst.error.text, 300);
+  if ((st.id === "error" || st.id === "closed") && inst && inst.error && inst.error.text && s.http && s.http.net === "public") return mcpClip(inst.error.text, 300);
   return "";
 }
 /** A card's buttons: on / off, then what the state allows (approve, install, test, start / stop, check updates, edit, ⋯). */
@@ -1214,10 +1214,11 @@ App.onSse("open", onMcpStreamOpen, { stream: "both", order: 97 }); // a stream (
 // ---- a session's MCP tool cards (Stage 3.7i, D142; design §6.2 "the session view", the ToolCard board) -------------------------
 /**
  * The "toolCard" hook (fillTool, after it rebuilt the card's summary): an MCP call — item.mcp, which the server takes from
- * the call's result (src/mcp/tools.ts mcpCardOf), never parsed from the tool's name — shows the server icon, the server's
- * own tool name as the verb, and after it the badge "MCP · <server> · host" (a stdio server, on this computer) or
- * "MCP · <server>" (HTTP), its sentence as the title. A call with no result yet (running), or one whose result has no
- * details (a guard's block, an interrupted call), has no item.mcp: its card keeps fillTool's icon and name, and only the
+ * the project's tool index from the call's start (Stage 3.7m: McpTools.cardOf, so a running, guard-blocked, stopped or
+ * interrupted call has it too) and then from the result's details when they carry one (src/mcp/tools.ts mcpCardOf),
+ * never parsed from the tool's name — shows the server icon, the server's own tool name as the verb, and
+ * after it the badge "MCP · <server> · host" (a stdio server, on this computer) or "MCP · <server>" (HTTP), its sentence
+ * as the title. A call with no item.mcp (no index entry and no details) keeps fillTool's icon and name, and only the
  * verb's layout class is added for a name starting mcp__ (layout only, nothing claimed from the name: a long namespaced
  * name gives way with an ellipsis instead of pushing the status off a phone's card). Text only (the names are the server's).
  */

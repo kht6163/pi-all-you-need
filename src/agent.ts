@@ -26,7 +26,7 @@ import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
-import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
+import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
@@ -2398,7 +2398,7 @@ export async function exportSession(agent: Agent, conv: any, cwd?: string, now =
   const view = await conv.viewState(context);
   try {
     const entries = await allEntries(conv);
-    const s = summarize({ ...view.value, entries }, { stopped, full: true });
+    const s = summarize({ ...view.value, entries }, { stopped, full: true, mcpCard: await mcpCardFor(agent, conv) });
     const title = maskAll(String(meta?.title ?? ""));
     const folder = cwd ?? String(view.value?.docs?.["pi.agent"]?.cwd ?? "");
     return { title, markdown: transcriptMarkdown({ title, cwd: folder, model: s.model, exportedAt: now, items: s.items }) };
@@ -2482,7 +2482,7 @@ export async function searchSession(agent: Agent, conv: any, query: string, max 
   const stopped = await stoppedTasks(agent, conv);
   const view = await conv.viewState(context);
   try {
-    return searchItems(summarize({ ...view.value, entries: await allEntries(conv) }, { stopped, full: true }).items, query, max);
+    return searchItems(summarize({ ...view.value, entries: await allEntries(conv) }, { stopped, full: true, mcpCard: await mcpCardFor(agent, conv) }).items, query, max);
   } finally { view.dispose?.(); }
 }
 
@@ -2720,7 +2720,26 @@ export type SummarizeOptions = {
   /** Tasks with an answer (pi.assistant) newer than every entry given (historyItems: a page's later entries): a cut-off
    * answer by one of them was "resumed", as in the state, which sees both. */
   laterTasks?: ReadonlySet<unknown>;
+  /**
+   * (Stage 3.7m) An MCP call's card from the start (item.mcp: running, blocked by a guard, interrupted), before its
+   * result's details carry it: the session's project's MCP tool index (mcpCardFor). Without it a call's card has item.mcp
+   * only from its result.
+   */
+  mcpCard?: McpCardLookup;
 };
+/** The card of an exposed MCP tool name in one session's project (src/mcp/tools.ts McpTools.cardOf), or undefined. */
+export type McpCardLookup = (tool: string) => { mcp: McpCard } | undefined;
+/**
+ * (Stage 3.7m, design §12.10) SummarizeOptions.mcpCard for a session: its project's MCP tool index (agent.mcp.cardOf);
+ * undefined without MCP or a project. Every caller of summarize / historyItems for a session passes it (the hub, /history,
+ * the export, find in session, PiP), so a call's badge is the same from its start to its result.
+ */
+export async function mcpCardFor(agent: Agent, conv: any): Promise<McpCardLookup | undefined> {
+  const mcp = agent.mcp;
+  if (!mcp) return undefined;
+  const pid = await sessionProject(agent, conv).catch(() => "");
+  return pid ? (tool) => mcp.cardOf(pid, tool) : undefined;
+}
 /**
  * When the run's task (pi.live run.taskId, the generation that settles its inputs) first ran: pi-durable stamps
  * startedAt on its record and keeps it through waits and recovery, so a run resumed after a restart keeps counting from
@@ -2847,6 +2866,8 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
       if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live: isLive, ...src });
       if (part.type === "toolCall") {
         const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "", ...src };
+        // (Stage 3.7m) an MCP call's badge from its start: the project's index (the result's details.mcp, below, the same)
+        if (opts.mcpCard && typeof part.name === "string" && part.name.startsWith("mcp__")) Object.assign(tool, opts.mcpCard(part.name) ?? {});
         tools.set(part.id, tool);
         items.push(tool);
       }
@@ -3110,7 +3131,7 @@ export const MAX_FULL_OUTPUT = DISPLAY_MAX_CHARS;
  * entries once it has an item: a run of entries without items (results whose calls are older) never gives an empty
  * page with hasMore, which the client could not page past (its next `before` would be the same).
  */
-export async function historyItems(conv: any, before: number | undefined, limit = HISTORY_LIMIT, stopped: ReadonlySet<number> = new Set(), live?: any): Promise<{ items: any[]; hasMore: boolean }> {
+export async function historyItems(conv: any, before: number | undefined, limit = HISTORY_LIMIT, stopped: ReadonlySet<number> = new Set(), live?: any, mcpCard?: McpCardLookup): Promise<{ items: any[]; hasMore: boolean }> {
   limit = Math.max(1, Math.min(MAX_HISTORY_LIMIT, Math.floor(limit) || HISTORY_LIMIT));
   const desc: any[] = [];
   const count = new Map<number, number>();
@@ -3145,7 +3166,7 @@ export async function historyItems(conv: any, before: number | undefined, limit 
     const after = await conv.entries({ minEntryId: before, order: "ascending" }, HISTORY_PAGE, undefined, context);
     for (const e of after.items ?? []) if (e?.kind === "pi.assistant" && e.byTaskId !== undefined) laterTasks.add(e.byTaskId);
   }
-  const items = summarize({ entries: [...kept].reverse(), docs }, { stopped, full: true, laterTasks }).items;
+  const items = summarize({ entries: [...kept].reverse(), docs }, { stopped, full: true, laterTasks, mcpCard }).items;
   return { items: clipItems(items), hasMore: more || keep < desc.length };
 }
 

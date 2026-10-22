@@ -90,14 +90,18 @@
   /** A secret reference ({name, set, short}): never a value. */
   const ref = (r) => (isObj(r) && typeof r.name === "string" ? { name: r.name, set: bool(r.set), short: bool(r.short) } : null);
   const refs = (x) => (Array.isArray(x) ? x.map(ref).filter(Boolean) : []);
-  /** An instance error's params (Stage 3.7k: the code's own, GET only): finite numbers, booleans, strings of at most 100. */
+  /**
+   * An instance error's params (Stage 3.7k: the code's own, GET only): finite numbers, booleans, strings of at most 100
+   * (a docker image reference, `pull`: 400, as the server keeps it — Stage 3.7m).
+   */
+  const PARAM_CHARS = { pull: 400 };
   function paramsOf(p) {
     if (!isObj(p)) return {};
     const out = {};
     for (const [k, v] of Object.entries(p)) {
       if (!/^\w{1,40}$/.test(k)) continue;
       if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") out[k] = v;
-      else if (typeof v === "string") out[k] = v.slice(0, 100);
+      else if (typeof v === "string") out[k] = v.slice(0, Object.hasOwn(PARAM_CHARS, k) ? PARAM_CHARS[k] : 100);
     }
     return Object.keys(out).length ? { params: out } : {};
   }
@@ -109,6 +113,8 @@
       project: strOrNull(i.project), state: oneOf(i.state, INSTANCE_STATES, "stopped"), since: num(i.since), lastUsedAt: numOrNull(i.lastUsedAt),
       idleStopAt: numOrNull(i.idleStopAt), error: e, ...(typeof i.retryInSec === "number" ? { retryInSec: num(i.retryInSec) } : {}),
       serverInfo: info, stale: bool(i.stale), ...(typeof i.tools === "number" ? { tools: num(i.tools) } : {}),
+      // (Stage 3.7m) an "error" row whose connection closed while it ran: the next use connects again
+      ...(i.closed === true && i.state === "error" ? { closed: true } : {}),
     };
   }
   function toolOf(x) {
@@ -151,7 +157,7 @@
       status: { config: oneOf(st.config, CONFIG_STATES, "ok"), params: isObj(st.params) ? { ...st.params } : null },
       install: {
         state: oneOf(ins.state, ["none", "needed", "installing", "installed", "failed"], "none"), version: strOrNull(ins.version),
-        digest12: strOrNull(ins.digest12), at: numOrNull(ins.at), error: strOrNull(ins.error), check: chk,
+        digest12: strOrNull(ins.digest12), at: numOrNull(ins.at), error: strOrNull(ins.error), ...paramsOf(ins.params), check: chk,
       },
       effective: oneOf(s.effective, ["on", "off", "off-here", "shadowed", "switch-off"], null), shadowedBy: strOrNull(s.shadowedBy),
       projectsOff: strs(s.projectsOff),
@@ -200,6 +206,7 @@
     if (params.runtime === "command") { const p = programOf(s) || guess; if (p) params.runtime = p; else delete params.runtime; }
     if (code === "mcp_exited" && typeof own.signal === "string" && own.signal) return t("mcp.exit.signal", { signal: mcpVisible(own.signal) });
     if (code === "mcp_exited" && typeof own.code === "number") return t("mcp.exit.code", { code: own.code });
+    if (code === "mcp_install_failed" && typeof own.pull === "string" && own.pull) return t("mcp.inst.notPullable", { image: mcpVisible(own.pull) });
     const text = api.requestErrorText(code, code, params);
     return text.replace(/\s*[(（]\{\w+\}[^)）]*[)）]/g, "").replace(/\{\w+\}/g, "…");
   }
@@ -239,6 +246,9 @@
     if (c === "pin_changed") return out("pin_changed", "danger");
     if (!inst) return out(s.transport === "http" ? "idle" : "stopped", "muted");
     if (inst.state === "broken") return out("broken", "danger");
+    // (Stage 3.7m) a connection that closed under a running server (its reconnects spent, its session gone) is no fault
+    // to fix: the next use connects again
+    if (inst.state === "error" && inst.closed) return inst.error ? out("closed", "warn", { error: mcpErrorText(inst.error.code, s, inst) }) : { ...out("closed", "warn"), text: t("mcp.st.closedPlain") };
     if (inst.state === "error") return out("error", "danger", { error: inst.error ? mcpErrorText(inst.error.code, s, inst) : "" });
     if (inst.state === "backoff") return out("backoff", "warn", { sec: num(inst.retryInSec) });
     if (inst.state === "starting") return out("starting", "busy");
@@ -259,6 +269,8 @@
     if (!l) return { text: "", latest: null, update: false };
     let text = "";
     if (i.state === "installing") text = t("mcp.inst.installing");
+    // (Stage 3.7m) a docker image no registry served: why, in the reader's language (the server's text otherwise)
+    else if (i.state === "failed" && i.params && typeof i.params.pull === "string" && i.params.pull) text = t("mcp.inst.failed", { error: t("mcp.inst.notPullable", { image: mcpVisible(i.params.pull) }) });
     else if (i.state === "failed") text = t("mcp.inst.failed", { error: i.error || "" });
     else if (i.state === "needed") text = t("mcp.inst.needed");
     else if (i.state === "installed") {
@@ -362,7 +374,7 @@
     const servers = view.servers.map((s) => {
       const mine = insts.filter((i) => i.id === s.id).map((i) => {
         const was = s.instances.find((x) => x.project === (i.project ?? null));
-        const n = instanceOf({ ...(was || {}), project: i.project ?? null, state: i.state, tools: i.tools, retryInSec: i.retryInSec });
+        const n = instanceOf({ ...(was || {}), project: i.project ?? null, state: i.state, tools: i.tools, retryInSec: i.retryInSec, closed: i.closed === true });
         const same = !!(was && was.error && was.error.code === i.error);
         n.error = typeof i.error === "string" ? { code: i.error, text: same ? was.error.text : "", at: was && was.error ? was.error.at : 0, ...(same && was.error.params ? { params: was.error.params } : {}) } : null;
         if (i.state !== "backoff") delete n.retryInSec;

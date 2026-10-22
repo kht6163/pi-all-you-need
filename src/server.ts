@@ -61,6 +61,7 @@ import { registerWebhookRoutes } from "./features/webhooks.ts";
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { notePersonMessage } from "./agent.ts"; // (a person's message taken: Agent Teams' relay count, Stage 3.3g)
 import { modelProblem } from "./agent.ts"; // (why a linked session's model cannot be used now, Stage 3.4r)
+import { mcpCardFor, type McpCardLookup } from "./agent.ts"; // (an MCP call's card from its start: the session project's tool index, Stage 3.7m)
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
@@ -593,7 +594,9 @@ export async function serve(opts: ServeOptions) {
   }
   for (const label of takeShortSecretWarnings()) log(`warning: ${label} is shorter than ${MIN_SECRET_LENGTH} characters; it is not masked or refused by exact match (use a longer secret)`);
   for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
-  agent.harness.resume();
+  // (Stage 3.7m) agent.harness.resume() runs after the global routes below: registerMcpRoutes attaches the MCP store and
+  // the agent's MCP tools sync every registered project then, so a run resumed after a restart has piayn-mcp:<pid> from
+  // its first request (the attach starts no server and loads no SDK; with the switch off the extension is empty)
   // The sidebar's row status (Stage 2.5c, src/activity.ts): one observer of the task graph for every session.
   agent.activity.follow(await agent.harness.taskGraph(context));
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
@@ -628,10 +631,12 @@ export async function serve(opts: ServeOptions) {
   // which its feature calls after a change (the plan / goal / schedules routes, the goal hook goalChanged, the schedule
   // tasks schedulesChanged) and which pushes (push: the hub's own, also used by the view subscription). conv: the
   // session the hub was opened for (refreshState loads with it).
-  type Hub = { view: any; conv: any; stopped: Set<number>; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  // mcpCard: the session project's MCP tool index (agent.ts mcpCardFor, Stage 3.7m), read once when the hub opens (a
+  // session's project never changes); summarize puts an MCP call's badge on its card from the start with it.
+  type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
-  const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart) => ({
-    contextWindow: agent.contextWindow, stopped,
+  const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart, mcpCard?: McpCardLookup) => ({
+    contextWindow: agent.contextWindow, stopped, mcpCard,
     runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
   });
   const hubs = new Map<string, Promise<Hub>>();
@@ -639,7 +644,7 @@ export async function serve(opts: ServeOptions) {
   const hubContributors = () => sessionState.list().filter((c) => c.hub);
   /** A hub's state for its clients: the summary, the branch, then each `hub` contributor's fields in order. */
   const hubState = (h: Hub) => {
-    const out: Record<string, unknown> = { ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart)), ...branchField(h.head, h.headKnown) };
+    const out: Record<string, unknown> = { ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard)), ...branchField(h.head, h.headKnown) };
     for (const c of hubContributors()) Object.assign(out, h.state[c.key]);
     return JSON.stringify(out);
   };
@@ -683,10 +688,11 @@ export async function serve(opts: ServeOptions) {
         const stopped = await stoppedTasks(agent, conv);
         const state: Hub["state"] = {};
         for (const c of hubContributors()) state[c.key] = await c.load(conv);
+        const mcpCard = await mcpCardFor(agent, conv);
         const view = await conv.viewState(context);
         const firstHead = headFor(conv);
         const first = await headWithin(firstHead);
-        const h: Hub = { view, conv, stopped, state, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
+        const h: Hub = { view, conv, stopped, mcpCard, state, clients: new Set(), latest: "", head: first.head, headKnown: first.known, headSeq: 0 };
         const push = () => {
           const next = hubState(h);
           if (next === h.latest) return;
@@ -963,6 +969,8 @@ export async function serve(opts: ServeOptions) {
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
   registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register }); // PiP (Stage 3.3h)
+  // runs the server stopped go on from here (Stage 3.7m: after registerMcpRoutes's attach, above; nothing awaits between)
+  agent.harness.resume();
 
   // Session routes (Stage 3.0f): /api/sessions/<id>/<verb>[/<sub>], one handler per verb in sessionRoutes. A feature
   // registers its verb next to its handler (sessionRoute below) instead of extending one verb regex; fetch() matches
@@ -1156,7 +1164,7 @@ export async function serve(opts: ServeOptions) {
     const view = await conv.viewState(context);
     const live = view.value?.docs?.["pi.live"];
     view.dispose?.();
-    return json(200, await historyItems(conv, b === null ? undefined : Number(b), l === null ? undefined : Number(l), stopped, live));
+    return json(200, await historyItems(conv, b === null ? undefined : Number(b), l === null ? undefined : Number(l), stopped, live, await mcpCardFor(agent, conv)));
   });
   // Find in session (Stage 2.5i, agent.ts searchSession): ?q= (1..200 characters once trimmed) over the session's whole
   // stored history. {matches: [{entryId, type, n, snippet, from, len, at?, name?}], total}, newest first, at most 100,
@@ -1182,7 +1190,7 @@ export async function serve(opts: ServeOptions) {
     if (req.method !== "GET") return;
     const stopped = await stoppedTasks(agent, conv);
     const view = await conv.viewState(context);
-    const s = summarize(view.value, { ...summaryOpts(stopped), runStartedAt: await runStartedAt(agent, view.value) });
+    const s = summarize(view.value, { ...summaryOpts(stopped, undefined, undefined, await mcpCardFor(agent, conv)), runStartedAt: await runStartedAt(agent, view.value) });
     view.dispose?.();
     return json(200, { ...s, ...await sessionState.load(conv) });
   });

@@ -5,7 +5,7 @@
 // pinned connection (checked IP literal, Host and TLS serverName keep the name, redirect manual, proxy false, no
 // credentials) and DNS rebinding both ways; refused targets; the TLS fixture (tests/fixtures/mcp-tls, SAN mcp.test);
 // env proxies ignored; redirects (same origin followed, other port or host not, 5 hops); caps (JSON, SSE event, POST
-// stream, gzip, error body, request); deadlines; reconnection clamp and budget; a lost session (tools/list sent again
+// stream, its event count — Stage 3.7m, gzip, error body, request); deadlines; reconnection clamp and budget; a lost session (tools/list sent again
 // once, tools/call never), a bad session id, DELETE on close; secret headers and bearer; 401; masked detail for public
 // servers only; the 9th concurrent request; and the real factory through /api/mcp/<id>/test. Run:
 //   bun test tests/mcp-remote.test.ts
@@ -19,7 +19,7 @@ import { registerMcpRoutes } from "../src/features/mcp.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createMcpTools, mcpExtensionName } from "../src/mcp/tools.ts";
 import {
-  checkMcpUrl, classifyTarget, createHttpTransport, createMcpFetch, isSelfTarget, LOST_SESSION_TEXT, ownListenPorts, selfTargets,
+  checkMcpUrl, classifyTarget, createHttpTransport, createMcpFetch, HTTP_LIMITS, isSelfTarget, LOST_SESSION_TEXT, ownListenPorts, selfTargets,
   type HttpTransportOptions, type McpFetchOptions, type SelfTargets,
 } from "../src/mcp/http.ts";
 import { registerSecret } from "../src/mask.ts";
@@ -320,6 +320,77 @@ describe("caps and deadlines", () => {
     } finally { r.stop(); }
   });
 
+  test("(3.7m) a POST's event stream over its event count fails that request (mcp_stream_flood); within it, and the byte caps, it works", async () => {
+    const over = fakeMcpHttp({ mode: "sse", sseEvents: 60 });
+    const a = await connect(over.url, { limits: { postStreamEvents: 50 } });
+    const e = await a.c.listTools().then(() => undefined, (x) => x);
+    expect(String(e?.message)).toContain("mcp_stream_flood");
+    await a.c.close();
+    over.stop();
+    const under = fakeMcpHttp({ mode: "sse", sseEvents: 40 });
+    const b = await connect(under.url, { limits: { postStreamEvents: 50 } });
+    expect((await b.c.listTools()).tools.map((t) => t.name)).toContain("echo");
+    // (the default lets a long call's progress through: 5000 events and the answer)
+    await b.c.close();
+    under.stop();
+    expect(HTTP_LIMITS.postStreamEvents).toBe(10_000);
+    const many = fakeMcpHttp({ mode: "sse", sseEvents: 5000 });
+    const d = await connect(many.url);
+    expect(await code(d.c.callTool({ name: "echo", arguments: { text: "after 5000" } }))).toBe("ok");
+    await d.c.close();
+    many.stop();
+  });
+
+  test("(3.7m) a POST's stream resumed by a GET with last-event-id keeps its caps and its request; the standalone stream's resumption does not", async () => {
+    // events with ids: a POST's stream closes before its answer, the SDK continues it with GET last-event-id (the
+    // answer comes there); the standalone GET closes too and is resumed with its own last id
+    const note = (id: string) => `id: ${id}\nevent: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", data: id } })}\n\n`;
+    const run = async (postEvents: number, contEvents: number, standaloneResumed = 0) => {
+      let pending: unknown;
+      const resumed: string[] = [];
+      const h = { "mcp-session-id": "s1", "content-type": "text/event-stream" };
+      const r = raw(async (req) => {
+        if (req.method === "DELETE") return new Response(null, { status: 200 });
+        if (req.method === "GET") {
+          const last = req.headers.get("last-event-id");
+          if (last) resumed.push(last);
+          if (last?.startsWith("p")) {
+            const body = Array.from({ length: contEvents }, (_, i) => note(`c${i}`)).join("") + `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: pending, result: { tools: [] } })}\n\n`;
+            return new Response(sse([body], true), { headers: h });
+          }
+          if (!standaloneResumed) return new Response(null, { status: 405 });
+          if (!last) return new Response(sse([note("s0"), note("s1")], true), { headers: h });
+          return new Response(sse([Array.from({ length: standaloneResumed }, (_, i) => note(`t${i}`)).join("")]), { headers: h });
+        }
+        const m = await req.json() as any;
+        if (m.method === "initialize") return Response.json(initResult(m.id), { headers: { "mcp-session-id": "s1" } });
+        if (m.id === undefined) return new Response(null, { status: 202, headers: { "mcp-session-id": "s1" } });
+        pending = m.id;
+        return new Response(sse([Array.from({ length: postEvents }, (_, i) => note(`p${i}`)).join("")], true), { headers: h });
+      });
+      const a = await connect(r.url, { limits: { postStreamEvents: 50, reconnectMinMs: 10 } });
+      return { ...a, resumed, stop: r.stop };
+    };
+    // 40 on the POST + 20 on its resumption: over 50 in all, the waiting request ends with the code at once
+    const over = await run(40, 20);
+    expect(String((await over.c.listTools().then(() => undefined, (x) => x))?.message)).toContain("mcp_stream_flood");
+    expect(over.resumed).toEqual(["p39"]);
+    await over.c.close();
+    over.stop();
+    // 20 + 20 and the answer: within
+    const within = await run(20, 20);
+    expect((await within.c.listTools()).tools).toEqual([]);
+    await within.c.close();
+    within.stop();
+    // the standalone stream resumed with its last id is the standalone stream still (60 events: its per-minute window)
+    const st = await run(1, 0, 60);
+    await waitFor(() => st.resumed.includes("s1"));
+    await Bun.sleep(100);
+    expect(st.errors.filter((e) => e.includes("mcp_stream_flood"))).toEqual([]);
+    await st.c.close();
+    st.stop();
+  });
+
   test("a request whose stream broke is answered with an error at once (the client does not wait for its timeout)", async () => {
     const f = fakeMcpHttp({ mode: "sse", bodyBytes: 5000 });
     const { c } = await connect(f.url, { limits: { messageBytes: 2000 } });
@@ -436,10 +507,16 @@ describe("caps and deadlines", () => {
     });
     const root = join(tmp, "mgr-budget"), data = join(root, "data");
     mkdirSync(data, { recursive: true });
-    const store = new McpStore({ data, log: () => {} });
-    store.load();
     const m = createMcpManager({ paths: { root, data, run: join(data, "run"), logs: join(root, "logs") }, log: () => {}, idleMs: 0, env: {} });
-    m.attach({ store, enabled: () => true, projects: { get: () => undefined, list: () => [] } });
+    // the routes in this process (they attach the manager): `event: mcp` as the streams get it (Stage 3.7m: closed too)
+    const events: any[] = [];
+    const store = registerMcpRoutes({
+      route: () => {}, json: (status, body) => Response.json(body, { status }), log: () => {},
+      paths: { root, data, run: join(data, "run"), logs: join(root, "logs") },
+      extensions: { isEnabled: () => true, onChange: () => {} } as any,
+      projects: { get: () => undefined, list: () => [], knownIds: () => [], onRemoved: () => {}, unreadable: false } as any,
+      auth: "off", manager: m, env: {}, notify: (d: string, ev?: string) => { if (ev === "mcp") events.push(JSON.parse(d)); },
+    });
     m.registerTransport("http", async (x) => createHttpTransport({ url: r.url, name: x.server.name, origin: r.origin, net: "loopback", callMaxMs: 60_000, env: {}, self: noSelf, limits: { reconnectMinMs: 60, reconnectBudget: 3 } }));
     try {
       const ctx: ValidateCtx = { doc: store.doc(), secrets: store.secretsDoc(), projects: new Map(), home: root, env: {}, now: Date.now() };
@@ -451,10 +528,14 @@ describe("caps and deadlines", () => {
       await waitFor(() => m.instancesOf(server.id)[0]?.state !== "ready", 10_000, "the closed connection");
       expect(m.instancesOf(server.id).map((i) => [i.state, i.error?.code, i.closed])).toEqual([["error", "mcp_reconnect_budget", true]]);
       expect(m.status().map((i) => [i.state, i.error?.code])).toEqual([["error", "mcp_reconnect_budget"]]); // event: mcp's source
+      await waitFor(() => events.at(-1)?.instances?.[0]?.state === "error", 5000, "the event of the closed row");
+      expect(events.at(-1).instances).toEqual([{ id: server.id, project: null, state: "error", tools: 0, error: "mcp_reconnect_budget", closed: true }]);
       expect(await code(c.callTool({ name: "x", arguments: {} }))).toBe("mcp_reconnect_budget");
       flood = false;
       const c2 = await m.acquire(server.id, { origin: "person" });
       expect([await code(c2.listTools()), m.instancesOf(server.id).map((i) => [i.state, i.error])]).toEqual(["ok", [["ready", null]]]);
+      await waitFor(() => events.at(-1)?.instances?.[0]?.state === "ready", 5000, "the event of the ready row");
+      expect(Object.hasOwn(events.at(-1).instances[0], "closed")).toBe(false);
     } finally { await m.close(); r.stop(); }
   });
 

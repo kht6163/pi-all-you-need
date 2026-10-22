@@ -9,7 +9,9 @@
 // nothing while the tab is hidden, an event of the same revision updates states with no request, and the approve flow
 // opens the dialog again on a stale hash. Stage 3.7i: a session's MCP tool card (toolCard 57: the server icon, the server's
 // own tool name, the badge "MCP · <server> · host" / "MCP · <server>" from item.mcp only — mcpToolBadge), an install that
-// ended loads the list again (mcpMerge), docker has no "check for updates". Browser-less; tests/e2e.d/mcp.ts adds,
+// ended loads the list again (mcpMerge), docker has no "check for updates". Stage 3.7m: a closed row (its connection
+// closed while it ran; GET and event: mcp) reads "reconnects on next use", a docker image no registry served says it must
+// be pullable from a registry (mcp_install_failed {pull}). Browser-less; tests/e2e.d/mcp.ts adds,
 // approves, edits and deletes a server in a real page, tests a running one, calls its tool and installs a pinned package.
 // Run: bun test tests/ui-mcp.test.ts
 import { describe, expect, test } from "bun:test";
@@ -164,6 +166,46 @@ describe("lib.d/mcp.js: pure helpers", () => {
     const ev = (code: string) => JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state: "error", tools: 0, error: code }], install: [] });
     expect(UI.mcpMerge(base, ev("mcp_exited")).view.servers[0].instances[0].error).toMatchObject({ code: "mcp_exited", params: { code: 1 } });
     expect(UI.mcpMerge(base, ev("mcp_protocol")).view.servers[0].instances[0].error.params).toBeUndefined();
+  });
+
+  test("Stage 3.7m: a closed row (GET and event: mcp) says it reconnects on the next use; a docker image no registry served says why", () => {
+    const ok = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } };
+    const closedRow = { project: null, state: "error", since: 1, closed: true, error: { code: "mcp_reconnect_budget", text: "", at: 1 } };
+    const v = list([view({ ...ok, instances: [closedRow] }), view({ ...ok, id: "mzzzzzzzzzz", instances: [{ ...closedRow, state: "ready" }] })]);
+    const [a, b] = v.servers;
+    expect([a.instances[0].closed, Object.hasOwn(b.instances[0], "closed")]).toEqual([true, false]); // (an "error" row only)
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const st = UI.mcpStatus(a, a.instances[0], true);
+      expect([l, st.id, st.tone, st.text]).toEqual([l, "closed", "warn", I18N.t("mcp.st.closed", { error: I18N.t("err.mcp_reconnect_budget") })]);
+      expect([l, st.text.includes("{")]).toEqual([l, false]);
+      const plain = UI.mcpStatus(a, { ...a.instances[0], closed: undefined }, true);
+      expect([l, plain.id, plain.tone]).toEqual([l, "error", "danger"]);
+      // no error code: the sentence without its "(…)" part
+      const bare = UI.mcpStatus(a, { ...a.instances[0], error: null }, true);
+      expect([l, bare.id, bare.tone, bare.text]).toEqual([l, "closed", "warn", I18N.t("mcp.st.closedPlain")]);
+      expect([l, /[()（）{]/.test(bare.text)]).toEqual([l, false]);
+    });
+    // the event carries closed: an error row's closed comes and goes with it (a later ready, or a plain error, has none)
+    const ready = list([view({ ...ok, instances: [{ project: null, state: "ready", since: 1, error: null }] })]);
+    const ev = (state: string, closed?: boolean) => JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state, tools: 1, error: state === "error" ? "mcp_session_expired" : null, ...(closed ? { closed: true } : {}) }], install: [] });
+    const closed = UI.mcpMerge(ready, ev("error", true));
+    expect([closed.reload, closed.view.servers[0].instances[0].closed]).toEqual([false, true]);
+    withLocale("en", () => expect(UI.mcpStatus(closed.view.servers[0], closed.view.servers[0].instances[0], true).text).toContain("reconnects on next use"));
+    expect(Object.hasOwn(UI.mcpMerge(closed.view, ev("ready")).view.servers[0].instances[0], "closed")).toBe(false);
+    expect(Object.hasOwn(UI.mcpMerge(closed.view, ev("error")).view.servers[0].instances[0], "closed")).toBe(false);
+    // (user decision 2026-10-22) a docker install whose image no registry served: the install line and the error text
+    // say it must be pullable from a registry, in the reader's language; the image shown as text (control characters too)
+    const dk = (params?: Record<string, unknown>) => list([view({ launch: { ...view().launch, kind: "docker", image: "local/x" }, install: { state: "failed", version: null, digest12: null, at: null, error: "docker could not pull local/x:1: …", check: null, ...(params ? { params } : {}) } })]).servers[0];
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const pulled = I18N.t("mcp.inst.notPullable", { image: "local/x:1" });
+      expect([l, UI.mcpInstallLine(dk({ pull: "local/x:1" })).text]).toEqual([l, I18N.t("mcp.inst.failed", { error: pulled })]);
+      expect([l, pulled.includes("local/x:1"), pulled.includes("{")]).toEqual([l, true, false]);
+      expect([l, UI.mcpInstallLine(dk()).text]).toEqual([l, I18N.t("mcp.inst.failed", { error: "docker could not pull local/x:1: …" })]);
+      const inst = { project: null, state: "install_failed", since: 1, error: { code: "mcp_install_failed", text: "", at: 1, params: { pull: "local/x:1" } } };
+      expect([l, UI.mcpErrorText("mcp_install_failed", dk(), inst)]).toEqual([l, pulled]);
+      expect([l, UI.mcpErrorText("mcp_install_failed", dk(), { ...inst, error: { ...inst.error, params: undefined } })]).toEqual([l, I18N.t("err.mcp_install_failed")]);
+    });
+    withLocale("en", () => expect(UI.mcpInstallLine(dk({ pull: "evil\u202e/x:1" })).text).toContain("evil\\u{202e}/x:1"));
   });
 
   test("MUST_BE_PLAIN in lib.d/mcp.js is src/mcp/config.ts's list, entry for entry (the paste never moves a plain-only name into a secret field)", () => {

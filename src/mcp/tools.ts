@@ -457,7 +457,8 @@ export type McpToolSource = {
   /** (Stage 3.7j) The registered projects' ids ([] until the manager has its store and project list). */
   projectIds?(): string[];
 };
-type Entry = { serverId: string; serverName: string; original: string };
+/** A project's exposed tool: its server (id, name, and its scope and transport when the extension was built) and original name. */
+type Entry = { serverId: string; serverName: string; original: string; scope: McpServer["scope"]; transport: McpServer["transport"] };
 type ProjectState = {
   ext?: any; sig: string; dirty: boolean; installs: number;
   index: Map<string, Entry>;
@@ -627,7 +628,7 @@ export function createMcpTools(o: {
         if (!input.ok) continue;
         const output = def.outputSchema !== undefined ? accepted(def.outputSchema) : undefined;
         const description = clip(maskExec(String(def.description ?? def.title ?? "")), MCP_DESCRIPTION_CHARS);
-        const entry: Entry = { serverId: server.id, serverName: server.name, original: def.name };
+        const entry: Entry = { serverId: server.id, serverName: server.name, original: def.name, scope: server.scope, transport: server.transport };
         st.index.set(name, entry);
         const structured = !!output?.ok;
         const outputKiB = server.limits.outputKiB;
@@ -726,6 +727,19 @@ export function createMcpTools(o: {
       if (!entry) return false;
       const s = source.effective(pid).find((x) => x.server.id === entry.serverId)?.server;
       return !!s && matchesTool(s.tools.readOnly, entry.original);
+    },
+    /**
+     * (Stage 3.7m, design §12.10) A call's card while it has no result yet (running, blocked by a guard, interrupted):
+     * `{mcp: {server, transport, scope, tool}}` for a tool of the project's MCP extension as last built (the index), as
+     * mcpCardOf makes it from a result's details; undefined for a name the project's extension does not hold (never
+     * guessed from the name). The result's own details.mcp replaces it when it comes (the same fields).
+     */
+    cardOf(pid: string, tool: string): { mcp: McpCard } | undefined {
+      if (!tool.startsWith("mcp__")) return undefined;
+      const e = states.get(pid)?.index.get(tool);
+      if (!e) return undefined;
+      const card = mcpCardOf(tool, { mcp: { server: e.serverName, transport: e.transport, scope: e.scope, tool: e.original } });
+      return card.mcp ? { mcp: card.mcp } : undefined;
     },
     /** The exposed tools of a project (tests, the UI later). */
     toolNames: (pid: string): string[] => [...(states.get(pid)?.index.keys() ?? [])],

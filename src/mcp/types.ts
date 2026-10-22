@@ -288,6 +288,8 @@ export type McpView = {
     digest12: string | null;
     at: number | null;
     error: string | null;
+    /** (Stage 3.7m) The failure's params ("failed" only): mcp_install_failed {pull} for a docker image no registry served. */
+    params?: Record<string, unknown>;
     check: null | { latest: string | null; at: number; error: string | null };
   };
   effective?: McpEffective;
@@ -344,8 +346,8 @@ export type McpEvent = {
   rev: number;
   boot: string;
   config: boolean;
-  /** retryInSec: set only in "backoff", as in McpInstanceView. */
-  instances: { id: string; project: string | null; state: McpInstanceState; tools: number; error: McpErrorCode | null; retryInSec?: number }[];
+  /** retryInSec: set only in "backoff", as in McpInstanceView; closed (Stage 3.7m): as McpInstanceView's, on an "error" row. */
+  instances: { id: string; project: string | null; state: McpInstanceState; tools: number; error: McpErrorCode | null; retryInSec?: number; closed?: true }[];
   install: { id: string; state: McpInstallState; version: string | null }[];
 };
 
@@ -424,7 +426,7 @@ export const MCP_ERRORS = {
   mcp_protocol: run(),
   mcp_backoff: run("retryInSec"),
   mcp_broken: run(),
-  mcp_install_failed: run(),
+  mcp_install_failed: run("pull"), // pull (Stage 3.7m): the docker image a registry did not serve
   mcp_timeout: run(),
   mcp_busy: run(),
   // remote

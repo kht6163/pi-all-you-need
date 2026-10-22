@@ -4,7 +4,8 @@
 // stub model (STUB_TOOLS, STUB_TOOL:, STUB_CODE:, STUB_SECTION:). Covered:
 // - only a project's own sessions get its servers' tools (not another project's, not a session in no project); a project
 //   server wins over a global one by name; a project's "off" and a server whose state is not ok: gone from the next request;
-//   a call's card item carries item.mcp (Stage 3.7i: server, transport, scope, tool; an error result's too, no other tool's);
+//   a call's card item carries item.mcp (Stage 3.7i: server, transport, scope, tool; an error result's too, no other tool's;
+//   Stage 3.7m: from the call's start with the project's index — running, blocked by a guard, stopped, interrupted);
 // - the selection: new sessions at creation, an older one at its next idle send; code mode off / on / only keep it; only:
 //   a script calls tools.mcp__x__y; the codemode section groups by server (namespaces);
 // - deferred tools and tool_search (also in plan mode); the `mcp` section (fixed lines, instructions fenced);
@@ -145,6 +146,8 @@ afterAll(async () => {
 });
 const session = (p?: string, a: Opened = agent) => A.createSession(a, p ? { id: p, path: dir } : dir);
 async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+/** (Stage 3.7m) The state as the server's hub summarizes it: with the session project's MCP tool index (mcpCardFor). */
+async function hubState(c: any, a: Opened = agent) { const v = await c.viewState(ctx); const s = A.summarize(v.value, { mcpCard: await A.mcpCardFor(a, c) }); v.dispose?.(); return s; }
 async function run(c: any, text: string, a: Opened = agent) { await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, a.chooseNext); await c.waitForIdle(ctx); return state(c); }
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text as string;
 const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
@@ -292,6 +295,14 @@ describe("MCP tools in the agent: deferred, secrets, plan and read-only", () => 
     await A.setPlanMode(c, true);
     const b1 = await call(c, "mcp__ro__echo", { text: "x" }); // echo carries readOnlyHint: true
     expect([b1.status, f.calls.length]).toEqual(["error", 0]);
+    // (Stage 3.7m) a call a guard blocked has no details.mcp: its card's badge comes from the project's index (the hub,
+    // /history, PiP), never from the name alone (another project's session: none)
+    expect(Object.hasOwn(b1, "mcp")).toBe(false);
+    const ro = { server: "ro", transport: "stdio", scope: "project", tool: "echo" };
+    expect(lastTool(await hubState(c))).toMatchObject({ name: "mcp__ro__echo", status: "error", mcp: ro });
+    expect((await A.historyItems(c, undefined, 400, new Set(), undefined, await A.mcpCardFor(agent, c))).items.filter((i: any) => i.type === "tool").at(-1).mcp).toEqual(ro);
+    expect(agent.mcp!.cardOf(pid(), "mcp__ro__echo")).toBeUndefined();
+    expect([agent.mcp!.cardOf(P, "mcp__ro__nope"), agent.mcp!.cardOf(P, "read")]).toEqual([undefined, undefined]);
     fx.change(() => { s.tools.readOnly = ["ec*"]; });
     expect((await call(c, "mcp__ro__echo", { text: "allowed" })).output).toContain("allowed");
     expect((await call(c, "mcp__ro__fail", {})).output).toContain("Plan mode is on");
@@ -371,10 +382,15 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
     const c = await session(P);
     await A.sendMessage(c, `STUB_TOOL:mcp__slow__sleep {"ms":60000}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
     await waitFor(() => f.calls.some((x) => x.name === "sleep"), 5000, "the sleep call");
+    // (Stage 3.7m) the running card carries item.mcp from the start (the hub's index), as the result's will
+    const slow = { server: "slow", transport: "stdio", scope: "project", tool: "sleep" };
+    expect(lastTool(await hubState(c))).toMatchObject({ name: "mcp__slow__sleep", status: "running", mcp: slow });
+    expect(Object.hasOwn(lastTool(await state(c)), "mcp")).toBe(false); // (without the index: only a result's details)
     await A.stopSession(c);
     await c.waitForIdle(ctx);
     await waitFor(() => f.messages.some((m) => m?.method === "notifications/cancelled"), 5000, "notifications/cancelled");
     expect(lastTool(await state(c)).status).not.toBe("done");
+    expect(lastTool(await hubState(c)).mcp).toEqual(slow); // the stopped card keeps it
     expect(f.calls.filter((x) => x.name === "sleep").length).toBe(1);
   }, 60_000);
 
@@ -396,6 +412,10 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
       const t = lastTool(await state(c2));
       expect(t.name).toBe("mcp__crash__sleep");
       expect(t.status).toBe("interrupted");
+      // (Stage 3.7m) the interrupted card's badge from the index (the server's attach seeds every project: here by hand,
+      // this fake source names no projects)
+      a2.mcp!.sync(P);
+      expect(lastTool(await hubState(c2, a2)).mcp).toEqual({ server: "crash", transport: "stdio", scope: "project", tool: "sleep" });
       expect(f.calls.filter((x) => x.name === "sleep").length).toBe(1);
     } finally {
       await a2.harness.close(ctx).catch(() => {});

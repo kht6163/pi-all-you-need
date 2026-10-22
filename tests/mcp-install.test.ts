@@ -3,7 +3,8 @@
 // start of an installed npm / pypi / docker server (src/mcp/stdio.ts). The host tools are the committed fakes
 // (tests/fixtures/fake-npm, fake-uv, fake-docker: no registry, no daemon), the JS runtime /usr/local/bin/bun, the
 // registry a loopback Bun.serve; nothing reaches the network. In-process managers with an explicit environment (never
-// the host's PATH for runtimes) and one `piayn serve` for the routes. Run:
+// the host's PATH for runtimes) and one `piayn serve` for the routes. Stage 3.7m: a docker image no registry serves (a
+// local build) fails its install with mcp_install_failed {pull}; no image id is pinned. Run:
 //   bun test tests/mcp-install.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -11,8 +12,8 @@ import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { applySecrets, buildServer, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
-import { ensureMcpDirs, mcpPaths, readInstall } from "../src/mcp/host.ts";
-import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, registryUrl, specHash } from "../src/mcp/install.ts";
+import { ensureMcpDirs, installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
+import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, packagePin, registryUrl, specHash } from "../src/mcp/install.ts";
 import { createMcpManager, type ManagerOptions } from "../src/mcp/manager.ts";
 import { newNonce, writeRun } from "../src/mcp/procs.ts";
 import type { McpServer } from "../src/mcp/types.ts";
@@ -356,7 +357,7 @@ describe("docker", () => {
   const dock = (name: string, image: string, flags: string[] = []) =>
     ({ name, stdio: { launch: { kind: "docker", image, tag: "1", flags, args: ["--name", name] }, env: [{ name: "API_TOKEN", secret: true, value: SECRET }] } });
 
-  test("pull, then the repo digest pinned; the run: -i --rm --pull=never, piayn's name and label, no -t, -e by name; a close removes the container; a local build runs by its id; a failed pull is masked", async () => {
+  test("pull, then the repo digest pinned; the run: -i --rm --pull=never, piayn's name and label, no -t, -e by name; a close removes the container; a local build is refused (pullable from a registry only); a failed pull is masked", async () => {
     const tag = homeTagOf(t.root);
     const s = t.add(dock("dk", "mcp/fake", ["-it", "-e", "API_TOKEN", "--rm"]));
     expect([(await t.install(s.id)).state, t.m.logTail(s.id).install]).toEqual(["installed", expect.any(String)]);
@@ -392,10 +393,26 @@ describe("docker", () => {
       expect(t.calls("docker").filter((c) => c.argv[0] === "rm").length).toBe(1); // only the first server's
       expect(t.lines.some((l) => l.includes(`mcp ${h.id}: its container was left (project "homeproj"`))).toBe(true);
     } finally { t.sw.projects = []; }
-    // a local build (no repo digest): pinned and run by its image id
+    // (Stage 3.7m, user decision 2026-10-22) a local build no registry serves: the pull fails and the install says the
+    // image must be pullable from a registry ({pull}); no image id is ever pinned — nor for a pulled image with no repo
+    // digest; a record pinned by an image id (an older install) is no pin
     const l = t.add(dock("dl", "local/thing"));
-    await t.install(l.id);
-    expect(readInstall(t.mp, l.id)!.ref).toMatch(/^sha256:[0-9a-f]{64}$/);
+    const lv = await t.install(l.id);
+    expect([lv.state, lv.params, lv.error]).toEqual(["failed", { pull: "local/thing:1" }, expect.stringContaining("must be pullable from a registry")]);
+    expect([readInstall(t.mp, l.id), t.calls("docker").filter((c) => c.argv[0] === "image" && c.argv.includes("local/thing:1")).length]).toEqual([undefined, 0]);
+    expect(t.m.logTail(l.id).install).toContain("pull access denied");
+    expect(t.m.status().find((i) => i.id === l.id)).toMatchObject({ state: "install_failed", error: { code: "mcp_install_failed", params: { pull: "local/thing:1" } } });
+    const nd = t.add(dock("dn", "mcp/nodigest"));
+    expect(await t.install(nd.id)).toMatchObject({ state: "failed", params: { pull: "mcp/nodigest:1" }, error: expect.stringContaining("only a local image id") });
+    expect(readInstall(t.mp, nd.id)).toBeUndefined();
+    // a long image pinned by its digest: the whole reference in {pull} (not cut at the params' usual 100 characters)
+    const longRef = `ghcr.io/example/a-local-mcp-server-image@sha256:${"b".repeat(64)}`;
+    const lg = t.add({ name: "dg", stdio: { launch: { kind: "docker", image: longRef.split("@")[0], tag: "1", digest: longRef.split("@")[1], flags: [], args: [] } } });
+    expect(await t.install(lg.id)).toMatchObject({ state: "failed", params: { pull: longRef } });
+    expect(t.m.status().find((i) => i.id === lg.id)?.error?.params).toEqual({ pull: longRef });
+    const idPinned = { ...readInstall(t.mp, s.id)!, ref: `sha256:${"a".repeat(64)}` };
+    writeFileSync(installFile(t.mp, s.id), JSON.stringify(idPinned));
+    expect(packagePin(t.store.get(s.id)!, t.mp)).toBe("needs_install");
     // a failed pull: masked output, failed
     writeFileSync(join(t.cacheDir, "fake-docker.fail"), `denied: token ${SECRET}`);
     try {
