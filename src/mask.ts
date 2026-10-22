@@ -322,9 +322,9 @@ const deep = (fn: (s: string) => string) => function walk<T>(value: T): T {
     if (value instanceof Uint8Array) return value;
     if (Array.isArray(value)) return value.map((v) => walk(v)) as T;
     if (value && typeof value === "object") {
-        const out: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(value)) out[k] = walk(v);
-        return out as T;
+        // fromEntries defines each key as an own data property: an own "__proto__" (JSON.parse of a server's data makes
+        // one) stays a plain key and never becomes the copy's prototype, as `out[k] = ...` on a {} would (Stage 3.7j)
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)])) as T;
     }
     return value;
 };

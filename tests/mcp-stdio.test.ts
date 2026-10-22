@@ -12,7 +12,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, st
 import { basename, join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { applySecrets, buildServer, launchHash, McpRefused, McpStore, warningsOf, type ValidateCtx } from "../src/mcp/config.ts";
-import { agentWritable, argPaths, commandPin, ensureMcpDirs, mcpEnv, mcpPaths, mcpUnsafe, readInstall, unsafeArg } from "../src/mcp/host.ts";
+import { agentWritable, argPaths, commandPin, ensureMcpDirs, guardExtras, mcpEnv, mcpPaths, mcpUnsafe, readInstall, unsafeArg } from "../src/mcp/host.ts";
 import { createMcpManager, nextMcpStep, type ManagerOptions } from "../src/mcp/manager.ts";
 import { killGroup, newNonce, procStat, reapRuns, sweepByNonce, writeRun } from "../src/mcp/procs.ts";
 import { HostStdioTransport, LineSplitter, LineTooLong, stderrLine } from "../src/mcp/stdio.ts";
@@ -162,6 +162,14 @@ describe("pure parts", () => {
     });
     const hooks = mcpEnv({ server: { ...server, stdio: { ...server.stdio!, allowRepoHooks: true, launch: { kind: "docker", image: "x", tag: "1", flags: [], args: [] } } } as McpServer, secrets: undefined, from: SERVER_ENV, nonce: "b".repeat(32), mp, projectPaths: [], project: proj }).env;
     expect([hooks.GIT_CONFIG_COUNT, hooks.DOCKER_HOST, hooks.API_KEY]).toEqual([undefined, "unix:///nowhere.sock", undefined]);
+    // (3.7j) a docker server's HOME entry (the container's) never moves docker's config folder: DOCKER_CONFIG is pinned to
+    // the one the guard checks, from piayn's environment
+    const dock = { ...server, stdio: { ...server.stdio!, passEnv: [], env: [{ name: "HOME", secret: false, value: join(proj, "agent-dir") }], launch: { kind: "docker", image: "x", tag: "1", flags: [], args: [] } } } as McpServer;
+    const dk = mcpEnv({ server: dock, secrets: undefined, from: SERVER_ENV, nonce: "c".repeat(32), mp, projectPaths: [proj], project: proj }).env;
+    const guarded = guardExtras(dock, mp, SERVER_ENV).filter((x) => x.what === "docker's config folder").map((x) => x.path);
+    expect([dk.HOME, dk.DOCKER_CONFIG, guarded]).toEqual([join(proj, "agent-dir"), join(fakeHome, ".docker"), [join(fakeHome, ".docker")]]);
+    expect(mcpEnv({ server: dock, secrets: undefined, from: { ...SERVER_ENV, DOCKER_CONFIG: "/etc/dk" }, nonce: "d".repeat(32), mp, projectPaths: [], project: proj }).env.DOCKER_CONFIG).toBe("/etc/dk");
+    expect(env.DOCKER_CONFIG).toBeUndefined(); // (a command server: not docker's)
   });
 
   test("git's fsmonitor and hooks are off for every stdio server (a hostile .git/config in the folder it runs git in), on with allowRepoHooks", () => {
@@ -552,6 +560,21 @@ describe("lifecycle", () => {
     expect(await code(t.m.start(bad.id))).toBe("mcp_spawn_failed");
   });
 
+  test("(3.7j) a transport closed outside its exit path: the row is error (not ready), a call fails with it, the next use starts a new process", async () => {
+    const t = rig("closed", { idleMs: 0 });
+    const s = t.add(fake("closer", ["--marker", marker("closer")]));
+    const c = await t.m.acquire(s.id, { origin: "person" });
+    const first = readMarker("closer").pid;
+    await (c as any).transport.close(); // the SDK client's own close path, not the manager's stop nor the process's exit
+    await waitFor(() => t.m.instancesOf(s.id)[0]?.state !== "ready", 5000, "the closed row");
+    expect(t.m.instancesOf(s.id).map((i) => [i.state, i.error?.code])).toEqual([["error", "mcp_exited"]]);
+    expect(await code(c.callTool({ name: "echo", arguments: { text: "x" } }))).toBe("mcp_exited");
+    expect(alive(first)).toBe(false);
+    const c2 = await t.m.acquire(s.id, { origin: "person" });
+    expect(text(await c2.callTool({ name: "echo", arguments: { text: "again" } }))).toBe("again");
+    expect([readMarker("closer").pid !== first, t.m.instancesOf(s.id).map((i) => [i.state, i.error])]).toEqual([true, [["ready", null]]]);
+  });
+
   test("list_changed refreshes the tools cache and tells the listeners", async () => {
     const t = rig("listch", { idleMs: 0 });
     const s = t.add(fake("lister", ["--list-changed"]));
@@ -582,10 +605,11 @@ describe("the server's wiring", () => {
       expect([r.status, await unsafe()]).toEqual([201, { project: "HomeProj", what: "PIAYN_HOME" }]);
       const pf = join(home, "data", "projects.json");
       const doc = JSON.parse(readFileSync(pf, "utf8"));
+      // (3.7j) the attach's own list: named from the server's memory too, never from projects.json
       writeFileSync(pf, JSON.stringify({ ...doc, projects: doc.projects.filter((p: any) => p.path !== home) }));
-      expect((await unsafe())?.what).toBe("PIAYN_HOME");
+      expect(await unsafe()).toEqual({ project: "HomeProj", what: "PIAYN_HOME" });
       writeFileSync(pf, "{ not json");
-      expect((await unsafe())?.what).toBe("PIAYN_HOME");
+      expect(await unsafe()).toEqual({ project: "HomeProj", what: "PIAYN_HOME" });
     } finally { await srv.stop(); }
   });
 });

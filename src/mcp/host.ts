@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { fileIdentity, holds, sensitiveHostPaths, unsafeProject, type GuardedProject, type HostPath, type UnsafeProject } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { ProjectStore } from "../projects.ts";
-import { canonicalJson, isApproved, launchTokens, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
+import { canonicalJson, DOCKER_FIXED_ENV, isApproved, launchTokens, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
 import { MCP_PROJECT_PLACEHOLDER, type McpServer, type McpWarning } from "./types.ts";
 
 // ---- folders (§2.3)
@@ -82,8 +82,8 @@ export function substitute(s: string, project: string | null): string {
 
 /** Taken from the server's environment by name (docker's three only for the docker kind). */
 const PASSED = ["HOME", "USER", "LOGNAME", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"];
-const DOCKER_PASSED = ["DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"];
-/** (Stage 3.7d) Never a docker server's own entry or passEnv: piayn's values only (see mcpEnv). */
+const DOCKER_PASSED: readonly string[] = DOCKER_FIXED_ENV;
+/** (Stage 3.7d) Never a docker server's own entry or passEnv: piayn's values only (see mcpEnv; refused at save, 3.7j). */
 const DOCKER_FIXED: ReadonlySet<string> = new Set(DOCKER_PASSED);
 export const RUN_MARK = "PIAYN_MCP_RUN";
 /** util-linux setpriv: `--pdeathsig KILL` kills a server when piayn dies (§3.2). */
@@ -138,6 +138,9 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
     if (e.secret) { const v = o.secrets?.env?.[e.name]; if (typeof v === "string") env[e.name] = v; }
     else env[e.name] = substitute(e.value, o.project);
   }
+  // (Stage 3.7j) the docker CLI reads $DOCKER_CONFIG, else $HOME/.docker: pinned to the folder guardExtras checks (from
+  // piayn's environment), so a server's HOME entry (the container's HOME, `-e HOME`) never moves docker's config
+  if (st.launch.kind === "docker") env.DOCKER_CONFIG = dockerConfigDir(o.from);
   env[RUN_MARK] = o.nonce;
   return { env, dropped };
 }
@@ -158,6 +161,8 @@ const addDirOf = (out: HostPath[], p: string | undefined, what: string) => {
 };
 /** The HOME a stdio server gets (mcpEnv passes the server's own). */
 const childHome = (env: Record<string, string | undefined>) => (env.HOME && isAbsolute(env.HOME) ? env.HOME : homedir());
+/** docker's config folder from piayn's environment (the guard checks it; mcpEnv pins a docker server's CLI to it). */
+const dockerConfigDir = (env: Record<string, string | undefined>) => (env.DOCKER_CONFIG && isAbsolute(env.DOCKER_CONFIG) ? env.DOCKER_CONFIG : join(childHome(env), ".docker"));
 /** The home's config folders every stdio server reads (§3.5.1: it gets the real HOME). */
 function homeFolders(env: Record<string, string | undefined>): HostPath[] {
   const home = childHome(env);
@@ -214,8 +219,7 @@ export function guardExtras(s: McpServer | null, mp: McpPaths, env: Record<strin
   for (const k of ["node", "npm", "uv", "docker"] as const) addDirOf(out, st.resolved[k], "an MCP runtime's folder");
   for (const f of commandFiles(s!, mp, project)) addDirOf(out, f.asWritten, "an MCP server's program folder");
   if (st.launch.kind === "docker") {
-    const home = childHome(env);
-    out.push({ path: env.DOCKER_CONFIG && isAbsolute(env.DOCKER_CONFIG) ? env.DOCKER_CONFIG : join(home, ".docker"), what: "docker's config folder" });
+    out.push({ path: dockerConfigDir(env), what: "docker's config folder" });
     const sock = /^unix:\/\/(\/.+)$/.exec(env.DOCKER_HOST ?? "")?.[1];
     addDirOf(out, sock, "docker's socket folder");
   }

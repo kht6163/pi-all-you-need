@@ -9,7 +9,7 @@
  * and builds the picked ones (src/features/mcp.ts creates them disabled and unapproved).
  * Nothing here logs the text.
  */
-import { envMustBePlain, envReserved, ENV_NAME, McpRefused, refuse } from "./config.ts";
+import { dockerFixedEnv, envMustBePlain, envReserved, ENV_NAME, McpRefused, refuse } from "./config.ts";
 import { parseLaunch, shellSyntax } from "./launch.ts";
 import { MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type LaunchSpec, type McpErrorCode } from "./types.ts";
 import { maskAll, maskSecrets } from "../mask.ts";
@@ -140,6 +140,8 @@ function fromLaunch(name: string, words: string | string[], envObj: Record<strin
     if (x) env.push(x);
   }
   if (env.length > MCP_LIMITS.env) issues.push({ code: "mcp_bad_env", params: { max: MCP_LIMITS.env } });
+  // (Stage 3.7j) docker's own variables are piayn's (config.ts dockerFixedEnv: the save refuses them too)
+  if (launch?.kind === "docker") for (const e of env) if (dockerFixedEnv(e.name)) issues.push({ code: "bad_mcp", params: { field: `env.${e.name}` } });
   if (launch) {
     const tokens = launch.kind === "docker" ? [...launch.flags, ...launch.args] : launch.kind === "pypi" ? [...launch.args, ...launch.with] : launch.args;
     const values = env.filter((e) => e.secret && e.value && e.value.length >= 4).map((e) => e.value!);

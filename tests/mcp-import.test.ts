@@ -105,6 +105,11 @@ describe("pasted text (src/mcp/import.ts)", () => {
   test("issues and warnings: secret in args, unpinnable, shell syntax, ${project} on a global, placeholders; a whole-line command in a JSON config", () => {
     const issues = (t: string, scope: "global" | "project" = "global") => parseImport(t, scope).map((x) => x.issues.map((i) => i.code));
     expect(issues(`npx pkg@1.0.0 --token=ghp_${"a1B2c3D4e5".repeat(4)}`)).toEqual([["secret_in_args"]]);
+    // (3.7j) docker's own variables of a docker server are piayn's: an issue (the save refuses them too); another kind's are fine
+    expect(parseImport(JSON.stringify({ mcpServers: { d: { command: "docker", args: ["run", "-i", "img:1"], env: { docker_host: "unix:///x.sock", MODE: "a" } } } }), "global")[0]!.issues)
+      .toEqual([{ code: "bad_mcp", params: { field: "env.docker_host" } }]);
+    expect(issues("docker run -i -e DOCKER_CONTEXT=remote img:1")).toEqual([["bad_mcp"]]);
+    expect(issues(JSON.stringify({ mcpServers: { a: { command: "npx", args: ["pkg@1.0.0"], env: { DOCKER_HOST: "unix:///x.sock" } } } }))).toEqual([[]]);
     expect(issues(JSON.stringify({ mcpServers: { a: { command: "npx", args: ["github:a/b"] } } }))).toEqual([["mcp_unpinnable"]]);
     expect(issues("npx pkg@1.0.0 ${project}/x")).toEqual([["mcp_project_only"]]);
     expect(issues("npx pkg@1.0.0 ${project}/x", "project")).toEqual([[]]);

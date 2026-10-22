@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { maskAll, maskExec, maskExecDeep, registerSecret } from "../src/mask.ts";
+import { maskAll, maskDeep, maskExec, maskExecDeep, registerSecret } from "../src/mask.ts";
 import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "../src/models.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
@@ -103,6 +103,17 @@ describe("masking levels (execution vs display)", () => {
     expect(maskExec(`a exact-exec-secret-55667788 b ${vendor}`)).toBe(`a [REDACTED] b ${vendor}`);
     const shown = maskAll(vendor);
     for (const x of ["AAAAAAAAAA", "bbbbbbbbbb", "CCCCCCCCCC", "xoxb-1234567890"]) expect(shown).not.toContain(x);
+  });
+  test("(3.7j) deep masking keeps an own __proto__ key a plain key: the copy's prototype never changes (maskDeep, maskExecDeep)", () => {
+    const raw = JSON.parse('{"a":"exact-exec-secret-55667788","__proto__":{"polluted":"yes","isAdmin":true},"n":{"__proto__":["x"]}}');
+    registerSecret("exact-exec-secret-55667788");
+    for (const f of [maskDeep, maskExecDeep]) {
+      const out: any = f(raw);
+      expect([Object.getPrototypeOf(out) === Object.prototype, out.polluted, out.isAdmin, Object.getPrototypeOf(out.n) === Object.prototype, Array.isArray(Object.getPrototypeOf(out.n))]).toEqual([true, undefined, undefined, true, false]);
+      expect([Object.hasOwn(out, "__proto__"), Object.getOwnPropertyDescriptor(out, "__proto__")?.value, out.a]).toEqual([true, { polluted: "yes", isAdmin: true }, "[REDACTED]"]);
+      expect(JSON.parse(JSON.stringify(out))).toEqual(JSON.parse('{"a":"[REDACTED]","__proto__":{"polluted":"yes","isAdmin":true},"n":{"__proto__":["x"]}}'));
+    }
+    expect(({} as any).polluted).toBeUndefined();
   });
   test("display level additionally masks Bearer credentials (but no key=value guessing)", () => {
     expect(maskAll('const token = "hunter2hunter2";')).toBe('const token = "hunter2hunter2";');

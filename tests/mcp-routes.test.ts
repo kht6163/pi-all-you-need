@@ -101,7 +101,8 @@ describe("auth off", () => {
     expect([r.status, r.j.code, r.j.params]).toEqual([400, "mcp_secret_required", { names: ["X-Key"] }]);
     r = await c.post(`/api/mcp/${h.id}`, { http: { url: "http://127.0.0.2:9/mcp", headers: [{ name: "X-Key", value: SECRET2 }] } });
     expect([r.status, r.j.server.http.origin]).toEqual([200, "http://127.0.0.2:9"]);
-    const pub = await create({ name: "public", scope: "global", transport: "http", http: { url: `https://mcp.example.com/${URL_PATH}?t=${URL_QUERY}`, auth: "bearer", bearer: SECRET } });
+    // (3.7j) an IP literal: a save classifies a name by resolving it (classifyTarget), and no test resolves a real name
+    const pub = await create({ name: "public", scope: "global", transport: "http", http: { url: `https://8.8.8.8/${URL_PATH}?t=${URL_QUERY}`, auth: "bearer", bearer: SECRET } });
     expect([pub.approval.state, pub.secrets.bearer]).toEqual(["not_needed", { name: "bearer", set: true, short: false }]);
     const g = (await c.get(`/api/mcp/${pub.id}/approve`)).j;
     expect(g.notes).toEqual({ projectName: null, warnings: [], needed: false });
@@ -252,9 +253,11 @@ describe("auth off", () => {
     expect((await fetch(`${srv.base}/api/mcp/ack`, { headers: {} })).status).toBe(405);
   });
 
-  test("event: mcp on an open stream: config true with a higher rev; ids and states only", async () => {
+  test("event: mcp on an open stream: config true with a higher rev; ids and states only; the install states (3.7j)", async () => {
     const ac = new AbortController();
     const got: any[] = [];
+    // (3.7j) an npm server: its install state rides on every event (manager.installs(), as GET's install view says)
+    const pkg = await create(fake("evpkg", {}, { launch: { kind: "npm", package: "@piayn-test/fake-mcp", version: "0.0.1", args: [] } }));
     try {
       const r = await fetch(`${srv.base}/api/sessions/events`, { signal: ac.signal });
       const reader = (r.body as ReadableStream<Uint8Array>).getReader();
@@ -276,7 +279,10 @@ describe("auth off", () => {
       const before = (await c.get("/api/mcp")).j.rev;
       const s = await create(fake("evented"));
       for (const end = Date.now() + 5000; !got.length && Date.now() < end; ) await Bun.sleep(10);
-      expect(got[0]).toEqual({ rev: expect.any(Number), boot: (await c.get("/api/mcp")).j.boot, config: true, instances: [], install: [] });
+      const list = (await c.get("/api/mcp")).j;
+      const installs = list.servers.filter((x: any) => ["npm", "pypi", "docker"].includes(x.launch?.kind)).map((x: any) => ({ id: x.id, state: x.install.state, version: x.install.version }));
+      expect(installs).toContainEqual({ id: pkg.id, state: "needed", version: null });
+      expect(got[0]).toEqual({ rev: expect.any(Number), boot: list.boot, config: true, instances: [], install: installs });
       expect(got[0].rev).toBeGreaterThan(before);
       expect(JSON.stringify(got)).not.toContain(s.name);
     } finally { ac.abort(); }

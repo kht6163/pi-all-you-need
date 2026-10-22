@@ -32,7 +32,8 @@ import {
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
 import { parseLaunch } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
-import { MCP_ID, MCP_LIMITS, type McpEvent, type McpListResponse, type McpServer, type McpView } from "../mcp/types.ts";
+import { MCP_ID, MCP_LIMITS, type McpEvent, type McpListResponse, type McpNet, type McpServer, type McpView } from "../mcp/types.ts";
+import type { LookupFn } from "../netproxy.ts";
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -50,25 +51,32 @@ export type McpRouteDeps = {
   notify?: (data: string, ev: string) => void;
   /** The environment runtimes are looked up in (PIAYN_MCP_<NAME>, PATH); process.env by default. */
   env?: Record<string, string | undefined>;
+  /** (Stage 3.7j, tests) The name lookup of classifyTarget at a save (the system resolver by default). */
+  lookup?: LookupFn;
 };
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /** Registers /api/mcp, the project cleanup, the watch and `event: mcp`; returns the store (tests, the manager has it too). */
-export function registerMcpRoutes({ route, json, log, paths, extensions, projects, auth, manager, notify, env = process.env }: McpRouteDeps): McpStore {
+export function registerMcpRoutes({ route, json, log, paths, extensions, projects, auth, manager, notify, env = process.env, lookup }: McpRouteDeps): McpStore {
   const store = new McpStore({ data: paths.data, log: (l) => log(l), protectedPaths: () => [...projects.list().map((p) => p.path), paths.root] });
   store.load();
   store.watch();
   const enabled = () => extensions.isEnabled(MCP_EXTENSION);
-  manager.attach({ store, enabled, projects: { get: (id) => { const p = projects.get(id); return p ? { id: p.id, path: p.path } : undefined; } } });
+  manager.attach({ store, enabled, projects: {
+    get: (id) => { const p = projects.get(id); return p ? { id: p.id, path: p.path } : undefined; },
+    // (Stage 3.7j) the in-memory list: the host guards' projects (never projects.json) and the ids the agent's MCP tools
+    // sync once the store is here (a run resumed after a restart)
+    list: () => projects.list().map((p) => ({ id: p.id, path: p.path, name: p.name })),
+  } });
 
   // event: mcp {rev, boot, config, instances, install} on every open stream (ids, states and codes only)
   const send = (config: boolean) => {
     const ev: McpEvent = {
       rev: store.rev(), boot: store.boot, config,
       instances: manager.status().map((i) => ({ id: i.id, project: i.project, state: i.state, tools: i.tools, error: i.error?.code ?? null, ...(i.retryInSec !== undefined ? { retryInSec: i.retryInSec } : {}) })),
-      install: [],
+      install: manager.installs(),
     };
     notify?.(JSON.stringify(ev), "mcp");
   };
@@ -102,7 +110,20 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const refused = (e: McpRefused) => json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
   const ok = (status: number, body: unknown) => json(status, maskDeep(body));
   const projectMap = () => new Map(projects.list().map((p) => [p.id, p.path] as const));
-  const vctx = (): ValidateCtx => ({ doc: store.doc(), secrets: store.secretsDoc(), projects: projectMap(), home: paths.root, env, now: Date.now() });
+  const vctx = (net?: McpNet): ValidateCtx => ({ doc: store.doc(), secrets: store.secretsDoc(), projects: projectMap(), home: paths.root, env, now: Date.now(), ...(net ? { net } : {}) });
+  /**
+   * (Stage 3.7j, design §4.2) The class of an http server's new URL, fixed at the save: every address its name resolves
+   * to (classifyTarget: one class, none "never"); a refusal is its code as 400. Undefined when the body sets no URL.
+   */
+  const classify = async (b: Record<string, any>): Promise<McpNet | undefined> => {
+    if (!isObj(b.http) || b.http.url === undefined) return undefined;
+    // (the http kind's module on demand: like the manager's first start, nothing of it loads at boot)
+    const { classifyTarget } = await import("../mcp/http.ts");
+    try { return (await classifyTarget(b.http.url, lookup)).net; } catch (e) {
+      if (e instanceof McpRefused) throw refuse(e.code, e.message, e.params, 400);
+      throw e;
+    }
+  };
   const runtimes = (): McpListResponse["runtimes"] => {
     const doc = store.doc(), projectPaths = [...projectMap().values()];
     return Object.fromEntries(RUNTIME_NAMES.map((n) => [n, resolveRuntime(n, { env, runtimes: doc.runtimes, projectPaths })])) as McpListResponse["runtimes"];
@@ -207,8 +228,14 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       }),
     } };
   };
-  const create = (body: Record<string, any>) => {
-    const ctx = vctx();
+  /** `net`: the import's lookup, made beside the others' (a refusal settles as its error). */
+  const create = async (body: Record<string, any>, net?: Promise<{ net?: McpNet; err?: unknown }>) => {
+    let cls: McpNet | undefined;
+    if (body.transport === "http") {
+      if (!net) cls = await classify(body);
+      else { const r = await net; if (r.err) throw r.err; cls = r.net; }
+    }
+    const ctx = vctx(cls);
     const { server, patch } = buildServer(body, ctx);
     const row = applySecrets(server, patch, ctx, undefined);
     store.create(server, row);
@@ -248,7 +275,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (m !== "POST") return json(405, { error: "method not allowed" });
         const b = await body();
         lineToLaunch(b, b.scope);
-        const s = create(b);
+        const s = await create(b);
         return ok(201, answer(s));
       }
       // ---- the global verbs
@@ -263,10 +290,17 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (!Array.isArray(b.pick) || b.pick.some((x: unknown) => typeof x !== "string")) throw refuse("bad_mcp", "pick: the names to create", { field: "pick" });
         const values = isObj(b.values) ? b.values : {};
         const created: McpView[] = [], skipped: { name: string; code: string; params?: Record<string, unknown> }[] = [];
+        // (Stage 3.7j) the http candidates' names are looked up side by side (each up to 5 s), not one after another
+        const bodies = new Map(cands.filter((c) => b.pick.includes(c.name) && !c.issues.length).map((c) => {
+          const body = fromCandidate(c, scope, projectId, values);
+          const net = body.transport === "http" ? classify(body).then((n) => ({ net: n }), (err: unknown) => ({ err })) : undefined;
+          return [c, { body, net }] as const;
+        }));
         for (const c of cands) {
           if (!b.pick.includes(c.name)) continue;
           if (c.issues.length) { skipped.push({ name: c.name, code: c.issues[0]!.code, ...(c.issues[0]!.params ? { params: c.issues[0]!.params } : {}) }); continue; }
-          try { created.push(view(create(fromCandidate(c, scope, projectId, values)))); }
+          const one = bodies.get(c)!;
+          try { created.push(view(await create(one.body, one.net))); }
           catch (e) {
             if (!(e instanceof McpRefused)) throw e;
             skipped.push({ name: c.name, code: e.code, ...(e.params ? { params: e.params } : {}) });
@@ -305,11 +339,14 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       // ---- one server
       const id = segs[0]!;
       const verb = segs.slice(1).join("/");
-      getServer(id); // 404 before the body is read
+      const first = getServer(id); // 404 before the body is read
       // the body first, then the server: a copy taken before `await body()` may miss a revoke, an ack or an edit that
       // landed meanwhile (every check and write below runs on the stored row as it is after the read)
       const withBody = m === "POST" && (!verb || ["approve", "enable", "project", "update", "tools/ack"].includes(verb));
       const b: Record<string, any> = withBody ? await body() : {};
+      // (Stage 3.7j) an edit's new URL is classified before the row is read too (the lookup is another await)
+      // (a body whose rev is already stale is refused below without a lookup)
+      const net = !verb && m === "POST" && first.transport === "http" && (b.rev === undefined || b.rev === first.rev) ? await classify(b) : undefined;
       const s = getServer(id);
       if (!verb) {
         if (m === "DELETE") {
@@ -321,7 +358,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (m !== "POST") return json(405, { error: "method not allowed" });
         if (b.rev !== undefined && b.rev !== s.rev) throw refuse("mcp_changed", "the server changed since you opened it");
         lineToLaunch(b, s.scope);
-        const ctx = vctx();
+        const ctx = vctx(net);
         const { server, patch, changed } = buildServer(b, ctx, s);
         const row = applySecrets(server, patch, ctx, store.secretValues(id), s);
         store.replace(server, row);

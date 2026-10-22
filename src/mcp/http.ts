@@ -85,10 +85,12 @@ export function checkMcpUrl(raw: unknown): { url: URL; host: string; port: numbe
 
 /**
  * The class of a URL's host (§4.2, for a save or a Test): every resolved address must be in one class (else
- * mcp_address_mixed), none in "never" (else mcp_address_denied). An IP literal is not resolved.
+ * mcp_address_mixed), none in "never" (else mcp_address_denied). An IP literal is not resolved. The routes call it at a
+ * create, an edit of the URL and an import (Stage 3.7j, src/features/mcp.ts classify -> ValidateCtx.net).
  */
 export async function classifyTarget(raw: string, lookupFn: LookupFn = dnsLookup as unknown as LookupFn, timeoutMs = DNS_TIMEOUT_MS): Promise<{ net: McpNet; addresses: string[] }> {
   const { host } = checkMcpUrl(raw);
+  refreshOwn(); // this box's own addresses (loopback) as they are now
   let addresses: string[];
   if (isIP(host)) addresses = [host];
   else {

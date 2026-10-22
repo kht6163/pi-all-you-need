@@ -17,12 +17,12 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from "node:fs";
-import { networkInterfaces, homedir } from "node:os";
+import { homedir } from "node:os";
 import { isIP } from "node:net";
 import { delimiter, isAbsolute, join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
-import { isDeniedAddress } from "../netproxy.ts";
+import { addressClass, refreshOwnAddresses } from "../netproxy.ts";
 import {
   LAUNCH_KINDS, MCP_DOC_VERSION, MCP_ERRORS, MCP_ID, MCP_LIMIT_DEFAULTS, MCP_LIMIT_RANGES, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX,
   MCP_PROJECT_PLACEHOLDER, MCP_TOOL_PATTERN, MCP_DOCKER_START_SEC,
@@ -79,6 +79,13 @@ const PASS_ENV_DENIED: RegExp[] = [
 ];
 /** True when the server's own variable `name` (any case) may not be handed on by name (passEnv). */
 export const passEnvDenied = (name: string) => envMustBePlain(name) || PASS_ENV_DENIED.some((r) => r.test(name.toUpperCase()));
+/**
+ * docker's own variables (Stage 3.7d: src/mcp/host.ts mcpEnv takes them from the server's environment for the docker
+ * kind only). A docker server's env entry of one (any case) is refused at save and import (Stage 3.7j: mcpEnv drops it,
+ * so a saved value would never be used); passEnv refuses every DOCKER_* already (MUST_BE_PLAIN).
+ */
+export const DOCKER_FIXED_ENV = ["DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"] as const;
+export const dockerFixedEnv = (name: string) => (DOCKER_FIXED_ENV as readonly string[]).includes(name.toUpperCase());
 
 // ---- headers (§2.5.3)
 
@@ -376,6 +383,11 @@ export type ValidateCtx = {
   home: string;
   env: Record<string, string | undefined>;
   now: number;
+  /**
+   * (Stage 3.7j) The class classifyTarget (src/mcp/http.ts) found for this request's http.url: the routes resolve the
+   * name and pass it; without it (tests, no URL) provisionalNet (a name: public).
+   */
+  net?: McpNet;
 };
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -564,34 +576,20 @@ export function checkUrl(raw: unknown): URL {
   if (!host || (!isIP(host) && !/^[A-Za-z0-9.-]{1,253}$/.test(host))) throw refuse("mcp_bad_url", "the URL's host is not a name or an IP address");
   return u;
 }
-const ipv4 = (h: string) => h.split(".").map(Number);
-const v6First = (h: string) => { const p = h.toLowerCase().split(":"); return p.map((x) => parseInt(x || "0", 16)); };
 /**
- * The address class of an URL's host as far as it shows without resolving (Stage 3.7b; Stage 3.7e's classifyTarget
- * resolves the name, checks every address and fixes the class on save and test). An IP literal: public exactly when
- * the sandbox proxy would allow it (isDeniedAddress); else loopback (127/8, ::1, this box's own addresses), tailnet
- * (100.64/10, fd7a:115c:a1e0::/48), private (10/8, 172.16/12, 192.168/16, fc00::/7), and everything else refused.
- * "localhost": loopback. Any other name: public (a later connection to a non-public address fails the class check).
+ * The address class of an URL's host as far as it shows without resolving: "localhost" (and *.localhost) loopback, an
+ * IP literal its netproxy addressClass (public exactly when the sandbox proxy would allow it; this box's own addresses
+ * loopback; "never": 400 mcp_address_denied), any other name public. The routes pass classifyTarget's class instead
+ * (Stage 3.7j, ValidateCtx.net: every resolved address of the name), so this answer for a name is the in-process one.
  */
 export function provisionalNet(hostname: string): McpNet {
   const h = hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
   if (h === "localhost" || h.endsWith(".localhost")) return "loopback";
-  const fam = isIP(h);
-  if (!fam) return "public";
-  if (!isDeniedAddress(h)) return "public";
-  const own = Object.values(networkInterfaces()).flat().some((a) => a && a.address.split("%")[0]!.toLowerCase() === h);
-  if (fam === 4) {
-    const [a, b] = ipv4(h) as [number, number];
-    if (a === 127 || own) return "loopback";
-    if (a === 100 && (b & 0xc0) === 64) return "tailnet";
-    if (a === 10 || (a === 172 && (b & 0xf0) === 16) || (a === 192 && b === 168)) return "private";
-  } else {
-    if (h === "::1" || own) return "loopback";
-    const w = v6First(h);
-    if (w[0] === 0xfd7a && w[1] === 0x115c && w[2] === 0xa1e0) return "tailnet";
-    if (((w[0] ?? 0) & 0xfe00) === 0xfc00) return "private";
-  }
-  throw refuse("mcp_address_denied", "this address is never allowed (link-local, multicast, reserved, IPv4-mapped, ...)", undefined, 400);
+  if (!isIP(h)) return "public";
+  refreshOwnAddresses(); // an interface that came up since: its address is this box's own (loopback)
+  const c = addressClass(h);
+  if (c === "never") throw refuse("mcp_address_denied", "this address is never allowed (link-local, multicast, reserved, IPv4-mapped, ...)", undefined, 400);
+  return c;
 }
 
 export type BuildResult = { server: McpServer; patch: SecretPatch; changed: string[] };
@@ -655,6 +653,11 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     }
     if (launchNow.kind === "command" && !executable(launchNow.command)) throw refuse("mcp_bad_command", "the command is not an executable file");
     const { entries, values } = st.env === undefined ? { entries: prev ? prev.env.map((e) => ({ ...e })) : [], values: {} } : envEntries(st.env, scope);
+    // (Stage 3.7j) docker's own variables come from piayn's environment only (mcpEnv): a docker server's entry is refused
+    // when the request sets the env or the launch (an entry a server saved before 3.7j keeps: mcpEnv drops it, and an
+    // unrelated edit such as the unattended switch still saves)
+    const fixed = launchNow.kind === "docker" && (st.env !== undefined || st.launch !== undefined) ? entries.find((e) => dockerFixedEnv(e.name)) : undefined;
+    if (fixed) throw bad(`env.${fixed.name}`, `${fixed.name} of a docker server is piayn's own (from the server's environment)`);
     patch.env = values;
     // secret entries whose value is neither given nor stored keep "needs_value"; a renamed entry is a new one
     const passEnv = st.passEnv === undefined ? [...(prev?.passEnv ?? [])] : passEnvOf(st.passEnv);
@@ -682,7 +685,7 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     if (h.url !== undefined) {
       const u = checkUrl(h.url);
       origin = u.origin;
-      net = provisionalNet(u.hostname);
+      net = ctx.net ?? provisionalNet(u.hostname);
       if (net === "public" && u.protocol !== "https:") throw refuse("mcp_url_scheme", "a public address needs https://");
       patch.url = u.href;
     }

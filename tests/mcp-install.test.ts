@@ -375,8 +375,13 @@ describe("docker", () => {
     await t.m.stop(s.id);
     expect(t.calls("docker").filter((c) => c.argv[0] === "rm").map((c) => c.argv)).toEqual([["rm", "-f", name]]);
     expect(existsSync(join(t.cacheDir, "fake-docker", "containers", `${name}.json`))).toBe(false);
-    // a server's own DOCKER_HOST entry never reaches docker run (its pull, inspect and rm use piayn's): the same daemon
-    const h = t.add({ ...dock("dh", "mcp/fake"), stdio: { ...dock("dh", "mcp/fake").stdio, env: [{ name: "DOCKER_HOST", value: "unix:///elsewhere.sock" }] } });
+    // a server's own DOCKER_HOST entry: refused at save (Stage 3.7j); one saved before (mcp.json as an older piayn wrote
+    // it) never reaches docker run (its pull, inspect and rm use piayn's): the same daemon
+    expect(() => t.add({ ...dock("dh0", "mcp/fake"), stdio: { ...dock("dh0", "mcp/fake").stdio, env: [{ name: "DOCKER_HOST", value: "unix:///elsewhere.sock" }] } })).toThrow(/DOCKER_HOST/);
+    const h0 = t.add(dock("dh", "mcp/fake"), false);
+    t.store.replace({ ...h0, stdio: { ...h0.stdio!, env: [{ name: "DOCKER_HOST", secret: false, value: "unix:///elsewhere.sock" }] } });
+    t.approve(h0.id);
+    const h = t.store.get(h0.id)!;
     await t.install(h.id);
     expect((await t.m.test(h.id)).ok).toBe(true);
     expect(t.calls("docker").filter((c) => c.argv[0] === "run").at(-1)!.env.includes("DOCKER_HOST")).toBe(false);

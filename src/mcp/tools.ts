@@ -8,6 +8,8 @@
  *   (src/agent.ts createSession / chooseNext); an extension that is not installed is skipped by pi-durable, so a server
  *   that goes away takes its tools out of the next request. The extension is rebuilt when the config, a tool list or a
  *   switch changes (after a short debounce, or at once when a send asks), and reinstalled only when its tools changed.
+ *   (Stage 3.7j) Every registered project is built at once when the manager first names them (its attach at boot), so
+ *   a run resumed after a restart finds its project's extension installed.
  * - Names (§5.2): `mcp__<key>__<part>`, key = the server name with `-` as `_`, part = the tool name with every character
  *   outside [A-Za-z0-9_] as `_`; names that collide within a server all get `_<6 hex of sha256(original)>`, a name over
  *   64 characters is cut and gets the same suffix (deterministic: restarts, replays and modelTools keep working). A name
@@ -452,6 +454,8 @@ export type McpToolSource = {
   onConfigChange(fn: () => void): () => void;
   /** Lists the tools of a running instance again (a call to a tool the server no longer has). */
   refreshTools?(id: string): Promise<void>;
+  /** (Stage 3.7j) The registered projects' ids ([] until the manager has its store and project list). */
+  projectIds?(): string[];
 };
 type Entry = { serverId: string; serverName: string; original: string };
 type ProjectState = {
@@ -498,8 +502,21 @@ export function createMcpTools(o: {
     timer = setTimeout(() => { timer = undefined; for (const pid of [...states.keys()]) sync(pid); }, o.syncMs ?? MCP_SYNC_MS);
     (timer as any).unref?.();
   };
+  /**
+   * (Stage 3.7j) Every registered project, synced at once the first time the source names any (the manager's attach, after
+   * a restart): a run resumed then selects `piayn-mcp:<pid>` by name, and nothing else would install the extension
+   * before a send, a session create or a later change in that project (the debounce is too late for its next request).
+   */
+  let seeded = false;
+  const seed = () => {
+    if (seeded) return;
+    const ids = source.projectIds?.() ?? [];
+    if (!ids.length) return;
+    seeded = true;
+    for (const pid of ids) if (MCP_PROJECT.test(pid)) sync(pid);
+  };
   source.onToolsChanged(() => changed());
-  source.onConfigChange(() => changed());
+  source.onConfigChange(() => { changed(); seed(); });
 
   /** One MCP call (§5.4): the policy again, a lazy start, tools/call, the result converted; never retried. */
   async function call(pid: string, entry: Entry, name: string, structured: boolean, args: any, api: any, context: any) {
@@ -654,6 +671,7 @@ export function createMcpTools(o: {
     o.registry.install(st.ext);
     return st;
   }
+  seed(); // (a source attached already: tests)
   const fresh = (pid: string): ProjectState => {
     const s = states.get(pid);
     return s && !s.dirty ? s : sync(pid);
@@ -674,7 +692,7 @@ export function createMcpTools(o: {
       const st = pid ? states.get(pid) : undefined;
       if (!st?.ext || !o2.selected.includes(mcpExtensionName(pid!))) return undefined;
       return mcpSectionText(st.servers.map((s) => {
-        const bad = source.instancesOf(s.id).find((i) => i.state === "broken" || i.state === "error");
+        const bad = source.instancesOf(s.id).find((i) => i.state === "broken" || (i.state === "error" && !i.closed)); // (a closed one reconnects, 3.7j)
         const cached = s.instructions ? source.cachedTools(s.id)?.instructions : undefined;
         const instructions = cached && s.maskPatterns ? maskSecrets(cached).text : cached; // (exec-masked in the cache)
         return { name: s.name, ...(bad ? { unavailable: bad.state === "broken" ? "broken" : bad.error?.code ?? "error" } : {}), ...(instructions ? { instructions } : {}) };

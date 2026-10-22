@@ -125,6 +125,36 @@ describe("validation (§2.4, §2.5, §2.11 config codes)", () => {
     expect(code(() => build({ projectId: P1 }, ctxOf(), s))).toBe('400 mcp_immutable {"field":"projectId"}');
   });
 
+  test("(3.7j) a docker server's DOCKER_HOST / DOCKER_CONTEXT / DOCKER_CONFIG (any case) are refused at save; passEnv refuses every DOCKER_*", () => {
+    const dk = (st: Record<string, any>) => stdioBody({}, { launch: { kind: "docker", image: "mcp/x", tag: "1", flags: ["-i", "--rm"], args: [] }, ...st });
+    for (const n of ["DOCKER_HOST", "docker_context", "Docker_Config"]) {
+      expect([n, code(() => build(dk({ env: [{ name: n, secret: false, value: "unix:///x.sock" }] })))]).toEqual([n, `400 bad_mcp {"field":"env.${n}"}`]);
+      expect([n, code(() => build(dk({ passEnv: [n] })))]).toEqual([n, `400 mcp_bad_pass_env {"name":"${n}"}`]);
+    }
+    expect(code(() => build(dk({ env: [{ name: "DOCKER_OTHER", secret: false, value: "1" }] })))).toBe("ok"); // not one of docker's three
+    expect(code(() => build(stdioBody({}, { env: [{ name: "DOCKER_HOST", secret: false, value: "unix:///x.sock" }] })))).toBe("ok"); // a command server's own
+    // an edit that makes a server docker keeps its entries: the same refusal
+    const cmd = build(stdioBody({}, { env: [{ name: "DOCKER_HOST", secret: false, value: "unix:///x.sock" }] })).server;
+    expect(code(() => build({ stdio: { launch: { kind: "docker", image: "mcp/x", tag: "1", flags: ["-i"], args: [] } } }, ctxOf(), cmd))).toBe('400 bad_mcp {"field":"env.DOCKER_HOST"}');
+    // a docker server saved before 3.7j with such an entry: an unrelated edit (a switch, a limit) still saves; one that
+    // sets the env or the launch must drop it
+    const legacy0 = build(dk({})).server;
+    const legacy = { ...legacy0, stdio: { ...legacy0.stdio!, env: [{ name: "DOCKER_HOST", secret: false, value: "unix:///x.sock" }] } };
+    for (const edit of [{ unattended: true }, { instructions: false }, { limits: { callSec: 60 } }]) expect([edit, code(() => build(edit, ctxOf(), legacy))]).toEqual([edit, "ok"]);
+    expect(code(() => build({ stdio: { env: [{ name: "DOCKER_HOST", secret: false, value: "unix:///x.sock" }, { name: "A", secret: false, value: "1" }] } }, ctxOf(), legacy))).toBe('400 bad_mcp {"field":"env.DOCKER_HOST"}');
+    expect(code(() => build({ stdio: { launch: { kind: "docker", image: "mcp/x", tag: "2", flags: ["-i"], args: [] } } }, ctxOf(), legacy))).toBe('400 bad_mcp {"field":"env.DOCKER_HOST"}');
+    expect(code(() => build({ stdio: { env: [] } }, ctxOf(), legacy))).toBe("ok");
+  });
+
+  test("(3.7j) http.net: the routes' classified class (ctx.net) for a name; an IP literal by netproxy addressClass; localhost loopback", () => {
+    const hb = (url: string, net?: any) => build({ name: "h", scope: "global", transport: "http", http: { url } }, net ? { ...ctxOf(), net } : ctxOf()).server.http!.net;
+    expect([hb("http://lan.example:8080/mcp", "private"), hb("http://ts.example/mcp", "tailnet"), hb("http://named.example/mcp", "loopback"), hb("https://x.example/mcp")]).toEqual(["private", "tailnet", "loopback", "public"]);
+    expect([hb("http://localhost:9/"), hb("http://a.localhost/"), hb("http://127.0.0.1:9/"), hb("http://[::1]/"), hb("http://100.64.0.1/"), hb("http://[fd7a:115c:a1e0::1]/"), hb("http://10.1.2.3/"), hb("http://[fc00::1]/"), hb("https://8.8.8.8/")])
+      .toEqual(["loopback", "loopback", "loopback", "loopback", "tailnet", "tailnet", "private", "private", "public"]);
+    expect(code(() => hb("http://[::ffff:127.0.0.1]/"))).toBe("400 mcp_address_denied");
+    expect(code(() => hb("http://named.example/mcp", "public"))).toBe("400 mcp_url_scheme"); // a public class still needs https
+  });
+
   test("defaults: disabled, unapproved, seq 0; instructions on for stdio and off for http; docker starts with 120 s; resolved realpath", () => {
     const { server } = build(stdioBody());
     expect([server.enabled, server.approval, server.install.seq, server.instructions, server.maskPatterns, server.unattended, server.limits.startSec]).toEqual([false, undefined, 0, true, true, false, 30]);

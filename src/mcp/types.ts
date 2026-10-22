@@ -218,6 +218,11 @@ export type McpInstanceView = {
   /** Runs an older config: applied on restart. */
   stale: boolean;
   reconnects?: { used: number; budget: number };
+  /**
+   * (Stage 3.7j) Set on an "error" row whose connection closed while it ran (not a failed start): the next use connects
+   * again, so the model's prompt does not call the server unavailable.
+   */
+  closed?: true;
 };
 
 export type McpToolView = {

@@ -129,8 +129,8 @@ const logs: string[] = [];
 let fx: ReturnType<typeof fakeSource>;
 const dir = join(tmp, "ws");
 mkdirSync(dir, { recursive: true });
-async function openOn(db: string): Promise<Opened> {
-  const a = await A.openAgent({ stub: true, dbPath: join(tmp, db), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (...x: unknown[]) => { logs.push(x.join(" ")); }, codeMode: () => mode, mcp: fx.source, mcpSyncMs: 10 });
+async function openOn(db: string, o: Partial<Parameters<typeof A.openAgent>[0]> = {}): Promise<Opened> {
+  const a = await A.openAgent({ stub: true, dbPath: join(tmp, db), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (...x: unknown[]) => { logs.push(x.join(" ")); }, codeMode: () => mode, mcp: fx.source, mcpSyncMs: 10, ...o });
   a.harness.resume();
   return a;
 }
@@ -402,6 +402,24 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
       await a2.codemode.close().catch(() => {});
     }
   }, 60_000);
+
+  test("(3.7j) after a restart the manager's attach installs every registered project's extension at once: a resumed run needs no send", async () => {
+    const P = pid();
+    await fx.add(server("resumed", { scope: "project", projectId: P }));
+    let ids: string[] = []; // the manager before its attach (server.ts: the agent opens and resumes first)
+    const a = await openOn("attach.sqlite", { mcp: { ...fx.source, projectIds: () => ids }, mcpSyncMs: 60_000 });
+    try {
+      expect(a.mcp!.installs(P)).toBe(0);
+      ids = [P];
+      fx.change(() => {}); // the attach's own config change (manager.attach)
+      expect([a.mcp!.installs(P), mcpNames(a.mcp!.toolNames(P)).length > 0]).toEqual([1, true]); // not after the debounce
+      fx.change(() => {}); // later changes go through the debounce again (no second seed)
+      expect(a.mcp!.installs(P)).toBe(1);
+    } finally {
+      await a.harness.close(ctx).catch(() => {});
+      await a.codemode.close().catch(() => {});
+    }
+  });
 });
 
 describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {

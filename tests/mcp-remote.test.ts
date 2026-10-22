@@ -14,7 +14,10 @@ import { Client } from "@modelcontextprotocol/client";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
-import { buildServer, launchHash, McpRefused } from "../src/mcp/config.ts";
+import { applySecrets, buildServer, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
+import { registerMcpRoutes } from "../src/features/mcp.ts";
+import { createMcpManager } from "../src/mcp/manager.ts";
+import { createMcpTools, mcpExtensionName } from "../src/mcp/tools.ts";
 import {
   checkMcpUrl, classifyTarget, createHttpTransport, createMcpFetch, isSelfTarget, LOST_SESSION_TEXT, ownListenPorts, selfTargets,
   type HttpTransportOptions, type McpFetchOptions, type SelfTargets,
@@ -88,6 +91,50 @@ describe("targets", () => {
     const ctx = { doc: { version: 1, servers: [], projects: {}, runtimes: {} }, secrets: { version: 1, servers: {} }, projects: new Map(), home: tmp, env: {}, now: 1 } as any;
     const { server } = buildServer({ name: "cls", scope: "global", transport: "http", http: { url: "http://127.0.0.1:9/mcp" } }, ctx);
     expect(launchHash({ ...server, http: { ...server.http!, net: "private" } })).not.toBe(launchHash(server));
+  });
+
+  test("(3.7j) the routes classify the URL at a create, an edit of it and an import: a name on the LAN is private (approval), a refusal is 400", async () => {
+    // the routes in this process (registerMcpRoutes with an injected lookup: no name is resolved for real)
+    const root = join(tmp, "routes-classify"), data = join(root, "data");
+    mkdirSync(data, { recursive: true });
+    let handler!: (c: any) => Promise<Response>;
+    const answers: Record<string, string[]> = { "lan.example": ["192.168.1.20"], "ts.example": ["100.101.102.103"], "pub.example": ["8.8.8.8"], "mixed.example": ["8.8.8.8", "10.0.0.1"], "meta.example": ["169.254.169.254"] };
+    const asked: string[] = [];
+    const lookup = (async (host: string) => { asked.push(host); return (answers[host] ?? []).map((address) => ({ address, family: 4 })); }) as any;
+    const m = createMcpManager({ paths: { root, data, run: join(data, "run"), logs: join(root, "logs") }, log: () => {}, env: {} });
+    registerMcpRoutes({
+      route: (_p, _o, h) => { handler = h; }, json: (status, body) => Response.json(body, { status }), log: () => {},
+      paths: { root, data, run: join(data, "run"), logs: join(root, "logs") },
+      extensions: { isEnabled: () => true, onChange: () => {} } as any,
+      projects: { get: () => undefined, list: () => [{ id: "pclassify01", path: join(root, "proj"), name: "Cls" }], knownIds: () => ["pclassify01"], onRemoved: () => {}, unreadable: false } as any,
+      auth: "off", manager: m, lookup, env: {},
+    });
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await handler({ req: new Request(`http://piayn${path}`, { method }), url: new URL(`http://piayn${path}`), smallJson: async () => ({ body }) });
+      return { status: res.status, j: await res.json() as any };
+    };
+    const make = (name: string, url: string) => call("POST", "/api/mcp", { name, scope: "global", transport: "http", http: { url } });
+    try {
+      expect(m.projectIds()).toEqual(["pclassify01"]); // (3.7j) the attach's in-memory list, with ids (the agent syncs them)
+      const lan = await make("lan", "http://lan.example:8080/mcp");
+      expect([lan.status, lan.j.server.http, lan.j.server.approval.state]).toEqual([201, { origin: "http://lan.example:8080", net: "private", cleartext: true, auth: "none" }, "needed"]);
+      expect([(await make("pub", "https://pub.example/mcp")).j.server.http.net, (await make("lit", "http://10.0.0.5/mcp")).j.server.http.net]).toEqual(["public", "private"]);
+      expect((await make("pubhttp", "http://pub.example/mcp")).j).toMatchObject({ code: "mcp_url_scheme" }); // public still needs https
+      for (const [n, u, c] of [["mx", "http://mixed.example/", "mcp_address_mixed"], ["md", "http://meta.example/", "mcp_address_denied"], ["nx", "http://nx.example/", "mcp_dns_failed"]] as const) {
+        const r = await make(n, u);
+        expect([n, r.status, r.j.code]).toEqual([n, 400, c]);
+      }
+      // an edit of the URL: classified again (a new class needs the approval again); an edit without one: no lookup
+      const before = asked.length;
+      let r = await call("POST", `/api/mcp/${lan.j.server.id}`, { instructions: true });
+      expect([r.status, asked.length]).toEqual([200, before]);
+      r = await call("POST", `/api/mcp/${lan.j.server.id}`, { http: { url: "http://ts.example:8080/mcp" } });
+      expect([r.status, r.j.server.http.net]).toEqual([200, "tailnet"]);
+      expect((await call("POST", `/api/mcp/${lan.j.server.id}`, { http: { url: "http://mixed.example:8080/mcp" } })).j.code).toBe("mcp_address_mixed");
+      // import: each http candidate is classified as a create is
+      r = await call("POST", "/api/mcp/import", { text: JSON.stringify({ mcpServers: { lan2: { type: "http", url: "http://lan.example/mcp" }, bad: { type: "http", url: "http://meta.example/mcp" } } }), scope: "global", apply: true, pick: ["lan2", "bad"] });
+      expect([r.j.created.map((x: any) => [x.name, x.http.net]), r.j.skipped]).toEqual([[["lan2", "private"]], [{ name: "bad", code: "mcp_address_denied" }]]);
+    } finally { await m.close(); }
   });
 
   test("the request goes to the checked IP: Host and serverName keep the name, manual redirects, no proxy, no credentials; rebinding refused both ways", async () => {
@@ -375,6 +422,96 @@ describe("caps and deadlines", () => {
       expect(errors).toContain("mcp_reconnect_budget");
       expect(await code(c.listTools())).not.toBe("ok");
     } finally { r.stop(); }
+  });
+
+  test("(3.7j) through the manager: past the budget the instance is error (mcp_reconnect_budget), not ready; the next use connects again", async () => {
+    let flood = true;
+    const r = raw(async (req) => {
+      if (req.method === "GET") return flood ? new Response(sse(["retry: 0\n\n"], true), { headers: { "content-type": "text/event-stream" } }) : new Response(null, { status: 405 });
+      if (req.method === "DELETE") return new Response(null, { status: 200 });
+      const m = await req.json() as any;
+      if (m.method === "initialize") return Response.json(initResult(m.id), { headers: { "mcp-session-id": `s-${TAG}` } });
+      if (m.id === undefined) return new Response(null, { status: 202 });
+      return Response.json({ jsonrpc: "2.0", id: m.id, result: { tools: [] } });
+    });
+    const root = join(tmp, "mgr-budget"), data = join(root, "data");
+    mkdirSync(data, { recursive: true });
+    const store = new McpStore({ data, log: () => {} });
+    store.load();
+    const m = createMcpManager({ paths: { root, data, run: join(data, "run"), logs: join(root, "logs") }, log: () => {}, idleMs: 0, env: {} });
+    m.attach({ store, enabled: () => true, projects: { get: () => undefined, list: () => [] } });
+    m.registerTransport("http", async (x) => createHttpTransport({ url: r.url, name: x.server.name, origin: r.origin, net: "loopback", callMaxMs: 60_000, env: {}, self: noSelf, limits: { reconnectMinMs: 60, reconnectBudget: 3 } }));
+    try {
+      const ctx: ValidateCtx = { doc: store.doc(), secrets: store.secretsDoc(), projects: new Map(), home: root, env: {}, now: Date.now() };
+      const { server, patch } = buildServer({ name: "budget", scope: "global", transport: "http", http: { url: r.url } }, ctx);
+      store.create(server, applySecrets(server, patch, ctx, undefined));
+      store.replace({ ...store.get(server.id)!, enabled: true });
+      store.setApproval(server.id, launchHash(store.get(server.id)!));
+      const c = await m.acquire(server.id, { origin: "person" });
+      await waitFor(() => m.instancesOf(server.id)[0]?.state !== "ready", 10_000, "the closed connection");
+      expect(m.instancesOf(server.id).map((i) => [i.state, i.error?.code, i.closed])).toEqual([["error", "mcp_reconnect_budget", true]]);
+      expect(m.status().map((i) => [i.state, i.error?.code])).toEqual([["error", "mcp_reconnect_budget"]]); // event: mcp's source
+      expect(await code(c.callTool({ name: "x", arguments: {} }))).toBe("mcp_reconnect_budget");
+      flood = false;
+      const c2 = await m.acquire(server.id, { origin: "person" });
+      expect([await code(c2.listTools()), m.instancesOf(server.id).map((i) => [i.state, i.error])]).toEqual(["ok", [["ready", null]]]);
+    } finally { await m.close(); r.stop(); }
+  });
+
+  test("(3.7j) the connection's errors through the manager: a flood of one code is one change, a working call clears it, a closed row does not make the prompt call the server unavailable", async () => {
+    const root = join(tmp, "mgr-errors"), data = join(root, "data"), proj = join(root, "proj"), PID = "perrors0001";
+    mkdirSync(data, { recursive: true });
+    mkdirSync(proj, { recursive: true });
+    const N = 5000;
+    let flood = false;
+    // a POST stream of N events that are not JSON-RPC (the SDK reports each to onerror: mcp_protocol), then the answer
+    const r = raw(async (req) => {
+      if (req.method === "GET") return new Response(null, { status: 405 });
+      if (req.method === "DELETE") return new Response(null, { status: 200 });
+      const msg = await req.json() as any;
+      if (msg.method === "initialize") return Response.json(initResult(msg.id), { headers: { "mcp-session-id": `e-${TAG}` } });
+      if (msg.id === undefined) return new Response(null, { status: 202 });
+      if (msg.method === "tools/list") return Response.json({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] } });
+      const done = `data: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [] } })}\n\n`;
+      return new Response(sse([flood ? "data: 1\n\n".repeat(N) + done : done], true), { headers: { "content-type": "text/event-stream" } });
+    });
+    const store = new McpStore({ data, log: () => {} });
+    store.load();
+    const m = createMcpManager({ paths: { root, data, run: join(data, "run"), logs: join(root, "logs") }, log: () => {}, idleMs: 0, env: {} });
+    m.attach({ store, enabled: () => true, projects: { get: (id) => (id === PID ? { id, path: proj } : undefined), list: () => [{ id: PID, path: proj, name: "E" }] } });
+    let transport: any;
+    m.registerTransport("http", async (x) => (transport = await createHttpTransport({ url: r.url, name: x.server.name, origin: r.origin, net: "loopback", callMaxMs: 60_000, env: {}, self: noSelf })));
+    const seen: (string | null)[] = [];
+    m.onChange(() => { seen.push(m.status()[0]?.error?.code ?? null); });
+    const tools = createMcpTools({ source: m, registry: { install() {}, uninstall() {} }, log: () => {}, syncMs: 5 });
+    try {
+      const ctx: ValidateCtx = { doc: store.doc(), secrets: store.secretsDoc(), projects: new Map([[PID, proj]]), home: root, env: {}, now: Date.now() };
+      const { server, patch } = buildServer({ name: "errs", scope: "global", transport: "http", http: { url: r.url } }, ctx);
+      store.create(server, applySecrets(server, patch, ctx, undefined));
+      store.replace({ ...store.get(server.id)!, enabled: true });
+      store.setApproval(server.id, launchHash(store.get(server.id)!));
+      const c = await m.acquire(server.id, { origin: "person" });
+      await waitFor(() => !!m.cachedTools(server.id), 5000, "the tool list");
+      flood = true;
+      const before = seen.length;
+      expect(await code(c.callTool({ name: "echo", arguments: {} }))).toBe("ok");
+      const during = seen.slice(before);
+      // (before 3.7j's fix: N + 1 changes, each a full event: mcp to every stream)
+      expect(during.length).toBeLessThanOrEqual(3);
+      expect(during).toContain("mcp_protocol");
+      expect(m.instancesOf(server.id).map((i) => [i.state, i.error])).toEqual([["ready", null]]); // the call worked: no error left
+      // the prompt: ready, then the connection closes under it (the next use reconnects): still not "unavailable"
+      tools.sync(PID);
+      const sel = [mcpExtensionName(PID)];
+      const ready = tools.promptSection(PID, { only: false, selected: sel });
+      expect(ready).toContain("errs");
+      await transport.close();
+      await waitFor(() => m.instancesOf(server.id)[0]?.state === "error", 5000, "the closed row");
+      expect(m.instancesOf(server.id).map((i) => [i.state, i.closed])).toEqual([["error", true]]);
+      expect(tools.promptSection(PID, { only: false, selected: sel })).toBe(ready);
+      flood = false;
+      expect(await code((await m.acquire(server.id, { origin: "person" })).callTool({ name: "echo", arguments: {} }))).toBe("ok");
+    } finally { await m.close(); r.stop(); }
   });
 });
 

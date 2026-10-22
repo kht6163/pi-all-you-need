@@ -19,7 +19,12 @@
  *   table stops the least recently used idle one, else waits 30 s, then mcp_too_many_running), idle stop after
  *   idleMin, a crash backs off (nextMcpStep: 1, 2, 4 ... 60 s; 5 exits before initialize in a row or 8 crashes in 10
  *   minutes: broken until a person starts it or the config changes), calls in flight at a crash fail with mcp_exited,
- *   an instance running an older config is `stale` and replaced at its next idle use.
+ *   an instance running an older config is `stale` and replaced at its next idle use. (Stage 3.7j) The client's onerror
+ *   keeps a ready instance's last code as its error (a repeat of the same code is not news; at most one change a second
+ *   from it; cleared by the next call or tools/list that works); its onclose without a stop (http: past the
+ *   reconnection budget; stdio: closed outside its exit path) makes the row "error" with that code and `closed` (the
+ *   prompt does not call the server unavailable), and the next use connects again (§4.5: no backoff). A failed session
+ *   renewal does not close: the row stays ready and the next request renews.
  * - The host guards (§3.5): guard(server) and unsafe() (src/mcp/host.ts); the command kind's pin (taken by statusOf at
  *   the approval, checked by installStatus);
  *   reapLeftovers() at boot sweeps the runs earlier processes left (src/mcp/procs.ts).
@@ -120,6 +125,8 @@ export const MCP_CRASH_WINDOW_MS = 600_000;
 export const MCP_BACKOFF_MAX_MS = 60_000;
 /** A call waits for a backoff this short (else mcp_backoff {retryInSec}). */
 export const MCP_BACKOFF_WAIT_MS = 10_000;
+/** (Stage 3.7j) A connection's errors announce a change (event: mcp) at most this often per instance. */
+export const CONN_ERROR_NOTICE_MS = 1000;
 export type CrashState = { failures: number; beforeInit: number; times: number[] };
 export type McpStep = { action: "backoff"; delayMs: number; st: CrashState } | { action: "broken"; st: CrashState };
 /**
@@ -194,6 +201,8 @@ export interface McpManager {
   effective(projectId: string): McpEffectiveServer[];
   /** Calls fn after the MCP config changed (the store's writes and outside changes; Stage 3.7f rebuilds the tools). */
   onConfigChange(fn: () => void): () => void;
+  /** The registered projects' ids (the attach's list; [] before attach): Stage 3.7j's agent syncs each once at attach. */
+  projectIds(): string[];
   /** Lists a ready instance's tools again into the cache (Stage 3.7f: a call to a tool the server no longer has). */
   refreshTools(id: string): Promise<void>;
 }
@@ -201,8 +210,11 @@ export interface McpManager {
 export type Attached = {
   store: McpStore;
   enabled: () => boolean;
-  /** `list` (the guard's project list): when absent, the store's protectedFolders(), then projects.json (Stage 3.7c, projectList). */
-  projects: { get: (id: string) => { id: string; path: string } | undefined; list?: () => readonly GuardedProject[] };
+  /**
+   * `list` (the guard's project list; the routes give the server's in-memory one with ids, Stage 3.7j): when absent, the
+   * store's protectedFolders(), then projects.json (Stage 3.7c, projectList; in-process tests).
+   */
+  projects: { get: (id: string) => { id: string; path: string } | undefined; list?: () => readonly (GuardedProject & { id?: string })[] };
 };
 
 type Inst = {
@@ -215,6 +227,15 @@ type Inst = {
   stopped?: boolean;
   /** The process ended on its own (StdioExit): calls in flight fail with mcp_exited. */
   crashed?: StdioExit;
+  /**
+   * (Stage 3.7j) The connection closed under a ready instance (an http transport past its reconnection budget, a stdio
+   * transport closed outside its exit path): the row stays in the table as "error" with the last onerror's code until
+   * the next use replaces it (a lazy reconnect, design §4.5; no crash, no backoff; the view's `closed`).
+   */
+  closed?: McpRefused;
+  /** (Stage 3.7j) onConnError's throttle: when it last announced a change, and the change it holds back meanwhile. */
+  errNoticeAt?: number;
+  errTimer?: ReturnType<typeof setTimeout>;
   readyAt?: number;
   inflight: number;
   waiters: (() => void)[];
@@ -317,8 +338,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     await import("./transports.ts");
   })().catch((e) => { loaded = undefined; o.log(`mcp: the MCP SDK could not be loaded (${maskAll(String(e?.message ?? e)).slice(0, 200)})`); throw refuse("mcp_sdk_missing", "the MCP SDK is not installed (bun install)"); }));
 
-  // ---- the projects the guards see. The attach's `list` when it gives one. Else (the routes as Stage 3.7b froze them
-  // give only `get`) the folders the routes' in-memory ProjectStore gives the store (protectedFolders(): the projects,
+  // ---- the projects the guards see. The attach's `list` when it gives one (the routes do from Stage 3.7j: the server's
+  // in-memory ProjectStore). Else the folders an in-memory ProjectStore gives the store (protectedFolders(): the projects,
   // then $PIAYN_HOME last), named from projects.json — never projects.json alone, a file a project holding $PIAYN_HOME
   // can rewrite while the server's list stays as it was. Without either (in-process tests) projects.json, and an
   // unreadable one fails closed: a project "/" that holds everything.
@@ -453,6 +474,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     onChange(fn) { changeFns.add(fn); return () => changeFns.delete(fn); },
     onToolsChanged(fn) { toolFns.add(fn); return () => toolFns.delete(fn); },
     onConfigChange(fn) { configFns.add(fn); return () => configFns.delete(fn); },
+    projectIds: () => (a?.projects.list?.() ?? []).flatMap((p) => (typeof p.id === "string" ? [p.id] : [])),
     effective(pid) {
       if (!a || !a.projects.get(pid)) return []; // (a removed project: nothing)
       const { store, enabled } = a;
@@ -618,6 +640,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     if (!client) return Promise.resolve();
     const run = (async () => {
       const r: any = await withTimeout(client.listTools(), MCP_TEST_TIMEOUT_MS, "mcp_timeout");
+      connWorks(i);
       takeList(i.id, r?.tools, client);
     })();
     i.listing = run;
@@ -640,6 +663,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       return {
         id: i.id, project: i.project, state: i.state, since: i.since, lastUsedAt: i.lastUsedAt, idleStopAt: i.idleAt, error: i.error, serverInfo: i.serverInfo,
         stale: !!s && i.state === "ready" && launchHash(s) !== i.hash, tools: cache.get(i.id)?.tools.length ?? 0,
+        ...(i.closed ? { closed: true } : {}),
       };
     });
     const now = Date.now();
@@ -701,6 +725,48 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     changed();
   }
 
+  /**
+   * (Stage 3.7j) An error the connection reported while ready: kept as the instance's error (its state stays). The
+   * server decides how many there are (the SDK reports every event of a stream that is not JSON-RPC), so the same code
+   * again only refreshes it, and a new one is announced at most once a second (event: mcp goes to every stream).
+   */
+  function onConnError(inst: Inst, e: unknown): void {
+    if (!(e instanceof McpRefused) || inst.stopped || insts.get(inst.id) !== inst || inst.state !== "ready") return;
+    const same = inst.error?.code === e.code;
+    inst.error = { code: e.code, text: maskAll(e.message).slice(0, 300), at: Date.now() };
+    if (same || inst.errTimer) return;
+    const wait = (inst.errNoticeAt ?? 0) + CONN_ERROR_NOTICE_MS - Date.now();
+    if (wait <= 0) { inst.errNoticeAt = Date.now(); changed(); return; }
+    inst.errTimer = setTimeout(() => { inst.errTimer = undefined; inst.errNoticeAt = Date.now(); changed(); }, wait);
+    (inst.errTimer as any).unref?.();
+  }
+  /** (Stage 3.7j) A call or a tools/list worked: the connection's error of a ready instance is over. */
+  function connWorks(inst: Inst): void {
+    if (inst.state !== "ready" || !inst.error || inst.closed || insts.get(inst.id) !== inst) return;
+    if (inst.errTimer) { clearTimeout(inst.errTimer); inst.errTimer = undefined; } // (this change announces it)
+    inst.error = null;
+    changed();
+  }
+  /**
+   * (Stage 3.7j) The connection of a ready instance closed without a stop (a stop, a failed start and stdio's exit path
+   * are no-ops here: stopped, not ready, or out of the table already): the row becomes "error" with the last code the
+   * connection reported (else mcp_unreachable / mcp_exited), its calls fail with it, and the next use starts a new one.
+   */
+  function onClosed(inst: Inst, kind: McpKind): void {
+    if (inst.stopped || insts.get(inst.id) !== inst || inst.state !== "ready") return;
+    if (inst.errTimer) { clearTimeout(inst.errTimer); inst.errTimer = undefined; } // (this change announces it)
+    const why = inst.error ?? { code: kind === "http" ? "mcp_unreachable" as const : "mcp_exited" as const, text: "the connection to the MCP server closed", at: Date.now() };
+    inst.closed = refuse(why.code, why.text);
+    inst.state = "error";
+    inst.error = why;
+    inst.since = Date.now();
+    clearIdle(inst);
+    inst.client = inst.proxy = inst.transport = undefined;
+    o.log(`mcp ${inst.id}: the connection closed (${why.code}); the next use connects again`);
+    if (job?.id !== inst.id) { try { pruneInstalls(mp, inst.id); } catch {} } // (no process runs it any more)
+    changed();
+  }
+
   // ---- call slots, idle stop
   function clearIdle(i: Inst) { if (i.idleTimer) clearTimeout(i.idleTimer); i.idleTimer = undefined; i.idleAt = null; }
   function scheduleIdle(i: Inst) {
@@ -745,7 +811,10 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
           try {
             gate(i.id); // the guards once more, now that the call has its slot (a refusal stops the instance)
             if (i.crashed) throw exitedError(i.crashed);
-            return await (t.callTool as any).apply(r, args);
+            if (i.closed) throw i.closed;
+            const out = await (t.callTool as any).apply(r, args);
+            connWorks(i);
+            return out;
           } catch (e) {
             if (i.crashed && !(e instanceof McpRefused)) throw exitedError(i.crashed);
             throw e;
@@ -836,6 +905,10 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
           // a server that advertises tools.listChanged: its new list into the cache (Stage 3.7f)
           listChanged: { tools: { debounceMs: 500, onChanged: (err: unknown, tools: unknown) => { if (!err && tools && insts.get(id) === inst) takeList(id, tools, client); } } },
         } as any);
+        // (Stage 3.7j) the connection's own errors (piayn's codes: http.ts maps every one, stdio.ts's kill reasons) show
+        // on the card and in event: mcp; its end outside a stop makes the row "error" and the next use connects again
+        client.onerror = (e: unknown) => onConnError(inst, e);
+        client.onclose = () => onClosed(inst, server.transport);
         inst.client = client; // before connect: a stop meanwhile closes it (the connect then fails)
         await withTimeout(client.connect(transport), server.limits.startSec * 1000, "mcp_start_timeout");
         if (inst.crashed) throw exitedError(inst.crashed); // it ended right after initialize (onExit left it to this path)
@@ -875,6 +948,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     i.stopped = true;
     i.state = "stopping";
     clearIdle(i);
+    if (i.errTimer) { clearTimeout(i.errTimer); i.errTimer = undefined; }
     const starting = i.starting;
     try { await i.client?.close(); } catch {}
     try { await i.transport?.close(); } catch {}
