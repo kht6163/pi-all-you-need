@@ -1,0 +1,122 @@
+/**
+ * MCP's host processes (Stage 3.7c, D137; docs/mcp-design.md §3.2, §3.4): the run records (data/run/mcp/runs/<nonce>.json,
+ * written before the spawn), the process-group files (data/run/pgids/mcp-<pid>, the sandbox's "pid pgid start" format:
+ * the boot reap and the 60 s prune in src/server.ts read them too), a group kill that first checks the leader is still
+ * the recorded process, and the nonce sweep: every process of this uid whose environment carries
+ * PIAYN_MCP_RUN=<nonce> (a server's descendants that left its group with setsid) is killed.
+ *
+ * reapLeftovers (boot) trusts no record: a forged run file names a nonce, and only processes that carry that nonce in
+ * their own environment (this uid) are killed. Docker containers are Stage 3.7d's.
+ * Nothing here imports src/server.ts or src/agent.ts.
+ */
+import { randomBytes } from "node:crypto";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeFileAtomic } from "../home.ts";
+import type { McpPaths } from "./host.ts";
+
+/** A run's nonce: 16 random bytes, hex. */
+export const newNonce = () => randomBytes(16).toString("hex");
+export const NONCE = /^[0-9a-f]{32}$/;
+
+export type RunRecord = { id: string; createdAt: number; pid?: number; start?: string; container?: string };
+const runFile = (mp: McpPaths, nonce: string) => join(mp.runs, `${nonce}.json`);
+/** Writes (or rewrites) a run record, 600. The first write comes before the spawn. */
+export function writeRun(mp: McpPaths, nonce: string, rec: RunRecord): void {
+  writeFileAtomic(runFile(mp, nonce), `${JSON.stringify(rec)}\n`);
+}
+export function removeRun(mp: McpPaths, nonce: string): void {
+  rmSync(runFile(mp, nonce), { force: true });
+}
+const pgidFile = (mp: McpPaths, pid: number) => join(mp.pgids, `mcp-${pid}`);
+/** data/run/pgids/mcp-<pid>: "pid pgid start" (src/sandbox.ts's format). */
+export function writePgid(mp: McpPaths, pid: number, pgid: number, start: string): void {
+  writeFileSync(pgidFile(mp, pid), `${pid} ${pgid} ${start}\n`, { mode: 0o600 });
+}
+export function removePgid(mp: McpPaths, pid: number): void {
+  rmSync(pgidFile(mp, pid), { force: true });
+}
+
+/** A process's group and start time from /proc/<pid>/stat (undefined: gone). */
+export function procStat(pid: number): { pgid: number; start: string } | undefined {
+  try {
+    const s = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
+    return { pgid: Number(f[2]), start: f[19]! };
+  } catch {
+    return undefined;
+  }
+}
+/** Whether the group's leader is still the recorded process (its pid leads the group and started when recorded). */
+export function leaderIs(pgid: number, start: string): boolean {
+  const s = procStat(pgid);
+  return !!s && s.pgid === pgid && s.start === start && pgid !== procStat(process.pid)?.pgid;
+}
+/**
+ * Signals a process group, only while its leader is the recorded process (a leader gone means the group id may be
+ * reused: then nothing is sent and the nonce sweep catches what is left). True when the signal went.
+ */
+export function killGroup(pgid: number, start: string, signal: NodeJS.Signals): boolean {
+  if (!leaderIs(pgid, start)) return false;
+  try { process.kill(-pgid, signal); return true; } catch { return false; }
+}
+
+const ENVIRON_MAX = 256 * 1024;
+/** The first ENVIRON_MAX bytes of /proc/<pid>/environ (undefined: unreadable). */
+function environ(pid: number): Buffer | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(`/proc/${pid}/environ`, "r");
+    const buf = Buffer.alloc(ENVIRON_MAX);
+    let n = 0;
+    for (let r = 1; r > 0 && n < ENVIRON_MAX; n += r) r = readSync(fd, buf, n, ENVIRON_MAX - n, null);
+    return buf.subarray(0, n);
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch {} }
+  }
+}
+/** Whether an environment block holds NAME=value as one whole entry. */
+const hasEntry = (env: Buffer, entry: Buffer): boolean => {
+  for (let i = env.indexOf(entry); i >= 0; i = env.indexOf(entry, i + 1)) if (i === 0 || env[i - 1] === 0) return true;
+  return false;
+};
+/**
+ * Kills (SIGKILL) every process of this uid (but this one) whose environment carries PIAYN_MCP_RUN=<one of nonces>,
+ * up to `passes` times (a process may fork between two reads); stops after a pass that finds none. Returns the pids.
+ */
+export function sweepByNonce(nonces: Iterable<string>, passes = 3): number[] {
+  const marks = [...new Set(nonces)].filter((n) => NONCE.test(n)).map((n) => Buffer.from(`PIAYN_MCP_RUN=${n}\0`));
+  if (!marks.length) return [];
+  const uid = process.getuid?.();
+  const killed: number[] = [];
+  for (let pass = 0; pass < passes; pass++) {
+    let found = 0;
+    let names: string[] = [];
+    try { names = readdirSync("/proc"); } catch { return killed; }
+    for (const name of names) {
+      if (!/^[0-9]+$/.test(name)) continue;
+      const pid = Number(name);
+      if (pid === process.pid) continue;
+      try { if (uid !== undefined && statSync(`/proc/${name}`).uid !== uid) continue; } catch { continue; }
+      const env = environ(pid);
+      if (!env || !marks.some((m) => hasEntry(env, m))) continue;
+      try { process.kill(pid, "SIGKILL"); found++; killed.push(pid); } catch {}
+    }
+    if (!found) break;
+  }
+  return killed;
+}
+/**
+ * Boot (src/server.ts, after the sandbox's reap; whether MCP is on or not): every run record's nonce is swept, then the
+ * records go. Returns how many processes were killed.
+ */
+export function reapRuns(mp: McpPaths): { killed: number; records: number } {
+  let names: string[] = [];
+  try { names = readdirSync(mp.runs); } catch { return { killed: 0, records: 0 }; }
+  const nonces = names.filter((n) => /^[0-9a-f]{32}\.json$/.test(n)).map((n) => n.slice(0, 32));
+  const killed = sweepByNonce(nonces).length;
+  for (const n of names) rmSync(join(mp.runs, n), { force: true });
+  return { killed, records: nonces.length };
+}

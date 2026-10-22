@@ -1,34 +1,48 @@
 /**
- * The MCP manager (Stage 3.7b skeleton, docs/mcp-design.md §3.1, §3.6): the transport kind registry, the instances
- * (one per server id: a global server's one shared process, a project server's one), the config gate in front of every
- * start, and the hooks later stages fill. Its switch `mcp` (Settings > Extensions, order 47, off by default) is
- * registered here, at the module's top level.
+ * The MCP manager (Stage 3.7b skeleton, Stage 3.7c lifecycle; docs/mcp-design.md §3.1, §3.4-§3.6): the transport kind
+ * registry, the instances (one per server id: a global server's one shared process, a project server's one), the
+ * config gate in front of every start and call, and the runtime rules. Its switch `mcp` (Settings > Extensions, order
+ * 47, off by default) is registered here, at the module's top level.
  *
  * What runs where:
- * - Transport kinds ("stdio" Stage 3.7c, "http" Stage 3.7e) register with registerTransport(kind, factory) at the top
- *   level of their own module; src/mcp/transports.ts imports those modules (one line each) and is itself loaded with a
- *   dynamic import() on the first start, with the SDK (a failed load: mcp_sdk_missing). Nothing loads the SDK at boot.
- *   A kind nobody registered answers 409 mcp_transport_missing; install and check answer 409 mcp_installer_missing
- *   until Stage 3.7d.
- * - Every start checks the config first (configStatus: the switch, the server's own switch, the files, configChanged,
- *   secrets, the approval, the host guards, the command, the install pin) and refuses with the state's code.
- * - This skeleton starts an instance plainly (the factory's transport, an SDK Client, initialize within startSec) and
- *   stops it on stop / delete / close. Idle stop, backoff, broken, concurrency caps and the stdio process rules are
- *   Stage 3.7c's; guard() and installStatus() are 3.7c / 3.7d's (here: no guard; npm, pypi and docker need an install).
- * - reapLeftovers() (boot, after the sandbox reap) is Stage 3.7c's (here: nothing).
+ * - Transport kinds ("stdio" Stage 3.7c src/mcp/stdio.ts, "http" Stage 3.7e) register with registerTransport(kind,
+ *   factory) at the top level of their own module; src/mcp/transports.ts imports those modules (one line each) and is
+ *   itself loaded with a dynamic import() on the first start, with the SDK (a failed load: mcp_sdk_missing). Nothing
+ *   loads the SDK at boot. A kind nobody registered answers 409 mcp_transport_missing; install and check answer 409
+ *   mcp_installer_missing until Stage 3.7d.
+ * - Every start and every call checks the config first (configStatus: the switch, the server's own switch, the files,
+ *   configChanged, secrets, the approval, the host guards, the command, the install pin) and refuses with the state's
+ *   code; a refused server's running instance is stopped at once (a project that now holds what MCP depends on, a
+ *   revoked approval). The stdio transport checks the guards once more right before its spawn, a call once more after
+ *   it got its slot.
+ * - Lifecycle (Stage 3.7c, §3.6): lazy start (the first call, Test or Start; nothing at boot), concurrent starts of one
+ *   id share one start, at most 16 calls in flight per instance (the rest wait), at most 8 instances running (a full
+ *   table stops the least recently used idle one, else waits 30 s, then mcp_too_many_running), idle stop after
+ *   idleMin, a crash backs off (nextMcpStep: 1, 2, 4 ... 60 s; 5 exits before initialize in a row or 8 crashes in 10
+ *   minutes: broken until a person starts it or the config changes), calls in flight at a crash fail with mcp_exited,
+ *   an instance running an older config is `stale` and replaced at its next idle use.
+ * - The host guards (§3.5): guard(server) and unsafe() (src/mcp/host.ts); the command kind's pin (taken by statusOf at
+ *   the approval, checked by installStatus);
+ *   reapLeftovers() at boot sweeps the runs earlier processes left (src/mcp/procs.ts).
+ * - The tools cache mcp/pkgs/<id>/tools.json (Stage 3.7f, src/mcp/tool-cache.ts): recorded after a start's tools/list,
+ *   Test and a list_changed refresh.
  * The store (src/mcp/config.ts McpStore) is attached by src/features/mcp.ts (the routes own every write); the manager
  * only reads it. Nothing here imports src/server.ts or src/agent.ts.
  */
 import type { Client, Transport } from "@modelcontextprotocol/client";
-import { rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { registerExtension } from "../features/extensions.ts";
+import type { GuardedProject } from "../github.ts";
+import { rotatingLog } from "../logfile.ts";
 import { maskAll } from "../mask.ts";
-import { commandMoved, configStatus, effectiveServers, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
+import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, addExtraWarnings, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
+import { AGENT_WRITABLE, agentWritable, commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
+import { reapRuns } from "./procs.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
 import type { McpEffectiveServer } from "./tools.ts";
 import {
-  MCP_ID, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
+  MCP_ID, MCP_LIMITS, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
   type McpTestResult, type McpToolView, type McpView,
 } from "./types.ts";
 
@@ -37,6 +51,30 @@ export const MCP_EXTENSION = "mcp";
 registerExtension(MCP_EXTENSION, { order: 47, default: false });
 
 export type McpKind = McpServer["transport"];
+/** How a host process ended on its own (a stop by the manager is not reported). */
+export type StdioExit = { code: number | null; signal: string | null; reason?: "mcp_message_too_large" | "mcp_protocol" };
+/** What a host transport (stdio, Stage 3.7c) needs from the manager for one instance. */
+export type HostContext = {
+  /** The server's environment the child's is built from (never passed on as is). */
+  env: Record<string, string | undefined>;
+  mp: McpPaths;
+  /** /usr/bin/setpriv (null: missing, the child is not killed with the server). */
+  setpriv: string | null;
+  /** One stdout message's cap. */
+  messageMax: number;
+  /** The registered projects' folders (a PATH entry one holds is left out). */
+  projectPaths(): string[];
+  /** The config gate and the guards again (throws the refusal): the transport's start, right before the spawn. */
+  recheck(): void;
+  /** One masked stderr line (the ring and logs/mcp/<id>.log). */
+  stderr(line: string): void;
+  /** The process ended on its own (a crash, or killed for a message too large / not JSON-RPC). */
+  exited(e: StdioExit): void;
+  /** close()'s graces: stdin end, then SIGTERM (teardown: 1 s each). */
+  grace(): { stdinMs: number; termMs: number };
+  /** Logs a line once per key. */
+  once(key: string, line: string): void;
+};
 /** What a transport factory gets: the server as saved, its project (project servers), its secret values, where to keep files. */
 export type TransportContext = {
   server: McpServer;
@@ -45,6 +83,8 @@ export type TransportContext = {
   paths: ManagerPaths;
   log: (l: string) => void;
   signal?: AbortSignal;
+  /** Stage 3.7c: the host side of one instance (the stdio kind). */
+  host?: HostContext;
 };
 /** Makes the SDK transport of one instance (Stage 3.7c: HostStdioTransport; 3.7e: StreamableHTTPClientTransport + fetch). */
 export type TransportFactory = (ctx: TransportContext) => Promise<Transport>;
@@ -57,7 +97,31 @@ export function registerTransport(kind: McpKind, factory: TransportFactory): voi
 
 export type InstanceStatus = Omit<McpInstanceView, "project"> & { id: string; project: string | null; tools: number };
 export type CachedTools = { tools: unknown[]; at: number; instructions?: string };
-export type ManagerPaths = { root: string; data: string; run: string; logs: string };
+/** server.ts passes resolvePaths()'s object: pgids and projectsFile are read from it when there (else derived). */
+export type ManagerPaths = { root: string; data: string; run: string; logs: string; pgids?: string; projectsFile?: string };
+
+// ---- crash backoff (§3.6; the shape of src/supervise.ts nextStep)
+
+export const MCP_STABLE_MS = 600_000;
+export const MCP_CRASH_WINDOW_MS = 600_000;
+export const MCP_BACKOFF_MAX_MS = 60_000;
+/** A call waits for a backoff this short (else mcp_backoff {retryInSec}). */
+export const MCP_BACKOFF_WAIT_MS = 10_000;
+export type CrashState = { failures: number; beforeInit: number; times: number[] };
+export type McpStep = { action: "backoff"; delayMs: number; st: CrashState } | { action: "broken"; st: CrashState };
+/**
+ * What follows a crash (pure: the tests drive it). Delays 1, 2, 4 ... 60 s (base 1 s); a run of 10 minutes or more
+ * starts the count again. Broken (no automatic start until a person starts it or the config changes) after 5 ends
+ * before initialize in a row, or 8 crashes within 10 minutes.
+ */
+export function nextMcpStep(st: CrashState, exit: { ranMs: number; beforeInit: boolean; at: number }, base = 1000): McpStep {
+  const times = [...st.times.filter((t) => exit.at - t < MCP_CRASH_WINDOW_MS), exit.at];
+  const beforeInit = exit.beforeInit ? st.beforeInit + 1 : 0;
+  const failures = !exit.beforeInit && exit.ranMs >= MCP_STABLE_MS ? 1 : st.failures + 1;
+  const next = { failures, beforeInit, times };
+  if (beforeInit >= 5 || times.length >= 8) return { action: "broken", st: next };
+  return { action: "backoff", delayMs: Math.min(MCP_BACKOFF_MAX_MS, base * 2 ** (failures - 1)), st: next };
+}
 
 /**
  * The interface the routes (src/features/mcp.ts) and the agent (Stage 3.7f; its tests give a fake) use. Stage 3.7c-3.7e
@@ -66,7 +130,11 @@ export type ManagerPaths = { root: string; data: string; run: string; logs: stri
 export interface McpManager {
   /** A kind for this manager only (tests; it comes before the module-level registry's). */
   registerTransport(kind: McpKind, factory: TransportFactory): void;
-  /** The running instance's client, started when needed (lazy start: the first tool call, Test or Start). */
+  /**
+   * The running instance's client, started when needed (lazy start: the first tool call, Test or Start). Its callTool
+   * takes one of the instance's call slots, checks the config again, and fails with mcp_exited when the process ended
+   * under it.
+   */
   acquire(id: string, o: { project?: string; signal?: AbortSignal; origin: McpOrigin }): Promise<Client>;
   /** The last tools/list of a server (mcp/pkgs/<id>/tools.json, Stage 3.7c/3.7f); undefined when none was taken. */
   cachedTools(id: string): CachedTools | undefined;
@@ -113,18 +181,28 @@ export interface McpManager {
 export type Attached = {
   store: McpStore;
   enabled: () => boolean;
-  projects: { get: (id: string) => { id: string; path: string } | undefined };
+  /** `list` (the guard's project list): when absent, the store's protectedFolders(), then projects.json (Stage 3.7c, projectList). */
+  projects: { get: (id: string) => { id: string; path: string } | undefined; list?: () => readonly GuardedProject[] };
 };
 
 type Inst = {
   id: string; project: string | null; state: McpInstanceState; since: number; lastUsedAt: number | null;
-  client?: Client; transport?: Transport; error: McpInstanceView["error"]; serverInfo: McpInstanceView["serverInfo"];
+  client?: Client; proxy?: Client; transport?: Transport; error: McpInstanceView["error"]; serverInfo: McpInstanceView["serverInfo"];
   hash: string; starting?: Promise<void>;
   /** A tools/list into the cache running now (Stage 3.7f). */
   listing?: Promise<void>;
   /** Set by stopInst: a start still running closes what it made and does not report ready. */
   stopped?: boolean;
+  /** The process ended on its own (StdioExit): calls in flight fail with mcp_exited. */
+  crashed?: StdioExit;
+  readyAt?: number;
+  inflight: number;
+  waiters: (() => void)[];
+  idleTimer?: ReturnType<typeof setTimeout>;
+  idleAt: number | null;
 };
+type Crash = { st: CrashState; until: number; broken: boolean; hash: string; error: NonNullable<McpInstanceView["error"]>; project: string | null };
+type Ring = { lines: string[]; bytes: number; dropped: number };
 
 const NOOP_VALIDATOR = { getValidator: () => (input: unknown) => ({ valid: true as const, data: input as any, errorMessage: undefined }) };
 const withTimeout = <T>(p: Promise<T>, ms: number, code: McpErrorCode): Promise<T> =>
@@ -132,19 +210,53 @@ const withTimeout = <T>(p: Promise<T>, ms: number, code: McpErrorCode): Promise<
     const t = setTimeout(() => rej(refuse(code, "timed out")), ms);
     p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); });
   });
+/** The codes of a start that ran a process which then failed (counted as crashes before initialize). */
+const PROCESS_FAILURES: ReadonlySet<McpErrorCode> = new Set(["mcp_exited", "mcp_start_timeout", "mcp_message_too_large", "mcp_protocol"]);
+/** The stderr ring (§3.2): 400 lines / 128 KiB; the log tail (§2.9): 40 lines / 8 KiB. */
+const RING_LINES = 400, RING_BYTES = 128 * 1024, TAIL_LINES = 40, TAIL_BYTES = 8 * 1024;
 
 /** The manager as server.ts makes it: attach() is for src/features/mcp.ts (the store is never reachable through the manager). */
 export type McpManagerImpl = McpManager & { attach(a: Attached): void };
+export type ManagerOptions = {
+  paths: ManagerPaths;
+  log: (l: string) => void;
+  /** The server's environment (runtimes, HOME, PATH; process.env by default — in-process tests pass theirs). */
+  env?: Record<string, string | undefined>;
+  /** Instances running at once (8), calls in flight per instance (16), the wait for a free place (30 s). */
+  maxRunning?: number; inflight?: number; waitRunningMs?: number;
+  /** close()'s graces (2 s / 2 s; teardown 1 s / 1 s). */
+  grace?: { stdinMs: number; termMs: number }; teardownGrace?: { stdinMs: number; termMs: number };
+  /** The first backoff (1 s). */
+  backoffBaseMs?: number;
+  /** Replaces every server's idleMin (tests). */
+  idleMs?: number;
+  /** One stdout message's cap (16 MiB). */
+  messageMax?: number;
+  /** /usr/bin/setpriv, or null (tests: as found). */
+  setpriv?: string | null;
+};
 
 /** The manager: made at boot from the paths alone (the store comes later through attach). */
-export function createMcpManager(o: { paths: ManagerPaths; log: (l: string) => void }): McpManagerImpl {
+export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   let a: Attached | undefined;
+  const env = o.env ?? process.env;
+  const mp = mcpPaths(o.paths);
+  const projectsFile = o.paths.projectsFile ?? join(o.paths.data, "projects.json");
+  const maxRunning = o.maxRunning ?? 8, perInstance = o.inflight ?? 16, waitRunningMs = o.waitRunningMs ?? 30_000;
+  const grace = o.grace ?? { stdinMs: 2000, termMs: 2000 }, teardown = o.teardownGrace ?? { stdinMs: 1000, termMs: 1000 };
+  const setpriv = o.setpriv !== undefined ? o.setpriv : existsSync(SETPRIV) ? SETPRIV : null;
+  let closingAll = false;
   const insts = new Map<string, Inst>();
+  const crashes = new Map<string, Crash>();
+  const rings = new Map<string, Ring>();
+  const logs = new Map<string, (line: string) => void>();
+  const told = new Set<string>();
   const changeFns = new Set<() => void>();
   const toolFns = new Set<(id: string) => void>();
   const configFns = new Set<() => void>();
   const cache = createToolCache({ root: o.paths.root, log: o.log }); // mcp/pkgs/<id>/tools.json (Stage 3.7f)
   const changed = () => { for (const f of changeFns) { try { f(); } catch {} } };
+  const once = (key: string, line: string) => { if (!told.has(key)) { told.add(key); o.log(line); } };
   const need = (): Attached => {
     if (!a) throw refuse("mcp_file_unusable", "MCP is not ready");
     return a;
@@ -155,6 +267,50 @@ export function createMcpManager(o: { paths: ManagerPaths; log: (l: string) => v
     await import("@modelcontextprotocol/client");
     await import("./transports.ts");
   })().catch((e) => { loaded = undefined; o.log(`mcp: the MCP SDK could not be loaded (${maskAll(String(e?.message ?? e)).slice(0, 200)})`); throw refuse("mcp_sdk_missing", "the MCP SDK is not installed (bun install)"); }));
+
+  // ---- the projects the guards see. The attach's `list` when it gives one. Else (the routes as Stage 3.7b froze them
+  // give only `get`) the folders the routes' in-memory ProjectStore gives the store (protectedFolders(): the projects,
+  // then $PIAYN_HOME last), named from projects.json — never projects.json alone, a file a project holding $PIAYN_HOME
+  // can rewrite while the server's list stays as it was. Without either (in-process tests) projects.json, and an
+  // unreadable one fails closed: a project "/" that holds everything.
+  let filed: { key: string; list: GuardedProject[]; unreadable: boolean } | undefined;
+  const fromFile = () => {
+    let key = "none";
+    try { const s = statSync(projectsFile); key = `${s.ino}:${s.size}:${s.mtimeMs}`; } catch {}
+    if (filed?.key !== key) filed = { key, ...(key === "none" ? { list: [], unreadable: false } : projectsFromFile(projectsFile)) };
+    return filed;
+  };
+  const UNREADABLE: GuardedProject = { path: "/", name: "the project list (unreadable)" };
+  const projectList = (): readonly GuardedProject[] => {
+    const given = a?.projects.list;
+    if (given) return given();
+    const f = fromFile();
+    const all = a?.store.protectedFolders?.();
+    if (!all?.length || all[all.length - 1] !== o.paths.root) return f.unreadable ? [UNREADABLE] : f.list;
+    const mem = all.slice(0, -1);
+    const named = new Map(f.list.map((p) => [p.path, p.name] as const));
+    return [...mem.map((path) => ({ path, name: named.get(path) ?? "" })), ...f.list.filter((p) => !mem.includes(p.path))];
+  };
+  const guardInput = () => ({ home: o.paths.root, env, uid: process.getuid?.(), projects: projectList(), mp });
+  const projectPathOf = (s: McpServer) => (s.scope === "project" && s.projectId ? a?.projects.get(s.projectId)?.path ?? null : null);
+  // agent_writable_file (§3.5.2) joins McpView.warnings and the approve notes through config.ts's hook
+  const unhook = addExtraWarnings((s) => (s.transport === "stdio" && agentWritable(s, projectPathOf(s), projectList().map((p) => p.path), { env, mp }) ? [AGENT_WRITABLE] : []));
+
+  // ---- stderr ring and log
+  const ringOf = (id: string) => { let r = rings.get(id); if (!r) rings.set(id, (r = { lines: [], bytes: 0, dropped: 0 })); return r; };
+  const pushStderr = (id: string, line: string) => {
+    const r = ringOf(id);
+    r.lines.push(line);
+    r.bytes += line.length + 1;
+    while (r.lines.length > RING_LINES || r.bytes > RING_BYTES) { r.bytes -= r.lines.shift()!.length + 1; r.dropped++; }
+    if (!MCP_ID.test(id)) return;
+    let w = logs.get(id);
+    if (!w) {
+      try { mkdirSync(mp.logs, { recursive: true, mode: 0o700 }); } catch {}
+      logs.set(id, (w = rotatingLog(join(mp.logs, `${id}.log`), { maxBytes: 1024 * 1024, keep: 1 })));
+    }
+    w(`${new Date().toISOString()} ${line}`);
+  };
 
   const own = new Map<McpKind, TransportFactory>();
   const self: McpManagerImpl = {
@@ -169,23 +325,60 @@ export function createMcpManager(o: { paths: ManagerPaths; log: (l: string) => v
       if (own.has(kind)) throw new Error(`mcp transport ${kind} registered twice on this manager`);
       own.set(kind, factory);
     },
-    guard: () => null,
-    installStatus: (s) => (s.stdio && s.stdio.launch.kind !== "command" ? "needs_install" : null),
-    unsafe: () => undefined,
+    guard(s) {
+      const g = guardInput();
+      const u = mcpUnsafe(s.transport === "stdio" ? s : null, g, projectPathOf(s));
+      if (u) {
+        once(`unsafe:${s.id}:${u.project}:${u.what}`, `mcp ${s.id}: not run while project "${u.project}" holds ${u.what} (remove that project, then check the server in Settings > MCP)`);
+        return { config: "unsafe_project", params: u };
+      }
+      if (s.transport === "stdio") {
+        const index = unsafeArg(s, projectPathOf(s), g);
+        if (index !== null) return { config: "unsafe_arg", params: { index } };
+      }
+      return null;
+    },
+    installStatus(s) {
+      if (!s.stdio) return null;
+      if (s.stdio.launch.kind === "command") return commandPin(s, mp, projectPathOf(s));
+      return "needs_install"; // npm, pypi, docker: Stage 3.7d
+    },
+    unsafe: () => mcpUnsafe(null, guardInput()),
     statusOf(server) {
       const { store, enabled } = need();
+      // the command pin is taken at the approval (the approve route's answer reads this status), whatever the switches,
+      // the server's own switch or the guards say; installStatus below checks it
+      if (server.stdio?.launch.kind === "command" && isApproved(server)) { try { commandPin(server, mp, projectPathOf(server)); } catch {} }
       return configStatus(server, {
         switchOn: enabled(), fileUnusable: !!store.problem, configChanged: !!store.configChanged,
         missing: (s) => store.missing(s), guard: (s) => self.guard(s), moved: commandMoved, install: (s) => self.installStatus(s),
       });
     },
-    installView: (s) => ({ state: s.stdio && s.stdio.launch.kind !== "command" ? "needed" : "none", version: null, digest12: null, at: null, error: null, check: null }),
+    installView(s) {
+      if (s.stdio?.launch.kind === "command") {
+        const r = readInstall(mp, s.id);
+        const pinned = isApproved(s) && commandPinned(s, r);
+        return { state: pinned ? "installed" : "none", version: null, digest12: pinned && typeof r!.sha256 === "string" ? r!.sha256.slice(0, 12) : null, at: pinned && typeof r!.at === "number" ? r!.at : null, error: null, check: null };
+      }
+      return { state: s.stdio ? "needed" : "none", version: null, digest12: null, at: null, error: null, check: null };
+    },
     toolsView: (id) => { const s = a?.store.get(id); return s ? cache.view(s) : { list: [], at: null }; },
-    instancesOf: (id) => [...insts.values()].filter((i) => i.id === id).map(viewOf),
+    instancesOf: (id) => views().filter((v) => v.id === id).map(({ id: _id, tools: _t, ...v }) => v),
     ackTools: async (id, names) => { cache.ack(id, names, a?.store.get(id)?.name); changed(); },
-    logTail: () => ({ stderr: [], install: "" }),
+    logTail(id) {
+      const r = rings.get(id);
+      const out: string[] = [];
+      let bytes = 0;
+      for (let i = (r?.lines.length ?? 0) - 1; i >= 0 && out.length < TAIL_LINES; i--) {
+        const l = r!.lines[i]!;
+        if (bytes + l.length + 1 > TAIL_BYTES) break;
+        out.unshift(l);
+        bytes += l.length + 1;
+      }
+      return { stderr: out, install: "" };
+    },
     cachedTools: (id) => cache.get(id),
-    status: () => [...insts.values()].map((i) => ({ ...viewOf(i), id: i.id, tools: cache.get(i.id)?.tools.length ?? 0 })),
+    status: () => views(),
     onChange(fn) { changeFns.add(fn); return () => changeFns.delete(fn); },
     onToolsChanged(fn) { toolFns.add(fn); return () => toolFns.delete(fn); },
     onConfigChange(fn) { configFns.add(fn); return () => configFns.delete(fn); },
@@ -196,37 +389,48 @@ export function createMcpManager(o: { paths: ManagerPaths; log: (l: string) => v
     },
     async refreshTools(id) { const i = insts.get(id); if (i?.state === "ready" && i.client) await listInst(i); },
 
-    async start(id) { await startInst(id); },
+    async start(id) { await startInst(id, true); },
     async acquire(id) {
-      const i = await startInst(id);
+      const i = await startInst(id, false);
       i.lastUsedAt = Date.now();
-      return i.client!;
+      return i.proxy ?? i.client!;
     },
     async test(id) {
       const t0 = Date.now();
-      const i = await startInst(id);
+      const i = await startInst(id, true);
       const s = need().store.get(id)!;
       await (i.listing ?? listInst(i, true)); // the list into the cache (Stage 3.7f): the first one is the acked one
       const tools: McpToolView[] = cache.view(s).list;
+      i.lastUsedAt = Date.now();
+      scheduleIdle(i);
       return { ok: true, serverInfo: i.serverInfo, tools, ms: Date.now() - t0 };
     },
-    async stop(id) { await stopInst(id); },
-    async restart(id) { await stopInst(id); await startInst(id); },
+    async stop(id) { await stopInst(id); crashes.delete(id); changed(); },
+    async restart(id) { await stopInst(id); await startInst(id, true); },
     async stopProject(pid) {
       const ids = [...insts.values()].filter((i) => i.project === pid).map((i) => i.id);
       await Promise.all(ids.map(stopInst));
+      for (const [id, c] of crashes) if (c.project === pid) crashes.delete(id);
     },
     install: async () => { throw refuse("mcp_installer_missing", "installing is not available in this build"); },
     check: async () => { throw refuse("mcp_installer_missing", "checking for updates is not available in this build"); },
     async close() {
+      closingAll = true;
       await Promise.race([Promise.all([...insts.keys()].map(stopInst)), Bun.sleep(4000)]);
+      unhook();
       a?.store.close?.();
     },
-    reapLeftovers() {},
+    reapLeftovers() {
+      const r = reapRuns(mp);
+      if (r.records) o.log(`mcp: ${r.records} run record(s) left by an earlier process: ${r.killed} process(es) stopped`);
+    },
     async forget(id) {
       await stopInst(id);
+      crashes.delete(id);
+      rings.delete(id);
+      logs.delete(id);
       if (!MCP_ID.test(id)) return;
-      for (const p of [join(o.paths.root, "mcp", "pkgs", id), join(o.paths.run, "mcp", "cwd", id), join(o.paths.logs, "mcp", `${id}.log`)]) rmSync(p, { recursive: true, force: true });
+      for (const p of [join(mp.pkgs, id), join(mp.cwds, id), join(mp.logs, `${id}.log`), join(mp.logs, `${id}.log.1`)]) rmSync(p, { recursive: true, force: true });
       cache.forget(id);
     },
   };
@@ -252,68 +456,221 @@ export function createMcpManager(o: { paths: ManagerPaths; log: (l: string) => v
     if (!s) return;
     const d = cache.record(id, s.name, tools, client?.getInstructions?.());
     if (d.first || d.added.length || d.changed.length || d.removed.length) for (const f of toolFns) { try { f(id); } catch {} }
+    changed();
   }
-  function viewOf(i: Inst): McpInstanceView {
-    return { project: i.project, state: i.state, since: i.since, lastUsedAt: i.lastUsedAt, idleStopAt: null, error: i.error, serverInfo: i.serverInfo, stale: false };
+
+  /** Every instance and every backoff / broken server without one, as the view and SSE show them. */
+  function views(): InstanceStatus[] {
+    const store = a?.store;
+    const out: InstanceStatus[] = [...insts.values()].map((i) => {
+      const s = store?.get(i.id);
+      return {
+        id: i.id, project: i.project, state: i.state, since: i.since, lastUsedAt: i.lastUsedAt, idleStopAt: i.idleAt, error: i.error, serverInfo: i.serverInfo,
+        stale: !!s && i.state === "ready" && launchHash(s) !== i.hash, tools: cache.get(i.id)?.tools.length ?? 0,
+      };
+    });
+    const now = Date.now();
+    for (const [id, c] of crashes) {
+      if (insts.has(id)) continue;
+      const backoff = !c.broken && c.until > now;
+      if (!backoff && !c.broken) continue;
+      out.push({
+        id, project: c.project, state: c.broken ? "broken" : "backoff", since: c.error.at, lastUsedAt: null, idleStopAt: null, error: c.error,
+        ...(backoff ? { retryInSec: Math.max(1, Math.ceil((c.until - now) / 1000)) } : {}), serverInfo: null, stale: false, tools: cache.get(id)?.tools.length ?? 0,
+      });
+    }
+    return out;
   }
-  /** The config gate (the state's refusal) for a server as stored now. */
+  /** The config gate (the state's refusal) for a server as stored now; a refused server's running instance stops. */
   function gate(id: string): McpServer {
     const { store } = need();
     store.check();
     const server = store.get(id);
     if (!server) throw refuse("no_such_mcp", "no such MCP server");
     const r = statusRefusal(self.statusOf(server));
-    if (r) throw r;
+    if (r) {
+      if (insts.has(id)) { o.log(`mcp ${id}: stopped (${r.code})`); void stopInst(id); }
+      throw r;
+    }
     return server;
   }
+  const exitedError = (e: StdioExit) => refuse(e.reason ?? "mcp_exited", e.reason ? "the MCP server was stopped" : `the MCP server exited (${e.signal ? `signal ${e.signal}` : `code ${e.code}`})`, e.reason ? undefined : e.signal ? { signal: e.signal } : { code: e.code });
+  /** A crash (an end on its own, or a failed start of a spawned server): backoff or broken, from nextMcpStep. */
+  function recordCrash(inst: Inst, err: McpRefused, beforeInit: boolean): void {
+    const now = Date.now();
+    const prev = crashes.get(inst.id);
+    const step = nextMcpStep(prev?.st ?? { failures: 0, beforeInit: 0, times: [] }, { ranMs: inst.readyAt ? now - inst.readyAt : 0, beforeInit, at: now }, o.backoffBaseMs ?? 1000);
+    const error = { code: err.code, text: maskAll(err.message).slice(0, 300), at: now };
+    crashes.set(inst.id, { st: step.st, until: step.action === "backoff" ? now + step.delayMs : now, broken: step.action === "broken", hash: inst.hash, error, project: inst.project });
+    o.log(`mcp ${inst.id}: ${err.code}${step.action === "broken" ? ": broken (no automatic start until it is started in Settings > MCP or its config changes)" : `: next start in ${Math.ceil(step.delayMs / 1000)} s`}`);
+  }
+  function onExit(inst: Inst, e: StdioExit): void {
+    if (inst.stopped || insts.get(inst.id) !== inst) return;
+    inst.crashed = e;
+    if (inst.state === "starting") return; // the start's own failure path records it
+    insts.delete(inst.id);
+    clearIdle(inst);
+    inst.state = "error";
+    inst.error = { code: e.reason ?? "mcp_exited", text: exitedError(e).message, at: Date.now() };
+    recordCrash(inst, exitedError(e), false);
+    changed();
+  }
+
+  // ---- call slots, idle stop
+  function clearIdle(i: Inst) { if (i.idleTimer) clearTimeout(i.idleTimer); i.idleTimer = undefined; i.idleAt = null; }
+  function scheduleIdle(i: Inst) {
+    clearIdle(i);
+    if (i.inflight > 0 || i.state !== "ready" || closingAll) return;
+    const s = a?.store.get(i.id);
+    const ms = o.idleMs ?? (s ? s.limits.idleMin * 60_000 : 0);
+    if (ms <= 0) return;
+    i.idleAt = Date.now() + ms;
+    i.idleTimer = setTimeout(() => {
+      if (insts.get(i.id) !== i || i.inflight > 0 || i.state !== "ready") return;
+      o.log(`mcp ${i.id}: stopped (idle)`);
+      void stopInst(i.id).then(changed);
+    }, ms);
+    (i.idleTimer as any).unref?.();
+  }
+  async function takeSlot(i: Inst, signal?: AbortSignal): Promise<void> {
+    while (i.inflight >= perInstance) {
+      await new Promise<void>((resolve, reject) => {
+        const go = () => { signal?.removeEventListener("abort", stop); resolve(); };
+        const stop = () => { const k = i.waiters.indexOf(go); if (k >= 0) i.waiters.splice(k, 1); reject(signal!.reason ?? new Error("aborted")); };
+        i.waiters.push(go);
+        signal?.addEventListener("abort", stop, { once: true });
+      });
+    }
+    i.inflight++;
+    clearIdle(i);
+  }
+  function giveSlot(i: Inst): void {
+    i.inflight--;
+    i.lastUsedAt = Date.now();
+    i.waiters.shift()?.();
+    if (i.inflight === 0) scheduleIdle(i);
+  }
+  /** The client the agent gets: callTool takes a slot, checks the config again, and maps a crash to mcp_exited. */
+  function wrap(i: Inst, client: Client): Client {
+    return new Proxy(client, {
+      get(t, p, r) {
+        if (p !== "callTool") return Reflect.get(t, p, r);
+        return async (...args: any[]) => {
+          await takeSlot(i, args[1]?.signal);
+          try {
+            gate(i.id); // the guards once more, now that the call has its slot (a refusal stops the instance)
+            if (i.crashed) throw exitedError(i.crashed);
+            return await (t.callTool as any).apply(r, args);
+          } catch (e) {
+            if (i.crashed && !(e instanceof McpRefused)) throw exitedError(i.crashed);
+            throw e;
+          } finally { giveSlot(i); }
+        };
+      },
+    });
+  }
+
   /**
    * Starts an instance or joins the one running or starting (§3.6: concurrent starts of one id share one start). After
    * the SDK's load (the only await before the instance is in the map) the gate and the map are read again, so two starts
-   * that both passed the first check make one transport.
+   * that both passed the first check make one transport. `person`: Start, Test or Restart (a broken server or a backoff
+   * starts again); a call (acquire) waits for a short backoff and is refused during a long one or while broken.
    */
-  async function startInst(id: string): Promise<Inst> {
+  async function startInst(id: string, person: boolean): Promise<Inst> {
     gate(id);
     await load();
-    const server = gate(id);
-    const cur = insts.get(id);
-    if (cur?.state === "ready" && cur.client) return cur;
-    if (cur?.starting) { await cur.starting; return startInst(id); }
+    let waitedSince = 0;
+    let server: McpServer;
+    for (;;) {
+      server = gate(id);
+      const hash = launchHash(server);
+      const cur = insts.get(id);
+      if (cur?.state === "ready" && cur.client) {
+        if (cur.hash === hash || cur.inflight > 0) return cur;
+        o.log(`mcp ${id}: restarted with its new config`);
+        await stopInst(id); // stale and idle: the next use starts the new config
+        continue;
+      }
+      if (cur?.starting) { await cur.starting; continue; }
+      const c = crashes.get(id);
+      if (c && (person || c.hash !== hash)) crashes.delete(id);
+      else if (c?.broken) throw refuse("mcp_broken", "the MCP server keeps failing; start it again in Settings > MCP");
+      else if (c && c.until > Date.now()) {
+        const left = c.until - Date.now();
+        if (left > MCP_BACKOFF_WAIT_MS) throw refuse("mcp_backoff", `the MCP server crashed; it can start again in ${Math.ceil(left / 1000)} s`, { retryInSec: Math.ceil(left / 1000) });
+        await Bun.sleep(left);
+        continue;
+      }
+      const running = [...insts.values()].filter((i) => i.id !== id && (i.state === "ready" || i.state === "starting"));
+      if (running.length >= maxRunning) {
+        const lru = running.filter((i) => i.state === "ready" && i.inflight === 0).sort((x, y) => (x.lastUsedAt ?? x.since) - (y.lastUsedAt ?? y.since))[0];
+        if (lru) { o.log(`mcp ${lru.id}: stopped (${maxRunning} servers running; it was the least recently used idle one)`); await stopInst(lru.id); continue; }
+        waitedSince ||= Date.now();
+        if (Date.now() - waitedSince >= waitRunningMs) throw refuse("mcp_too_many_running", `${maxRunning} MCP servers are running and busy`);
+        await Bun.sleep(50);
+        continue;
+      }
+      break;
+    }
     const factory = own.get(server.transport) ?? kinds.get(server.transport);
     if (!factory) throw refuse("mcp_transport_missing", `the ${server.transport} transport is not available in this build`);
     const { store, projects } = need();
     const project = server.scope === "project" ? projects.get(server.projectId!) ?? null : null;
-    const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: "" };
+    const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: launchHash(server), inflight: 0, waiters: [], idleAt: null };
     insts.set(id, inst);
     changed();
     const stoppedMeanwhile = () => refuse("mcp_spawn_failed", "the MCP server was stopped while it started");
+    const host: HostContext = {
+      env, mp, setpriv, messageMax: o.messageMax ?? MCP_LIMITS.stdioMessageBytes,
+      projectPaths: () => projectList().map((p) => p.path),
+      recheck: () => {
+        store.check();
+        const s = store.get(id);
+        if (!s) throw refuse("no_such_mcp", "no such MCP server");
+        const r = statusRefusal(self.statusOf(s));
+        if (r) throw r;
+      },
+      stderr: (line) => pushStderr(id, line),
+      exited: (e) => onExit(inst, e),
+      grace: () => (closingAll ? teardown : grace),
+      once,
+    };
+    let spawned = false;
     inst.starting = (async () => {
       try {
         const { Client: ClientCtor } = await import("@modelcontextprotocol/client");
-        const transport = await factory({ server, project, secrets: store.secretValues(id), paths: o.paths, log: o.log });
+        const transport = await factory({ server, project, secrets: store.secretValues(id), paths: o.paths, log: o.log, host });
         inst.transport = transport;
+        spawned = true;
         if (inst.stopped) throw stoppedMeanwhile();
         const client = new ClientCtor({ name: "piayn", version: "1" }, {
           capabilities: {}, jsonSchemaValidator: NOOP_VALIDATOR as any,
           // a server that advertises tools.listChanged: its new list into the cache (Stage 3.7f)
           listChanged: { tools: { debounceMs: 500, onChanged: (err: unknown, tools: unknown) => { if (!err && tools && insts.get(id) === inst) takeList(id, tools, client); } } },
-        });
+        } as any);
         inst.client = client; // before connect: a stop meanwhile closes it (the connect then fails)
         await withTimeout(client.connect(transport), server.limits.startSec * 1000, "mcp_start_timeout");
+        if (inst.crashed) throw exitedError(inst.crashed); // it ended right after initialize (onExit left it to this path)
         if (inst.stopped || insts.get(id) !== inst) throw stoppedMeanwhile();
         const info: any = client.getServerVersion?.() ?? null;
         inst.serverInfo = info ? { name: maskAll(String(info.name ?? "")).slice(0, 100), version: maskAll(String(info.version ?? "")).slice(0, 50), protocol: "" } : null;
+        inst.proxy = wrap(inst, client);
         inst.state = "ready";
-        inst.since = Date.now();
-        void listInst(inst); // the tools into the cache (Stage 3.7f)
+        inst.since = inst.readyAt = Date.now();
+        scheduleIdle(inst);
+        void listInst(inst); // the tools into the cache (Stage 3.7f; a call does not wait for it)
       } catch (e: any) {
-        const err = inst.stopped ? stoppedMeanwhile() : e;
-        const code: McpErrorCode = err instanceof McpRefused ? err.code : "mcp_spawn_failed";
+        const err: McpRefused = inst.stopped ? stoppedMeanwhile() : inst.crashed ? exitedError(inst.crashed) : e instanceof McpRefused ? e : refuse("mcp_spawn_failed", String(e?.message ?? e));
         inst.state = "error";
-        inst.error = { code, text: maskAll(String(err?.message ?? err)).slice(0, 300), at: Date.now() };
+        inst.error = { code: err.code, text: maskAll(String(err.message)).slice(0, 300), at: Date.now() };
         try { await inst.client?.close(); } catch {}
         try { await inst.transport?.close(); } catch {}
         inst.client = undefined;
-        throw err instanceof McpRefused ? err : refuse(code, "the MCP server did not start");
+        // a server that ran and did not come up counts as a crash before initialize (backoff, then broken); a refusal
+        // before the spawn (the guards again, a missing program) is the config's, not a crash
+        const ran = spawned && !inst.stopped && (!(e instanceof McpRefused) || !!inst.crashed || PROCESS_FAILURES.has(err.code));
+        if (ran) { recordCrash(inst, err, true); if (insts.get(id) === inst) insts.delete(id); }
+        throw e instanceof McpRefused || inst.stopped || inst.crashed ? err : refuse("mcp_spawn_failed", "the MCP server did not start");
       } finally {
         inst.starting = undefined;
         changed();
@@ -329,6 +686,7 @@ export function createMcpManager(o: { paths: ManagerPaths; log: (l: string) => v
     insts.delete(id);
     i.stopped = true;
     i.state = "stopping";
+    clearIdle(i);
     const starting = i.starting;
     try { await i.client?.close(); } catch {}
     try { await i.transport?.close(); } catch {}

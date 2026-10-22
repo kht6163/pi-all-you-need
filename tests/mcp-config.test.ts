@@ -6,7 +6,8 @@
 // mcp.json, fail closed on a broken or newer file, one bad entry dropped with one .bak, no secrets backup, project
 // cleanup and sweep, configChanged and its ack clearing every approval, the server's own approval not counted), and the
 // manager skeleton (src/mcp/manager.ts: the config gate before the transport kind; a kind given to the manager starts,
-// tests, stops; on the SDK's InMemoryTransport). No server, no network, no spawned process. Run:
+// tests, stops; on the SDK's InMemoryTransport; Stage 3.7c: the host stdio kind starts the fake server once). No server,
+// no network. Run:
 //   bun test tests/mcp-config.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -519,7 +520,9 @@ describe("the manager skeleton (src/mcp/manager.ts)", () => {
     st.replace({ ...st.get(server.id)!, enabled: true });
     expect(await run(() => m.start(server.id))).toBe("mcp_needs_approval");
     st.setApproval(server.id, launchHash(st.get(server.id)!));
-    expect(await run(() => m.start(server.id))).toBe("mcp_transport_missing"); // no stdio kind in this build
+    // Stage 3.7c: the host stdio kind (src/mcp/stdio.ts) runs the command (the fake server); stopped again for the kind below
+    expect(await run(() => m.start(server.id))).toBe("ok");
+    await m.stop(server.id);
     expect(await run(() => m.install(server.id))).toBe("mcp_installer_missing");
     // a kind for this manager only: the fake on the SDK's InMemoryTransport
     const fakes: Awaited<ReturnType<typeof linkedFake>>[] = [];

@@ -1,6 +1,6 @@
-// MCP routes (Stage 3.7b, D134-D136; docs/mcp-design.md §2.9, §7.3): /api/mcp on a real server (startServer; no MCP
-// process is spawned and nothing reaches the network: no transport kind is registered in this stage, the runtimes are
-// NO_MCP's missing paths). The switch (off by default); create / edit (rev, immutable fields) / delete (secrets and files
+// MCP routes (Stage 3.7b, D134-D136; docs/mcp-design.md §2.9, §7.3): /api/mcp on a real server (startServer; nothing
+// reaches the network and the runtimes are NO_MCP's missing paths; the only MCP process is the fake stdio server one
+// command server runs from Stage 3.7c on). The switch (off by default); create / edit (rev, immutable fields) / delete (secrets and files
 // gone); the secret rules (a value sets, absent keeps, null clears) and the origin binding; the confirm-dialog approval
 // in auth off and auth token (spec = the hash's input, stale hash 409, recorded in mcp.json without configChanged, an
 // edit needs it again, revoke); install / test / check gates; an outside change and its ack (both modes; every approval
@@ -154,12 +154,18 @@ describe("auth off", () => {
     r = await c.post(`/api/mcp/${n.id}/update`, { version: "0.0.2" });
     expect([r.status, r.j.server.launch.version, r.j.server.approval.state, diskServer(n.id).install.seq]).toEqual([200, "0.0.2", "needed", 1]);
     expect((await c.post(`/api/mcp/${n.id}/trust`, {})).j.code).toBe("bad_mcp"); // trust is for command servers
-    // a command server: approved and on, the stdio transport is not in this build
+    // a command server, approved and on: Stage 3.7c runs it on the host (the fake server) — Test lists its tools, Start,
+    // Restart and Stop answer its instance
     const s = await create(fake("cmdsrv"));
     await c.post(`/api/mcp/${s.id}/enable`, { on: true });
     expect((await c.post(`/api/mcp/${s.id}/test`, {})).j.code).toBe("mcp_needs_approval");
     await approveForTest(srv.base, s.id);
-    for (const v of ["test", "start", "restart"]) expect([v, (await c.post(`/api/mcp/${s.id}/${v}`, {})).j.code]).toEqual([v, "mcp_transport_missing"]);
+    const t = await c.post(`/api/mcp/${s.id}/test`, {});
+    expect([t.status, t.j.ok, t.j.serverInfo?.name, t.j.tools.map((x: any) => x.original)]).toEqual([200, true, "fake-mcp", expect.arrayContaining(["echo", "env_has"])]);
+    for (const v of ["start", "restart"]) {
+      const r2 = await c.post(`/api/mcp/${s.id}/${v}`, {});
+      expect([v, r2.status, r2.j.instances.map((i: any) => i.state)]).toEqual([v, 200, ["ready"]]);
+    }
     expect((await c.post(`/api/mcp/${s.id}/stop`, {})).j).toEqual({ ok: true, instances: [] });
     expect((await c.post(`/api/mcp/${s.id}/reinstall`, {})).j.code).toBe("bad_mcp");
     r = await c.post(`/api/mcp/${s.id}/trust`, {});

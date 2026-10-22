@@ -806,8 +806,16 @@ export function applySecrets(server: McpServer, patch: SecretPatch, ctx: Validat
 
 // ---- warnings (§2.9 McpView.warnings; agent_writable_file comes with Stage 3.7c's argument guard)
 
+/** Stage 3.7c: warnings that need the project list (agent_writable_file), given by the manager (each live one's). */
+const extraWarnings = new Set<(s: McpServer) => McpWarning[]>();
+/** Adds warnings warningsOf gives (the manager, on creation; the union of every live manager's); returns the removal. */
+export function addExtraWarnings(fn: (s: McpServer) => McpWarning[]): () => void {
+  extraWarnings.add(fn);
+  return () => { extraWarnings.delete(fn); };
+}
 export function warningsOf(s: McpServer): McpWarning[] {
   const out = new Set<McpWarning>();
+  for (const f of extraWarnings) { try { for (const w of f(s)) out.add(w); } catch {} }
   const l = s.stdio?.launch;
   if (l?.kind === "docker") {
     const f = l.flags;
@@ -1129,6 +1137,12 @@ export class McpStore {
     for (const [pid, p] of Object.entries(doc.projects)) if (!p.disabledGlobals.length) delete doc.projects[pid];
     this.commit(doc, sec);
   }
+  /**
+   * protectedPaths() as the store was given it (src/features/mcp.ts: the registered projects' folders from the routes'
+   * in-memory ProjectStore, then $PIAYN_HOME), or undefined without it. Stage 3.7c: the manager's host guards read the
+   * projects from it while its attach has no `list` (projects.json is a file a project holding $PIAYN_HOME can write).
+   */
+  protectedFolders(): readonly string[] | undefined { return this.o.protectedPaths?.(); }
   /** The approval record: the hash the confirm dialog showed, or null to revoke (revoking is allowed while a change waits). */
   setApproval(id: string, hash: string | null): McpServer {
     const s = this.get(id);

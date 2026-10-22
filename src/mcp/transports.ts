@@ -4,4 +4,4 @@
  * loads this module with a dynamic import() on the first start (with the SDK), so nothing here runs at boot.
  * Stage 3.7c adds "./stdio.ts" (host stdio), Stage 3.7e "./http.ts" (Streamable HTTP).
  */
-export {};
+import "./stdio.ts";

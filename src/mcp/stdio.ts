@@ -1,0 +1,274 @@
+/**
+ * The host stdio transport (Stage 3.7c, D137; docs/mcp-design.md §3.2, §3.3, §3.6): piayn's own SDK Transport for a stdio
+ * MCP server run on the host with the user's rights (the user-accepted exception to "the sandbox runs everything",
+ * D133). Registered as the "stdio" kind at this module's top level; src/mcp/transports.ts imports this module on the
+ * manager's first start (with the SDK: nothing here loads at boot).
+ *
+ * - start(): the run record (data/run/mcp/runs/<nonce>.json) before the spawn; `setpriv --pdeathsig KILL --` in front
+ *   of the argv (the server dying kills the leader; without setpriv: logged once, the boot reap takes over), detached
+ *   (its own session and group: pgid = pid), stdin/stdout/stderr piped; then the pgid file (data/run/pgids/mcp-<pid>)
+ *   and the record's pid and start time.
+ * - stdout: newline-delimited JSON-RPC (LineSplitter: O(n), "\r" stripped, a line or an unfinished buffer over the cap
+ *   is mcp_message_too_large and kills it); a non-JSON line is dropped and counted (the first 20, masked, go to the
+ *   stderr ring as "stdout(non-JSON): ..."); JSON that is not JSON-RPC is reported (mcp_protocol) and 50 in a row kill it.
+ * - stderr: always read; each line masked (maskAll) first, then cut to 2000 characters, to the manager's ring and the
+ *   server's log (logs/mcp/<id>.log). Nothing keeps the raw text.
+ * - send(): one serialized message of at most 4 MiB, written and flushed.
+ * - close() (and the process ending on its own): stdin closed and a grace; SIGTERM to the group (its leader checked
+ *   against the recorded start time) and a grace; SIGKILL to it; the nonce sweep (setsid'd descendants); the pgid file
+ *   and the run record removed; onclose once.
+ * Nothing here imports src/server.ts or src/agent.ts.
+ */
+import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
+import { existsSync } from "node:fs";
+import { containsKnownSecret, maskAll, maskCutTail } from "../mask.ts";
+import { refuse } from "./config.ts";
+import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, SETPRIV, substitute, type McpPaths } from "./host.ts";
+import { registerTransport, type HostContext, type StdioExit } from "./manager.ts";
+import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
+import { MCP_LIMITS, type McpServer } from "./types.ts";
+
+const sdk = await import("@modelcontextprotocol/client");
+
+/** One sent message's cap (§3.2 send). */
+export const SEND_MAX = 4 * 1024 * 1024;
+/** A stderr line kept before masking (the rest of a longer line is dropped) and after (§3.2: masked first, then cut). */
+const STDERR_LINE_RAW = 8192, STDERR_LINE = 2000;
+/** Non-JSON stdout lines shown in the ring, and JSON lines in a row that are not JSON-RPC before the server is killed. */
+const JUNK_SHOWN = 20, PROTOCOL_KILL = 50;
+
+/** Thrown by LineSplitter.push when a line (or an unfinished buffer) passes the cap; the buffer is dropped. */
+export class LineTooLong extends Error {}
+/**
+ * Newline-delimited lines from byte chunks, O(n): only a new chunk is scanned for "\n"; an unfinished line waits as a
+ * list of chunks and is joined once, when its "\n" comes. "\r" before the "\n" is dropped. A line or an unfinished
+ * buffer over `max` bytes throws LineTooLong (the buffer is dropped).
+ */
+export class LineSplitter {
+  private parts: Uint8Array[] = [];
+  private size = 0;
+  private dec = new TextDecoder();
+  constructor(private max: number) {}
+  get pending(): number { return this.size; }
+  push(chunk: Uint8Array): string[] {
+    const out: string[] = [];
+    let at = 0;
+    for (let nl = chunk.indexOf(10, at); nl >= 0; nl = chunk.indexOf(10, at)) {
+      const n = nl - at;
+      if (this.size + n > this.max) { this.parts = []; this.size = 0; throw new LineTooLong(`a line over ${this.max} bytes`); }
+      let line: Uint8Array = chunk.subarray(at, nl);
+      if (this.parts.length) { this.parts.push(line); line = Buffer.concat(this.parts, this.size + n); this.parts = []; this.size = 0; }
+      let text = this.dec.decode(line);
+      if (text.endsWith("\r")) text = text.slice(0, -1);
+      out.push(text);
+      at = nl + 1;
+    }
+    if (at < chunk.length) {
+      const rest = chunk.slice(at);
+      if (this.size + rest.length > this.max) { this.parts = []; this.size = 0; throw new LineTooLong(`a line over ${this.max} bytes`); }
+      this.parts.push(rest);
+      this.size += rest.length;
+    }
+    return out;
+  }
+}
+/** A stderr line as the ring and the log keep it: masked first (exact secrets and patterns), then cut. */
+export function stderrLine(raw: string): string {
+  const clipped = raw.length > STDERR_LINE_RAW;
+  const masked = maskAll(clipped ? raw.slice(0, STDERR_LINE_RAW) : raw);
+  if (!clipped && masked.length <= STDERR_LINE) return masked;
+  return `${maskCutTail(masked.slice(0, STDERR_LINE))} [...]`;
+}
+
+export type StdioSpawn = { id: string; argv: string[]; cwd: string; env: Record<string, string>; nonce: string };
+
+/** The SDK Transport over one host process (see the module comment). */
+export class HostStdioTransport implements Transport {
+  onclose?: () => void;
+  onerror?: (error: Error) => void;
+  onmessage?: (message: JSONRPCMessage, extra?: any) => void;
+  private proc?: ReturnType<typeof Bun.spawn>;
+  private pid = 0;
+  private start0 = "";
+  private closing?: Promise<void>;
+  private exitedFlag = false;
+  private why: StdioExit["reason"];
+  private junk = 0;
+  private notRpc = 0;
+  private stdinOpen = true;
+  constructor(private s: StdioSpawn, private h: HostContext, private messageMax = MCP_LIMITS.stdioMessageBytes) {}
+
+  /** Number of non-JSON stdout lines dropped. */
+  get junkLines(): number { return this.junk; }
+  get processId(): number { return this.pid; }
+
+  async start(): Promise<void> {
+    const mp = this.h.mp;
+    // the config gate and the guards once more, right before the spawn (the project list may have changed meanwhile)
+    this.h.recheck();
+    ensureMcpDirs(mp);
+    writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now() });
+    const argv = this.h.setpriv ? [this.h.setpriv, "--pdeathsig", "KILL", "--", ...this.s.argv] : this.s.argv;
+    try {
+      this.proc = Bun.spawn(argv, { cwd: this.s.cwd, env: this.s.env, detached: true, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    } catch (e: any) {
+      removeRun(mp, this.s.nonce);
+      const missing = e?.code === "ENOENT";
+      throw refuse(missing ? "mcp_runtime_missing" : "mcp_spawn_failed", missing ? "the program to run is not there" : `the MCP server could not start: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`, missing ? { runtime: "command" } : undefined);
+    }
+    this.pid = this.proc.pid;
+    const st = procStat(this.pid);
+    this.start0 = st?.start ?? "";
+    if (st) {
+      try { writePgid(mp, this.pid, this.pid, this.start0); } catch {} // detached: its own session, so pgid = pid
+    }
+    try { writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), pid: this.pid, start: this.start0 }); } catch {}
+    void this.readOut();
+    void this.readErr();
+    void this.proc.exited.then((code) => {
+      this.exitedFlag = true;
+      if (this.closing) return;
+      const signal = this.proc?.signalCode ?? null;
+      this.h.exited({ code: signal ? null : code, signal, reason: this.why });
+      void this.close();
+    });
+  }
+
+  private kill(reason: StdioExit["reason"], text: string): void {
+    if (!this.why) this.why = reason;
+    this.h.stderr(`piayn: ${text}`);
+    this.onerror?.(refuse(reason!, text));
+    if (this.pid && this.start0) killGroup(this.pid, this.start0, "SIGKILL");
+    else { try { this.proc?.kill("SIGKILL"); } catch {} }
+  }
+
+  private async readOut(): Promise<void> {
+    const split = new LineSplitter(this.messageMax);
+    try {
+      for await (const chunk of this.proc!.stdout as ReadableStream<Uint8Array>) {
+        let lines: string[];
+        try { lines = split.push(chunk); } catch (e) {
+          if (e instanceof LineTooLong) { this.kill("mcp_message_too_large", `a message over ${this.messageMax} bytes: the server was stopped`); return; }
+          throw e;
+        }
+        for (const line of lines) this.line(line);
+      }
+    } catch {}
+  }
+  private line(line: string): void {
+    if (!line.trim()) return;
+    let value: unknown;
+    try { value = JSON.parse(line); } catch {
+      this.junk++;
+      if (this.junk <= JUNK_SHOWN) this.h.stderr(`stdout(non-JSON): ${stderrLine(line.slice(0, 4096)).slice(0, 200)}`);
+      return;
+    }
+    let msg: JSONRPCMessage;
+    try { msg = sdk.parseJSONRPCMessage(value) as JSONRPCMessage; } catch {
+      this.notRpc++;
+      this.onerror?.(refuse("mcp_protocol", "the server wrote JSON that is not JSON-RPC"));
+      if (this.notRpc >= PROTOCOL_KILL) this.kill("mcp_protocol", `${PROTOCOL_KILL} lines in a row that are not JSON-RPC: the server was stopped`);
+      return;
+    }
+    this.notRpc = 0;
+    try { this.onmessage?.(msg); } catch (e: any) { this.onerror?.(e instanceof Error ? e : new Error(String(e))); }
+  }
+  private async readErr(): Promise<void> {
+    const dec = new TextDecoder();
+    let pending = "", skipping = false;
+    try {
+      for await (const chunk of this.proc!.stderr as ReadableStream<Uint8Array>) {
+        pending += dec.decode(chunk, { stream: true });
+        let nl: number;
+        while ((nl = pending.indexOf("\n")) >= 0) {
+          const raw = pending.slice(0, nl).replace(/\r$/, "");
+          pending = pending.slice(nl + 1);
+          if (skipping) { skipping = false; continue; }
+          this.h.stderr(stderrLine(raw));
+        }
+        if (pending.length > STDERR_LINE_RAW) {
+          if (!skipping) this.h.stderr(stderrLine(pending));
+          skipping = true;
+          pending = "";
+        }
+      }
+      if (pending && !skipping) this.h.stderr(stderrLine(pending));
+    } catch {}
+  }
+
+  async send(message: JSONRPCMessage): Promise<void> {
+    const text = sdk.serializeMessage(message);
+    if (Buffer.byteLength(text) > SEND_MAX) throw refuse("mcp_message_too_large", `a message over ${SEND_MAX} bytes was not sent`);
+    const stdin = this.proc?.stdin as any;
+    if (!stdin || this.exitedFlag || !this.stdinOpen) throw refuse("mcp_exited", "the MCP server is not running");
+    stdin.write(text);
+    await stdin.flush();
+  }
+
+  /** Stops the server (see the module comment); once: later calls share the first. */
+  close(): Promise<void> {
+    return (this.closing ??= this.shutdown());
+  }
+  private async shutdown(): Promise<void> {
+    const p = this.proc;
+    const grace = this.h.grace();
+    const waitExit = async (ms: number) => { if (!p || this.exitedFlag) return true; return Promise.race([p.exited.then(() => true), Bun.sleep(ms).then(() => this.exitedFlag)]); };
+    try {
+      if (p && !this.exitedFlag) {
+        try { this.stdinOpen = false; (p.stdin as any)?.end?.(); } catch {}
+        if (!(await waitExit(grace.stdinMs)) && this.start0) {
+          killGroup(this.pid, this.start0, "SIGTERM");
+          if (!(await waitExit(grace.termMs))) {
+            if (!killGroup(this.pid, this.start0, "SIGKILL")) { try { p.kill("SIGKILL"); } catch {} }
+            await waitExit(2000);
+          }
+        } else if (!this.exitedFlag) { try { p.kill("SIGKILL"); } catch {} await waitExit(2000); }
+      }
+      // the leader is gone: a group member left (same group) is killed only while the group id is still the leader's
+      if (this.pid && this.start0) killGroup(this.pid, this.start0, "SIGKILL");
+      sweepByNonce([this.s.nonce]);
+    } finally {
+      if (this.pid) removePgid(this.h.mp, this.pid);
+      removeRun(this.h.mp, this.s.nonce);
+      const f = this.onclose;
+      this.onclose = undefined;
+      try { f?.(); } catch {}
+    }
+  }
+}
+
+/**
+ * The argv of a server: the command kind runs its approved realpath (stdio.resolved.command, what the confirm dialog
+ * showed) with its arguments, `${project}` replaced. npm, pypi and docker run what Stage 3.7d installs.
+ */
+export function stdioArgv(server: McpServer, project: string | null): string[] {
+  const l = server.stdio!.launch;
+  if (l.kind !== "command") throw refuse("mcp_not_installed", "this MCP server is not installed");
+  const cmd = server.stdio!.resolved.command;
+  if (!cmd) throw refuse("mcp_command_moved", "the command is not the approved file any more", { what: "command" });
+  return [cmd, ...l.args.map((a) => substitute(a, project))];
+}
+
+registerTransport("stdio", async (ctx) => {
+  const h = ctx.host;
+  if (!h) throw refuse("mcp_spawn_failed", "the stdio transport needs the manager's host context");
+  const server = ctx.server;
+  const st = server.stdio;
+  if (!st) throw refuse("bad_mcp", "not a stdio server", { field: "transport" });
+  const project = server.scope === "project" ? projectFolder(ctx.project) : null;
+  const argv = stdioArgv(server, project);
+  // a value registered as a secret since the save (another server's, a provider key) is never passed in argv
+  const at = argv.slice(1).findIndex((a) => containsKnownSecret(a));
+  if (at >= 0) throw refuse("mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { index: at });
+  if (!existsSync(argv[0]!)) throw refuse("mcp_runtime_missing", "the program to run is not there", { runtime: "command" });
+  const mp: McpPaths = h.mp;
+  ensureMcpDirs(mp);
+  const cwd = st.cwd === "project" ? (project ?? projectFolder(ctx.project)) : neutralCwd(mp, server.id);
+  const nonce = newNonce();
+  const { env, dropped } = mcpEnv({ server, secrets: ctx.secrets, from: h.env, nonce, mp, projectPaths: h.projectPaths(), project });
+  if (dropped.length) h.once(`path:${dropped.join(":")}`, `mcp ${server.id}: PATH entries left out (relative, or held by a project): ${dropped.length}`);
+  if (!h.setpriv) h.once("setpriv", `mcp: ${SETPRIV} is missing: a stdio MCP server is not killed with the server (the next boot's reap stops it)`);
+  if (ctx.signal?.aborted) throw refuse("mcp_spawn_failed", "the start was cancelled");
+  return new HostStdioTransport({ id: server.id, argv, cwd, env, nonce }, h, h.messageMax);
+});
+
