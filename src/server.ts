@@ -32,7 +32,7 @@ import { rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
-// Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (AGENTS 1c)
+// Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { registerAboutRoutes } from "./features/about.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
 import { registerDebugRoutes } from "./features/debug.ts";
@@ -470,7 +470,7 @@ export async function serve(opts: ServeOptions) {
   let teamsChanged = (_id: string) => {}; // a lead's team changed (Stage 3.3g): set once the hubs exist
   // Estimated prices (Stage 3.4f, src/prices.ts): models.dev's list in data/prices.json (600), fetched after listen
   const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL, active: () => extensions.isEnabled(SPEND_EXTENSION) });
-  // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (AGENTS 1c)
+  // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
     commands,
     credentials,

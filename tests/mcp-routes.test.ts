@@ -9,7 +9,7 @@
 // and no secret value, URL path or query in any answer or log line. Run:
 //   bun test tests/mcp-routes.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchHash } from "../src/mcp/config.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -231,6 +231,20 @@ describe("auth off", () => {
     expect((await c.get("/api/mcp?project=pnosuchproj")).j.code).toBe("mcp_no_project");
     const all = JSON.stringify((await c.get("/api/mcp")).j);
     expect([all.includes("sneaky"), all.includes("/bin/sh")]).toEqual([false, false]);
+  });
+
+  test("agent_writable_file (Stage 3.7p): a config file inside a registered project in the argv, in McpView.warnings and the approve notes (the routes pass the project folders)", async () => {
+    const ws = realpathSync(join(home, "workspace"));
+    const argv = (...a: string[]) => ({ launch: { kind: "command", command: MCP_TEST_BUN, args: [FAKE_MCP, ...a] } });
+    const gl = await create(fake("cfg-global", {}, argv("--config", join(ws, "cfg.json"))));
+    const pr = await create(fake("cfg-project", { scope: "project", projectId: TEST_PROJECT }, argv("--config", "${project}/.env")));
+    const none = await create(fake("cfg-outside", {}, argv("--config", join(tmp, "outside.json"))));
+    const want = [["agent_writable_file", "shared_global"], ["agent_writable_file"], ["shared_global"]];
+    const v = (await c.get(`/api/mcp?project=${TEST_PROJECT}`)).j;
+    expect([gl, pr, none].map((x) => v.servers.find((y: any) => y.id === x.id).warnings)).toEqual(want);
+    const notes = await Promise.all([gl, pr, none].map(async (x) => (await c.get(`/api/mcp/${x.id}/approve`)).j.notes.warnings));
+    expect(notes).toEqual(want);
+    for (const x of [gl, pr, none]) expect((await fetch(`${srv.base}/api/mcp/${x.id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
   });
 
   test("import: apply:false answers no value; apply:true creates the picked ones off and unapproved; a taken name is skipped", async () => {

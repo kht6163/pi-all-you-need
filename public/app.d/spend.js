@@ -353,7 +353,7 @@ function spendChipNode() {
   b.setAttribute("aria-haspopup", "dialog");
   b.append(icon("gauge"), el("span", "spend-chip-text"));
   b.onclick = () => { if (current) openSpendDialog(current); };
-  $("sched-chip").before(b); // (AGENTS 1c: new header pills before #sched-chip)
+  $("sched-chip").before(b); // (docs/coding-rules.md §3: new header pills before #sched-chip)
   return b;
 }
 function syncSpendChip() {

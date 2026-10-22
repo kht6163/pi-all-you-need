@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { fileIdentity, holds, sensitiveHostPaths, unsafeProject, type GuardedProject, type HostPath, type UnsafeProject } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { ProjectStore } from "../projects.ts";
-import { canonicalJson, DOCKER_FIXED_ENV, isApproved, launchTokens, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
+import { canonicalJson, configWarnings, DOCKER_FIXED_ENV, isApproved, launchTokens, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
 import { MCP_PROJECT_PLACEHOLDER, type McpServer, type McpWarning } from "./types.ts";
 
 // ---- folders (§2.3)
@@ -295,6 +295,17 @@ export function agentWritable(s: McpServer, project: string | null, projectPaths
   return argPaths(s, project, { home: childHome(g.env), ...serverCwd(s, g.mp, project) }).some((a) => CONFIG_FILE.test(basename(a.path)) && projectPaths.some((p) => holds(p, a.path) || holds(p, realOr(a.path))));
 }
 export const AGENT_WRITABLE: McpWarning = "agent_writable_file";
+/**
+ * McpView.warnings and the approve notes (§2.9; Stage 3.7p): agent_writable_file (a stdio server's argument or plain
+ * env value naming a config-shaped file inside a registered project), then config.ts configWarnings. The caller passes
+ * the registered projects' folders, the server's own project folder (project servers) and its env / paths: the
+ * routes (src/features/mcp.ts), from the same in-memory project list the manager's guards read. No global hook.
+ */
+export function warningsOf(s: McpServer, projectPaths: readonly string[], g: { project: string | null } & Pick<GuardInput, "env" | "mp">): McpWarning[] {
+  let writable = false;
+  try { writable = s.transport === "stdio" && agentWritable(s, g.project, projectPaths, g); } catch {}
+  return [...new Set<McpWarning>([...(writable ? [AGENT_WRITABLE] : []), ...configWarnings(s)])];
+}
 
 // ---- the command kind's pin (§3.7.2 "command"; the record is §3.7's install.json, Stage 3.7d writes the other kinds)
 

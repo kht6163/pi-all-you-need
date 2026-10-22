@@ -48,8 +48,8 @@ import { registerExtension } from "../features/extensions.ts";
 import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { maskAll } from "../mask.ts";
-import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, addExtraWarnings, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
-import { AGENT_WRITABLE, agentWritable, commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
+import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
+import { commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
 import { dockerOnly, homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
 import { reapRuns } from "./procs.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
@@ -383,8 +383,6 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   /** (Stage 3.7d) The guard for a docker call with only the recorded docker known (the close's rm, the boot reap). */
   const unsafeDocker = (docker: string) => mcpUnsafe(dockerOnly(docker), guardInput());
   const projectPathOf = (s: McpServer) => (s.scope === "project" && s.projectId ? a?.projects.get(s.projectId)?.path ?? null : null);
-  // agent_writable_file (§3.5.2) joins McpView.warnings and the approve notes through config.ts's hook
-  const unhook = addExtraWarnings((s) => (s.transport === "stdio" && agentWritable(s, projectPathOf(s), projectList().map((p) => p.path), { env, mp }) ? [AGENT_WRITABLE] : []));
 
   // ---- stderr ring and log
   const ringOf = (id: string) => { let r = rings.get(id); if (!r) rings.set(id, (r = { lines: [], bytes: 0, dropped: 0 })); return r; };
@@ -621,7 +619,6 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       closingAll = true;
       job?.abort.abort();
       await Promise.race([Promise.all([...[...insts.keys()].map(stopInst), job?.done]), Bun.sleep(4000)]);
-      unhook();
       a?.store.close?.();
     },
     reapLeftovers() {

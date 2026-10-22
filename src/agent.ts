@@ -911,7 +911,7 @@ export async function openAgent(opts: AgentOptions) {
   ext.onChange?.((v) => { if (v.id === TEAMS_EXTENSION) syncTeamTool(); });
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
-  // one per line — parallel tracks insert their own line (AGENTS 1c)
+  // one per line — parallel tracks insert their own line (docs/coding-rules.md §4, agent.ts format)
   const defaultExtensions = [
     CodingTools,
     piayn,

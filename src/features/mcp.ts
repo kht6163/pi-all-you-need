@@ -27,8 +27,9 @@
 import { maskAll, maskDeep } from "../mask.ts";
 import {
   applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused, McpStore,
-  NPM_EXACT, PEP440_EXACT, refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, warningsOf, type ValidateCtx,
+  NPM_EXACT, PEP440_EXACT, refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, type ValidateCtx,
 } from "../mcp/config.ts";
+import { mcpPaths, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
 import { parseLaunch } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
@@ -110,6 +111,10 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const refused = (e: McpRefused) => json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
   const ok = (status: number, body: unknown) => json(status, maskDeep(body));
   const projectMap = () => new Map(projects.list().map((p) => [p.id, p.path] as const));
+  const mp = mcpPaths(paths);
+  // McpView.warnings and the approve notes (Stage 3.7p): agent_writable_file reads the in-memory project list the manager's guards read
+  const warnings = (s: McpServer) =>
+    warningsOf(s, projects.list().map((p) => p.path), { project: s.scope === "project" && s.projectId ? projects.get(s.projectId)?.path ?? null : null, env, mp });
   const vctx = (net?: McpNet): ValidateCtx => ({ doc: store.doc(), secrets: store.secretsDoc(), projects: projectMap(), home: paths.root, env, now: Date.now(), ...(net ? { net } : {}) });
   /**
    * (Stage 3.7j, design §4.2) The class of an http server's new URL, fixed at the save: every address its name resolves
@@ -159,7 +164,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       env: (s.stdio?.env ?? []).flatMap((e) => (e.secret ? [] : [{ name: e.name, value: e.value }])),
       passEnv: [...(s.stdio?.passEnv ?? [])],
       opts: { allowInstallScripts: !!s.stdio?.allowInstallScripts, allowBuild: !!s.stdio?.allowBuild, allowRepoHooks: !!s.stdio?.allowRepoHooks, reachesHome: !!s.stdio?.reachesHome },
-      warnings: warningsOf(s),
+      warnings: warnings(s),
       // "changed": approved once, for another hash (a hashed field changed since); revoke and ack drop the record
       approval: { state: !needed ? "not_needed" : isApproved(s) ? "approved" : s.approval ? "changed" : "needed", ...(needed && isApproved(s) ? { at: s.approval!.at } : {}), hash12: hash.slice(0, 12) },
       status: manager.statusOf(s),
@@ -370,7 +375,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       if (verb === "approve") {
         if (m === "GET") {
           const hash = launchHash(s);
-          return ok(200, { hash, spec: approvalSpec(s), notes: { projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null, warnings: warningsOf(s), needed: approvalNeeded(s) } });
+          return ok(200, { hash, spec: approvalSpec(s), notes: { projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null, warnings: warnings(s), needed: approvalNeeded(s) } });
         }
         if (m !== "POST") return json(405, { error: "method not allowed" });
         if (b.hash === null) {

@@ -807,18 +807,11 @@ export function applySecrets(server: McpServer, patch: SecretPatch, ctx: Validat
   return row;
 }
 
-// ---- warnings (§2.9 McpView.warnings; agent_writable_file comes with Stage 3.7c's argument guard)
+// ---- warnings (§2.9 McpView.warnings): the config's own; host.ts warningsOf adds agent_writable_file (Stage 3.7c, 3.7p)
 
-/** Stage 3.7c: warnings that need the project list (agent_writable_file), given by the manager (each live one's). */
-const extraWarnings = new Set<(s: McpServer) => McpWarning[]>();
-/** Adds warnings warningsOf gives (the manager, on creation; the union of every live manager's); returns the removal. */
-export function addExtraWarnings(fn: (s: McpServer) => McpWarning[]): () => void {
-  extraWarnings.add(fn);
-  return () => { extraWarnings.delete(fn); };
-}
-export function warningsOf(s: McpServer): McpWarning[] {
+/** The warnings the server's config alone gives (docker flags, cleartext, a global stdio server); host.ts warningsOf adds the project ones. */
+export function configWarnings(s: McpServer): McpWarning[] {
   const out = new Set<McpWarning>();
-  for (const f of extraWarnings) { try { for (const w of f(s)) out.add(w); } catch {} }
   const l = s.stdio?.launch;
   if (l?.kind === "docker") {
     const f = l.flags;

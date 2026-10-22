@@ -11,8 +11,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
-import { applySecrets, buildServer, launchHash, McpRefused, McpStore, warningsOf, type ValidateCtx } from "../src/mcp/config.ts";
-import { agentWritable, argPaths, commandPin, ensureMcpDirs, guardExtras, mcpEnv, mcpPaths, mcpUnsafe, readInstall, unsafeArg } from "../src/mcp/host.ts";
+import { applySecrets, buildServer, configWarnings, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
+import { agentWritable, argPaths, commandPin, ensureMcpDirs, guardExtras, mcpEnv, mcpPaths, mcpUnsafe, readInstall, unsafeArg, warningsOf } from "../src/mcp/host.ts";
 import { createMcpManager, nextMcpStep, type ManagerOptions } from "../src/mcp/manager.ts";
 import { killGroup, newNonce, procStat, reapRuns, sweepByNonce, writeRun } from "../src/mcp/procs.ts";
 import { HostStdioTransport, LineSplitter, LineTooLong, stderrLine } from "../src/mcp/stdio.ts";
@@ -355,9 +355,11 @@ describe("the host stdio transport through the manager", () => {
     const mk = JSON.parse(readFileSync(join(proj, "m.json"), "utf8"));
     expect(mk.cwd).toBe(proj);
     await r.m.stop(p.id);
-    // a config file inside a registered project in the argv: the agent_writable_file warning (McpView, approve notes)
+    // a config file inside a registered project in the argv: the agent_writable_file warning (McpView, approve notes),
+    // from the project folders the caller passes (Stage 3.7p: no global hook; the config's own warnings never name it)
     const w = r.add(fake("cfgfile", ["--config", join(proj, "cfg.json")]), false);
-    expect([warningsOf(r.store.get(w.id)!).includes("agent_writable_file"), warningsOf(r.store.get(s.id)!).includes("agent_writable_file")]).toEqual([true, false]);
+    const warn = (x: McpServer, paths = r.projects.map((p) => p.path)) => warningsOf(r.store.get(x.id)!, paths, { project: null, env: SERVER_ENV, mp: r.mp });
+    expect([warn(w), warn(s), warn(w, []), configWarnings(r.store.get(w.id)!)]).toEqual([["agent_writable_file", "shared_global"], ["shared_global"], ["shared_global"], ["shared_global"]]);
     r.projects.pop();
   });
 
