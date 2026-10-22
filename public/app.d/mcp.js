@@ -17,8 +17,9 @@
 // secret's field is a password input that is emptied after a save, and no secret or command goes to the URL or storage
 // (localStorage keeps only the chosen view). Colours come from data-* attributes and css.d/mcp.css (CSP: no .style).
 // Registrations (design §8.5): settingsPane mcp, relocalize 287, headMenu 27, SSE mcp 77 / extensions 87 / open 97 (both
-// streams), the overlay mcp-listbox (the spares: login 77, hashchange 37, open:overlay 27, settings 47, open:settings 57).
-const { mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody, mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible } = window.PiaynLib;
+// streams), the overlay mcp-listbox (the spares: login 77, hashchange 37, open:overlay 27, settings 47, open:settings 57),
+// toolCard 57 (Stage 3.7i: a session's MCP tool card — the server icon, the server's own tool name, its badge).
+const { mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody, mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, mcpToolBadge } = window.PiaynLib;
 let mcpData = null, mcpScope = "", mcpBusy = false, mcpSeq = 0, mcpMsg = null, mcpDraft = null, mcpAddDraft = null, mcpLoadFailed = false, mcpFailCode = "";
 /** Cards whose "⋯" part is open, the <details> open (`<id>:tools`, `<id>:log`), tools whose diff shows (`<id>:<tool>`). */
 const mcpOpen = new Set(), mcpDetails = new Set(), mcpDiffs = new Set();
@@ -483,7 +484,8 @@ function mcpActions(s, inst, st) {
       if (s.transport === "stdio") row.appendChild(running ? mcpBtn(`stop:${s.id}`, t("mcp.stop"), "btn-outline", () => mcpRun(s, "stop")) : mcpBtn(`start:${s.id}`, t("mcp.start"), "btn-outline", () => mcpRun(s, "start")));
     }
   }
-  if (!needs && s.launch && ["npm", "pypi", "docker"].includes(s.launch.kind)) row.appendChild(mcpBtn(`check:${s.id}`, t("mcp.check"), "btn-outline", () => mcpCheckUpdate(s)));
+  // (npm and PyPI: their registries answer a newest version; docker has no lookup — the same tag again is "Reinstall" in ⋯)
+  if (!needs && s.launch && ["npm", "pypi"].includes(s.launch.kind)) row.appendChild(mcpBtn(`check:${s.id}`, t("mcp.check"), "btn-outline", () => mcpCheckUpdate(s)));
   row.appendChild(mcpBtn(`edit:${s.id}`, t("mcp.edit"), "btn-outline", () => mcpStartEdit(s)));
   if (needs) row.appendChild(mcpBtn(`approve:${s.id}`, t(s.enabled ? "mcp.approve" : "mcp.approveOn"), "btn-primary", () => mcpApprove(s, !s.enabled)));
   const more = el("button", "icon-btn smc-more");
@@ -1201,3 +1203,34 @@ App.onSse("extensions", onMcpSwitch, { stream: "both", order: 87 }); // the "mcp
 /** A stream (re)opened: an event sent while it was down is not replayed, so the tab, when it shows, loads again (only then). */
 function onMcpStreamOpen() { if (mcpShown()) void loadMcp(); }
 App.onSse("open", onMcpStreamOpen, { stream: "both", order: 97 }); // a stream (re)opened (Stage 3.7h)
+
+// ---- a session's MCP tool cards (Stage 3.7i, D142; design §6.2 "the session view", the ToolCard board) -------------------------
+/**
+ * The "toolCard" hook (fillTool, after it rebuilt the card's summary): an MCP call — item.mcp, which the server takes from
+ * the call's result (src/mcp/tools.ts mcpCardOf), never parsed from the tool's name — shows the server icon, the server's
+ * own tool name as the verb, and after it the badge "MCP · <server> · host" (a stdio server, on this computer) or
+ * "MCP · <server>" (HTTP), its sentence as the title. A call with no result yet (running), or one whose result has no
+ * details (a guard's block, an interrupted call), has no item.mcp: its card keeps fillTool's icon and name, and only the
+ * verb's layout class is added for a name starting mcp__ (layout only, nothing claimed from the name: a long namespaced
+ * name gives way with an ellipsis instead of pushing the status off a phone's card). Text only (the names are the server's).
+ */
+function mcpToolCard(n, item) {
+  const s = n.querySelector("summary");
+  if (!s) return;
+  const verb = s.querySelector(".verb");
+  if (verb && typeof item?.name === "string" && item.name.startsWith("mcp__")) verb.classList.add("smc-tc-verb");
+  const b = mcpToolBadge(item);
+  if (!b || s.querySelector(".smc-tc")) return;
+  const ti = s.querySelector(".ti");
+  if (ti) ti.replaceWith(icon("server", "ti"));
+  if (verb && b.tool) { verb.textContent = b.tool; verb.classList.add("smc-tc-verb"); verb.title = b.tool; }
+  // the head ("MCP · <server>") gives way with an ellipsis, the tail ("· host") never (css.d/mcp.css)
+  const pill = el("span", "pill smc-tc");
+  pill.append(el("span", "smc-tc-a", b.head));
+  if (b.tail) pill.append(el("span", "smc-tc-b", b.tail));
+  pill.title = b.title;
+  pill.dataset.host = b.host ? "1" : "0";
+  const at = verb || s.querySelector(".ti");
+  if (at) at.after(pill); else s.prepend(pill);
+}
+App.on("toolCard", mcpToolCard, 57);

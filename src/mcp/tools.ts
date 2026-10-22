@@ -46,7 +46,7 @@ import { Compile } from "typebox/compile";
 import { attribute, clip, oneLine, quoted, unfence } from "../fence.ts";
 import { containsKnownSecret, maskExec, maskExecDeep, maskSecrets } from "../mask.ts";
 import { sniffImage, UPLOAD_MAX_BYTES } from "../upload.ts";
-import { MCP_LIMITS, type McpConfigStatus, type McpInstanceView, type McpOrigin, type McpServer } from "./types.ts";
+import { MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type McpConfigStatus, type McpInstanceView, type McpOrigin, type McpServer } from "./types.ts";
 
 // ---- limits (§5.3-§5.7)
 /** A tool name's length (pi-ai, providers). */
@@ -313,6 +313,32 @@ export function convertResult(raw: any, o: ConvertOpts): Converted {
     ...(structured ? { structured: true } : {}), ...(omitted ? { omitted } : {}), ...(cut ? { cut: true } : {}),
   };
   return { output: [{ type: "text", text: body }, ...images], isError: raw?.isError === true, details: { mcp: details } };
+}
+
+/** The longest original tool name a card shows (Stage 3.7i). */
+export const MCP_CARD_TOOL_CHARS = 128;
+export type McpCard = { server: string; transport?: "stdio" | "http"; scope?: "global" | "project"; tool?: string };
+/**
+ * What a tool card shows of an MCP call (Stage 3.7i, design §5.5, §6.2 "the session view"): `{mcp: {server, transport?, scope?,
+ * tool?}}` from the result's details.mcp (convertResult and execute's refusals write it), for a tool named mcp__…; else
+ * `{}`. src/agent.ts's tool-result view puts it on the item (`item.mcp`), public/app.d/mcp.js draws the badge from it (the
+ * card never parses the tool's name). Only these four fields, each checked: a server name as the config allows it, the
+ * transport and scope as their words, the server's own tool name on one line, clipped; the server must be the one the
+ * tool's name starts with (toolPrefix).
+ */
+export function mcpCardOf(name: unknown, details: unknown): { mcp?: McpCard } {
+  const m = typeof name === "string" && name.startsWith("mcp__") && isObj(details) && isObj(details.mcp) ? details.mcp : undefined;
+  if (!m || typeof m.server !== "string" || m.server.length > MCP_NAME_MAX || !MCP_NAME.test(m.server)) return {};
+  // the server in details is the one the tool's name was made from (mcp__ is not reserved: another extension's tool
+  // could carry such details): else no badge
+  if (!(name as string).startsWith(toolPrefix(m.server))) return {};
+  const tool = typeof m.tool === "string" ? oneLine(m.tool, MCP_CARD_TOOL_CHARS) : "";
+  return { mcp: {
+    server: m.server,
+    ...(m.transport === "stdio" || m.transport === "http" ? { transport: m.transport } : {}),
+    ...(m.scope === "global" || m.scope === "project" ? { scope: m.scope } : {}),
+    ...(tool ? { tool } : {}),
+  } };
 }
 
 // ---- deferred loading (§5.7)

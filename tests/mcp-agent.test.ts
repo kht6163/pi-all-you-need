@@ -4,6 +4,7 @@
 // stub model (STUB_TOOLS, STUB_TOOL:, STUB_CODE:, STUB_SECTION:). Covered:
 // - only a project's own sessions get its servers' tools (not another project's, not a session in no project); a project
 //   server wins over a global one by name; a project's "off" and a server whose state is not ok: gone from the next request;
+//   a call's card item carries item.mcp (Stage 3.7i: server, transport, scope, tool; an error result's too, no other tool's);
 // - the selection: new sessions at creation, an older one at its next idle send; code mode off / on / only keep it; only:
 //   a script calls tools.mcp__x__y; the codemode section groups by server (namespaces);
 // - deferred tools and tool_search (also in plan mode); the `mcp` section (fixed lines, instructions fenced);
@@ -183,6 +184,9 @@ describe("MCP tools in the agent: which sessions get what", () => {
     const r = await call(a, "mcp__docs__echo", { text: "from A" });
     expect(r).toMatchObject({ name: "mcp__docs__echo", status: "done" });
     expect(r.output).toContain('<mcp-result server="docs" tool="echo">\nfrom A\n</mcp-result>');
+    // the card's item.mcp (Stage 3.7i, src/agent.ts's tool-result view): from the result's details; none on another tool
+    expect(r.mcp).toEqual({ server: "docs", transport: "stdio", scope: "project", tool: "echo" });
+    expect(Object.hasOwn(await call(a, "read", { path: "nope.txt" }), "mcp")).toBe(false);
     expect([fx.all.get(pDocs.id)!.calls.length, fx.all.get(gDocs.id)!.calls.length]).toEqual([1, 0]);
     // util off in project B: gone from B's next request, still in A's
     fx.change(() => { fx.doc.projects[PB] = { disabledGlobals: [util.id] }; });
@@ -331,6 +335,7 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
     const r = await call(c, "mcp__down__echo", { text: "x" });
     expect([r.status, f.acquires]).toEqual(["error", 1]);
     expect(r.output).toContain("MCP server down could not start (mcp_backoff)");
+    expect(r.mcp).toEqual({ server: "down", transport: "stdio", scope: "project", tool: "echo" }); // (an error result's card too)
     f.failAcquire = "mcp_not_installed";
     expect((await call(c, "mcp__down__echo", { text: "x" })).output).toContain("MCP server down is not installed: install it in Settings > MCP");
     f.failAcquire = undefined;

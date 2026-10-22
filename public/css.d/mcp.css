@@ -2,7 +2,7 @@
    Approve / Phone): the head (title, the view listbox, Add), the banners, the runtimes, the add card, the server cards
    (state colours from data-tone / data-state / data-kind: no inline style, CSP), the project view's global rows, the
    custom listbox, checkbox and inputs (user rule 2026-10-22: no native select, no native-looking checkbox, no plain
-   input), and the approve dialog's two-column rows inside #confirm. */
+   input), the approve dialog's two-column rows inside #confirm, and (Stage 3.7i) the badge on a session's MCP tool card. */
 .smc-col{ gap:var(--s-4); }
 .smc-head{ display:flex; align-items:flex-start; gap:var(--s-3); flex-wrap:wrap; }
 .smc-head-text{ flex:1 1 320px; display:flex; flex-direction:column; gap:var(--s-1); min-width:0; }
@@ -198,3 +198,12 @@
   .smc-more{ width:44px; height:44px; }
   .smc-summary{ min-height:44px; box-sizing:border-box; padding:12px 0; line-height:20px; }
 }
+
+/* a session's MCP tool card (Stage 3.7i, the ToolCard board): the badge after the server's own tool name, an 11px pill;
+   on a narrow screen the name gives way first (it shrinks four times as fast), then the badge's "MCP · <server>" part
+   with an ellipsis — its "· host" part never, it says where the tool runs; neither widens the card. A namespaced
+   mcp__… name with no badge yet (a running call) gives way the same way. */
+.tool summary .smc-tc-verb{ flex:0 4 auto; min-width:3em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tool summary .smc-tc{ font-size:11px; flex:0 1 auto; min-width:0; display:inline-flex; align-items:baseline; overflow:hidden; white-space:nowrap; }
+.tool summary .smc-tc-a{ flex:0 1 auto; min-width:2.5em; overflow:hidden; text-overflow:ellipsis; }
+.tool summary .smc-tc-b{ flex:none; }

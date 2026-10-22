@@ -26,7 +26,7 @@ import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
-import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
+import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
@@ -2936,7 +2936,9 @@ entryViews.register("pi.tool-result", {
     // memory (Stage 3.2f): what a remember call proposed ({id, kind, text?}, memory.ts memoryCall): its card offers the
     // owner's decision under the call and says what became of it (public/app.d/memory.js)
     const mem = tool?.name === REMEMBER_TOOL && !message.isError ? memoryCall(message.details) : undefined;
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    // mcp (Stage 3.7i): an MCP call's server, transport, scope and tool name from its details (src/mcp/tools.ts mcpCardOf;
+    // the card's badge, public/app.d/mcp.js)
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

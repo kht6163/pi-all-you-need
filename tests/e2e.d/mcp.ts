@@ -8,9 +8,64 @@
 // secret. Delete (confirmed) empties the list. At 390 px the nine settings tabs fit with no sideways scroll. The project
 // header's ⋯ > MCP opens the tab in that project's view. Every
 // request from the page succeeds (refusals are tests/mcp-routes.test.ts's). It leaves no server and no switch changed.
+// Stage 3.7i (D142; §7.4 steps 2 and 3), with real runtimes: the "mcp" switch on (POST /api/extensions), a command
+// server running tests/fixtures/fake-mcp.ts on the host (made and approved over HTTP from the test process —
+// approveForTest, the same route the dialog uses), turned on and Tested in the tab (its tools listed), its status
+// following event: mcp with no GET of the list (a stop and a start from the test process), then a session's
+// STUB_TOOL:mcp__e2e__echo whose card shows the server icon, "echo" and the badge "MCP · e2e · host" (also at 390 px:
+// nothing wider than the card), Stop in the tab. Then an npm server installed by the fake npm (tests/fixtures/fake-npm,
+// node = bun) pinned at 0.0.1, "check for updates" against a loopback fake registry (Bun.serve in the step, on a port
+// fixed when the module loads — the fragment server's env names it before any step runs), "update to 0.0.2", approved
+// in the dialog (the package and 0.0.2 shown), installed again and pinned at 0.0.2. Each step deletes its servers and
+// turns the switch off again, also when it fails (cleanup).
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { freshSession, headMenu, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { client } from "../helpers/http.ts";
+import { approveForTest, MCP_TEST_BUN } from "../helpers/mcp.ts";
+import type { E2ECtx } from "../helpers/e2e.ts";
+
+/**
+ * The fake registry's port (step 3), fixed at load: the fragment server starts before any step with this env (rule 10's
+ * forms; tests/helpers.test.ts checks the values). Below the kernel's ephemeral range (32768-60999), so no port another
+ * test's server got from the kernel can be it.
+ */
+const REGISTRY_PORT = 20000 + Math.floor(Math.random() * 12000);
+export const serverEnv = {
+  PIAYN_MCP_NPM: join(import.meta.dir, "..", "fixtures", "fake-npm"),
+  PIAYN_MCP_NODE: "/usr/local/bin/bun",
+  PIAYN_MCP_REGISTRY: `http://127.0.0.1:${REGISTRY_PORT}/`,
+};
+
+const q = (sel: string) => `document.querySelector(${JSON.stringify(sel)})`;
+/** The card of server `id` in the tab (an expression). */
+const cardOf = (id: string) => `document.querySelector('#smc-list [data-mcp-id="${id}"]')`;
+/** Settings > MCP open, its list drawn (a card for `id` when given). */
+async function openTab(ctx: E2ECtx, id?: string) {
+  const { page } = ctx;
+  await page.eval(`document.getElementById("settings-btn").click()`);
+  await page.until(`!document.getElementById("settings").hidden`, "settings open");
+  await page.eval(`document.getElementById("st-tab-mcp").click()`);
+  await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && !!document.getElementById("smc-list").firstChild${id ? ` && !!${cardOf(id)}` : ""}`, "the MCP tab");
+}
+async function closeTab(ctx: E2ECtx) {
+  await ctx.page.eval(`document.getElementById("st-close").click()`);
+  await ctx.page.until(`document.getElementById("settings").hidden`, "settings closed");
+}
+/** Every MCP server deleted and the switch off (from the test process: also after a failed step). */
+async function cleanup(ctx: E2ECtx) {
+  const base = ctx.fragSrv.base;
+  const c = client(base);
+  const list = (await c.get("/api/mcp")).j;
+  for (const s of list?.servers ?? []) await c.call(`/api/mcp/${s.id}`, { method: "DELETE", headers: { origin: base } });
+  expect((await c.post("/api/extensions", { id: "mcp", on: false })).status).toBe(200);
+}
+/** A server made over HTTP (the add card's own path is step 1's): its id. */
+async function create(ctx: E2ECtx, body: Record<string, unknown>): Promise<string> {
+  const r = await client(ctx.fragSrv.base).post("/api/mcp", body);
+  if (r.status !== 201 || typeof r.j?.server?.id !== "string") throw new Error(`POST /api/mcp answered ${r.status} ${JSON.stringify(r.j)}`);
+  return r.j.server.id;
+}
 
 export default [
   {
@@ -121,6 +176,175 @@ export default [
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true"`, "the Recent view again");
       expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "mcp: approved fake server — Test lists tools, live status, an MCP tool card, Stop",
+    timeout: 60000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const base = ctx.fragSrv.base;
+      const c = client(base);
+      const fixture = join(import.meta.dir, "..", "fixtures", "fake-mcp.ts");
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "mcp", on: true })).toBe(200);
+        // a name as long as the config allows (20): the badge's "MCP · <server>" part gives way at 390 px, "· host" never
+        const NAME = "e2e-long-server-name", KEY = "mcp__e2e_long_server_name__";
+        const id = await create(ctx, { name: NAME, scope: "global", transport: "stdio", stdio: { line: `${MCP_TEST_BUN} ${fixture} --name e2e` } });
+        await approveForTest(base, id);
+        await openTab(ctx, id);
+        const card = cardOf(id);
+        // on, then Test: it starts the server and lists its tools (the ⋯ part's tools)
+        await page.eval(`${q(`[data-smc-key="on:${id}:true"]`)}.click()`);
+        await page.until(`!!${card} && !!${card}.querySelector('[data-smc-key="test:${id}"]:not([disabled])')`, "on: Test offered");
+        await page.eval(`${card}.querySelector('[data-smc-key="test:${id}"]').click()`);
+        await page.until(`document.getElementById("smc-msg").className.includes("ok") && document.getElementById("smc-msg").textContent !== ""`, "Test passed");
+        await page.eval(`${card}.querySelector('[data-smc-key="more:${id}"]').click()`);
+        await page.until(`!!${card}.querySelector(".smc-detail .smc-details")`, "the ⋯ part");
+        await page.eval(`${card}.querySelector(".smc-detail .smc-details > summary").click()`);
+        await page.until(`[...${card}.querySelectorAll(".smc-tool-name")].some((n) => n.textContent === "${KEY}echo")`, "the tools listed: echo");
+        // the status follows event: mcp with no GET of the list: a stop and a start the page did not ask for
+        const statusIs = (key: string) => `${card}.querySelector(".smc-status-text").textContent.startsWith(PiaynI18n.t(${JSON.stringify(key)}).split(" · ")[0])`;
+        await page.eval(`window.__mcpGets = 0; window.__mcpObs = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (/\\/api\\/mcp(\\?|$)/.test(e.name)) window.__mcpGets++; }); window.__mcpObs.observe({ type: "resource" })`);
+        expect((await c.post(`/api/mcp/${id}/stop`, {})).status).toBe(200);
+        await page.until(statusIs("mcp.st.stopped"), "stopped, from the event");
+        expect((await c.post(`/api/mcp/${id}/start`, {})).status).toBe(200);
+        await page.until(statusIs("mcp.st.running"), "running, from the event");
+        const t0 = await page.eval<number>(`performance.now()`);
+        await page.until(`performance.now() > ${t0 + 300}`, "a moment for a late GET to show");
+        expect(await page.eval(`(window.__mcpObs.takeRecords().filter((e) => /\\/api\\/mcp(\\?|$)/.test(e.name)).length + window.__mcpGets)`)).toBe(0);
+        await page.eval(`window.__mcpObs.disconnect()`);
+        await closeTab(ctx);
+        // the session calls the tool: its card shows the server icon, the server's tool name and the badge
+        await page.until(`location.hash === "#${sid}"`, "back in the session");
+        await submit(page, `STUB_TOOL:${KEY}echo {"text":"e2e"}`);
+        const tc = `[...document.querySelectorAll("#log .tool")].find((n) => n.querySelector(".smc-tc") && n.querySelector(".verb").textContent === "echo")`;
+        await page.until(`!!(${tc}) && (${tc}).dataset.status === "done"`, "the MCP tool card, done", 30000);
+        const host = await tr(page, "mcp.card.host", { server: NAME });
+        expect(host).toContain(NAME);
+        expect(await page.eval(`(() => { const n = ${tc}, s = n.querySelector("summary"), kids = [...s.children];
+          return [n.querySelector(".smc-tc").textContent, n.querySelector(".verb").textContent, n.querySelector(".ti use").getAttribute("href"),
+            kids.indexOf(n.querySelector(".smc-tc")) === kids.indexOf(n.querySelector(".verb")) + 1, n.querySelector("pre.term").textContent.includes('tool="echo">\\ne2e\\n'),
+            document.querySelectorAll("#log .smc-tc").length]; })()`)).toEqual([host, "echo", "#i-server", true, true, 1]);
+        // a phone: the card's summary keeps its width (the name gives way first, then the badge's "MCP · <server>" part,
+        // never its "· host" part), its chevron on screen, no sideways page scroll — at 390 px, then at 360 px where the
+        // 20-character server's badge has to give way
+        /** [summary within its width, chevron on screen, the badge (if any) on screen with its "· host" tail whole, page]. */
+        const fits = (n: string) => page.eval(`(() => { const n = ${n}, s = n.querySelector("summary"), ch = s.querySelector(".chev").getBoundingClientRect(), p = n.querySelector(".smc-tc");
+          const tail = p && p.querySelector(".smc-tc-b"), pr = p && p.getBoundingClientRect(), tr = tail && tail.getBoundingClientRect();
+          return [s.scrollWidth <= s.clientWidth, ch.right <= innerWidth + 0.5, !p || (pr.right <= innerWidth && pr.width > 20 && !!tail && tr.right <= pr.right + 0.5 && tail.scrollWidth <= Math.ceil(tr.width) && p.textContent.endsWith(tail.textContent)), document.documentElement.scrollWidth <= innerWidth]; })()`);
+        const ok = [true, true, true, true];
+        const phone = async (width: number) => {
+          await page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: true });
+          await page.until(`innerWidth === ${width} && document.getElementById("sidebar").inert`, `${width} px, the app's phone layout (the drawer closed)`);
+        };
+        const byVerb = (...names: string[]) => `[...document.querySelectorAll("#log .tool")].find((n) => ${JSON.stringify(names)}.includes(n.querySelector(".verb").textContent))`;
+        try {
+          await phone(390);
+          expect(await fits(tc)).toEqual(ok);
+          await phone(360);
+          expect(await fits(tc)).toEqual(ok);
+          // a running call has no badge yet (item.mcp comes with its result): its long mcp__… name gives way too
+          await submit(page, `STUB_TOOL:${KEY}sleep {"ms":2500}`);
+          const sl = byVerb(`${KEY}sleep`, "sleep");
+          await page.until(`!!(${sl}) && (${sl}).dataset.status === "running"`, "the sleep call running", 15000);
+          expect(await page.eval(`[(${sl}).querySelector(".verb").textContent, !!(${sl}).querySelector(".smc-tc")]`)).toEqual([`${KEY}sleep`, false]);
+          expect(await fits(sl)).toEqual(ok);
+          await page.until(`(${sl}).dataset.status === "done" && !!(${sl}).querySelector(".smc-tc")`, "the sleep call done, its badge", 30000);
+          expect(await page.eval(`(${sl}).querySelector(".verb").textContent`)).toBe("sleep");
+          expect(await fits(sl)).toEqual(ok);
+          // a failed call: the status badge too
+          await submit(page, `STUB_TOOL:${KEY}fail {}`);
+          const fl = byVerb("fail");
+          await page.until(`!!(${fl}) && (${fl}).dataset.status === "error" && !!(${fl}).querySelector(".smc-tc") && !!(${fl}).querySelector("summary .badge")`, "the failed call, its badges", 30000);
+          expect(await fits(fl)).toEqual(ok);
+        } finally {
+          await page.send("Emulation.clearDeviceMetricsOverride", {});
+        }
+        await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
+        // Stop in the tab
+        await openTab(ctx, id);
+        await page.until(`!!${card}.querySelector('[data-smc-key="stop:${id}"]:not([disabled])')`, "Stop offered (running)");
+        await page.eval(`${card}.querySelector('[data-smc-key="stop:${id}"]').click()`);
+        await page.until(`${statusIs("mcp.st.stopped")} && !!${card}.querySelector('[data-smc-key="start:${id}"]')`, "stopped");
+        await closeTab(ctx);
+        expect(page.errors).toEqual([]);
+      } finally {
+        await cleanup(ctx);
+      }
+    },
+  },
+  {
+    name: "mcp: npx install pinned with a fake npm, check and update",
+    timeout: 90000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      const base = ctx.fragSrv.base;
+      const hits: string[] = [];
+      // the fake registry (src/mcp/install.ts registryUrl: <base>npm/<pkg>/latest)
+      let reg: ReturnType<typeof Bun.serve>;
+      try {
+        reg = Bun.serve({ hostname: "127.0.0.1", port: REGISTRY_PORT, fetch(req) {
+          const p = new URL(req.url).pathname;
+          hits.push(p);
+          return p === "/npm/@piayn-test%2Ffake-mcp/latest" ? Response.json({ name: "@piayn-test/fake-mcp", version: "0.0.2" }) : new Response("not found", { status: 404 });
+        } });
+      } catch (e) {
+        throw new Error(`the fake registry's port ${REGISTRY_PORT} (chosen at load) is taken; run again: ${e}`);
+      }
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "mcp", on: true })).toBe(200);
+        const id = await create(ctx, { name: "e2e-npm", scope: "global", transport: "stdio", stdio: { line: "npx -y @piayn-test/fake-mcp@0.0.1" } });
+        await approveForTest(base, id);
+        expect((await client(base).post(`/api/mcp/${id}/enable`, { on: true })).status).toBe(200);
+        await openTab(ctx, id);
+        const card = cardOf(id);
+        const get = async () => (await client(base).get("/api/mcp")).j.servers.find((s: any) => s.id === id);
+        /** Install (its confirm dialog), until the card shows the pinned version and offers Test. */
+        const install = async (version: string) => {
+          await page.until(`!!${card}.querySelector('[data-smc-key="install:${id}"]:not([disabled])')`, "Install offered");
+          await page.eval(`${card}.querySelector('[data-smc-key="install:${id}"]').click()`);
+          await page.until(`!document.getElementById("confirm").hidden`, "the install dialog");
+          expect(await page.eval<string>(`document.getElementById("cf-body").textContent`)).toContain(`@piayn-test/fake-mcp@${version}`);
+          await page.eval(`document.getElementById("cf-ok").click()`);
+          // the job ends (the event: the pseudo-instance goes, the list loads again): pinned, Test offered, no Install
+          await page.until(`!!${card} && (${card}.querySelector(".smc-inst") || {}).textContent?.includes(${JSON.stringify(version)}) && !!${card}.querySelector('[data-smc-key="test:${id}"]') && !${card}.querySelector('[data-smc-key="install:${id}"]')`, `pinned at ${version}`, 30000);
+          expect(await get()).toMatchObject({ install: { state: "installed", version }, status: { config: "ok" } });
+        };
+        await install("0.0.1");
+        expect(hits).toEqual([]); // creating, approving and installing ask no registry
+        // it runs (0.0.1) while 0.0.2 installs: the manager then shows its real row, not the "installing" pseudo-instance,
+        // and the card still leaves "installing" when the job ends (mcpMerge)
+        expect((await client(base).post(`/api/mcp/${id}/start`, {})).status).toBe(200);
+        // check for updates: the newest, 0.0.2; update to it (⋯) — a new approval is needed
+        await page.eval(`${card}.querySelector('[data-smc-key="check:${id}"]').click()`);
+        const latest = await tr(page, "mcp.inst.latest", { version: "0.0.2" });
+        await page.until(`document.getElementById("smc-msg").textContent === ${JSON.stringify(latest)} && (${card}.querySelector(".smc-inst") || {}).textContent?.includes(${JSON.stringify(latest)})`, "latest 0.0.2");
+        expect(hits).toEqual(["/npm/@piayn-test%2Ffake-mcp/latest"]);
+        await page.eval(`${card}.querySelector('[data-smc-key="more:${id}"]').click()`);
+        await page.until(`!!${card}.querySelector('[data-smc-key="update:${id}"]')`, "Update to 0.0.2 offered");
+        await page.eval(`${card}.querySelector('[data-smc-key="update:${id}"]').click()`);
+        await page.until(`${card}.querySelector(".smc-ap").dataset.state === "needed" && !!${card}.querySelector('[data-smc-key="approve:${id}"]')`, "updated: approve again");
+        await page.eval(`${card}.querySelector('[data-smc-key="more:${id}"]').click()`);
+        // approve in the dialog: the package and its new version
+        await page.eval(`${card}.querySelector('[data-smc-key="approve:${id}"]').click()`);
+        await page.until(`!document.getElementById("confirm").hidden && document.getElementById("cf-body").children.length > 10`, "the approve dialog");
+        const rows = await page.eval<string[]>(`[...document.getElementById("cf-body").children].map((n) => n.textContent)`);
+        expect(rows).toContain("@piayn-test/fake-mcp");
+        expect(rows).toContain("0.0.2");
+        expect(rows).not.toContain("0.0.1");
+        await page.eval(`document.getElementById("cf-ok").click()`);
+        await page.until(`${card}.querySelector(".smc-ap").dataset.state === "approved"`, "approved");
+        expect((await get()).instances.map((i: any) => i.state)).toEqual(["ready"]); // the old version, still running
+        await install("0.0.2");
+        await closeTab(ctx);
+        expect(page.errors).toEqual([]);
+      } finally {
+        reg.stop(true);
+        await cleanup(ctx);
+      }
     },
   },
 ] satisfies E2EStep[];

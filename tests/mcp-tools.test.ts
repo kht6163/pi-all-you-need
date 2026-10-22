@@ -3,7 +3,8 @@
 // - acceptSchema ($defs / oneOf / url format work; pattern, patternProperties and regex formats taken out; remote, missing
 //   and dynamic refs, non-object roots and 64 KiB refused; frozen; one object per definition in createMcpTools);
 // - convertResult (images, audio, blobs, unknown content, resource links, isError, structured only, the 4 MiB cut, the
-//   output-limit cut before the fence, fence attacks, nested calls unfenced, pattern masking on and off);
+//   output-limit cut before the fence, fence attacks, nested calls unfenced, pattern masking on and off); mcpCardOf
+//   (Stage 3.7i: a tool card's item.mcp from details.mcp);
 // - deferPlan (20 tools / 6000 tokens, exposure overrides, tool_search), mcpOrigin and the unattended gate's helpers
 //   (Stage 3.7g), the section text;
 // - the tools cache (tools.json 600, the first list acked, new / changed / removed with one log line, ack, view states);
@@ -21,7 +22,7 @@ import { buildServer, launchHash, McpStore } from "../src/mcp/config.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createToolCache } from "../src/mcp/tool-cache.ts";
 import {
-  acceptSchema, convertResult, createMcpTools, deferPlan, exposedNames, isMcpToolName, limitText, matchesTool, MCP_DEFER_TOKENS, MCP_DEFER_TOOLS,
+  acceptSchema, convertResult, createMcpTools, deferPlan, MCP_CARD_TOOL_CHARS, mcpCardOf, exposedNames, isMcpToolName, limitText, matchesTool, MCP_DEFER_TOKENS, MCP_DEFER_TOOLS,
   gateOf, gatePending, MCP_GATE_PENDING, MCP_SECTION_LINES, mcpGateText, mcpOrigin, mcpSectionText, noteMcpOrigin, openMcpGate, runsUnattended, serverKey,
 } from "../src/mcp/tools.ts";
 import { MCP_LIMIT_DEFAULTS, MCP_LIMITS } from "../src/mcp/types.ts";
@@ -234,6 +235,26 @@ describe("convertResult (§5.5)", () => {
     const token = `ghp_${"A1b2C3d4E5".repeat(4)}`;
     expect(textOf(convertResult({ content: [{ type: "text", text: `key ${token}` }] }, { ...base, maskPatterns: true }))).not.toContain(token);
     expect(textOf(convertResult({ content: [{ type: "text", text: `key ${token}` }] }, { ...base, maskPatterns: false }))).toContain(token);
+  });
+
+  test("mcpCardOf (Stage 3.7i): a tool card's item.mcp from details.mcp — four checked fields, for an mcp__ tool only", () => {
+    const d = convertResult({ content: [{ type: "text", text: "x" }] }, { ...base, server: "e2e", tool: "echo", scope: "global", transport: "stdio", ms: 3 }).details;
+    expect(mcpCardOf("mcp__e2e__echo", d)).toEqual({ mcp: { server: "e2e", transport: "stdio", scope: "global", tool: "echo" } });
+    expect(mcpCardOf("mcp__my_srv__echo", { mcp: { server: "my-srv", transport: "http" } })).toEqual({ mcp: { server: "my-srv", transport: "http" } }); // - as _
+    // a refusal before the server was known carries no scope / transport: no host claim
+    expect(mcpCardOf("mcp__gone__x", { mcp: { server: "gone", tool: "x" } })).toEqual({ mcp: { server: "gone", tool: "x" } });
+    // only these fields; odd values dropped; the tool name on one line, clipped
+    const long = `a\n b${"c".repeat(300)}`;
+    const got = mcpCardOf("mcp__h__t", { mcp: { server: "h", transport: "ws", scope: "team", tool: long, ms: 5, links: ["x"], extra: "y" } });
+    expect(Object.keys(got.mcp!)).toEqual(["server", "tool"]);
+    expect([got.mcp!.tool!.startsWith("a b"), got.mcp!.tool!.length]).toEqual([true, MCP_CARD_TOOL_CHARS]);
+    // nothing: not an mcp__ tool, no details.mcp, a server name the config would not take
+    for (const [name, det] of [["read", d], ["mcp__e2e__echo", undefined], ["mcp__e2e__echo", { mcp: null }], ["mcp__e2e__echo", { mcp: { server: "Bad Name" } }],
+      ["mcp__e2e__echo", { mcp: { server: "a".repeat(21) } }], ["mcp__e2e__echo", { mcp: { server: "<img>" } }], [undefined, d],
+      // a server other than the one the name was made from (another extension's mcp__ tool claiming a server)
+      ["mcp__a__x", { mcp: { server: "b", transport: "http" } }], ["mcp__e2e_x__echo", { mcp: { server: "e2e" } }]] as [any, any][]) {
+      expect([name, det, mcpCardOf(name, det)]).toEqual([name, det, {}]);
+    }
   });
 });
 

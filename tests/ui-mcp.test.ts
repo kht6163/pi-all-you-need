@@ -7,8 +7,11 @@
 // no secret value in what it draws, a server's text stays text (stderr's <img onerror> is not an element), a tool's
 // description clipped at 300, loadMcp sends nothing while a draft or a change is open, the stream-open handler sends
 // nothing while the tab is hidden, an event of the same revision updates states with no request, and the approve flow
-// opens the dialog again on a stale hash. Browser-less; tests/e2e.d/mcp.ts adds, approves, edits and deletes a server in
-// a real page. Run: bun test tests/ui-mcp.test.ts
+// opens the dialog again on a stale hash. Stage 3.7i: a session's MCP tool card (toolCard 57: the server icon, the server's
+// own tool name, the badge "MCP · <server> · host" / "MCP · <server>" from item.mcp only — mcpToolBadge), an install that
+// ended loads the list again (mcpMerge), docker has no "check for updates". Browser-less; tests/e2e.d/mcp.ts adds,
+// approves, edits and deletes a server in a real page, tests a running one, calls its tool and installs a pinned package.
+// Run: bun test tests/ui-mcp.test.ts
 import { describe, expect, test } from "bun:test";
 import { MCP_ERRORS } from "../src/mcp/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -133,8 +136,63 @@ describe("lib.d/mcp.js: pure helpers", () => {
     expect(m.reload).toBe(false);
     expect(m.view.servers[0].instances).toMatchObject([{ project: null, state: "ready", tools: 4, error: null }]);
     expect(m.view.servers[0].install).toMatchObject({ state: "installing", version: "1.2.3" });
-    const e = UI.mcpMerge(m.view, ev({ instances: [{ id: ID, project: null, state: "backoff", tools: 4, error: "mcp_exited", retryInSec: 8 }] })).view.servers[0].instances[0];
+    const e = UI.mcpMerge(m.view, ev({ instances: [{ id: ID, project: null, state: "backoff", tools: 4, error: "mcp_exited", retryInSec: 8 }], install: [{ id: ID, state: "installing", version: "1.2.3" }] })).view.servers[0].instances[0];
     expect(e).toMatchObject({ state: "backoff", retryInSec: 8, error: { code: "mcp_exited" } });
+  });
+
+  test("mcpMerge (Stage 3.7i): an install that ended — its pseudo-instance gone or changed, or an end state in the event — loads the list", () => {
+    const ev = (o: Record<string, any>) => JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [], install: [], ...o });
+    const npm = { ...view().launch, kind: "npm", package: "@x/y", version: "0.0.1" };
+    const installing = list([view({ status: { config: "needs_install" }, launch: npm, install: { ...view().install, state: "installing" }, instances: [{ project: null, state: "installing", since: 1 }] })]);
+    const pseudo = (state: string) => ({ id: ID, project: null, state, tools: 0, error: state === "install_failed" ? "mcp_install_failed" : null });
+    expect(UI.mcpMerge(installing, ev({ instances: [pseudo("installing")] })).reload).toBe(false); // still installing
+    expect(UI.mcpMerge(installing, ev({})).reload).toBe(true); // the job ended well: the pseudo-instance went
+    expect(UI.mcpMerge(installing, ev({ instances: [pseudo("install_failed")] })).reload).toBe(true);
+    expect(UI.mcpMerge(installing, ev({ instances: [pseudo("installing"), { id: "mzzzzzzzzzz", project: null, state: "ready", tools: 1, error: null }] })).reload).toBe(false); // another server's
+    // an update's install while the old version still runs (or after a crash record): the manager shows the real row, not
+    // the pseudo-instance (src/mcp/manager.ts views()), so "installing" on the card with none in the event loads the list
+    for (const row of [{ state: "ready", stale: true }, { state: "broken", error: { code: "mcp_exited", text: "", at: 1 } }, { state: "backoff", retryInSec: 3, error: { code: "mcp_exited", text: "", at: 1 } }]) {
+      const live = list([view({ status: { config: "ok" }, launch: npm, install: { ...view().install, state: "installing" }, instances: [{ project: null, since: 1, ...row }] })]);
+      const same = { id: ID, project: null, state: row.state, tools: 1, error: row.error ? "mcp_exited" : null };
+      expect([row.state, UI.mcpMerge(live, ev({ instances: [same] })).reload]).toEqual([row.state, true]);
+      // the install list says it still runs (the server's install list when it sends one): merged, no request
+      expect([row.state, UI.mcpMerge(live, ev({ instances: [same], install: [{ id: ID, state: "installing", version: "0.0.2" }] })).reload]).toEqual([row.state, false]);
+    }
+    // an install list in the event (when the server sends one): an end state the card does not show reloads; "installing" does not
+    const needed = list([view({ status: { config: "needs_install" }, launch: npm, install: { ...view().install, state: "needed" } })]);
+    expect(UI.mcpMerge(needed, ev({ install: [{ id: ID, state: "installing", version: null }] })).reload).toBe(false);
+    for (const state of ["installed", "failed"]) expect([state, UI.mcpMerge(needed, ev({ install: [{ id: ID, state, version: "0.0.1" }] })).reload]).toEqual([state, true]);
+    expect(UI.mcpMerge(needed, ev({ install: [{ id: ID, state: "needed", version: null }] })).reload).toBe(false); // what it shows
+    // an instance event of a server with no install keeps updating in place (no request)
+    expect(UI.mcpMerge(list([view({ status: { config: "ok" } })]), ev({ instances: [{ id: ID, project: null, state: "ready", tools: 2, error: null }] })).reload).toBe(false);
+  });
+
+  test("mcpToolBadge (Stage 3.7i): item.mcp only — host for stdio, none for HTTP; the server's tool name; control characters shown; anything else null", () => {
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const host = UI.mcpToolBadge({ type: "tool", name: "mcp__e2e__echo", mcp: { server: "e2e", transport: "stdio", scope: "global", tool: "echo" } });
+      expect([l, host.text, host.title, host.tool, host.host]).toEqual([l, I18N.t("mcp.card.host", { server: "e2e" }), I18N.t("mcp.card.hostTitle", { server: "e2e" }), "echo", true]);
+      expect([l, host.text.startsWith("MCP · e2e"), host.text === I18N.t("mcp.card.remote", { server: "e2e" }), /\{/.test(host.text + host.title)]).toEqual([l, true, false, false]);
+      const remote = UI.mcpToolBadge({ mcp: { server: "github", transport: "http", tool: "search_issues" } });
+      expect([l, remote.text, remote.host]).toEqual([l, "MCP · github", false]);
+    });
+    // no transport (a refusal before the server was known): no "host" claim
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const none = UI.mcpToolBadge({ mcp: { server: "gone" } });
+      expect([l, none]).toEqual([l, { text: I18N.t("mcp.card.name", { server: "gone" }), head: I18N.t("mcp.card.name", { server: "gone" }), tail: "", title: I18N.t("mcp.card.title", { server: "gone" }), tool: "", host: false }]);
+      expect([l, none.title === I18N.t("mcp.card.remoteTitle", { server: "gone" }), none.title === I18N.t("mcp.card.hostTitle", { server: "gone" })]).toEqual([l, false, false]);
+      // stdio: cut after "MCP · <server>" (the card ellipsizes the head, never the "· host" tail); HTTP: no tail
+      const h = UI.mcpToolBadge({ mcp: { server: "playwright", transport: "stdio" } });
+      expect([l, h.head, h.head + h.tail, h.tail.length > 0]).toEqual([l, I18N.t("mcp.card.name", { server: "playwright" }), h.text, true]);
+      expect([l, UI.mcpToolBadge({ mcp: { server: "gh", transport: "http" } }).tail]).toEqual([l, ""]);
+    });
+    // never from the name; nothing for a non-MCP card or a malformed one
+    for (const item of [{ name: "mcp__e2e__echo" }, { mcp: null }, { mcp: "e2e" }, { mcp: { server: "" } }, { mcp: { server: 5 } }, null, undefined]) expect(UI.mcpToolBadge(item)).toBeNull();
+    // the server's strings: clipped, a bidi override or line break shown as \u{…}
+    const b = UI.mcpToolBadge({ mcp: { server: "s".repeat(60), transport: "stdio", tool: `x\u202Ey\n${"t".repeat(200)}` } });
+    expect(b.tool.startsWith("x\\u{202e}y\\u{a}")).toBe(true);
+    expect(b.tool.length).toBeLessThan(140);
+    expect(b.text).toContain(`${"s".repeat(39)}…`);
+    expect(b.text).not.toContain("s".repeat(40));
   });
 
   test("mcpApprovalBody: every leaf of the spec on a row (each launch kind and http), reachesHome a warning row, the hash's 12 characters last", () => {
@@ -296,8 +354,10 @@ describe("index.html, CSS and the registrations", () => {
     expect(frag).not.toMatch(/sessionStorage|localStorage\.setItem\("(?!piayn\.mcp\.scope")/);
   });
 
-  test("registrations: settingsPane, relocalize 287, headMenu 27, SSE mcp 77 / extensions 87 / open 97 on both streams, the listbox overlay", () => {
+  test("registrations: settingsPane, relocalize 287, headMenu 27, SSE mcp 77 / extensions 87 / open 97 on both streams, the listbox overlay, toolCard 57", () => {
     expect(app).toContain('App.settingsPane("mcp", { load: loadMcp });');
+    expect(hookFns(app, "toolCard")).toContain("mcpToolCard");
+    expect(app).toContain('App.on("toolCard", mcpToolCard, 57);');
     expect(hookFns(app, "relocalize")).toContain("mcpRelocalized");
     expect(app).toContain('App.on("relocalize", mcpRelocalized, 287);');
     expect(menuEntry(app, "headMenu", "mcp")).toContain('label: "mcp.open", run: (p) => openMcp(p.id)');
@@ -305,7 +365,7 @@ describe("index.html, CSS and the registrations", () => {
     const sse = sseRegs(app).filter((r) => /^onMcp/.test(r.fn)).map((r) => [r.event, r.fn, r.stream, r.order]);
     expect(sse).toEqual([["mcp", "onMcpEvent", "both", 77], ["extensions", "onMcpSwitch", "both", 87], ["open", "onMcpStreamOpen", "both", 97]]);
     expect(overlayRegs(app).find((r) => r.name === "mcp-listbox")?.closeOn).toEqual({ login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });
-    for (const s of [".menu.smc-listbox{ position:absolute;", ".smc-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
+    for (const s of [".tool summary .smc-tc{ font-size:11px;", ".menu.smc-listbox{ position:absolute;", ".smc-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
   });
 });
 
@@ -342,7 +402,7 @@ function harness(answer: (path: string, opts?: { method?: string; body?: string 
   const keys = Object.keys(env);
   const src = publicSource("app.d/mcp.js");
   return new Function(...keys, `${src}
-return { renderMcp, mcpCard, loadMcp, onMcpEvent, onMcpStreamOpen, onMcpSwitch, mcpApprove, mcpToolRow, mcpToolFilter, mcpLogDetails, mcpEditForm, mcpStartEdit, mcpSaveEdit, mcpAddOpen, mcpAddParse, mcpAddSubmit, mcpRevoke, mcpAck, calls, confirms, $,
+return { renderMcp, mcpCard, mcpToolCard, loadMcp, onMcpEvent, onMcpStreamOpen, onMcpSwitch, mcpApprove, mcpToolRow, mcpToolFilter, mcpLogDetails, mcpEditForm, mcpStartEdit, mcpSaveEdit, mcpAddOpen, mcpAddParse, mcpAddSubmit, mcpRevoke, mcpAck, calls, confirms, $,
   set mcpScope(v) { mcpScope = v; },
   get mcpData() { return mcpData; }, set mcpData(v) { mcpData = v; }, set mcpDraft(v) { mcpDraft = v; }, get mcpDraft() { return mcpDraft; },
   set mcpAddDraft(v) { mcpAddDraft = v; }, get mcpAddDraft() { return mcpAddDraft; }, set mcpBusy(v) { mcpBusy = v; }, mcpLogs, mcpOpen, mcpDetails, mcpDiffs };`)(...keys.map((k) => env[k]));
@@ -508,6 +568,71 @@ describe("app.d/mcp.js on a fake DOM", () => {
     expect(shown.at(-1)).toBe(HASH.slice(0, 12));
     const writes = h.calls.filter((c: any) => c.method === "POST").map((c: any) => [c.path, c.body]);
     expect(writes).toEqual([[`/api/mcp/${ID}/approve`, { hash: HASH }], [`/api/mcp/${ID}/approve`, { hash: HASH.replace("ab", "cd") }], [`/api/mcp/${ID}/enable`, { on: true }]]);
+  });
+
+  test("a session's MCP tool card (toolCard 57): the server icon, the server's tool name, the badge after it, all text; nothing without item.mcp", () => {
+    const h = harness(() => list([]));
+    // a tool card's summary as fillTool builds it (app.js): status icon, tool icon, verb, target, chevron
+    const mk = (tag: string, cls: string, text?: string) => { const e: any = new FakeEl(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const card = (name: string) => {
+      const n: any = mk("DETAILS", "tool"), s: any = mk("SUMMARY", "");
+      s.append(mk("svg", "i st"), mk("svg", "i ti"), mk("SPAN", "verb", name), mk("CODE", "target", '{"text":"e2e"}'), mk("svg", "i chev"));
+      n.append(s);
+      const all = (x: any): any[] => [x, ...x.childNodes.flatMap(all)];
+      n.querySelector = (sel: string) => all(n).find((x) => (sel.startsWith(".") ? String(x.className).split(" ").includes(sel.slice(1)) : x.nodeName === sel.toUpperCase())) ?? null;
+      s.querySelector = n.querySelector;
+      for (const x of all(n)) {
+        x.replaceWith = (y: any) => { x.parentNode.insertBefore(y, x); x.remove(); };
+        x.after = (y: any) => x.parentNode.insertBefore(y, x.nextSibling);
+        x.prepend = (y: any) => x.insertBefore(y, x.firstChild);
+        x.classList = { add: (c: string) => { if (!String(x.className).split(" ").includes(c)) x.className = `${x.className} ${c}`.trim(); } };
+      }
+      return { n, s };
+    };
+    const evil = "<img src=x onerror=alert(1)>";
+    withLocale("ko", () => {
+      const { n, s } = card("mcp__e2e__echo");
+      h.mcpToolCard(n, { type: "tool", name: "mcp__e2e__echo", status: "done", mcp: { server: "e2e", transport: "stdio", scope: "global", tool: `echo${evil}` } });
+      const kids = s.childNodes.map((x: any) => x.className);
+      expect(kids).toEqual(["i st", "", "verb smc-tc-verb", "pill smc-tc", "target", "i chev"]);
+      expect(s.childNodes[1].getAttribute("data-icon")).toBe("server");
+      expect(s.childNodes[2].textContent).toBe(`echo${evil}`); // text, not markup
+      expect(ser(s)).not.toMatch(/<img/);
+      expect(s.childNodes[3].textContent).toBe(I18N.t("mcp.card.host", { server: "e2e" }));
+      expect(s.childNodes[3].childNodes.map((x: any) => [x.className, x.textContent])).toEqual([["smc-tc-a", I18N.t("mcp.card.name", { server: "e2e" })], ["smc-tc-b", I18N.t("mcp.card.host", { server: "e2e" }).slice(I18N.t("mcp.card.name", { server: "e2e" }).length)]]);
+      expect([s.childNodes[3].title, s.childNodes[3].dataset.host]).toEqual([I18N.t("mcp.card.hostTitle", { server: "e2e" }), "1"]);
+      // a second emit on the same summary (fillTool rebuilds it first; if not): no second badge
+      h.mcpToolCard(n, { type: "tool", name: "mcp__e2e__echo", mcp: { server: "e2e", transport: "stdio" } });
+      expect(s.childNodes.filter((x: any) => /smc-tc\b/.test(x.className) && x.className.includes("pill")).length).toBe(1);
+      // HTTP: no "host"; no tool name: the verb stays
+      const r = card("mcp__gh__search");
+      h.mcpToolCard(r.n, { type: "tool", name: "mcp__gh__search", mcp: { server: "gh", transport: "http" } });
+      expect([r.s.childNodes[2].textContent, r.s.childNodes[3].textContent, r.s.childNodes[3].dataset.host]).toEqual(["mcp__gh__search", "MCP · gh", "0"]);
+      // no item.mcp: no badge, icon or name change (a running call, a blocked or interrupted one); an mcp__ name's verb
+      // only gets the layout class that lets it give way on a phone; any other tool: untouched
+      const run = card("mcp__playwright__browser_take_screenshot");
+      h.mcpToolCard(run.n, { name: "mcp__playwright__browser_take_screenshot", status: "running" });
+      expect(run.s.childNodes.map((x: any) => x.className)).toEqual(["i st", "i ti", "verb smc-tc-verb", "target", "i chev"]);
+      expect(run.s.childNodes[2].textContent).toBe("mcp__playwright__browser_take_screenshot");
+      const rd = card("read");
+      const before = ser(rd.s);
+      h.mcpToolCard(rd.n, { name: "read", args: { path: "a" } });
+      expect(ser(rd.s)).toBe(before);
+    });
+  });
+
+  test("a docker server's card has no \"check for updates\" (no registry lookup for images); npm's has", async () => {
+    const ok = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } };
+    const npm = view({ ...ok, launch: { ...view().launch, kind: "npm", package: "@x/y", version: "1.0.0" }, install: { ...view().install, state: "installed", version: "1.0.0" } });
+    const docker = view({ ...ok, id: "mzzzzzzzzzz", name: "dock", launch: { ...view().launch, kind: "docker", image: "mcp/x", tag: "1" }, install: { ...view().install, state: "installed" } });
+    const h = harness(() => list([npm, docker]));
+    await h.loadMcp();
+    const keys: string[] = [];
+    const walk = (x: any) => { if (x.dataset?.smcKey) keys.push(x.dataset.smcKey); for (const c of x.childNodes || []) walk(c); };
+    walk(h.$("smc-list"));
+    expect(keys).toContain(`check:${ID}`);
+    expect(keys).not.toContain("check:mzzzzzzzzzz");
+    expect(keys).toContain("edit:mzzzzzzzzzz");
   });
 
   test("add by paste: the secret leaves the text before it is sent, comes back only as the apply's value; a renamed server gets an edit", async () => {

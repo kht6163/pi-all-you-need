@@ -8,8 +8,9 @@
 // one row each, the hash's first 12 characters last; mcpAckBody), the project view's line (mcpEffectiveText), the live
 // event's merge (mcpMerge: rev / boot as Extensions' list), an edit's body (mcpDraftBody: changed fields only, secrets by
 // the three rules) and whether it needs a new approval (mcpNeedsReapproval), and the add form's paste handling
-// (mcpPastedSecrets: secret values move to the form's fields and out of the text sent). Every string a server sends is
-// shown as text by the caller (textContent), never parsed.
+// (mcpPastedSecrets: secret values move to the form's fields and out of the text sent), and (Stage 3.7i) a session's MCP
+// tool card badge (mcpToolBadge, from item.mcp). Every string a server sends is shown as text by the caller
+// (textContent), never parsed.
 (function (root) {
   const api = root.PiaynLib;
   const I18N = () => root.PiaynI18n;
@@ -292,6 +293,19 @@
     if (ev.config || got.rev < shown.rev) return { view, reload: false };
     const insts = Array.isArray(ev.instances) ? ev.instances.filter((i) => isObj(i) && typeof i.id === "string") : [];
     const installs = Array.isArray(ev.install) ? ev.install.filter((i) => isObj(i) && typeof i.id === "string") : [];
+    // (Stage 3.7i) an install that ended: its pseudo-instance ("installing", then "install_failed") went or came, or the
+    // event's install state is an end state the card does not show: the server's status (needs_install -> ok), pin and
+    // version are only in GET /api/mcp, so the list loads again
+    const pseudo = (list, id) => list.filter((i) => (i.id === undefined || i.id === id) && (i.state === "installing" || i.state === "install_failed")).map((i) => `${i.project ?? null}:${i.state}`).sort().join(",");
+    // The pseudo-instance is left out while the server has a real row (an old version still running, stale, during an
+    // update's install; a backoff / broken record), so a card that shows "installing" with no "installing" in the event
+    // (neither a pseudo-instance nor the install list) loads too: one GET per event while such a job runs
+    for (const s of view.servers) {
+      if (pseudo(s.instances, s.id) !== pseudo(insts, s.id)) return { view, reload: true };
+      const inst = installs.find((i) => i.id === s.id);
+      if (inst && inst.state !== s.install.state && ["installed", "failed", "needed"].includes(inst.state)) return { view, reload: true };
+      if (s.install.state === "installing" && !inst && !pseudo(insts, s.id).includes("installing")) return { view, reload: true };
+    }
     const servers = view.servers.map((s) => {
       const mine = insts.filter((i) => i.id === s.id).map((i) => {
         const was = s.instances.find((x) => x.project === (i.project ?? null));
@@ -561,7 +575,32 @@
     const b = isObj(body) ? body : {};
     return { stderr: strs(b.stderr).slice(-40).map((l) => mcpClip(l, 2000)), install: mcpClip(str(b.install), 4096) };
   }
+  /**
+   * An MCP tool card's badge in a session (Stage 3.7i, design §6.2 "the session view", the ToolCard board): from item.mcp only
+   * (src/mcp/tools.ts mcpCardOf puts {server, transport?, scope?, tool?} on the item; never parsed from the tool's name).
+   * {text: "MCP · <server> · host" for a stdio server (it runs on this computer), "MCP · <server>" for HTTP or when the
+   * transport is not known (a refusal before the server was found: no place claimed, a neutral title); head / tail: text
+   * cut after "MCP · <server>" (the card ellipsizes the head only, so "· host" stays on a phone); title (the longer
+   * sentence), tool: the server's own tool name (the card's verb) or "", host}; null for any other item. Server strings:
+   * clipped, control and format characters shown (mcpVisible); the caller sets them as text.
+   */
+  function mcpToolBadge(item) {
+    const m = isObj(item) && isObj(item.mcp) ? item.mcp : null;
+    if (!m || typeof m.server !== "string" || !m.server.trim()) return null;
+    const server = mcpVisible(mcpClip(m.server.trim(), 40));
+    const host = m.transport === "stdio", remote = m.transport === "http";
+    const text = t(host ? "mcp.card.host" : remote ? "mcp.card.remote" : "mcp.card.name", { server });
+    const name = t("mcp.card.name", { server });
+    const cut = host && text.startsWith(name) && text.length > name.length;
+    return {
+      text, head: cut ? name : text, tail: cut ? text.slice(name.length) : "",
+      title: t(host ? "mcp.card.hostTitle" : remote ? "mcp.card.remoteTitle" : "mcp.card.title", { server }),
+      tool: typeof m.tool === "string" ? mcpVisible(mcpClip(m.tool.trim(), 128)) : "", host,
+    };
+  }
+
   Object.assign(api, {
+    mcpToolBadge,
     mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody,
     mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, MCP_ERROR_CODES,
   });
