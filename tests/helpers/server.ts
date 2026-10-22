@@ -28,7 +28,7 @@ export function seedTestProject(home: string) {
 export type ServerOptions = {
   /** PIAYN_HOME (--home). */
   home: string;
-  /** Extra environment over process.env, PIAYN_STUB=1, NO_GH and NO_PRICES; undefined unsets a variable. HOME is not changed unless given. */
+  /** Extra environment over process.env, PIAYN_STUB=1, NO_GH, NO_PRICES and NO_MCP; undefined unsets a variable. HOME is not changed unless given. */
   env?: Record<string, string | undefined>;
   /** Extra serve arguments (after --home/--host/--port). */
   args?: string[];
@@ -57,6 +57,20 @@ export const NO_GH = { PIAYN_GH: "/nonexistent/piayn-test-gh", GH_CONFIG_DIR: "/
  * never fetches models.dev; the price tests serve tests/fixtures/models-dev-mini.json from a loopback Bun.serve.
  */
 export const NO_PRICES = { PIAYN_PRICES_URL: "off" } as const;
+/**
+ * Every test server's MCP host side unless the test gives its own (Stage 3.7a, D143; docs/mcp-design.md §7.1): runtime
+ * binaries that do not exist (no host node / npm / uv / docker is ever run), remote MCP limited to loopback (public
+ * addresses refused), no registry lookup. Install tests name the committed fakes (tests/fixtures/fake-*) and
+ * /usr/local/bin/bun; tests/helpers.test.ts checks every value a test gives.
+ */
+export const NO_MCP = {
+  PIAYN_MCP_NODE: "/nonexistent/piayn-test-mcp-node",
+  PIAYN_MCP_NPM: "/nonexistent/piayn-test-mcp-npm",
+  PIAYN_MCP_UV: "/nonexistent/piayn-test-mcp-uv",
+  PIAYN_MCP_DOCKER: "/nonexistent/piayn-test-mcp-docker",
+  PIAYN_MCP_NET: "loopback",
+  PIAYN_MCP_REGISTRY: "off",
+} as const;
 
 /**
  * Starts `piayn serve` and waits for its "piayn listening" line. A picked port can be taken by another process
@@ -79,7 +93,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const host = o.host ?? "127.0.0.1";
   if (o.seedProject) seedTestProject(o.home);
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...o.env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...o.env })) if (v !== undefined) e[k] = v;
   const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
   let out = "";
@@ -123,7 +137,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ?? freePort)();
     const e: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...o.env })) if (v !== undefined) e[k] = v;
+    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...o.env })) if (v !== undefined) e[k] = v;
     const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe" });
     let out = "";

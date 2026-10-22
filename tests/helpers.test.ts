@@ -9,7 +9,8 @@
 // and the scans below read them too); withLocale (Stage 3.3k: the one way a test switches the shared i18n locale, so a
 // serial `bun test` gets every file's locale back); sseState (Stage 3.5u: an open /events stream and its waits); fnBody
 // on a one-line function and Page.key's typed text (Stage 3.5x); launchBrowser's navigation-rate-limit flag (Stage 3.6c:
-// with Page.key, the two tests here that use Chrome, sharing one launch, skipped without it).
+// with Page.key, the two tests here that use Chrome, sharing one launch, skipped without it); NO_MCP (Stage 3.7a: every
+// test server's MCP runtimes do not exist, remote MCP loopback only, no registry; what a test may give instead).
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -17,7 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, NO_PRICES, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
+import { freePort, NO_MCP, NO_PRICES, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
@@ -265,7 +266,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only a loopback http: URL or off", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_MCP, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
     // every value a test file gives PIAYN_PRICES_URL (object key or assignment): "off" or http://127.0.0.1 / localhost / [::1].
     // Not undefined: in startServer/spawnServe it unsets the variable, i.e. drops NO_PRICES, and a non-stub server
     // (PIAYN_STUB: "" or "0", as some tests start) would then fetch https://models.dev/api.json after listen.
@@ -275,6 +276,45 @@ describe("parallel runs (Stage 3.0c)", () => {
       ['{ PIAYN_PRICES_URL: url }', ["url"]], ['{ "PIAYN_PRICES_URL": "http://example.com/x" }', ['"http://example.com/x"']], ['{ PIAYN_STUB: "", PIAYN_PRICES_URL: undefined }', ["undefined"]]] as const) expect(values(src).filter((v) => !ok(v))).toEqual([...bad]);
     const bad: string[] = [];
     for (const f of testSources(".ts")) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) if (!ok(v)) bad.push(`${f}: ${v}`);
+    expect(bad).toEqual([]);
+  });
+
+  test("NO_MCP (Stage 3.7a): every test server's MCP runtimes do not exist, remote MCP is loopback only, no registry; a test names only /usr/local/bin/bun or a committed fake, loopback, off or a loopback http: registry", () => {
+    expect(NO_MCP).toEqual({
+      PIAYN_MCP_NODE: "/nonexistent/piayn-test-mcp-node", PIAYN_MCP_NPM: "/nonexistent/piayn-test-mcp-npm", PIAYN_MCP_UV: "/nonexistent/piayn-test-mcp-uv",
+      PIAYN_MCP_DOCKER: "/nonexistent/piayn-test-mcp-docker", PIAYN_MCP_NET: "loopback", PIAYN_MCP_REGISTRY: "off",
+    });
+    // every value a test file or shared helper gives a PIAYN_MCP_* setting (object key or assignment). Never undefined:
+    // in startServer / spawnServe it unsets the variable, i.e. drops NO_MCP (the server would then find the host's node /
+    // npm / uv / docker on PATH, reach public addresses and the registries). Runtimes: /usr/local/bin/bun (MCP_TEST_BUN),
+    // the fake stdio server (FAKE_MCP), a committed fake (fakeBin("npm") -> tests/fixtures/fake-npm, or e2e.d/README.md
+    // rule 10's join(import.meta.dir, "..", "fixtures", "fake-npm")), or /nonexistent/<one plain segment>. REGISTRY: "off"
+    // or a loopback http: URL written out in full (a template literal may put ${port} after the host; no userinfo `@`;
+    // a variable such as reg.url is not read, write `http://127.0.0.1:${reg.port}/`). A value is a whole string literal or
+    // one call when a terminator follows it; anything else (`"off" || "https://..."`) is read up to the next , ; ) } and fails.
+    const values = (src: string) => [...src.matchAll(/PIAYN_MCP_(NODE|NPM|UV|DOCKER|NET|REGISTRY)["']?\s*(?:[:=](?!=)|,)\s*((?:(["'])(?:\\.|(?!\3)[^\\\n])*\3|`(?:\$\{[^}]*\}|[^`\\])*`|[\w.]+\([^()\n]*\))(?=\s*(?:[,;)}\]]|$))|[^,;)}\n]+)/gm)].map((m) => [m[1]!, m[2]!.trim()] as const);
+    const ok = ([k, v]: readonly [string, string]) =>
+      k === "NET" ? /^(["'`])loopback\1$/.test(v)
+      : k === "REGISTRY" ? /^(?:(["'`])off\1|(["'`])http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::(?:\d+|\$\{[\w.]+\}))?\/[^"'`@\s$]*\2)$/.test(v)
+      : /^(?:(["'`])(?:\/usr\/local\/bin\/bun|\/nonexistent\/[A-Za-z0-9_-]+)\1|MCP_TEST_BUN|FAKE_MCP|fakeBin\((["'])[a-z]+\2\)|join\(import\.meta\.dir, "\.\.", "fixtures", "fake-[a-z]+(?:\.ts)?"\))$/.test(v);
+    for (const [src, bad] of [
+      ['{ PIAYN_MCP_NODE: "/usr/local/bin/bun", PIAYN_MCP_NPM: fakeBin("npm"), PIAYN_MCP_NET: "loopback", PIAYN_MCP_REGISTRY: `http://127.0.0.1:${p}/` }', []],
+      ['export const serverEnv = { PIAYN_MCP_NPM: join(import.meta.dir, "..", "fixtures", "fake-npm"), PIAYN_MCP_UV: FAKE_MCP };', []],
+      ['{ PIAYN_MCP_REGISTRY: "http://localhost:4873/npm/", PIAYN_MCP_DOCKER: "/nonexistent/x" }', []],
+      ['{ PIAYN_MCP_NODE: process.execPath }', ["NODE process.execPath"]], ['{ PIAYN_MCP_NPM: "/usr/bin/npm" }', ['NPM "/usr/bin/npm"']],
+      ['{ PIAYN_MCP_NODE: "/nonexistent/../usr/bin/node" }', ['NODE "/nonexistent/../usr/bin/node"']], ['{ PIAYN_MCP_UV: fakeBin(name) }', ["UV fakeBin(name)"]],
+      ['{ PIAYN_MCP_NET: "public" }', ['NET "public"']], ['env.PIAYN_MCP_REGISTRY = "https://registry.npmjs.org";', ['REGISTRY "https://registry.npmjs.org"']],
+      ['{ PIAYN_MCP_REGISTRY: "http://localhost:80@pypi.org/" }', ['REGISTRY "http://localhost:80@pypi.org/"']],
+      ['{ PIAYN_MCP_REGISTRY: `http://127.0.0.1:${p}@registry.npmjs.org/` }', ['REGISTRY `http://127.0.0.1:${p}@registry.npmjs.org/`']],
+      ['{ PIAYN_MCP_REGISTRY: "off" || "https://registry.npmjs.org" }', ['REGISTRY "off" || "https://registry.npmjs.org"']],
+      ['{ PIAYN_MCP_REGISTRY: reg.url }', ["REGISTRY reg.url"]], ['{ PIAYN_STUB: "", PIAYN_MCP_DOCKER: undefined }', ["DOCKER undefined"]],
+    ] as const) expect(values(src).filter((kv) => !ok(kv)).map(([k, v]) => `${k} ${v}`)).toEqual([...bad]);
+    for (const [k, v] of Object.entries(NO_MCP)) expect([k, ok([k.slice("PIAYN_MCP_".length), JSON.stringify(v)])]).toEqual([k, true]);
+    const bad: string[] = [];
+    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    let seen = 0;
+    for (const f of sources) for (const kv of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(kv)) bad.push(`${f}: PIAYN_MCP_${kv[0]} ${kv[1]}`); }
+    expect(seen).toBeGreaterThanOrEqual(Object.keys(NO_MCP).length); // the helper's own NO_MCP is read, so the scan reaches tests/helpers
     expect(bad).toEqual([]);
   });
 
