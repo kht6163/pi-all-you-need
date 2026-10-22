@@ -536,6 +536,11 @@
     "login.invalidToken": "토큰이 올바르지 않아요",
     "login.tooMany": "시도가 너무 많아요. 1분 뒤에 다시 시도하세요",
 
+    // ---- mcp
+    // Settings > Extensions switch (Stage 3.7b); Settings > MCP's texts come with Stage 3.7h
+    "ext.mcp.title": "MCP 서버",
+    "ext.mcp.desc": "설정 > MCP에서 추가하고 승인한 MCP 서버의 도구를 세션이 씁니다. stdio 서버는 샌드박스 밖 이 컴퓨터에서 사용자 권한으로 실행되고, 원격 서버에는 이 서버가 직접 연결합니다. 끄면 MCP 서버를 실행하지 않고 MCP 도구도 주지 않습니다(목록은 계속 고칠 수 있어요).",
+
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
     // proposals wait for approval; the header's #mem-chip; the "memory" switch in Settings > Extensions

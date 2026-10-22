@@ -514,6 +514,11 @@
     "login.invalidToken": "The token is not valid",
     "login.tooMany": "Too many attempts. Try again in a minute",
 
+    // ---- mcp
+    // Settings > Extensions switch (Stage 3.7b); Settings > MCP's texts come with Stage 3.7h
+    "ext.mcp.title": "MCP servers",
+    "ext.mcp.desc": "Sessions can use the tools of MCP servers you add and approve in Settings > MCP: stdio servers run on this machine outside the sandbox with your user's rights; remote servers are reached from this server. Off: no MCP server runs and no MCP tool is offered; the list can still be edited.",
+
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
     // proposals wait for approval; the header's #mem-chip; the "memory" switch in Settings > Extensions

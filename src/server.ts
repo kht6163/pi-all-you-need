@@ -39,6 +39,7 @@ import { registerDebugRoutes } from "./features/debug.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
+import { registerMcpRoutes } from "./features/mcp.ts";
 import { registerMemoryRoutes } from "./features/memory.ts";
 import { registerPipRoutes } from "./features/pip.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
@@ -61,6 +62,7 @@ import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_r
 import { notePersonMessage } from "./agent.ts"; // (a person's message taken: Agent Teams' relay count, Stage 3.3g)
 import { modelProblem } from "./agent.ts"; // (why a linked session's model cannot be used now, Stage 3.4r)
 import { CHECK_MAX_BYTES } from "./goals.ts";
+import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 
 export type ServeOptions = {
@@ -367,6 +369,8 @@ export async function serve(opts: ServeOptions) {
 
   const reaped = reapProcessGroups(paths.pgids);
   log(`startup: reaped ${reaped.killed.length} leftover sandbox process group(s) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
+  const mcp = createMcpManager({ paths, log: (l) => log(l) }); // MCP servers (Stage 3.7b, src/mcp/manager.ts): the store comes with registerMcpRoutes
+  mcp.reapLeftovers(); // MCP processes a previous run left (Stage 3.7c; whatever the switch says)
   // Spilled tool output never outlives a tool call; anything left from a crash is wiped here.
   rmSync(paths.spill, { recursive: true, force: true });
   mkdirSync(paths.spill, { recursive: true, mode: 0o700 });
@@ -476,6 +480,7 @@ export async function serve(opts: ServeOptions) {
     legacyProject: () => projects.legacyId,
     linkedModels: { allowed: () => provider.subagentModels(), problem: (ref) => modelProblem(agent, directory, ref) }, // Stage 3.4r: the owner's list (Settings > Models); called only on a tool call, after agent and directory exist
     log,
+    mcp, // MCP servers (Stage 3.7b: accepted, used from Stage 3.7f)
     memory,
     modelPrices: prices,
     netNote,
@@ -952,6 +957,7 @@ export async function serve(opts: ServeOptions) {
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
+  registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
   registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
@@ -1586,6 +1592,7 @@ export async function serve(opts: ServeOptions) {
     agent.closeGoals(); // (a goal check the sandbox stop kills is cut off, not counted: agent.ts shutdownCut)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     sandboxes.stop();
+    await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     proxy?.close();
     prices.close();
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing

@@ -514,6 +514,11 @@
     "login.invalidToken": "トークンが正しくありません",
     "login.tooMany": "試行回数が多すぎます。1分後にもう一度お試しください",
 
+    // ---- mcp
+    // Settings > Extensions switch (Stage 3.7b); Settings > MCP's texts come with Stage 3.7h
+    "ext.mcp.title": "MCP サーバー",
+    "ext.mcp.desc": "設定 > MCP で追加して承認した MCP サーバーのツールをセッションが使います。stdio サーバーはサンドボックスの外、このマシン上でユーザーの権限で動き、リモートサーバーにはこのサーバーが直接接続します。オフ: MCP サーバーは動かず、MCP ツールも提供されません(一覧は編集できます)。",
+
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
     // proposals wait for approval; the header's #mem-chip; the "memory" switch in Settings > Extensions

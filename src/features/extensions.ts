@@ -22,6 +22,7 @@
  *   teams 42 (src/teams.ts, Stage 3.3g; off by default).
  *   pip 44 (src/pip.ts, Stage 3.3h; on by default).
  *   spend 45 (src/spend.ts, Stage 3.4g; on by default).
+ *   mcp 47 (src/mcp/manager.ts, Stage 3.7b; default off).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
  * tool) registers onChange(fn) on the settings (Stage 3.1b).
  *

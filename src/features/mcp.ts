@@ -1,0 +1,433 @@
+/**
+ * MCP routes (Stage 3.7b, D134-D136; docs/mcp-design.md §2.9, docs/mcp.md): Settings > MCP's API, the confirm-dialog
+ * approval and the acceptance of an outside change (both auth modes), project cleanup, the config files' watch and
+ * `event: mcp`. Registered by src/server.ts with route (one tree); the front checks (Host, peer, Origin, 415, 413, auth)
+ * run ahead of it unchanged. The only writer of MCP config: no agent tool, no CLI and no project file writes it.
+ *
+ * Routes (all JSON; refusals {error, code, params?} with MCP_ERRORS's status; every answer goes through maskDeep and
+ * carries no secret value, URL path or query, pid or resolved path but the approve spec's and the runtimes'):
+ * - GET  /api/mcp[?project=<pid>] -> {enabled, auth, fileProblem?, configChanged?, unsafe?, limits, rev, boot, runtimes,
+ *        servers: McpView[], effective?} (a project's view: the global servers and that project's, each with `effective`).
+ * - POST /api/mcp {name, scope, projectId?, transport, stdio? | http?, limits?, tools?, unattended?, instructions?,
+ *        maskPatterns?} -> 201 {ok, server, rev}: disabled, unapproved; stdio.resolved computed here. stdio.launch is a
+ *        LaunchSpec, or stdio.line one command line (parsed as import does).
+ * - POST /api/mcp/<id> {...fields, rev?} -> {ok, server, rev}: an edit (409 mcp_changed for another rev, 400
+ *        mcp_immutable {field} for scope / projectId / transport). Secrets: {name, secret: true, value?}: a string sets,
+ *        null clears, absent keeps. DELETE /api/mcp/<id> -> {ok, rev}: stopped, its secrets, files and "off" marks gone.
+ * - POST /api/mcp/<id>/enable {on} (only allows runs; installs and starts nothing), /project {projectId, on} (a global
+ *        server on or off in one project).
+ * - GET  /api/mcp/<id>/approve -> {hash, spec, notes}; POST {hash} approves (409 mcp_approval_stale when it is not the
+ *        current hash, 409 mcp_config_changed while an outside change waits), POST {hash: null} revokes (stops it).
+ * - POST /api/mcp/<id>/install (202; 409 mcp_needs_approval first), /check, /update {version}, /reinstall, /trust
+ *        (install.seq + 1: approve again), /test, /start, /stop, /restart, /tools/ack {names}; GET /api/mcp/<id>/log.
+ * - POST /api/mcp/import {text, scope, projectId?, apply, pick?, values?}, /api/mcp/ack {at}, /api/mcp/runtimes.
+ * Logs name ids, names, scopes and what changed (launch / secrets / toggle / filters), never values or arguments.
+ * Nothing here imports src/server.ts or src/agent.ts.
+ */
+import { maskAll, maskDeep } from "../mask.ts";
+import {
+  applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused, McpStore,
+  NPM_EXACT, PEP440_EXACT, refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, warningsOf, type ValidateCtx,
+} from "../mcp/config.ts";
+import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
+import { parseLaunch } from "../mcp/launch.ts";
+import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
+import { MCP_ID, MCP_LIMITS, type McpEvent, type McpListResponse, type McpServer, type McpView } from "../mcp/types.ts";
+import { PROJECT_ID, type ProjectStore } from "../projects.ts";
+import type { ExtensionSettings } from "./extensions.ts";
+import type { Json, Log, RouteFn } from "./route.ts";
+
+export { McpRefused } from "../mcp/config.ts";
+
+export type McpRouteDeps = {
+  route: RouteFn; json: Json; log: Log;
+  paths: { root: string; data: string; run: string; logs: string };
+  extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">;
+  projects: Pick<ProjectStore, "get" | "list" | "knownIds" | "onRemoved" | "unreadable">;
+  auth: "off" | "token";
+  manager: McpManagerImpl;
+  /** Sends `data` as `event: <ev>` on every open SSE stream (src/server.ts streams). */
+  notify?: (data: string, ev: string) => void;
+  /** The environment runtimes are looked up in (PIAYN_MCP_<NAME>, PATH); process.env by default. */
+  env?: Record<string, string | undefined>;
+};
+
+const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/** Registers /api/mcp, the project cleanup, the watch and `event: mcp`; returns the store (tests, the manager has it too). */
+export function registerMcpRoutes({ route, json, log, paths, extensions, projects, auth, manager, notify, env = process.env }: McpRouteDeps): McpStore {
+  const store = new McpStore({ data: paths.data, log: (l) => log(l), protectedPaths: () => [...projects.list().map((p) => p.path), paths.root] });
+  store.load();
+  store.watch();
+  const enabled = () => extensions.isEnabled(MCP_EXTENSION);
+  manager.attach({ store, enabled, projects: { get: (id) => { const p = projects.get(id); return p ? { id: p.id, path: p.path } : undefined; } } });
+
+  // event: mcp {rev, boot, config, instances, install} on every open stream (ids, states and codes only)
+  const send = (config: boolean) => {
+    const ev: McpEvent = {
+      rev: store.rev(), boot: store.boot, config,
+      instances: manager.status().map((i) => ({ id: i.id, project: i.project, state: i.state, tools: i.tools, error: i.error?.code ?? null, ...(i.retryInSec !== undefined ? { retryInSec: i.retryInSec } : {}) })),
+      install: [],
+    };
+    notify?.(JSON.stringify(ev), "mcp");
+  };
+  store.onChange((config) => send(config));
+  manager.onChange(() => send(false));
+  extensions.onChange?.((v) => {
+    if (v.id !== MCP_EXTENSION || v.on) return;
+    for (const i of manager.status()) void manager.stop(i.id).catch(() => {});
+  });
+
+  // a removed project's servers (secrets, files) and marks go with it; at startup those of projects removed meanwhile
+  // (never while the list is unreadable; knownIds keeps an entry the list skipped for a bad path)
+  const dropServers = (ids: string[]) => { for (const id of ids) void manager.forget(id).catch(() => {}); };
+  projects.onRemoved((pid) => {
+    void manager.stopProject(pid).catch(() => {}); // stopping needs no config write: also when the write below is refused
+    try {
+      const ids = store.removeProject(pid);
+      dropServers(ids);
+      if (ids.length) log(`project ${pid}: its MCP servers were removed (${ids.join(", ")})`);
+    } catch (e) {
+      if (e instanceof McpRefused) log(`project ${pid}: its MCP servers stay until the MCP config can be written (${e.code})`);
+      else throw e;
+    }
+  });
+  if (!projects.unreadable) {
+    const gone = store.sweep(new Set(projects.knownIds()));
+    dropServers(gone);
+    if (gone.length) log(`mcp: removed ${gone.length} server(s) of projects that are gone (${gone.join(", ")})`);
+  }
+
+  const refused = (e: McpRefused) => json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
+  const ok = (status: number, body: unknown) => json(status, maskDeep(body));
+  const projectMap = () => new Map(projects.list().map((p) => [p.id, p.path] as const));
+  const vctx = (): ValidateCtx => ({ doc: store.doc(), secrets: store.secretsDoc(), projects: projectMap(), home: paths.root, env, now: Date.now() });
+  const runtimes = (): McpListResponse["runtimes"] => {
+    const doc = store.doc(), projectPaths = [...projectMap().values()];
+    return Object.fromEntries(RUNTIME_NAMES.map((n) => [n, resolveRuntime(n, { env, runtimes: doc.runtimes, projectPaths })])) as McpListResponse["runtimes"];
+  };
+  const projectOf = (raw: unknown): string => {
+    if (typeof raw !== "string" || !PROJECT_ID.test(raw) || !projects.get(raw)) throw refuse("mcp_no_project", "no such project");
+    return raw;
+  };
+
+  /** The UI's view of a server (McpView): no secret value, no resolved path, no URL path or query. */
+  const view = (s: McpServer, pid?: string): McpView => {
+    const doc = store.doc();
+    const sec = store.secretsOf(s.id);
+    const missing = new Set(store.missing(s));
+    const needed = approvalNeeded(s);
+    const hash = launchHash(s);
+    const l = s.stdio?.launch;
+    const v: McpView = {
+      id: s.id, name: s.name, scope: s.scope, projectId: s.projectId ?? null, projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null,
+      transport: s.transport, enabled: s.enabled,
+      ...(l ? { launch: {
+        kind: l.kind, display: launchDisplay(l), package: l.kind === "npm" || l.kind === "pypi" ? l.package : null,
+        version: l.kind === "npm" || l.kind === "pypi" ? l.version : null, image: l.kind === "docker" ? l.image : null,
+        args: [...l.args], cwd: s.stdio!.cwd, flags: l.kind === "docker" ? [...l.flags] : [],
+      } } : {}),
+      ...(s.http ? { http: { origin: s.http.origin, net: s.http.net, cleartext: s.http.net === "private" && s.http.origin.startsWith("http:"), auth: s.http.auth } } : {}),
+      secrets: {
+        env: (s.stdio?.env ?? []).filter((e) => e.secret).map((e) => ({ name: e.name, set: !!sec.env[e.name], short: !!sec.env[e.name]?.short })),
+        // a value bound to another origin (an accepted outside change) is not set (missingSecrets, T10)
+        headers: (s.http?.headers ?? []).map((h) => ({ name: h.name, set: !!sec.headers[h.name] && !missing.has(h.name), short: !!sec.headers[h.name]?.short })),
+        ...(s.http?.auth === "bearer" ? { bearer: { name: "bearer", set: !!sec.bearer && !missing.has("bearer"), short: !!sec.bearer?.short } } : {}),
+      },
+      env: (s.stdio?.env ?? []).flatMap((e) => (e.secret ? [] : [{ name: e.name, value: e.value }])),
+      passEnv: [...(s.stdio?.passEnv ?? [])],
+      opts: { allowInstallScripts: !!s.stdio?.allowInstallScripts, allowBuild: !!s.stdio?.allowBuild, allowRepoHooks: !!s.stdio?.allowRepoHooks, reachesHome: !!s.stdio?.reachesHome },
+      warnings: warningsOf(s),
+      approval: { state: !needed ? "not_needed" : isApproved(s) ? "approved" : "needed", ...(needed && isApproved(s) ? { at: s.approval!.at } : {}), hash12: hash.slice(0, 12) },
+      status: manager.statusOf(s),
+      install: manager.installView(s),
+      projectsOff: Object.entries(doc.projects).filter(([, p]) => p.disabledGlobals.includes(s.id)).map(([p]) => p),
+      instances: manager.instancesOf(s.id),
+      tools: manager.toolsView(s.id),
+      unattended: s.unattended, instructions: s.instructions, maskPatterns: s.maskPatterns, limits: { ...s.limits }, rev: s.rev,
+    };
+    if (pid) {
+      if (!enabled()) v.effective = "switch-off";
+      else if (!s.enabled) v.effective = "off";
+      else if (s.scope === "global" && doc.projects[pid]?.disabledGlobals.includes(s.id)) v.effective = "off-here";
+      else {
+        const shadow = s.scope === "global" ? doc.servers.find((x) => x.scope === "project" && x.projectId === pid && x.enabled && x.name === s.name) : undefined;
+        if (shadow) { v.effective = "shadowed"; v.shadowedBy = shadow.id; } else v.effective = "on";
+      }
+    }
+    return v;
+  };
+  const answer = (s: McpServer, extra: Record<string, unknown> = {}, pid?: string) => ({ ok: true, ...extra, server: view(store.get(s.id) ?? s, pid), rev: store.rev() });
+  const getServer = (id: string): McpServer => {
+    const s = MCP_ID.test(id) ? store.get(id) : undefined;
+    if (!s) throw refuse("no_such_mcp", "no such MCP server");
+    return s;
+  };
+  /**
+   * A stdio line (stdio.line) as a launch (no versionless package), its leading K=V words and docker -e K=V values as
+   * env entries classified as import does (classifyEnv: a credential name or value, or a placeholder, is a secret entry).
+   */
+  const lineToLaunch = (body: Record<string, any>, scope: unknown) => {
+    if (!isObj(body.stdio) || body.stdio.line === undefined) return;
+    if (typeof body.stdio.line !== "string" || body.stdio.launch !== undefined) throw refuse("bad_mcp", "stdio.line is one command line (instead of stdio.launch)", { field: "stdio.line" });
+    const p = parseLaunch(body.stdio.line);
+    if (p.versionNeeded) throw refuse("mcp_version_needed", "an exact package version is needed (no tag or range)");
+    const { line: _line, ...rest } = body.stdio;
+    const sc = scope === "project" ? "project" : "global";
+    const env = rest.env === undefined ? p.env.map((e) => classifyEnv(e.name, e.value, sc)).map((e) => (e.secret ? (e.value === null ? { name: e.name, secret: true } : { name: e.name, secret: true, value: e.value }) : { name: e.name, secret: false, value: e.value })) : [];
+    body.stdio = { ...rest, launch: p.launch, ...(env.length ? { env } : {}) };
+  };
+  const bump = (s: McpServer) => { s.rev++; s.updatedAt = Date.now(); return s; };
+  const pickProject = (url: URL) => {
+    const p = url.searchParams.get("project");
+    return p === null ? undefined : projectOf(p);
+  };
+
+  /** A candidate from import -> a create request with its values (the text's own, then `values`). */
+  const fromCandidate = (c: ImportCandidate, scope: "global" | "project", projectId: string | undefined, values: Record<string, any>) => {
+    const v = isObj(values[c.name]) ? values[c.name] : {};
+    const base = { name: c.name, scope, ...(projectId ? { projectId } : {}), transport: c.transport };
+    if (c.transport === "http") {
+      const auth = c.bearer !== undefined || typeof v.bearer === "string" ? "bearer" : "none";
+      return { ...base, http: {
+        url: c.url, auth,
+        ...(auth === "bearer" ? { bearer: typeof v.bearer === "string" ? v.bearer : c.bearer ?? undefined } : {}),
+        headers: c.headers.map((h) => { const given = isObj(v.headers) ? v.headers[h.name] : undefined; const val = typeof given === "string" ? given : h.value; return val === null ? { name: h.name } : { name: h.name, value: val }; }),
+      } };
+    }
+    const launch: any = { ...c.launch };
+    if (c.versionNeeded && typeof v.version === "string") launch.version = v.version;
+    return { ...base, stdio: {
+      launch,
+      env: c.env.map((e) => {
+        const given = isObj(v.env) ? v.env[e.name] : undefined;
+        const val = typeof given === "string" ? given : e.value;
+        return e.secret ? (val === null ? { name: e.name, secret: true } : { name: e.name, secret: true, value: val }) : { name: e.name, secret: false, value: val };
+      }),
+    } };
+  };
+  const create = (body: Record<string, any>) => {
+    const ctx = vctx();
+    const { server, patch } = buildServer(body, ctx);
+    const row = applySecrets(server, patch, ctx, undefined);
+    store.create(server, row);
+    log(`mcp ${server.id} (${server.name}, ${server.scope}${server.projectId ? ` ${server.projectId}` : ""}, ${server.transport}): created`);
+    return server;
+  };
+
+  route("/api/mcp", { tree: true }, async ({ req, url, smallJson }) => {
+    const m = req.method;
+    const segs = url.pathname.slice("/api/mcp".length).split("/").slice(1);
+    if (segs.some((x) => !x)) return json(404, { error: "not found" });
+    const body = async (): Promise<Record<string, any>> => {
+      const { body: b, error } = await smallJson(MCP_LIMITS.requestBodyBytes);
+      if (error) throw error;
+      if (!isObj(b)) throw refuse("bad_mcp", "a JSON object", { field: "body" });
+      return b;
+    };
+    try {
+      store.check();
+      // ---- the list and create
+      if (!segs.length) {
+        if (m === "GET") {
+          const pid = pickProject(url);
+          const doc = store.doc();
+          const list = pid ? doc.servers.filter((s) => s.scope === "global" || s.projectId === pid) : doc.servers;
+          const res: McpListResponse = {
+            enabled: enabled(), auth,
+            ...(store.problem ? { fileProblem: store.problem } : {}),
+            ...(store.configChanged ? { configChanged: { ...store.configChanged } } : {}),
+            ...(manager.unsafe() ? { unsafe: manager.unsafe() } : {}),
+            limits: MCP_LIMITS, rev: store.rev(), boot: store.boot, runtimes: runtimes(),
+            servers: list.map((s) => view(s, pid)),
+            ...(pid ? { effective: effectiveServers(doc, pid, enabled()).map((e) => ({ id: e.server.id, source: e.source, ...(e.shadows ? { shadows: e.shadows } : {}) })) } : {}),
+          };
+          return ok(200, res);
+        }
+        if (m !== "POST") return json(405, { error: "method not allowed" });
+        const b = await body();
+        lineToLaunch(b, b.scope);
+        const s = create(b);
+        return ok(201, answer(s));
+      }
+      // ---- the global verbs
+      if (segs.length === 1 && segs[0] === "import") {
+        if (m !== "POST") return json(405, { error: "method not allowed" });
+        const b = await body();
+        const scope = b.scope ?? "global";
+        if (scope !== "global" && scope !== "project") throw refuse("bad_mcp", "scope is global or project", { field: "scope" });
+        const projectId = scope === "project" ? projectOf(b.projectId) : undefined;
+        const cands = parseImport(b.text, scope);
+        if (b.apply !== true) return ok(200, { ok: true, candidates: cands.map(previewOf) });
+        if (!Array.isArray(b.pick) || b.pick.some((x: unknown) => typeof x !== "string")) throw refuse("bad_mcp", "pick: the names to create", { field: "pick" });
+        const values = isObj(b.values) ? b.values : {};
+        const created: McpView[] = [], skipped: { name: string; code: string; params?: Record<string, unknown> }[] = [];
+        for (const c of cands) {
+          if (!b.pick.includes(c.name)) continue;
+          if (c.issues.length) { skipped.push({ name: c.name, code: c.issues[0]!.code, ...(c.issues[0]!.params ? { params: c.issues[0]!.params } : {}) }); continue; }
+          try { created.push(view(create(fromCandidate(c, scope, projectId, values)))); }
+          catch (e) {
+            if (!(e instanceof McpRefused)) throw e;
+            skipped.push({ name: c.name, code: e.code, ...(e.params ? { params: e.params } : {}) });
+          }
+        }
+        return ok(200, { ok: true, created, skipped, rev: store.rev() });
+      }
+      if (segs.length === 1 && segs[0] === "ack") {
+        if (m !== "POST") return json(405, { error: "method not allowed" });
+        const b = await body();
+        if (typeof b.at !== "number") throw refuse("bad_mcp", "at: the change the dialog showed", { field: "at" });
+        const { cleared } = store.ack(b.at);
+        for (const i of manager.status()) await manager.stop(i.id).catch(() => {});
+        log(`mcp: the outside change to the MCP config was accepted; ${cleared} approval(s) cleared`);
+        return ok(200, { ok: true, cleared, rev: store.rev() });
+      }
+      if (segs.length === 1 && segs[0] === "runtimes") {
+        if (m !== "POST") return json(405, { error: "method not allowed" });
+        const b = await body();
+        const doc = store.doc();
+        const next = { ...doc.runtimes };
+        for (const k of ["node", "uv", "docker"] as const) {
+          if (b[k] === undefined) continue;
+          if (b[k] === null) { delete next[k]; continue; }
+          if (typeof b[k] !== "string" || !b[k].startsWith("/") || b[k].length > MCP_LIMITS.commandChars || b[k].includes("\0")) throw refuse("bad_mcp", `${k}: an absolute path`, { field: k });
+          next[k] = b[k];
+        }
+        if (b.rescan !== undefined && typeof b.rescan !== "boolean") throw refuse("bad_mcp", "rescan: true", { field: "rescan" });
+        const projectPaths = [...projectMap().values()];
+        const resolved = Object.fromEntries(doc.servers.filter((s) => s.stdio).map((s) => [s.id, resolvedFor(s.stdio!.launch, { env, runtimes: next, projectPaths })]));
+        const changed = store.setRuntimes(next, resolved);
+        if (changed.length) log(`mcp: runtimes found again; ${changed.length} server(s) need a new approval (${changed.join(", ")})`);
+        return ok(200, { ok: true, runtimes: runtimes(), changed, rev: store.rev() });
+      }
+
+      // ---- one server
+      const id = segs[0]!;
+      const verb = segs.slice(1).join("/");
+      getServer(id); // 404 before the body is read
+      // the body first, then the server: a copy taken before `await body()` may miss a revoke, an ack or an edit that
+      // landed meanwhile (every check and write below runs on the stored row as it is after the read)
+      const withBody = m === "POST" && (!verb || ["approve", "enable", "project", "update", "tools/ack"].includes(verb));
+      const b: Record<string, any> = withBody ? await body() : {};
+      const s = getServer(id);
+      if (!verb) {
+        if (m === "DELETE") {
+          store.remove(id);
+          await manager.forget(id).catch(() => {});
+          log(`mcp ${id} (${s.name}, ${s.scope}): deleted`);
+          return ok(200, { ok: true, rev: store.rev() });
+        }
+        if (m !== "POST") return json(405, { error: "method not allowed" });
+        if (b.rev !== undefined && b.rev !== s.rev) throw refuse("mcp_changed", "the server changed since you opened it");
+        lineToLaunch(b, s.scope);
+        const ctx = vctx();
+        const { server, patch, changed } = buildServer(b, ctx, s);
+        const row = applySecrets(server, patch, ctx, store.secretValues(id), s);
+        store.replace(server, row);
+        log(`mcp ${id} (${server.name}, ${server.scope}): edited${changed.length ? ` (${changed.join(", ")})` : ""}`);
+        return ok(200, answer(server));
+      }
+      if (verb === "approve") {
+        if (m === "GET") {
+          const hash = launchHash(s);
+          return ok(200, { hash, spec: approvalSpec(s), notes: { projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null, warnings: warningsOf(s), needed: approvalNeeded(s) } });
+        }
+        if (m !== "POST") return json(405, { error: "method not allowed" });
+        if (b.hash === null) {
+          store.setApproval(id, null);
+          await manager.stop(id).catch(() => {});
+          log(`mcp ${id} (${s.name}): approval revoked`);
+          return ok(200, answer(s));
+        }
+        if (typeof b.hash !== "string" || !/^[0-9a-f]{64}$/.test(b.hash)) throw refuse("bad_mcp", "hash: the hash the dialog showed, or null", { field: "hash" });
+        if (!approvalNeeded(s)) return ok(200, answer(s, { needed: false }));
+        if (store.configChanged) throw refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
+        if (b.hash !== launchHash(s)) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
+        store.setApproval(id, b.hash);
+        log(`mcp ${id} (${s.name}): approved ${b.hash.slice(0, 12)}`);
+        return ok(200, answer(s));
+      }
+      if (verb === "log") {
+        if (m !== "GET") return json(405, { error: "method not allowed" });
+        return ok(200, manager.logTail(id, pickProject(url)));
+      }
+      if (m !== "POST") return json(405, { error: "method not allowed" });
+      switch (verb) {
+        case "enable": {
+          if (typeof b.on !== "boolean") throw refuse("bad_mcp", "on: true or false", { field: "on" });
+          if (b.on !== s.enabled) {
+            s.enabled = b.on;
+            store.replace(bump(s));
+            if (!b.on) await manager.stop(id).catch(() => {});
+            log(`mcp ${id} (${s.name}): ${b.on ? "on" : "off"} (toggle)`);
+          }
+          return ok(200, answer(s));
+        }
+        case "project": {
+          if (s.scope !== "global") throw refuse("bad_mcp", "only a global server is turned on or off per project", { field: "projectId" });
+          const pid = projectOf(b.projectId);
+          if (typeof b.on !== "boolean") throw refuse("bad_mcp", "on: true or false", { field: "on" });
+          store.setProjectOff(id, pid, !b.on);
+          log(`mcp ${id} (${s.name}): ${b.on ? "on" : "off"} in project ${pid} (toggle)`);
+          return ok(200, answer(s, {}, pid));
+        }
+        case "install": {
+          if (!s.stdio || s.stdio.launch.kind === "command") throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
+          const st = manager.statusOf(s);
+          if (st.config !== "needs_install" && st.config !== "ok") throw statusRefusal(st)!;
+          await manager.install(id);
+          return ok(202, { ok: true });
+        }
+        case "check": {
+          if (!s.stdio || s.stdio.launch.kind === "command") throw refuse("bad_mcp", "only npm, PyPI and docker servers have versions to check", { field: "kind" });
+          const r = await manager.check(id);
+          return ok(200, { ...r, at: Date.now() });
+        }
+        case "update": {
+          const l = s.stdio?.launch;
+          if (!l || (l.kind !== "npm" && l.kind !== "pypi")) throw refuse("bad_mcp", "only npm and PyPI servers take a version", { field: "kind" });
+          if (typeof b.version !== "string" || !(l.kind === "npm" ? NPM_EXACT : PEP440_EXACT).test(b.version)) throw refuse("mcp_version_needed", "an exact package version is needed (no tag or range)");
+          l.version = b.version;
+          s.install.seq++;
+          store.replace(bump(s));
+          log(`mcp ${id} (${s.name}): version changed, needs approval (launch)`);
+          return ok(200, answer(s));
+        }
+        case "reinstall":
+        case "trust": {
+          const l = s.stdio?.launch;
+          if (!l || (verb === "trust") !== (l.kind === "command")) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files are trusted" : "only npm, PyPI and docker servers are installed", { field: "kind" });
+          s.install.seq++;
+          store.replace(bump(s));
+          log(`mcp ${id} (${s.name}): ${verb}, needs approval (launch)`);
+          return ok(200, answer(s));
+        }
+        case "test": {
+          pickProject(url);
+          return ok(200, await manager.test(id));
+        }
+        case "start":
+        case "stop":
+        case "restart": {
+          pickProject(url);
+          await manager[verb](id);
+          return ok(200, { ok: true, instances: manager.instancesOf(id) });
+        }
+        case "tools/ack": {
+          if (!Array.isArray(b.names) || b.names.length > MCP_LIMITS.toolFilters || b.names.some((n: unknown) => typeof n !== "string" || !TOOL_NAME.test(n))) {
+            throw refuse("mcp_bad_tools", "names: the tools whose badge goes", { max: MCP_LIMITS.toolFilters });
+          }
+          await manager.ackTools(id, b.names);
+          return ok(200, { ok: true });
+        }
+      }
+      return json(404, { error: "not found" });
+    } catch (e) {
+      if (e instanceof Response) return e;
+      if (e instanceof McpRefused) return refused(e);
+      throw e;
+    }
+  });
+  return store;
+}

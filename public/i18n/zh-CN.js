@@ -515,6 +515,11 @@
     "login.invalidToken": "令牌无效",
     "login.tooMany": "尝试次数过多，请 1 分钟后再试",
 
+    // ---- mcp
+    // Settings > Extensions switch (Stage 3.7b); Settings > MCP's texts come with Stage 3.7h
+    "ext.mcp.title": "MCP 服务器",
+    "ext.mcp.desc": "会话可以使用你在 设置 > MCP 中添加并批准的 MCP 服务器的工具:stdio 服务器在沙箱外、以你的用户权限在这台机器上运行;远程服务器由本服务器直接连接。关闭:不运行任何 MCP 服务器,也不提供 MCP 工具(列表仍可编辑)。",
+
     // ---- memory
     // Settings > Memory (Stage 3.1b): a project's notes (GET / POST / DELETE /api/memory/<project>); the agent's
     // proposals wait for approval; the header's #mem-chip; the "memory" switch in Settings > Extensions
