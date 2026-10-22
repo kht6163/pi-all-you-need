@@ -126,3 +126,46 @@ describe("Stage 3.4m (PiP's summary source, src/pip-compact.ts)", () => {
     expect(slow).toEqual([]);
   }, 60_000);
 });
+
+describe("Stage 3.7f (MCP tool schemas, src/mcp/tools.ts acceptSchema)", () => {
+  test("a schema with catastrophic patterns validates an adversarial argument in well under 100 ms once accepted (ReDoS)", async () => {
+    const { acceptSchema } = await import("../src/mcp/tools.ts");
+    const { validateToolArguments } = await import("@earendil-works/pi-ai/utils/validation");
+    const v = acceptSchema({
+      type: "object",
+      properties: { s: { type: "string", pattern: "^(a+)+$" }, e: { type: "string", format: "email" }, k: { type: "object", propertyNames: { pattern: "^(a|aa)+$" } } },
+      patternProperties: { "^(a|a)+$": { type: "string" } },
+    });
+    expect(v.ok).toBe(true);
+    if (!v.ok) return;
+    const evil = `${"a".repeat(5000)}!`;
+    const t = performance.now();
+    const args: any = validateToolArguments({ name: "x", description: "", parameters: v.schema } as any, { type: "toolCall", id: "1", name: "x", arguments: { s: evil, e: evil, k: { [evil]: 1 }, [evil]: "x" } } as any);
+    const ms = performance.now() - t;
+    console.log(`3.7f adversarial MCP schema validation: ${ms.toFixed(1)}ms`);
+    expect(args.s).toBe(evil);
+    expect(ms).toBeLessThan(100);
+  });
+
+  test("a $ref into a place the keyword walk does not visit (x-*, examples) keeps no pattern; a nested $id is refused (ReDoS)", async () => {
+    const { acceptSchema } = await import("../src/mcp/tools.ts");
+    const { validateToolArguments } = await import("@earendil-works/pi-ai/utils/validation");
+    const evil = { type: "string", pattern: "^(a+)+$" };
+    expect(acceptSchema({ type: "object", properties: { s: { $id: "http://e/x", "x-e": evil, $ref: "#/x-e" } }, "x-e": { type: "string" } }).ok).toBe(false);
+    const input = `${"a".repeat(5000)}!`;
+    for (const raw of [
+      { type: "object", properties: { s: { type: "array", items: { anyOf: [{ $ref: "#/x-hidden" }, { type: "string" }] } } }, "x-hidden": evil },
+      { type: "object", properties: { s: { type: "array", items: { $ref: "#/examples/0" } } }, examples: [evil] },
+    ]) {
+      const v = acceptSchema(raw);
+      expect(v.ok).toBe(true);
+      if (!v.ok) continue;
+      const t = performance.now();
+      const args: any = validateToolArguments({ name: "x", description: "", parameters: v.schema } as any, { type: "toolCall", id: "1", name: "x", arguments: { s: Array(20).fill(input) } } as any);
+      const ms = performance.now() - t;
+      console.log(`3.7f adversarial MCP schema $ref validation: ${ms.toFixed(1)}ms`);
+      expect(args.s.length).toBe(20);
+      expect(ms).toBeLessThan(100);
+    }
+  });
+});

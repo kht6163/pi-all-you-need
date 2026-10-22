@@ -56,7 +56,11 @@ const refusedResult = () => ({ output: [], isError: true, diagnostics: [{ severi
  * The sandbox handed to pi-durable is wrapped (guardedSandbox) so that nothing a script holds reaches SQLite unmasked
  * and no script runs past the cap; see there.
  */
-export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: number; timeoutMs?: number; log?: (...a: unknown[]) => void } = {}) {
+/**
+ * `namespaces` (Stage 3.7f, MCP): read on every codemode section render and script start (pi-durable reads its options'
+ * `namespaces` each time), so the MCP servers' tools are grouped by server as servers come and go.
+ */
+export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: number; timeoutMs?: number; log?: (...a: unknown[]) => void; namespaces?: () => { name: string; prefix: string; description?: string }[] } = {}) {
   const env = Number(process.env.PIAYN_CODEMODE_WORKERS);
   const max = opts.maxWorkers ?? (Number.isInteger(env) && env >= 1 && env <= 16 ? env : 4);
   const cap = opts.timeoutMs ?? CODEMODE_TIMEOUT_MS;
@@ -75,7 +79,7 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
   // Argument objects of nested calls that held a known secret (marked in onCall, refused in executeTool).
   const refusedArgs = new WeakSet<object>();
   const guarded = guardedSandbox(sandbox, cap, refusedArgs);
-  const base = createCodemodeExtension({ sandbox: guarded, models: false, inlineBudget: 2000 });
+  const base = createCodemodeExtension({ sandbox: guarded, models: false, inlineBudget: 2000, get namespaces() { return opts.namespaces?.() ?? []; } });
   const tool0: any = base.tools!.find((t) => t.name === CODEMODE_TOOL_NAME)!;
   // Output files (the full text of a cut output, image copies) are not kept (spec D9): the script's env refuses the temp
   // directory, so nothing is written anywhere and the result says the output was cut. Nested calls are untouched

@@ -24,8 +24,22 @@ export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out.";
 /**
  * Tools that change nothing, or whose own calls are checked one by one (codemode's nested calls). remember (Stage 3.1b,
  * memory.ts) only adds a proposal to the project's memory queue, which the owner approves: the project stays as it is.
+ * tool_search (Stage 3.7f, pi-durable: MCP's deferred tools) only loads tools for the next request.
  */
-const ALWAYS_ALLOWED = new Set(["read", "codemode", "remember"]);
+const ALWAYS_ALLOWED = new Set(["read", "codemode", "remember", "tool_search"]);
+
+/**
+ * More tools a person marked as changing nothing (Stage 3.7f, D140: an MCP tool in its server's tools.readOnly, src/mcp/
+ * tools.ts userReadOnly; never a server's own annotations): `check(tool, meta)` with the session's meta, true to allow.
+ * Returns the unregister.
+ */
+export type ReadOnlyCheck = (tool: string, meta: unknown) => boolean;
+const readOnlyChecks = new Set<ReadOnlyCheck>();
+export function registerReadOnlyCheck(check: ReadOnlyCheck): () => void {
+  readOnlyChecks.add(check);
+  return () => readOnlyChecks.delete(check);
+}
+const markedReadOnly = (tool: string, meta: unknown) => [...readOnlyChecks].some((c) => { try { return c(tool, meta) === true; } catch { return false; } });
 
 type ArgsCheck = (args: readonly string[]) => boolean;
 const anyArgs: ArgsCheck = () => true;
@@ -149,27 +163,28 @@ export function readOnlyCommand(command: string): boolean {
 
 /**
  * Whether a call changes nothing under the read-only policy (plan mode's, and a read-only session's): a tool of
- * ALWAYS_ALLOWED, or bash with a simple read-only command (readOnlyCommand). codemode passes: its nested calls are each
- * checked on their own.
+ * ALWAYS_ALLOWED, one a person marked (registerReadOnlyCheck, with the session's `meta`), or bash with a simple
+ * read-only command (readOnlyCommand). codemode passes: its nested calls are each checked on their own.
  */
-export function readOnlyCall(tool: string, args: Record<string, unknown>): boolean {
+export function readOnlyCall(tool: string, args: Record<string, unknown>, meta?: unknown): boolean {
   if (ALWAYS_ALLOWED.has(tool)) return true;
+  if (markedReadOnly(tool, meta)) return true;
   return tool === "bash" && typeof args?.command === "string" && readOnlyCommand(args.command);
 }
 /** What a blocked call is, for the block texts below. */
 const blockedWhat = (tool: string) => tool === "bash" ? "This command is not a simple read-only one" : `The ${tool} tool can change things`;
 
 /** Why a call may not run in plan mode (the tool error's text, after "Tool call blocked: "), or undefined when it may. */
-export function blockedInPlanMode(tool: string, args: Record<string, unknown>): string | undefined {
-  if (readOnlyCall(tool, args)) return undefined;
+export function blockedInPlanMode(tool: string, args: Record<string, unknown>, meta?: unknown): string | undefined {
+  if (readOnlyCall(tool, args, meta)) return undefined;
   return `Plan mode is on: ${blockedWhat(tool)}, so it is blocked. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`;
 }
 
 /** The read_only prompt section of a read-only session (Stage 3.4v; agent.ts prompt.register("read_only", …), order 23). */
 export const READ_ONLY = "This session is read-only: it was started to look, not to change anything. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Writing, editing, and other commands are blocked, and stay blocked. If something should change, say what and where in your answer.";
 /** Why a call may not run in a read-only session (Stage 3.4v; the tool error's text), or undefined when it may. */
-export function blockedReadOnly(tool: string, args: Record<string, unknown>): string | undefined {
-  if (readOnlyCall(tool, args)) return undefined;
+export function blockedReadOnly(tool: string, args: Record<string, unknown>, meta?: unknown): string | undefined {
+  if (readOnlyCall(tool, args, meta)) return undefined;
   return `This session is read-only: ${blockedWhat(tool)}, so it is blocked. Read and use read-only commands, and say in your answer what should change.`;
 }
 

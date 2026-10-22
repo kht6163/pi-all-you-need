@@ -25,7 +25,8 @@ import { toolGuardTable } from "./features/tool-guards.ts"; // beforeTool's guar
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
-import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, type PlanState } from "./plan.ts";
+import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
+import { createMcpTools, MCP_PROJECT, mcpExtensionName, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
@@ -151,6 +152,15 @@ export type AgentOptions = {
   teams?: boolean;
   /** A lead's team changed (Stage 3.3g, teams.ts: a member started, a message sent): the server pushes its sessions' state. */
   onTeams?: (leadId: string) => void;
+  /**
+   * MCP servers (Stage 3.7f, D140; src/mcp/tools.ts): the manager (src/mcp/manager.ts; tests: a fake over the SDK's
+   * InMemoryTransport). Each project's servers' tools become that project's extension `piayn-mcp:<projectId>`, which its
+   * sessions select (createSession, chooseNext); the `mcp` section, code mode's namespaces and the read-only marks follow.
+   * Absent (tests of a bare agent): no MCP.
+   */
+  mcp?: McpToolSource;
+  /** Tests: how long a burst of MCP changes waits before the project extensions are rebuilt (default 2 s). */
+  mcpSyncMs?: number;
   /** Tests without envFor: the folder every conversation runs in when it has no cwd of its own. */
   workspace?: string;
   /**
@@ -295,8 +305,10 @@ export async function openAgent(opts: AgentOptions) {
   const registry = createRegistry();
   registry.install(CodingTools); // read, write, edit, bash
   // Code mode (codemode.ts): one sandbox per process; its extension is installed last but NOT in the default selection
-  // (settings.extensions below), so a session runs without it until a send applies "on" / "only" (codeModeChange).
-  const codemode = createCodemodeRuntime({ ...opts.codemode, log: opts.log });
+  // (settings.extensions below), so a session runs without it until a send applies "on" / "only" (selectionChange).
+  // (namespaces: the MCP servers' tool groups for scripts, Stage 3.7f; read at each section render and script start)
+  let mcpTools: McpTools | undefined;
+  const codemode = createCodemodeRuntime({ ...opts.codemode, log: opts.log, namespaces: () => mcpTools?.namespaces() ?? [] });
   const maxNested = opts.codemode?.maxNestedCalls ?? MAX_NESTED_CALLS;
   const ct = new Map<string, any>(CodingTools.tools!.map((t: any) => [t.name, t]));
   const contextFiles = createContextFiles();
@@ -354,11 +366,11 @@ export async function openAgent(opts: AgentOptions) {
     },
   });
   // ... and beforeTool blocks what would change something (plan.ts; a script's nested calls too) while it is on
-  toolGuards.register("plan", { order: 30, reason: "plan mode", check: (call, meta) => meta?.plan?.on === true ? blockedInPlanMode(String(call?.name), call?.arguments ?? {}) : undefined });
+  toolGuards.register("plan", { order: 30, reason: "plan mode", check: (call, meta) => meta?.plan?.on === true ? blockedInPlanMode(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // A read-only session (Stage 3.4v, D112: a subagent spawned with toolset read-only, meta.toolset): plan mode's policy
   // in its own words (plan.ts: the section text and the block text), always on: no approval lifts it, a fork drops it
   prompt.register("read_only", { order: 23, render: async (input: any) => (await sectionMeta(input))?.toolset === "read-only" ? READ_ONLY : undefined });
-  toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? blockedReadOnly(String(call?.name), call?.arguments ?? {}) : undefined });
+  toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? blockedReadOnly(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
   // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
   // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)
@@ -779,6 +791,24 @@ export async function openAgent(opts: AgentOptions) {
     meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION),
     ...(opts.now ? { now: opts.now } : {}), // the harness clock (PIAYN_CLOCK_OFFSET_MS in tests): caps, looks, follows
   }) : undefined;
+  // ---- MCP servers' tools (Stage 3.7f, D140; src/mcp/tools.ts, docs/mcp-design.md §5) ----
+  // Not in the default selection (settings.extensions is every session's): each project's tools are one extension of
+  // its own, `piayn-mcp:<projectId>`, which a session of that project selects once (createSession; chooseNext for older
+  // sessions) and keeps; an extension that is not installed is skipped, so PiP and sessions in no project never get one.
+  // The tools come from the manager's cache (no server starts to be listed) and are rebuilt when the config, a tool
+  // list or a switch changes; a call starts its server lazily. The results are fenced data (the `mcp` section says so).
+  mcpTools = opts.mcp ? createMcpTools({ source: opts.mcp, registry, log: (l) => opts.log(l), wrap: (t) => lockedTool(t, "shared"), syncMs: opts.mcpSyncMs }) : undefined;
+  ext.onChange?.(() => mcpTools?.changed()); // (the "mcp" switch: effective servers are [] while it is off)
+  // the section: the servers of the session's project with tools, their instructions (fenced), tool_search when deferred
+  prompt.register("mcp", { order: 77, render: async (input: any) => {
+    if (!mcpTools) return undefined;
+    const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
+    const only = cm && (input?.agent?.tools ?? []).every((t: any) => t?.name === CODEMODE_TOOL_NAME);
+    const selected = (input?.agent?.extensions ?? []).map((e: any) => String(e?.name));
+    return mcpTools.promptSection(memoryProject(await sectionMeta(input)), { only, selected });
+  } });
+  // plan mode and read-only sessions: an MCP tool passes only when the user marked it read-only (never its annotations)
+  if (mcpTools) registerReadOnlyCheck((tool, meta: any) => !!mcpTools && tool.startsWith("mcp__") && mcpTools.userReadOnly(memoryProject(meta) ?? "", tool));
   const piayn = defineExtension({
     name: "piayn",
     tasks: [scheduleTask as any],
@@ -924,10 +954,20 @@ export async function openAgent(opts: AgentOptions) {
     try { m = ref ? (models as any).getModel(ref.provider, ref.modelId) : undefined; } catch { m = undefined; }
     return resolveCodeMode(codeModeSetting(), m);
   };
-  /** The agent change that sets `mode` (extensions: the default selection plus code mode; modelTools: only it). */
-  const codeModeChange = (mode: EffectiveCodeMode) => mode === "off"
-    ? { extensions: null, modelTools: null }
-    : { extensions: { add: [codemode.extension as any] }, modelTools: mode === "only" ? [codemode.tool] : null };
+  /** The project's MCP extension for a selection (a placeholder by name: it may not be installed now). */
+  const mcpSelection = (pid?: string): any[] => (mcpTools && pid && MCP_PROJECT.test(pid) ? [{ name: mcpExtensionName(pid) }] : []);
+  /**
+   * The agent change that sets `mode` and keeps the project's MCP extension selected (Stage 3.7f): extensions are the
+   * default selection plus code mode and MCP; modelTools only codemode for "only". `modeChanged` false (only MCP to add):
+   * no modelTools key, so the deferred tools tool_search loaded (modelTools.add) stay.
+   */
+  const selectionChange = (mode: EffectiveCodeMode, pid?: string, modeChanged = true): Record<string, unknown> => {
+    const mcp = mcpSelection(pid);
+    const add = [...(mode === "off" ? [] : [codemode.extension as any]), ...mcp];
+    if (!modeChanged) return { extensions: { add } };
+    if (mode === "off") return { extensions: mcp.length ? { add } : null, modelTools: null };
+    return { extensions: { add }, modelTools: mode === "only" ? [codemode.tool] : null };
+  };
   /**
    * What a send applies, under the session lock: the model and level (pickModel), and the code mode for that model,
    * with the configure change when the session's current mode (from its resolved agent) differs.
@@ -939,11 +979,15 @@ export async function openAgent(opts: AgentOptions) {
     if (meta?.pip) { next.codeMode = "off"; return next; }
     const codeMode = codeModeFor(next.model ?? cur?.model);
     next.codeMode = codeMode;
-    if (cur && currentCodeMode(cur) !== codeMode) next.codeModeChange = codeModeChange(codeMode);
+    // the project's MCP tools (Stage 3.7f): an older session (made before its project had any) selects them once
+    const pid = mcpTools && meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) : undefined;
+    const modeChanged = !!cur && currentCodeMode(cur) !== codeMode;
+    const mcpMissing = !!cur && !!pid && mcpTools!.installed(pid) && !(cur.extensions ?? []).some((e: any) => e?.name === mcpExtensionName(pid));
+    if (modeChanged || mcpMissing) next.codeModeChange = selectionChange(codeMode, pid, modeChanged);
     return next;
   };
   return {
-    harness, modelRef, pinnedRef, chooseNext, defaultFor, clampThinking, defaultThinking, codemode, codeModeSetting, codeModeFor, codeModeChange,
+    harness, modelRef, pinnedRef, chooseNext, defaultFor, clampThinking, defaultThinking, codemode, codeModeSetting, codeModeFor, selectionChange, mcpSelection,
     /** The session's project id from its meta ("" when it belongs to none; see projectOf). */
     projectOf: (m: any): string => projectOf(m, opts.legacyProject?.()),
     /** The next message's model, with a placeholder when none is configured (new sessions get the real one on send). */
@@ -970,6 +1014,8 @@ export async function openAgent(opts: AgentOptions) {
     now: (): number => (opts.now ?? Date.now)(),
     /** PiP's tools and tasks (Stage 3.3h; AgentOptions.pip): src/features/pip.ts attaches the server's part. */
     pip,
+    /** The MCP tools (Stage 3.7f; AgentOptions.mcp): the project extensions, the section; undefined without opts.mcp. */
+    mcp: mcpTools,
   };
 }
 /** The goal hook's memos in the generation task (pi-pocket's CHECK_MEMO / STARTED_MEMO): a restart never runs it twice. */
@@ -1266,7 +1312,10 @@ export async function createSession(agent: Agent, project: string | { id: string
   const p = typeof project === "string" ? { id: "", path: project } : project;
   const d = agent.defaultFor(p.id || undefined);
   const model = d.model ?? agent.model;
-  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model, thinkingLevel: (d.thinkingLevel ?? agent.defaultThinking(model)) as any, cwd: p.path } }, context);
+  // the project's MCP extension (Stage 3.7f) selected from the start, whether it has tools now or later
+  const mcp = agent.mcpSelection(p.id || undefined);
+  if (mcp.length) agent.mcp?.installed(p.id);
+  const conv = await agent.harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model, thinkingLevel: (d.thinkingLevel ?? agent.defaultThinking(model)) as any, cwd: p.path, ...(mcp.length ? { extensions: { add: mcp } } : {}) } }, context);
   const now = Date.now();
   const own = p.id ? { projectId: p.id } : {};
   await conv.commit(async (tx: any) => { Object.assign(await tx.doc(SessionMeta, conv.id), { title: "", createdAt: now, updatedAt: now, ...own }); }, context);
@@ -1339,7 +1388,10 @@ export function cutTail(call: any, result: any) {
 /** What the upload layer adds to a message (Uploads.forMessage): references, image parts, the note for the model. */
 export type MessageAttachments = { refs: AttachmentRef[]; images: ImageContent[]; note: string };
 
-/** What a send applies: the model and level, the code mode, and the configure change for the mode when it differs. */
+/**
+ * What a send applies: the model and level, the code mode, and the configure change of the extension selection when the
+ * mode differs or the project's MCP extension is to be selected (Stage 3.7f; the field keeps its old name).
+ */
 export type NextChoice = { model?: ModelRef; thinkingLevel?: string; codeMode?: EffectiveCodeMode; codeModeChange?: Record<string, unknown> };
 /**
  * What a send applies to the session (Agent.chooseNext): its current model/level, whether it has its own model, and its
@@ -1545,8 +1597,10 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
     const cur = await conv.agent(context);
     const want = agent.codeModeFor(ref);
     // (PiP, Stage 3.3h: never code mode, as chooseNext)
-    const pip = (await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined))?.pip === true;
-    const cm = !pip && currentCodeMode(cur) !== want && !(await sessionBusy(conv)) ? agent.codeModeChange(want) : {};
+    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+    const pip = meta?.pip === true;
+    // (the change keeps the project's MCP extension selected, Stage 3.7f)
+    const cm = !pip && currentCodeMode(cur) !== want && !(await sessionBusy(conv)) ? agent.selectionChange(want, meta?.createdAt ? agent.projectOf(meta) : undefined) : {};
     await conv.configure({ model: ref, thinkingLevel, ...cm }, context);
     await conv.commit(async (tx: any) => {
       const mm = await tx.doc(SessionMeta, conv.id);

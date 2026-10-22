@@ -527,7 +527,7 @@ describe("the manager skeleton (src/mcp/manager.ts)", () => {
     let changes = 0;
     const off = m.onChange(() => changes++);
     const t = await m.test(server.id);
-    expect([t.ok, t.serverInfo?.name, t.tools.map((x) => x.name)]).toEqual([true, "fake-mgr", expect.arrayContaining(["echo", "env_has"])]);
+    expect([t.ok, t.serverInfo?.name, t.tools.map((x) => x.original), t.tools.map((x) => x.name)]).toEqual([true, "fake-mgr", expect.arrayContaining(["echo", "env_has"]), expect.arrayContaining(["mcp__mgr__echo", "mcp__mgr__env_has"])]); // (exposed names: Stage 3.7f)
     expect([m.status().map((i) => [i.id, i.state]), m.instancesOf(server.id).map((i) => i.state), changes >= 2]).toEqual([[[server.id, "ready"]], ["ready"], true]);
     const client = await m.acquire(server.id, { origin: "person" });
     expect(await m.acquire(server.id, { origin: "person" })).toBe(client); // one instance per id
