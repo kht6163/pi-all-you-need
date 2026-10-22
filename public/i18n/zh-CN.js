@@ -1504,14 +1504,6 @@
     "tc.menu": "推理级别",
 
     // ---- thinking
-    // thinking levels
-    "think.off": "关闭",
-    "think.minimal": "最少",
-    "think.low": "低",
-    "think.medium": "中",
-    "think.high": "高",
-    "think.xhigh": "很高",
-    "think.max": "最高",
     // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
     "think.hint.off": "不思考，直接回答",
     "think.hint.minimal": "非常简短地思考",

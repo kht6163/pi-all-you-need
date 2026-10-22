@@ -15,7 +15,7 @@ const READ = `(() => {
   const box = document.getElementById("cmd");
   if (box.hidden) return null;
   return { heads: [...box.querySelectorAll(".cmd-head")].map((n) => n.textContent), note: box.querySelector(".cmd-note") ? box.querySelector(".cmd-note").textContent : "",
-    rows: [...box.querySelectorAll(".cmd-opt")].map((o) => [o.querySelector(".cmd-name").textContent, o.querySelector(".cmd-level").textContent, o.querySelector(".cmd-now") ? "now" : "", o.getAttribute("aria-selected")].join("|")) };
+    rows: [...box.querySelectorAll(".cmd-opt")].map((o) => [o.querySelector(".cmd-name").textContent, o.querySelector(".cmd-level") ? o.querySelector(".cmd-level").textContent : "", o.querySelector(".cmd-now") ? "now" : "", o.getAttribute("aria-selected")].join("|")) };
 })()`;
 
 export default [

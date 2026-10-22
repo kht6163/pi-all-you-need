@@ -2949,7 +2949,7 @@ function showThinkingArgs(partial) {
   if (c.pinned) note = { text: t("cmd.modelPinned") };
   else if (levels.length > 1) {
     const now = c.level || "off";
-    items = thinkingOptions(levels, partial).map((lv) => ({ fill: `/thinking ${lv}`, name: lv, label: thinkingLabel(lv), desc: hint(lv), now: lv === now }));
+    items = thinkingOptions(levels, partial).map((lv) => ({ fill: `/thinking ${lv}`, name: lv, label: "", desc: hint(lv), now: lv === now })); // (the id is its name: 3.6k)
   } else {
     note = { text: t("cmd.noThinking", { model }), sub: t("think.pickModel") };
     items = reasoningModels(modelRows, favoritesState).map((x) => ({
@@ -2980,7 +2980,8 @@ function renderThinkingArgs(box) {
     o.setAttribute("role", "option");
     o.setAttribute("aria-selected", String(i === cmdPop.pick));
     o.dataset.i = String(i);
-    o.append(el("span", "cmd-name", it.name), el("span", it.now ? "cmd-level now" : "cmd-level", it.label));
+    o.append(el("span", it.now ? "cmd-name now" : "cmd-name", it.name));
+    if (it.label) o.append(el("span", "cmd-level", it.label));
     if (it.desc) o.append(el("span", "cmd-desc", it.desc));
     if (it.now) o.append(el("span", "cmd-now", t("think.now")), icon("check", "cmd-check"));
     kids.push(o);

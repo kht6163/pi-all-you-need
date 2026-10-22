@@ -1525,14 +1525,6 @@
     "tc.menu": "추론 수준",
 
     // ---- thinking
-    // thinking levels
-    "think.off": "끔", // SHORT
-    "think.minimal": "최소", // SHORT
-    "think.low": "낮음", // SHORT
-    "think.medium": "보통", // SHORT
-    "think.high": "높음", // SHORT
-    "think.xhigh": "매우 높음", // SHORT
-    "think.max": "최대", // SHORT
     // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
     "think.hint.off": "생각하지 않고 바로 답해요",
     "think.hint.minimal": "아주 짧게 생각해요",

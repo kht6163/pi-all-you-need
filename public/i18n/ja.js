@@ -1503,14 +1503,6 @@
     "tc.menu": "推論レベル",
 
     // ---- thinking
-    // thinking levels
-    "think.off": "オフ",
-    "think.minimal": "最小",
-    "think.low": "低",
-    "think.medium": "中",
-    "think.high": "高",
-    "think.xhigh": "非常に高い",
-    "think.max": "最大",
     // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
     "think.hint.off": "考えずにすぐ答えます",
     "think.hint.minimal": "ごく短く考えます",

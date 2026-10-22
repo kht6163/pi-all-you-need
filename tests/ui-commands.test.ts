@@ -132,11 +132,11 @@ describe("lib.js slash commands", () => {
     for (const it of [{}, { command: { kind: "x", typed: "/a" } }, { command: { kind: "template" } }, null]) expect(UI.commandOfItem(it)).toBe(null);
   });
 
-  test("thinkingFor: a level id or its label in the UI language, any case", () => {
+  test("thinkingFor: a level id (its label is the id since 3.6k), any case", () => {
     const levels = ["off", "low", "medium", "high"];
     expect(UI.thinkingFor(levels, "HIGH")).toBe("high");
     expect(UI.thinkingFor(levels, "max")).toBe(null);
-    expect(UI.thinkingFor(levels, I18N.t("think.medium"))).toBe("medium"); // ko label
+    expect(UI.thinkingFor(levels, "Medium")).toBe("medium");
     expect(UI.thinkingFor(null, "low")).toBe(null);
   });
 });

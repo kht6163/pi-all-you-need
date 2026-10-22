@@ -1981,7 +1981,8 @@
   }
   const signInText = (row) => t("prov.sign_in", { label: oauthLabel(row) });
   /** "think.<level>" in the UI language; an unknown level as is. */
-  function thinkingLabel(level) { return has(`think.${level}`) ? t(`think.${level}`) : String(level ?? ""); }
+  /** A thinking level as shown: its id as the provider names it ("low", "xhigh"), in every UI language (Stage 3.6k, D132). */
+  function thinkingLabel(level) { return String(level ?? ""); }
   /** One key per model across providers ("provider/id"; ids may hold "/", provider ids never do). */
   const modelKey = (provider, id) => `${provider}/${id}`;
   /**

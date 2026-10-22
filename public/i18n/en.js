@@ -1504,14 +1504,6 @@
     "tc.menu": "Thinking level",
 
     // ---- thinking
-    // thinking levels
-    "think.off": "Off",
-    "think.minimal": "Minimal",
-    "think.low": "Low",
-    "think.medium": "Medium",
-    "think.high": "High",
-    "think.xhigh": "Extra high",
-    "think.max": "Max",
     // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
     "think.hint.off": "Answers right away, no thinking",
     "think.hint.minimal": "Thinks very briefly",

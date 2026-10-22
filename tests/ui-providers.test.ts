@@ -141,14 +141,13 @@ describe("model picker helpers (lib.js)", () => {
     UI.filterModelRows(Array.from({ length: 3000 }, (_, i) => ({ provider: "p", providerName: "P", id: `m${i}`, name: "x".repeat(60) })), "q".repeat(100000));
     expect(performance.now() - t0).toBeLessThan(1000);
   });
-  test("modelRefLabel, thinkingLabel (all seven levels in every locale), stepIndex wraps", () => {
+  test("modelRefLabel, thinkingLabel (the level's id in every locale, Stage 3.6k), stepIndex wraps", () => {
     expect(UI.modelRefLabel({ provider: "openai", modelId: "gpt-5" }, models)).toBe("GPT-5");
     expect(UI.modelRefLabel({ provider: "cliproxyapi", modelId: "vendor/model:free" }, models)).toBe("vendor/model:free");
     expect(UI.modelRefLabel({ provider: "x", modelId: "unknown" }, [])).toBe("unknown");
     expect(UI.modelRefLabel(null, models)).toBe(I18N.t("model.unset"));
     const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-    for (const l of I18N_LOCALES) withLocale(l, () => { for (const lv of levels) { const s = UI.thinkingLabel(lv); expect(s).not.toBe(lv); expect(s).not.toContain("think."); } });
-    withLocale("en", () => expect(levels.map(UI.thinkingLabel)).toEqual(["Off", "Minimal", "Low", "Medium", "High", "Extra high", "Max"]));
+    for (const l of I18N_LOCALES) withLocale(l, () => expect(levels.map(UI.thinkingLabel)).toEqual(levels));
     expect(UI.thinkingLabel("brand-new")).toBe("brand-new");
     expect([UI.stepIndex(3, -1, "ArrowDown"), UI.stepIndex(3, -1, "ArrowUp"), UI.stepIndex(3, 2, "ArrowDown"), UI.stepIndex(3, 0, "ArrowUp"), UI.stepIndex(3, 1, "Home"), UI.stepIndex(3, 1, "End"), UI.stepIndex(0, 0, "ArrowDown")]).toEqual([0, 2, 0, 2, 0, 2, -1]);
   });

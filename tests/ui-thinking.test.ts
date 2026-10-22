@@ -24,7 +24,7 @@ describe("lib.js thinkingOptions", () => {
     expect(UI.thinkingOptions(L, "")).toEqual(L);
     expect(UI.thinkingOptions(L, "h")).toEqual(["high"]);
     expect(UI.thinkingOptions(L, "LO")).toEqual(["low"]);
-    withLocale("ko", () => expect(UI.thinkingOptions(L, "보")).toEqual(["medium"]));
+    withLocale("ko", () => expect(UI.thinkingOptions(L, "me")).toEqual(["medium"])); // (labels are the ids: 3.6k)
     expect(UI.thinkingOptions(L, "zz")).toEqual(L);
   });
   test("junk in: only string levels, [] for no array", () => {

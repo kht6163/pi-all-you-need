@@ -490,7 +490,7 @@ export default [
       await page.until(`document.querySelector('#pip-model-list .pip-model-level[data-level="${lv}"]').getAttribute("aria-pressed") === "true" && document.querySelector('#pip-model-list .pip-model-opt[data-key="${ref}"]').getAttribute("aria-selected") === "true" && !document.getElementById("pip-model-menu").hidden`, "PiP's own model at that level");
       const own = await model();
       expect([own.modelSet, own.thinkingLevel, own.model]).toEqual([true, lv, before.model]);
-      const levelText = await tr(page, `think.${lv}`);
+      const levelText = lv; // (a level shows as its id in every language: Stage 3.6k)
       await page.until(`document.getElementById("pip-model").classList.contains("own") && !document.querySelector("#pip-model .pip-model-lv").hidden && document.querySelector("#pip-model .pip-model-lv").textContent === ${JSON.stringify(levelText)}`, "the chip: PiP's own model, its level");
       // Esc in the menu: the menu closes, the panel stays, the focus on the chip; Esc there again closes the panel
       await page.eval(`document.querySelector("#pip-model-list .pip-model-opt").focus()`);
