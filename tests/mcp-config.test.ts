@@ -257,13 +257,13 @@ describe("secrets (§2.5)", () => {
       const { server, patch } = buildServer({ name: `u${Math.random().toString(36).slice(2, 8)}`, scope: "global", transport: "http", http: { url } }, ctx);
       st.create(server, applySecrets(server, patch, ctx, undefined));
     };
-    const plain = `https://plain-${TAG}.example/mcp`, keyed = `https://zap-${TAG}.example/api/mcp?api_key=qk${TAG}x`, inPath = `https://smithery-${TAG}.example/s/tok${TAG}abcd/mcp`;
+    const plain = `https://plain-${TAG}.example/mcp`, keyed = `https://zap-${TAG}.example/api/mcp?api_key=qk${TAG}xkey9`, inPath = `https://smithery-${TAG}.example/s/tok${TAG}abcd/mcp`;
     const jwt = `eyJhbGc${TAG}.eyJzdWIi9.s1g-${TAG}`, dotted = `https://plain2-${TAG}.example/streamable.http.endpoint/mcp`;
     for (const u of [plain, keyed, inPath, `https://jwt-${TAG}.example/mcp/${jwt}`, dotted]) save(u);
     expect(maskAll(`see ${plain} now`)).toBe(`see ${plain} now`);
     expect(maskAll(`see ${dotted} now`)).toBe(`see ${dotted} now`); // 16+ characters with dots but no digit: a word, not a key
     expect(maskAll(`a JWT ${jwt} here`)).not.toContain(jwt);
-    expect(maskAll(`see ${keyed} and qk${TAG}x`)).not.toContain(`qk${TAG}x`);
+    expect(maskAll(`see ${keyed} and qk${TAG}xkey9`)).not.toContain(`qk${TAG}xkey9`); // 16+ characters (MIN_SECRET_LENGTH) whatever the pid's length (TAG = pid + 6 digits)
     expect(maskAll(`see ${inPath} and tok${TAG}abcd`)).not.toContain(`tok${TAG}abcd`);
   });
 });

@@ -263,19 +263,46 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(bad).toEqual([]);
   });
 
-  test("NO_PRICES (Stage 3.4f): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only a loopback http: URL or off", () => {
+  test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
     expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_MCP, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
-    // every value a test file gives PIAYN_PRICES_URL (object key or assignment): "off" or http://127.0.0.1 / localhost / [::1].
-    // Not undefined: in startServer/spawnServe it unsets the variable, i.e. drops NO_PRICES, and a non-stub server
-    // (PIAYN_STUB: "" or "0", as some tests start) would then fetch https://models.dev/api.json after listen.
-    const values = (src: string) => [...src.matchAll(/PIAYN_PRICES_URL["']?\s*(?:[:=](?!=)|,)\s*([^,;)}\n]+)/g)].map((m) => m[1]!.trim());
-    const ok = (v: string) => /^(?:(["'`])off\1|(["'`])http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])[:/])/.test(v);
-    for (const [src, bad] of [['{ PIAYN_PRICES_URL: "off" }', []], ["{ PIAYN_PRICES_URL: `http://127.0.0.1:${p}/api.json` }", []], ['env.PIAYN_PRICES_URL = "https://models.dev/api.json";', ['"https://models.dev/api.json"']],
-      ['{ PIAYN_PRICES_URL: url }', ["url"]], ['{ "PIAYN_PRICES_URL": "http://example.com/x" }', ['"http://example.com/x"']], ['{ PIAYN_STUB: "", PIAYN_PRICES_URL: undefined }', ["undefined"]]] as const) expect(values(src).filter((v) => !ok(v))).toEqual([...bad]);
+    // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:
+    // URL written out in full (http://127.0.0.1 / localhost / [::1], a template literal may put ${port} after the host; no
+    // userinfo `@`; a variable such as fx.url is not read, write `http://127.0.0.1:${fx.port}/api.json`). Never undefined:
+    // in startServer / spawnServe it unsets the variable, i.e. drops NO_PRICES, and a non-stub server (PIAYN_STUB: "" or
+    // "0", as some tests start) would then fetch https://models.dev/api.json after listen. A value is a whole string literal
+    // or one call when a terminator follows it, on that line or a later one (the source's end counts: no `m` flag); anything
+    // else (`"off" || "https://..."`, also with the `||` on the next line) is read up to the next , ; ) } across lines and fails.
+    // The key may be bracketed (env["PIAYN_PRICES_URL"] = ...).
+    const values = (src: string) => [...src.matchAll(/PIAYN_PRICES_URL["']?\]?\s*(?:[:=](?!=)|,)\s*((?:(["'])(?:\\.|(?!\2)[^\\\n])*\2|`(?:\$\{[^}]*\}|[^`\\])*`|[\w.]+\([^()\n]*\))(?=\s*(?:[,;)}\]]|$))|[^,;)}]+)/g)].map((m) => m[1]!.trim());
+    const ok = (v: string) => /^(?:(["'`])off\1|(["'`])http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::(?:\d+|\$\{[\w.]+\}))?\/[^"'`@\s$]*\2)$/.test(v);
+    for (const [src, bad] of [
+      ['{ PIAYN_PRICES_URL: "off" }', []], ["{ PIAYN_PRICES_URL: `http://127.0.0.1:${fx.port}/api.json` }", []],
+      ['{ PIAYN_PRICES_URL: "http://localhost:4873/api.json", PIAYN_STUB: "" }', []], ["env.PIAYN_PRICES_URL = 'http://[::1]/api.json';", []],
+      ['env.PIAYN_PRICES_URL = "https://models.dev/api.json";', ['"https://models.dev/api.json"']],
+      ['{ PIAYN_PRICES_URL: url }', ["url"]], ['{ PIAYN_PRICES_URL: fx.url }', ["fx.url"]], ['{ "PIAYN_PRICES_URL": "http://example.com/x" }', ['"http://example.com/x"']],
+      ['{ PIAYN_STUB: "", PIAYN_PRICES_URL: undefined }', ["undefined"]], ['{ PIAYN_PRICES_URL: "offline" }', ['"offline"']],
+      ['{ PIAYN_PRICES_URL: "http://localhost:80@models.dev/api.json" }', ['"http://localhost:80@models.dev/api.json"']],
+      ["{ PIAYN_PRICES_URL: `http://127.0.0.1:${p}@models.dev/api.json` }", ["`http://127.0.0.1:${p}@models.dev/api.json`"]],
+      ['{ PIAYN_PRICES_URL: "http://localhost.models.dev/api.json" }', ['"http://localhost.models.dev/api.json"']],
+      ['{ PIAYN_PRICES_URL: "http://127.0.0.1.nip.io/api.json" }', ['"http://127.0.0.1.nip.io/api.json"']],
+      ["{ PIAYN_PRICES_URL: `http://127.0.0.1${host}/api.json` }", ["`http://127.0.0.1${host}/api.json`"]],
+      ["{ PIAYN_PRICES_URL: `http://127.0.0.1:${p}/${path}` }", ["`http://127.0.0.1:${p}/${path}`"]],
+      ['{ PIAYN_PRICES_URL: "http://127.0.0.1/a" + rest }', ['"http://127.0.0.1/a" + rest']],
+      ['{ PIAYN_PRICES_URL: "off" || "https://models.dev/api.json" }', ['"off" || "https://models.dev/api.json"']],
+      ['{ PIAYN_PRICES_URL: process.env.PIAYN_PRICES_URL ?? "off" }', ['process.env.PIAYN_PRICES_URL ?? "off"']],
+      ['{ PIAYN_PRICES_URL: "off"\n  || "https://models.dev/api.json" }', ['"off"\n  || "https://models.dev/api.json"']],
+      ['{ PIAYN_PRICES_URL: "http://127.0.0.1/a"\n  + rest }', ['"http://127.0.0.1/a"\n  + rest']],
+      ['{\n  PIAYN_PRICES_URL: "off"\n}', []], ['env["PIAYN_PRICES_URL"] = "off";', []],
+      ['env["PIAYN_PRICES_URL"] = "https://models.dev/api.json";', ['"https://models.dev/api.json"']],
+    ] as const) expect(values(src).filter((v) => !ok(v))).toEqual([...bad]);
+    expect(ok(JSON.stringify(NO_PRICES.PIAYN_PRICES_URL))).toBe(true);
     const bad: string[] = [];
-    for (const f of testSources(".ts")) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) if (!ok(v)) bad.push(`${f}: ${v}`);
+    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    let seen = 0;
+    for (const f of sources) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(v)) bad.push(`${f}: ${v}`); }
+    expect(seen).toBeGreaterThanOrEqual(2); // the helper's own NO_PRICES and the price test's fixture URL: the scan reaches tests/helpers
     expect(bad).toEqual([]);
   });
 
@@ -291,8 +318,10 @@ describe("parallel runs (Stage 3.0c)", () => {
     // rule 10's join(import.meta.dir, "..", "fixtures", "fake-npm")), or /nonexistent/<one plain segment>. REGISTRY: "off"
     // or a loopback http: URL written out in full (a template literal may put ${port} after the host; no userinfo `@`;
     // a variable such as reg.url is not read, write `http://127.0.0.1:${reg.port}/`). A value is a whole string literal or
-    // one call when a terminator follows it; anything else (`"off" || "https://..."`) is read up to the next , ; ) } and fails.
-    const values = (src: string) => [...src.matchAll(/PIAYN_MCP_(NODE|NPM|UV|DOCKER|NET|REGISTRY)["']?\s*(?:[:=](?!=)|,)\s*((?:(["'])(?:\\.|(?!\3)[^\\\n])*\3|`(?:\$\{[^}]*\}|[^`\\])*`|[\w.]+\([^()\n]*\))(?=\s*(?:[,;)}\]]|$))|[^,;)}\n]+)/gm)].map((m) => [m[1]!, m[2]!.trim()] as const);
+    // one call when a terminator follows it, on that line or a later one (the source's end counts: no `m` flag); anything else
+    // (`"off" || "https://..."`, also with the `||` on the next line) is read up to the next , ; ) } across lines and fails.
+    // The key may be bracketed (env["PIAYN_MCP_NODE"] = ...).
+    const values = (src: string) => [...src.matchAll(/PIAYN_MCP_(NODE|NPM|UV|DOCKER|NET|REGISTRY)["']?\]?\s*(?:[:=](?!=)|,)\s*((?:(["'])(?:\\.|(?!\3)[^\\\n])*\3|`(?:\$\{[^}]*\}|[^`\\])*`|[\w.]+\([^()\n]*\))(?=\s*(?:[,;)}\]]|$))|[^,;)}]+)/g)].map((m) => [m[1]!, m[2]!.trim()] as const);
     const ok = ([k, v]: readonly [string, string]) =>
       k === "NET" ? /^(["'`])loopback\1$/.test(v)
       : k === "REGISTRY" ? /^(?:(["'`])off\1|(["'`])http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::(?:\d+|\$\{[\w.]+\}))?\/[^"'`@\s$]*\2)$/.test(v)
@@ -308,6 +337,9 @@ describe("parallel runs (Stage 3.0c)", () => {
       ['{ PIAYN_MCP_REGISTRY: `http://127.0.0.1:${p}@registry.npmjs.org/` }', ['REGISTRY `http://127.0.0.1:${p}@registry.npmjs.org/`']],
       ['{ PIAYN_MCP_REGISTRY: "off" || "https://registry.npmjs.org" }', ['REGISTRY "off" || "https://registry.npmjs.org"']],
       ['{ PIAYN_MCP_REGISTRY: reg.url }', ["REGISTRY reg.url"]], ['{ PIAYN_STUB: "", PIAYN_MCP_DOCKER: undefined }', ["DOCKER undefined"]],
+      ['{ PIAYN_MCP_REGISTRY: "off"\n  || "https://registry.npmjs.org" }', ['REGISTRY "off"\n  || "https://registry.npmjs.org"']],
+      ['{\n  PIAYN_MCP_NET: "loopback"\n}', []], ["env['PIAYN_MCP_NPM'] = fakeBin(\"npm\");", []],
+      ['env["PIAYN_MCP_NODE"] = "/usr/bin/node";', ['NODE "/usr/bin/node"']],
     ] as const) expect(values(src).filter((kv) => !ok(kv)).map(([k, v]) => `${k} ${v}`)).toEqual([...bad]);
     for (const [k, v] of Object.entries(NO_MCP)) expect([k, ok([k.slice("PIAYN_MCP_".length), JSON.stringify(v)])]).toEqual([k, true]);
     const bad: string[] = [];

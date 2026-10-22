@@ -53,7 +53,7 @@ const ATTEMPTS = 3;
  */
 export const NO_GH = { PIAYN_GH: "/nonexistent/piayn-test-gh", GH_CONFIG_DIR: "/nonexistent/piayn-test-gh-config" } as const;
 /**
- * Every test server's price list unless the test gives its own (Stage 3.4f): none (PIAYN_PRICES_URL=off). A test server
+ * Every test server's price list unless the test gives its own (Stage 3.4f): none (PIAYN_PRICES_URL set to off). A test server
  * never fetches models.dev; the price tests serve tests/fixtures/models-dev-mini.json from a loopback Bun.serve.
  */
 export const NO_PRICES = { PIAYN_PRICES_URL: "off" } as const;
