@@ -5,7 +5,8 @@
 // command, its arguments, the secret env's name and the hash's 12 characters (no value either); [OK] approves and turns
 // it on. An argument edited: "changed: approve again". The project view (the view listbox, by keyboard): the global
 // server off in this project and on again. An edit that changes the name with the secret field left empty keeps the
-// secret. Delete (confirmed) empties the list. At 390 px the nine settings tabs fit with no sideways scroll. The project
+// secret. Delete (confirmed) empties the list. At 390, 360 and 320 px the nine settings tabs' bar scrolls on its own
+// (Stage 3.7k), never the page, with the chosen tab whole and in view (the last one too) and icon tabs 40 px wide. The project
 // header's ⋯ > MCP opens the tab in that project's view. Every
 // request from the page succeeds (refusals are tests/mcp-routes.test.ts's). It leaves no server and no switch changed.
 // Stage 3.7i (D142; §7.4 steps 2 and 3), with real runtimes: the "mcp" switch on (POST /api/extensions), a command
@@ -151,15 +152,38 @@ export default [
       await page.eval(`document.getElementById("cf-ok").click()`);
       await page.until(`!!document.querySelector("#smc-list .smc-empty")`, "no server");
       expect((await get("/api/mcp")).servers).toEqual([]);
-      // a phone: the nine tabs fit their bar, no sideways page scroll
+      // a phone (Stage 3.7k: 390, 360 and 320 px): the nine tabs' bar scrolls on its own, never the page; the chosen tab
+      // shows its whole name and stays in the bar's view (also the last one, tapped), an icon tab is at least 40 px wide
+      const tabBar = (tab: string) => `(() => { const t = document.getElementById("st-tabs"), s = document.getElementById("st-tab-${tab}"), r = s.getBoundingClientRect(), tr = t.getBoundingClientRect(), span = s.querySelector("span"), p = document.getElementById("st-mcp");
+        const icons = [...t.querySelectorAll(".st-tab:not([aria-selected=true])")].map((x) => x.getBoundingClientRect().width);
+        return [document.documentElement.scrollWidth <= innerWidth, r.left >= tr.left - 0.5 && r.right <= tr.right + 0.5, span.scrollWidth <= span.clientWidth, Math.min(...icons) >= 40, p.scrollWidth <= p.clientWidth]; })()`;
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-        await page.until(`innerWidth === 390 && getComputedStyle(document.getElementById("st-tabs")).flexDirection === "row"`, "390 px");
-        expect(await page.eval(`(() => { const t = document.getElementById("st-tabs"), p = document.getElementById("st-mcp"); return [t.scrollWidth <= t.clientWidth, document.documentElement.scrollWidth <= innerWidth, p.scrollWidth <= p.clientWidth]; })()`)).toEqual([true, true, true]);
+        for (const w of [390, 360, 320]) {
+          await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: 844, deviceScaleFactor: 1, mobile: true });
+          await page.until(`innerWidth === ${w} && getComputedStyle(document.getElementById("st-tabs")).flexDirection === "row"`, `${w} px`);
+          await page.eval(`document.getElementById("st-tab-mcp").click()`);
+          expect([w, "mcp", await page.eval(tabBar("mcp"))]).toEqual([w, "mcp", [true, true, true, true, true]]);
+          await page.eval(`document.getElementById("st-tab-general").click()`); // the last tab: it grows past the bar's edge, then comes into view
+          expect([w, "general", await page.eval(tabBar("general"))]).toEqual([w, "general", [true, true, true, true, true]]);
+        }
+        // the ResizeObserver (no tab chosen): the bar scrolled away from the chosen tab, then resized (a page opened
+        // straight from the URL, a turned phone): the chosen tab comes back into view
+        await page.eval(`document.getElementById("st-tabs").scrollTo({ left: 0, behavior: "instant" })`);
+        await page.until(`document.getElementById("st-tab-general").getBoundingClientRect().right > document.getElementById("st-tabs").getBoundingClientRect().right`, "the chosen tab out of the bar's view");
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 330, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.until(`innerWidth === 330 && (${tabBar("general")})[1]`, "the chosen tab in view after a resize");
+        // a bar wider than its tabs (560 px): the chosen tab fills it, no gap after the last tab
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 560, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.until(`innerWidth === 560`, "560 px");
+        await page.eval(`document.getElementById("st-tab-mcp").click()`);
+        expect(await page.eval(`(() => { const t = document.getElementById("st-tabs"), tr = t.getBoundingClientRect(), tabs = t.querySelectorAll(".st-tab");
+          return [t.scrollWidth <= t.clientWidth, Math.abs(tr.right - tabs[tabs.length - 1].getBoundingClientRect().right) <= 4]; })()`)).toEqual([true, true]);
       } finally {
         await page.send("Emulation.clearDeviceMetricsOverride", {});
       }
-      await page.until(`innerWidth > 899`, "the desktop width again");
+      // (the media query's change event, which closes menus (setDrawer(false) > closeMenu), lands after innerWidth: wait for
+      // it — the settings tab bar's orientation is set in the same dispatch — or it closes the header menu opened next)
+      await page.until(`innerWidth > 899 && document.getElementById("st-tabs").getAttribute("aria-orientation") === "vertical"`, "the desktop width again");
       await page.eval(`document.getElementById("st-close").click()`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
       // the project header's ⋯ > MCP (headMenu 27): the tab in that project's view; back to the global view (the view

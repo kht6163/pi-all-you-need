@@ -55,8 +55,8 @@ import { reapRuns } from "./procs.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
 import type { McpEffectiveServer } from "./tools.ts";
 import {
-  MCP_ID, MCP_LIMITS, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
-  type McpTestResult, type McpToolView, type McpView,
+  MCP_ERRORS, MCP_ID, MCP_LIMITS, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
+  type McpTestResult, type McpToolsView, type McpToolView, type McpView,
 } from "./types.ts";
 
 /** The switch (Settings > Extensions): MCP runs nothing while it is off; config can still be edited. */
@@ -189,7 +189,7 @@ export interface McpManager {
   /** The server-wide unsafe project (GET /api/mcp `unsafe`; Stage 3.7c), names only. */
   unsafe(): { project: string; what: string } | undefined;
   installView(server: McpServer): McpView["install"];
-  toolsView(id: string): McpView["tools"];
+  toolsView(id: string): McpToolsView;
   instancesOf(id: string): McpInstanceView[];
   /** Clears the "changed" / "new" badges of these tools (Stage 3.7f): the current definitions become the acked ones. */
   ackTools(id: string, names: string[]): Promise<void>;
@@ -253,6 +253,22 @@ const withTimeout = <T>(p: Promise<T>, ms: number, code: McpErrorCode): Promise<
   });
 /** The codes of a start that ran a process which then failed (counted as crashes before initialize). */
 const PROCESS_FAILURES: ReadonlySet<McpErrorCode> = new Set(["mcp_exited", "mcp_start_timeout", "mcp_message_too_large", "mcp_protocol"]);
+/**
+ * A refusal's params as an instance error carries them (Stage 3.7k): only the code's own (MCP_ERRORS[code].params), each
+ * a finite number, a boolean or a masked string of at most 100 characters; none: no field.
+ */
+function errorParams(err: McpRefused): { params?: Record<string, unknown> } {
+  const out: Record<string, unknown> = {};
+  for (const k of MCP_ERRORS[err.code]?.params ?? []) {
+    const v = err.params?.[k];
+    if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") out[k] = v;
+    else if (typeof v === "string") out[k] = maskAll(v).slice(0, 100);
+  }
+  return Object.keys(out).length ? { params: out } : {};
+}
+/** An instance's error from a refusal: its code, the masked message (300) and its params (GET only; event: mcp sends the code). */
+const errorOf = (err: McpRefused, at = Date.now()): NonNullable<McpInstanceView["error"]> =>
+  ({ code: err.code, text: maskAll(String(err.message)).slice(0, 300), at, ...errorParams(err) });
 /** The stderr ring (§3.2): 400 lines / 128 KiB; the log tail (§2.9): 40 lines / 8 KiB. */
 const RING_LINES = 400, RING_BYTES = 128 * 1024, TAIL_LINES = 40, TAIL_BYTES = 8 * 1024;
 
@@ -319,7 +335,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   /** The boot reap of containers (reapLeftovers): a docker start waits for it (it never removes one this process started). */
   let reaping: Promise<void> = Promise.resolve();
   /** The last failed install of a server, for the seq and specHash it was for (installView "failed", the pseudo-instance). */
-  const failures = new Map<string, { code: McpErrorCode; text: string; at: number; key: string }>();
+  const failures = new Map<string, { code: McpErrorCode; text: string; at: number; key: string; params?: Record<string, unknown> }>();
   const checks = new Map<string, NonNullable<McpView["install"]["check"]>>();
   /** The last install's output tail (masked, at most INSTALL_TAIL_BYTES; GET .../log). */
   const installOut = new Map<string, string>();
@@ -565,7 +581,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
           const cancelled = j.abort.signal.aborted && !j.refused;
           const err = j.refused ?? (e instanceof McpRefused ? e : refuse("mcp_install_failed", String(e?.message ?? e)));
           const text = maskAll(err.message).slice(0, 300);
-          if (!cancelled) failures.set(id, { code: err.code, text, at: Date.now(), key });
+          if (!cancelled) failures.set(id, { code: err.code, text, at: Date.now(), key, ...errorParams(err) });
           line(`piayn: ${cancelled ? "the install was cancelled" : text}`);
           o.log(`mcp ${id}: install ${cancelled ? "cancelled" : `failed (${err.code})`}`);
         } finally {
@@ -684,7 +700,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     for (const [id, f] of failures) {
       const s = store?.get(id);
       if (!s || !isPackageKind(s.stdio?.launch.kind) || job?.id === id || out.some((r) => r.id === id) || f.key !== installKey(s)) continue;
-      out.push(row(id, s.projectId ?? null, "install_failed", f.at, { code: f.code, text: f.text, at: f.at }));
+      out.push(row(id, s.projectId ?? null, "install_failed", f.at, { code: f.code, text: f.text, at: f.at, ...(f.params ? { params: f.params } : {}) }));
     }
     return out;
   }
@@ -708,7 +724,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     const now = Date.now();
     const prev = crashes.get(inst.id);
     const step = nextMcpStep(prev?.st ?? { failures: 0, beforeInit: 0, times: [] }, { ranMs: inst.readyAt ? now - inst.readyAt : 0, beforeInit, at: now }, o.backoffBaseMs ?? 1000);
-    const error = { code: err.code, text: maskAll(err.message).slice(0, 300), at: now };
+    const error = errorOf(err, now);
     crashes.set(inst.id, { st: step.st, until: step.action === "backoff" ? now + step.delayMs : now, broken: step.action === "broken", hash: inst.hash, error, project: inst.project });
     o.log(`mcp ${inst.id}: ${err.code}${step.action === "broken" ? ": broken (no automatic start until it is started in Settings > MCP or its config changes)" : `: next start in ${Math.ceil(step.delayMs / 1000)} s`}`);
   }
@@ -720,7 +736,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     clearIdle(inst);
     pruneAfter(inst.id);
     inst.state = "error";
-    inst.error = { code: e.reason ?? "mcp_exited", text: exitedError(e).message, at: Date.now() };
+    inst.error = errorOf(exitedError(e));
     recordCrash(inst, exitedError(e), false);
     changed();
   }
@@ -733,7 +749,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   function onConnError(inst: Inst, e: unknown): void {
     if (!(e instanceof McpRefused) || inst.stopped || insts.get(inst.id) !== inst || inst.state !== "ready") return;
     const same = inst.error?.code === e.code;
-    inst.error = { code: e.code, text: maskAll(e.message).slice(0, 300), at: Date.now() };
+    inst.error = errorOf(e); // (its params too: GET shows "HTTP 502", not "HTTP …")
     if (same || inst.errTimer) return;
     const wait = (inst.errNoticeAt ?? 0) + CONN_ERROR_NOTICE_MS - Date.now();
     if (wait <= 0) { inst.errNoticeAt = Date.now(); changed(); return; }
@@ -756,7 +772,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     if (inst.stopped || insts.get(inst.id) !== inst || inst.state !== "ready") return;
     if (inst.errTimer) { clearTimeout(inst.errTimer); inst.errTimer = undefined; } // (this change announces it)
     const why = inst.error ?? { code: kind === "http" ? "mcp_unreachable" as const : "mcp_exited" as const, text: "the connection to the MCP server closed", at: Date.now() };
-    inst.closed = refuse(why.code, why.text);
+    inst.closed = refuse(why.code, why.text, why.params);
     inst.state = "error";
     inst.error = why;
     inst.since = Date.now();
@@ -923,7 +939,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       } catch (e: any) {
         const err: McpRefused = inst.stopped ? stoppedMeanwhile() : inst.crashed ? exitedError(inst.crashed) : e instanceof McpRefused ? e : refuse("mcp_spawn_failed", String(e?.message ?? e));
         inst.state = "error";
-        inst.error = { code: err.code, text: maskAll(String(err.message)).slice(0, 300), at: Date.now() };
+        inst.error = errorOf(err);
         try { await inst.client?.close(); } catch {}
         try { await inst.transport?.close(); } catch {}
         inst.client = undefined;

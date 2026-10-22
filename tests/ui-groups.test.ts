@@ -1,4 +1,4 @@
-// Tool-call groups in the log (Stage 2.5h): lib.js groupSummary / groupItems / groupOpen, the toolGroup.* texts in every
+// Tool-call groups in the log (Stage 2.5h): lib.js groupSummary (an MCP call by its server's tool name, Stage 3.7k) / groupItems / groupOpen, the toolGroup.* texts in every
 // language, and source checks of app.js / app.css (the group's line, its body reconciled with the members' keys, #col
 // and #hist both grouped). Browser-less.
 import { describe, expect, test } from "bun:test";
@@ -33,6 +33,21 @@ describe("groupSummary", () => {
     expect(withLocale("en", () => UI.groupSummary([tool("1", "myTool"), tool("2", "myTool")])).text).toBe("Used myTool 2 times");
     expect(withLocale("ko", () => UI.groupSummary([tool("1", "grep"), tool("2", "read", { path: "a" })])).text).toBe("grep 1회 사용, 파일 1개 읽음");
     expect(withLocale("en", () => UI.groupSummary([tool("1", "read"), tool("2", "read")])).text).toBe("Read 2 files");
+  });
+
+  test("an MCP call (item.mcp, Stage 3.7i) by the server's own tool name, as its card; grouped by its exposed name (Stage 3.7k)", () => {
+    const mcp = (id: string, name: string, m: any, status = "done") => ({ ...tool(id, name, {}, status), mcp: m });
+    const shot = "mcp__playwright__browser_take_screenshot";
+    const pw = { server: "playwright", transport: "stdio", tool: "browser_take_screenshot" };
+    expect(withLocale("en", () => UI.groupSummary([mcp("1", shot, pw), mcp("2", shot, pw)])).text).toBe("Used browser_take_screenshot 2 times");
+    // a running member first (no item.mcp yet): still one part, named once the result says the tool
+    expect(withLocale("en", () => UI.groupSummary([tool("1", shot, {}, "running"), mcp("2", shot, pw), tool("3", "read", { path: "a" })])).text).toBe("Used browser_take_screenshot 2 times, read 1 file");
+    // two servers' tools of one name stay two parts (the key is the exposed name); a control character is shown, not run
+    const other = { server: "other", transport: "http", tool: "browser_take_screenshot" };
+    expect(withLocale("en", () => UI.groupSummary([mcp("1", shot, pw), mcp("2", "mcp__other__browser_take_screenshot", other)])).text).toBe("Used browser_take_screenshot, used browser_take_screenshot");
+    expect(withLocale("en", () => UI.groupSummary([mcp("1", "mcp__x__a", { server: "x", tool: "a\u202Eb" })])).text).toBe("Used a\\u{202e}b");
+    // no item.mcp, or one without a tool name: the exposed name as before
+    expect(withLocale("en", () => UI.groupSummary([tool("1", shot), mcp("2", shot, { server: "playwright" })])).text).toBe(`Used ${shot} 2 times`);
   });
 
   test("failed (error), interrupted (a warning, not a failure) and running (pending, running) counts", () => {

@@ -9,8 +9,10 @@
 // event's merge (mcpMerge: rev / boot as Extensions' list), an edit's body (mcpDraftBody: changed fields only, secrets by
 // the three rules) and whether it needs a new approval (mcpNeedsReapproval), and the add form's paste handling
 // (mcpPastedSecrets: secret values move to the form's fields and out of the text sent), and (Stage 3.7i) a session's MCP
-// tool card badge (mcpToolBadge, from item.mcp). Every string a server sends is shown as text by the caller
-// (textContent), never parsed.
+// tool card badge (mcpToolBadge, from item.mcp). Stage 3.7k: the stored tool filters a toggle edits (mcpToolList: a name
+// added or removed, the patterns kept; mcpToolPattern: the `x*` that decides a tool), the approval's "changed"
+// (mcpApprovalPending), an instance error's params (mcpErrorText prefers them). Every string a server sends is shown as
+// text by the caller (textContent), never parsed.
 (function (root) {
   const api = root.PiaynLib;
   const I18N = () => root.PiaynI18n;
@@ -88,9 +90,20 @@
   /** A secret reference ({name, set, short}): never a value. */
   const ref = (r) => (isObj(r) && typeof r.name === "string" ? { name: r.name, set: bool(r.set), short: bool(r.short) } : null);
   const refs = (x) => (Array.isArray(x) ? x.map(ref).filter(Boolean) : []);
+  /** An instance error's params (Stage 3.7k: the code's own, GET only): finite numbers, booleans, strings of at most 100. */
+  function paramsOf(p) {
+    if (!isObj(p)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(p)) {
+      if (!/^\w{1,40}$/.test(k)) continue;
+      if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") out[k] = v;
+      else if (typeof v === "string") out[k] = v.slice(0, 100);
+    }
+    return Object.keys(out).length ? { params: out } : {};
+  }
   function instanceOf(i) {
     if (!isObj(i)) return null;
-    const e = isObj(i.error) && typeof i.error.code === "string" ? { code: i.error.code, text: str(i.error.text), at: num(i.error.at) } : null;
+    const e = isObj(i.error) && typeof i.error.code === "string" ? { code: i.error.code, text: str(i.error.text), at: num(i.error.at), ...paramsOf(i.error.params) } : null;
     const info = isObj(i.serverInfo) ? { name: str(i.serverInfo.name), version: str(i.serverInfo.version), protocol: str(i.serverInfo.protocol) } : null;
     return {
       project: strOrNull(i.project), state: oneOf(i.state, INSTANCE_STATES, "stopped"), since: num(i.since), lastUsedAt: numOrNull(i.lastUsedAt),
@@ -134,7 +147,7 @@
       passEnv: strs(s.passEnv),
       opts: { allowInstallScripts: bool(opts.allowInstallScripts), allowBuild: bool(opts.allowBuild), allowRepoHooks: bool(opts.allowRepoHooks), reachesHome: bool(opts.reachesHome) },
       warnings: strs(s.warnings).filter((w) => WARNINGS.includes(w)),
-      approval: { state: oneOf(ap.state, ["approved", "needed", "not_needed"], "needed"), at: numOrNull(ap.at), hash12: /^[0-9a-f]{12}$/.test(str(ap.hash12)) ? ap.hash12 : "" },
+      approval: { state: oneOf(ap.state, ["approved", "changed", "needed", "not_needed"], "needed"), at: numOrNull(ap.at), hash12: /^[0-9a-f]{12}$/.test(str(ap.hash12)) ? ap.hash12 : "" },
       status: { config: oneOf(st.config, CONFIG_STATES, "ok"), params: isObj(st.params) ? { ...st.params } : null },
       install: {
         state: oneOf(ins.state, ["none", "needed", "installing", "installed", "failed"], "none"), version: strOrNull(ins.version),
@@ -143,7 +156,7 @@
       effective: oneOf(s.effective, ["on", "off", "off-here", "shadowed", "switch-off"], null), shadowedBy: strOrNull(s.shadowedBy),
       projectsOff: strs(s.projectsOff),
       instances: Array.isArray(s.instances) ? s.instances.map(instanceOf).filter(Boolean) : [],
-      tools: { list: Array.isArray(tools.list) ? tools.list.map(toolOf).filter(Boolean) : [], at: numOrNull(tools.at) },
+      tools: { list: Array.isArray(tools.list) ? tools.list.map(toolOf).filter(Boolean) : [], at: numOrNull(tools.at), disabled: strs(tools.disabled), readOnly: strs(tools.readOnly) },
       unattended: bool(s.unattended), instructions: bool(s.instructions), maskPatterns: s.maskPatterns !== false,
       limits: Object.fromEntries(LIMIT_KEYS.map((k) => [k, num(lim[k])])), rev: num(s.rev),
     };
@@ -165,14 +178,28 @@
     };
   }
 
+  /** A command server's program (the first word of its display, unquoted as src/mcp/import.ts launchDisplay quotes it). */
+  function programOf(s) {
+    const d = s && s.launch && s.launch.kind === "command" ? s.launch.display : "";
+    const m = /^'((?:[^']|'\\'')*)'/.exec(d);
+    return mcpVisible(mcpClip(m ? m[1].split("'\\''").join("'") : d.split(" ")[0] || "", 80));
+  }
   /**
-   * An instance's or a live event's error code as a sentence. The server sends only the code there (no params): what
-   * the card knows goes in (retryInSec, the runtime a launch kind needs), and a placeholder still unfilled is dropped
-   * ("({retryInSec} s)" whole, a bare "{status}" as "…"), so no "{name}" ever shows.
+   * An instance's or a live event's error code as a sentence. GET's instance error carries the code's params (Stage
+   * 3.7k: mcp_runtime_missing {runtime}, mcp_exited {code} / {signal}, mcp_http_error {status}); an event carries the code
+   * alone. The instance's own params win over what the card guesses (retryInSec, the runtime a launch kind needs; a
+   * command server's missing "command" is its program), and a placeholder still unfilled is dropped ("({retryInSec} s)"
+   * whole, a bare "{status}" as "…"), so no "{name}" ever shows.
    */
   function mcpErrorText(code, s, inst) {
     const kind = s && s.launch ? s.launch.kind : "";
-    const params = { ...(inst && typeof inst.retryInSec === "number" ? { retryInSec: inst.retryInSec } : {}), ...(kind === "npm" ? { runtime: "node" } : kind === "pypi" ? { runtime: "uv" } : kind === "docker" ? { runtime: "docker" } : {}) };
+    const own = inst && isObj(inst.error) && inst.error.code === code && isObj(inst.error.params) ? inst.error.params : {};
+    const guess = kind === "npm" ? "node" : kind === "pypi" ? "uv" : kind === "docker" ? "docker" : "";
+    const params = { ...(inst && typeof inst.retryInSec === "number" ? { retryInSec: inst.retryInSec } : {}), ...(guess ? { runtime: guess } : {}), ...own };
+    // (stdio.ts says "command" for any spawn ENOENT: a command server's is its program, an npm / PyPI / docker one's its runtime)
+    if (params.runtime === "command") { const p = programOf(s) || guess; if (p) params.runtime = p; else delete params.runtime; }
+    if (code === "mcp_exited" && typeof own.signal === "string" && own.signal) return t("mcp.exit.signal", { signal: mcpVisible(own.signal) });
+    if (code === "mcp_exited" && typeof own.code === "number") return t("mcp.exit.code", { code: own.code });
     const text = api.requestErrorText(code, code, params);
     return text.replace(/\s*[(（]\{\w+\}[^)）]*[)）]/g, "").replace(/\{\w+\}/g, "…");
   }
@@ -247,14 +274,40 @@
     return { text, latest, update };
   }
   /**
-   * The approval line (design §6.2-4): approved (with its hash's first 12 characters), needed (or needed again after a
-   * change of a hashed field, when this page saw it approved: `seen`), or not needed (a public https server).
+   * The approval line (design §6.2-4): approved (with its hash's first 12 characters), needed (or needed again: the
+   * server's "changed", an approval recorded for another hash — Stage 3.7k; a reload keeps it, a revoke or an ack does
+   * not), or not needed (a public https server). `state` is "needed" for both (the icon, the Approve button).
    */
-  function mcpApprovalLine(s, seen) {
+  function mcpApprovalLine(s) {
     const a = s.approval;
     if (a.state === "approved") return { state: "approved", text: t("mcp.ap.approved"), hash: a.hash12 };
     if (a.state === "not_needed") return { state: "not_needed", text: t("mcp.ap.notNeeded"), hash: "" };
-    return { state: "needed", text: t(seen ? "mcp.ap.again" : "mcp.ap.needed"), hash: a.hash12 };
+    return { state: "needed", text: t(a.state === "changed" ? "mcp.ap.again" : "mcp.ap.needed"), hash: a.hash12 };
+  }
+  /** Whether the server waits for an approval (never approved, or changed since). */
+  const mcpApprovalPending = (s) => s.approval.state === "needed" || s.approval.state === "changed";
+  /**
+   * The prefix pattern (`x*`) of a stored tools.disabled / tools.readOnly list that covers a tool's original name (as
+   * src/mcp/tools.ts matchesTool matches), or null: a name entry is not a pattern. The toggle cannot undo a pattern.
+   */
+  function mcpToolPattern(entries, original) {
+    for (const p of entries || []) if (typeof p === "string" && p.endsWith("*") && String(original).startsWith(p.slice(0, -1))) return p;
+    return null;
+  }
+  /**
+   * Whether a tool's original name can be stored in a filter list as itself: a plain name (MCP_TOOL_PATTERN without its
+   * `*`). A server's tool named `re*` stored as it is would be a prefix pattern covering `remove_all` too.
+   */
+  const mcpToolPlain = (original) => typeof original === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(original);
+  /**
+   * A stored filter list with a tool's exact name added (`on`) or removed; its patterns and other entries stay as they
+   * are. A name that is not plain (mcpToolPlain) changes nothing.
+   */
+  function mcpToolList(entries, original, on) {
+    const list = strs(entries);
+    if (!mcpToolPlain(original)) return list;
+    if (on) return list.includes(original) ? list : [...list, original];
+    return list.filter((p) => p !== original);
   }
   /** The secrets line (design §6.2-6): one item per secret env, header and bearer: {kind, name, state: set | short | missing}. */
   function mcpSecretsLine(s) {
@@ -310,7 +363,8 @@
       const mine = insts.filter((i) => i.id === s.id).map((i) => {
         const was = s.instances.find((x) => x.project === (i.project ?? null));
         const n = instanceOf({ ...(was || {}), project: i.project ?? null, state: i.state, tools: i.tools, retryInSec: i.retryInSec });
-        n.error = typeof i.error === "string" ? { code: i.error, text: was && was.error && was.error.code === i.error ? was.error.text : "", at: was && was.error ? was.error.at : 0 } : null;
+        const same = !!(was && was.error && was.error.code === i.error);
+        n.error = typeof i.error === "string" ? { code: i.error, text: same ? was.error.text : "", at: was && was.error ? was.error.at : 0, ...(same && was.error.params ? { params: was.error.params } : {}) } : null;
         if (i.state !== "backoff") delete n.retryInSec;
         if (!was || was.state !== i.state) n.since = Date.now();
         return n;
@@ -603,5 +657,6 @@
     mcpToolBadge,
     mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody,
     mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, MCP_ERROR_CODES,
+    mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain,
   });
 })(typeof window !== "undefined" ? window : globalThis);

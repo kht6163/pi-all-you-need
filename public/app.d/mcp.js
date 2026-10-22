@@ -19,14 +19,12 @@
 // Registrations (design §8.5): settingsPane mcp, relocalize 287, headMenu 27, SSE mcp 77 / extensions 87 / open 97 (both
 // streams), the overlay mcp-listbox (the spares: login 77, hashchange 37, open:overlay 27, settings 47, open:settings 57),
 // toolCard 57 (Stage 3.7i: a session's MCP tool card — the server icon, the server's own tool name, its badge).
-const { mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody, mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, mcpToolBadge } = window.PiaynLib;
+const { mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody, mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, mcpToolBadge, mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain } = window.PiaynLib;
 let mcpData = null, mcpScope = "", mcpBusy = false, mcpSeq = 0, mcpMsg = null, mcpDraft = null, mcpAddDraft = null, mcpLoadFailed = false, mcpFailCode = "";
 /** Cards whose "⋯" part is open, the <details> open (`<id>:tools`, `<id>:log`), tools whose diff shows (`<id>:<tool>`). */
 const mcpOpen = new Set(), mcpDetails = new Set(), mcpDiffs = new Set();
 /** Logs fetched for open log <details>: id -> {stderr, install} | "loading" | "failed". */
 const mcpLogs = new Map();
-/** Servers this page saw approved: one that needs approval again says so ("changed: approve again"). */
-const mcpSeenApproved = new Set();
 /** The open listbox: {button, pop, wrap, key} or null. */
 let mcpLb = null;
 /** The control that had the focus when a render found it disabled (a change in flight): the next render puts it back. */
@@ -291,7 +289,6 @@ function renderMcp() {
   mcpRenderAdd();
   mcpRenderList(pid);
   setMcpMsg(mcpMsg && mcpMsg.fn, mcpMsg && mcpMsg.kind);
-  if (d) for (const s of d.servers) if (s.approval.state === "approved") mcpSeenApproved.add(s.id);
   mcpRestoreFocus(keep);
   if (lb) mcpListboxKeep(lb, lbFocus);
 }
@@ -400,7 +397,7 @@ function mcpCard(s) {
   const card = el("section", "card st-card smc-card");
   card.dataset.mcpId = s.id;
   card.dataset.tone = st.tone;
-  if (s.approval.state === "needed" || s.opts.reachesHome) card.dataset.attn = "";
+  if (mcpApprovalPending(s) || s.opts.reachesHome) card.dataset.attn = "";
   const h = el("h4", "card-title smc-name", s.name);
   h.id = `smc-h-${s.id}`;
   card.setAttribute("aria-labelledby", h.id);
@@ -433,7 +430,7 @@ function mcpCard(s) {
 /** The line under the command: approval (shield + hash), install, tools, secrets. */
 function mcpMetaLine(s, inst) {
   const p = el("p", "field-hint smc-meta");
-  const ap = mcpApprovalLine(s, mcpSeenApproved.has(s.id));
+  const ap = mcpApprovalLine(s);
   const a = el("span", "smc-ap");
   a.dataset.state = ap.state;
   a.append(icon(ap.state === "approved" ? "shield-check" : ap.state === "needed" ? "alert" : "check"), el("span", "", ap.text));
@@ -471,7 +468,7 @@ function mcpCardHint(s, st, inst) {
 function mcpActions(s, inst, st) {
   const row = el("div", "smc-actions");
   const id = encodeURIComponent(s.id);
-  const needs = s.approval.state === "needed";
+  const needs = mcpApprovalPending(s);
   // on / off whatever the approval (turning a server off needs none; "Approve and turn on" stays for one that is off)
   row.appendChild(mcpSeg(`on:${s.id}`, t("mcp.onOff", { name: s.name }), [[true, t("mcp.on")], [false, t("mcp.offWord")]], s.enabled,
     (v) => mcpChange(`/api/mcp/${id}/enable`, "POST", { on: v }, () => t(v ? "mcp.turnedOn" : "mcp.turnedOff", { name: s.name }))));
@@ -518,7 +515,7 @@ function mcpDetail(s, inst) {
     if (again.childNodes.length) left.appendChild(again);
   }
   left.appendChild(el("span", "field-label", t("mcp.approvalLabel")));
-  const ap = mcpApprovalLine(s, mcpSeenApproved.has(s.id));
+  const ap = mcpApprovalLine(s);
   const apRow = el("div", "smc-btns");
   apRow.appendChild(el("span", "smc-detail-text", ap.hash ? `${ap.text} · ${ap.hash}` : ap.text));
   if (ap.state === "approved") apRow.appendChild(mcpBtn(`revoke:${s.id}`, t("mcp.revoke"), "btn-ghost", () => mcpRevoke(s)));
@@ -594,12 +591,22 @@ function mcpToolRow(s, x) {
     row.appendChild(mcpBtn(`ack:${key}`, t("mcp.tool.ack"), "btn-ghost", () => mcpChange(`/api/mcp/${encodeURIComponent(s.id)}/tools/ack`, "POST", { names: [x.name] }, () => t("mcp.tool.acked"))));
   }
   if (x.state !== "schema_rejected" && x.state !== "duplicate") {
-    // (each checkbox is described by its tool's name: twenty tools are not twenty identical "use" boxes)
-    for (const c of [mcpCheck(`ro:${key}`, t("mcp.tool.planOk"), "", x.readOnly, (v) => mcpToolFilter(s, x, "readOnly", v)), mcpCheck(`use:${key}`, t("mcp.tool.use"), "", !x.disabled, (v) => mcpToolFilter(s, x, "disabled", !v))]) {
-      const inp = c.querySelector ? c.querySelector("input") : null;
-      if (inp) inp.setAttribute("aria-describedby", nameEl.id);
+    // (each checkbox is described by its tool's name: twenty tools are not twenty identical "use" boxes). A stored prefix
+    // pattern (`x*`) that covers the tool decides it, and a name that is not a plain name (`re*`: stored, it would be a
+    // pattern for other tools) cannot be stored: the box is off-limits and one full-width note under the row says why
+    const plain = mcpToolPlain(x.original);
+    const roBy = plain ? mcpToolPattern(s.tools.readOnly, x.original) : null, offBy = plain ? mcpToolPattern(s.tools.disabled, x.original) : null;
+    const notes = plain ? [offBy ? t("mcp.tool.offByPattern", { pattern: mcpVisible(offBy) }) : "", roBy ? t("mcp.tool.planByPattern", { pattern: mcpVisible(roBy) }) : ""].filter(Boolean) : [t("mcp.tool.notPlain")];
+    const noteId = `${nameEl.id}-note`;
+    for (const c of [
+      mcpCheck(`ro:${key}`, t("mcp.tool.planOk"), "", x.readOnly, (v) => mcpToolFilter(s, x, "readOnly", v), !plain || !!roBy),
+      mcpCheck(`use:${key}`, t("mcp.tool.use"), "", !x.disabled, (v) => mcpToolFilter(s, x, "disabled", !v), !plain || !!offBy),
+    ]) {
+      const inp = c.childNodes[0]; // (mcpCheck's label: the input first)
+      if (inp) inp.setAttribute("aria-describedby", notes.length ? `${nameEl.id} ${noteId}` : nameEl.id);
       row.appendChild(c);
     }
+    if (notes.length) { const n = el("p", "field-hint smc-tool-note", notes.join(" · ")); n.id = noteId; row.appendChild(n); }
   }
   if (mcpDiffs.has(key) && x.previous) {
     const diff = el("div", "smc-diff");
@@ -613,11 +620,12 @@ function mcpToolRow(s, x) {
 }
 /**
  * A tool's "use" / "allowed in plan" switch: only the list it changes goes (the server keeps the other one as stored),
- * built from what the tools show (original names, as the server's filters match). McpView has no stored lists, so a
- * prefix pattern in the changed list is not kept (integrator proposal in docs/log-pending/3.7h.md).
+ * the stored list (McpView.tools.disabled / readOnly, Stage 3.7k) with the tool's original name (as the server's
+ * filters match) added or removed — its prefix patterns and the names of tools not listed now stay.
  */
 function mcpToolFilter(s, x, field, on) {
-  const now = s.tools.list.filter((y) => (y.original === x.original ? on : field === "disabled" ? y.disabled : y.readOnly)).map((y) => y.original);
+  if (!mcpToolPlain(x.original)) return Promise.resolve(); // (its boxes are off-limits: nothing to store)
+  const now = mcpToolList(s.tools[field], x.original, on);
   return mcpChange(`/api/mcp/${encodeURIComponent(s.id)}`, "POST", { rev: s.rev, tools: { [field]: now } }, () => t("mcp.saved", { name: s.name }));
 }
 function mcpLogDetails(s) {
@@ -1114,15 +1122,14 @@ async function mcpAck(again) {
   const yes = await confirmDanger({ title: () => t("mcp.ack.title"), body: () => mcpAckBody(all), ok: () => t("mcp.accept"), cancel: () => t("mcp.cancel") });
   if (!yes) return;
   const r = await mcpChange("/api/mcp/ack", "POST", { at }, () => t("mcp.ack.done"));
-  if (r) { mcpSeenApproved.clear(); if (mcpShown()) renderMcp(); return; }
+  if (r) { if (mcpShown()) renderMcp(); return; }
   // changed again meanwhile: the list as it is now, and the dialog once more on it
   if (mcpFailCode === "mcp_approval_stale") { await mcpFetch(); setMcpMsg(() => t("mcp.ack.stale"), "warn"); if (!again) await mcpAck(true); }
 }
-/** Revoke an approval: the card then says "needs approval" (not "changed: approve again": nothing changed). */
+/** Revoke an approval: the card then says "needs approval" (the server's "needed": the record is gone, nothing changed). */
 async function mcpRevoke(s) {
   const r = await mcpChange(`/api/mcp/${encodeURIComponent(s.id)}/approve`, "POST", { hash: null }, () => t("mcp.revoked", { name: s.name }), { noReload: true });
   if (!r) return;
-  mcpSeenApproved.delete(s.id);
   await mcpFetch();
 }
 async function mcpDelete(s) {
@@ -1130,7 +1137,7 @@ async function mcpDelete(s) {
   if (!yes) return;
   mcpOpen.delete(s.id);
   const r = await mcpChange(`/api/mcp/${encodeURIComponent(s.id)}`, "DELETE", null, () => t("mcp.deleted", { name: s.name }));
-  if (r) { mcpLogs.delete(s.id); mcpSeenApproved.delete(s.id); }
+  if (r) mcpLogs.delete(s.id);
   const b = $("smc-list").querySelector(".smc-card button:not([disabled])");
   (b || $("smc-add-btn")).focus();
 }

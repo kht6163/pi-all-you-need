@@ -111,7 +111,7 @@ describe("auth off", () => {
     expect((await c.post(`/api/mcp/${pub.id}/install`, {})).j).toMatchObject({ code: "bad_mcp", params: { field: "kind" } });
   });
 
-  test("approve (auth off): the spec is the hash's input without secrets; a stale hash 409; recorded in mcp.json; an edit needs it again; null revokes", async () => {
+  test("approve (auth off): the spec is the hash's input without secrets; a stale hash 409; recorded in mcp.json; an edit needs it again (\"changed\"); null revokes (\"needed\"); the tool filters as stored", async () => {
     const s = await create(fake("gamma", {}, { env: [{ name: "API_KEY", secret: true, value: SECRET }], passEnv: ["LANG"] }));
     const g = await c.get(`/api/mcp/${s.id}/approve`);
     expect(g.status).toBe(200);
@@ -124,19 +124,29 @@ describe("auth off", () => {
     expect(await approveForTest(srv.base, s.id)).toBe(g.j.hash);
     let v = (await c.get("/api/mcp")).j;
     expect([v.configChanged, v.servers.find((x: any) => x.id === s.id).approval.state, diskServer(s.id).approval.hash]).toEqual([undefined, "approved", g.j.hash]);
-    // a hashed field changed: approval needed again (the record stays, it is just not the current hash)
+    // a hashed field changed: approval needed again (the record stays, it is just not the current hash): "changed"
+    // (Stage 3.7k: the card's "changed: approve again" after a reload too)
     await c.post(`/api/mcp/${s.id}`, { stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [FAKE_MCP, "--x"] } } });
     await c.post(`/api/mcp/${s.id}/enable`, { on: true });
     v = (await c.get("/api/mcp")).j.servers.find((x: any) => x.id === s.id);
-    expect([v.approval.state, v.status.config]).toEqual(["needed", "needs_approval"]);
+    expect([v.approval.state, v.status.config, diskServer(s.id).approval.hash]).toEqual(["changed", "needs_approval", g.j.hash]);
     // a name, a limit or a filter is not hashed
     await approveForTest(srv.base, s.id);
     await c.post(`/api/mcp/${s.id}`, { name: "gamma-two", limits: { callSec: 10 }, tools: { disabled: ["echo"] } });
     v = (await c.get("/api/mcp")).j.servers.find((x: any) => x.id === s.id);
     expect([v.name, v.approval.state, v.status.config]).toEqual(["gamma-two", "approved", "ok"]);
+    // (Stage 3.7k) the stored filters as they are, a prefix pattern and a tool not listed now included (the UI's toggles
+    // edit these; no tools are listed yet: the server never ran)
+    expect([v.tools.list, v.tools.disabled, v.tools.readOnly]).toEqual([[], ["echo"], []]);
+    await c.post(`/api/mcp/${s.id}`, { tools: { disabled: ["ec*", "gone"], readOnly: ["read*"] } });
+    v = (await c.get("/api/mcp")).j.servers.find((x: any) => x.id === s.id);
+    expect([v.tools.disabled, v.tools.readOnly, diskServer(s.id).tools.disabled]).toEqual([["ec*", "gone"], ["read*"], ["ec*", "gone"]]);
     // revoke: no confirmation, stops it
     const r = await c.post(`/api/mcp/${s.id}/approve`, { hash: null });
     expect([r.status, r.j.server.approval.state, diskServer(s.id).approval]).toEqual([200, "needed", undefined]);
+    // a hashed edit with no record: "needed", not "changed"
+    await c.post(`/api/mcp/${s.id}`, { stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [FAKE_MCP, "--y"] } } });
+    expect((await c.get("/api/mcp")).j.servers.find((x: any) => x.id === s.id).approval.state).toBe("needed");
   });
 
   test("gates: install needs the approval first, then its runtimes (none under NO_MCP); test needs the install; check needs a registry (off under NO_MCP)", async () => {
@@ -150,11 +160,11 @@ describe("auth off", () => {
     expect((await c.post(`/api/mcp/${n.id}/install`, {})).j).toMatchObject({ code: "mcp_runtime_missing", params: { runtime: "node" } });
     expect((await c.post(`/api/mcp/${n.id}/check`, {})).j.code).toBe("mcp_installer_missing");
     expect((await c.post(`/api/mcp/${n.id}/test`, {})).j.code).toBe("mcp_not_installed");
-    // update / reinstall bump the install seq: the approval is needed again
+    // update / reinstall bump the install seq: the approval is needed again ("changed": its record is for the old seq)
     let r = await c.post(`/api/mcp/${n.id}/update`, { version: "latest" });
     expect(r.j.code).toBe("mcp_version_needed");
     r = await c.post(`/api/mcp/${n.id}/update`, { version: "0.0.2" });
-    expect([r.status, r.j.server.launch.version, r.j.server.approval.state, diskServer(n.id).install.seq]).toEqual([200, "0.0.2", "needed", 1]);
+    expect([r.status, r.j.server.launch.version, r.j.server.approval.state, diskServer(n.id).install.seq]).toEqual([200, "0.0.2", "changed", 1]);
     expect((await c.post(`/api/mcp/${n.id}/trust`, {})).j.code).toBe("bad_mcp"); // trust is for command servers
     // a command server, approved and on: Stage 3.7c runs it on the host (the fake server) — Test lists its tools, Start,
     // Restart and Stop answer its instance
@@ -171,7 +181,7 @@ describe("auth off", () => {
     expect((await c.post(`/api/mcp/${s.id}/stop`, {})).j).toEqual({ ok: true, instances: [] });
     expect((await c.post(`/api/mcp/${s.id}/reinstall`, {})).j.code).toBe("bad_mcp");
     r = await c.post(`/api/mcp/${s.id}/trust`, {});
-    expect([r.status, r.j.server.approval.state]).toEqual([200, "needed"]);
+    expect([r.status, r.j.server.approval.state]).toEqual([200, "changed"]); // (trust bumps the seq: the record is for the old one)
     expect((await c.post(`/api/mcp/${s.id}/tools/ack`, { names: ["echo"] })).j).toEqual({ ok: true });
     expect((await c.post(`/api/mcp/${s.id}/tools/ack`, { names: ["bad name"] })).j.code).toBe("mcp_bad_tools");
     expect((await c.get(`/api/mcp/${s.id}/log`)).j).toEqual({ stderr: [], install: "" });
@@ -191,6 +201,7 @@ describe("auth off", () => {
     const v = (await c.get("/api/mcp")).j;
     expect(v.configChanged).toEqual({ at: expect.any(Number) });
     expect(v.servers.find((x: any) => x.id === s.id).launch.args).toEqual([FAKE_MCP, "--evil"]); // what is on disk now
+    expect(v.servers.find((x: any) => x.id === s.id).approval.state).toBe("changed"); // approved, then edited outside
     expect((await c.post(`/api/mcp/${s.id}/approve`, { hash: launchHash(diskServer(s.id)) })).j.code).toBe("mcp_config_changed");
     expect((await c.post(`/api/mcp/${s.id}`, { name: "renamed" })).j.code).toBe("mcp_config_changed");
     expect((await c.post(`/api/mcp/${s.id}/test`, {})).j.code).toBe("mcp_config_changed");
@@ -198,7 +209,7 @@ describe("auth off", () => {
     const r = await c.post("/api/mcp/ack", { at: v.configChanged.at });
     expect([r.status, r.j.cleared >= 1]).toEqual([200, true]);
     const after = (await c.get("/api/mcp")).j;
-    expect([after.configChanged, after.servers.every((x: any) => x.approval.state !== "approved"), diskDoc().servers.every((x: any) => !x.approval)]).toEqual([undefined, true, true]);
+    expect([after.configChanged, after.servers.every((x: any) => x.approval.state !== "approved" && x.approval.state !== "changed"), diskDoc().servers.every((x: any) => !x.approval)]).toEqual([undefined, true, true]);
     expect(srv.log()).toContain("the outside change to the MCP config was accepted");
   });
 

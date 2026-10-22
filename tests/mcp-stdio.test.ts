@@ -524,7 +524,7 @@ describe("lifecycle", () => {
     expect(t.lines.some((l) => l.startsWith(`mcp ${b!.id}: stopped (2 servers running`))).toBe(true);
   });
 
-  test("a crash: calls in flight fail with mcp_exited, then backoff; ends before initialize go broken; a person's Start tries again", async () => {
+  test("a crash: calls in flight fail with mcp_exited (its exit code in the view's params), then backoff; ends before initialize go broken; a person's Start tries again", async () => {
     const t = rig("crash", { backoffBaseMs: 30_000, idleMs: 0 });
     const s = t.add(fake("crashy", ["--crash-after", "1"]));
     const c = await t.m.acquire(s.id, { origin: "person" });
@@ -532,6 +532,7 @@ describe("lifecycle", () => {
     expect(await code(c.callTool({ name: "echo", arguments: { text: "x" } }))).toBe("mcp_exited");
     const st = t.m.instancesOf(s.id);
     expect(st.map((i) => [i.state, i.error?.code])).toEqual([["backoff", "mcp_exited"]]);
+    expect(st[0]!.error?.params).toEqual({ code: 1 }); // (Stage 3.7k) the code's own params, as GET /api/mcp carries them
     expect(st[0]!.retryInSec).toBeGreaterThanOrEqual(1);
     expect(await code(t.m.acquire(s.id, { origin: "person" }))).toBe("mcp_backoff"); // a call does not wait 30 s
     await t.m.start(s.id); // a person's Start does not wait for the backoff
@@ -542,7 +543,7 @@ describe("lifecycle", () => {
     const seen: string[] = [];
     for (let i = 0; i < 6; i++) seen.push(await code(t2.m.acquire(b.id, { origin: "person" })));
     expect(seen).toEqual(["mcp_exited", "mcp_exited", "mcp_exited", "mcp_exited", "mcp_exited", "mcp_broken"]);
-    expect(t2.m.instancesOf(b.id).map((i) => i.state)).toEqual(["broken"]);
+    expect(t2.m.instancesOf(b.id).map((i) => [i.state, i.error?.code, i.error?.params])).toEqual([["broken", "mcp_exited", { code: 3 }]]);
     expect(await code(t2.m.start(b.id))).toBe("mcp_exited"); // a person's Start runs it again
   });
 

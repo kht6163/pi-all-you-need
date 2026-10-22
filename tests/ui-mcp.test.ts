@@ -16,7 +16,9 @@ import { describe, expect, test } from "bun:test";
 import { MCP_ERRORS } from "../src/mcp/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { appSource, between, cssSource, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -120,6 +122,56 @@ describe("lib.d/mcp.js: pure helpers", () => {
       expect(UI.mcpErrorText("mcp_runtime_missing", srv, null)).toBe(I18N.t("err.mcp_runtime_missing", { runtime: "node" }));
       expect(UI.mcpErrorText("mcp_backoff", srv, { retryInSec: 4 })).toBe(I18N.t("err.mcp_backoff", { retryInSec: 4 }));
     });
+  });
+
+  test("Stage 3.7k: the stored tool filters, the approval's \"changed\" and an instance error's params pass the whitelist; the params win over the guesses", () => {
+    const v = list([view({
+      approval: { state: "changed", hash12: HASH.slice(0, 12) },
+      tools: { list: [], at: null, disabled: ["a", "x*", 7, null], readOnly: "b" },
+      instances: [{ project: null, state: "error", since: 1, error: { code: "mcp_exited", text: "", at: 1, params: { code: 2, signal: { evil: SECRET }, "bad key": 1, long: "s".repeat(300) } } }],
+    }), view({ id: "mzzzzzzzzzz", approval: { state: "bogus", hash12: "x" } })]);
+    const [a, b] = v.servers;
+    expect([a.approval.state, b.approval.state]).toEqual(["changed", "needed"]);
+    expect([a.tools.disabled, a.tools.readOnly, b.tools.disabled, b.tools.readOnly]).toEqual([["a", "x*"], [], [], []]);
+    expect(a.instances[0].error.params).toEqual({ code: 2, long: "s".repeat(100) });
+    expect(JSON.stringify(v)).not.toContain(SECRET);
+    // the pattern that covers a tool (as src/mcp/tools.ts matchesTool), and the raw list a toggle sends
+    expect([UI.mcpToolPattern(["a", "x*"], "xy"), UI.mcpToolPattern(["a", "x*"], "a"), UI.mcpToolPattern(["*"], "any"), UI.mcpToolPattern([], "a")]).toEqual(["x*", null, "*", null]);
+    expect([UI.mcpToolList(["gone", "x*"], "b", true), UI.mcpToolList(["gone", "x*", "b"], "b", false), UI.mcpToolList(["b"], "b", true), UI.mcpToolList(["x*"], "xy", false)]).toEqual([["gone", "x*", "b"], ["gone", "x*"], ["b"], ["x*"]]);
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      // the approval line: "changed" says approve again, with the Approve state ("needed": the icon, the button)
+      expect(UI.mcpApprovalLine(a)).toEqual({ state: "needed", text: I18N.t("mcp.ap.again"), hash: HASH.slice(0, 12) });
+      expect(UI.mcpApprovalLine(b).text).toBe(I18N.t("mcp.ap.needed"));
+      expect([UI.mcpApprovalPending(a), UI.mcpApprovalPending(b), UI.mcpApprovalPending({ approval: { state: "approved" } })]).toEqual([true, true, false]);
+      // the instance's own params win over the launch kind's guess; a command server's "command" is its program
+      const npm = list([view({ launch: { ...view().launch, kind: "npm" } })]).servers[0];
+      const cmd = list([view({ launch: { ...view().launch, kind: "command", display: "'/opt/my tool/srv'\\''s' --x" } })]).servers[0];
+      const err = (code: string, params?: Record<string, unknown>) => ({ project: null, state: "error", since: 1, error: { code, text: "", at: 1, ...(params ? { params } : {}) } });
+      expect(UI.mcpErrorText("mcp_runtime_missing", npm, err("mcp_runtime_missing", { runtime: "uv" }))).toBe(I18N.t("err.mcp_runtime_missing", { runtime: "uv" }));
+      expect(UI.mcpErrorText("mcp_runtime_missing", npm, err("mcp_runtime_missing"))).toBe(I18N.t("err.mcp_runtime_missing", { runtime: "node" }));
+      // stdio.ts's "command" for an npm server's spawn ENOENT: the launch kind's runtime, never an unfilled placeholder
+      expect(UI.mcpErrorText("mcp_runtime_missing", npm, err("mcp_runtime_missing", { runtime: "command" }))).toBe(I18N.t("err.mcp_runtime_missing", { runtime: "node" }));
+      expect(UI.mcpErrorText("mcp_runtime_missing", cmd, err("mcp_runtime_missing", { runtime: "command" }))).toBe(I18N.t("err.mcp_runtime_missing", { runtime: "/opt/my tool/srv's" }));
+      expect(UI.mcpErrorText("mcp_exited", cmd, err("mcp_exited", { code: 1 }))).toBe(I18N.t("mcp.exit.code", { code: 1 }));
+      expect(UI.mcpErrorText("mcp_exited", cmd, err("mcp_exited", { signal: "SIGKILL" }))).toBe(I18N.t("mcp.exit.signal", { signal: "SIGKILL" }));
+      expect(UI.mcpErrorText("mcp_exited", cmd, err("mcp_exited"))).toBe(I18N.t("err.mcp_exited"));
+      expect(UI.mcpErrorText("mcp_http_error", cmd, err("mcp_http_error", { status: 502 }))).toBe(I18N.t("err.mcp_http_error", { status: 502 }));
+      // another code's params are not this code's (an event changed the code: no stale params)
+      expect(UI.mcpErrorText("mcp_http_error", cmd, err("mcp_exited", { status: 502 })).includes("502")).toBe(false);
+    });
+    // an event of the same revision with the same code keeps the params GET gave (a new code drops them)
+    const base = list([view({ instances: [{ project: null, state: "error", since: 1, error: { code: "mcp_exited", text: "t", at: 1, params: { code: 1 } } }] })]);
+    const ev = (code: string) => JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state: "error", tools: 0, error: code }], install: [] });
+    expect(UI.mcpMerge(base, ev("mcp_exited")).view.servers[0].instances[0].error).toMatchObject({ code: "mcp_exited", params: { code: 1 } });
+    expect(UI.mcpMerge(base, ev("mcp_protocol")).view.servers[0].instances[0].error.params).toBeUndefined();
+  });
+
+  test("MUST_BE_PLAIN in lib.d/mcp.js is src/mcp/config.ts's list, entry for entry (the paste never moves a plain-only name into a secret field)", () => {
+    const regexes = (src: string) => between(src, "const MUST_BE_PLAIN", "];").match(/\/(?:\\.|[^/\\\n])+\/[a-z]*/g) ?? [];
+    const server = regexes(readFileSync(join(import.meta.dir, "..", "src", "mcp", "config.ts"), "utf8"));
+    const lib = regexes(libSource());
+    expect(server.length).toBeGreaterThan(30);
+    expect(lib).toEqual(server);
   });
 
   test("mcpMerge: another boot or a newer revision reloads; a same-revision instance event updates states with no request", () => {
@@ -453,10 +505,10 @@ describe("app.d/mcp.js on a fake DOM", () => {
     expect(ser(h.$("smc-list"))).not.toContain("<form");
   });
 
-  test("a tool's switches send only the list they change; a badge's ack names the tool by its exposed name", async () => {
+  test("a tool's switches send only the list they change — the stored list with the exact name added or removed, its patterns kept; a badge's ack names the tool by its exposed name", async () => {
     const tool = (name: string, original: string, o: Record<string, any> = {}) => ({ name, original, title: "", description: "d", readOnlyHint: false, destructiveHint: false, openWorldHint: false, disabled: false, readOnly: false, state: "ok", ...o });
     const s = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" },
-      tools: { list: [tool("mcp__e2e__a", "a", { disabled: true }), tool("mcp__e2e__b", "b", { readOnly: true }), tool("mcp__e2e__c_x", "c.x", { state: "new" })], at: 1 } });
+      tools: { list: [tool("mcp__e2e__a", "a", { disabled: true }), tool("mcp__e2e__b", "b", { readOnly: true }), tool("mcp__e2e__c_x", "c.x", { state: "new" })], at: 1, disabled: ["a"], readOnly: ["b"] } });
     const h = harness((path) => (path === "/api/mcp" ? list([s]) : { ok: true }));
     await h.loadMcp();
     const srv = h.mcpData.servers[0];
@@ -464,6 +516,44 @@ describe("app.d/mcp.js on a fake DOM", () => {
     await h.mcpToolFilter(srv, srv.tools.list[0], "disabled", false);
     const posts = h.calls.filter((c: any) => c.method === "POST").map((c: any) => c.body);
     expect(posts).toEqual([{ rev: 3, tools: { readOnly: ["b", "c.x"] } }, { rev: 3, tools: { disabled: [] } }]);
+    // (Stage 3.7k) stored entries the list does not show stay: a prefix pattern and a tool not listed now. A tool the
+    // pattern covers: its box is off-limits and says which pattern decides it
+    const s2 = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" },
+      tools: { list: [tool("mcp__e2e__x1", "x1", { disabled: true, readOnly: true }), tool("mcp__e2e__b", "b")], at: 1, disabled: ["gone", "x*"], readOnly: ["x*"] } });
+    const h2 = harness((path) => (path === "/api/mcp" ? list([s2]) : { ok: true }));
+    await h2.loadMcp();
+    const srv2 = h2.mcpData.servers[0];
+    await h2.mcpToolFilter(srv2, srv2.tools.list[1], "disabled", true);
+    await h2.mcpToolFilter(srv2, srv2.tools.list[1], "readOnly", true);
+    expect(h2.calls.filter((c: any) => c.method === "POST").map((c: any) => c.body)).toEqual([{ rev: 3, tools: { disabled: ["gone", "x*", "b"] } }, { rev: 3, tools: { readOnly: ["x*", "b"] } }]);
+    const boxes = (row: any) => { const out: any[] = []; const walk = (x: any) => { if (x.nodeName === "INPUT") out.push(x); for (const c of x.childNodes || []) walk(c); }; walk(row); return out.map((x) => [x.dataset.smcKey.split(":")[0], x.checked, x.disabled]); };
+    expect(boxes(h2.mcpToolRow(srv2, srv2.tools.list[0]))).toEqual([["ro", true, true], ["use", false, true]]);
+    expect(boxes(h2.mcpToolRow(srv2, srv2.tools.list[1]))).toEqual([["ro", false, false], ["use", true, false]]);
+    withLocale("en", () => {
+      const row = ser(h2.mcpToolRow(srv2, srv2.tools.list[0]));
+      expect([row.includes(I18N.t("mcp.tool.offByPattern", { pattern: "x*" })), row.includes(I18N.t("mcp.tool.planByPattern", { pattern: "x*" }))]).toEqual([true, true]);
+      // one full-width note under the row (not inside a disabled label, which dims it), and each box is described by it
+      const r0 = h2.mcpToolRow(srv2, srv2.tools.list[0]), found: any[] = [];
+      const walk = (x: any) => { if (x.nodeName === "INPUT" || x.className === "field-hint smc-tool-note") found.push(x); for (const c of x.childNodes || []) walk(c); };
+      walk(r0);
+      expect(found.map((x) => (x.nodeName === "INPUT" ? x.getAttribute("aria-describedby") : x.id))).toEqual([`smc-tool-${ID}-0 smc-tool-${ID}-0-note`, `smc-tool-${ID}-0 smc-tool-${ID}-0-note`, `smc-tool-${ID}-0-note`]);
+      expect(row).not.toMatch(/<label[^]*field-hint[^]*<\/label>/);
+      expect(ser(h2.mcpToolRow(srv2, srv2.tools.list[1]))).not.toContain("smc-tool-note");
+    });
+    // a tool whose own name is not a plain name (`re*` stored as it is would be a prefix pattern for `remove_all`): its
+    // boxes are off-limits with a note, and a switch stores nothing
+    const s3 = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" },
+      tools: { list: [tool("mcp__e2e__re_", "re*"), tool("mcp__e2e__remove_all", "remove_all")], at: 1, disabled: [], readOnly: [] } });
+    const h3 = harness((path) => (path === "/api/mcp" ? list([s3]) : { ok: true }));
+    await h3.loadMcp();
+    const srv3 = h3.mcpData.servers[0];
+    expect(boxes(h3.mcpToolRow(srv3, srv3.tools.list[0]))).toEqual([["ro", false, true], ["use", true, true]]);
+    expect(boxes(h3.mcpToolRow(srv3, srv3.tools.list[1]))).toEqual([["ro", false, false], ["use", true, false]]);
+    withLocale("en", () => expect(ser(h3.mcpToolRow(srv3, srv3.tools.list[0]))).toContain(I18N.t("mcp.tool.notPlain")));
+    await h3.mcpToolFilter(srv3, srv3.tools.list[0], "readOnly", true);
+    await h3.mcpToolFilter(srv3, srv3.tools.list[0], "disabled", true);
+    expect(h3.calls.filter((c: any) => c.method === "POST")).toEqual([]);
+    expect([UI.mcpToolPlain("re*"), UI.mcpToolPlain("a b"), UI.mcpToolPlain("c.x-1_"), UI.mcpToolList(["b"], "re*", true), UI.mcpToolList(["re*"], "re*", false)]).toEqual([false, false, true, ["b"], ["re*"]]);
     // the "new" badge's acknowledge button posts the exposed name (the route's TOOL_NAME; original names may not fit it)
     const row = h.mcpToolRow(srv, srv.tools.list[2]);
     const btns: any[] = [];
@@ -505,6 +595,21 @@ describe("app.d/mcp.js on a fake DOM", () => {
     await h.mcpAck();
     expect(h.confirms.at(-1).body.map((r: string[]) => r[1])).toContain("elsewhere");
     expect(h.calls.filter((c: any) => c.method === "POST").at(-1)).toEqual({ path: "/api/mcp/ack", method: "POST", body: { at: 42 } });
+  });
+
+  test("Stage 3.7k: a server approved and then changed says \"approve again\" from the first load (the server's \"changed\"), with its Approve button", async () => {
+    const h = harness((path) => (path === "/api/mcp" ? list([view({ enabled: true, approval: { state: "changed", hash12: HASH.slice(0, 12) } })]) : { ok: true }));
+    await h.loadMcp();
+    withLocale("ko", () => {
+      h.renderMcp();
+      const all: any[] = [];
+      const walk = (x: any) => { all.push(x); for (const c of x.childNodes || []) walk(c); };
+      walk(h.$("smc-list"));
+      const card = all.find((x) => x.dataset?.mcpId === ID);
+      const ap = all.find((x) => /\bsmc-ap\b/.test(x.className || ""));
+      expect([ap.dataset.state, ap.textContent.includes(I18N.t("mcp.ap.again")), "attn" in card.dataset, all.some((x) => x.dataset?.smcKey === `approve:${ID}`)]).toEqual(["needed", true, true, true]);
+    });
+    expect(appSource()).not.toContain("mcpSeenApproved"); // no page-local memory of approvals: a reload says the same
   });
 
   test("loadMcp sends nothing while an edit draft, a dirty add form or a change is open; the stream-open handler only while the tab shows", async () => {

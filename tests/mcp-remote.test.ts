@@ -14,7 +14,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
-import { applySecrets, buildServer, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
+import { applySecrets, buildServer, launchHash, McpRefused, McpStore, refuse, type ValidateCtx } from "../src/mcp/config.ts";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createMcpTools, mcpExtensionName } from "../src/mcp/tools.ts";
@@ -505,9 +505,12 @@ describe("caps and deadlines", () => {
       const sel = [mcpExtensionName(PID)];
       const ready = tools.promptSection(PID, { only: false, selected: sel });
       expect(ready).toContain("errs");
+      // (3.7k) the connection's error keeps its code's params (GET's card says "HTTP 502"), also on the closed row
+      transport.onerror?.(refuse("mcp_http_error", "HTTP 502 from the MCP server", { status: 502 }));
+      expect(m.instancesOf(server.id).map((i) => [i.state, i.error?.code, i.error?.params])).toEqual([["ready", "mcp_http_error", { status: 502 }]]);
       await transport.close();
       await waitFor(() => m.instancesOf(server.id)[0]?.state === "error", 5000, "the closed row");
-      expect(m.instancesOf(server.id).map((i) => [i.state, i.closed])).toEqual([["error", true]]);
+      expect(m.instancesOf(server.id).map((i) => [i.state, i.closed, i.error?.code, i.error?.params])).toEqual([["error", true, "mcp_http_error", { status: 502 }]]);
       expect(tools.promptSection(PID, { only: false, selected: sel })).toBe(ready);
       flood = false;
       expect(await code((await m.acquire(server.id, { origin: "person" })).callTool({ name: "echo", arguments: {} }))).toBe("ok");

@@ -4,10 +4,11 @@
 // registration lines). Stage 3.2e: extensionRev / extensionNewer (a restarted server's lower revisions under another
 // boot are taken), and the live list (`event: extensions` replaces the list and re-renders the tab, no request; the newest
 // revision stays; a stream that (re)opens reloads the tab when it shows). Browser-less; tests/e2e.test.ts switches one in
-// a real page and sends it an event and a stream open.
+// a real page and sends it an event and a stream open. Stage 3.7k: the phone's settings tab bar (app.d/extensions.js
+// stTabIntoView, settingsTab 17; css.d/extensions.css), checked in a real page by tests/e2e.d/mcp.ts at 390 / 360 / 320 px.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, publicSource, sseFns, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, hooks, htmlSource, loadLib, missingFrom, publicSource, sseFns, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -125,6 +126,19 @@ describe("Settings > Extensions in the page", () => {
     expect(fnBody(app, "extCard")).toContain('radioGroup(seg, (b) => saveExtension(row.id, b.dataset.extOpt === "on"));');
     expect(hookFns(app, "relocalize")).toContain('() => { if (page === "settings" && settingsTab === "extensions") renderExtensions(); }');
     expect(cssSource()).toContain(".se-list{ display:flex; flex-direction:column;");
+  });
+
+  test("the phone's settings tab bar (3.7k): scrolls on its own below 600px, the chosen tab kept in view (settingsTab 17, a resize)", () => {
+    const app = appSource(), css = cssSource();
+    expect(hooks(app, "settingsTab").find((h) => h.fn === "stTabIntoView")).toEqual({ fn: "stTabIntoView", order: 17 });
+    // a new tab only (catchUp announces the same one again: a bar a person scrolled stays), not before the bar is laid out
+    expect(fnBody(app, "stTabIntoView")).toContain("if (!bar || !bar.clientWidth || tab === stTabSeen) return;");
+    expect(fnBody(app, "stTabShow")).toContain("bar.scrollWidth > bar.clientWidth");
+    expect(app).toContain("for (const n of [$(\"st-tabs\"), ...$(\"st-tabs\").querySelectorAll('[role=\"tab\"]')]) ro.observe(n);");
+    const phone = between(css, "@media (max-width: 599px){\n  .st-tabs{", "}\n}");
+    for (const r of [".st-tabs{ overflow-x:auto;", ".st-tab{ flex:0 0 auto; }", ".st-tab:not([aria-selected=true]){ min-width:40px;"]) expect([r, phone.includes(r)]).toEqual([r, true]);
+    expect(css).toContain(".st-tab:not([aria-selected=true]){ min-width:44px; }");
+    expect(css).not.toContain("@media (max-width: 359px){ .st-tab .i{ display:none; } }");
   });
 
   test("live (3.2e): event: extensions on both streams replaces the list, re-renders the tab, sends no request", () => {

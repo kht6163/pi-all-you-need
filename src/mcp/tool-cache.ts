@@ -18,7 +18,7 @@ import { writeFileAtomic } from "../home.ts";
 import { attribute } from "../fence.ts";
 import { maskExec, maskExecDeep } from "../mask.ts";
 import { acceptSchema, definitionHash, exposedNames, matchesTool, sha256, stableJson, type McpCachedTools } from "./tools.ts";
-import { MCP_ID, type McpServer, type McpToolView, type McpView } from "./types.ts";
+import { MCP_ID, type McpServer, type McpToolsView, type McpToolView } from "./types.ts";
 
 /** Definitions kept per server (the agent offers MCP_TOOLS_PER_SERVER of them). */
 export const MCP_CACHED_TOOLS = 1024;
@@ -113,7 +113,7 @@ export function createToolCache(o: { root: string; log: (line: string) => void }
       save(id, { ...f, acked });
     },
     /** Settings > MCP's tool list of a server (McpView.tools): exposed names, states, the acked definition of a changed one. */
-    view(server: McpServer): McpView["tools"] {
+    view(server: McpServer): McpToolsView {
       const f = load(server.id);
       if (!f) return { list: [], at: null };
       const names = exposedNames(server.name, f.tools.map((t: any) => t.name));

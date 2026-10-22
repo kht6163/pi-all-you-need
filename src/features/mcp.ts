@@ -160,12 +160,14 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       passEnv: [...(s.stdio?.passEnv ?? [])],
       opts: { allowInstallScripts: !!s.stdio?.allowInstallScripts, allowBuild: !!s.stdio?.allowBuild, allowRepoHooks: !!s.stdio?.allowRepoHooks, reachesHome: !!s.stdio?.reachesHome },
       warnings: warningsOf(s),
-      approval: { state: !needed ? "not_needed" : isApproved(s) ? "approved" : "needed", ...(needed && isApproved(s) ? { at: s.approval!.at } : {}), hash12: hash.slice(0, 12) },
+      // "changed": approved once, for another hash (a hashed field changed since); revoke and ack drop the record
+      approval: { state: !needed ? "not_needed" : isApproved(s) ? "approved" : s.approval ? "changed" : "needed", ...(needed && isApproved(s) ? { at: s.approval!.at } : {}), hash12: hash.slice(0, 12) },
       status: manager.statusOf(s),
       install: manager.installView(s),
       projectsOff: Object.entries(doc.projects).filter(([, p]) => p.disabledGlobals.includes(s.id)).map(([p]) => p),
       instances: manager.instancesOf(s.id),
-      tools: manager.toolsView(s.id),
+      // the stored filters as they are (a prefix `x*`, a tool not listed now): the UI's toggles edit these (Stage 3.7k)
+      tools: { ...manager.toolsView(s.id), disabled: [...s.tools.disabled], readOnly: [...s.tools.readOnly] },
       unattended: s.unattended, instructions: s.instructions, maskPatterns: s.maskPatterns, limits: { ...s.limits }, rev: s.rev,
     };
     if (pid) {

@@ -129,3 +129,28 @@ function onExtensionsStreamOpen() {
   if (page === "settings" && settingsTab === "extensions") loadExtensions();
 }
 App.onSse("open", onExtensionsStreamOpen, { stream: "both", order: 73 }); // a stream (re)opened: events may have been missed (Stage 3.2e)
+
+// ---- the phone's settings tab bar (Stage 3.7k) -----------------------------------------------------------------------------
+/**
+ * Below 600px the tab bar scrolls sideways on its own (css.d/extensions.css: the chosen tab shows its whole name, an icon
+ * tab is 40px, 44px on a touch screen), so the chosen tab is kept in the bar's view: a tab just chosen, which grows to show
+ * its name (a tap on an icon near the edge) — not the same tab announced again (catchUp on a window focus: a bar a person
+ * scrolled stays where it is) — and the bar or a tab laid out or resized (opened straight from the URL while the page
+ * starts, the names in another language, a turned phone). Only when the bar overflows (never on a desktop's column).
+ */
+let stTabSeen = "";
+function stTabShow(b) {
+  const bar = $("st-tabs");
+  if (b && bar && bar.clientWidth && bar.scrollWidth > bar.clientWidth && typeof b.scrollIntoView === "function") b.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function stTabIntoView(tab) {
+  const bar = $("st-tabs");
+  if (!bar || !bar.clientWidth || tab === stTabSeen) return; // (not laid out yet: the resize below brings it)
+  stTabSeen = tab;
+  stTabShow($(`st-tab-${tab}`));
+}
+App.on("settingsTab", stTabIntoView, 17);
+if (typeof ResizeObserver === "function" && $("st-tabs")) {
+  const ro = new ResizeObserver(() => stTabShow($("st-tabs").querySelector('[aria-selected="true"]')));
+  for (const n of [$("st-tabs"), ...$("st-tabs").querySelectorAll('[role="tab"]')]) ro.observe(n); // (a tab grows when its name comes: the language)
+}

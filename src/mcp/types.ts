@@ -211,7 +211,11 @@ export type McpInstanceView = {
   since: number;
   lastUsedAt: number | null;
   idleStopAt: number | null;
-  error: null | { code: McpErrorCode; text: string; at: number };
+  /**
+   * `params`: the code's own params as the manager recorded them (mcp_runtime_missing {runtime}, mcp_exited {code} or
+   * {signal}, mcp_http_error {status}; Stage 3.7k) — GET only: event: mcp carries the code alone.
+   */
+  error: null | { code: McpErrorCode; text: string; at: number; params?: Record<string, unknown> };
   /** Seconds until the next start; set only in "backoff" (§2.7 backoff {retryInSec}, the card shows "in n s"). */
   retryInSec?: number;
   serverInfo: null | { name: string; version: string; protocol: string };
@@ -243,6 +247,9 @@ export type McpToolView = {
   previous?: { description: string; schemaChanged: boolean };
 };
 
+/** The tools' list from the cache (src/mcp/tool-cache.ts view). */
+export type McpToolsView = { list: McpToolView[]; at: number | null };
+
 export type McpView = {
   id: string;
   name: string;
@@ -269,8 +276,11 @@ export type McpView = {
   passEnv: string[];
   opts: { allowInstallScripts: boolean; allowBuild: boolean; allowRepoHooks: boolean; reachesHome: boolean };
   warnings: McpWarning[];
-  /** The full hash and spec come from GET /api/mcp/<id>/approve (when the confirm dialog opens). */
-  approval: { state: "approved" | "needed" | "not_needed"; at?: number; hash12: string };
+  /**
+   * The full hash and spec come from GET /api/mcp/<id>/approve (when the confirm dialog opens). "changed": an approval
+   * is recorded but for another hash (a hashed field changed since; Stage 3.7k) — revoke and ack remove the record.
+   */
+  approval: { state: "approved" | "changed" | "needed" | "not_needed"; at?: number; hash12: string };
   status: McpConfigStatus;
   install: {
     state: McpInstallState;
@@ -284,7 +294,8 @@ export type McpView = {
   shadowedBy?: string;
   projectsOff: string[];
   instances: McpInstanceView[];
-  tools: { list: McpToolView[]; at: number | null };
+  /** `disabled` / `readOnly`: the stored filter entries as they are (names and `x*` prefixes; Stage 3.7k). */
+  tools: McpToolsView & { disabled: string[]; readOnly: string[] };
   unattended: boolean;
   instructions: boolean;
   maskPatterns: boolean;

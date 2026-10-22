@@ -387,8 +387,13 @@
       const name = typeof it.name === "string" && it.name ? it.name : t("tool.verb.generic");
       const kind = Object.hasOwn(GROUP_KINDS, name) ? GROUP_KINDS[name] : null;
       const id = kind ? kind.key : `other:${name}`;
+      // an MCP call (item.mcp, Stage 3.7i) shows the server's own tool name as its card does (lib.d/mcp.js mcpToolBadge:
+      // clipped, control characters shown), not the exposed mcp__<server>__<tool>; the group stays keyed on the name
+      const mcp = !kind && it.mcp && typeof api.mcpToolBadge === "function" ? api.mcpToolBadge(it) : null;
+      const shown = mcp && mcp.tool ? mcp.tool : null;
       let p = parts.get(id);
-      if (!p) parts.set(id, (p = { key: kind ? kind.key : "toolGroup.other", name, things: new Set(), calls: 0 }));
+      if (!p) parts.set(id, (p = { key: kind ? kind.key : "toolGroup.other", name: shown || name, things: new Set(), calls: 0 }));
+      else if (shown && p.name === name) p.name = shown; // a running member came first (no item.mcp yet)
       const by = kind && kind.by && it.args ? it.args[kind.by] : undefined;
       if (typeof by === "string" && by) p.things.add(by); else p.calls++;
     }

@@ -5,9 +5,19 @@
 .se-note{ margin:0; }
 /* The fifth settings tab (Stage 3.1a) leaves a phone's tab bar too narrow for every name: below 600px only the chosen
    tab shows its name, the others their icon. The name stays the button's accessible name (visually hidden, not
-   display:none). */
+   display:none). Nine tabs (Stage 3.7k, measured in Chrome): at 390px the chosen name was cut in most languages, at
+   360px in every one, and at 320px the bar overflowed and hid the last tab. Now the chosen tab keeps its whole name and
+   icon, an icon tab is at least 40px wide (44px, and 44px high, on a touch screen), and the bar scrolls sideways on its
+   own (never the page); app.d/extensions.js stTabIntoView keeps the chosen tab in the bar's view. */
 @media (max-width: 599px){
-  .st-tab:not([aria-selected=true]){ flex:0 0 auto; padding:0 var(--s-3); }
+  .st-tabs{ overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; }
+  .st-tab{ flex:0 0 auto; }
+  .st-tab[aria-selected=true]{ flex:1 0 auto; } /* (a bar wider than its tabs, about 480-599px: the chosen tab fills it, never shrinks) */
+  .st-tab:not([aria-selected=true]){ min-width:40px; padding:0 var(--s-3); }
   .st-tab:not([aria-selected=true]) span{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .st-tab:not([aria-selected=true]) .i{ display:block; }
+}
+@media (max-width: 599px) and (hover: none), (max-width: 599px) and (pointer: coarse){
+  .st-tab{ height:44px; }
+  .st-tab:not([aria-selected=true]){ min-width:44px; }
 }
