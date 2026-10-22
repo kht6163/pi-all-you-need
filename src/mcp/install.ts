@@ -1,0 +1,626 @@
+/**
+ * Installs and pins (Stage 3.7d, D138; docs/mcp-design.md §3.7, §3.4 docker): the npm, PyPI and docker kinds of a stdio
+ * MCP server are installed once, at an exact version, by an approved install job, and started from what that job
+ * recorded — never `npx -y` / `uvx` / `docker run IMAGE:tag` at start.
+ *
+ * - The job (the manager's install(), one at a time server-wide) runs only while the server's current launch hash is
+ *   approved and its state is needs_install; the gate and the guards are checked again right before every spawn. It
+ *   runs the host tools with 3.7c's machinery (runHost: the run record before the spawn, `setpriv --pdeathsig KILL`,
+ *   its own process group, the pgid file, the nonce sweep after it), an environment built from nothing (toolEnv:
+ *   mcpEnv's allowlist, PATH and fixed values — never the server's env entries, passEnv or secrets), 10 minutes, the
+ *   output masked line by line (1 MiB to the log). npm: `[node, npm-cli] install --save-exact --ignore-scripts ...` in
+ *   a new folder mcp/pkgs/<id>/<version>-<8 hex>/ with its own package.json (--ignore-scripts and
+ *   NPM_CONFIG_IGNORE_SCRIPTS unless allowInstallScripts); pypi: `uv tool install <pkg>==<ver>` with UV_TOOL_DIR /
+ *   UV_TOOL_BIN_DIR in that folder and UV_NO_BUILD=1 unless allowBuild, then `uv pip freeze` into requirements.lock;
+ *   docker: `docker pull` then `docker image inspect` for the repo digest (image@sha256:..., a local build's image id).
+ * - mcp/pkgs/<id>/install.json (the pin's only record, outside the hash, written by the job only) is keyed on
+ *   (install.seq, specHash): specHash covers the install's fields only (kind, package, version, bin, with, python,
+ *   image, tag, digest, the opt-in of the kind, the runtimes' realpaths), so an env or argument edit needs a new
+ *   approval but no new install. Its files (the entry, the lock, the package's package.json) carry a realpath, a file
+ *   identity and a sha256: another sha256 is pin_changed (packagePin); [Reinstall] (seq + 1, a new approval) clears it.
+ * - A start (src/mcp/stdio.ts) runs what the record says (packageLaunch): npm `[node, entry, ...args]` (a JS entry) or
+ *   `[entry, ...args]`, pypi `[<folder>/bin/<cmd>, ...args]` — no npx shim, no uvx, so nothing reads a cwd config at
+ *   start — and docker `docker run <flags without -t> -i --rm --pull=never --name piayn-mcp-<homeTag>-<id>-<nonce8>
+ *   --label piayn.mcp=<homeTag> <repo@sha256:...> ...args` (the container is removed at close, dockerRm).
+ * - The registry lookup (latestVersion, POST .../check only — a new egress): GET https://registry.npmjs.org/<pkg>/latest
+ *   or https://pypi.org/pypi/<pkg>/json; no credentials or cookies, redirect "manual" (a 3xx is an error), proxy off,
+ *   20 s, 4 MiB, only the `version` string is read (an exact npm / PEP 440 version). PIAYN_MCP_REGISTRY: "off" (tests'
+ *   default) refuses, a loopback http(s) URL serves both from <base>npm/... and <base>pypi/... (tests' fake registry).
+ * - The boot reap of containers (reapContainers) trusts no record: no docker install record, no docker call; only the
+ *   docker binary an install record names; a name of the form piayn-mcp-<homeTag>-m<10>-<8 hex> whose label
+ *   piayn.mcp is this home's tag is removed, then the containers `docker ps` finds with that label (each inspected too).
+ * Nothing here imports src/server.ts, src/agent.ts or the store's writers.
+ */
+import { randomBytes } from "node:crypto";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { fileIdentity, holds } from "../github.ts";
+import { writeFileAtomic } from "../home.ts";
+import { maskAll } from "../mask.ts";
+import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, PEP440_EXACT, refuse, sha256hex, McpRefused } from "./config.ts";
+import { ensureMcpDirs, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths } from "./host.ts";
+import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
+import { MCP_ID, type LaunchSpec, type McpRuntimeName, type McpServer } from "./types.ts";
+
+/** An install job's time (§3.7: 10 minutes) and its output kept in the log (1 MiB, masked). */
+export const INSTALL_TIMEOUT_MS = 600_000;
+export const INSTALL_OUTPUT_BYTES = 1024 * 1024;
+/** The install output's tail GET .../log answers (§2.9: 4 KiB). */
+export const INSTALL_TAIL_BYTES = 4 * 1024;
+/** The registry GET (§3.7.1): 20 s, 4 MiB. */
+export const REGISTRY_TIMEOUT_MS = 20_000;
+export const REGISTRY_MAX_BYTES = 4 * 1024 * 1024;
+export const NPM_REGISTRY = "https://registry.npmjs.org/";
+export const PYPI_REGISTRY = "https://pypi.org/pypi/";
+/** A docker call of the reap or a container's removal. */
+const DOCKER_CALL_MS = 15_000;
+
+export type PackageKind = "npm" | "pypi" | "docker";
+export const isPackageKind = (k: string | undefined): k is PackageKind => k === "npm" || k === "pypi" || k === "docker";
+
+/** This home's docker tag: sha256($PIAYN_HOME), its first 8 hex (container names and the piayn.mcp label, §3.4). */
+export const homeTagOf = (root: string) => sha256hex(root).slice(0, 8);
+/** The container names piayn gives (and the only ones the reap removes). */
+export const containerName = (tag: string, id: string, nonce: string) => `piayn-mcp-${tag}-${id}-${nonce.slice(0, 8)}`;
+export const containerNameRe = (tag: string) => new RegExp(`^piayn-mcp-${tag}-m[a-z0-9]{10}-[0-9a-f]{8}$`);
+
+// ---- the pin's key
+
+/** The runtimes a kind installs and runs with (their realpaths are in stdio.resolved, hashed and approved). */
+export function runtimesOf(s: McpServer): [McpRuntimeName, string | undefined][] {
+  const st = s.stdio!;
+  switch (st.launch.kind) {
+    case "npm": return [["node", st.resolved.node], ["npm", st.resolved.npm]];
+    case "pypi": return [["uv", st.resolved.uv]];
+    case "docker": return [["docker", st.resolved.docker]];
+    default: return [];
+  }
+}
+/**
+ * The hash of what an install depends on (§3.7): the package spec, the kind's opt-in and the runtimes' realpaths. Not
+ * the args, the env, the cwd or the other opt-ins: changing those needs a new approval, not a new install.
+ */
+export function specHash(s: McpServer): string {
+  const st = s.stdio!, l = st.launch;
+  const fields: Record<string, unknown> = { kind: l.kind, runtimes: Object.fromEntries(runtimesOf(s).map(([k, v]) => [k, v ?? null])) };
+  if (l.kind === "npm") Object.assign(fields, { package: l.package, version: l.version, bin: l.bin ?? null, scripts: st.allowInstallScripts });
+  if (l.kind === "pypi") Object.assign(fields, { package: l.package, version: l.version, bin: l.bin ?? null, with: [...l.with], python: l.python ?? null, build: st.allowBuild });
+  if (l.kind === "docker") Object.assign(fields, { image: l.image, tag: l.tag, digest: l.digest ?? null });
+  return sha256hex(canonicalJson(fields));
+}
+
+/** A pinned file: the path as run or read (asWritten), its realpath then, its identity and sha256. */
+export type PinnedFile = { asWritten: string; path: string; identity: string; sha256: string };
+/** mcp/pkgs/<id>/install.json for the npm, pypi and docker kinds (§3.7; the command kind's is src/mcp/host.ts's). */
+export type PackageRecord = {
+  seq: number; specHash: string; approval: string; kind: PackageKind; at: number;
+  /** The runtime the server runs with (npm: node; pypi: uv, which installed it; docker: docker); version is not read. */
+  runtime: { name: McpRuntimeName; path: string; version: null };
+  scripts: boolean; build: boolean;
+  package?: string; version?: string;
+  /** npm, pypi: the install folder (mcp/pkgs/<id>/<version>-<8 hex>). */
+  dir?: string;
+  /** npm: the bin's realpath; "node": run it with node (a JS file), "direct": run it. pypi: the link in <dir>/bin. */
+  entry?: string; exec?: "node" | "direct"; entryIdentity?: string; sha256?: string;
+  integrity?: string | null; lockSha256?: string | null;
+  files?: PinnedFile[];
+  /** docker: the image, tag, the digest and the reference run (image@sha256:..., or a local build's image id). */
+  image?: string; tag?: string; digest?: string; ref?: string;
+};
+/** Whether install.json is this server's install for its current seq and specHash. */
+export function packageKeyed(s: McpServer, rec: Record<string, any> | undefined): rec is PackageRecord {
+  const l = s.stdio?.launch;
+  return !!rec && !!l && rec.kind === l.kind && isPackageKind(rec.kind) && rec.seq === s.install.seq && rec.specHash === specHash(s);
+}
+const realOr = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const fileSha = (p: string) => sha256hex(readFileSync(p));
+/**
+ * The pin of an npm / pypi / docker server (§3.7): needs_install without a record for its seq and specHash; pin_changed
+ * when a recorded file is gone, its link points elsewhere, or its sha256 differs (an identity that moved with the same
+ * sha256 is updated); null when it is in place. A docker image is pinned by its digest (`docker run` gets the digest
+ * and --pull=never): nothing to check on disk.
+ */
+export function packagePin(s: McpServer, mp: McpPaths): "needs_install" | "pin_changed" | null {
+  const rec = readInstall(mp, s.id);
+  if (!packageKeyed(s, rec)) return "needs_install";
+  if (rec.kind === "docker") return typeof rec.ref === "string" && rec.ref ? null : "needs_install";
+  if (!Array.isArray(rec.files) || !rec.files.length) return "needs_install";
+  let moved = false;
+  for (const f of rec.files) {
+    if (!f || typeof f.asWritten !== "string" || typeof f.path !== "string") return "pin_changed";
+    if (realOr(f.asWritten) !== f.path) return "pin_changed";
+    const identity = fileIdentity(f.path);
+    if (identity === f.identity) continue;
+    if (!identity) return "pin_changed";
+    let sha = "";
+    try { sha = fileSha(f.path); } catch { return "pin_changed"; }
+    if (sha !== f.sha256) return "pin_changed";
+    f.identity = identity;
+    moved = true;
+  }
+  if (moved) {
+    try { writeFileAtomic(installFile(mp, s.id), `${JSON.stringify({ ...rec, entryIdentity: rec.files[0]!.identity }, null, 2)}\n`); } catch {}
+  }
+  return null;
+}
+
+// ---- the start's argv
+
+/** A JS file node runs (§3.7.2: `[node, entry]`): a .js / .cjs / .mjs name, or a shebang that names node. */
+export function isNodeScript(p: string): boolean {
+  if (/\.(c|m)?js$/i.test(p)) return true;
+  let fd: number | undefined;
+  try {
+    fd = openSync(p, "r");
+    const b = Buffer.alloc(256);
+    const n = readSync(fd, b, 0, 256, 0);
+    const first = b.subarray(0, n).toString("latin1").split("\n")[0]!;
+    return first.startsWith("#!") && /\bnode(js)?\b/.test(first);
+  } catch { return false; } finally { if (fd !== undefined) { try { closeSync(fd); } catch {} } }
+}
+/** docker run flags as piayn runs them: -t / --tty dropped (a cluster -it becomes -i); values kept as they are. */
+export function dockerRunFlags(flags: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i]!;
+    if (DOCKER_VALUE_FLAGS.has(f)) { out.push(f); if (i + 1 < flags.length) out.push(flags[++i]!); continue; }
+    if (f === "-t" || f === "--tty" || /^--tty=/.test(f)) continue;
+    if (/^-[a-zA-Z]{2,}$/.test(f)) { const c = f.slice(1).replace(/t/g, ""); if (c) out.push(`-${c}`); continue; }
+    out.push(f);
+  }
+  return out;
+}
+/** A regular file this process may execute. */
+export const executable = (p: string | undefined): p is string => {
+  if (!p) return false;
+  try { if (!statSync(p).isFile()) return false; accessSync(p, constants.X_OK); return true; } catch { return false; }
+};
+/** A runtime an install can use: npm's JS (run with node) only has to be a file; the others must be executable. */
+export const runtimeUsable = (name: McpRuntimeName, p: string | undefined): boolean => {
+  if (name !== "npm" || !p) return executable(p);
+  try { return statSync(p).isFile() && (isNodeScript(p) || executable(p)); } catch { return false; }
+};
+export type PackageLaunch = { argv: string[]; pkgBin: string[]; container?: { name: string; docker: string } };
+/**
+ * What a start of an npm / pypi / docker server runs (§3.7.2), from its install record only (the runtimes it
+ * recorded; never a PATH lookup): see the module comment. `${project}` is replaced in args (and docker flags).
+ */
+export function packageLaunch(s: McpServer, mp: McpPaths, project: string | null, nonce: string, tag: string): PackageLaunch {
+  const l = s.stdio!.launch;
+  const rec = readInstall(mp, s.id);
+  if (!packageKeyed(s, rec)) throw refuse("mcp_not_installed", "this MCP server is not installed");
+  const args = l.args.map((a) => substitute(a, project));
+  const missing = (runtime: string) => refuse("mcp_runtime_missing", `${runtime} is not there any more (install it again)`, { runtime });
+  if (rec.kind === "npm") {
+    if (!rec.entry || !rec.dir || !existsSync(rec.entry)) throw refuse("mcp_pin_changed", "the installed files changed");
+    if (rec.exec === "node") {
+      if (!executable(rec.runtime.path)) throw missing("node");
+      return { argv: [rec.runtime.path, rec.entry, ...args], pkgBin: [join(rec.dir, "node_modules", ".bin")] };
+    }
+    return { argv: [rec.entry, ...args], pkgBin: [join(rec.dir, "node_modules", ".bin")] };
+  }
+  if (rec.kind === "pypi") {
+    const link = rec.files?.[0]?.asWritten;
+    if (!link || !rec.dir || !existsSync(link)) throw refuse("mcp_pin_changed", "the installed files changed");
+    return { argv: [link, ...args], pkgBin: [join(rec.dir, "bin")] };
+  }
+  if (l.kind !== "docker" || !rec.ref) throw refuse("mcp_not_installed", "this MCP server is not installed");
+  if (!executable(rec.runtime.path)) throw missing("docker");
+  const name = containerName(tag, s.id, nonce);
+  const flags = dockerRunFlags(l.flags.map((f) => substitute(f, project)));
+  return {
+    argv: [rec.runtime.path, "run", ...flags, "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${tag}`, rec.ref, ...args],
+    pkgBin: [], container: { name, docker: rec.runtime.path },
+  };
+}
+
+// ---- host runs (3.7c's machinery: run record, setpriv, own group, pgid file, nonce sweep)
+
+/**
+ * The environment of an install step or a docker call: mcpEnv's allowlist, PATH and fixed values (managed npmrc and
+ * caches, UV_NO_CONFIG, safe Python, git hooks off) and the run's nonce — never the server's env entries, its passEnv
+ * or its secrets. `extra` comes last (UV_TOOL_DIR, UV_NO_BUILD ...).
+ */
+export function toolEnv(o: { server: McpServer; mp: McpPaths; from: Record<string, string | undefined>; projectPaths: readonly string[]; nonce: string; extra?: Record<string, string> }): Record<string, string> {
+  const bare = { ...o.server, stdio: { ...o.server.stdio!, env: [], passEnv: [] } } as McpServer;
+  const { env } = mcpEnv({ server: bare, secrets: undefined, from: o.from, nonce: o.nonce, mp: o.mp, projectPaths: o.projectPaths, project: null });
+  return { ...env, ...(o.extra ?? {}), PIAYN_MCP_RUN: o.nonce };
+}
+/** A docker-kind server for toolEnv and the guard when only a docker binary is known (the reap). */
+export function dockerOnly(docker: string): McpServer {
+  return {
+    id: "m0000000000", name: "docker", scope: "global", transport: "stdio", enabled: false,
+    stdio: { launch: { kind: "docker", image: "none", tag: "none", flags: [], args: [] }, env: [], passEnv: [], cwd: "neutral", allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: { docker } },
+    install: { seq: 0 }, limits: { startSec: 30, callSec: 120, callMaxMin: 30, idleMin: 10, outputKiB: 64 },
+    tools: { exposure: "auto", disabled: [], readOnly: [] }, unattended: false, instructions: true, maskPatterns: true, createdAt: 0, updatedAt: 0, rev: 0,
+  };
+}
+
+export type RunOptions = {
+  argv: string[]; cwd: string; env: Record<string, string>; nonce: string; mp: McpPaths; id: string;
+  setpriv: string | null; timeoutMs: number;
+  /** One masked output line (stdout and stderr). */
+  line?: (text: string) => void;
+  /** Keep stdout as it came, up to this many bytes (a freeze, an inspect). */
+  capture?: number;
+  signal?: AbortSignal;
+  /** The runtime name a missing argv[0] is reported as (mcp_runtime_missing {runtime}). */
+  runtime: string;
+};
+export type RunResult = { code: number | null; signal: string | null; stdout: string; timedOut: boolean; aborted: boolean };
+/** One output line as the log keeps it: masked first (exact secrets and patterns), then cut to 2000 characters. */
+const outLine = (raw: string) => { const m = maskAll(raw.length > 8192 ? raw.slice(0, 8192) : raw); return m.length > 2000 ? `${m.slice(0, 2000)} [...]` : m; };
+/**
+ * Runs one host program as 3.7c runs a server (§3.2): the run record before the spawn, `setpriv --pdeathsig KILL --`
+ * when there is one, detached (its own group), the pgid file; on the time limit or the signal SIGTERM then SIGKILL to
+ * the group (its leader checked by start time); after it ends the group and the nonce's processes are killed and the
+ * files removed. stdin is closed. A missing program is mcp_runtime_missing {runtime}.
+ */
+export async function runHost(o: RunOptions): Promise<RunResult> {
+  if (!executable(o.argv[0])) throw refuse("mcp_runtime_missing", `${o.runtime} is not there`, { runtime: o.runtime });
+  ensureMcpDirs(o.mp);
+  writeRun(o.mp, o.nonce, { id: o.id, createdAt: Date.now() });
+  const argv = o.setpriv ? [o.setpriv, "--pdeathsig", "KILL", "--", ...o.argv] : o.argv;
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    proc = Bun.spawn(argv, { cwd: o.cwd, env: o.env, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  } catch (e: any) {
+    removeRun(o.mp, o.nonce);
+    if (e?.code === "ENOENT") throw refuse("mcp_runtime_missing", `${o.runtime} is not there`, { runtime: o.runtime });
+    throw refuse("mcp_install_failed", `${o.runtime} could not start: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+  }
+  const pid = proc.pid;
+  const start = procStat(pid)?.start ?? "";
+  if (start) { try { writePgid(o.mp, pid, pid, start); } catch {} }
+  try { writeRun(o.mp, o.nonce, { id: o.id, createdAt: Date.now(), pid, start }); } catch {}
+  let stdout = "", kept = 0, timedOut = false, aborted = false;
+  const lines = async (stream: ReadableStream<Uint8Array>, keep: boolean) => {
+    const dec = new TextDecoder();
+    let pending = "";
+    try {
+      for await (const chunk of stream) {
+        if (keep && o.capture && kept < o.capture) { const t = dec.decode(chunk, { stream: true }); const take = t.slice(0, o.capture - kept); stdout += take; kept += take.length; pending += t; }
+        else pending += dec.decode(chunk, { stream: true });
+        let nl: number;
+        while ((nl = pending.indexOf("\n")) >= 0) { const l = pending.slice(0, nl).replace(/\r$/, ""); pending = pending.slice(nl + 1); if (l.trim()) o.line?.(outLine(l)); }
+        if (pending.length > 8192) { o.line?.(outLine(pending)); pending = ""; }
+      }
+      if (pending.trim()) o.line?.(outLine(pending));
+    } catch {}
+  };
+  const readers = Promise.all([lines(proc.stdout as ReadableStream<Uint8Array>, true), lines(proc.stderr as ReadableStream<Uint8Array>, false)]);
+  const stop = () => {
+    if (!start || !killGroup(pid, start, "SIGTERM")) { try { proc.kill("SIGTERM"); } catch {} }
+    const t = setTimeout(() => { if (!start || !killGroup(pid, start, "SIGKILL")) { try { proc.kill("SIGKILL"); } catch {} } }, 2000);
+    (t as any).unref?.();
+  };
+  const timer = setTimeout(() => { timedOut = true; stop(); }, o.timeoutMs);
+  (timer as any).unref?.();
+  const onAbort = () => { aborted = true; stop(); };
+  if (o.signal?.aborted) onAbort(); else o.signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    await proc.exited;
+  } finally {
+    clearTimeout(timer);
+    o.signal?.removeEventListener("abort", onAbort);
+    if (start) killGroup(pid, start, "SIGKILL"); // what the leader left in its group
+    sweepByNonce([o.nonce]); // and what left the group (setsid)
+    await Promise.race([readers, Bun.sleep(2000)]);
+    removePgid(o.mp, pid);
+    removeRun(o.mp, o.nonce);
+  }
+  return { code: proc.exitCode, signal: proc.signalCode ?? null, stdout, timedOut, aborted };
+}
+
+// ---- the install job
+
+export type InstallJob = {
+  server: McpServer;
+  mp: McpPaths;
+  /** The server's environment (the allowlist is taken from it; never passed on as is). */
+  env: Record<string, string | undefined>;
+  projectPaths: () => readonly string[];
+  setpriv: string | null;
+  timeoutMs?: number;
+  signal: AbortSignal;
+  /** The gate and the guards again (throws the refusal): right before every spawn and before the record is written. */
+  recheck(): void;
+  /** One masked output line. */
+  line(text: string): void;
+  now?: () => number;
+};
+const failed = (message: string) => refuse("mcp_install_failed", message);
+const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
+/** A file inside the install folder (its realpath too): a link out of it is refused. */
+function inside(dir: string, p: string, what: string): string {
+  let real = "";
+  try { real = realpathSync(p); } catch { throw failed(`${what} is missing after the install`); }
+  if (!holds(realpathSync(dir), real)) throw failed(`${what} points outside the install folder`);
+  return real;
+}
+const readJson = (p: string, what: string): any => {
+  try { const st = statSync(p); if (st.size > 4 * 1024 * 1024) throw new Error("too large"); return JSON.parse(readFileSync(p, "utf8")); }
+  catch { throw failed(`${what} could not be read`); }
+};
+const pin = (asWritten: string, path: string): PinnedFile => {
+  const identity = fileIdentity(path);
+  if (!identity) throw failed(`${basename(path)} is missing after the install`);
+  return { asWritten, path, identity, sha256: fileSha(path) };
+};
+/** PEP 503's normalized name (the folder uv gives a tool). */
+const pep503 = (n: string) => n.toLowerCase().replace(/[-_.]+/g, "-");
+/** A new install folder mcp/pkgs/<id>/<version>-<8 hex> (700, a link refused). */
+function newDir(mp: McpPaths, id: string, version: string): string {
+  ownDir(mp.pkgs);
+  ownDir(join(mp.pkgs, id));
+  const d = join(mp.pkgs, id, `${version}-${randomBytes(4).toString("hex")}`);
+  mkdirSync(d, { mode: 0o700 });
+  return d;
+}
+/** The install folders of a server (their names: <version>-<8 hex>; install.json and tools.json are files). */
+export const INSTALL_DIR = /^[0-9A-Za-z.+!_-]{1,200}-[0-9a-f]{8}$/;
+/**
+ * Removes a server's install folders but the one install.json names and `keep` (a job's new folder): an update's old
+ * version goes once no instance runs it (the manager calls this when none does).
+ */
+export function pruneInstalls(mp: McpPaths, id: string, keep: readonly string[] = []): void {
+  if (!MCP_ID.test(id)) return;
+  const base = join(mp.pkgs, id);
+  const cur = readInstall(mp, id)?.dir;
+  let names: string[] = [];
+  try { names = readdirSync(base); } catch { return; }
+  for (const n of names) {
+    const p = join(base, n);
+    if (!INSTALL_DIR.test(n) || p === cur || keep.includes(p)) continue;
+    try { if (statSync(p).isDirectory()) rmSync(p, { recursive: true, force: true }); } catch {}
+  }
+}
+
+/**
+ * The install job (§3.7.2): see the module comment. Resolves with the record it wrote; a failure throws
+ * mcp_install_failed (or the gate's refusal, mcp_runtime_missing) and leaves no folder of its own behind.
+ */
+export async function installPackage(j: InstallJob): Promise<PackageRecord> {
+  const s = j.server, st = s.stdio!, l = st.launch;
+  if (!isPackageKind(l.kind)) throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
+  const now = j.now ?? Date.now;
+  const timeoutMs = j.timeoutMs ?? INSTALL_TIMEOUT_MS;
+  ensureMcpDirs(j.mp);
+  for (const [name, p] of runtimesOf(s)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
+  /** One host step: `tool` the runtime's name, `args` what follows the program(s) in argv (shown in the output). */
+  const step = async (runtime: string, program: string[], args: string[], cwd: string, extra: Record<string, string> = {}, capture?: number): Promise<string> => {
+    j.recheck();
+    if (j.signal.aborted) throw failed("the install was cancelled");
+    const nonce = newNonce();
+    const env = toolEnv({ server: s, mp: j.mp, from: j.env, projectPaths: j.projectPaths(), nonce, extra });
+    const argv = [...program, ...args];
+    j.line(maskAll(`$ ${runtime} ${args.join(" ")}`).slice(0, 2000));
+    const r = await runHost({ argv, cwd, env, nonce, mp: j.mp, id: s.id, setpriv: j.setpriv, timeoutMs, line: j.line, capture, signal: j.signal, runtime });
+    if (r.aborted) throw failed("the install was cancelled");
+    if (r.timedOut) throw failed(`${runtime} did not finish in ${Math.round(timeoutMs / 60_000) || 1} minutes`);
+    if (r.code !== 0) throw failed(`${runtime} failed (${r.signal ? `signal ${r.signal}` : `exit ${r.code}`})`);
+    return r.stdout;
+  };
+  const base = { seq: s.install.seq, specHash: specHash(s), approval: s.approval?.hash ?? "", kind: l.kind, scripts: st.allowInstallScripts, build: st.allowBuild };
+  let dir: string | undefined;
+  try {
+    let rec: PackageRecord;
+    if (l.kind === "npm") {
+      const node = st.resolved.node!, npm = st.resolved.npm!;
+      dir = newDir(j.mp, s.id, l.version);
+      writeFileSync(join(dir, "package.json"), `${JSON.stringify({ private: true, dependencies: { [l.package]: l.version } }, null, 2)}\n`, { mode: 0o600 });
+      const npmArgv = isNodeScript(npm) ? [node, npm] : [npm];
+      const scripts = st.allowInstallScripts;
+      await step("npm", npmArgv, ["install", "--save-exact", ...(scripts ? [] : ["--ignore-scripts"]), "--no-audit", "--no-fund", "--omit=dev", "--no-update-notifier"], dir, scripts ? {} : { NPM_CONFIG_IGNORE_SCRIPTS: "true" });
+      const pkgDir = join(dir, "node_modules", ...l.package.split("/"));
+      const pjPath = inside(dir, join(pkgDir, "package.json"), "the package's package.json");
+      const pj = readJson(pjPath, "the package's package.json");
+      if (!isObj(pj) || pj.version !== l.version) throw failed(`npm installed another version of ${l.package} (${String(isObj(pj) ? pj.version : "").slice(0, 64)}), not ${l.version}`);
+      const unscoped = l.package.replace(/^@[^/]+\//, "");
+      const bins: Record<string, unknown> = typeof pj.bin === "string" ? { [unscoped]: pj.bin } : isObj(pj.bin) ? pj.bin : {};
+      const names = Object.keys(bins).filter((k) => typeof bins[k] === "string");
+      const pick = l.bin ? (names.includes(l.bin) ? l.bin : undefined) : names.length === 1 ? names[0] : names.includes(unscoped) ? unscoped : undefined;
+      if (!pick) throw failed(l.bin ? `${l.package} has no command ${l.bin}` : names.length ? `${l.package} has several commands (${names.slice(0, 8).join(", ")}): choose one (npx -p ${l.package} <command>)` : `${l.package} has no command to run`);
+      const entry = inside(dir, join(pkgDir, String(bins[pick])), `the command ${pick}`);
+      const lockPath = join(dir, "package-lock.json");
+      let integrity: string | null = null, lockSha256: string | null = null;
+      const files = [pin(entry, entry), pin(pjPath, pjPath)];
+      if (existsSync(lockPath)) {
+        const lock = readJson(inside(dir, lockPath, "package-lock.json"), "package-lock.json");
+        const row = isObj(lock?.packages) ? lock.packages[`node_modules/${l.package}`] : isObj(lock?.dependencies) ? lock.dependencies[l.package] : undefined;
+        integrity = isObj(row) && typeof row.integrity === "string" ? row.integrity.slice(0, 200) : null;
+        const p = pin(lockPath, realpathSync(lockPath));
+        lockSha256 = p.sha256;
+        files.push(p);
+      }
+      j.recheck();
+      rec = { ...base, kind: "npm", at: now(), runtime: { name: "node", path: node, version: null }, package: l.package, version: l.version, dir, entry, exec: isNodeScript(entry) ? "node" : "direct", entryIdentity: files[0]!.identity, sha256: files[0]!.sha256, integrity, lockSha256, files };
+    } else if (l.kind === "pypi") {
+      const uv = st.resolved.uv!;
+      dir = newDir(j.mp, s.id, l.version);
+      const tools = join(dir, "tools"), bin = join(dir, "bin");
+      mkdirSync(tools, { mode: 0o700 });
+      mkdirSync(bin, { mode: 0o700 });
+      const uvEnv = { UV_TOOL_DIR: tools, UV_TOOL_BIN_DIR: bin, ...(st.allowBuild ? {} : { UV_NO_BUILD: "1" }) };
+      await step("uv", [uv], ["tool", "install", `${l.package}==${l.version}`, ...l.with.flatMap((w) => ["--with", w]), ...(l.python ? ["--python", l.python] : [])], dir, uvEnv);
+      const cmd = l.bin ?? l.package;
+      const link = join(bin, cmd);
+      const entry = inside(dir, link, `the command ${cmd}`);
+      if (!executable(entry)) throw failed(`the command ${cmd} is not executable`);
+      let venvs: string[] = [];
+      try { venvs = readdirSync(tools).filter((n) => statSync(join(tools, n)).isDirectory()); } catch {}
+      const venv = venvs.includes(pep503(l.package)) ? pep503(l.package) : venvs.includes(l.package) ? l.package : venvs.length === 1 ? venvs[0] : undefined;
+      if (!venv) throw failed(`uv made no tool folder for ${l.package}`);
+      const frozen = await step("uv", [uv], ["pip", "freeze", "--python", join(tools, venv, "bin", "python")], dir, uvEnv, 1024 * 1024);
+      const lockPath = join(dir, "requirements.lock");
+      writeFileSync(lockPath, frozen, { mode: 0o600 });
+      const files = [pin(link, entry), pin(lockPath, realpathSync(lockPath))];
+      j.recheck();
+      rec = { ...base, kind: "pypi", at: now(), runtime: { name: "uv", path: uv, version: null }, package: l.package, version: l.version, dir, entry: link, exec: "direct", entryIdentity: files[0]!.identity, sha256: files[0]!.sha256, integrity: null, lockSha256: files[1]!.sha256, files };
+    } else {
+      if (l.kind !== "docker") throw failed("not an installable kind");
+      const docker = st.resolved.docker!;
+      const cwd = join(j.mp.cwds, s.id);
+      ownDir(j.mp.cwds);
+      ownDir(cwd);
+      const given = l.digest ? `${l.image}@${l.digest}` : `${l.image}:${l.tag}`;
+      await step("docker", [docker], ["pull", given], cwd);
+      const out = (await step("docker", [docker], ["image", "inspect", "--format", "{{json .RepoDigests}}|{{.Id}}", given], cwd, {}, 64 * 1024)).trim();
+      const bar = out.lastIndexOf("|");
+      let digests: unknown = [];
+      try { digests = JSON.parse(out.slice(0, bar)); } catch {}
+      const imageId = out.slice(bar + 1).trim();
+      const norm = (r: string) => r.toLowerCase().replace(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io)\//, "").replace(/^library\//, "");
+      const want = norm(l.image);
+      const repo = (Array.isArray(digests) ? digests : []).filter((d): d is string => typeof d === "string").map((d) => { const at = d.lastIndexOf("@"); return { repo: d.slice(0, at), digest: d.slice(at + 1) }; })
+        .find((d) => norm(d.repo) === want && DOCKER_DIGEST.test(d.digest));
+      let digest: string, ref: string;
+      if (l.digest) { digest = l.digest; ref = given; }
+      else if (repo) { digest = repo.digest; ref = `${l.image}@${repo.digest}`; }
+      else if (DOCKER_DIGEST.test(imageId)) { digest = imageId; ref = imageId; } // a local build: its image id
+      else throw failed(`docker gave no digest for ${l.image}:${l.tag}`);
+      j.recheck();
+      rec = { ...base, kind: "docker", at: now(), runtime: { name: "docker", path: docker, version: null }, image: l.image, tag: l.tag, digest, ref };
+    }
+    ownDir(j.mp.pkgs);
+    ownDir(join(j.mp.pkgs, s.id));
+    writeFileAtomic(installFile(j.mp, s.id), `${JSON.stringify(rec, null, 2)}\n`);
+    return rec;
+  } catch (e) {
+    if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
+    if (e instanceof McpRefused) throw e;
+    // the detail (it may name host paths) goes to the output only; the state's error is the code
+    j.line(maskAll(String((e as any)?.message ?? e)).slice(0, 300));
+    throw failed(`the install could not be completed (${String((e as any)?.code ?? "error").replace(/[^A-Za-z0-9_]/g, "").slice(0, 40)})`);
+  }
+}
+
+// ---- the registry (§3.7.1)
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+/**
+ * Where version lookups go, from PIAYN_MCP_REGISTRY's value `v`: the public registries (unset), a loopback base (tests' fake registry:
+ * <base>npm/<pkg>/latest, <base>pypi/<pkg>/json), or nowhere ("off", or any other value: refused,
+ * mcp_installer_missing). A private registry is not taken (§9 Q8).
+ */
+export function registryUrl(l: LaunchSpec, v: string | undefined): string {
+  if (l.kind !== "npm" && l.kind !== "pypi") throw refuse("bad_mcp", "only npm and PyPI servers have a registry version to check", { field: "kind" });
+  const npmName = l.package.startsWith("@") ? l.package.replace("/", "%2F") : l.package;
+  if (v === undefined || v === "") return l.kind === "npm" ? `${NPM_REGISTRY}${npmName}/latest` : `${PYPI_REGISTRY}${encodeURIComponent(l.package)}/json`;
+  let u: URL | undefined;
+  try { u = new URL(v.trim()); } catch {}
+  if (!u || v.trim().toLowerCase() === "off" || u.username || u.password || u.search || u.hash || !(u.protocol === "http:" || u.protocol === "https:") || !LOOPBACK.has(u.hostname)) {
+    throw refuse("mcp_installer_missing", "this server does not look up versions (PIAYN_MCP_REGISTRY); enter an exact version");
+  }
+  const b = u.href.endsWith("/") ? u.href : `${u.href}/`;
+  return l.kind === "npm" ? `${b}npm/${npmName}/latest` : `${b}pypi/${encodeURIComponent(l.package)}/json`;
+}
+/**
+ * The newest exact version (§3.7.1): one GET (see the module comment); only `version` (npm) or `info.version` (PyPI)
+ * is read and it must be an exact version. Failures: mcp_timeout, mcp_unreachable, mcp_redirect, mcp_http_error
+ * {status}, mcp_too_large, mcp_protocol (no exact version in the answer).
+ */
+export async function latestVersion(l: LaunchSpec, env: Record<string, string | undefined>, o: { fetch?: typeof fetch; timeoutMs?: number; maxBytes?: number } = {}): Promise<string> {
+  const url = registryUrl(l, env.PIAYN_MCP_REGISTRY);
+  const signal = AbortSignal.timeout(o.timeoutMs ?? REGISTRY_TIMEOUT_MS);
+  const timedOut = (e: any) => signal.aborted || e?.name === "TimeoutError" || e?.name === "AbortError";
+  let res: Response;
+  try {
+    // no credentials or cookies; a 3xx is answered as is (never followed); never through an env proxy
+    res = await (o.fetch ?? fetch)(url, { method: "GET", redirect: "manual", credentials: "omit", signal, proxy: false, headers: { accept: "application/json", "user-agent": "piayn-mcp" } } as RequestInit);
+  } catch (e) { throw refuse(timedOut(e) ? "mcp_timeout" : "mcp_unreachable", timedOut(e) ? "the registry did not answer in time" : "the registry could not be reached"); }
+  try {
+    if (res.status >= 300 && res.status < 400) throw refuse("mcp_redirect", "the registry answered with a redirect (not followed)");
+    if (res.status < 200 || res.status >= 300) throw refuse("mcp_http_error", `the registry answered ${res.status}`, { status: res.status });
+    const cap = o.maxBytes ?? REGISTRY_MAX_BYTES;
+    const declared = Number(res.headers.get("content-length") ?? NaN);
+    if (Number.isFinite(declared) && declared > cap) throw refuse("mcp_too_large", "the registry's answer is too large");
+    const chunks: Uint8Array[] = [];
+    let n = 0;
+    try {
+      const reader = res.body?.getReader();
+      for (;;) {
+        if (!reader) break;
+        const { value, done } = await reader.read();
+        if (done) break;
+        n += value.byteLength;
+        if (n > cap) { await reader.cancel().catch(() => {}); throw refuse("mcp_too_large", "the registry's answer is too large"); }
+        chunks.push(value);
+      }
+    } catch (e) { if (e instanceof McpRefused) throw e; throw refuse(timedOut(e) ? "mcp_timeout" : "mcp_unreachable", "the registry's answer did not arrive"); }
+    let json: any;
+    try { json = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks, n))); } catch { throw refuse("mcp_protocol", "the registry's answer is not JSON"); }
+    const v = l.kind === "npm" ? json?.version : json?.info?.version;
+    if (typeof v !== "string" || !(l.kind === "npm" ? NPM_EXACT : PEP440_EXACT).test(v)) throw refuse("mcp_protocol", "the registry's answer has no exact version");
+    return v;
+  } finally {
+    if (!res.bodyUsed) await res.body?.cancel().catch(() => {});
+  }
+}
+
+// ---- docker containers (close and the boot reap)
+
+/** `docker rm -f <name>` with the recorded docker (a container's close, §3.2 step 5). Errors are ignored. */
+export async function dockerRm(o: { docker: string; name: string; mp: McpPaths; from: Record<string, string | undefined>; projectPaths: readonly string[]; setpriv: string | null; id: string }): Promise<boolean> {
+  const nonce = newNonce();
+  try {
+    const r = await runHost({ argv: [o.docker, "rm", "-f", o.name], cwd: o.mp.runMcp, env: toolEnv({ server: dockerOnly(o.docker), mp: o.mp, from: o.from, projectPaths: o.projectPaths, nonce }), nonce, mp: o.mp, id: o.id, setpriv: o.setpriv, timeoutMs: DOCKER_CALL_MS, runtime: "docker" });
+    return r.code === 0;
+  } catch { return false; }
+}
+/** The docker binaries install records name (the only ones the reap runs; §3.4, T16). */
+export function recordedDockers(mp: McpPaths): string[] {
+  let ids: string[] = [];
+  try { ids = readdirSync(mp.pkgs); } catch { return []; }
+  const out = new Set<string>();
+  for (const id of ids) {
+    if (!MCP_ID.test(id)) continue;
+    const r = readInstall(mp, id);
+    if (r?.kind === "docker" && typeof r.runtime?.path === "string" && isAbsolute(r.runtime.path)) out.add(r.runtime.path);
+  }
+  return [...out];
+}
+/**
+ * The boot reap of containers (§3.4, T16): nothing without a docker install record; else, with each recorded docker
+ * (and the guard passing for it), every name the run records gave that has piayn's form, then what `docker ps -aq
+ * --filter label=piayn.mcp=<tag>` lists, each removed only when `docker inspect` shows label piayn.mcp=<tag>.
+ * Returns how many were removed.
+ */
+export async function reapContainers(o: {
+  mp: McpPaths; tag: string; names: readonly string[]; from: Record<string, string | undefined>; projectPaths: readonly string[];
+  setpriv: string | null; log: (l: string) => void; unsafe: (docker: string) => { project: string; what: string } | undefined;
+}): Promise<number> {
+  const dockers = recordedDockers(o.mp);
+  if (!dockers.length) return 0;
+  const re = containerNameRe(o.tag);
+  let removed = 0;
+  for (const docker of dockers) {
+    if (!executable(docker)) continue;
+    const u = o.unsafe(docker);
+    if (u) { o.log(`mcp: leftover containers not checked while project "${u.project}" holds ${u.what}`); continue; }
+    const call = async (args: string[], capture?: number) => {
+      const nonce = newNonce();
+      try {
+        return await runHost({ argv: [docker, ...args], cwd: o.mp.runMcp, env: toolEnv({ server: dockerOnly(docker), mp: o.mp, from: o.from, projectPaths: o.projectPaths, nonce }), nonce, mp: o.mp, id: "mreap000000", setpriv: o.setpriv, timeoutMs: DOCKER_CALL_MS, capture, runtime: "docker" });
+      } catch { return undefined; }
+    };
+    const labelled = async (c: string) => {
+      const r = await call(["inspect", "--format", "{{json .Config.Labels}}", c], 64 * 1024);
+      if (!r || r.code !== 0) return false;
+      try { const labels = JSON.parse(r.stdout.trim()); return isObj(labels) && labels["piayn.mcp"] === o.tag; } catch { return false; }
+    };
+    const seen = new Set<string>();
+    const take = async (c: string) => {
+      if (seen.has(c)) return;
+      seen.add(c);
+      if (!(await labelled(c))) return;
+      const r = await call(["rm", "-f", c]);
+      if (r?.code === 0) removed++;
+    };
+    for (const n of o.names) if (re.test(n)) await take(n);
+    const ps = await call(["ps", "-aq", "--filter", `label=piayn.mcp=${o.tag}`], 256 * 1024);
+    if (ps?.code === 0) for (const c of ps.stdout.split("\n").map((x) => x.trim()).filter((x) => /^[0-9a-f]{12,64}$/.test(x) || re.test(x)).slice(0, 256)) await take(c);
+  }
+  if (removed) o.log(`mcp: ${removed} leftover container(s) removed`);
+  return removed;
+}

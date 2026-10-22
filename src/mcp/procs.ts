@@ -6,7 +6,7 @@
  * PIAYN_MCP_RUN=<nonce> (a server's descendants that left its group with setsid) is killed.
  *
  * reapLeftovers (boot) trusts no record: a forged run file names a nonce, and only processes that carry that nonce in
- * their own environment (this uid) are killed. Docker containers are Stage 3.7d's.
+ * their own environment (this uid) are killed. Docker containers: src/mcp/install.ts reapContainers (Stage 3.7d).
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import { randomBytes } from "node:crypto";
@@ -110,13 +110,21 @@ export function sweepByNonce(nonces: Iterable<string>, passes = 3): number[] {
 }
 /**
  * Boot (src/server.ts, after the sandbox's reap; whether MCP is on or not): every run record's nonce is swept, then the
- * records go. Returns how many processes were killed.
+ * records go. Returns how many processes were killed, and (Stage 3.7d) the container names the records gave — data
+ * for the docker reap, which checks each name's form and its label before removing anything.
  */
-export function reapRuns(mp: McpPaths): { killed: number; records: number } {
+export function reapRuns(mp: McpPaths): { killed: number; records: number; containers: string[] } {
   let names: string[] = [];
-  try { names = readdirSync(mp.runs); } catch { return { killed: 0, records: 0 }; }
+  try { names = readdirSync(mp.runs); } catch { return { killed: 0, records: 0, containers: [] }; }
   const nonces = names.filter((n) => /^[0-9a-f]{32}\.json$/.test(n)).map((n) => n.slice(0, 32));
+  const containers: string[] = [];
+  for (const n of nonces) {
+    try {
+      const r = JSON.parse(readFileSync(join(mp.runs, `${n}.json`), "utf8").slice(0, 4096));
+      if (typeof r?.container === "string" && r.container.length <= 128) containers.push(r.container);
+    } catch {}
+  }
   const killed = sweepByNonce(nonces).length;
   for (const n of names) rmSync(join(mp.runs, n), { force: true });
-  return { killed, records: nonces.length };
+  return { killed, records: nonces.length, containers };
 }

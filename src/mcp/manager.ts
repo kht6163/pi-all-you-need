@@ -8,8 +8,7 @@
  * - Transport kinds ("stdio" Stage 3.7c src/mcp/stdio.ts, "http" Stage 3.7e) register with registerTransport(kind,
  *   factory) at the top level of their own module; src/mcp/transports.ts imports those modules (one line each) and is
  *   itself loaded with a dynamic import() on the first start, with the SDK (a failed load: mcp_sdk_missing). Nothing
- *   loads the SDK at boot. A kind nobody registered answers 409 mcp_transport_missing; install and check answer 409
- *   mcp_installer_missing until Stage 3.7d.
+ *   loads the SDK at boot. A kind nobody registered answers 409 mcp_transport_missing.
  * - Every start and every call checks the config first (configStatus: the switch, the server's own switch, the files,
  *   configChanged, secrets, the approval, the host guards, the command, the install pin) and refuses with the state's
  *   code; a refused server's running instance is stopped at once (a project that now holds what MCP depends on, a
@@ -26,6 +25,14 @@
  *   reapLeftovers() at boot sweeps the runs earlier processes left (src/mcp/procs.ts).
  * - The tools cache mcp/pkgs/<id>/tools.json (Stage 3.7f, src/mcp/tool-cache.ts): recorded after a start's tools/list,
  *   Test and a list_changed refresh.
+ * - Installs (Stage 3.7d, src/mcp/install.ts): install(id) starts the job of an approved npm / pypi / docker server in
+ *   needs_install (one at a time server-wide, 409 mcp_installing; the gate again before every spawn), the route answers
+ *   202 and the job's state shows as a pseudo-instance ("installing", then "install_failed") and in installView /
+ *   installs(); a stop of the server or its project (the switch off, a revoke, its own switch off) cancels the job, and
+ *   a watch checks the gate every second while a step runs (a refusal cancels it); check(id) (switch on) looks the
+ *   newest version up in the registry; installStatus checks the pin; a finished job tells onConfigChange (the agent's
+ *   tools follow the new state); an update's old folder goes once no instance runs it. reapLeftovers also removes
+ *   leftover containers (install.ts reapContainers; a docker start waits for it).
  * The store (src/mcp/config.ts McpStore) is attached by src/features/mcp.ts (the routes own every write); the manager
  * only reads it. Nothing here imports src/server.ts or src/agent.ts.
  */
@@ -38,6 +45,7 @@ import { rotatingLog } from "../logfile.ts";
 import { maskAll } from "../mask.ts";
 import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, addExtraWarnings, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
 import { AGENT_WRITABLE, agentWritable, commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
+import { dockerOnly, homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
 import { reapRuns } from "./procs.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
 import type { McpEffectiveServer } from "./tools.ts";
@@ -74,6 +82,11 @@ export type HostContext = {
   grace(): { stdinMs: number; termMs: number };
   /** Logs a line once per key. */
   once(key: string, line: string): void;
+  /**
+   * (Stage 3.7d) The unsafe-project guard for a docker call outside a start (a container's removal at close): never the
+   * gate (the gate's own stop runs it), only whether a project holds docker's folders. Names only.
+   */
+  unsafe(docker: string): { project: string; what: string } | undefined;
 };
 /** What a transport factory gets: the server as saved, its project (project servers), its secret values, where to keep files. */
 export type TransportContext = {
@@ -149,8 +162,15 @@ export interface McpManager {
   restart(id: string, project?: string): Promise<void>;
   /** Stops a project's instances (a removed project). */
   stopProject(projectId: string): Promise<void>;
+  /**
+   * Starts the install job of an npm / pypi / docker server in needs_install (Stage 3.7d): resolves once it runs (the
+   * route answers 202); nothing to do when it is installed already (ok). 409 mcp_installing while a job runs.
+   */
   install(id: string): Promise<void>;
+  /** The newest exact version in the registry (npm, PyPI; Stage 3.7d): remembered for installView's `check`. */
   check(id: string): Promise<{ latest: string }>;
+  /** Every npm / pypi / docker server's install state (SSE `event: mcp` install; Stage 3.7d). */
+  installs(): { id: string; state: McpView["install"]["state"]; version: string | null }[];
   close(): Promise<void>;
   reapLeftovers(): void;
   /** The config state of a server (configStatus with this manager's hooks). */
@@ -234,6 +254,10 @@ export type ManagerOptions = {
   messageMax?: number;
   /** /usr/bin/setpriv, or null (tests: as found). */
   setpriv?: string | null;
+  /** An install job's time limit (10 minutes). */
+  installTimeoutMs?: number;
+  /** The registry lookup's fetch (tests). */
+  fetch?: typeof fetch;
 };
 
 /** The manager: made at boot from the paths alone (the store comes later through attach). */
@@ -256,6 +280,31 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   const configFns = new Set<() => void>();
   const cache = createToolCache({ root: o.paths.root, log: o.log }); // mcp/pkgs/<id>/tools.json (Stage 3.7f)
   const changed = () => { for (const f of changeFns) { try { f(); } catch {} } };
+  // ---- installs (Stage 3.7d, src/mcp/install.ts): one job at a time; a failure and a check are kept per server
+  const tag = homeTagOf(o.paths.root);
+  type Job = { id: string; abort: AbortController; started: number; project: string | null; done?: Promise<void>; refused?: McpRefused };
+  let job: Job | undefined;
+  /**
+   * Cancels the running install job when `which` matches it (a stop, a revoke, a removed project, a delete): the wait
+   * for its end, or undefined (no job of it: the caller goes on without an await, so a stop stays synchronous up to
+   * stopInst's first await, as a start in flight relies on).
+   */
+  const cancelJob = (which: (j: Job) => boolean): Promise<unknown> | undefined => {
+    const j = job;
+    if (!j || !which(j)) return undefined;
+    j.abort.abort();
+    return Promise.race([j.done, Bun.sleep(5000)]);
+  };
+  /** The boot reap of containers (reapLeftovers): a docker start waits for it (it never removes one this process started). */
+  let reaping: Promise<void> = Promise.resolve();
+  /** The last failed install of a server, for the seq and specHash it was for (installView "failed", the pseudo-instance). */
+  const failures = new Map<string, { code: McpErrorCode; text: string; at: number; key: string }>();
+  const checks = new Map<string, NonNullable<McpView["install"]["check"]>>();
+  /** The last install's output tail (masked, at most INSTALL_TAIL_BYTES; GET .../log). */
+  const installOut = new Map<string, string>();
+  const installKey = (s: McpServer) => `${s.install.seq}:${specHash(s)}`;
+  /** The config changed for the agent (a finished install changes a server's state: its tools follow, Stage 3.7f). */
+  const tellConfig = () => { for (const f of configFns) { try { f(); } catch {} } };
   const once = (key: string, line: string) => { if (!told.has(key)) { told.add(key); o.log(line); } };
   const need = (): Attached => {
     if (!a) throw refuse("mcp_file_unusable", "MCP is not ready");
@@ -292,6 +341,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     return [...mem.map((path) => ({ path, name: named.get(path) ?? "" })), ...f.list.filter((p) => !mem.includes(p.path))];
   };
   const guardInput = () => ({ home: o.paths.root, env, uid: process.getuid?.(), projects: projectList(), mp });
+  /** (Stage 3.7d) The guard for a docker call with only the recorded docker known (the close's rm, the boot reap). */
+  const unsafeDocker = (docker: string) => mcpUnsafe(dockerOnly(docker), guardInput());
   const projectPathOf = (s: McpServer) => (s.scope === "project" && s.projectId ? a?.projects.get(s.projectId)?.path ?? null : null);
   // agent_writable_file (§3.5.2) joins McpView.warnings and the approve notes through config.ts's hook
   const unhook = addExtraWarnings((s) => (s.transport === "stdio" && agentWritable(s, projectPathOf(s), projectList().map((p) => p.path), { env, mp }) ? [AGENT_WRITABLE] : []));
@@ -303,6 +354,10 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     r.lines.push(line);
     r.bytes += line.length + 1;
     while (r.lines.length > RING_LINES || r.bytes > RING_BYTES) { r.bytes -= r.lines.shift()!.length + 1; r.dropped++; }
+    writeLog(id, line);
+  };
+  /** One masked line into logs/mcp/<id>.log (stderr lines, and Stage 3.7d's install output as "install: ..."). */
+  const writeLog = (id: string, line: string) => {
     if (!MCP_ID.test(id)) return;
     let w = logs.get(id);
     if (!w) {
@@ -341,7 +396,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     installStatus(s) {
       if (!s.stdio) return null;
       if (s.stdio.launch.kind === "command") return commandPin(s, mp, projectPathOf(s));
-      return "needs_install"; // npm, pypi, docker: Stage 3.7d
+      return packagePin(s, mp); // npm, pypi, docker (Stage 3.7d): install.json for this seq and specHash, its files
     },
     unsafe: () => mcpUnsafe(null, guardInput()),
     statusOf(server) {
@@ -360,7 +415,23 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         const pinned = isApproved(s) && commandPinned(s, r);
         return { state: pinned ? "installed" : "none", version: null, digest12: pinned && typeof r!.sha256 === "string" ? r!.sha256.slice(0, 12) : null, at: pinned && typeof r!.at === "number" ? r!.at : null, error: null, check: null };
       }
-      return { state: s.stdio ? "needed" : "none", version: null, digest12: null, at: null, error: null, check: null };
+      const l = s.stdio?.launch;
+      if (!l || !isPackageKind(l.kind)) return { state: "none", version: null, digest12: null, at: null, error: null, check: null };
+      // npm, pypi, docker (Stage 3.7d): the job running, the record for this seq and specHash, or a failure for them
+      const rec = readInstall(mp, s.id);
+      const keyed = packageKeyed(s, rec);
+      const f = failures.get(s.id);
+      const state = job?.id === s.id ? "installing" : keyed ? "installed" : f && f.key === installKey(s) ? "failed" : "needed";
+      const digest = keyed ? String(rec.digest ?? rec.lockSha256 ?? "").replace(/^sha256:/, "").slice(0, 12) : "";
+      return {
+        state, version: keyed ? rec.version ?? rec.tag ?? null : null, digest12: digest || null, at: keyed ? rec.at : null,
+        error: state === "failed" ? f!.text : null, check: checks.get(s.id) ?? null,
+      };
+    },
+    installs() {
+      const store = a?.store;
+      if (!store) return [];
+      return store.list().filter((s) => isPackageKind(s.stdio?.launch.kind)).map((s) => { const v = self.installView(s); return { id: s.id, state: v.state, version: v.version }; });
     },
     toolsView: (id) => { const s = a?.store.get(id); return s ? cache.view(s) : { list: [], at: null }; },
     instancesOf: (id) => views().filter((v) => v.id === id).map(({ id: _id, tools: _t, ...v }) => v),
@@ -375,7 +446,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         out.unshift(l);
         bytes += l.length + 1;
       }
-      return { stderr: out, install: "" };
+      return { stderr: out, install: installOut.get(id) ?? "" };
     },
     cachedTools: (id) => cache.get(id),
     status: () => views(),
@@ -405,26 +476,128 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       scheduleIdle(i);
       return { ok: true, serverInfo: i.serverInfo, tools, ms: Date.now() - t0 };
     },
-    async stop(id) { await stopInst(id); crashes.delete(id); changed(); },
+    // (Stage 3.7d) a stop (the switch off, a revoke, its own switch off, an accepted outside change) cancels its install
+    async stop(id) { const c = cancelJob((j) => j.id === id); if (c) await c; await stopInst(id); crashes.delete(id); changed(); },
     async restart(id) { await stopInst(id); await startInst(id, true); },
     async stopProject(pid) {
+      const c = cancelJob((j) => j.project === pid);
+      if (c) await c;
       const ids = [...insts.values()].filter((i) => i.project === pid).map((i) => i.id);
       await Promise.all(ids.map(stopInst));
       for (const [id, c] of crashes) if (c.project === pid) crashes.delete(id);
     },
-    install: async () => { throw refuse("mcp_installer_missing", "installing is not available in this build"); },
-    check: async () => { throw refuse("mcp_installer_missing", "checking for updates is not available in this build"); },
+    async install(id) {
+      const { store } = need();
+      store.check();
+      const s = store.get(id);
+      if (!s) throw refuse("no_such_mcp", "no such MCP server");
+      const l = s.stdio?.launch;
+      if (!l || !isPackageKind(l.kind)) throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
+      if (job) throw refuse("mcp_installing", job.id === id ? "this MCP server is being installed" : "another MCP server is being installed (one at a time)");
+      const st = self.statusOf(s);
+      if (st.config === "ok") return; // installed for this approval already
+      if (st.config !== "needs_install") throw statusRefusal(st)!;
+      for (const [name, p] of runtimesOf(s)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
+      const hash = launchHash(s), key = installKey(s);
+      const j: Job = { id, abort: new AbortController(), started: Date.now(), project: s.projectId ?? null };
+      job = j;
+      failures.delete(id);
+      installOut.set(id, "");
+      let tail = "", logged = 0, dropped = 0;
+      const line = (t: string) => {
+        tail += `${t}\n`;
+        if (tail.length > INSTALL_TAIL_BYTES) { tail = tail.slice(tail.length - INSTALL_TAIL_BYTES); const nl = tail.indexOf("\n"); if (nl >= 0) tail = tail.slice(nl + 1); }
+        installOut.set(id, tail);
+        if (logged + t.length + 1 > INSTALL_OUTPUT_BYTES) { dropped++; return; }
+        logged += t.length + 1;
+        writeLog(id, `install: ${t}`);
+      };
+      o.log(`mcp ${id}: install started (${l.kind === "docker" ? `${l.image}:${l.tag}` : `${l.package}@${l.version}`})`);
+      changed();
+      // the gate and the guards while a step runs too (a step rechecks only before it starts): a refusal cancels the job
+      const watch = (): void => {
+        if (j.abort.signal.aborted) return;
+        try { recheck(); } catch (e: any) { j.refused = e instanceof McpRefused ? e : refuse("mcp_install_failed", "the install was cancelled"); j.abort.abort(); }
+      };
+      const recheck = () => {
+        const { store: now } = need();
+        now.check();
+        const cur = now.get(id);
+        if (!cur) throw refuse("no_such_mcp", "no such MCP server");
+        if (launchHash(cur) !== hash) throw refuse("mcp_install_failed", "the server's config changed during the install");
+        const c = self.statusOf(cur);
+        if (c.config !== "needs_install" && c.config !== "ok") throw statusRefusal(c)!;
+      };
+      const watcher = setInterval(watch, 1000);
+      (watcher as any).unref?.();
+      j.done = (async () => {
+        try {
+          const rec = await installPackage({
+            server: s, mp, env, projectPaths: () => projectList().map((p) => p.path), setpriv, timeoutMs: o.installTimeoutMs, signal: j.abort.signal, line,
+            // the gate again before every spawn and the record: the same approved config, still needs_install
+            recheck,
+          });
+          o.log(`mcp ${id}: installed (${rec.kind === "docker" ? rec.digest!.slice(0, 19) : rec.version})`);
+        } catch (e: any) {
+          // a cancel by a person (stop, revoke, delete, close) is no failure; the watch's refusal is the reason it stopped
+          const cancelled = j.abort.signal.aborted && !j.refused;
+          const err = j.refused ?? (e instanceof McpRefused ? e : refuse("mcp_install_failed", String(e?.message ?? e)));
+          const text = maskAll(err.message).slice(0, 300);
+          if (!cancelled) failures.set(id, { code: err.code, text, at: Date.now(), key });
+          line(`piayn: ${cancelled ? "the install was cancelled" : text}`);
+          o.log(`mcp ${id}: install ${cancelled ? "cancelled" : `failed (${err.code})`}`);
+        } finally {
+          clearInterval(watcher);
+          if (dropped) o.log(`mcp ${id}: ${dropped} install output line(s) past 1 MiB not logged`);
+          if (job === j) job = undefined;
+          if (!insts.has(id)) { try { pruneInstalls(mp, id); } catch {} }
+          changed();
+          tellConfig();
+        }
+      })();
+    },
+    async check(id) {
+      const { store, enabled } = need();
+      store.check();
+      // MCP's switch is its kill switch: the registry GET (an egress) waits for it like a start does
+      if (!enabled()) throw refuse("mcp_off", "MCP is turned off (Settings > Extensions)");
+      const s = store.get(id);
+      if (!s) throw refuse("no_such_mcp", "no such MCP server");
+      const l = s.stdio?.launch;
+      if (!l || (l.kind !== "npm" && l.kind !== "pypi")) throw refuse("bad_mcp", "only npm and PyPI servers have a registry version to check", { field: "kind" });
+      try {
+        const latest = await latestVersion(l, env, { fetch: o.fetch });
+        checks.set(id, { latest, at: Date.now(), error: null });
+        o.log(`mcp ${id}: update check: ${latest}`);
+        return { latest };
+      } catch (e: any) {
+        const err = e instanceof McpRefused ? e : refuse("mcp_unreachable", "the registry could not be reached");
+        checks.set(id, { latest: null, at: Date.now(), error: err.code });
+        o.log(`mcp ${id}: update check failed (${err.code})`);
+        throw err;
+      } finally { changed(); }
+    },
     async close() {
       closingAll = true;
-      await Promise.race([Promise.all([...insts.keys()].map(stopInst)), Bun.sleep(4000)]);
+      job?.abort.abort();
+      await Promise.race([Promise.all([...[...insts.keys()].map(stopInst), job?.done]), Bun.sleep(4000)]);
       unhook();
       a?.store.close?.();
     },
     reapLeftovers() {
       const r = reapRuns(mp);
       if (r.records) o.log(`mcp: ${r.records} run record(s) left by an earlier process: ${r.killed} process(es) stopped`);
+      // (Stage 3.7d) leftover containers: only with a docker install record, its docker, piayn's names and label
+      // a start waits for it (startInst): `docker ps --filter label=` would list a container this process just started
+      return (reaping = reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), setpriv, log: o.log, unsafe: unsafeDocker })
+        .then(() => {}, (e) => o.log(`mcp: the container reap failed (${maskAll(String(e?.message ?? e)).slice(0, 120)})`)));
     },
     async forget(id) {
+      const c = cancelJob((j) => j.id === id);
+      if (c) await c;
+      failures.delete(id);
+      checks.delete(id);
+      installOut.delete(id);
       await stopInst(id);
       crashes.delete(id);
       rings.delete(id);
@@ -479,6 +652,16 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         ...(backoff ? { retryInSec: Math.max(1, Math.ceil((c.until - now) / 1000)) } : {}), serverInfo: null, stale: false, tools: cache.get(id)?.tools.length ?? 0,
       });
     }
+    // (Stage 3.7d) an install shows as a pseudo-instance: "installing" while its job runs, "install_failed" after a
+    // failure for the server's current seq and specHash (event: mcp carries instances; its install list is the routes')
+    const row = (id: string, project: string | null, state: McpInstanceState, since: number, error: McpInstanceView["error"]): InstanceStatus =>
+      ({ id, project, state, since, lastUsedAt: null, idleStopAt: null, error, serverInfo: null, stale: false, tools: cache.get(id)?.tools.length ?? 0 });
+    if (job && !out.some((r) => r.id === job!.id)) out.push(row(job.id, job.project, "installing", job.started, null));
+    for (const [id, f] of failures) {
+      const s = store?.get(id);
+      if (!s || !isPackageKind(s.stdio?.launch.kind) || job?.id === id || out.some((r) => r.id === id) || f.key !== installKey(s)) continue;
+      out.push(row(id, s.projectId ?? null, "install_failed", f.at, { code: f.code, text: f.text, at: f.at }));
+    }
     return out;
   }
   /** The config gate (the state's refusal) for a server as stored now; a refused server's running instance stops. */
@@ -490,6 +673,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     const r = statusRefusal(self.statusOf(server));
     if (r) {
       if (insts.has(id)) { o.log(`mcp ${id}: stopped (${r.code})`); void stopInst(id); }
+      if (r.code === "mcp_not_installed" && job?.id === id) throw refuse("mcp_installing", "this MCP server is being installed");
       throw r;
     }
     return server;
@@ -510,6 +694,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     if (inst.state === "starting") return; // the start's own failure path records it
     insts.delete(inst.id);
     clearIdle(inst);
+    pruneAfter(inst.id);
     inst.state = "error";
     inst.error = { code: e.reason ?? "mcp_exited", text: exitedError(e).message, at: Date.now() };
     recordCrash(inst, exitedError(e), false);
@@ -572,13 +757,15 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
 
   /**
    * Starts an instance or joins the one running or starting (§3.6: concurrent starts of one id share one start). After
-   * the SDK's load (the only await before the instance is in the map) the gate and the map are read again, so two starts
-   * that both passed the first check make one transport. `person`: Start, Test or Restart (a broken server or a backoff
-   * starts again); a call (acquire) waits for a short backoff and is refused during a long one or while broken.
+   * the SDK's load (and, for a docker server, the boot reap of containers: the only awaits before the instance is in the
+   * map) the gate and the map are read again, so two starts that both passed the first check make one transport.
+   * `person`: Start, Test or Restart (a broken server or a backoff starts again); a call (acquire) waits for a short
+   * backoff and is refused during a long one or while broken.
    */
   async function startInst(id: string, person: boolean): Promise<Inst> {
-    gate(id);
+    const first = gate(id);
     await load();
+    if (first.stdio?.launch.kind === "docker") await reaping; // (Stage 3.7d) the boot reap of containers first
     let waitedSince = 0;
     let server: McpServer;
     for (;;) {
@@ -634,6 +821,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       exited: (e) => onExit(inst, e),
       grace: () => (closingAll ? teardown : grace),
       once,
+      unsafe: unsafeDocker,
     };
     let spawned = false;
     inst.starting = (async () => {
@@ -692,7 +880,13 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     try { await i.transport?.close(); } catch {}
     // a start in flight settles (closing what it made) before the stop answers; a factory that hangs is not waited for long
     if (starting) await Promise.race([starting.catch(() => {}), Bun.sleep(5000)]);
+    pruneAfter(id);
     changed();
+  }
+  /** (Stage 3.7d) An instance went: install folders but the recorded one go (an update's old version), unless a job runs. */
+  function pruneAfter(id: string): void {
+    if (job?.id === id || insts.has(id)) return;
+    try { pruneInstalls(mp, id); } catch {}
   }
   return self;
 }

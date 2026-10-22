@@ -1,0 +1,51 @@
+#!/usr/local/bin/bun
+// A fake `npm` for piayn's MCP install tests (Stage 3.7d, D138; docs/mcp-design.md §7.2): it never reaches a registry.
+// The server runs it as its npm (PIAYN_MCP_NPM=<this file>; not a JS file node runs, so it is run directly).
+// `install` reads the package.json in its cwd (the install folder) and, for each dependency NAME: VERSION, makes
+// node_modules/NAME/package.json {name, version, bin: {<NAME without its scope>: "bin.js"}}, node_modules/NAME/bin.js (a
+// JS bin that runs tests/fixtures/fake-mcp.ts with its arguments), node_modules/.bin/<bin> (a link) and a
+// package-lock.json (lockfileVersion 3, a fake integrity). Without --ignore-scripts it also writes
+// node_modules/NAME/postinstall-ran (what a lifecycle script would do). `--version` answers 10.0.0-fake.
+// The MCP environment is built from nothing (no FAKE_DIR reaches it), so the control files and the log live next to
+// the managed caches: <dir> = dirname($UV_CACHE_DIR) = $PIAYN_HOME/mcp/cache, when that folder exists:
+//   <dir>/fake-npm.log    one JSON line per call: {argv, cwd, env: the environment's NAMES (never values)}
+//   <dir>/fake-npm.fail   its text on stderr, exit 1 (the install fails)
+//   <dir>/fake-npm.slow   sleep that many milliseconds first (a long install)
+import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
+
+const argv = process.argv.slice(2);
+const dir = process.env.UV_CACHE_DIR ? dirname(process.env.UV_CACHE_DIR) : "";
+const here = dir && existsSync(dir) ? dir : "";
+if (here) appendFileSync(join(here, "fake-npm.log"), `${JSON.stringify({ argv, cwd: process.cwd(), env: Object.keys(process.env).sort() })}\n`);
+const control = (name: string) => (here && existsSync(join(here, `fake-npm.${name}`)) ? readFileSync(join(here, `fake-npm.${name}`), "utf8") : undefined);
+
+if (argv[0] === "--version") { console.log("10.0.0-fake"); process.exit(0); }
+if (argv[0] !== "install") { console.error(`fake-npm: unknown command ${argv[0]}`); process.exit(1); }
+const slow = Number(control("slow") ?? 0);
+if (slow > 0) await Bun.sleep(slow);
+const fail = control("fail");
+if (fail !== undefined) { console.error(fail.trim()); process.exit(1); }
+
+const FAKE_MCP = join(import.meta.dir, "fake-mcp.ts");
+const BIN_JS = `#!/usr/bin/env node
+// A fake package bin (tests/fixtures/fake-npm): the fake MCP server with this process's arguments.
+const p = Bun.spawn([process.execPath, ${JSON.stringify(FAKE_MCP)}, ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+process.exitCode = await p.exited;
+`;
+const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+const lock: Record<string, any> = { name: "", lockfileVersion: 3, requires: true, packages: { "": { dependencies: manifest.dependencies ?? {} } } };
+for (const [name, version] of Object.entries<string>(manifest.dependencies ?? {})) {
+  const pkg = join("node_modules", ...name.split("/"));
+  mkdirSync(pkg, { recursive: true });
+  const bin = name.replace(/^@[^/]+\//, "");
+  writeFileSync(join(pkg, "package.json"), `${JSON.stringify({ name, version, bin: { [bin]: "bin.js" } }, null, 2)}\n`);
+  writeFileSync(join(pkg, "bin.js"), BIN_JS, { mode: 0o755 });
+  mkdirSync(join("node_modules", ".bin"), { recursive: true });
+  try { symlinkSync(join("..", ...name.split("/"), "bin.js"), join("node_modules", ".bin", bin)); } catch {}
+  if (!argv.includes("--ignore-scripts") && process.env.NPM_CONFIG_IGNORE_SCRIPTS !== "true") writeFileSync(join(pkg, "postinstall-ran"), "1\n");
+  lock.packages[`node_modules/${name}`] = { version, resolved: `https://registry.invalid/${name}/-/${bin}-${version}.tgz`, integrity: `sha512-${createHash("sha512").update(`${name}@${version}`).digest("base64")}` };
+}
+writeFileSync("package-lock.json", `${JSON.stringify(lock, null, 2)}\n`);
+console.log(`added ${Object.keys(manifest.dependencies ?? {}).length} package(s)`);

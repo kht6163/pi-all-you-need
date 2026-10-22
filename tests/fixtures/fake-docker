@@ -1,0 +1,90 @@
+#!/usr/local/bin/bun
+// A fake `docker` for piayn's MCP install tests (Stage 3.7d, D138; docs/mcp-design.md §7.2, §3.4): no daemon, no
+// registry. The server runs it as its docker (PIAYN_MCP_DOCKER=<this file>). State and the log live next to the managed
+// caches (the MCP environment is built from nothing): <dir> = dirname($UV_CACHE_DIR) = $PIAYN_HOME/mcp/cache.
+// - `pull REF`: ok (REF holding "fail", or <dir>/fake-docker.fail: its text on stderr, exit 1).
+// - `image inspect --format F REF`: `<RepoDigests JSON>|<Id>`: ["<repo>@sha256:<sha256 of repo:tag>"] (REF's own digest
+//   when it has one) and an id; an image whose name holds "local" has no repo digest (a local build: [] and its id).
+// - `run [flags] IMAGE [args]`: records the container <dir>/fake-docker/containers/<--name>.json {name, id, labels,
+//   image, args} and runs tests/fixtures/fake-mcp.ts with the args (stdio inherited); --rm drops the record at its end.
+// - `rm -f NAME|ID`: drops that record (exit 1 "No such container" without one).
+// - `ps -aq --filter label=K=V`: the ids (12 hex) of the recorded containers with that label.
+// - `inspect --format '{{json .Config.Labels}}' NAME|ID`: that container's labels as JSON (exit 1 without one).
+// - `--version`: Docker version 0.0.0-fake.
+// <dir>/fake-docker.log: one JSON line per call: {argv, cwd, env: the environment's NAMES (never values)}.
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
+
+const argv = process.argv.slice(2);
+const dir = process.env.UV_CACHE_DIR ? dirname(process.env.UV_CACHE_DIR) : "";
+const here = dir && existsSync(dir) ? dir : "";
+if (here) appendFileSync(join(here, "fake-docker.log"), `${JSON.stringify({ argv, cwd: process.cwd(), env: Object.keys(process.env).sort() })}\n`);
+const die = (msg: string) => { console.error(msg); process.exit(1); };
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const state = here ? join(here, "fake-docker", "containers") : "";
+type Box = { name: string; id: string; labels: Record<string, string>; image: string; args: string[] };
+const boxes = (): Box[] => { try { return readdirSync(state).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(readFileSync(join(state, f), "utf8"))); } catch { return []; } };
+const find = (x: string) => boxes().find((b) => b.name === x || b.id === x);
+
+if (argv[0] === "--version") { console.log("Docker version 0.0.0-fake"); process.exit(0); }
+if (argv[0] === "pull") {
+  const ref = argv[1] ?? "";
+  if (ref.includes("fail")) die(`Error response from daemon: pull access denied for ${ref}`);
+  if (here && existsSync(join(here, "fake-docker.fail"))) die(readFileSync(join(here, "fake-docker.fail"), "utf8").trim());
+  console.log(`Status: Downloaded newer image for ${ref}`);
+  process.exit(0);
+}
+if (argv[0] === "image" && argv[1] === "inspect") {
+  const ref = argv[argv.length - 1]!;
+  const at = ref.indexOf("@");
+  const repo = at >= 0 ? ref.slice(0, at) : ref.replace(/:[^/:]+$/, "");
+  const digest = at >= 0 ? ref.slice(at + 1) : `sha256:${sha(ref)}`;
+  const digests = repo.includes("local") ? [] : [`${repo}@${digest}`];
+  console.log(`${JSON.stringify(digests)}|sha256:${sha(`id:${ref}`)}`);
+  process.exit(0);
+}
+if (argv[0] === "run") {
+  const VALUE = new Set(["-e", "--env", "-v", "--volume", "--mount", "--name", "--label", "-l", "-w", "--workdir", "--network", "--net", "-u", "--user", "-p", "--publish", "--entrypoint", "--env-file", "--pull"]);
+  let name = "", image = "", rm = false;
+  const labels: Record<string, string> = {};
+  let i = 1;
+  for (; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (!a.startsWith("-")) { image = a; break; }
+    if (a === "--rm") rm = true;
+    if (a.includes("=") && a.startsWith("--")) continue;
+    if (VALUE.has(a)) {
+      const v = argv[++i] ?? "";
+      if (a === "--name") name = v;
+      if (a === "--label" || a === "-l") { const eq = v.indexOf("="); labels[v.slice(0, eq)] = v.slice(eq + 1); }
+    }
+  }
+  const args = argv.slice(i + 1);
+  const box: Box = { name, id: sha(name).slice(0, 12), labels, image, args };
+  if (state && name) { mkdirSync(state, { recursive: true }); writeFileSync(join(state, `${name}.json`), JSON.stringify(box)); }
+  const p = Bun.spawn([process.execPath, join(import.meta.dir, "fake-mcp.ts"), ...args], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+  const code = await p.exited;
+  if (rm && state && name) rmSync(join(state, `${name}.json`), { force: true });
+  process.exit(code);
+}
+if (argv[0] === "rm") {
+  const b = find(argv[argv.length - 1]!);
+  if (!b) die(`Error response from daemon: No such container: ${argv[argv.length - 1]}`);
+  rmSync(join(state, `${b!.name}.json`), { force: true });
+  console.log(b!.name);
+  process.exit(0);
+}
+if (argv[0] === "ps") {
+  const f = argv[argv.indexOf("--filter") + 1] ?? "";
+  const m = /^label=([^=]+)=(.*)$/.exec(f);
+  for (const b of boxes()) if (!m || b.labels[m[1]!] === m[2]) console.log(b.id);
+  process.exit(0);
+}
+if (argv[0] === "inspect") {
+  const b = find(argv[argv.length - 1]!);
+  if (!b) die(`Error: No such object: ${argv[argv.length - 1]}`);
+  console.log(JSON.stringify(b!.labels));
+  process.exit(0);
+}
+die(`fake-docker: unknown command ${argv[0]}`);

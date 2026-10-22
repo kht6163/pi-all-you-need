@@ -15,8 +15,10 @@
  *   server's log (logs/mcp/<id>.log). Nothing keeps the raw text.
  * - send(): one serialized message of at most 4 MiB, written and flushed.
  * - close() (and the process ending on its own): stdin closed and a grace; SIGTERM to the group (its leader checked
- *   against the recorded start time) and a grace; SIGKILL to it; the nonce sweep (setsid'd descendants); the pgid file
- *   and the run record removed; onclose once.
+ *   against the recorded start time) and a grace; SIGKILL to it; the nonce sweep (setsid'd descendants); a docker
+ *   server's container removed (`docker rm -f`, Stage 3.7d; not while the guard trips); the pgid file and the run record removed; onclose once.
+ * - What runs (Stage 3.7d): the command kind its approved file; npm, pypi and docker what their install recorded
+ *   (src/mcp/install.ts packageLaunch: no npx / uvx / unpinned image at start), their bin folder first on the PATH.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
@@ -24,6 +26,7 @@ import { existsSync } from "node:fs";
 import { containsKnownSecret, maskAll, maskCutTail } from "../mask.ts";
 import { refuse } from "./config.ts";
 import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, SETPRIV, substitute, type McpPaths } from "./host.ts";
+import { dockerRm, homeTagOf, packageLaunch } from "./install.ts";
 import { registerTransport, type HostContext, type StdioExit } from "./manager.ts";
 import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
 import { MCP_LIMITS, type McpServer } from "./types.ts";
@@ -80,7 +83,8 @@ export function stderrLine(raw: string): string {
   return `${maskCutTail(masked.slice(0, STDERR_LINE))} [...]`;
 }
 
-export type StdioSpawn = { id: string; argv: string[]; cwd: string; env: Record<string, string>; nonce: string };
+/** `container` (Stage 3.7d, the docker kind): the container's name and the recorded docker, removed at close. */
+export type StdioSpawn = { id: string; argv: string[]; cwd: string; env: Record<string, string>; nonce: string; container?: { name: string; docker: string } };
 
 /** The SDK Transport over one host process (see the module comment). */
 export class HostStdioTransport implements Transport {
@@ -107,7 +111,8 @@ export class HostStdioTransport implements Transport {
     // the config gate and the guards once more, right before the spawn (the project list may have changed meanwhile)
     this.h.recheck();
     ensureMcpDirs(mp);
-    writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now() });
+    const container = this.s.container?.name;
+    writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), ...(container ? { container } : {}) });
     const argv = this.h.setpriv ? [this.h.setpriv, "--pdeathsig", "KILL", "--", ...this.s.argv] : this.s.argv;
     try {
       this.proc = Bun.spawn(argv, { cwd: this.s.cwd, env: this.s.env, detached: true, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
@@ -122,7 +127,7 @@ export class HostStdioTransport implements Transport {
     if (st) {
       try { writePgid(mp, this.pid, this.pid, this.start0); } catch {} // detached: its own session, so pgid = pid
     }
-    try { writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), pid: this.pid, start: this.start0 }); } catch {}
+    try { writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), pid: this.pid, start: this.start0, ...(container ? { container } : {}) }); } catch {}
     void this.readOut();
     void this.readErr();
     void this.proc.exited.then((code) => {
@@ -227,6 +232,13 @@ export class HostStdioTransport implements Transport {
       // the leader is gone: a group member left (same group) is killed only while the group id is still the leader's
       if (this.pid && this.start0) killGroup(this.pid, this.start0, "SIGKILL");
       sweepByNonce([this.s.nonce]);
+      // (Stage 3.7d) a docker server's container lives in the daemon: removed with the recorded docker (§3.2 step 5)
+      // — never while a project holds docker's folders (its config could run anything on the host): the boot reap,
+      // which checks the guard too, removes it once that is fixed (with -i, the closed stdin normally ends it anyway)
+      const c = this.s.container;
+      const u = c ? this.h.unsafe(c.docker) : undefined;
+      if (c && u) this.h.once(`docker-rm:${this.s.id}:${u.project}`, `mcp ${this.s.id}: its container was left (project "${u.project}" holds ${u.what}); the boot reap removes it once that is fixed`);
+      else if (c) await dockerRm({ docker: c.docker, name: c.name, mp: this.h.mp, from: this.h.env, projectPaths: this.h.projectPaths(), setpriv: this.h.setpriv, id: this.s.id });
     } finally {
       if (this.pid) removePgid(this.h.mp, this.pid);
       removeRun(this.h.mp, this.s.nonce);
@@ -238,8 +250,8 @@ export class HostStdioTransport implements Transport {
 }
 
 /**
- * The argv of a server: the command kind runs its approved realpath (stdio.resolved.command, what the confirm dialog
- * showed) with its arguments, `${project}` replaced. npm, pypi and docker run what Stage 3.7d installs.
+ * The argv of a command server: its approved realpath (stdio.resolved.command, what the confirm dialog showed) with its
+ * arguments, `${project}` replaced. npm, pypi and docker run what their install recorded (install.ts packageLaunch).
  */
 export function stdioArgv(server: McpServer, project: string | null): string[] {
   const l = server.stdio!.launch;
@@ -256,19 +268,21 @@ registerTransport("stdio", async (ctx) => {
   const st = server.stdio;
   if (!st) throw refuse("bad_mcp", "not a stdio server", { field: "transport" });
   const project = server.scope === "project" ? projectFolder(ctx.project) : null;
-  const argv = stdioArgv(server, project);
+  const mp: McpPaths = h.mp;
+  const nonce = newNonce();
+  // the command kind: its approved file; npm / pypi / docker: what their install recorded (Stage 3.7d)
+  const pkg = st.launch.kind === "command" ? null : packageLaunch(server, mp, project, nonce, homeTagOf(ctx.paths.root));
+  const argv = pkg ? pkg.argv : stdioArgv(server, project);
   // a value registered as a secret since the save (another server's, a provider key) is never passed in argv
   const at = argv.slice(1).findIndex((a) => containsKnownSecret(a));
   if (at >= 0) throw refuse("mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { index: at });
-  if (!existsSync(argv[0]!)) throw refuse("mcp_runtime_missing", "the program to run is not there", { runtime: "command" });
-  const mp: McpPaths = h.mp;
+  if (!existsSync(argv[0]!)) throw refuse("mcp_runtime_missing", "the program to run is not there", { runtime: pkg ? ({ npm: "node", pypi: "uv", docker: "docker" } as Record<string, string>)[st.launch.kind] ?? "command" : "command" });
   ensureMcpDirs(mp);
   const cwd = st.cwd === "project" ? (project ?? projectFolder(ctx.project)) : neutralCwd(mp, server.id);
-  const nonce = newNonce();
-  const { env, dropped } = mcpEnv({ server, secrets: ctx.secrets, from: h.env, nonce, mp, projectPaths: h.projectPaths(), project });
+  const { env, dropped } = mcpEnv({ server, secrets: ctx.secrets, from: h.env, nonce, mp, projectPaths: h.projectPaths(), project, pkgBin: pkg?.pkgBin });
   if (dropped.length) h.once(`path:${dropped.join(":")}`, `mcp ${server.id}: PATH entries left out (relative, or held by a project): ${dropped.length}`);
   if (!h.setpriv) h.once("setpriv", `mcp: ${SETPRIV} is missing: a stdio MCP server is not killed with the server (the next boot's reap stops it)`);
   if (ctx.signal?.aborted) throw refuse("mcp_spawn_failed", "the start was cancelled");
-  return new HostStdioTransport({ id: server.id, argv, cwd, env, nonce }, h, h.messageMax);
+  return new HostStdioTransport({ id: server.id, argv, cwd, env, nonce, ...(pkg?.container ? { container: pkg.container } : {}) }, h, h.messageMax);
 });
 

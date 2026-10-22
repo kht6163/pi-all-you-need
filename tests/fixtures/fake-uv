@@ -1,0 +1,59 @@
+#!/usr/local/bin/bun
+// A fake `uv` for piayn's MCP install tests (Stage 3.7d, D138; docs/mcp-design.md §7.2): it never reaches PyPI.
+// The server runs it as its uv (PIAYN_MCP_UV=<this file>).
+// - `tool install PKG==VER [--with SPEC]... [--python V]`: needs UV_TOOL_DIR and UV_TOOL_BIN_DIR; makes the tool folder
+//   $UV_TOOL_DIR/<PEP 503 name>/ with bin/python (a stub) and bin/<PKG> (a script that runs tests/fixtures/fake-mcp.ts
+//   with its arguments), the link $UV_TOOL_BIN_DIR/<PKG> to it, and fake-uv.json {package, version, with, python,
+//   noBuild}. A package whose name holds "sdist" has no wheel: with UV_NO_BUILD=1 it fails as uv does.
+// - `pip freeze --python <tool>/bin/python`: that tool's PKG==VER and its --with specs, one per line.
+// - `--version`: uv 0.0.0-fake.
+// The control files and the log live next to the managed caches (the MCP environment is built from nothing):
+// <dir> = dirname($UV_CACHE_DIR) = $PIAYN_HOME/mcp/cache, when it exists: fake-uv.log (one JSON line per call: argv,
+// cwd, the environment's NAMES and UV_NO_BUILD's value), fake-uv.fail (its text on stderr, exit 1), fake-uv.slow (ms).
+import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const argv = process.argv.slice(2);
+const dir = process.env.UV_CACHE_DIR ? dirname(process.env.UV_CACHE_DIR) : "";
+const here = dir && existsSync(dir) ? dir : "";
+if (here) appendFileSync(join(here, "fake-uv.log"), `${JSON.stringify({ argv, cwd: process.cwd(), env: Object.keys(process.env).sort(), noBuild: process.env.UV_NO_BUILD ?? null })}\n`);
+const control = (name: string) => (here && existsSync(join(here, `fake-uv.${name}`)) ? readFileSync(join(here, `fake-uv.${name}`), "utf8") : undefined);
+const die = (msg: string) => { console.error(msg); process.exit(1); };
+
+if (argv[0] === "--version") { console.log("uv 0.0.0-fake"); process.exit(0); }
+if (argv[0] === "pip" && argv[1] === "freeze") {
+  const py = argv[argv.indexOf("--python") + 1] ?? "";
+  const info = JSON.parse(readFileSync(join(dirname(dirname(py)), "fake-uv.json"), "utf8"));
+  console.log([`${info.package}==${info.version}`, ...info.with].join("\n"));
+  process.exit(0);
+}
+if (argv[0] !== "tool" || argv[1] !== "install") die(`fake-uv: unknown command ${argv.slice(0, 2).join(" ")}`);
+const slow = Number(control("slow") ?? 0);
+if (slow > 0) await Bun.sleep(slow);
+const fail = control("fail");
+if (fail !== undefined) die(fail.trim());
+const tools = process.env.UV_TOOL_DIR, bins = process.env.UV_TOOL_BIN_DIR;
+if (!tools || !bins) die("fake-uv: UV_TOOL_DIR and UV_TOOL_BIN_DIR are needed");
+const spec = argv[2] ?? "";
+const [pkg, version] = spec.split("==");
+if (!pkg || !version) die(`fake-uv: not PKG==VER: ${spec}`);
+if (pkg!.includes("sdist") && process.env.UV_NO_BUILD === "1") die(`error: ${pkg}==${version} has no wheel, and building from source is disabled (UV_NO_BUILD)`);
+const withs: string[] = [];
+let python: string | null = null;
+for (let i = 3; i < argv.length; i++) {
+  if (argv[i] === "--with") withs.push(argv[++i]!);
+  else if (argv[i] === "--python") python = argv[++i]!;
+}
+const venv = join(tools!, pkg!.toLowerCase().replace(/[-_.]+/g, "-"));
+mkdirSync(join(venv, "bin"), { recursive: true });
+writeFileSync(join(venv, "bin", "python"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+const script = `#!/usr/local/bin/bun
+// A fake tool script (tests/fixtures/fake-uv): the fake MCP server with this process's arguments.
+const p = Bun.spawn([process.execPath, ${JSON.stringify(join(import.meta.dir, "fake-mcp.ts"))}, ...process.argv.slice(2)], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+process.exitCode = await p.exited;
+`;
+writeFileSync(join(venv, "bin", pkg!), script, { mode: 0o755 });
+writeFileSync(join(venv, "fake-uv.json"), `${JSON.stringify({ package: pkg, version, with: withs, python, noBuild: process.env.UV_NO_BUILD ?? null })}\n`);
+mkdirSync(bins!, { recursive: true });
+try { symlinkSync(join(venv, "bin", pkg!), join(bins!, pkg!)); } catch {}
+console.log(`Installed 1 executable: ${pkg}`);

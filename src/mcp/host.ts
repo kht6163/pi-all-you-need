@@ -38,7 +38,8 @@ export function mcpPaths(p: { root: string; run: string; logs: string; pgids?: s
     runMcp, cwds: join(runMcp, "cwd"), runs: join(runMcp, "runs"), pgids: p.pgids ?? join(p.run, "pgids"), logs: join(p.logs, "mcp"),
   };
 }
-const ownDir = (d: string) => {
+/** Makes a folder of MCP's own (700) and refuses one that is not a real folder (a link). Stage 3.7d: the install folders too. */
+export const ownDir = (d: string) => {
   mkdirSync(d, { recursive: true, mode: 0o700 });
   let own = false;
   try { own = lstatSync(d).isDirectory(); } catch {}
@@ -82,6 +83,8 @@ export function substitute(s: string, project: string | null): string {
 /** Taken from the server's environment by name (docker's three only for the docker kind). */
 const PASSED = ["HOME", "USER", "LOGNAME", "LANG", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"];
 const DOCKER_PASSED = ["DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"];
+/** (Stage 3.7d) Never a docker server's own entry or passEnv: piayn's values only (see mcpEnv). */
+const DOCKER_FIXED: ReadonlySet<string> = new Set(DOCKER_PASSED);
 export const RUN_MARK = "PIAYN_MCP_RUN";
 /** util-linux setpriv: `--pdeathsig KILL` kills a server when piayn dies (§3.2). */
 export const SETPRIV = "/usr/bin/setpriv";
@@ -97,7 +100,7 @@ export type EnvInput = {
   projectPaths: readonly string[];
   /** The project's folder (project servers), for `${project}` in plain values. */
   project: string | null;
-  /** The package's bin folders (Stage 3.7d: node_modules/.bin, the venv's bin), first on the PATH. */
+  /** The package's bin folders (Stage 3.7d: node_modules/.bin, the install's bin), first on the PATH. */
   pkgBin?: readonly string[];
 };
 /**
@@ -126,9 +129,12 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
     PYTHONSAFEPATH: "1", PYTHONNOUSERSITE: "1", PYTHONUNBUFFERED: "1",
   });
   if (!st.allowRepoHooks) Object.assign(env, { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null" });
-  for (const n of st.passEnv) if (!passEnvDenied(n) && !/^PIAYN_/i.test(n)) take(n);
+  // (Stage 3.7d) docker's daemon and config come from piayn's environment only (DOCKER_PASSED): `docker run`, the
+  // install's pull and inspect, the close's rm, the boot reap and the guard all see the same ones, never a server entry's
+  const dockerFixed = (n: string) => st.launch.kind === "docker" && DOCKER_FIXED.has(n.toUpperCase());
+  for (const n of st.passEnv) if (!passEnvDenied(n) && !/^PIAYN_/i.test(n) && !dockerFixed(n)) take(n);
   for (const e of st.env) {
-    if (/^PIAYN_/i.test(e.name)) continue; // refused at save; never here either
+    if (/^PIAYN_/i.test(e.name) || dockerFixed(e.name)) continue; // refused at save; never here either
     if (e.secret) { const v = o.secrets?.env?.[e.name]; if (typeof v === "string") env[e.name] = v; }
     else env[e.name] = substitute(e.value, o.project);
   }

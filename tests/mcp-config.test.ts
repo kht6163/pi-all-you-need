@@ -523,7 +523,7 @@ describe("the manager skeleton (src/mcp/manager.ts)", () => {
     // Stage 3.7c: the host stdio kind (src/mcp/stdio.ts) runs the command (the fake server); stopped again for the kind below
     expect(await run(() => m.start(server.id))).toBe("ok");
     await m.stop(server.id);
-    expect(await run(() => m.install(server.id))).toBe("mcp_installer_missing");
+    expect(await run(() => m.install(server.id))).toBe("bad_mcp"); // (Stage 3.7d) a command server has nothing to install
     // a kind for this manager only: the fake on the SDK's InMemoryTransport
     const fakes: Awaited<ReturnType<typeof linkedFake>>[] = [];
     m.registerTransport("stdio", async () => { const f = await linkedFake([], { name: "fake-mgr" }); fakes.push(f); return f.transport; });

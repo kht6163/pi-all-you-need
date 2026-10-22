@@ -306,7 +306,7 @@ describe("pure parts", () => {
     ensureMcpDirs(mp);
     writeRun(mp, n2, { id: "mreaptest01", createdAt: 1, pid: c.pid });
     writeFileSync(join(mp.runs, `${"f".repeat(32)}.json`), "{}"); // a forged record: kills nothing that does not carry it
-    expect(reapRuns(mp)).toEqual({ killed: 1, records: 2 });
+    expect(reapRuns(mp)).toEqual({ killed: 1, records: 2, containers: [] }); // (containers: Stage 3.7d's docker reap)
     await c.exited;
     expect(readdirSync(mp.runs)).toEqual([]);
   });

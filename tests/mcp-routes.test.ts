@@ -138,14 +138,15 @@ describe("auth off", () => {
     expect([r.status, r.j.server.approval.state, diskServer(s.id).approval]).toEqual([200, "needed", undefined]);
   });
 
-  test("gates: install needs the approval first, then the installer; test and start need a transport; check needs the installer", async () => {
+  test("gates: install needs the approval first, then its runtimes (none under NO_MCP); test needs the install; check needs a registry (off under NO_MCP)", async () => {
     const n = await create(fake("npmsrv", {}, { launch: { kind: "npm", package: "@piayn-test/fake-mcp", version: "0.0.1", args: [] } }));
     expect(n.install).toEqual({ state: "needed", version: null, digest12: null, at: null, error: null, check: null });
     await c.post(`/api/mcp/${n.id}/enable`, { on: true });
     expect((await c.post(`/api/mcp/${n.id}/install`, {})).j.code).toBe("mcp_needs_approval");
     await approveForTest(srv.base, n.id);
     expect((await c.get("/api/mcp")).j.servers.find((x: any) => x.id === n.id).status.config).toBe("needs_install");
-    expect((await c.post(`/api/mcp/${n.id}/install`, {})).j.code).toBe("mcp_installer_missing");
+    // Stage 3.7d: NO_MCP's runtimes do not exist (no host npm is ever run) and its registry is off
+    expect((await c.post(`/api/mcp/${n.id}/install`, {})).j).toMatchObject({ code: "mcp_runtime_missing", params: { runtime: "node" } });
     expect((await c.post(`/api/mcp/${n.id}/check`, {})).j.code).toBe("mcp_installer_missing");
     expect((await c.post(`/api/mcp/${n.id}/test`, {})).j.code).toBe("mcp_not_installed");
     // update / reinstall bump the install seq: the approval is needed again
