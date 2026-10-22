@@ -131,11 +131,16 @@ const THINK_LEVELS = ["minimal", "low", "medium", "high"] as const;
 /**
  * Every model of the plain list (no curation; ids validated, duplicates dropped), enriched from the rich list where it
  * has the same slug. Only these rich fields are read: display_name, context_window, max_tokens, input_modalities,
- * supported_reasoning_levels[].effort, visibility, tool_mode ("code_mode" / "code_mode_only" -> toolMode, a hint
+ * supported_reasoning_levels[].effort, default_reasoning_level, visibility, tool_mode ("code_mode" / "code_mode_only" -> toolMode, a hint
  * code mode "auto" follows; other values are dropped); everything else (base_instructions, model_messages, ...) is
  * dropped.
  * api per model: anthropic-messages for owned_by "anthropic" or ids starting with "claude" (baseUrl without /v1),
  * openai-completions otherwise (<base>/v1). Costs are unknown: 0.
+ * Thinking levels (Stage 3.6j, D131): exactly the efforts the proxy lists for the model, for every api (pi-ai's
+ * thinkingLevelMap: a level it does not list is null, xhigh / max only when listed; "off" only when it lists "none");
+ * its default_reasoning_level is kept as defaultThinking (registry.ts resolveThinking runs "off" at it on a model
+ * without "off"). Claude models get compat.forceAdaptiveThinking: their level goes out as an effort, as the proxy
+ * lists it, not as a token budget. An effort pi-ai has no level for ("ultra") is not offered.
  */
 export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: string, keep: { headers?: Record<string, string> } = {}) {
   const richBySlug = new Map<string, any>();
@@ -157,7 +162,7 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
     const maxTokens = Math.min(posInt(r?.max_tokens, 10_000_000) ?? 16000, contextWindow);
     const mods = Array.isArray(r?.input_modalities) ? r.input_modalities : [];
     const efforts = new Set<string>((Array.isArray(r?.supported_reasoning_levels) ? r.supported_reasoning_levels : []).map((x: any) => x?.effort).filter((x: unknown) => typeof x === "string"));
-    efforts.delete("none");
+    const offOk = efforts.delete("none");
     const reasoning = efforts.size > 0;
     const out: any = {
       id, name,
@@ -169,12 +174,16 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       ownedBy,
     };
-    if (reasoning && !anthropic) {
-      // unsupported levels are null (pi-ai clamps to a supported one); xhigh / max only when listed; "off" untouched
+    if (reasoning) {
+      // unsupported levels are null (pi-ai clamps to a supported one); xhigh / max only when listed; "off" only with "none"
       const map: Record<string, string | null> = {};
+      if (!offOk) map.off = null;
       for (const l of THINK_LEVELS) if (!efforts.has(l)) map[l] = null;
       for (const l of ["xhigh", "max"]) if (efforts.has(l)) map[l] = l;
       if (Object.keys(map).length) out.thinkingLevelMap = map;
+      const def = r?.default_reasoning_level;
+      if (typeof def === "string" && efforts.has(def) && ([...THINK_LEVELS, "xhigh", "max"] as string[]).includes(def)) out.defaultThinking = def;
+      if (anthropic) out.compat = { forceAdaptiveThinking: true };
     }
     if (r?.visibility === "hide") out.hidden = true;
     if (isToolMode(r?.tool_mode)) out.toolMode = r.tool_mode;

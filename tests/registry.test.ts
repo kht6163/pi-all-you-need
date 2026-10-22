@@ -179,6 +179,16 @@ describe("thinking levels and default preference", () => {
     expect(resolveThinking(m, { provider: "anthropic", modelId: "nope" }, "high")).toBeUndefined();
   });
 
+  test("resolveThinking (Stage 3.6j): \"off\" on a model without it runs at its defaultThinking; else clamped as before", () => {
+    const base = { reasoning: true, thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh" } };
+    const models = { getModel: (_p: string, id: string) => (id === "d" ? { ...base, defaultThinking: "medium" } : id === "n" ? { ...base } : id === "bad" ? { ...base, defaultThinking: "minimal" } : id === "on" ? { reasoning: true, defaultThinking: "high" } : undefined) };
+    const at = (id: string, level: string) => resolveThinking(models, { provider: "cliproxyapi", modelId: id }, level);
+    expect([at("d", "off"), at("d", "bogus"), at("d", "high"), at("d", "minimal")]).toEqual(["medium", "medium", "high", "low"]);
+    expect(at("n", "off")).toBe("low"); // (no default: clamped up from off)
+    expect(at("bad", "off")).toBe("low"); // (a default the model does not take: clamped)
+    expect(at("on", "off")).toBe("off"); // (a model with "off": off)
+  });
+
   test("preferredDefault: newest Sonnet for anthropic, newest plain GPT for openai, else the first available", async () => {
     const store = new InMemoryCredentialStore();
     const m = buildRegistry({ store, authContext: fakeCtx() });

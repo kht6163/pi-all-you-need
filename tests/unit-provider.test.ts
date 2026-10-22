@@ -130,7 +130,8 @@ describe("Stage 2.2 provider", () => {
       { slug: "gpt-z", display_name: "GPT Z", context_window: 272000, max_tokens: 128000, input_modalities: ["text", "image"], supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }, { effort: "xhigh" }], base_instructions: "HUGE-INSTRUCTIONS", model_messages: { a: "HUGE" } },
       { slug: "img-1", context_window: 500000, max_tokens: null, supported_reasoning_levels: [{ effort: "minimal" }], visibility: "hide" },
       { slug: "grok-big", context_window: 500000, max_tokens: 500000, supported_reasoning_levels: [{ effort: "none" }] },
-      { slug: "claude-x", context_window: 200000, max_tokens: 64000, supported_reasoning_levels: [{ effort: "low" }] },
+      { slug: "claude-x", context_window: 200000, max_tokens: 64000, supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }, { effort: "high" }, { effort: "xhigh" }, { effort: "max" }, { effort: "ultra" }], default_reasoning_level: "medium" },
+      { slug: "devin/claude-y", supported_reasoning_levels: [{ effort: "none" }, { effort: "high" }], default_reasoning_level: "ultra" },
       { slug: "not-in-plain", display_name: "ghost" },
     ] };
     const r = mapCatalog(plain, rich, "http://h:1", "@piayn/stored-key");
@@ -139,12 +140,18 @@ describe("Stage 2.2 provider", () => {
     expect([r.count, r.skipped, r.metadata, ms.map((m) => m.id).includes("not-in-plain")]).toEqual([7, 2, "rich", false]);
     expect([by("claude-x").api, by("claude-x").baseUrl, by("devin/claude-y").api, by("claude-opus-5-5-high").api, by("gpt-z").api, by("gpt-z").baseUrl])
       .toEqual(["anthropic-messages", "http://h:1", "anthropic-messages", "anthropic-messages", "openai-completions", "http://h:1/v1"]);
-    expect(by("gpt-z")).toMatchObject({ name: "GPT Z", contextWindow: 272000, maxTokens: 128000, input: ["text", "image"], reasoning: true, thinkingLevelMap: { minimal: null, medium: null, xhigh: "xhigh" }, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+    expect(by("gpt-z")).toMatchObject({ name: "GPT Z", contextWindow: 272000, maxTokens: 128000, input: ["text", "image"], reasoning: true, thinkingLevelMap: { off: null, minimal: null, medium: null, xhigh: "xhigh" }, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
     expect(by("gpt-z").thinkingLevelMap.max).toBeUndefined();
+    expect([by("gpt-z").defaultThinking, by("gpt-z").compat]).toEqual([undefined, undefined]); // (no default listed; not Claude)
     expect(by("img-1")).toMatchObject({ maxTokens: 16000, hidden: true, reasoning: true });
     expect(by("grok-big")).toMatchObject({ maxTokens: 500000, contextWindow: 500000, reasoning: false, ownedBy: "unknown" });
     expect(by("plain-only")).toMatchObject({ name: "plain-only", contextWindow: 128000, maxTokens: 16000, input: ["text"], reasoning: false });
-    expect(by("claude-x").thinkingLevelMap).toBeUndefined(); // anthropic-messages ignores the map
+    // (Stage 3.6j, D131) Claude too: the proxy's efforts exactly ("ultra" has no pi-ai level), sent as efforts, its default kept
+    expect(by("claude-x")).toMatchObject({ reasoning: true, thinkingLevelMap: { off: null, minimal: null, xhigh: "xhigh", max: "max" }, defaultThinking: "medium", compat: { forceAdaptiveThinking: true } });
+    expect(Object.keys(by("claude-x").thinkingLevelMap).sort()).toEqual(["max", "minimal", "off", "xhigh"]);
+    // "none" listed: "off" stays; a default pi-ai has no level for is dropped
+    expect(by("devin/claude-y").thinkingLevelMap).toEqual({ minimal: null, low: null, medium: null });
+    expect(by("devin/claude-y").defaultThinking).toBeUndefined();
     const text = JSON.stringify(r.json);
     expect([text.includes("HUGE"), text.includes("base_instructions")]).toEqual([false, false]);
     expect(ms.map((m) => `${m.ownedBy}/${m.id}`)).toEqual([...ms.map((m) => `${m.ownedBy}/${m.id}`)].sort());

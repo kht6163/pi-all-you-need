@@ -247,12 +247,18 @@ export async function preferredDefault(models: MutableModels, providerId: string
 
 /**
  * The thinking level actually used for a model: clampThinkingLevel(model, level). An unknown level string is clamped
- * from "off". Returns undefined when the model does not exist. Used for the default model and per-session models.
+ * from "off". "off" on a model without it runs at the model's defaultThinking when it has one it supports (a
+ * CLIProxyAPI model's default_reasoning_level, Stage 3.6j, D131), else clamped. Returns undefined when the model does not
+ * exist. Used for the default model and per-session models.
  */
 export function resolveThinking(models: { getModel(p: string, id: string): any }, ref: { provider: string; modelId: string }, level: string | undefined): ThinkingLevel | undefined {
   const model = models.getModel(ref.provider, ref.modelId);
   if (!model) return undefined;
   const want = (THINKING_LEVELS_ALL as readonly string[]).includes(level ?? "") ? (level as ThinkingLevel) : "off";
+  if (want === "off" && model.reasoning && typeof model.defaultThinking === "string") {
+    const ok = getSupportedThinkingLevels(model) as string[];
+    if (!ok.includes("off") && ok.includes(model.defaultThinking)) return model.defaultThinking as ThinkingLevel;
+  }
   return clampThinkingLevel(model, want) as ThinkingLevel;
 }
 
