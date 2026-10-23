@@ -6,8 +6,8 @@
 // the reaper and the proxy socket are the same for every project.
 // run() / git() (below) run one argv-based command in a project's sandbox for the server itself (git status, branch,
 // file lists): infrastructure for worktrees, the branch display and @ mentions.
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { chmodSync, closeSync, fchmodSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import type { Subprocess } from "bun";
 import { bwrapPath, commandBwrapArgs, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
@@ -147,6 +147,18 @@ export type RunOptions = {
   maxBytes?: number;
   /** Keep the last maxBytes of each stream instead of the first (a check's failures are at its end; goals.ts). */
   keepTail?: boolean;
+  /**
+   * A host file stdout is written to instead (Stage 3.5c: push's bundle): an absolute path whose last component must
+   * not exist yet (O_CREAT|O_EXCL: a file or a link there, a dangling one included, is refused, not followed; mode 600;
+   * refused before anything runs). Links in the parent folders are followed: the caller picks a server-owned folder no
+   * project can reach (push: data/push/tmp under the D117 guard). The bytes go there as they are (result.stdout is "").
+   * At most maxBytes are written: the first byte past them kills the command, the file then holds exactly maxBytes and
+   * truncated is set (code null, not timedOut). With a sink, truncated means only that the file was cut: stderr is
+   * collected as without it but keeps at most min(maxBytes, RUN_MAX_BYTES) (maxBytes is the file's cap, maybe hundreds
+   * of MiB, not memory to hold) and is cut silently. The file stays whatever happens, the caller removes it. Not with
+   * keepTail.
+   */
+  stdoutTo?: string;
   /** Written to the command's stdin, which is otherwise /dev/null (a prompt never waits for input). */
   stdin?: string | Uint8Array;
   /** Extra environment variables (names [A-Za-z_][A-Za-z0-9_]*), set over the sandbox's allowlisted environment. */
@@ -205,9 +217,24 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
   ];
   const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS;
   const maxBytes = Math.max(0, opts.maxBytes ?? RUN_MAX_BYTES);
+  const sinkPath = opts.stdoutTo;
+  if (sinkPath !== undefined) {
+    if (typeof sinkPath !== "string" || !isAbsolute(sinkPath) || hasNul(sinkPath)) throw new Error("invalid stdoutTo");
+    if (opts.keepTail) throw new Error("stdoutTo with keepTail");
+  }
   if (opts.signal?.aborted) throw new Error("aborted");
   const stdin = opts.stdin === undefined ? "ignore" : typeof opts.stdin === "string" ? new TextEncoder().encode(opts.stdin) : opts.stdin;
-  const proc = Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
+  // opened last, after every refusal above, so a refused run leaves no file; "wx": O_CREAT|O_EXCL, which also refuses
+  // a link as the last component (a dangling one included) instead of following it
+  const sink = sinkPath === undefined ? undefined : openSync(sinkPath, "wx", 0o600);
+  let proc: Subprocess;
+  try {
+    if (sink !== undefined) fchmodSync(sink, 0o600); // whatever the umask
+    proc = Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
+  } catch (e) {
+    if (sink !== undefined) closeSync(sink);
+    throw e;
+  }
   let timedOut = false, killed = false, onKilled = () => {};
   const killedP = new Promise<void>((r) => { onKilled = r; });
   const kill = () => { if (killed) return; killed = true; killSandbox(proc); onKilled(); };
@@ -216,8 +243,29 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
   const onAbort = () => kill();
   opts.signal?.addEventListener("abort", onAbort);
   let truncated = false;
+  let sinkError: unknown;
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
-  const collect = async (stream: ReadableStream<Uint8Array>) => {
+  /** stdout into the stdoutTo file: up to maxBytes, then the command is killed (the rest is read and dropped). */
+  const toSink = (fd: number, chunk: Uint8Array, written: number): number => {
+    if (written >= maxBytes || sinkError !== undefined) { if (chunk.length) { if (sinkError === undefined) truncated = true; kill(); } return written; }
+    const take = Math.min(chunk.length, maxBytes - written);
+    try {
+      for (let off = 0; off < take;) {
+        const n = writeSync(fd, chunk, off, take - off);
+        if (n <= 0) throw new Error("short write");
+        off += n;
+      }
+    } catch (e) {
+      // a full disk: the command must not block on a full pipe until its timeout
+      sinkError = e;
+      kill();
+      return written;
+    }
+    if (take < chunk.length) { truncated = true; kill(); }
+    return written + take;
+  };
+  /** quiet: a cut does not set truncated (stderr beside a sink, where truncated is about the file alone). */
+  const collect = async (stream: ReadableStream<Uint8Array>, fd?: number, cap = maxBytes, quiet = false) => {
     const parts: Uint8Array[] = [];
     let kept = 0;
     // a reader (not for-await) so a killed run can stop waiting for the end of file (reader.cancel(), below)
@@ -227,6 +275,7 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
     for (;;) {
       const { done, value: chunk } = await reader.read();
       if (done) break;
+      if (fd !== undefined) { kept = toSink(fd, chunk, kept); continue; }
       if (opts.keepTail) {
         // the newest chunks, dropping whole old ones while the rest still holds maxBytes (cut exactly below)
         parts.push(chunk);
@@ -234,9 +283,9 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
         while (parts.length > 1 && kept - parts[0]!.length >= maxBytes) { kept -= parts.shift()!.length; truncated = true; }
         continue;
       }
-      if (kept >= maxBytes) { if (chunk.length) truncated = true; continue; }
-      const take = Math.min(chunk.length, maxBytes - kept);
-      if (take < chunk.length) truncated = true;
+      if (kept >= cap) { if (chunk.length && !quiet) truncated = true; continue; }
+      const take = Math.min(chunk.length, cap - kept);
+      if (take < chunk.length && !quiet) truncated = true;
       parts.push(take === chunk.length ? chunk : chunk.subarray(0, take));
       kept += take;
     }
@@ -247,7 +296,7 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
   };
   let grace: ReturnType<typeof setTimeout> | undefined;
   try {
-    const output = Promise.all([collect(proc.stdout as ReadableStream<Uint8Array>), collect(proc.stderr as ReadableStream<Uint8Array>)]);
+    const output = Promise.all([collect(proc.stdout as ReadableStream<Uint8Array>, sink), collect(proc.stderr as ReadableStream<Uint8Array>, undefined, sink === undefined ? maxBytes : Math.min(maxBytes, RUN_MAX_BYTES), sink !== undefined)]);
     output.catch(() => {}); // awaited below; a read error must not be reported as unhandled meanwhile
     const code = await proc.exited;
     // killed and bwrap gone: the pipes close at once unless something outside the killed tree still holds them (a
@@ -255,12 +304,14 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
     const late = Promise.all([killedP, proc.exited]).then(() => new Promise<"late">((r) => { grace = setTimeout(() => r("late"), RUN_KILL_GRACE_MS); }));
     if ((await Promise.race([output, late])) === "late") for (const r of readers) r.cancel().catch(() => {});
     const [stdout, stderr] = await output;
+    if (sinkError !== undefined) throw sinkError;
     return { code: killed ? null : code, stdout, stderr, truncated, timedOut };
   } finally {
     clearTimeout(timer);
     clearTimeout(grace);
     opts.signal?.removeEventListener("abort", onAbort);
     sb.running.delete(kill);
+    if (sink !== undefined) { try { closeSync(sink); } catch {} }
   }
 }
 
@@ -277,8 +328,9 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
  * nothing, so a child's pid is not reused under us. Killing that child (pid 1) ends everything in the namespace.
  * Only while the outer bwrap has not been reaped (Bun's kill() checks that; the raw process.kill() below only runs
  * after the same check).
+ * Exported (Stage 3.5c) for a bwrap the server spawns itself with --new-session (push's jail), killed the same way.
  */
-function killSandbox(proc: Subprocess): void {
+export function killSandbox(proc: Subprocess): void {
   if (proc.exitCode !== null || proc.signalCode !== null) return;
   try { proc.kill("SIGSTOP"); } catch {}
   if (proc.exitCode === null && proc.signalCode === null) {

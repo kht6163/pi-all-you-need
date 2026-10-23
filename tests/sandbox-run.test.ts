@@ -1,7 +1,7 @@
 // run() / git() of src/project-sandbox.ts: an argv-based command in a project's sandbox for the server itself (no
 // shell parses the argv), cwd confined to the project root, no network by default, timeout kill, per-stream byte cap,
-// stdin, and git with its fixed safety options (no hooks, no fsmonitor, no pager, no prompt). Skipped where bwrap
-// cannot run. Run:
+// stdin, stdout into a new host file (stdoutTo, Stage 3.5c), and git with its fixed safety options (no hooks, no
+// fsmonitor, no pager, no prompt). Skipped where bwrap cannot run. Run:
 //   bun test tests/sandbox-run.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -103,6 +103,96 @@ describe.skipIf(!bwrapAvailable())("ProjectSandboxes.run / git", async () => {
     expect([tl.code, tl.stdout.length, tl.stdout.endsWith("aaaEND\n"), tl.truncated]).toEqual([0, 1000, true, true]);
     const small = await run(sb, ["printf", "%s", "short"], { maxBytes: 1000, keepTail: true });
     expect([small.stdout, small.truncated]).toEqual(["short", false]);
+  }, 30000);
+
+  test("stdoutTo (Stage 3.5c): stdout bytes into a new host file, mode 600, capped by a kill; stderr as before", async () => {
+    const out = join(tmp, "sink");
+    mkdirSync(out, { recursive: true });
+    // every byte value, as it is (no decoding), stderr still collected
+    const all = new Uint8Array(256).map((_, i) => i);
+    const f1 = join(out, "all.bin");
+    const r1 = await run(sb, ["bash", "-c", "cat; echo e >&2"], { stdin: all, stdoutTo: f1 });
+    expect(r1).toEqual({ code: 0, stdout: "", stderr: "e\n", truncated: false, timedOut: false });
+    expect(new Uint8Array(readFileSync(f1))).toEqual(all);
+    expect(mode(f1)).toBe("600");
+    // 3 MiB as it is (over the default 1 MiB cap: maxBytes is the file's cap); exactly the cap is not truncated
+    const big = Buffer.alloc(3 * 1024 * 1024);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 7 + (i >> 11)) & 0xff;
+    const f2 = join(out, "big.bin");
+    expect(await run(sb, ["cat"], { stdin: big, stdoutTo: f2, maxBytes: big.length })).toMatchObject({ code: 0, truncated: false });
+    expect(readFileSync(f2).equals(big)).toBe(true);
+    // stderr beside a sink keeps at most RUN_MAX_BYTES (1 MiB), whatever the file's cap, and is cut silently:
+    // truncated is about the file alone (a complete bundle is never read as cut)
+    const f2e = join(out, "err.bin");
+    const re = await run(sb, ["bash", "-c", "printf out; head -c 1100000 /dev/zero | tr '\\0' e >&2"], { stdoutTo: f2e, maxBytes: 4 * 1024 * 1024 });
+    expect([re.code, re.stderr.length, re.truncated, readFileSync(f2e, "utf8")]).toEqual([0, 1024 * 1024, false, "out"]);
+    // past the cap: the command (which would never end by itself) is killed, the file holds exactly the cap
+    const f3 = join(out, "cap.bin");
+    const t0 = Date.now();
+    const r3 = await run(sb, ["yes"], { stdoutTo: f3, maxBytes: 1000, timeoutMs: 20000 });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(r3).toMatchObject({ code: null, stdout: "", truncated: true, timedOut: false });
+    expect(readFileSync(f3, "utf8")).toBe("y\n".repeat(500));
+    // a failing command: what it wrote before failing stays (the caller removes the file)
+    const f4 = join(out, "fail.bin");
+    expect(await run(sb, ["bash", "-c", "printf head; exit 3"], { stdoutTo: f4 })).toMatchObject({ code: 3, stdout: "", truncated: false });
+    expect(readFileSync(f4, "utf8")).toBe("head");
+    // refused before anything runs: an existing file (left as it was), a link (even a dangling one: never followed),
+    // a relative path, keepTail; a refused run creates no file
+    const ran = join(P, `sink-ran-${TAG}`);
+    const touch = ["bash", "-c", `touch ${ran}`];
+    await expect(run(sb, touch, { stdoutTo: f1 })).rejects.toThrow(/EEXIST/);
+    expect(new Uint8Array(readFileSync(f1))).toEqual(all);
+    const target = join(out, "link-target");
+    symlinkSync(target, join(out, "link"));
+    await expect(run(sb, touch, { stdoutTo: join(out, "link") })).rejects.toThrow(/EEXIST/);
+    expect(existsSync(target)).toBe(false);
+    await expect(run(sb, touch, { stdoutTo: "rel.bin" })).rejects.toThrow(/invalid stdoutTo/);
+    await expect(run(sb, touch, { stdoutTo: join(out, "tail.bin"), keepTail: true })).rejects.toThrow(/keepTail/);
+    expect(existsSync(join(out, "tail.bin"))).toBe(false);
+    const ac = new AbortController();
+    ac.abort();
+    await expect(run(sb, touch, { stdoutTo: join(out, "ab.bin"), signal: ac.signal })).rejects.toThrow(/aborted/);
+    expect(existsSync(join(out, "ab.bin"))).toBe(false);
+    await expect(run(sb, touch, { stdoutTo: join(out, "cwd.bin"), cwd: "missing" })).rejects.toThrow(/not a folder/);
+    expect(existsSync(join(out, "cwd.bin"))).toBe(false);
+    expect(existsSync(ran)).toBe(false);
+    expect(sb.running.size).toBe(0);
+  }, 30000);
+
+  test.skipIf(!existsSync("/usr/bin/prlimit"))("stdoutTo: a write error (file size limit) kills the command and rejects at once", async () => {
+    // a child server process under RLIMIT_FSIZE (SIGXFSZ ignored): its writes past the limit come back short, then EFBIG,
+    // as on a full disk; the endless command must be killed then, not left blocked on a full pipe until its timeout
+    const dir = join(tmp, `efbig-${TAG}`);
+    mkdirSync(dir, { recursive: true });
+    const LIMIT = 4 * 1024 * 1024;
+    const src = join(import.meta.dir, "..", "src");
+    writeFileSync(join(dir, "child.ts"), `
+      import { mkdirSync, statSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { buildFsHelper } from ${JSON.stringify(join(src, "sandbox.ts"))};
+      import { ProjectSandboxes, run } from ${JSON.stringify(join(src, "project-sandbox.ts"))};
+      process.on("SIGXFSZ", () => {});
+      const d = ${JSON.stringify(dir)}, runDir = join(d, "run");
+      mkdirSync(join(runDir, "pgids"), { recursive: true });
+      await buildFsHelper(join(runDir, "fs-helper.js"), true);
+      writeFileSync(join(d, "proxy.sock"), "");
+      const sbs = new ProjectSandboxes({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), net: "proxy", proxySocket: join(d, "proxy.sock"), homesDir: join(d, "homes") });
+      mkdirSync(join(d, "proj"));
+      const sb = sbs.get({ id: "prunefbigaa", path: join(d, "proj") });
+      const f = join(d, "out.bin"), t0 = Date.now();
+      let res;
+      try { res = { result: await run(sb, ["yes"], { stdoutTo: f, maxBytes: ${16 * LIMIT}, timeoutMs: 20000 }) }; }
+      catch (e) { res = { error: String(e?.code ?? e?.message) }; }
+      console.log(JSON.stringify({ ...res, ms: Date.now() - t0, size: statSync(f).size, running: sb.running.size }));
+      sbs.stop();
+    `);
+    const p = Bun.spawn(["/usr/bin/prlimit", `--fsize=${LIMIT}`, process.execPath, join(dir, "child.ts")], { stdout: "pipe", stderr: "pipe", env: process.env });
+    const [outText, errText, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    expect({ code, err: code === 0 ? "" : errText }).toEqual({ code: 0, err: "" });
+    const r = JSON.parse(outText.trim().split("\n").pop()!);
+    expect([r.error, r.size, r.running]).toEqual(["EFBIG", LIMIT, 0]);
+    expect(r.ms).toBeLessThan(5000);
   }, 30000);
 
   test("timeout and abort kill the whole sandbox (grandchildren included)", async () => {
