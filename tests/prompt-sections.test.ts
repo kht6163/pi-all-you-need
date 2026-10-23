@@ -12,7 +12,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
+import { extensionDefaults } from "../src/features/extensions.ts";
 import { sectionTable } from "../src/features/sections.ts";
+import { PIP_EXTENSION, PIP_RELAY_NOTE } from "../src/pip.ts";
 import { PLANNING } from "../src/plan.ts";
 import { createCommandSources } from "../src/prompts.ts";
 import { SCHEDULE_GUIDE } from "../src/schedules.ts";
@@ -37,6 +39,7 @@ const GOAL = "<goal>\nThis session has a goal: `test -f done.txt` must pass. It 
 const SCHEDULES = `<schedules>\n${SCHEDULE_GUIDE}\n</schedules>`;
 const INSTRUCTIONS = "<instructions>\nAnswer in one line.\n</instructions>";
 const cwd = (ws: string) => `<cwd>\n${ws}\n</cwd>`;
+const PIP_RELAY = `<pip_relay>\n${PIP_RELAY_NOTE}\n</pip_relay>`;
 
 // ---- the capture: every request's system messages, by conversation ----
 const seen = new Map<string, any[][]>();
@@ -67,11 +70,14 @@ async function schedule(agent: Opened, c: any) {
 let plain: Opened, full: Opened;
 let plainWs: string, fullWs: string;
 let mode: "on" | "only" = "on";
+/** The plain agent's "pip" switch (every other switch at its default, as with no extensions given). */
+let pipOn = true;
 beforeAll(async () => {
   // a plain agent: code mode off, no net note, no skills, a workspace without context files
   plainWs = join(tmp, "plain");
   mkdirSync(plainWs, { recursive: true });
-  plain = await A.openAgent({ stub: true, dbPath: join(tmp, "plain.sqlite"), workspace: plainWs, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", extraExtensions: [capture as any] });
+  plain = await A.openAgent({ stub: true, dbPath: join(tmp, "plain.sqlite"), workspace: plainWs, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", extraExtensions: [capture as any],
+    extensions: { isEnabled: (id, sid) => id === PIP_EXTENSION ? pipOn : extensionDefaults.isEnabled(id, sid) } });
   plain.harness.resume();
   // the full agent: AGENTS.md, a project skill, a net note, code mode on (or "only", switched per session)
   fullWs = join(tmp, "full");
@@ -164,6 +170,67 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
       ["codemode", "<codemode …>"],
       ["instructions", INSTRUCTIONS],
     ]]]);
+  });
+});
+
+// Stage 3.7v (user decision of 2026-10-23): a session PiP has sent a message learns what "[via PiP] " means. The flag
+// (meta.pipRelayed) is set by sendMessage's meta commit for PiP's own send (entry via "pip", as agent.ts sendPip makes
+// it) and for a schedule PiP set up firing (its text starts with the prefix); never by a typed "[via PiP] ..." message.
+describe("pip_relay: the section in a session PiP has sent a message", () => {
+  const PIP_ENTRY = { kind: "piayn.user", data: { userText: 1, attachments: [], via: "pip" } };
+  const send = async (c: any, text: string, o: { input?: any; scheduled?: { id: string } } = {}) => {
+    await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, plain.chooseNext, undefined, o.scheduled, o.input);
+    await c.waitForIdle(ctx);
+  };
+  const base: any = () => ["preamble", PLAIN_PREAMBLE], here = () => ["cwd", cwd(plainWs)];
+
+  test("PiP's message: in that very request and after it; a schedule PiP set up; a typed prefix and other sessions: none", async () => {
+    const [relayed, sched, typed, other]: any[] = await Promise.all([1, 2, 3, 4].map(() => A.createSession(plain, plainWs)));
+    await Promise.all([
+      (async () => { await send(relayed, "[via PiP] check the build", { input: PIP_ENTRY }); await turn(plain, relayed, "and then"); })(),
+      send(sched, "[via PiP] run the tests", { scheduled: { id: "1" } }),
+      send(typed, "[via PiP] not really"),
+      turn(plain, other),
+    ]);
+    const withNote = [["", [base(), ["pip_relay", PIP_RELAY], here()]]];
+    // the first request (the flag is written before the message is queued): pip_relay between preamble and cwd
+    const first = seen.get(String(relayed.id))![0].map((m: any) => [m.content, Object.entries(m.sections ?? {})]);
+    expect(first).toEqual(withNote);
+    expect(lastSystem(relayed)).toEqual(withNote); // the person's next message keeps it
+    expect(lastSystem(sched)).toEqual(withNote);
+    for (const c of [typed, other]) expect(lastSystem(c)).toEqual([["", [base(), here()]]]);
+    const meta = async (c: any) => (await plain.harness.snapshot(A.SessionMeta, c.id, ctx)).pipRelayed;
+    expect(await Promise.all([relayed, sched, typed, other].map(meta))).toEqual([true, true, undefined, undefined]);
+    // a fork that keeps the history keeps the flag (its transcript holds PiP's message)
+    const fork: any = await A.forkSession(plain, relayed, (await relayed.viewState(ctx)).value.entries.at(-1).id, { id: "", path: plainWs });
+    expect(await meta(fork)).toBe(true);
+  });
+
+  test("a subagent or team member (meta.parent): PiP's message sets no flag; a flag already there renders nothing", async () => {
+    // its parent's messages arrive as the parent model's raw text and could start with "[via PiP] " (review of 3.7v)
+    const [child, flagged, lead]: any[] = await Promise.all([1, 2, 3].map(() => A.createSession(plain, plainWs)));
+    await Promise.all([child, flagged].map((c: any, i) => c.commit(async (tx: any) => {
+      const m = await tx.doc(A.SessionMeta, c.id);
+      m.parent = { sessionId: String(lead.id), kind: i ? "team" : "subagent", name: "x" };
+      if (i) m.pipRelayed = true;
+    }, ctx)));
+    await Promise.all([send(child, "[via PiP] check the build", { input: PIP_ENTRY }), send(child, "[via PiP] from the parent"), turn(plain, flagged)]);
+    for (const c of [child, flagged]) expect(lastSystem(c)).toEqual([["", [base(), here()]]]);
+    expect((await plain.harness.snapshot(A.SessionMeta, child.id, ctx)).pipRelayed).toBe(undefined);
+  });
+
+  test("the \"pip\" switch off: the section goes (a patch) while the flag stays; on again: it comes back", async () => {
+    const c: any = await A.createSession(plain, plainWs);
+    await send(c, "[via PiP] hello", { input: PIP_ENTRY });
+    try {
+      pipOn = false;
+      await turn(plain, c, "second");
+    } finally { pipOn = true; }
+    await turn(plain, c, "third");
+    // the system messages are cumulative: the first, the switch's patch removing it, then all re-added in order
+    const withNote = ["", [base(), ["pip_relay", PIP_RELAY], here()]];
+    expect(lastSystem(c)).toEqual([withNote, ["", [["pip_relay", null]]], ["", [["preamble", null], ["cwd", null]]], withNote]);
+    expect((await plain.harness.snapshot(A.SessionMeta, c.id, ctx)).pipRelayed).toBe(true);
   });
 });
 

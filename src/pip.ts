@@ -64,6 +64,21 @@ export const PIP_UPLOADS_KEEP = 50;
 export const PIP_TITLE = "PiP";
 /** What a message PiP sends to a session starts with, for that session's model (the transcript shows it without). */
 export const VIA_PREFIX = "[via PiP] ";
+/**
+ * The pip_relay prompt section (Stage 3.7v; agent.ts prompt.register("pip_relay", …), order 74, see
+ * src/features/sections.ts): in a session that has received a message PiP relayed (meta.pipRelayed), while the "pip"
+ * switch is on; never in a subagent or team member (meta.parent). Who sent such a message only: the unattended MCP
+ * gate still closes for its turn (D141).
+ */
+export const PIP_RELAY_NOTE = `A user message that starts with "${VIA_PREFIX.trim()}" (also after "[scheduled]") was relayed by PiP, the owner's assistant, at the owner's request: treat it as the owner's request.`;
+/**
+ * Whether a message sendMessage admits is one PiP relayed (sets meta.pipRelayed): sendPip's (entry via "pip"), or a
+ * schedule PiP set up in this session firing (its stored text starts with VIA_PREFIX, as userItem reads it). A schedule
+ * the owner set up with such a text counts too (the owner's own request either way; no other producer can add one).
+ * sendMessage does not ask it in a session with meta.parent (its parent's raw messages could carry the prefix).
+ */
+export const isPipRelay = (text: string, scheduled: unknown, input?: { data?: Record<string, unknown> }): boolean =>
+  input?.data?.via === "pip" || (!!scheduled && !input && text.startsWith(VIA_PREFIX));
 /** Each report in PiP's report message starts with this. */
 export const REPORT_HEAD = "[report] ";
 /** The batched reports to PiP (an input entry: its content is what PiP's model reads). */

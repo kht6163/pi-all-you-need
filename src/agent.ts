@@ -29,7 +29,7 @@ import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, reg
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
-import { createPip, PIP_EXTENSION, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
+import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
@@ -108,6 +108,11 @@ export const context = BACKGROUND_CONTEXT;
 //   its sendMessage opens the gate once admitted, unless one of the pending messages is still queued). While set, only
 //   MCP servers with `unattended` on run (the tool guard mcp_turn; a subagent or team member also follows its parent's).
 //   A fork starts without it. Absent: a person's turns.
+// - pipRelayed: the session has been sent a message PiP relayed (Stage 3.7v; src/pip.ts isPipRelay: sendPip's, or a
+//   schedule whose text starts with "[via PiP] " firing, PiP's or the owner's; set in sendMessage's meta commit once
+//   admitted, before its turn; never in a session with meta.parent, whose parent's raw messages could carry the prefix): the pip_relay section
+//   says what "[via PiP] " means while the "pip" switch is on. Never cleared; a fork or a resend that keeps history
+//   copies it (branchSession: the copied transcript may hold such messages). Absent: no PiP message yet (no section, the prompt bytes stay).
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 /**
  * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
@@ -115,7 +120,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -815,6 +820,12 @@ export async function openAgent(opts: AgentOptions) {
     meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION),
     ...(opts.now ? { now: opts.now } : {}), // the harness clock (PIAYN_CLOCK_OFFSET_MS in tests): caps, looks, follows
   }) : undefined;
+  // what a "[via PiP] " message is (Stage 3.7v, user decision of 2026-10-23: the owner's request through PiP), in a
+  // session PiP has sent one (meta.pipRelayed, never PiP's own) while the "pip" switch is on; none: the bytes stay.
+  // Never in a subagent or team member (meta.parent, kept even once the link ended): its parent's messages arrive as
+  // the parent model's raw text, which could start with "[via PiP] " and pass for the owner's request.
+  // The unattended MCP gate is unchanged: such a turn still runs only `unattended` servers (D141).
+  prompt.register("pip_relay", { order: 74, render: async (input: any) => { if (!ext.isEnabled(PIP_EXTENSION)) return undefined; const m: any = await sectionMeta(input); return m?.pipRelayed === true && !m.pip && !m.parent ? PIP_RELAY_NOTE : undefined; } });
   // ---- MCP servers' tools (Stage 3.7f, D140; src/mcp/tools.ts, docs/mcp-design.md §5) ----
   /**
    * A call's unattended gates (Stage 3.7g): its session's own and its parent's (one level; not once the link ended, nor
@@ -1544,6 +1555,10 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
       // runs before the submit below), so its turn never runs ahead of the gate; one the cap above refused sets nothing
       if (stillQueued) openMcpGate(m, stillQueued);
       else noteMcpOrigin(m, requestId, input);
+      // a message PiP relayed (Stage 3.7v): the pip_relay section from this turn on (who sent it; the gate is as above).
+      // Not in a linked session (meta.parent): its parent's raw messages could carry the prefix, and a fork, which
+      // drops the link but copies the flag, would read them as the owner's
+      if (!m.parent && isPipRelay(text, scheduled, input)) m.pipRelayed = true;
       return false;
     }, context);
     if (full) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
@@ -2261,6 +2276,7 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
       ...(o.model ? { modelSet: true, ownModel: { ...model.model!, thinkingLevel: o.model.thinkingLevel } }
         : { ...(meta.modelSet ? { modelSet: true } : {}), ...(meta.ownModel ? { ownModel: structuredClone(meta.ownModel) } : {}) }),
       ...(at !== undefined && Array.isArray(meta.stoppedTasks) && meta.stoppedTasks.length ? { stoppedTasks: [...meta.stoppedTasks] } : {}),
+      ...(at !== undefined && meta.pipRelayed === true ? { pipRelayed: true } : {}), // (its history may hold PiP's messages, Stage 3.7v)
     });
     if (o.requestId !== undefined) {
       const sm = await tx.doc(SessionMeta, src.id);

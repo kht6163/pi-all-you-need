@@ -16,7 +16,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { ago, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_TOOL_EXT, quoted, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
+import { ago, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -333,6 +333,9 @@ describe("over HTTP (stub server)", () => {
     expect(answers(ps).at(-1)).toStartWith(`stub reply: ${REPORT_HEAD}`);
     // a report is no message of the owner's: not offered for a resend
     expect((await c.post(`/api/sessions/${pip}/resend`, { entryId: rep.entryId })).j.code).not.toBe(undefined);
+    // Stage 3.7v: the session PiP sent a message has the pip_relay section from then on (a person's message reads it)
+    await send(a, "STUB_SECTION:pip_relay");
+    expect(answers(await until(a, (s) => !s.busy && answers(s).length === 3 && s)).at(-1)).toBe(`pip_relay=${PIP_RELAY_NOTE}`);
   }, 30_000);
 
   test("two sends whose answers end together: ONE report message with both", async () => {
@@ -570,6 +573,10 @@ describe("a second server: a restart, the caps", () => {
     // the look check runs before the cap take (the follow and two schedules spent all 3 actions): "Check" means the look expired
     const late = await call("session_send", { session: u, message: "x", report: false }, c2, p2);
     expect([late.status, late.output]).toEqual(["error", expect.stringMatching(/^Check “/)]);
+    // Stage 3.7v: the session PiP's schedule fired into has the pip_relay section; u (only read by PiP) has none
+    await Promise.all([send(t, "STUB_SECTION:pip_relay", c2), send(u, "STUB_SECTION:pip_relay", c2)]);
+    const said = (id: string) => until(id, (s) => !s.busy && answers(s).at(-1)?.startsWith("pip_relay=") && answers(s).at(-1), 15_000, c2);
+    expect(await Promise.all([said(t), said(u)])).toEqual([`pip_relay=${PIP_RELAY_NOTE}`, "pip_relay=(none)"]);
   }, 90_000);
 
   test("the caps (a failed start and a full follow do not count) and looks are kept in PipDoc: a restart keeps them; a deleted PiP's successor starts afresh", async () => {
