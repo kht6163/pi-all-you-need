@@ -13,15 +13,17 @@
 // closed while it ran; GET and event: mcp) reads "reconnects on next use", a docker image no registry served says it must
 // be pullable from a registry (mcp_install_failed {pull}). Browser-less; tests/e2e.d/mcp.ts adds,
 // approves, edits and deletes a server in a real page, tests a running one, calls its tool and installs a pinned package.
+// Stage 3.7s: the fake DOM runs app.js's own uiSeg / uiCheck / uiInput (the shared form controls, moved from this fragment)
+// with the fragment; a change in flight (mcpBusy) disables every control they draw.
 // Run: bun test tests/ui-mcp.test.ts
 import { describe, expect, test } from "bun:test";
 import { MCP_ERRORS, MCP_LIMIT_RANGES } from "../src/mcp/types.ts";
 import { NPM_EXACT, PEP440_EXACT } from "../src/mcp/config.ts";
-import { I18N_LOCALES } from "../src/static.ts";
+import { fragmentFiles, I18N_LOCALES } from "../src/static.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, cssSource, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -484,11 +486,48 @@ describe("index.html, CSS and the registrations", () => {
     const sse = sseRegs(app).filter((r) => /^onMcp/.test(r.fn)).map((r) => [r.event, r.fn, r.stream, r.order]);
     expect(sse).toEqual([["mcp", "onMcpEvent", "both", 77], ["extensions", "onMcpSwitch", "both", 87], ["open", "onMcpStreamOpen", "both", 97]]);
     expect(overlayRegs(app).find((r) => r.name === "mcp-listbox")?.closeOn).toEqual({ login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });
-    for (const s of [".tool summary .smc-tc{ font-size:11px;", ".menu.smc-listbox{ position:absolute;", ".smc-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
+    for (const s of [".tool summary .smc-tc{ font-size:11px;", ".menu.smc-listbox{ position:absolute;", ".ui-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
   });
 });
 
-// ---- app.d/mcp.js on a fake DOM: the fragment's own text run with stubs for what app.js gives it
+describe("the shared form controls (Stage 3.7s)", () => {
+  test("app.js has uiSeg / uiCheck / uiInput, app.d/mcp.js only calls them; their styles are app.css's, none left in mcp.css", () => {
+    const app = appSource(), frag = publicSource("app.d/mcp.js"), mcpCss = publicSource("css.d/mcp.css"), appCss = publicSource("app.css");
+    // public/app.js alone: appSource is the served asset, app.js followed by its app.d fragments (src/static.ts assetBody)
+    const frags = fragmentFiles(join(import.meta.dir, "../public"), "app.js");
+    const base = app.slice(0, app.indexOf(publicSource(frags[0]!)));
+    for (const n of ["uiSeg", "uiCheck", "uiInput"]) {
+      expect([n, base.includes(`\nfunction ${n}(`), frags.filter((f) => publicSource(f).includes(`function ${n}(`))]).toEqual([n, true, []]);
+      expect([n, frag.includes(`function ${n}(`), frag.includes(`${n}(`)]).toEqual([n, false, true]);
+    }
+    expect(frag).not.toMatch(/function mcp(Seg|Check|Input)\(|\bmcp(Seg|Input)\(|\bmcpCheck\(/);
+    expect(app).not.toMatch(/smc-key|smcKey|"smc-(input|check|eye|seg)\b/);
+    expect(mcpCss).not.toMatch(/\.smc-(input|check|eye|seg)\b/);
+    for (const s of [".ui-input{ display:flex;", ".ui-input-mono, .ui-input-mono .ui-input-field{", ".ui-check-box{ flex:none;", ".ui-eye{ flex:none;", "  .ui-eye{ width:44px; height:44px; }", "  .ui-check{ min-height:44px; }"]) expect([s, appCss.includes(s)]).toEqual([s, true]);
+    expect(fnBody(app, "uiInput")).toContain('t(shown ? "ui.hideValue" : "ui.showValue")');
+  });
+
+  test("every uiSeg / uiCheck / uiInput call in app.d/mcp.js passes mcpBusy (the helpers no longer read it)", () => {
+    const src = publicSource("app.d/mcp.js"), calls: string[] = [];
+    for (const m of src.matchAll(/\bui(Seg|Check|Input)\(/g)) {
+      let depth = 0, i = m.index! + m[0].length - 1, q = "";
+      for (; i < src.length; i++) {
+        const c = src[i];
+        if (q) { if (c === "\\") i++; else if (c === q) q = ""; continue; }
+        if (c === '"' || c === "'" || c === "`") q = c;
+        else if (c === "(") depth++;
+        else if (c === ")" && --depth === 0) break;
+      }
+      calls.push(src.slice(m.index!, i + 1));
+    }
+    expect(calls.length).toBeGreaterThan(30);
+    expect(calls.filter((c) => !/\bmcpBusy\b/.test(c))).toEqual([]);
+  });
+});
+
+// ---- app.d/mcp.js on a fake DOM: the fragment's own text run with stubs for what app.js gives it, and app.js's own
+// form controls (uiSeg / uiCheck / uiInput, Stage 3.7s) run as they are
+const CONTROLS = ["uiSeg", "uiCheck", "uiInput"].map((n) => `${fnBody(appSource(), n)}\n}\n`).join("");
 type Harness = Record<string, any>;
 function harness(answer: (path: string, opts?: { method?: string; body?: string }) => unknown, opts: { page?: string; tab?: string } = {}): Harness {
   const els = new Map<string, any>();
@@ -520,7 +559,7 @@ function harness(answer: (path: string, opts?: { method?: string; body?: string 
   };
   const keys = Object.keys(env);
   const src = publicSource("app.d/mcp.js");
-  return new Function(...keys, `${src}
+  return new Function(...keys, `${CONTROLS}${src}
 return { renderMcp, mcpCard, mcpToolCard, loadMcp, onMcpEvent, onMcpStreamOpen, onMcpSwitch, mcpApprove, mcpToolRow, mcpToolFilter, mcpLogDetails, mcpEditForm, mcpStartEdit, mcpSaveEdit, mcpAddOpen, mcpAddParse, mcpAddSubmit, mcpRevoke, mcpAck, calls, confirms, $,
   mcpAddClose, mcpSetScope, mcpFindLatest, get mcpMsg() { return mcpMsg; },
   set mcpScope(v) { mcpScope = v; },
@@ -594,7 +633,7 @@ describe("app.d/mcp.js on a fake DOM", () => {
     await h2.mcpToolFilter(srv2, srv2.tools.list[1], "disabled", true);
     await h2.mcpToolFilter(srv2, srv2.tools.list[1], "readOnly", true);
     expect(h2.calls.filter((c: any) => c.method === "POST").map((c: any) => c.body)).toEqual([{ rev: 3, tools: { disabled: ["gone", "x*", "b"] } }, { rev: 3, tools: { readOnly: ["x*", "b"] } }]);
-    const boxes = (row: any) => { const out: any[] = []; const walk = (x: any) => { if (x.nodeName === "INPUT") out.push(x); for (const c of x.childNodes || []) walk(c); }; walk(row); return out.map((x) => [x.dataset.smcKey.split(":")[0], x.checked, x.disabled]); };
+    const boxes = (row: any) => { const out: any[] = []; const walk = (x: any) => { if (x.nodeName === "INPUT") out.push(x); for (const c of x.childNodes || []) walk(c); }; walk(row); return out.map((x) => [x.dataset.uiKey.split(":")[0], x.checked, x.disabled]); };
     expect(boxes(h2.mcpToolRow(srv2, srv2.tools.list[0]))).toEqual([["ro", true, true], ["use", false, true]]);
     expect(boxes(h2.mcpToolRow(srv2, srv2.tools.list[1]))).toEqual([["ro", false, false], ["use", true, false]]);
     withLocale("en", () => {
@@ -625,7 +664,7 @@ describe("app.d/mcp.js on a fake DOM", () => {
     // the "new" badge's acknowledge button posts the exposed name (the route's TOOL_NAME; original names may not fit it)
     const row = h.mcpToolRow(srv, srv.tools.list[2]);
     const btns: any[] = [];
-    const walk = (x: any) => { if (x.nodeName === "BUTTON" && x.dataset?.smcKey?.startsWith("ack:")) btns.push(x); for (const c of x.childNodes || []) walk(c); };
+    const walk = (x: any) => { if (x.nodeName === "BUTTON" && x.dataset?.uiKey?.startsWith("ack:")) btns.push(x); for (const c of x.childNodes || []) walk(c); };
     walk(row);
     btns[0].onclick();
     await flush();
@@ -683,7 +722,7 @@ describe("app.d/mcp.js on a fake DOM", () => {
       walk(h.$("smc-list"));
       const card = all.find((x) => x.dataset?.mcpId === ID);
       const ap = all.find((x) => /\bsmc-ap\b/.test(x.className || ""));
-      expect([ap.dataset.state, ap.textContent.includes(I18N.t("mcp.ap.again")), "attn" in card.dataset, all.some((x) => x.dataset?.smcKey === `approve:${ID}`)]).toEqual(["needed", true, true, true]);
+      expect([ap.dataset.state, ap.textContent.includes(I18N.t("mcp.ap.again")), "attn" in card.dataset, all.some((x) => x.dataset?.uiKey === `approve:${ID}`)]).toEqual(["needed", true, true, true]);
     });
     expect(appSource()).not.toContain("mcpSeenApproved"); // no page-local memory of approvals: a reload says the same
   });
@@ -802,6 +841,33 @@ describe("app.d/mcp.js on a fake DOM", () => {
     });
   });
 
+  test("a change in flight (mcpBusy) disables every control the shared helpers draw, in a card, its edit form and the add card", async () => {
+    const s = view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } });
+    const h = harness(() => list([s]));
+    await h.loadMcp();
+    h.mcpOpen.add(ID);
+    h.mcpStartEdit(h.mcpData.servers[0]);
+    h.mcpAddOpen();
+    const controls = () => {
+      const out: any[] = [];
+      const walk = (x: any) => { if (x.dataset?.uiKey && ["INPUT", "BUTTON"].includes(x.nodeName)) out.push(x); for (const c of x.childNodes || []) walk(c); };
+      walk(h.$("smc-list"));
+      walk(h.$("smc-add"));
+      return out;
+    };
+    h.mcpBusy = true;
+    h.renderMcp();
+    const busy = controls();
+    // a segment's radios, checkboxes, text and password inputs (and the fragment's own buttons) are all there, all disabled
+    expect([...new Set(busy.map((x) => x.className.split(" ")[0]).filter((c) => ["seg-btn", "ui-check-input", "ui-input-field"].includes(c)))].sort()).toEqual(["seg-btn", "ui-check-input", "ui-input-field"]);
+    expect(busy.some((x) => x.className === "ui-input-field" && x.type === "password")).toBe(true);
+    expect(busy.filter((x) => !x.disabled).map((x) => x.dataset.uiKey)).toEqual([]);
+    h.mcpBusy = false;
+    h.renderMcp();
+    const idle = controls();
+    expect(["e:name", "e:mask:true", "a:mode:direct"].map((k) => idle.find((x) => x.dataset.uiKey === k)?.disabled)).toEqual([false, false, false]);
+  });
+
   test("a docker server's card has no \"check for updates\" (no registry lookup for images); npm's has", async () => {
     const ok = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } };
     const npm = view({ ...ok, launch: { ...view().launch, kind: "npm", package: "@x/y", version: "1.0.0" }, install: { ...view().install, state: "installed", version: "1.0.0" } });
@@ -809,7 +875,7 @@ describe("app.d/mcp.js on a fake DOM", () => {
     const h = harness(() => list([npm, docker]));
     await h.loadMcp();
     const keys: string[] = [];
-    const walk = (x: any) => { if (x.dataset?.smcKey) keys.push(x.dataset.smcKey); for (const c of x.childNodes || []) walk(c); };
+    const walk = (x: any) => { if (x.dataset?.uiKey) keys.push(x.dataset.uiKey); for (const c of x.childNodes || []) walk(c); };
     walk(h.$("smc-list"));
     expect(keys).toContain(`check:${ID}`);
     expect(keys).not.toContain("check:mzzzzzzzzzz");
@@ -845,8 +911,8 @@ describe("app.d/mcp.js on a fake DOM", () => {
   // ---- Stage 3.7r: the live check's UI findings
   /** Every element under `n` (depth first). */
   const all = (n: any): any[] => { const out: any[] = []; const walk = (x: any) => { out.push(x); for (const c of x.childNodes || []) walk(c); }; walk(n); return out; };
-  const keyed = (n: any, key: string) => all(n).find((x) => x.dataset?.smcKey === key);
-  const keysOf = (n: any) => all(n).map((x) => x.dataset?.smcKey).filter(Boolean);
+  const keyed = (n: any, key: string) => all(n).find((x) => x.dataset?.uiKey === key);
+  const keysOf = (n: any) => all(n).map((x) => x.dataset?.uiKey).filter(Boolean);
   const fail = (code: string, params?: Record<string, unknown>) => { throw Object.assign(new Error(code), { code, ...(params ? { params } : {}) }); };
   const ready = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } };
 
@@ -934,16 +1000,16 @@ describe("app.d/mcp.js on a fake DOM", () => {
       const nameIn = keyed(add, "a:0:name"), verIn = keyed(add, "a:0:version");
       const hintOf = (inp: any) => { let f = inp.parentNode; while (f && !/\bsmc-field\b/.test(f.className)) f = f.parentNode; return all(f).find((x) => x.nodeName === "P"); };
       const boxOf = (inp: any) => inp.parentNode;
-      expect([hintOf(nameIn).textContent, hintOf(verIn).textContent, /smc-input-warn/.test(boxOf(verIn).className)]).toEqual([I18N.t("mcp.nameHint", { name: "playwright" }), I18N.t("mcp.versionNeeded"), true]);
+      expect([hintOf(nameIn).textContent, hintOf(verIn).textContent, /ui-input-warn/.test(boxOf(verIn).className)]).toEqual([I18N.t("mcp.nameHint", { name: "playwright" }), I18N.t("mcp.versionNeeded"), true]);
       nameIn.value = "taken";
       nameIn.oninput();
-      expect([hintOf(nameIn).textContent, hintOf(nameIn).className, /smc-input-warn/.test(boxOf(nameIn).className)]).toEqual([I18N.t("mcp.nameTaken"), "field-hint smc-hint-warn", true]);
+      expect([hintOf(nameIn).textContent, hintOf(nameIn).className, /ui-input-warn/.test(boxOf(nameIn).className)]).toEqual([I18N.t("mcp.nameTaken"), "field-hint smc-hint-warn", true]);
       nameIn.value = "pw-x";
       nameIn.oninput();
-      expect([hintOf(nameIn).textContent, /smc-input-warn/.test(boxOf(nameIn).className)]).toEqual([I18N.t("mcp.nameHint", { name: "pw_x" }), false]);
+      expect([hintOf(nameIn).textContent, /ui-input-warn/.test(boxOf(nameIn).className)]).toEqual([I18N.t("mcp.nameHint", { name: "pw_x" }), false]);
       verIn.value = "0.0.82";
       verIn.oninput();
-      expect([hintOf(verIn).textContent, /smc-input-warn/.test(boxOf(verIn).className)]).toEqual([I18N.t("mcp.versionHint"), false]);
+      expect([hintOf(verIn).textContent, /ui-input-warn/.test(boxOf(verIn).className)]).toEqual([I18N.t("mcp.versionHint"), false]);
     });
     keyed(h.$("smc-add"), "a:0:latest").onclick();
     await flush();
@@ -1043,7 +1109,7 @@ describe("app.d/mcp.js on a fake DOM", () => {
     expect(h.calls.at(-1).path).toBe("openExtension:mcp");
     expect(publicSource("app.d/extensions.js")).toContain("function openExtension(id) {");
     const css = cssSource();
-    for (const rule of [".tool summary .smc-tc-b{ flex:none; white-space:pre; }", "#st-mcp .smc-seg .seg-btn{ min-height:44px; }", "max-width:min(440px, calc(100vw - 32px))", ".smc-option-hint{ flex:0 100 auto; min-width:0;"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
+    for (const rule of [".tool summary .smc-tc-b{ flex:none; white-space:pre; }", "#st-mcp .ui-seg .seg-btn{ min-height:44px; }", "max-width:min(440px, calc(100vw - 32px))", ".smc-option-hint{ flex:0 100 auto; min-width:0;"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     expect(between(css, ".menu.smc-listbox{", "}")).not.toContain("right:0");
   });
 });

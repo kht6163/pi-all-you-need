@@ -1262,3 +1262,37 @@ code[data-path]:focus-visible{ outline:2px solid var(--accent); outline-offset:1
 .about-list dt{ color:var(--fg-muted); }
 .about-list dd{ margin:0; font-family:var(--font-mono); overflow-wrap:anywhere; }
 .about-list dd.muted{ font-family:inherit; color:var(--fg-muted); }
+
+/* ---- form controls (public/app.js uiSeg / uiCheck / uiInput; user rule 2026-10-22: no native select, no
+   native-looking checkbox, no plain input). Moved from css.d/mcp.css in Stage 3.7s, unchanged; the segment is .seg /
+   .st-seg's look (.ui-seg only names it). The input: the app's .input look with an icon inside, a show / hide button
+   (.ui-eye), a warning border, a monospace variant. */
+.ui-input{ display:flex; align-items:center; min-width:0; height:40px; border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); color:var(--fg); }
+.ui-input:focus-within{ outline:3px solid var(--ring); outline-offset:0; border-color:var(--accent); }
+.ui-input-warn{ border-color:var(--warning); }
+.ui-input:has(> [aria-invalid=true]){ border-color:var(--danger); } /* (Stage 3.7r) uiInput({ invalid }) */
+.ui-input-mono, .ui-input-mono .ui-input-field{ font-family:var(--font-mono); font-size:13px; }
+.ui-input-icon{ flex:none; width:16px; height:16px; margin-left:12px; color:var(--fg-muted); }
+.ui-input-field{ flex:1; min-width:0; height:100%; padding:0 12px; border:0; outline:0; background:transparent; color:var(--fg); font:15px var(--font-sans); }
+.ui-input-icon + .ui-input-field{ padding-left:10px; }
+.ui-input-field:disabled{ opacity:.6; }
+.ui-input-field::placeholder{ color:var(--fg-subtle); }
+.ui-eye{ flex:none; margin-right:2px; }
+/* the checkbox: an 18px box over a visually hidden input */
+.ui-check{ position:relative; display:inline-flex; align-items:center; gap:var(--s-2); min-height:32px; font-size:13px; cursor:pointer; }
+.ui-check-input{ position:absolute; width:1px; height:1px; opacity:0; margin:0; }
+.ui-check-box{ flex:none; display:grid; place-items:center; width:18px; height:18px; box-sizing:border-box; border:1px solid var(--border-strong); border-radius:5px; background:var(--surface); }
+.ui-check-mark{ width:13px; height:13px; color:var(--bg); visibility:hidden; stroke-width:3; }
+.ui-check-input:checked + .ui-check-box{ background:var(--accent); border-color:var(--accent); }
+.ui-check-input:checked + .ui-check-box .ui-check-mark{ visibility:visible; }
+.ui-check-input:focus-visible + .ui-check-box{ outline:2px solid var(--ring); outline-offset:2px; }
+/* (3.7k) a disabled box dims the box and its label, never the hint that says why it is disabled */
+.ui-check-input:disabled + .ui-check-box, .ui-check-input:disabled ~ .ui-check-text .ui-check-label{ opacity:.5; }
+.ui-check:has(.ui-check-input:disabled){ cursor:default; }
+.ui-check-text{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+.ui-check-label{ font-size:14px; }
+/* touch: 44px targets */
+@media (hover: none), (pointer: coarse){
+  .ui-eye{ width:44px; height:44px; }
+  .ui-check{ min-height:44px; }
+}

@@ -96,11 +96,11 @@ export default [
       await page.eval(`document.getElementById("smc-add-btn").click()`);
       await page.until(`!!document.getElementById("smc-paste") && document.activeElement === document.getElementById("smc-paste")`, "the add card, the paste box focused");
       await type("#smc-paste", `API_TOKEN=${secret} ${fixture} --name e2e`);
-      await page.eval(`${q('[data-smc-key="a:parse"]')}.click()`);
+      await page.eval(`${q('[data-ui-key="a:parse"]')}.click()`);
       await page.until(`!!document.querySelector("#smc-add .smc-cand")`, "the parsed server");
-      expect(await page.eval(`[document.getElementById("smc-paste").value.includes(${JSON.stringify(secret)}), ${q('[data-smc-key="a:0:env:API_TOKEN"]')}.value === ${JSON.stringify(secret)}, ${q('[data-smc-key="a:0:env:API_TOKEN"]')}.type]`)).toEqual([false, true, "password"]);
-      await type('[data-smc-key="a:0:name"]', "e2e");
-      await page.eval(`${q('[data-smc-key="a:ok"]')}.click()`);
+      expect(await page.eval(`[document.getElementById("smc-paste").value.includes(${JSON.stringify(secret)}), ${q('[data-ui-key="a:0:env:API_TOKEN"]')}.value === ${JSON.stringify(secret)}, ${q('[data-ui-key="a:0:env:API_TOKEN"]')}.type]`)).toEqual([false, true, "password"]);
+      await type('[data-ui-key="a:0:name"]', "e2e");
+      await page.eval(`${q('[data-ui-key="a:ok"]')}.click()`);
       await page.until(`document.getElementById("smc-add").hidden && document.querySelectorAll("#smc-list .smc-card").length === 1 && ${q("#smc-list .smc-name")}.textContent === "e2e"`, "the new card");
       const id = await page.eval<string>(`${q("#smc-list .smc-card")}.dataset.mcpId`);
       const card = `document.querySelector('#smc-list [data-mcp-id="${id}"]')`;
@@ -110,25 +110,25 @@ export default [
       const hash12 = await page.eval<string>(`${card}.querySelector(".smc-hash").textContent`);
       expect(hash12).toMatch(/^[0-9a-f]{12}$/);
       // approve in the confirm dialog (both auth modes alike; this server runs auth off)
-      await page.eval(`${q(`[data-smc-key="approve:${id}"]`)}.click()`);
+      await page.eval(`${q(`[data-ui-key="approve:${id}"]`)}.click()`);
       await page.until(`!document.getElementById("confirm").hidden && document.getElementById("cf-body").children.length > 10`, "the approve dialog");
       const body = await page.eval<string>(`document.getElementById("cf-body").textContent`);
       for (const s of [fixture, "--name", "e2e", "API_TOKEN", hash12]) expect([s, body.includes(s)]).toEqual([s, true]);
       expect(await page.eval(`document.getElementById("cf-body").lastElementChild.textContent`)).toBe(hash12);
       expect(await page.eval(`document.getElementById("confirm").outerHTML.includes(${JSON.stringify(secret)})`)).toBe(false);
       await page.eval(`document.getElementById("cf-ok").click()`);
-      await page.until(`!!${card} && ${card}.querySelector(".smc-ap").dataset.state === "approved" && !!${card}.querySelector('[data-smc-key="on:${id}:true"][aria-checked="true"]')`, "approved and on");
+      await page.until(`!!${card} && ${card}.querySelector(".smc-ap").dataset.state === "approved" && !!${card}.querySelector('[data-ui-key="on:${id}:true"][aria-checked="true"]')`, "approved and on");
       // an argument edited: approve again
-      await page.eval(`${q(`[data-smc-key="edit:${id}"]`)}.click()`);
-      await page.until(`!!document.querySelector(".smc-editing") && document.activeElement === ${q('[data-smc-key="e:name"]')}`, "the edit form, its name focused");
+      await page.eval(`${q(`[data-ui-key="edit:${id}"]`)}.click()`);
+      await page.until(`!!document.querySelector(".smc-editing") && document.activeElement === ${q('[data-ui-key="e:name"]')}`, "the edit form, its name focused");
       expect(await page.eval(`document.getElementById("smc-reapprove").hidden`)).toBe(true);
-      await type('[data-smc-key="e:line"]', `${fixture} --name e2e-two`);
+      await type('[data-ui-key="e:line"]', `${fixture} --name e2e-two`);
       expect(await page.eval(`document.getElementById("smc-reapprove").hidden`)).toBe(false);
-      await page.eval(`${q('[data-smc-key="e:save"]')}.click()`);
+      await page.eval(`${q('[data-ui-key="e:save"]')}.click()`);
       await page.until(`!document.querySelector(".smc-editing") && ${card}.querySelector(".smc-ap").dataset.state === "needed" && ${card}.textContent.includes(PiaynI18n.t("mcp.ap.again"))`, "changed: approve again");
       // the project view (the listbox by keyboard): off in this project, then on again
       const pid = await page.eval<string>(`projects[0].id`);
-      await page.eval(`${q('[data-smc-key="scope"]')}.click()`);
+      await page.eval(`${q('[data-ui-key="scope"]')}.click()`);
       await page.until(`!!document.querySelector(".smc-listbox") && document.activeElement.getAttribute("role") === "option" && document.activeElement.getAttribute("aria-selected") === "true"`, "the view listbox, the chosen view focused");
       // (Stage 3.7r) every option's name whole (the folder's path gives way first), the popup within the window
       expect(await page.eval(`(() => { const lb = document.querySelector(".smc-listbox"), r = lb.getBoundingClientRect();
@@ -136,29 +136,29 @@ export default [
       await page.key("ArrowDown", "ArrowDown", 40);
       expect(await page.eval(`document.activeElement.dataset.value`)).toBe(pid);
       await page.key("Enter", "Enter", 13);
-      await page.until(`!document.querySelector(".smc-listbox") && document.activeElement === ${q('[data-smc-key="scope"]')} && !!document.querySelector('.smc-grow[data-mcp-id="${id}"]')`, "the project's view, the focus back on the trigger");
-      await page.eval(`${q(`[data-smc-key="here:${id}:false"]`)}.click()`);
-      await page.until(`!!document.querySelector('[data-smc-key="here:${id}:false"][aria-checked="true"]')`, "off in this project");
+      await page.until(`!document.querySelector(".smc-listbox") && document.activeElement === ${q('[data-ui-key="scope"]')} && !!document.querySelector('.smc-grow[data-mcp-id="${id}"]')`, "the project's view, the focus back on the trigger");
+      await page.eval(`${q(`[data-ui-key="here:${id}:false"]`)}.click()`);
+      await page.until(`!!document.querySelector('[data-ui-key="here:${id}:false"][aria-checked="true"]')`, "off in this project");
       expect((await get(`/api/mcp?project=${pid}`)).servers.find((s: any) => s.id === id).projectsOff).toEqual([pid]);
-      await page.eval(`${q(`[data-smc-key="here:${id}:true"]`)}.click()`);
-      await page.until(`!!document.querySelector('[data-smc-key="here:${id}:true"][aria-checked="true"]')`, "on in this project again");
+      await page.eval(`${q(`[data-ui-key="here:${id}:true"]`)}.click()`);
+      await page.until(`!!document.querySelector('[data-ui-key="here:${id}:true"][aria-checked="true"]')`, "on in this project again");
       expect((await get(`/api/mcp?project=${pid}`)).servers.find((s: any) => s.id === id).projectsOff).toEqual([]);
       // back to the global view (pointer this time), edit the name with the secret's field left empty: the secret stays
-      await page.eval(`${q('[data-smc-key="scope"]')}.click()`);
+      await page.eval(`${q('[data-ui-key="scope"]')}.click()`);
       await page.until(`!!document.querySelector('.smc-listbox [data-value=""]')`, "the listbox again");
       await page.eval(`${q('.smc-listbox [data-value=""]')}.click()`);
       await page.until(`!!${card} && !document.querySelector(".smc-grow")`, "the global view");
-      await page.eval(`${q(`[data-smc-key="edit:${id}"]`)}.click()`);
+      await page.eval(`${q(`[data-ui-key="edit:${id}"]`)}.click()`);
       await page.until(`!!document.querySelector(".smc-editing")`, "the edit form again");
-      expect(await page.eval(`[${q('[data-smc-key="e:env:0:value"]')}.value, ${q('[data-smc-key="e:env:0:value"]')}.type]`)).toEqual(["", "password"]);
-      await type('[data-smc-key="e:name"]', "e2e-b");
-      await page.eval(`${q('[data-smc-key="e:save"]')}.click()`);
+      expect(await page.eval(`[${q('[data-ui-key="e:env:0:value"]')}.value, ${q('[data-ui-key="e:env:0:value"]')}.type]`)).toEqual(["", "password"]);
+      await type('[data-ui-key="e:name"]', "e2e-b");
+      await page.eval(`${q('[data-ui-key="e:save"]')}.click()`);
       await page.until(`!document.querySelector(".smc-editing") && ${card}.querySelector(".smc-name").textContent === "e2e-b"`, "renamed");
       expect((await get("/api/mcp")).servers.find((s: any) => s.id === id).secrets.env).toEqual([{ name: "API_TOKEN", set: true, short: false }]);
       // delete (confirmed): the list is empty again
-      await page.eval(`${q(`[data-smc-key="more:${id}"]`)}.click()`);
-      await page.until(`!!${q(`[data-smc-key="delete:${id}"]`)}`, "the card's ⋯ part");
-      await page.eval(`${q(`[data-smc-key="delete:${id}"]`)}.click()`);
+      await page.eval(`${q(`[data-ui-key="more:${id}"]`)}.click()`);
+      await page.until(`!!${q(`[data-ui-key="delete:${id}"]`)}`, "the card's ⋯ part");
+      await page.eval(`${q(`[data-ui-key="delete:${id}"]`)}.click()`);
       await page.until(`!document.getElementById("confirm").hidden`, "the delete confirmation");
       await page.eval(`document.getElementById("cf-ok").click()`);
       await page.until(`!!document.querySelector("#smc-list .smc-empty")`, "no server");
@@ -202,7 +202,7 @@ export default [
       await headMenu(page);
       await page.eval(`document.querySelector('#project-head-menu [data-act="mcp"]').click()`);
       await page.until(`!document.getElementById("settings").hidden && location.hash === "#settings/mcp" && !!document.querySelector("#smc-title .smc-title-proj") && !!document.querySelector("#smc-list .smc-empty")`, "MCP from the project header: the project's view");
-      await page.eval(`${q('[data-smc-key="scope"]')}.click()`);
+      await page.eval(`${q('[data-ui-key="scope"]')}.click()`);
       await page.until(`!!document.querySelector('.smc-listbox [data-value=""]')`, "the listbox");
       await page.eval(`${q('.smc-listbox [data-value=""]')}.click()`);
       await page.until(`!document.querySelector("#smc-title .smc-title-proj")`, "the global view again");
@@ -231,11 +231,11 @@ export default [
         await openTab(ctx, id);
         const card = cardOf(id);
         // on, then Test: it starts the server and lists its tools (the ⋯ part's tools)
-        await page.eval(`${q(`[data-smc-key="on:${id}:true"]`)}.click()`);
-        await page.until(`!!${card} && !!${card}.querySelector('[data-smc-key="test:${id}"]:not([disabled])')`, "on: Test offered");
-        await page.eval(`${card}.querySelector('[data-smc-key="test:${id}"]').click()`);
+        await page.eval(`${q(`[data-ui-key="on:${id}:true"]`)}.click()`);
+        await page.until(`!!${card} && !!${card}.querySelector('[data-ui-key="test:${id}"]:not([disabled])')`, "on: Test offered");
+        await page.eval(`${card}.querySelector('[data-ui-key="test:${id}"]').click()`);
         await page.until(`document.getElementById("smc-msg").className.includes("ok") && document.getElementById("smc-msg").textContent !== ""`, "Test passed");
-        await page.eval(`${card}.querySelector('[data-smc-key="more:${id}"]').click()`);
+        await page.eval(`${card}.querySelector('[data-ui-key="more:${id}"]').click()`);
         await page.until(`!!${card}.querySelector(".smc-detail .smc-details")`, "the ⋯ part");
         await page.eval(`${card}.querySelector(".smc-detail .smc-details > summary").click()`);
         await page.until(`[...${card}.querySelectorAll(".smc-tool-name")].some((n) => n.textContent === "${KEY}echo")`, "the tools listed: echo");
@@ -305,9 +305,9 @@ export default [
         await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
         // Stop in the tab
         await openTab(ctx, id);
-        await page.until(`!!${card}.querySelector('[data-smc-key="stop:${id}"]:not([disabled])')`, "Stop offered (running)");
-        await page.eval(`${card}.querySelector('[data-smc-key="stop:${id}"]').click()`);
-        await page.until(`${statusIs("mcp.st.stopped")} && !!${card}.querySelector('[data-smc-key="start:${id}"]')`, "stopped");
+        await page.until(`!!${card}.querySelector('[data-ui-key="stop:${id}"]:not([disabled])')`, "Stop offered (running)");
+        await page.eval(`${card}.querySelector('[data-ui-key="stop:${id}"]').click()`);
+        await page.until(`${statusIs("mcp.st.stopped")} && !!${card}.querySelector('[data-ui-key="start:${id}"]')`, "stopped");
         await closeTab(ctx);
         expect(page.errors).toEqual([]);
       } finally {
@@ -344,13 +344,13 @@ export default [
         const get = async () => (await client(base).get("/api/mcp")).j.servers.find((s: any) => s.id === id);
         /** Install (its confirm dialog), until the card shows the pinned version and offers Test. */
         const install = async (version: string) => {
-          await page.until(`!!${card}.querySelector('[data-smc-key="install:${id}"]:not([disabled])')`, "Install offered");
-          await page.eval(`${card}.querySelector('[data-smc-key="install:${id}"]').click()`);
+          await page.until(`!!${card}.querySelector('[data-ui-key="install:${id}"]:not([disabled])')`, "Install offered");
+          await page.eval(`${card}.querySelector('[data-ui-key="install:${id}"]').click()`);
           await page.until(`!document.getElementById("confirm").hidden`, "the install dialog");
           expect(await page.eval<string>(`document.getElementById("cf-body").textContent`)).toContain(`@piayn-test/fake-mcp@${version}`);
           await page.eval(`document.getElementById("cf-ok").click()`);
           // the job ends (the event: the pseudo-instance goes, the list loads again): pinned, Test offered, no Install
-          await page.until(`!!${card} && (${card}.querySelector(".smc-inst") || {}).textContent?.includes(${JSON.stringify(version)}) && !!${card}.querySelector('[data-smc-key="test:${id}"]') && !${card}.querySelector('[data-smc-key="install:${id}"]')`, `pinned at ${version}`, 30000);
+          await page.until(`!!${card} && (${card}.querySelector(".smc-inst") || {}).textContent?.includes(${JSON.stringify(version)}) && !!${card}.querySelector('[data-ui-key="test:${id}"]') && !${card}.querySelector('[data-ui-key="install:${id}"]')`, `pinned at ${version}`, 30000);
           expect(await get()).toMatchObject({ install: { state: "installed", version }, status: { config: "ok" } });
         };
         await install("0.0.1");
@@ -359,17 +359,17 @@ export default [
         // and the card still leaves "installing" when the job ends (mcpMerge)
         expect((await client(base).post(`/api/mcp/${id}/start`, {})).status).toBe(200);
         // check for updates: the newest, 0.0.2; update to it (⋯) — a new approval is needed
-        await page.eval(`${card}.querySelector('[data-smc-key="check:${id}"]').click()`);
+        await page.eval(`${card}.querySelector('[data-ui-key="check:${id}"]').click()`);
         const latest = await tr(page, "mcp.inst.latest", { version: "0.0.2" });
         await page.until(`document.getElementById("smc-msg").textContent === ${JSON.stringify(latest)} && (${card}.querySelector(".smc-inst") || {}).textContent?.includes(${JSON.stringify(latest)})`, "latest 0.0.2");
         expect(hits).toEqual(["/npm/@piayn-test%2Ffake-mcp/latest"]);
-        await page.eval(`${card}.querySelector('[data-smc-key="more:${id}"]').click()`);
-        await page.until(`!!${card}.querySelector('[data-smc-key="update:${id}"]')`, "Update to 0.0.2 offered");
-        await page.eval(`${card}.querySelector('[data-smc-key="update:${id}"]').click()`);
-        await page.until(`${card}.querySelector(".smc-ap").dataset.state === "needed" && !!${card}.querySelector('[data-smc-key="approve:${id}"]')`, "updated: approve again");
-        await page.eval(`${card}.querySelector('[data-smc-key="more:${id}"]').click()`);
+        await page.eval(`${card}.querySelector('[data-ui-key="more:${id}"]').click()`);
+        await page.until(`!!${card}.querySelector('[data-ui-key="update:${id}"]')`, "Update to 0.0.2 offered");
+        await page.eval(`${card}.querySelector('[data-ui-key="update:${id}"]').click()`);
+        await page.until(`${card}.querySelector(".smc-ap").dataset.state === "needed" && !!${card}.querySelector('[data-ui-key="approve:${id}"]')`, "updated: approve again");
+        await page.eval(`${card}.querySelector('[data-ui-key="more:${id}"]').click()`);
         // approve in the dialog: the package and its new version
-        await page.eval(`${card}.querySelector('[data-smc-key="approve:${id}"]').click()`);
+        await page.eval(`${card}.querySelector('[data-ui-key="approve:${id}"]').click()`);
         await page.until(`!document.getElementById("confirm").hidden && document.getElementById("cf-body").children.length > 10`, "the approve dialog");
         const rows = await page.eval<string[]>(`[...document.getElementById("cf-body").children].map((n) => n.textContent)`);
         expect(rows).toContain("@piayn-test/fake-mcp");

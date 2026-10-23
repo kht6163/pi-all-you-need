@@ -1,8 +1,9 @@
 /* Settings > MCP (Stage 3.7h, D142; public/app.d/mcp.js, the approved mockup boards Main / Project / Detail / Add /
    Approve / Phone): the head (title, the view listbox, Add), the banners, the runtimes, the add card, the server cards
    (state colours from data-tone / data-state / data-kind: no inline style, CSP), the project view's global rows, the
-   custom listbox, checkbox and inputs (user rule 2026-10-22: no native select, no native-looking checkbox, no plain
-   input), the approve dialog's two-column rows inside #confirm, and (Stage 3.7i) the badge on a session's MCP tool card. */
+   custom listbox (user rule 2026-10-22: no native select; the shared checkbox, segment and inputs are app.css's "form
+   controls", Stage 3.7s), the approve dialog's two-column rows inside #confirm, and (Stage 3.7i) the badge on a
+   session's MCP tool card. */
 .smc-col{ gap:var(--s-4); }
 .smc-head{ display:flex; align-items:flex-start; gap:var(--s-3); flex-wrap:wrap; }
 .smc-head-text{ flex:1 1 320px; display:flex; flex-direction:column; gap:var(--s-1); min-width:0; }
@@ -11,7 +12,7 @@
 .smc-lede{ overflow-wrap:anywhere; }
 .smc-add-btn{ flex:none; }
 .smc-spacer{ flex:1; }
-.smc-mono, .smc-mono .smc-input-field{ font-family:var(--font-mono); font-size:13px; }
+.smc-mono{ font-family:var(--font-mono); font-size:13px; }
 #smc-off{ align-items:center; flex-wrap:wrap; }
 .smc-changed{ align-items:center; flex-wrap:wrap; background:var(--danger-soft); color:var(--danger); }
 .smc-changed-text{ flex:1 1 240px; }
@@ -40,36 +41,15 @@
 .smc-listbox [aria-selected=true] .smc-option-label{ font-weight:600; }
 .smc-listbox [aria-selected=true] .smc-option-check{ visibility:visible; }
 
-/* the inputs: the app's .input look, with an icon inside, a show / hide button or a read-only value */
-.smc-input{ display:flex; align-items:center; min-width:0; height:40px; border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); color:var(--fg); }
-.smc-input:focus-within{ outline:3px solid var(--ring); outline-offset:0; border-color:var(--accent); }
-.smc-input-warn{ border-color:var(--warning); }
-.smc-input-icon{ flex:none; width:16px; height:16px; margin-left:12px; color:var(--fg-muted); }
-.smc-input-field{ flex:1; min-width:0; height:100%; padding:0 12px; border:0; outline:0; background:transparent; color:var(--fg); font:15px var(--font-sans); }
-.smc-input-icon + .smc-input-field{ padding-left:10px; }
-.smc-input-field:disabled{ opacity:.6; }
-.smc-input-field::placeholder{ color:var(--fg-subtle); }
-.smc-eye{ flex:none; margin-right:2px; }
+/* a read-only value in the shared input's look (.ui-input, app.css "form controls"): a command or an origin */
 .smc-readonly{ border-color:var(--border); background:var(--surface-2); }
 .smc-ro-text{ flex:1; min-width:0; padding:0 12px 0 10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:500 13px var(--font-mono); }
 
-/* the checkbox: an 18px box over a visually hidden input */
-.smc-check{ position:relative; display:inline-flex; align-items:center; gap:var(--s-2); min-height:32px; font-size:13px; cursor:pointer; }
-.smc-check-input{ position:absolute; width:1px; height:1px; opacity:0; margin:0; }
-.smc-check-box{ flex:none; display:grid; place-items:center; width:18px; height:18px; box-sizing:border-box; border:1px solid var(--border-strong); border-radius:5px; background:var(--surface); }
-.smc-check-mark{ width:13px; height:13px; color:var(--bg); visibility:hidden; stroke-width:3; }
-.smc-check-input:checked + .smc-check-box{ background:var(--accent); border-color:var(--accent); }
-.smc-check-input:checked + .smc-check-box .smc-check-mark{ visibility:visible; }
-.smc-check-input:focus-visible + .smc-check-box{ outline:2px solid var(--ring); outline-offset:2px; }
-/* (3.7k) a disabled box dims the box and its label, never the hint that says why it is disabled */
-.smc-check-input:disabled + .smc-check-box, .smc-check-input:disabled ~ .smc-check-text .smc-check-label{ opacity:.5; }
-.smc-check:has(.smc-check-input:disabled){ cursor:default; }
-.smc-check-text{ display:flex; flex-direction:column; gap:2px; min-width:0; }
-.smc-check-label{ font-size:14px; }
-.smc-tool .smc-check-label, .smc-row .smc-check-label{ font-size:13px; }
+/* the shared checkbox (.ui-check, app.css "form controls") in MCP's lists */
+.smc-tool .ui-check-label, .smc-row .ui-check-label{ font-size:13px; }
 .smc-checks{ display:flex; flex-direction:column; border:1px solid var(--border); border-radius:var(--r-md); }
-.smc-checks > .smc-check{ display:flex; padding:10px 12px; }
-.smc-checks > .smc-check + .smc-check{ border-top:1px solid var(--border); }
+.smc-checks > .ui-check{ display:flex; padding:10px 12px; }
+.smc-checks > .ui-check + .ui-check{ border-top:1px solid var(--border); }
 
 /* the runtimes line */
 .smc-runtimes{ display:flex; align-items:center; gap:var(--s-2) var(--s-3); flex-wrap:wrap; font-size:12px; color:var(--fg-muted); }
@@ -156,13 +136,12 @@
 .smc-grid{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px 20px; }
 .smc-field{ min-width:0; }
 .smc-field-wide{ grid-column:1 / -1; }
-.smc-field > .smc-seg{ align-self:flex-start; }
+.smc-field > .ui-seg{ align-self:flex-start; }
 .smc-hint-warn{ color:var(--warning); }
 .smc-hint-error{ color:var(--danger); }
-.smc-input:has(> [aria-invalid=true]){ border-color:var(--danger); }
 /* (Stage 3.7r) an input with a button beside it (the add preview's version and [Find latest version]) */
 .smc-inline{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
-.smc-inline > .smc-input{ flex:1 1 auto; }
+.smc-inline > .ui-input{ flex:1 1 auto; }
 .smc-inline > .btn{ flex:none; white-space:nowrap; }
 .smc-rows{ display:flex; flex-direction:column; gap:var(--s-2); align-items:flex-start; }
 .smc-row{ display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.4fr) auto auto auto; gap:var(--s-2); align-items:center; width:100%; }
@@ -195,20 +174,18 @@
 @media (max-width: 720px){
   .smc-grid, .smc-detail-grid{ grid-template-columns:minmax(0, 1fr); }
   .smc-row{ grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
-  .smc-row > .smc-input:nth-child(2){ grid-column:2; }
+  .smc-row > .ui-input:nth-child(2){ grid-column:2; }
   .smc-pick-wide{ flex:1 1 100%; }
   .smc-head .smc-select{ min-width:0; height:44px; }
   .smc-add-btn{ height:44px; }
 }
 @media (hover: none), (pointer: coarse){
   .smc-card .btn-sm, .smc-add .btn-sm, .smc-actions .btn-sm, #smc-runtimes .btn-sm{ height:44px; }
-  .smc-eye{ width:44px; height:44px; }
   #smc-off .link-btn{ min-height:44px; display:inline-flex; align-items:center; }
   .smc-listbox [role=option]{ min-height:44px; }
-  .smc-check{ min-height:44px; }
   .smc-more{ width:44px; height:44px; }
   .smc-summary{ min-height:44px; box-sizing:border-box; padding:12px 0; line-height:20px; }
-  #st-mcp .smc-seg .seg-btn{ min-height:44px; } /* (Stage 3.7r: app.css's 40px below 900px is the settings tabs' own) */
+  #st-mcp .ui-seg .seg-btn{ min-height:44px; } /* (Stage 3.7r: app.css's 40px below 900px is the settings tabs' own) */
 }
 
 /* a session's MCP tool card (Stage 3.7i, the ToolCard board): the badge after the server's own tool name, an 11px pill;

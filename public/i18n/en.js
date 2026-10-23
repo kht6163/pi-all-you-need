@@ -441,6 +441,11 @@
     "err.no_such_entry": "This session has no such message",
     "err.bad_entry": "Invalid message id",
 
+    // ---- form-controls
+    // the shared form controls (public/app.js uiInput: a secret field's show / hide button)
+    "ui.showValue": "Show the value",
+    "ui.hideValue": "Hide the value",
+
     // ---- goals
     // "done when" goals (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, the goal notes
     "menu.goal": "Done when…",
@@ -880,8 +885,6 @@
     "mcp.addedOff": "{name} added (off).",
     "mcp.addedNOff": "{count, plural, one {Added # server (off).} other {Added # servers (off).}}",
     "mcp.addedSkipped": "{count, plural, one {Added # server. Not added: {skipped}} other {Added # servers. Not added: {skipped}}}",
-    "mcp.showValue": "Show the value",
-    "mcp.hideValue": "Hide the value",
     "err.bad_mcp": "The MCP setting is not valid ({field}).",
     "err.mcp_bad_name": "A name is up to {max} lowercase letters and digits, words joined by one -.",
     "err.mcp_bad_command": "The command cannot be run: give the executable's absolute path.",

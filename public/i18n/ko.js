@@ -463,6 +463,11 @@
     "err.no_such_entry": "이 세션에 그 메시지가 없어요",
     "err.bad_entry": "잘못된 메시지 ID예요",
 
+    // ---- form-controls
+    // the shared form controls (public/app.js uiInput: a secret field's show / hide button)
+    "ui.showValue": "값 보기",
+    "ui.hideValue": "값 숨기기",
+
     // ---- goals
     // 완료 조건 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 완료 조건 알림
     "menu.goal": "완료 조건…",
@@ -902,8 +907,6 @@
     "mcp.addedOff": "{name}을(를) 추가했어요(꺼짐).",
     "mcp.addedNOff": "{count, plural, other {서버 #개를 추가했어요(꺼짐).}}",
     "mcp.addedSkipped": "{count, plural, other {서버 #개를 추가했어요. 추가하지 않음: {skipped}}}",
-    "mcp.showValue": "값 보기",
-    "mcp.hideValue": "값 숨기기",
     "err.bad_mcp": "MCP 설정이 올바르지 않아요({field}).",
     "err.mcp_bad_name": "이름은 영어 소문자·숫자로 {max}자까지, 단어 사이는 - 하나로 써요.",
     "err.mcp_bad_command": "명령을 실행할 수 없어요. 실행 파일의 절대 경로를 적어 주세요.",

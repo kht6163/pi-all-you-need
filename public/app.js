@@ -209,6 +209,80 @@ const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = win
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
 const { planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount } = window.PiaynLib;
 
+// ---- form controls (user rule 2026-10-22: no native select, no native-looking checkbox, no plain input): a radio
+// segment, a checkbox and a text input in the app's look, shared by the settings fragments (first Settings > MCP, Stage
+// 3.7h; moved here in Stage 3.7s for a second user). Each control carries data-ui-key=<key> (the caller's name for it,
+// e.g. to give the focus back after a render); `disabled` is the caller's whole answer (a busy flag included). Styles:
+// the "form controls" block at the end of app.css (.ui-seg, .ui-check*, .ui-input*, .ui-eye).
+/** A radio segment (as Settings > Extensions): [[value, label]], the chosen one checked; a pick calls onPick(value). */
+function uiSeg(key, labelText, choices, value, onPick, disabled) {
+  const seg = el("div", "seg st-seg ui-seg");
+  seg.setAttribute("role", "radiogroup");
+  seg.setAttribute("aria-label", labelText);
+  for (const [v, text] of choices) {
+    const b = el("button", "seg-btn", text);
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.dataset.uiKey = `${key}:${v}`;
+    b.dataset.value = String(v);
+    setRadio(b, v === value);
+    b.disabled = !!disabled;
+    seg.appendChild(b);
+  }
+  radioGroup(seg, (b) => { const v = choices.find(([x]) => String(x) === b.dataset.value); if (v && v[0] !== value) onPick(v[0]); });
+  return seg;
+}
+/** A checkbox: an 18px box drawn by CSS over a visually hidden real input (keyboard and screen readers use the input). */
+function uiCheck(key, labelText, hintText, checked, onChange, disabled) {
+  const lab = el("label", "ui-check");
+  const inp = el("input", "ui-check-input");
+  inp.type = "checkbox";
+  inp.checked = !!checked;
+  inp.disabled = !!disabled;
+  inp.dataset.uiKey = key;
+  const box = el("span", "ui-check-box");
+  box.setAttribute("aria-hidden", "true");
+  box.appendChild(icon("check", "ui-check-mark"));
+  const text = el("span", "ui-check-text");
+  text.appendChild(el("span", "ui-check-label", labelText));
+  if (hintText) text.appendChild(el("span", "field-hint", hintText));
+  lab.append(inp, box, text);
+  inp.onchange = () => onChange(inp.checked);
+  return lab;
+}
+/** A text input in the app's .input look; `secret`: a password field with a show / hide button; `lead`: an icon inside. */
+function uiInput({ key, value, oninput, placeholder, secret, mono, lead, label, warn, disabled, type, min, max, invalid }) {
+  const box = el("div", `ui-input${mono ? " ui-input-mono" : ""}${warn ? " ui-input-warn" : ""}`);
+  if (lead) box.appendChild(icon(lead, "ui-input-icon"));
+  const inp = el("input", "ui-input-field");
+  inp.type = secret ? "password" : type || "text";
+  inp.value = value || "";
+  inp.dataset.uiKey = key;
+  // a secret field is "new-password": a browser ignores "off" on password fields and could fill piayn's own login token
+  // (#token, current-password) into it (as #pv-key)
+  inp.autocomplete = secret ? "new-password" : "off";
+  inp.spellcheck = false;
+  inp.setAttribute("autocapitalize", "off");
+  if (placeholder) inp.placeholder = placeholder;
+  if (label) inp.setAttribute("aria-label", label);
+  // (Stage 3.7r) a number's range (the limits), and a field the last save refused
+  if (min !== undefined) inp.min = String(min);
+  if (max !== undefined) { inp.max = String(max); inp.step = "1"; }
+  if (invalid) inp.setAttribute("aria-invalid", "true");
+  inp.disabled = !!disabled;
+  inp.oninput = () => oninput(inp.value);
+  box.appendChild(inp);
+  if (secret) {
+    const eye = el("button", "icon-btn ui-eye");
+    eye.type = "button";
+    const sync = () => { const shown = inp.type === "text"; eye.replaceChildren(icon(shown ? "eye-off" : "eye")); eye.setAttribute("aria-label", t(shown ? "ui.hideValue" : "ui.showValue")); eye.title = eye.getAttribute("aria-label"); eye.setAttribute("aria-pressed", String(shown)); };
+    eye.onclick = () => { inp.type = inp.type === "password" ? "text" : "password"; sync(); };
+    sync();
+    box.appendChild(eye);
+  }
+  return box;
+}
+
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
 const darkOS = matchMedia("(prefers-color-scheme: dark)");

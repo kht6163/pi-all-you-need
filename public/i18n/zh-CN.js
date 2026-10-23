@@ -442,6 +442,11 @@
     "err.no_such_entry": "此会话中没有该消息",
     "err.bad_entry": "无效的消息 ID",
 
+    // ---- form-controls
+    // the shared form controls (public/app.js uiInput: a secret field's show / hide button)
+    "ui.showValue": "显示值",
+    "ui.hideValue": "隐藏值",
+
     // ---- goals
     // 完成条件 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 完成条件提示
     "menu.goal": "完成条件…",
@@ -881,8 +886,6 @@
     "mcp.addedOff": "已添加 {name}(关闭)。",
     "mcp.addedNOff": "{count, plural, other {已添加 # 个服务器(关闭)。}}",
     "mcp.addedSkipped": "{count, plural, other {已添加 # 个服务器。未添加:{skipped}}}",
-    "mcp.showValue": "显示值",
-    "mcp.hideValue": "隐藏值",
     "err.bad_mcp": "MCP 设置无效({field})。",
     "err.mcp_bad_name": "名称最多 {max} 个小写字母和数字,单词间用一个 - 连接。",
     "err.mcp_bad_command": "无法运行该命令:请写可执行文件的绝对路径。",

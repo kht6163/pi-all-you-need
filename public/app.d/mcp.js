@@ -47,7 +47,8 @@ function setMcpMsg(fn, kind) {
 function mcpSetText(n, text) { if (n.textContent !== text) n.textContent = text; }
 const mcpFailed = (err) => () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("mcp.failed"));
 
-// ---- small controls: a listbox (custom select), a radio segment, a checkbox, an input with an icon or a button
+// ---- small controls: a listbox (custom select) and a button (the segment, checkbox and input are app.js's uiSeg /
+// uiCheck / uiInput, Stage 3.7s; mcpBusy goes in as their `disabled`)
 /**
  * A custom single-choice listbox styled like the model chip / .menu (user rule 2026-10-22: no native select): the
  * trigger (icon, value, muted hint, chevron; aria-haspopup=listbox) opens a .menu of role=option rows, the chosen one
@@ -58,7 +59,7 @@ function mcpSelect({ key, label, name, options, value, onPick, disabled, wide })
   const wrap = el("div", `smc-pick${wide ? " smc-pick-wide" : ""}`);
   const b = el("button", "smc-select");
   b.type = "button";
-  b.dataset.smcKey = key;
+  b.dataset.uiKey = key;
   b.setAttribute("aria-haspopup", "listbox");
   b.setAttribute("aria-expanded", "false");
   const opts = options.filter((o) => o.value !== undefined);
@@ -144,74 +145,6 @@ function mcpListboxClose(refocus) {
 }
 App.overlay("mcp-listbox", { close: () => mcpListboxClose(false), closeOn: { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 } });
 function mcpListboxOutside(e) { if (mcpLb && !mcpLb.wrap.contains(e.target)) mcpListboxClose(false); }
-/** A radio segment (as Settings > Extensions): [[value, label]], the chosen one checked; a pick calls onPick(value). */
-function mcpSeg(key, labelText, choices, value, onPick, disabled) {
-  const seg = el("div", "seg st-seg smc-seg");
-  seg.setAttribute("role", "radiogroup");
-  seg.setAttribute("aria-label", labelText);
-  for (const [v, text] of choices) {
-    const b = el("button", "seg-btn", text);
-    b.type = "button";
-    b.setAttribute("role", "radio");
-    b.dataset.smcKey = `${key}:${v}`;
-    b.dataset.value = String(v);
-    setRadio(b, v === value);
-    b.disabled = !!disabled || mcpBusy;
-    seg.appendChild(b);
-  }
-  radioGroup(seg, (b) => { const v = choices.find(([x]) => String(x) === b.dataset.value); if (v && v[0] !== value) onPick(v[0]); });
-  return seg;
-}
-/** A checkbox: an 18px box drawn by CSS over a visually hidden real input (keyboard and screen readers use the input). */
-function mcpCheck(key, labelText, hintText, checked, onChange, disabled) {
-  const lab = el("label", "smc-check");
-  const inp = el("input", "smc-check-input");
-  inp.type = "checkbox";
-  inp.checked = !!checked;
-  inp.disabled = !!disabled || mcpBusy;
-  inp.dataset.smcKey = key;
-  const box = el("span", "smc-check-box");
-  box.setAttribute("aria-hidden", "true");
-  box.appendChild(icon("check", "smc-check-mark"));
-  const text = el("span", "smc-check-text");
-  text.appendChild(el("span", "smc-check-label", labelText));
-  if (hintText) text.appendChild(el("span", "field-hint", hintText));
-  lab.append(inp, box, text);
-  inp.onchange = () => onChange(inp.checked);
-  return lab;
-}
-/** A text input in the app's .input look; `secret`: a password field with a show / hide button; `lead`: an icon inside. */
-function mcpInput({ key, value, oninput, placeholder, secret, mono, lead, label, warn, disabled, type, min, max, invalid }) {
-  const box = el("div", `smc-input${mono ? " smc-mono" : ""}${warn ? " smc-input-warn" : ""}`);
-  if (lead) box.appendChild(icon(lead, "smc-input-icon"));
-  const inp = el("input", "smc-input-field");
-  inp.type = secret ? "password" : type || "text";
-  inp.value = value || "";
-  inp.dataset.smcKey = key;
-  // a secret field is "new-password": a browser ignores "off" on password fields and could fill piayn's own login token
-  // (#token, current-password) into it (as #pv-key)
-  inp.autocomplete = secret ? "new-password" : "off";
-  inp.spellcheck = false;
-  inp.setAttribute("autocapitalize", "off");
-  if (placeholder) inp.placeholder = placeholder;
-  if (label) inp.setAttribute("aria-label", label);
-  // (Stage 3.7r) a number's range (the limits), and a field the last save refused
-  if (min !== undefined) inp.min = String(min);
-  if (max !== undefined) { inp.max = String(max); inp.step = "1"; }
-  if (invalid) inp.setAttribute("aria-invalid", "true");
-  inp.disabled = !!disabled || mcpBusy;
-  inp.oninput = () => oninput(inp.value);
-  box.appendChild(inp);
-  if (secret) {
-    const eye = el("button", "icon-btn smc-eye");
-    eye.type = "button";
-    const sync = () => { const shown = inp.type === "text"; eye.replaceChildren(icon(shown ? "eye-off" : "eye")); eye.setAttribute("aria-label", t(shown ? "mcp.hideValue" : "mcp.showValue")); eye.title = eye.getAttribute("aria-label"); eye.setAttribute("aria-pressed", String(shown)); };
-    eye.onclick = () => { inp.type = inp.type === "password" ? "text" : "password"; sync(); };
-    sync();
-    box.appendChild(eye);
-  }
-  return box;
-}
 /** A field across both columns of a form grid (a command line, an address). */
 const mcpWide = (f) => { f.className += " smc-field-wide"; return f; };
 /** A labelled field: <label> (or a span for a group) + the control + an optional hint. */
@@ -227,7 +160,7 @@ function mcpField(labelText, control, hint, hintKind, monoLabel) {
 function mcpBtn(key, text, cls, run, opts = {}) {
   const b = el("button", `btn btn-sm ${cls}`);
   b.type = "button";
-  b.dataset.smcKey = key;
+  b.dataset.uiKey = key;
   if (opts.icon) b.appendChild(icon(opts.icon));
   b.appendChild(el("span", "", text));
   b.disabled = mcpBusy || !!opts.disabled;
@@ -237,17 +170,17 @@ function mcpBtn(key, text, cls, run, opts = {}) {
 const mcpPill = (text, kind) => { const p = el("span", "pill smc-pill", text); if (kind) p.dataset.kind = kind; return p; };
 
 // ---- render
-/** The focused control (by its data-smc-key) and caret, so a render puts them back. */
+/** The focused control (by its data-ui-key) and caret, so a render puts them back. */
 function mcpFocusKey() {
   const a = document.activeElement;
-  if (!a || !$("st-mcp").contains(a) || !a.dataset || !a.dataset.smcKey) return null;
+  if (!a || !$("st-mcp").contains(a) || !a.dataset || !a.dataset.uiKey) return null;
   let from = null, to = null;
   try { from = a.selectionStart; to = a.selectionEnd; } catch {}
-  return { key: a.dataset.smcKey, from, to };
+  return { key: a.dataset.uiKey, from, to };
 }
 function mcpRestoreFocus(k) {
   if (!k) return;
-  const n = $("st-mcp").querySelector(`[data-smc-key="${CSS.escape(k.key)}"]`);
+  const n = $("st-mcp").querySelector(`[data-ui-key="${CSS.escape(k.key)}"]`);
   if (!n) { mcpFocusWait = null; return; }
   if (n.disabled) { mcpFocusWait = k; return; }
   mcpFocusWait = null;
@@ -301,7 +234,7 @@ function renderMcp() {
 }
 /** After a render: the open listbox on its rebuilt trigger (same key), or closed when that trigger is gone. */
 function mcpListboxKeep(lb, focusValue) {
-  const b = $("st-mcp").querySelector(`[data-smc-key="${CSS.escape(lb.key)}"]`);
+  const b = $("st-mcp").querySelector(`[data-ui-key="${CSS.escape(lb.key)}"]`);
   if (!b || b.disabled || !b.parentNode) {
     backStack.close("mcp-listbox");
     removeEventListener("pointerdown", mcpListboxOutside, true);
@@ -383,8 +316,8 @@ function mcpGlobalRow(s, pid) {
   else {
     if (s.effective === "off") row.appendChild(el("span", "smc-grow-note", mcpEffectiveText(s, mcpData.servers)));
     const on = !s.projectsOff.includes(pid);
-    row.appendChild(mcpSeg(`here:${s.id}`, t("mcp.here", { name: s.name }), [[true, t("mcp.hereOn")], [false, t("mcp.hereOff")]], on,
-      (v) => mcpChange(`/api/mcp/${encodeURIComponent(s.id)}/project`, "POST", { projectId: pid, on: v }, () => t(v ? "mcp.hereDoneOn" : "mcp.hereDoneOff", { name: s.name }))));
+    row.appendChild(uiSeg(`here:${s.id}`, t("mcp.here", { name: s.name }), [[true, t("mcp.hereOn")], [false, t("mcp.hereOff")]], on,
+      (v) => mcpChange(`/api/mcp/${encodeURIComponent(s.id)}/project`, "POST", { projectId: pid, on: v }, () => t(v ? "mcp.hereDoneOn" : "mcp.hereDoneOff", { name: s.name })), mcpBusy));
   }
   return row;
 }
@@ -484,8 +417,8 @@ function mcpActions(s, inst, st) {
   const id = encodeURIComponent(s.id);
   const needs = mcpApprovalPending(s);
   // on / off whatever the approval (turning a server off needs none; "Approve and turn on" stays for one that is off)
-  row.appendChild(mcpSeg(`on:${s.id}`, t("mcp.onOff", { name: s.name }), [[true, t("mcp.on")], [false, t("mcp.offWord")]], s.enabled,
-    (v) => mcpChange(`/api/mcp/${id}/enable`, "POST", { on: v }, () => t(v ? "mcp.turnedOn" : "mcp.turnedOff", { name: s.name }))));
+  row.appendChild(uiSeg(`on:${s.id}`, t("mcp.onOff", { name: s.name }), [[true, t("mcp.on")], [false, t("mcp.offWord")]], s.enabled,
+    (v) => mcpChange(`/api/mcp/${id}/enable`, "POST", { on: v }, () => t(v ? "mcp.turnedOn" : "mcp.turnedOff", { name: s.name })), mcpBusy));
   row.appendChild(el("span", "smc-spacer"));
   const running = inst && (inst.state === "ready" || inst.state === "starting");
   const pkg = s.launch && s.launch.kind !== "command";
@@ -506,7 +439,7 @@ function mcpActions(s, inst, st) {
   if (needs) row.appendChild(mcpBtn(`approve:${s.id}`, t(s.enabled ? "mcp.approve" : "mcp.approveOn"), "btn-primary", () => mcpApprove(s, !s.enabled)));
   const more = el("button", "icon-btn smc-more");
   more.type = "button";
-  more.dataset.smcKey = `more:${s.id}`;
+  more.dataset.uiKey = `more:${s.id}`;
   more.setAttribute("aria-expanded", String(mcpOpen.has(s.id)));
   more.setAttribute("aria-label", t("mcp.more", { name: s.name }));
   more.title = t("mcp.moreTitle");
@@ -545,12 +478,12 @@ function mcpDetail(s, inst) {
   const right = el("div", "smc-dcol");
   const save = (field, v, key) => mcpChange(`/api/mcp/${id}`, "POST", { rev: s.rev, [field]: v }, () => t(key, { name: s.name }));
   right.appendChild(el("span", "field-label", t("mcp.unattended")));
-  right.appendChild(mcpSeg(`unatt:${s.id}`, t("mcp.unattended"), [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]], s.unattended, (v) => save("unattended", v, "mcp.saved"), s.opts.reachesHome));
+  right.appendChild(uiSeg(`unatt:${s.id}`, t("mcp.unattended"), [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]], s.unattended, (v) => save("unattended", v, "mcp.saved"), s.opts.reachesHome || mcpBusy));
   if (s.opts.reachesHome) right.appendChild(el("p", "field-hint", t("mcp.unattendedHome")));
   right.appendChild(el("span", "field-label", t("mcp.mask")));
-  right.appendChild(mcpSeg(`mask:${s.id}`, t("mcp.mask"), [[true, t("mcp.on")], [false, t("mcp.offWord")]], s.maskPatterns, (v) => save("maskPatterns", v, "mcp.saved")));
+  right.appendChild(uiSeg(`mask:${s.id}`, t("mcp.mask"), [[true, t("mcp.on")], [false, t("mcp.offWord")]], s.maskPatterns, (v) => save("maskPatterns", v, "mcp.saved"), mcpBusy));
   right.appendChild(el("span", "field-label", t("mcp.instructions")));
-  right.appendChild(mcpSeg(`instr:${s.id}`, t("mcp.instructions"), [[true, t("mcp.on")], [false, t("mcp.offWord")]], s.instructions, (v) => save("instructions", v, "mcp.saved")));
+  right.appendChild(uiSeg(`instr:${s.id}`, t("mcp.instructions"), [[true, t("mcp.on")], [false, t("mcp.offWord")]], s.instructions, (v) => save("instructions", v, "mcp.saved"), mcpBusy));
   grid.appendChild(right);
   box.appendChild(grid);
   if (s.scope === "global" && s.transport === "stdio") box.appendChild(el("p", "field-hint", t("mcp.sharedNote")));
@@ -618,10 +551,10 @@ function mcpToolRow(s, x) {
     const notes = plain ? [offBy ? t("mcp.tool.offByPattern", { pattern: mcpVisible(offBy) }) : "", roBy ? t("mcp.tool.planByPattern", { pattern: mcpVisible(roBy) }) : ""].filter(Boolean) : [t("mcp.tool.notPlain")];
     const noteId = `${nameEl.id}-note`;
     for (const c of [
-      mcpCheck(`ro:${key}`, t("mcp.tool.planOk"), "", x.readOnly, (v) => mcpToolFilter(s, x, "readOnly", v), !plain || !!roBy),
-      mcpCheck(`use:${key}`, t("mcp.tool.use"), "", !x.disabled, (v) => mcpToolFilter(s, x, "disabled", !v), !plain || !!offBy),
+      uiCheck(`ro:${key}`, t("mcp.tool.planOk"), "", x.readOnly, (v) => mcpToolFilter(s, x, "readOnly", v), !plain || !!roBy || mcpBusy),
+      uiCheck(`use:${key}`, t("mcp.tool.use"), "", !x.disabled, (v) => mcpToolFilter(s, x, "disabled", !v), !plain || !!offBy || mcpBusy),
     ]) {
-      const inp = c.childNodes[0]; // (mcpCheck's label: the input first)
+      const inp = c.childNodes[0]; // (uiCheck's label: the input first)
       if (inp) inp.setAttribute("aria-describedby", notes.length ? `${nameEl.id} ${noteId}` : nameEl.id);
       row.appendChild(c);
     }
@@ -697,14 +630,14 @@ function mcpStartEdit(s) {
   mcpDraft = mcpDraftOf(s);
   mcpOpen.delete(s.id);
   renderMcp();
-  const n = $("st-mcp").querySelector('[data-smc-key="e:name"]');
+  const n = $("st-mcp").querySelector('[data-ui-key="e:name"]');
   if (n) n.focus();
 }
 function mcpCancelEdit() {
   const id = mcpDraft && mcpDraft.id;
   mcpDraft = null;
   renderMcp();
-  const b = id && $("st-mcp").querySelector(`[data-smc-key="edit:${CSS.escape(id)}"]`);
+  const b = id && $("st-mcp").querySelector(`[data-ui-key="edit:${CSS.escape(id)}"]`);
   if (b) b.focus();
   void loadMcp();
 }
@@ -717,37 +650,37 @@ function mcpEditForm(s) {
   form.appendChild(el("h4", "card-title", t("mcp.editTitle", { name: s.name })));
   const grid = el("div", "smc-grid");
   const nameHint = d.name.trim() !== s.name ? t("mcp.renameWarn") : t("mcp.nameHint", { name: (d.name.trim() || s.name).replace(/-/g, "_") });
-  grid.appendChild(mcpField(t("mcp.name"), mcpInput({ key: "e:name", value: d.name, oninput: (v) => { d.name = v; mcpEditNotes(s); } }), nameHint, d.name.trim() !== s.name ? "warn" : ""));
+  grid.appendChild(mcpField(t("mcp.name"), uiInput({ key: "e:name", value: d.name, oninput: (v) => { d.name = v; mcpEditNotes(s); }, disabled: mcpBusy }), nameHint, d.name.trim() !== s.name ? "warn" : ""));
   if (s.transport === "stdio") {
-    grid.appendChild(mcpWide(mcpField(t("mcp.line"), mcpInput({ key: "e:line", value: d.line, mono: true, lead: "terminal", oninput: (v) => { d.line = v; mcpEditNotes(s); } }), t("mcp.lineHint"))));
+    grid.appendChild(mcpWide(mcpField(t("mcp.line"), uiInput({ key: "e:line", value: d.line, mono: true, lead: "terminal", oninput: (v) => { d.line = v; mcpEditNotes(s); }, disabled: mcpBusy }), t("mcp.lineHint"))));
   } else {
-    grid.appendChild(mcpWide(mcpField(t("mcp.url"), mcpInput({ key: "e:url", value: d.url, mono: true, lead: "globe", placeholder: t("mcp.urlKeep"), oninput: (v) => { d.url = v; mcpEditNotes(s); } }), t("mcp.urlHint", { origin: s.http ? s.http.origin : "" }))));
+    grid.appendChild(mcpWide(mcpField(t("mcp.url"), uiInput({ key: "e:url", value: d.url, mono: true, lead: "globe", placeholder: t("mcp.urlKeep"), oninput: (v) => { d.url = v; mcpEditNotes(s); }, disabled: mcpBusy }), t("mcp.urlHint", { origin: s.http ? s.http.origin : "" }))));
   }
   form.appendChild(grid);
   if (s.transport === "stdio") form.appendChild(mcpEnvRows(d, s));
   else form.appendChild(mcpHeaderRows(d, s));
   if (s.transport === "stdio") {
     const g2 = el("div", "smc-grid");
-    g2.appendChild(mcpField(t("mcp.passEnv"), mcpInput({ key: "e:pass", value: d.passEnv, mono: true, placeholder: "LANG, TZ", oninput: (v) => { d.passEnv = v; mcpEditNotes(s); } }), t("mcp.passEnvHint")));
-    if (s.scope === "project") g2.appendChild(mcpField(t("mcp.cwd"), mcpSeg("e:cwd", t("mcp.cwd"), [["neutral", t("mcp.cwdNeutral")], ["project", t("mcp.cwdProject")]], d.cwd, (v) => { d.cwd = v; renderMcp(); })));
+    g2.appendChild(mcpField(t("mcp.passEnv"), uiInput({ key: "e:pass", value: d.passEnv, mono: true, placeholder: "LANG, TZ", oninput: (v) => { d.passEnv = v; mcpEditNotes(s); }, disabled: mcpBusy }), t("mcp.passEnvHint")));
+    if (s.scope === "project") g2.appendChild(mcpField(t("mcp.cwd"), uiSeg("e:cwd", t("mcp.cwd"), [["neutral", t("mcp.cwdNeutral")], ["project", t("mcp.cwdProject")]], d.cwd, (v) => { d.cwd = v; renderMcp(); }, mcpBusy)));
     form.appendChild(g2);
     const opts = el("div", "smc-checks");
     const kind = s.launch ? s.launch.kind : "command";
     const optList = [...(kind === "npm" ? ["allowInstallScripts"] : []), ...(kind === "pypi" ? ["allowBuild"] : []), "allowRepoHooks", "reachesHome"];
-    for (const k of optList) opts.appendChild(mcpCheck(`e:${k}`, t(`mcp.opt.${k}`), t(`mcp.opt.${k}Hint`), d.opts[k], (v) => { d.opts[k] = v; if (k === "reachesHome" && v) d.unattended = false; renderMcp(); }));
+    for (const k of optList) opts.appendChild(uiCheck(`e:${k}`, t(`mcp.opt.${k}`), t(`mcp.opt.${k}Hint`), d.opts[k], (v) => { d.opts[k] = v; if (k === "reachesHome" && v) d.unattended = false; renderMcp(); }, mcpBusy));
     form.appendChild(opts);
   }
   const g3 = el("div", "smc-grid");
-  g3.appendChild(mcpField(t("mcp.unattended"), mcpSeg("e:unatt", t("mcp.unattended"), [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]], d.unattended, (v) => { d.unattended = v; renderMcp(); }, d.opts.reachesHome), t(d.opts.reachesHome ? "mcp.unattendedHome" : "mcp.unattendedHint")));
-  g3.appendChild(mcpField(t("mcp.mask"), mcpSeg("e:mask", t("mcp.mask"), [[true, t("mcp.on")], [false, t("mcp.offWord")]], d.maskPatterns, (v) => { d.maskPatterns = v; renderMcp(); })));
-  g3.appendChild(mcpField(t("mcp.instructions"), mcpSeg("e:instr", t("mcp.instructions"), [[true, t("mcp.on")], [false, t("mcp.offWord")]], d.instructions, (v) => { d.instructions = v; renderMcp(); }), t("mcp.instructionsHint")));
+  g3.appendChild(mcpField(t("mcp.unattended"), uiSeg("e:unatt", t("mcp.unattended"), [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]], d.unattended, (v) => { d.unattended = v; renderMcp(); }, d.opts.reachesHome || mcpBusy), t(d.opts.reachesHome ? "mcp.unattendedHome" : "mcp.unattendedHint")));
+  g3.appendChild(mcpField(t("mcp.mask"), uiSeg("e:mask", t("mcp.mask"), [[true, t("mcp.on")], [false, t("mcp.offWord")]], d.maskPatterns, (v) => { d.maskPatterns = v; renderMcp(); }, mcpBusy)));
+  g3.appendChild(mcpField(t("mcp.instructions"), uiSeg("e:instr", t("mcp.instructions"), [[true, t("mcp.on")], [false, t("mcp.offWord")]], d.instructions, (v) => { d.instructions = v; renderMcp(); }, mcpBusy), t("mcp.instructionsHint")));
   form.appendChild(g3);
   const lim = mcpDetailsBox(`${s.id}:limits`, t("mcp.limits"));
   const lg = el("div", "smc-grid smc-limits");
   for (const k of ["startSec", "callSec", "callMaxMin", "idleMin", "outputKiB"]) {
     // (Stage 3.7r) the range on the input, and a value the save refused said under its own field (not only at the tab's top)
     const r = MCP_LIMIT_RANGES[k], bad = d.limitErr && d.limitErr.field === k;
-    lg.appendChild(mcpField(t(`mcp.lim.${k}`), mcpInput({ key: `e:lim:${k}`, value: String(d.limits[k]), type: "number", min: r.min, max: r.max, invalid: bad, warn: bad, oninput: (v) => { d.limits[k] = v; } }),
+    lg.appendChild(mcpField(t(`mcp.lim.${k}`), uiInput({ key: `e:lim:${k}`, value: String(d.limits[k]), type: "number", min: r.min, max: r.max, invalid: bad, warn: bad, oninput: (v) => { d.limits[k] = v; }, disabled: mcpBusy }),
       bad ? mcpLimitText(d.limitErr) : "", bad ? "error" : ""));
   }
   lim.appendChild(lg);
@@ -776,10 +709,10 @@ function mcpEnvRows(d, s) {
   box.appendChild(el("span", "field-label", t("mcp.env")));
   d.env.forEach((e, i) => {
     const row = el("div", "smc-row");
-    row.appendChild(mcpInput({ key: `e:env:${i}:name`, value: e.name, mono: true, label: t("mcp.envName"), placeholder: "NAME", oninput: (v) => { e.name = v; mcpEditNotes(s); } }));
+    row.appendChild(uiInput({ key: `e:env:${i}:name`, value: e.name, mono: true, label: t("mcp.envName"), placeholder: "NAME", oninput: (v) => { e.name = v; mcpEditNotes(s); }, disabled: mcpBusy }));
     const ph = e.secret ? (e.clear ? t("mcp.secretCleared") : e.set ? t("mcp.secretKeep") : t("mcp.secretNeeded")) : "";
-    row.appendChild(mcpInput({ key: `e:env:${i}:value`, value: e.value, secret: e.secret, mono: !e.secret, label: t("mcp.envValue", { name: e.name.trim() || t("mcp.envName") }), placeholder: ph, warn: e.secret && !e.set && !e.value, disabled: e.clear, oninput: (v) => { e.value = v; mcpEditNotes(s); } }));
-    row.appendChild(mcpCheck(`e:env:${i}:secret`, t("mcp.secret"), "", e.secret, (v) => { e.secret = v; e.value = v ? "" : e.value; renderMcp(); }, e.was && e.secret && e.set));
+    row.appendChild(uiInput({ key: `e:env:${i}:value`, value: e.value, secret: e.secret, mono: !e.secret, label: t("mcp.envValue", { name: e.name.trim() || t("mcp.envName") }), placeholder: ph, warn: e.secret && !e.set && !e.value, disabled: e.clear || mcpBusy, oninput: (v) => { e.value = v; mcpEditNotes(s); } }));
+    row.appendChild(uiCheck(`e:env:${i}:secret`, t("mcp.secret"), "", e.secret, (v) => { e.secret = v; e.value = v ? "" : e.value; renderMcp(); }, (e.was && e.secret && e.set) || mcpBusy));
     if (e.secret && e.set) row.appendChild(mcpBtn(`e:env:${i}:clear`, t(e.clear ? "mcp.secretKeepBtn" : "mcp.secretClear"), "btn-ghost", () => { e.clear = !e.clear; e.value = ""; renderMcp(); }));
     row.appendChild(mcpBtn(`e:env:${i}:remove`, t("mcp.remove"), "btn-ghost", () => { d.env.splice(i, 1); renderMcp(); }));
     box.appendChild(row);
@@ -793,15 +726,15 @@ function mcpHeaderRows(d, s) {
     // (Stage 3.7r) every http server: one without a bearer takes one here (optional; typing one turns bearer auth on),
     // one with it can clear it (auth none)
     const b = d.bearer;
-    const field = mcpField(t("mcp.bearer"), mcpInput({ key: "e:bearer", value: b.value, secret: true, disabled: b.clear, placeholder: b.clear ? t("mcp.secretCleared") : !b.had ? t("mcp.optional") : b.set ? t("mcp.secretKeep") : t("mcp.secretNeeded"), warn: b.had && !b.clear && !b.set && !b.value, oninput: (v) => { b.value = v; } }));
+    const field = mcpField(t("mcp.bearer"), uiInput({ key: "e:bearer", value: b.value, secret: true, disabled: b.clear || mcpBusy, placeholder: b.clear ? t("mcp.secretCleared") : !b.had ? t("mcp.optional") : b.set ? t("mcp.secretKeep") : t("mcp.secretNeeded"), warn: b.had && !b.clear && !b.set && !b.value, oninput: (v) => { b.value = v; } }));
     if (b.had) field.appendChild(mcpBtn("e:bearer:clear", t(b.clear ? "mcp.secretKeepBtn" : "mcp.secretClear"), "btn-ghost", () => { b.clear = !b.clear; b.value = ""; renderMcp(); }));
     box.appendChild(field);
   }
   box.appendChild(el("span", "field-label", t("mcp.headers")));
   d.headers.forEach((h, i) => {
     const row = el("div", "smc-row");
-    row.appendChild(mcpInput({ key: `e:h:${i}:name`, value: h.name, mono: true, label: t("mcp.headerName"), placeholder: "X-Api-Key", oninput: (v) => { h.name = v; } }));
-    row.appendChild(mcpInput({ key: `e:h:${i}:value`, value: h.value, secret: true, label: t("mcp.envValue", { name: h.name.trim() || t("mcp.headerName") }), disabled: h.clear, placeholder: h.clear ? t("mcp.secretCleared") : h.set ? t("mcp.secretKeep") : t("mcp.secretNeeded"), oninput: (v) => { h.value = v; } }));
+    row.appendChild(uiInput({ key: `e:h:${i}:name`, value: h.name, mono: true, label: t("mcp.headerName"), placeholder: "X-Api-Key", oninput: (v) => { h.name = v; }, disabled: mcpBusy }));
+    row.appendChild(uiInput({ key: `e:h:${i}:value`, value: h.value, secret: true, label: t("mcp.envValue", { name: h.name.trim() || t("mcp.headerName") }), disabled: h.clear || mcpBusy, placeholder: h.clear ? t("mcp.secretCleared") : h.set ? t("mcp.secretKeep") : t("mcp.secretNeeded"), oninput: (v) => { h.value = v; } }));
     row.appendChild(mcpBtn(`e:h:${i}:remove`, t("mcp.remove"), "btn-ghost", () => { d.headers.splice(i, 1); renderMcp(); }));
     box.appendChild(row);
   });
@@ -815,7 +748,7 @@ function mcpLimitShow(s, d) {
   mcpDetails.add(`${s.id}:limits`);
   setMcpMsg(() => mcpLimitText(e), "error");
   renderMcp();
-  const n = $("st-mcp").querySelector(`[data-smc-key="e:lim:${d.limitErr.field}"]`);
+  const n = $("st-mcp").querySelector(`[data-ui-key="e:lim:${d.limitErr.field}"]`);
   if (n) { n.focus(); if (n.scrollIntoView) n.scrollIntoView({ block: "nearest" }); }
 }
 /** Save: only what changed (nothing: the form closes); the secrets typed leave the draft with it. */
@@ -838,7 +771,7 @@ async function mcpSaveEdit(s) {
   }
   mcpDraft = null;
   await mcpFetch();
-  const b = $("st-mcp").querySelector(`[data-smc-key="edit:${CSS.escape(s.id)}"]`);
+  const b = $("st-mcp").querySelector(`[data-ui-key="edit:${CSS.escape(s.id)}"]`);
   if (b) b.focus();
 }
 
@@ -848,7 +781,7 @@ function mcpAddOpen() {
   mcpAddDraft = { mode: "paste", text: "", parsed: null, scope: mcpScopeNow(), dirty: false,
     direct: { transport: "stdio", name: "", line: "", url: "", bearer: "", env: [], headers: [], unattended: false } };
   renderMcp();
-  const n = $("st-mcp").querySelector('[data-smc-key="a:text"]');
+  const n = $("st-mcp").querySelector('[data-ui-key="a:text"]');
   if (n) n.focus();
 }
 function mcpAddClose() {
@@ -865,7 +798,7 @@ function mcpRenderAdd() {
   const kids = [];
   const head = el("div", "smc-card-head");
   head.append(el("h4", "card-title", t("mcp.addTitle")), el("span", "smc-spacer"),
-    mcpSeg("a:mode", t("mcp.addMode"), [["paste", t("mcp.addPaste")], ["direct", t("mcp.addDirect")]], a.mode, (v) => { a.mode = v; renderMcp(); }));
+    uiSeg("a:mode", t("mcp.addMode"), [["paste", t("mcp.addPaste")], ["direct", t("mcp.addDirect")]], a.mode, (v) => { a.mode = v; renderMcp(); }, mcpBusy));
   kids.push(head);
   if (a.mode === "paste") kids.push(...mcpAddPaste(a));
   else kids.push(mcpAddDirect(a));
@@ -898,11 +831,11 @@ function mcpAddPaste(a) {
   ta.rows = 7;
   ta.spellcheck = false;
   ta.autocomplete = "off";
-  ta.dataset.smcKey = "a:text";
+  ta.dataset.uiKey = "a:text";
   ta.value = a.text;
   ta.disabled = mcpBusy;
   ta.placeholder = t("mcp.pastePlaceholder");
-  ta.oninput = () => { a.text = ta.value; a.dirty = true; const p = $("st-mcp").querySelector('[data-smc-key="a:parse"]'); if (p) p.disabled = !ta.value.trim(); };
+  ta.oninput = () => { a.text = ta.value; a.dirty = true; const p = $("st-mcp").querySelector('[data-ui-key="a:parse"]'); if (p) p.disabled = !ta.value.trim(); };
   ta.onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); void mcpAddParse(); } };
   wrap.append(bar, ta);
   f.append(lab, wrap, el("p", "field-hint", t("mcp.pasteMoves")));
@@ -933,7 +866,7 @@ async function mcpAddParse() {
   const blocked = cands.length && cands.every((c) => (c.issues || []).length);
   setMcpMsg(() => t(blocked ? "mcp.parsedBlocked" : "mcp.parsedN", { count: cands.length }), blocked ? "warn" : "ok");
   renderMcp();
-  const n = $("st-mcp").querySelector('[data-smc-key="a:0:name"]');
+  const n = $("st-mcp").querySelector('[data-ui-key="a:0:name"]');
   if (n) n.focus();
 }
 function mcpAddResult(a) {
@@ -951,7 +884,7 @@ function mcpCandidate(a, c, i) {
   const p = a.parsed.picks[i];
   const block = el("div", "smc-cand");
   const head = el("div", "smc-card-head");
-  if (a.parsed.cands.length > 1) head.appendChild(mcpCheck(`a:${i}:pick`, t("mcp.pick", { name: c.name }), "", p.pick, (v) => { p.pick = v; renderMcp(); }, !!(c.issues && c.issues.length)));
+  if (a.parsed.cands.length > 1) head.appendChild(uiCheck(`a:${i}:pick`, t("mcp.pick", { name: c.name }), "", p.pick, (v) => { p.pick = v; renderMcp(); }, !!(c.issues && c.issues.length) || mcpBusy));
   head.appendChild(mcpPill(c.transport === "http" ? t("mcp.tr.http") : t("mcp.tr.stdio")));
   if (c.launch) head.appendChild(mcpPill(t(MCP_KIND_KEYS[c.launch.kind] || "mcp.kind.command")));
   block.appendChild(head);
@@ -960,13 +893,13 @@ function mcpCandidate(a, c, i) {
   // here has that name already (the import then creates it under the name typed — values[<name>].name)
   const nameNote = () => { const n = (p.name.trim() || c.name); return mcpNameTaken(n, a.scope) ? [t("mcp.nameTaken"), "warn"] : [t("mcp.nameHint", { name: n.replace(/-/g, "_") }), ""]; };
   const [nt, nk] = nameNote();
-  const nameF = mcpField(t("mcp.name"), mcpInput({ key: `a:${i}:name`, value: p.name, warn: nk === "warn", oninput: (v) => { p.name = v; mcpLiveHint(nameF, nameNote()); } }), nt, nk);
+  const nameF = mcpField(t("mcp.name"), uiInput({ key: `a:${i}:name`, value: p.name, warn: nk === "warn", oninput: (v) => { p.name = v; mcpLiveHint(nameF, nameNote()); }, disabled: mcpBusy }), nt, nk);
   grid.appendChild(nameF);
   if (a.parsed.cands.length === 1) grid.appendChild(mcpAddScopeField(a));
   if (c.launch) {
     const what = c.launch.kind === "docker" ? c.launch.image : c.launch.kind === "command" ? c.launch.display : c.launch.package;
-    const ro = el("div", "smc-input smc-readonly smc-mono");
-    ro.append(icon(c.launch.kind === "docker" ? "box" : c.launch.kind === "command" ? "terminal" : "box", "smc-input-icon"), el("code", "smc-ro-text", what || ""));
+    const ro = el("div", "ui-input smc-readonly smc-mono");
+    ro.append(icon(c.launch.kind === "docker" ? "box" : c.launch.kind === "command" ? "terminal" : "box", "ui-input-icon"), el("code", "smc-ro-text", what || ""));
     grid.appendChild(mcpField(t(c.launch.kind === "command" ? "mcp.line" : "mcp.package"), ro));
     if (c.launch.kind === "npm" || c.launch.kind === "pypi") {
       // (Stage 3.7r) the warning follows the typed version (exact: gone), and [Find latest version] fills it from the
@@ -975,31 +908,31 @@ function mcpCandidate(a, c, i) {
       const verNote = () => (mcpVersionExact(kind, p.version) ? [t("mcp.versionHint"), ""] : [t("mcp.versionNeeded"), "warn"]);
       const [vt, vk] = verNote();
       const row = el("div", "smc-inline");
-      row.append(mcpInput({ key: `a:${i}:version`, value: p.version, mono: true, warn: vk === "warn", placeholder: "1.2.3", label: t("mcp.version"), oninput: (v) => { p.version = v; mcpLiveHint(verF, verNote()); } }),
+      row.append(uiInput({ key: `a:${i}:version`, value: p.version, mono: true, warn: vk === "warn", placeholder: "1.2.3", label: t("mcp.version"), oninput: (v) => { p.version = v; mcpLiveHint(verF, verNote()); }, disabled: mcpBusy }),
         mcpBtn(`a:${i}:latest`, t("mcp.findLatest"), "btn-ghost", () => mcpFindLatest(a, c, i), { icon: "search" }));
       const verF = mcpField(t("mcp.version"), row, vt, vk);
       grid.appendChild(verF);
     }
   } else if (c.origin) {
-    const ro = el("div", "smc-input smc-readonly smc-mono");
-    ro.append(icon("globe", "smc-input-icon"), el("code", "smc-ro-text", c.origin));
+    const ro = el("div", "ui-input smc-readonly smc-mono");
+    ro.append(icon("globe", "ui-input-icon"), el("code", "smc-ro-text", c.origin));
     grid.appendChild(mcpField(t("mcp.url"), ro));
   }
   for (const e of c.env || []) {
     if (!e.secret) continue;
     const has = !!p.env[e.name];
-    grid.appendChild(mcpField(e.name, mcpInput({ key: `a:${i}:env:${e.name}`, value: p.env[e.name] || "", secret: true, lead: "key", warn: !e.set && !has, placeholder: e.set ? t("mcp.secretFromText") : t("mcp.secretNeeded"), oninput: (v) => { p.env[e.name] = v; } }), t(!e.set && !has ? "mcp.secretNeededHint" : "mcp.secretOnce"), !e.set && !has ? "warn" : "", true));
+    grid.appendChild(mcpField(e.name, uiInput({ key: `a:${i}:env:${e.name}`, value: p.env[e.name] || "", secret: true, lead: "key", warn: !e.set && !has, placeholder: e.set ? t("mcp.secretFromText") : t("mcp.secretNeeded"), oninput: (v) => { p.env[e.name] = v; }, disabled: mcpBusy }), t(!e.set && !has ? "mcp.secretNeededHint" : "mcp.secretOnce"), !e.set && !has ? "warn" : "", true));
   }
-  if (c.bearer) grid.appendChild(mcpField(t("mcp.bearer"), mcpInput({ key: `a:${i}:bearer`, value: p.bearer, secret: true, lead: "key", warn: !c.bearer.set && !p.bearer, placeholder: c.bearer.set ? t("mcp.secretFromText") : t("mcp.secretNeeded"), oninput: (v) => { p.bearer = v; } }), t("mcp.secretOnce")));
+  if (c.bearer) grid.appendChild(mcpField(t("mcp.bearer"), uiInput({ key: `a:${i}:bearer`, value: p.bearer, secret: true, lead: "key", warn: !c.bearer.set && !p.bearer, placeholder: c.bearer.set ? t("mcp.secretFromText") : t("mcp.secretNeeded"), oninput: (v) => { p.bearer = v; }, disabled: mcpBusy }), t("mcp.secretOnce")));
   for (const h of c.headers || []) {
-    grid.appendChild(mcpField(h.name, mcpInput({ key: `a:${i}:h:${h.name}`, value: p.headers[h.name] || "", secret: true, lead: "key", warn: !h.set && !p.headers[h.name], placeholder: h.set ? t("mcp.secretFromText") : t("mcp.secretNeeded"), oninput: (v) => { p.headers[h.name] = v; } }), t("mcp.secretOnce"), "", true));
+    grid.appendChild(mcpField(h.name, uiInput({ key: `a:${i}:h:${h.name}`, value: p.headers[h.name] || "", secret: true, lead: "key", warn: !h.set && !p.headers[h.name], placeholder: h.set ? t("mcp.secretFromText") : t("mcp.secretNeeded"), oninput: (v) => { p.headers[h.name] = v; }, disabled: mcpBusy }), t("mcp.secretOnce"), "", true));
   }
-  grid.appendChild(mcpField(t("mcp.unattended"), mcpSeg(`a:${i}:unatt`, t("mcp.unattended"), [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]], p.unattended, (v) => { p.unattended = v; renderMcp(); }), t("mcp.unattendedHint")));
+  grid.appendChild(mcpField(t("mcp.unattended"), uiSeg(`a:${i}:unatt`, t("mcp.unattended"), [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]], p.unattended, (v) => { p.unattended = v; renderMcp(); }, mcpBusy), t("mcp.unattendedHint")));
   block.appendChild(grid);
   if (c.launch && (c.launch.kind === "npm" || c.launch.kind === "pypi")) {
     const checks = el("div", "smc-checks");
-    if (c.launch.kind === "npm") checks.appendChild(mcpCheck(`a:${i}:scripts`, t("mcp.opt.allowInstallScripts"), t("mcp.opt.allowInstallScriptsHint"), p.allowInstallScripts, (v) => { p.allowInstallScripts = v; }));
-    if (c.launch.kind === "pypi") checks.appendChild(mcpCheck(`a:${i}:build`, t("mcp.opt.allowBuild"), t("mcp.opt.allowBuildHint"), p.allowBuild, (v) => { p.allowBuild = v; }));
+    if (c.launch.kind === "npm") checks.appendChild(uiCheck(`a:${i}:scripts`, t("mcp.opt.allowInstallScripts"), t("mcp.opt.allowInstallScriptsHint"), p.allowInstallScripts, (v) => { p.allowInstallScripts = v; }, mcpBusy));
+    if (c.launch.kind === "pypi") checks.appendChild(uiCheck(`a:${i}:build`, t("mcp.opt.allowBuild"), t("mcp.opt.allowBuildHint"), p.allowBuild, (v) => { p.allowBuild = v; }, mcpBusy));
     block.appendChild(checks);
   }
   for (const is of c.issues || []) block.appendChild(el("p", "pv-banner error", requestErrorText(is.code, is.code, is.params)));
@@ -1017,8 +950,8 @@ function mcpLiveHint(field, [text, kind]) {
   const kids = field.childNodes || [];
   const hint = [...kids].find((n) => n.nodeName === "P" && /\bfield-hint\b/.test(n.className || ""));
   if (hint) { hint.textContent = text; hint.className = `field-hint${kind ? ` smc-hint-${kind}` : ""}`; }
-  const box = [...kids].map((n) => (/\bsmc-input\b/.test(n.className || "") ? n : [...(n.childNodes || [])].find((x) => /\bsmc-input\b/.test(x.className || "")))).find(Boolean);
-  if (box) box.className = `${box.className.replace(/\s*\bsmc-input-warn\b/g, "")}${kind === "warn" ? " smc-input-warn" : ""}`;
+  const box = [...kids].map((n) => (/\bui-input\b/.test(n.className || "") ? n : [...(n.childNodes || [])].find((x) => /\bui-input\b/.test(x.className || "")))).find(Boolean);
+  if (box) box.className = `${box.className.replace(/\s*\bui-input-warn\b/g, "")}${kind === "warn" ? " ui-input-warn" : ""}`;
 }
 /** [Find latest version] (Stage 3.7r): POST /api/mcp/latest {kind, package}, the exact version into the field. */
 async function mcpFindLatest(a, c, i) {
@@ -1035,29 +968,29 @@ function mcpAddDirect(a) {
   const x = a.direct;
   const box = el("div", "smc-result");
   const grid = el("div", "smc-grid");
-  grid.appendChild(mcpField(t("mcp.transport"), mcpSeg("a:tr", t("mcp.transport"), [["stdio", t("mcp.tr.stdio")], ["http", t("mcp.tr.http")]], x.transport, (v) => { x.transport = v; a.dirty = true; renderMcp(); })));
+  grid.appendChild(mcpField(t("mcp.transport"), uiSeg("a:tr", t("mcp.transport"), [["stdio", t("mcp.tr.stdio")], ["http", t("mcp.tr.http")]], x.transport, (v) => { x.transport = v; a.dirty = true; renderMcp(); }, mcpBusy)));
   grid.appendChild(mcpAddScopeField(a));
-  grid.appendChild(mcpField(t("mcp.name"), mcpInput({ key: "a:d:name", value: x.name, placeholder: "github", oninput: (v) => { x.name = v; a.dirty = true; mcpAddCan(); } }), t("mcp.nameRule")));
+  grid.appendChild(mcpField(t("mcp.name"), uiInput({ key: "a:d:name", value: x.name, placeholder: "github", oninput: (v) => { x.name = v; a.dirty = true; mcpAddCan(); }, disabled: mcpBusy }), t("mcp.nameRule")));
   if (x.transport === "stdio") {
     // (Stage 3.7r) a refused line is said under it (and the field marked), where the person looks; typing clears it
     const lineErr = x.err ? requestErrorText(x.err.code, x.err.code, x.err.params) : "";
-    const lineF = mcpWide(mcpField(t("mcp.line"), mcpInput({ key: "a:d:line", value: x.line, mono: true, lead: "terminal", placeholder: "npx -y @scope/server@1.2.3", warn: !!x.err, invalid: !!x.err,
-      oninput: (v) => { x.line = v; a.dirty = true; mcpAddCan(); if (x.err) { x.err = null; mcpLiveHint(lineF, [t("mcp.lineExact"), ""]); const n = lineF.querySelector && lineF.querySelector("input"); if (n) n.removeAttribute("aria-invalid"); } } }), lineErr || t("mcp.lineExact"), lineErr ? "error" : ""));
+    const lineF = mcpWide(mcpField(t("mcp.line"), uiInput({ key: "a:d:line", value: x.line, mono: true, lead: "terminal", placeholder: "npx -y @scope/server@1.2.3", warn: !!x.err, invalid: !!x.err,
+      oninput: (v) => { x.line = v; a.dirty = true; mcpAddCan(); if (x.err) { x.err = null; mcpLiveHint(lineF, [t("mcp.lineExact"), ""]); const n = lineF.querySelector && lineF.querySelector("input"); if (n) n.removeAttribute("aria-invalid"); } }, disabled: mcpBusy }), lineErr || t("mcp.lineExact"), lineErr ? "error" : ""));
     grid.appendChild(lineF);
   } else {
-    grid.appendChild(mcpWide(mcpField(t("mcp.url"), mcpInput({ key: "a:d:url", value: x.url, mono: true, lead: "globe", placeholder: "https://example.com/mcp", oninput: (v) => { x.url = v; a.dirty = true; mcpAddCan(); } }), t("mcp.urlSecret"))));
-    grid.appendChild(mcpField(t("mcp.bearer"), mcpInput({ key: "a:d:bearer", value: x.bearer, secret: true, lead: "key", placeholder: t("mcp.optional"), oninput: (v) => { x.bearer = v; a.dirty = true; } })));
+    grid.appendChild(mcpWide(mcpField(t("mcp.url"), uiInput({ key: "a:d:url", value: x.url, mono: true, lead: "globe", placeholder: "https://example.com/mcp", oninput: (v) => { x.url = v; a.dirty = true; mcpAddCan(); }, disabled: mcpBusy }), t("mcp.urlSecret"))));
+    grid.appendChild(mcpField(t("mcp.bearer"), uiInput({ key: "a:d:bearer", value: x.bearer, secret: true, lead: "key", placeholder: t("mcp.optional"), oninput: (v) => { x.bearer = v; a.dirty = true; }, disabled: mcpBusy })));
   }
-  grid.appendChild(mcpField(t("mcp.unattended"), mcpSeg("a:d:unatt", t("mcp.unattended"), [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]], x.unattended, (v) => { x.unattended = v; renderMcp(); }), t("mcp.unattendedHint")));
+  grid.appendChild(mcpField(t("mcp.unattended"), uiSeg("a:d:unatt", t("mcp.unattended"), [[false, t("mcp.unattendedNo")], [true, t("mcp.unattendedYes")]], x.unattended, (v) => { x.unattended = v; renderMcp(); }, mcpBusy), t("mcp.unattendedHint")));
   box.appendChild(grid);
   const rows = el("div", "smc-rows");
   rows.appendChild(el("span", "field-label", t(x.transport === "stdio" ? "mcp.env" : "mcp.headers")));
   const list = x.transport === "stdio" ? x.env : x.headers;
   list.forEach((e, i) => {
     const row = el("div", "smc-row");
-    row.appendChild(mcpInput({ key: `a:d:${i}:name`, value: e.name, mono: true, label: t(x.transport === "stdio" ? "mcp.envName" : "mcp.headerName"), placeholder: x.transport === "stdio" ? "NAME" : "X-Api-Key", oninput: (v) => { e.name = v; } }));
-    row.appendChild(mcpInput({ key: `a:d:${i}:value`, value: e.value, secret: e.secret !== false, mono: e.secret === false, label: t("mcp.envValue", { name: e.name.trim() || t(x.transport === "stdio" ? "mcp.envName" : "mcp.headerName") }), oninput: (v) => { e.value = v; } }));
-    if (x.transport === "stdio") row.appendChild(mcpCheck(`a:d:${i}:secret`, t("mcp.secret"), "", e.secret !== false, (v) => { e.secret = v; renderMcp(); }));
+    row.appendChild(uiInput({ key: `a:d:${i}:name`, value: e.name, mono: true, label: t(x.transport === "stdio" ? "mcp.envName" : "mcp.headerName"), placeholder: x.transport === "stdio" ? "NAME" : "X-Api-Key", oninput: (v) => { e.name = v; }, disabled: mcpBusy }));
+    row.appendChild(uiInput({ key: `a:d:${i}:value`, value: e.value, secret: e.secret !== false, mono: e.secret === false, label: t("mcp.envValue", { name: e.name.trim() || t(x.transport === "stdio" ? "mcp.envName" : "mcp.headerName") }), oninput: (v) => { e.value = v; }, disabled: mcpBusy }));
+    if (x.transport === "stdio") row.appendChild(uiCheck(`a:d:${i}:secret`, t("mcp.secret"), "", e.secret !== false, (v) => { e.secret = v; renderMcp(); }, mcpBusy));
     row.appendChild(mcpBtn(`a:d:${i}:remove`, t("mcp.remove"), "btn-ghost", () => { list.splice(i, 1); renderMcp(); }));
     rows.appendChild(row);
   });
@@ -1068,7 +1001,7 @@ function mcpAddDirect(a) {
 }
 /** Direct entry: the Add button follows what is typed (no render: the caret stays). */
 function mcpAddCan() {
-  const a = mcpAddDraft, b = $("st-mcp").querySelector('[data-smc-key="a:ok"]');
+  const a = mcpAddDraft, b = $("st-mcp").querySelector('[data-ui-key="a:ok"]');
   if (!a || !b) return;
   const x = a.direct;
   b.disabled = mcpBusy || !(x.name.trim() && (x.transport === "stdio" ? x.line.trim() : x.url.trim()));
@@ -1096,7 +1029,7 @@ async function mcpAddSubmit() {
       if (x.transport === "stdio" && LINE_CODES.includes(mcpFailCode)) {
         x.err = { code: mcpFailCode, params: mcpFailParams || {} };
         renderMcp();
-        const n = $("st-mcp").querySelector('[data-smc-key="a:d:line"]');
+        const n = $("st-mcp").querySelector('[data-ui-key="a:d:line"]');
         if (n) { n.focus(); if (n.scrollIntoView) n.scrollIntoView({ block: "nearest" }); }
       } else { const m = $("smc-msg"); if (m.scrollIntoView) m.scrollIntoView({ block: "nearest" }); }
       return;

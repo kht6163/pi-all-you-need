@@ -441,6 +441,11 @@
     "err.no_such_entry": "このセッションにそのメッセージはありません",
     "err.bad_entry": "無効なメッセージ ID です",
 
+    // ---- form-controls
+    // the shared form controls (public/app.js uiInput: a secret field's show / hide button)
+    "ui.showValue": "値を表示",
+    "ui.hideValue": "値を隠す",
+
     // ---- goals
     // 完了条件 (Stage 2.5j): POST /api/sessions/:id/goal, #goal-chip, /until, 完了条件のお知らせ
     "menu.goal": "完了条件…",
@@ -880,8 +885,6 @@
     "mcp.addedOff": "{name} を追加しました(オフ)。",
     "mcp.addedNOff": "{count, plural, other {サーバーを # 個追加しました(オフ)。}}",
     "mcp.addedSkipped": "{count, plural, other {サーバーを # 個追加しました。追加しなかったもの: {skipped}}}",
-    "mcp.showValue": "値を表示",
-    "mcp.hideValue": "値を隠す",
     "err.bad_mcp": "MCP の設定が正しくありません({field})。",
     "err.mcp_bad_name": "名前は英小文字・数字で {max} 文字まで、単語の間は - 1 つです。",
     "err.mcp_bad_command": "コマンドを実行できません。実行ファイルの絶対パスを書いてください。",
