@@ -704,7 +704,8 @@ export function createMcpTools(o: {
       const st = pid ? states.get(pid) : undefined;
       if (!st?.ext || !o2.selected.includes(mcpExtensionName(pid!))) return undefined;
       return mcpSectionText(st.servers.map((s) => {
-        const bad = source.instancesOf(s.id).find((i) => i.state === "broken" || (i.state === "error" && !i.closed)); // (a closed one reconnects, 3.7j)
+        // (a closed one reconnects, 3.7j; an auto-list's failure is the card's, 3.7u: the next call starts it as usual)
+        const bad = source.instancesOf(s.id).find((i) => i.state === "broken" || (i.state === "error" && !i.closed && !i.autoList));
         const cached = s.instructions ? source.cachedTools(s.id)?.instructions : undefined;
         const instructions = cached && s.maskPatterns ? maskSecrets(cached).text : cached; // (exec-masked in the cache)
         return { name: s.name, ...(bad ? { unavailable: bad.state === "broken" ? "broken" : bad.error?.code ?? "error" } : {}), ...(instructions ? { instructions } : {}) };

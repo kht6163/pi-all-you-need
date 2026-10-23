@@ -177,7 +177,8 @@ describe("lib.d/mcp.js: pure helpers", () => {
   });
 
   test("Stage 3.7m: a closed row (GET and event: mcp) says it reconnects on the next use; a docker image no registry served says why", () => {
-    const ok = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } };
+    // (Stage 3.7u: listed servers — a never-listed one's event with tools loads the list, tested below)
+    const ok = { enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } };
     const closedRow = { project: null, state: "error", since: 1, closed: true, error: { code: "mcp_reconnect_budget", text: "", at: 1 } };
     const v = list([view({ ...ok, instances: [closedRow] }), view({ ...ok, id: "mzzzzzzzzzz", instances: [{ ...closedRow, state: "ready" }] })]);
     const [a, b] = v.servers;
@@ -225,7 +226,7 @@ describe("lib.d/mcp.js: pure helpers", () => {
   });
 
   test("mcpMerge: another boot or a newer revision reloads; a same-revision instance event updates states with no request", () => {
-    const v = list([view({ status: { config: "ok" } })]);
+    const v = list([view({ status: { config: "ok" }, tools: { list: [], at: 1 } })]); // (a listed server: Stage 3.7u)
     const ev = (o: Record<string, any>) => JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [], install: [], ...o });
     expect(UI.mcpMerge(v, ev({ boot: "b2" })).reload).toBe(true);
     expect(UI.mcpMerge(v, ev({ rev: 6 })).reload).toBe(true);
@@ -254,7 +255,7 @@ describe("lib.d/mcp.js: pure helpers", () => {
     // an update's install while the old version still runs (or after a crash record): the manager shows the real row, not
     // the pseudo-instance (src/mcp/manager.ts views()), so "installing" on the card with none in the event loads the list
     for (const row of [{ state: "ready", stale: true }, { state: "broken", error: { code: "mcp_exited", text: "", at: 1 } }, { state: "backoff", retryInSec: 3, error: { code: "mcp_exited", text: "", at: 1 } }]) {
-      const live = list([view({ status: { config: "ok" }, launch: npm, install: { ...view().install, state: "installing" }, instances: [{ project: null, since: 1, ...row }] })]);
+      const live = list([view({ status: { config: "ok" }, launch: npm, install: { ...view().install, state: "installing" }, instances: [{ project: null, since: 1, ...row }], tools: { list: [], at: 1 } })]);
       const same = { id: ID, project: null, state: row.state, tools: 1, error: row.error ? "mcp_exited" : null };
       expect([row.state, UI.mcpMerge(live, ev({ instances: [same] })).reload]).toEqual([row.state, true]);
       // the install list says it still runs (the server's install list when it sends one): merged, no request
@@ -266,7 +267,31 @@ describe("lib.d/mcp.js: pure helpers", () => {
     for (const state of ["installed", "failed"]) expect([state, UI.mcpMerge(needed, ev({ install: [{ id: ID, state, version: "0.0.1" }] })).reload]).toEqual([state, true]);
     expect(UI.mcpMerge(needed, ev({ install: [{ id: ID, state: "needed", version: null }] })).reload).toBe(false); // what it shows
     // an instance event of a server with no install keeps updating in place (no request)
-    expect(UI.mcpMerge(list([view({ status: { config: "ok" } })]), ev({ instances: [{ id: ID, project: null, state: "ready", tools: 2, error: null }] })).reload).toBe(false);
+    expect(UI.mcpMerge(list([view({ status: { config: "ok" }, tools: { list: [], at: 1 } })]), ev({ instances: [{ id: ID, project: null, state: "ready", tools: 2, error: null }] })).reload).toBe(false);
+  });
+
+  test("mcpMerge (Stage 3.7u): a server never listed loads the list when a row of it has tools or its running row went; starting, ready and a failure merge", () => {
+    const ev = (instances: unknown[]) => JSON.stringify({ rev: 5, boot: "b1", config: false, instances, install: [] });
+    const row = (state: string, tools = 0, error: string | null = null) => ({ id: ID, project: null, state, tools, error });
+    const never = list([view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } })]);
+    // the auto-list after on / approve: starting, then ready before its list — merged in place (the card says so)
+    const starting = UI.mcpMerge(never, ev([row("starting")]));
+    expect([starting.reload, starting.view.servers[0].instances.map((i: any) => i.state)]).toEqual([false, ["starting"]]);
+    const ready = UI.mcpMerge(starting.view, ev([row("ready")]));
+    expect([ready.reload, ready.view.servers[0].instances.map((i: any) => i.state)]).toEqual([false, ["ready"]]);
+    // its list came: the tools (and that it is listed) are GET's
+    expect(UI.mcpMerge(ready.view, ev([row("ready", 8)])).reload).toBe(true);
+    // a list of no tool, then the idle stop: the running row went — GET says it is listed now
+    expect(UI.mcpMerge(ready.view, ev([])).reload).toBe(true);
+    // a failure (the auto-list's error row, a backoff) merges: the card shows it with the not-listed hint
+    const failed = UI.mcpMerge(ready.view, ev([row("error", 0, "mcp_protocol")]));
+    expect([failed.reload, failed.view.servers[0].instances[0].error.code]).toEqual([false, "mcp_protocol"]);
+    expect(UI.mcpMerge(starting.view, ev([row("backoff", 0, "mcp_spawn_failed")])).reload).toBe(false);
+    // another server's tools do not load this one
+    expect(UI.mcpMerge(never, ev([{ ...row("ready", 3), id: "mzzzzzzzzzz" }])).reload).toBe(false);
+    // the same events for a server listed once (with no tool): merged
+    const listed = list([view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 }, instances: [{ project: null, state: "ready", since: 1 }] })]);
+    expect([UI.mcpMerge(listed, ev([row("ready", 8)])).reload, UI.mcpMerge(listed, ev([])).reload]).toEqual([false, false]);
   });
 
   test("mcpToolBadge (Stage 3.7i): item.mcp only — host for stdio, none for HTTP; the server's tool name; control characters shown; anything else null", () => {
@@ -754,7 +779,7 @@ describe("app.d/mcp.js on a fake DOM", () => {
   });
 
   test("event: mcp — the same revision updates a card's state with no request; a newer one loads the list; the switch event follows", async () => {
-    const h = harness(() => list([view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" } })]));
+    const h = harness(() => list([view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } })])); // (listed: Stage 3.7u)
     await h.loadMcp();
     const n = h.calls.length;
     h.onMcpEvent({ data: JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state: "ready", tools: 3, error: null }], install: [] }) });
@@ -938,6 +963,38 @@ describe("app.d/mcp.js on a fake DOM", () => {
     keyed(h.$("smc-list"), `install:${ID}`).onclick();
     await flush();
     expect(h.calls.filter((c: any) => c.method === "POST").map((c: any) => c.path)).toEqual([`/api/mcp/${ID}/install`]);
+  });
+
+  test("Stage 3.7u: an auto-list that failed on a server never listed shows its error with the not-listed hint (shadowsEmpty for a twin); a listed one only the error", async () => {
+    const err = (code: string, text = "t") => ({ project: null, state: "error", since: 1, error: { code, text, at: 1 } });
+    const never = { ...ready, tools: { list: [], at: null } };
+    const failed = view({ ...never, instances: [err("mcp_protocol")] });
+    const backoff = view({ ...never, id: "mxxxxxxxxxx", name: "slow", instances: [{ project: null, state: "backoff", since: 1, retryInSec: 2, error: { code: "mcp_spawn_failed", text: "t", at: 1 } }] });
+    const listed = view({ ...ready, id: "mwwwwwwwwww", name: "known", instances: [err("mcp_protocol")] });
+    const twin = view({ ...never, id: "myyyyyyyyyy", name: "e2e", scope: "project", projectId: PID, projectName: "P", instances: [err("mcp_spawn_failed")] });
+    // a public remote server's own sentence comes first, then the hint
+    const remote = view({ ...never, id: "mzzzzzzzzzz", name: "wiki", transport: "http", launch: undefined, env: [], http: { origin: "https://8.8.8.8", net: "public", auth: "none" }, secrets: { env: [], headers: [] }, approval: { state: "not_needed", hash12: "x" }, instances: [err("mcp_http_error", "upstream said no")] });
+    const h = harness((path) => (path.startsWith("/api/mcp") ? list([failed, backoff, listed, twin, remote], { effective: [{ id: "myyyyyyyyyy", source: "project", shadows: ID }] }) : { ok: true }));
+    await h.loadMcp();
+    withLocale("ko", () => {
+      h.renderMcp();
+      const hintOf = (id: string) => { const card = all(h.$("smc-list")).find((x) => x.dataset?.mcpId === id); return all(card).find((x: any) => /smc-card-hint/.test(x.className || ""))?.textContent ?? ""; };
+      const cardText = (id: string) => all(h.$("smc-list")).find((x) => x.dataset?.mcpId === id).textContent;
+      expect([cardText(ID).includes(I18N.t("err.mcp_protocol")), hintOf(ID)]).toEqual([true, I18N.t("mcp.hint.notListed")]);
+      expect(hintOf("mxxxxxxxxxx")).toBe(I18N.t("mcp.hint.notListed"));
+      expect(hintOf("mwwwwwwwwww")).toBe("");
+      expect(hintOf("myyyyyyyyyy")).toBe(I18N.t("mcp.hint.shadowsEmpty"));
+      expect(hintOf("mzzzzzzzzzz")).toBe(`upstream said no ${I18N.t("mcp.hint.notListed")}`);
+    });
+  });
+
+  test("Stage 3.7u: the approve dialog says a server that is on starts (or connects) once now to list its tools", () => {
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const host = UI.mcpApprovalBody({ transport: "stdio", scope: "global", projectId: null, install: { seq: 0 } }, {}, HASH);
+      const remote = UI.mcpApprovalBody({ transport: "http", scope: "global", projectId: null, install: { seq: 0 }, http: { origin: "http://10.0.0.5", net: "private" } }, {}, HASH);
+      expect([l, host[1], remote[1]]).toEqual([l, ["cf-note smc-ap-w", I18N.t("mcp.ap.listsNow")], ["cf-note smc-ap-w", I18N.t("mcp.ap.listsNowRemote")]]);
+      expect([l, /\{|mcp\.ap/.test(host[1][1] + remote[1][1])]).toEqual([l, false]);
+    });
   });
 
   test("Stage 3.7r: the parse's line warns when nothing can be added, goes with [Cancel] and a view switch; the added line says \"needs approval\" only when one does", async () => {

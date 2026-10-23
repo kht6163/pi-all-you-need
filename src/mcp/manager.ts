@@ -14,7 +14,8 @@
  *   code; a refused server's running instance is stopped at once (a project that now holds what MCP depends on, a
  *   revoked approval). The stdio transport checks the guards once more right before its spawn, a call once more after
  *   it got its slot.
- * - Lifecycle (Stage 3.7c, §3.6): lazy start (the first call, Test or Start; nothing at boot), concurrent starts of one
+ * - Lifecycle (Stage 3.7c, §3.6): lazy start (the first call, Test or Start; nothing at boot; Stage 3.7u: autoList, one
+ *   start to list the tools when a person turns a server on, approves it or its install ends), concurrent starts of one
  *   id share one start, at most 16 calls in flight per instance (the rest wait), at most 8 instances running (a full
  *   table stops the least recently used idle one, else waits 30 s, then mcp_too_many_running), idle stop after
  *   idleMin, a crash backs off (nextMcpStep: 1, 2, 4 ... 60 s; 5 exits before initialize in a row or 8 crashes in 10
@@ -210,6 +211,14 @@ export interface McpManager {
   projectIds(): string[];
   /** Lists a ready instance's tools again into the cache (Stage 3.7f: a call to a tool the server no longer has). */
   refreshTools(id: string): Promise<void>;
+  /**
+   * (Stage 3.7u, user decision 2026-10-23) One start to list a server's tools, after a person turned it on or approved
+   * it, or its install ended (`why`, logged): only while the switch and the server are on and its config state is ok
+   * (never before the approval, never needing an install or after a failed one), not while it is broken or backs off.
+   * It shares a start under way (startInst) and the idle stop takes the instance down. Never throws and never retries: a
+   * failure is the server's "error" row until a list works, a person starts, tests or stops it, or its config changes.
+   */
+  autoList(id: string, why: string): Promise<void>;
 }
 
 export type Attached = {
@@ -302,6 +311,8 @@ export type ManagerOptions = {
   installTimeoutMs?: number;
   /** The registry lookup's fetch (tests). */
   fetch?: typeof fetch;
+  /** (Stage 3.7u) false: autoList does nothing (tests of the install job's own steps; true by default). */
+  autoList?: boolean;
 };
 
 /** The manager: made at boot from the paths alone (the store comes later through attach). */
@@ -347,6 +358,15 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   /** The last install's output tail (masked, at most INSTALL_TAIL_BYTES; GET .../log). */
   const installOut = new Map<string, string>();
   const installKey = (s: McpServer) => `${s.install.seq}:${specHash(s)}`;
+  /** (Stage 3.7u) autoList under way per server (one at a time), and the last one that failed, for the hash it ran. */
+  const autoListing = new Map<string, Promise<void>>();
+  const listFails = new Map<string, { hash: string; project: string | null; error: NonNullable<McpInstanceView["error"]> }>();
+  /**
+   * A person's stop, start, Test, restart or delete (and the switch off, a revoke, a removed project: they stop it) ends
+   * that failure, and one of an auto-list under way meanwhile is not recorded (its "stopped while it started" is theirs).
+   */
+  const listEpoch = new Map<string, number>();
+  const personActs = (id: string) => { listFails.delete(id); listEpoch.set(id, (listEpoch.get(id) ?? 0) + 1); };
   /** The config changed for the agent (a finished install changes a server's state: its tools follow, Stage 3.7f). */
   const tellConfig = () => { for (const f of configFns) { try { f(); } catch {} } };
   const once = (key: string, line: string) => { if (!told.has(key)) { told.add(key); o.log(line); } };
@@ -502,8 +522,15 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       return effectiveServers(store.doc(), pid, enabled()).map((e) => ({ ...e, status: self.statusOf(e.server) }));
     },
     async refreshTools(id) { const i = insts.get(id); if (i?.state === "ready" && i.client) await listInst(i); },
+    autoList(id, why) {
+      const under = autoListing.get(id);
+      if (under) return under;
+      const run = autoListOnce(id, why).finally(() => { if (autoListing.get(id) === run) autoListing.delete(id); });
+      autoListing.set(id, run);
+      return run;
+    },
 
-    async start(id) { await startInst(id, true); },
+    async start(id) { personActs(id); await startInst(id, true); },
     async acquire(id) {
       const i = await startInst(id, false);
       i.lastUsedAt = Date.now();
@@ -511,6 +538,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     },
     async test(id) {
       const t0 = Date.now();
+      personActs(id);
       const i = await startInst(id, true);
       const s = need().store.get(id)!;
       await (i.listing ?? listInst(i, true)); // the list into the cache (Stage 3.7f): the first one is the acked one
@@ -520,14 +548,16 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       return { ok: true, serverInfo: i.serverInfo, tools, ms: Date.now() - t0 };
     },
     // (Stage 3.7d) a stop (the switch off, a revoke, its own switch off, an accepted outside change) cancels its install
-    async stop(id) { const c = cancelJob((j) => j.id === id); if (c) await c; await stopInst(id); crashes.delete(id); changed(); },
-    async restart(id) { await stopInst(id); await startInst(id, true); },
+    async stop(id) { personActs(id); const c = cancelJob((j) => j.id === id); if (c) await c; await stopInst(id); crashes.delete(id); listFails.delete(id); changed(); },
+    async restart(id) { personActs(id); await stopInst(id); await startInst(id, true); },
     async stopProject(pid) {
       const c = cancelJob((j) => j.project === pid);
       if (c) await c;
       const ids = [...insts.values()].filter((i) => i.project === pid).map((i) => i.id);
+      for (const id of ids) personActs(id); // (before the stop: an auto-list it ends records no failure)
       await Promise.all(ids.map(stopInst));
       for (const [id, c] of crashes) if (c.project === pid) crashes.delete(id);
+      for (const [id, f] of listFails) if (f.project === pid) personActs(id);
     },
     async install(id) {
       const { store } = need();
@@ -573,6 +603,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       };
       const watcher = setInterval(watch, 1000);
       (watcher as any).unref?.();
+      let installed = false;
       j.done = (async () => {
         try {
           const rec = await installPackage({
@@ -581,6 +612,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
             recheck,
           });
           o.log(`mcp ${id}: installed (${rec.kind === "docker" ? rec.digest!.slice(0, 19) : rec.version})`);
+          installed = true;
         } catch (e: any) {
           // a cancel by a person (stop, revoke, delete, close) is no failure; the watch's refusal is the reason it stopped
           const cancelled = j.abort.signal.aborted && !j.refused;
@@ -596,6 +628,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
           if (!insts.has(id)) { try { pruneInstalls(mp, id); } catch {} }
           changed();
           tellConfig();
+          // (Stage 3.7u) an approved server's install was the last step before it can run: its tools now (when it is on)
+          if (installed) void self.autoList(id, "installed");
         }
       })();
     },
@@ -653,6 +687,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       failures.delete(id);
       checks.delete(id);
       installOut.delete(id);
+      personActs(id);
       await stopInst(id);
       crashes.delete(id);
       rings.delete(id);
@@ -683,6 +718,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   function takeList(id: string, tools: unknown, client?: Client) {
     const s = a?.store.get(id);
     if (!s) return;
+    listFails.delete(id); // (Stage 3.7u) a list that worked ends an auto-list's failure
     const d = cache.record(id, s.name, tools, client?.getInstructions?.());
     if (d.first || d.added.length || d.changed.length || d.removed.length) for (const f of toolFns) { try { f(id); } catch {} }
     changed();
@@ -697,6 +733,45 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     const s = a?.store.get(id);
     return s ? tools.filter((t: any) => !matchesTool(s.tools.disabled, typeof t?.name === "string" ? t.name : "")).length : tools.length;
   };
+  /**
+   * (Stage 3.7u) One auto-list (autoList): the checks, a start shared with any under way, the instance's tools/list
+   * awaited as Test awaits it. An instance it started whose list failed stops at once (it ran only to list; a call or a
+   * person's start meanwhile keeps it). Logged with the reason it ran; nothing retries.
+   */
+  async function autoListOnce(id: string, why: string): Promise<void> {
+    if (!a || closingAll || o.autoList === false) return;
+    let s: McpServer | undefined;
+    try { a.store.check(); s = a.store.get(id); } catch { return; }
+    if (!s || !a.enabled() || !s.enabled || self.statusOf(s).config !== "ok") return; // the card says why it does not run
+    const hash = launchHash(s);
+    const c = crashes.get(id);
+    if (c && c.hash === hash && (c.broken || c.until > Date.now())) return; // broken, or backing off: no new try from here
+    const before = insts.get(id);
+    const wasUp = before?.state === "ready" || !!before?.starting;
+    listFails.delete(id);
+    const epoch = listEpoch.get(id) ?? 0;
+    o.log(`mcp ${id}: started to list its tools (${why})`);
+    try {
+      const i = await startInst(id, false);
+      await (i.listing ?? listInst(i, true));
+      scheduleIdle(i); // (the idle time counts from the list, as after Test)
+      o.log(`mcp ${id}: tools listed (${usableTools(id)})`);
+    } catch (e: any) {
+      // (startInst's own failures are McpRefused; anything else is the tools/list's: the server's JSON-RPC error)
+      const err = e instanceof McpRefused ? e : refuse("mcp_protocol", `tools/list failed: ${String(e?.message ?? e)}`);
+      // (not when a person stopped, started or tested it meanwhile: theirs is the say, and a stop is no failure)
+      // nor when its config refuses it now (the switch or the server turned off meanwhile, before a row of it showed for
+      // the switch-off handler to stop): the card says that, and turning it on again starts afresh
+      const cur = a?.store.get(id);
+      const mine = (listEpoch.get(id) ?? 0) === epoch;
+      const failed = mine && !!cur && self.statusOf(cur).config === "ok"; // (switch_off, disabled, needs_approval, ...)
+      if (failed && launchHash(cur!) === hash) listFails.set(id, { hash, project: s.projectId ?? null, error: errorOf(err) });
+      o.log(`mcp ${id}: listing its tools ${failed ? "failed" : "ended"} (${err.code})`);
+      const i = insts.get(id);
+      if (mine && !wasUp && i?.state === "ready" && i.inflight === 0 && i.lastUsedAt === null) await stopInst(id);
+      changed();
+    }
+  }
   /** Every instance and every backoff / broken server without one, as the view and SSE show them. */
   function views(): InstanceStatus[] {
     const store = a?.store;
@@ -722,6 +797,13 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     // failure for the server's current seq and specHash (event: mcp carries instances; its install list is the routes')
     const row = (id: string, project: string | null, state: McpInstanceState, since: number, error: McpInstanceView["error"]): InstanceStatus =>
       ({ id, project, state, since, lastUsedAt: null, idleStopAt: null, error, serverInfo: null, stale: false, tools: usableTools(id) });
+    // (Stage 3.7u) an auto-list that failed: "error" with its reason while no instance, backoff or broken row says more,
+    // for the config it ran (a change of a hashed field drops it), as a failed Test's instance shows
+    for (const [id, f] of listFails) {
+      const s = store?.get(id);
+      if (!s || out.some((r) => r.id === id) || launchHash(s) !== f.hash) continue;
+      out.push({ ...row(id, f.project, "error", f.error.at, f.error), autoList: true }); // (not "unavailable" in the prompt)
+    }
     if (job && !out.some((r) => r.id === job!.id)) out.push(row(job.id, job.project, "installing", job.started, null));
     for (const [id, f] of failures) {
       const s = store?.get(id);

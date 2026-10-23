@@ -14,10 +14,12 @@
  * - POST /api/mcp/<id> {...fields, rev?} -> {ok, server, rev}: an edit (409 mcp_changed for another rev, 400
  *        mcp_immutable {field} for scope / projectId / transport). Secrets: {name, secret: true, value?}: a string sets,
  *        null clears, absent keeps. DELETE /api/mcp/<id> -> {ok, rev}: stopped, its secrets, files and "off" marks gone.
- * - POST /api/mcp/<id>/enable {on} (only allows runs; installs and starts nothing), /project {projectId, on} (a global
- *        server on or off in one project).
+ * - POST /api/mcp/<id>/enable {on} (installs nothing; Stage 3.7u: on, with the switch on and the config state ok, starts
+ *        it once in the background to list its tools — manager.autoList — and the idle stop ends it), /project
+ *        {projectId, on} (a global server on or off in one project; lists nothing).
  * - GET  /api/mcp/<id>/approve -> {hash, spec, notes}; POST {hash} approves (409 mcp_approval_stale when it is not the
- *        current hash, 409 mcp_config_changed while an outside change waits), POST {hash: null} revokes (stops it).
+ *        current hash, 409 mcp_config_changed while an outside change waits; Stage 3.7u: then the auto-list as enable's),
+ *        POST {hash: null} revokes (stops it).
  * - POST /api/mcp/latest {kind: npm | pypi, package} -> {ok, latest} (Stage 3.7r: a package not saved yet; check's gate).
  * - POST /api/mcp/<id>/install (202; 409 mcp_needs_approval first), /check, /update {version}, /reinstall, /trust
  *        (install.seq + 1: approve again), /test, /start, /stop, /restart, /tools/ack {names}; GET /api/mcp/<id>/log.
@@ -428,6 +430,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (b.hash !== launchHash(s)) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
         store.setApproval(id, b.hash);
         log(`mcp ${id} (${s.name}): approved ${b.hash.slice(0, 12)}`);
+        void manager.autoList(id, "approved"); // (Stage 3.7u: when it is on and needs no install; see enable)
         return ok(200, answer(s));
       }
       if (verb === "log") {
@@ -443,6 +446,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
             store.replace(bump(s));
             if (!b.on) await manager.stop(id).catch(() => {});
             log(`mcp ${id} (${s.name}): ${b.on ? "on" : "off"} (toggle)`);
+            // (Stage 3.7u, user decision 2026-10-23) its tools now, not at the first [Test]: one start in the background
+            // (the manager checks the switch, the approval and the install; the answer does not wait for it)
+            if (b.on) void manager.autoList(id, "turned on");
           }
           return ok(200, answer(s));
         }

@@ -403,13 +403,17 @@ function mcpCardHint(s, st, inst) {
   if (st.id === "needs_install") return t("mcp.hint.install");
   if (st.id === "install_failed" && s.install.error) return mcpClip(s.install.error, 300);
   // (Stage 3.7r) never listed: no session has its tools until [Test] (one of this project's shadowing a global server: none of that name)
-  if (st.id === "not_listed") {
+  const notListed = () => {
     const shadows = s.scope === "project" && mcpData && Array.isArray(mcpData.effective) && mcpData.effective.some((e) => e.id === s.id && e.shadows);
     return t(shadows ? "mcp.hint.shadowsEmpty" : "mcp.hint.notListed");
-  }
+  };
+  if (st.id === "not_listed") return notListed();
   // the server's own sentence only from a public remote server (design §6.2-9; a host process's text stays in the log)
-  if ((st.id === "error" || st.id === "closed") && inst && inst.error && inst.error.text && s.http && s.http.net === "public") return mcpClip(inst.error.text, 300);
-  return "";
+  const own = (st.id === "error" || st.id === "closed") && inst && inst.error && inst.error.text && s.http && s.http.net === "public" ? mcpClip(inst.error.text, 300) : "";
+  // (Stage 3.7u) a start that failed (the auto-list after on / approve / install, or a Test) on a server never listed:
+  // the failure is the status; the hint still says no session has its tools until [Test] gets them
+  const failed = ["error", "closed", "backoff", "broken"].includes(st.id) && !s.tools.at && !s.tools.list.length;
+  return [own, failed ? notListed() : ""].filter(Boolean).join(" ");
 }
 /** A card's buttons: on / off, then what the state allows (approve, install, test, start / stop, check updates, edit, ⋯). */
 function mcpActions(s, inst, st) {

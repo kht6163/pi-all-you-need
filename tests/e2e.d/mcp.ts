@@ -230,15 +230,20 @@ export default [
         await approveForTest(base, id);
         await openTab(ctx, id);
         const card = cardOf(id);
-        // on, then Test: it starts the server and lists its tools (the ⋯ part's tools)
+        // on (approved already): it starts once by itself and lists its tools (Stage 3.7u: no Test needed); the card loads
+        // them from the event that carries the tools (lib mcpMerge: a server never listed), the ⋯ part lists them
         await page.eval(`${q(`[data-ui-key="on:${id}:true"]`)}.click()`);
-        await page.until(`!!${card} && !!${card}.querySelector('[data-ui-key="test:${id}"]:not([disabled])')`, "on: Test offered");
-        await page.eval(`${card}.querySelector('[data-ui-key="test:${id}"]').click()`);
-        await page.until(`document.getElementById("smc-msg").className.includes("ok") && document.getElementById("smc-msg").textContent !== ""`, "Test passed");
+        await page.until(`!!${card} && !!${card}.querySelector('[data-ui-key="more:${id}"]')`, "on");
         await page.eval(`${card}.querySelector('[data-ui-key="more:${id}"]').click()`);
         await page.until(`!!${card}.querySelector(".smc-detail .smc-details")`, "the ⋯ part");
         await page.eval(`${card}.querySelector(".smc-detail .smc-details > summary").click()`);
-        await page.until(`[...${card}.querySelectorAll(".smc-tool-name")].some((n) => n.textContent === "${KEY}echo")`, "the tools listed: echo");
+        await page.until(`[...${card}.querySelectorAll(".smc-tool-name")].some((n) => n.textContent === "${KEY}echo")`, "the tools listed by the auto-list: echo");
+        expect((await c.get("/api/mcp")).j.servers.find((x: any) => x.id === id).instances.map((i: any) => i.state)).toEqual(["ready"]);
+        // Test as before: the running server lists them again
+        await page.until(`!!${card}.querySelector('[data-ui-key="test:${id}"]:not([disabled])')`, "Test offered");
+        // (the line says "turned on" until Test's own line comes)
+        await page.eval(`${card}.querySelector('[data-ui-key="test:${id}"]').click()`);
+        await page.until(`document.getElementById("smc-msg").className.includes("ok") && document.getElementById("smc-msg").textContent.startsWith(PiaynI18n.t("mcp.testOk", { count: 8, ms: 0 }).split(" · ")[0])`, "Test passed");
         // the status follows event: mcp with no GET of the list: a stop and a start the page did not ask for
         const statusIs = (key: string) => `${card}.querySelector(".smc-status-text").textContent.startsWith(PiaynI18n.t(${JSON.stringify(key)}).split(" · ")[0])`;
         await page.eval(`window.__mcpGets = 0; window.__mcpObs = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (/\\/api\\/mcp(\\?|$)/.test(e.name)) window.__mcpGets++; }); window.__mcpObs.observe({ type: "resource" })`);

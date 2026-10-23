@@ -641,6 +641,8 @@
     "mcp.ap.titleRemote": "Connect to {name}?",
     "mcp.ap.host": "It installs and runs outside the sandbox with your user's rights: exactly what is listed below; any change asks again.",
     "mcp.ap.remote": "The piayn server connects to the address below itself; a change of address asks again.",
+    "mcp.ap.listsNow": "Once approved and on, it starts once right away (after its install, if it needs one) to list its tools for sessions, then stops when idle.",
+    "mcp.ap.listsNowRemote": "Once approved and on, it connects once right away to list its tools for sessions, then disconnects when idle.",
     "mcp.ap.ok": "Approve",
     "mcp.ap.okOn": "Approve and turn on",
     "mcp.ap.done": "{name}: approved.",

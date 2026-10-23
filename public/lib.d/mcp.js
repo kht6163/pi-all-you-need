@@ -390,6 +390,14 @@
       const inst = installs.find((i) => i.id === s.id);
       if (inst && inst.state !== s.install.state && ["installed", "failed", "needed"].includes(inst.state)) return { view, reload: true };
       if (s.install.state === "installing" && !inst && !pseudo(insts, s.id).includes("installing")) return { view, reload: true };
+      // (Stage 3.7u) a server whose tools were never listed (the auto-list after it was turned on, approved or installed):
+      // a row with tools now, or a running row gone (the idle stop after a list of no tool) — whether it is listed and
+      // which tools it has are only in GET /api/mcp, so the list loads; starting, ready and a failure merge as before
+      if (!s.tools.at && !s.tools.list.length) {
+        const mine = insts.filter((i) => i.id === s.id);
+        if (mine.some((i) => typeof i.tools === "number" && i.tools > 0)) return { view, reload: true };
+        if (s.instances.some((i) => i.state === "ready") && !mine.length) return { view, reload: true };
+      }
     }
     const servers = view.servers.map((s) => {
       const mine = insts.filter((i) => i.id === s.id).map((i) => {
@@ -435,6 +443,8 @@
     const warn = (text) => rows.push(["cf-warn smc-ap-w", text]);
     const note = (text) => rows.push(["cf-note smc-ap-w", text]);
     warn(t(sp.transport === "http" ? "mcp.ap.remote" : "mcp.ap.host"));
+    // (Stage 3.7u) what the approval sets off: a server that is on starts (connects) once now to list its tools
+    note(t(sp.transport === "http" ? "mcp.ap.listsNowRemote" : "mcp.ap.listsNow"));
     const unknown = (path, v) => {
       if (Array.isArray(v)) { if (!v.length) kv(path, t("mcp.ap.none"), true); v.forEach((x, i) => (isObj(x) || Array.isArray(x) ? unknown(`${path}[${i}]`, x) : kv(`${path}[${i}]`, leafText(x), true))); return; }
       if (isObj(v)) { const ks = Object.keys(v).sort(); if (!ks.length) kv(path, t("mcp.ap.none"), true); for (const k of ks) unknown(`${path}.${k}`, v[k]); return; }

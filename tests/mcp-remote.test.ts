@@ -766,6 +766,10 @@ describe("through the server (/api/mcp, NO_MCP)", () => {
     const c = client(srv.base);
     const pub = await make("pub", "https://8.8.8.8/mcp");
     expect(pub.approval.state).toBe("not_needed");
+    // (Stage 3.7u) turning it on (make) started its auto-list: refused the same way, on its row, before any connection
+    const row = async () => (await c.get("/api/mcp")).j.servers.find((x: any) => x.id === pub.id).instances[0];
+    await waitFor(async () => (await row())?.error?.code === "mcp_address_denied", 5000, "the auto-list's refusal");
+    expect((await row()).state).toBe("error");
     const r = await c.post(`/api/mcp/${pub.id}/test`, {});
     expect([r.status, r.j.code]).toEqual([409, "mcp_address_denied"]);
     const self = await make("self", `${srv.base}/mcp`);

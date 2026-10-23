@@ -74,7 +74,8 @@ function rig(name: string, o: Partial<ManagerOptions> = {}, env: Record<string, 
   const store = new McpStore({ data, log: () => {} });
   store.load();
   const lines: string[] = [];
-  const m = createMcpManager({ paths: { root, data, run: join(data, "run"), logs: join(root, "logs") }, log: (l) => lines.push(l), env, grace: { stdinMs: 150, termMs: 150 }, ...o });
+  // (Stage 3.7u) no auto-list after an install unless a test asks for it: these tests drive each start themselves
+  const m = createMcpManager({ paths: { root, data, run: join(data, "run"), logs: join(root, "logs") }, log: (l) => lines.push(l), env, grace: { stdinMs: 150, termMs: 150 }, autoList: false, ...o });
   /** The switch and the guard's project list (tests change them). */
   const sw = { on: true, projects: [] as { path: string; name: string }[] };
   m.attach({ store, enabled: () => sw.on, projects: { get: () => undefined, list: () => sw.projects } });
@@ -188,6 +189,33 @@ describe("npm", () => {
     expect(t.status(s.id)).toBe("needs_approval");
     t.approve(s.id);
     expect(t.status(s.id)).toBe("ok");
+  });
+
+  test("(Stage 3.7u) an install's end lists the tools of an approved server that is on (one start, then the idle stop); one turned off during its install, or a failed install, lists nothing", async () => {
+    const u = rig("npm-auto", { autoList: true, idleMs: 200 });
+    const s = u.add(npm("auto"), false);
+    await u.m.autoList(s.id, "turned on"); // not approved: nothing
+    u.approve(s.id);
+    await u.m.autoList(s.id, "approved"); // needs_install: nothing
+    expect([u.status(s.id), u.m.status(), u.lines.filter((l) => l.includes("to list its tools"))]).toEqual(["needs_install", [], []]);
+    expect((await u.install(s.id)).state).toBe("installed");
+    await waitFor(() => u.m.cachedTools(s.id), 10_000, "the tools after the install");
+    expect(u.lines.filter((l) => l.startsWith(`mcp ${s.id}: started to list`))).toEqual([`mcp ${s.id}: started to list its tools (installed)`]);
+    await waitFor(() => !u.m.status().some((i) => i.id === s.id), 5000, "the idle stop");
+    // turned off during its install: the watch cancels the job, nothing starts
+    const off = u.add(npm("auto-off"));
+    await u.m.install(off.id);
+    u.store.replace({ ...u.store.get(off.id)!, enabled: false });
+    await waitFor(() => u.m.installView(u.store.get(off.id)!).state !== "installing", 20_000, "the install's end");
+    // a failed install: install_failed, no start
+    writeFileSync(join(u.cacheDir, "fake-npm.fail"), "npm ERR! 500");
+    try {
+      const f = u.add(npm("auto-fail"));
+      expect((await u.install(f.id)).state).toBe("failed");
+      await u.m.autoList(f.id, "again");
+      expect(u.lines.some((l) => l.startsWith(`mcp ${f.id}: started to list`))).toBe(false);
+    } finally { rmSync(join(u.cacheDir, "fake-npm.fail"), { force: true }); }
+    expect([u.lines.some((l) => l.startsWith(`mcp ${off.id}: started to list`)), u.m.cachedTools(off.id)]).toEqual([false, undefined]);
   });
 
   test("allowInstallScripts drops --ignore-scripts; a changed entry is pin_changed (start and install refused); reinstall: seq + 1, the approval, a new folder, the old one gone", async () => {
@@ -473,8 +501,10 @@ describe("the routes", () => {
     const r = await c.post(`/api/mcp/${id}/install`, {});
     expect(r.status).toBe(202);
     await waitFor(async () => (await view()).install.state === "installed", 20_000, "installed");
+    // (Stage 3.7u) on and approved: the install's end lists its tools with no [Test]
+    await waitFor(async () => (await view()).tools.at, 20_000, "the tools listed after the install");
     const v = await view();
-    expect([v.status.config, v.install.version]).toEqual(["ok", "0.0.1"]);
+    expect([v.status.config, v.install.version, v.tools.list.some((x: any) => x.name === "mcp__routed__echo")]).toEqual(["ok", "0.0.1", true]);
     expect((await c.get(`/api/mcp/${id}/log`)).j.install).toContain("$ npm install --save-exact --ignore-scripts");
     const t = await c.post(`/api/mcp/${id}/test`, {});
     expect([t.status, t.j.serverInfo?.name]).toEqual([200, "routed"]);

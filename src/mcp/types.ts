@@ -227,6 +227,11 @@ export type McpInstanceView = {
    * again, so the model's prompt does not call the server unavailable.
    */
   closed?: true;
+  /**
+   * (Stage 3.7u) Set on the "error" row of an auto-list that failed (manager.autoList, GET only): the card shows it as a
+   * failed Test, but the model's prompt does not call the server unavailable for it (the next call starts it as usual).
+   */
+  autoList?: true;
 };
 
 export type McpToolView = {
