@@ -43,7 +43,7 @@ import { registerMcpRoutes } from "./features/mcp.ts";
 import { registerMemoryRoutes } from "./features/memory.ts";
 import { registerPipRoutes } from "./features/pip.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
-import { prWatchOptions, registerPrWatchRoutes } from "./features/pr-watch.ts";
+import { githubRunners, prWatchOptions, registerPrWatchRoutes } from "./features/pr-watch.ts";
 import { createPriceBook, registerPriceRoutes } from "./features/prices.ts";
 import { registerProjectRoutes } from "./features/projects.ts";
 import { registerProviderRoutes } from "./features/providers.ts";
@@ -470,6 +470,9 @@ export async function serve(opts: ServeOptions) {
   let teamsChanged = (_id: string) => {}; // a lead's team changed (Stage 3.3g): set once the hubs exist
   // Estimated prices (Stage 3.4f, src/prices.ts): models.dev's list in data/prices.json (600), fetched after listen
   const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL, active: () => extensions.isEnabled(SPEND_EXTENSION) });
+  // The server's gh (Stage 3.5a, D115): one set of checks and one read runner (src/github.ts; refused while a project
+  // holds what gh depends on, 3.4z), shared by every feature that runs the host's gh
+  const ghRunners = githubRunners({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() });
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
     commands,
@@ -496,7 +499,7 @@ export async function serve(opts: ServeOptions) {
     pip: true,
     projectModel: (id) => projects.get(id)?.defaultModel,
     provider,
-    prWatch: prWatchOptions({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts; 3.4z: refused while a project holds what gh depends on)
+    prWatch: prWatchOptions({ gh: ghRunners.gh }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts; 3.4z: refused while a project holds what gh depends on; 3.5a: the server's one runner)
     ready,
     runGoalCheck,
     scheduleTickMs,

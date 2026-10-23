@@ -10,7 +10,8 @@
  *   `config get -h <host> user` (the gate's local read, Stage 3.4j) (an unknown first word could start a gh extension;
  *   gh refuses an alias named like a built-in). Nothing that writes: no `--method` / `-X`,
  *   no `-f` / `-F` / `--field` / `--raw-field` / `--input` (gh api turns a field into a POST), no `pr comment / review /
- *   merge / edit / close`, no `run rerun`.
+ *   merge / edit / close`, no `run rerun`. (The one write argv is src/github-write.ts's, with its own allowlist and
+ *   runner: neither allowlist takes the other's argv, Stage 3.5a.)
  * - Never in a project or worktree: the cwd is an empty folder of the server's own (`$PIAYN_HOME/data/run/gh`, 700) and
  *   every call names its repository (`--repo` / `repos/<o>/<n>`), so gh has no reason to start git, and a git it starts
  *   anyway reads no repository config the sandboxed agent can write (core.fsmonitor, core.sshCommand, aliases, ...);
@@ -37,8 +38,10 @@
  *   the server's files, whichever session asks. gh's working folder counts too (a project inside $PIAYN_HOME/data
  *   holding it), and a folder that does not exist yet is compared through its parents' links. The runner takes the
  *   project list, so no caller can leave it out; it checks again once a call has its slot (a call that waited for one
- *   of the two never spawns into a list that changed meanwhile). A host runner of Stage 3.5 (writes, host git) uses the
- *   same hostGuard.
+ *   of the two never spawns into a list that changed meanwhile). The checks are one instance the server makes once
+ *   (createGhChecks, Stage 3.5a, D115) and gives to every host runner: this read runner, the write runner
+ *   (src/github-write.ts: ONE write argv, a PR comment the owner approved) and Stage 3.5's host git, so a latch is the
+ *   server's.
  * - What such a project could have left behind (review of 3.4z): gh's config.yml / hosts.yml must not set
  *   `http_unix_socket` (`ghConfigUnsafe`, read before each spawn: the key, or a YAML escape that could spell it), and
  *   gh's file must be the one the server started with (`fileIdentity`: realpath, device, inode, size, mtime, ctime).
@@ -57,7 +60,8 @@ export const GH_TIMEOUT_MS = 60_000;
 export const GH_LOG_TIMEOUT_MS = 120_000;
 export const GH_JSON_MAX = 4 * 1024 * 1024;
 export const GH_LOG_MAX = 8 * 1024 * 1024;
-const STDERR_MAX = 64 * 1024;
+/** The most of gh's stderr kept (its end). Exported for the write runner (src/github-write.ts, Stage 3.5a). */
+export const STDERR_MAX = 64 * 1024;
 
 /**
  * Why a call to gh failed: missing (no gh), signed_out, rate_limited, not_found, budget (our hourly budget),
@@ -517,7 +521,7 @@ export function fileIdentity(path: string | undefined): string | undefined {
 }
 
 /** One line of what gh said on stderr: masked, at most 300 characters. */
-const said = (stderr: string): string => maskAll(stderr.trim().split("\n").filter((l) => l.trim()).at(-1) ?? "").replace(/\s+/g, " ").slice(0, 300);
+export const said = (stderr: string): string => maskAll(stderr.trim().split("\n").filter((l) => l.trim()).at(-1) ?? "").replace(/\s+/g, " ").slice(0, 300);
 /** What kind of failure gh's words say. */
 export function ghErrorKind(text: string): GhErrorKind {
   if (/gh auth login|HTTP 401|authentication required|not logged in/i.test(text)) return "signed_out";
@@ -530,7 +534,7 @@ export function ghErrorKind(text: string): GhErrorKind {
  * A pipe read to its end: at most `max` bytes (keepTail: the last `max`, the rest drained), whether more came. `cut`
  * settles: the reading stops there (a process that left a child holding the pipe open does not keep it waiting).
  */
-async function drain(stream: ReadableStream<Uint8Array>, max: number, keepTail: boolean, cut: Promise<void>, over?: () => void): Promise<{ text: string; more: boolean }> {
+export async function drain(stream: ReadableStream<Uint8Array>, max: number, keepTail: boolean, cut: Promise<void>, over?: () => void): Promise<{ text: string; more: boolean }> {
   const chunks: Uint8Array[] = [];
   let n = 0, more = false;
   const reader = stream.getReader();
@@ -554,7 +558,7 @@ async function drain(stream: ReadableStream<Uint8Array>, max: number, keepTail: 
   return { text: new TextDecoder().decode(Buffer.concat(chunks)), more };
 }
 /** How long the pipes may stay open after gh exited (or was killed). */
-const PIPE_GRACE_MS = 1000;
+export const PIPE_GRACE_MS = 1000;
 
 export type GhRunnerOptions = {
   /** The gh to run (ghPath()); undefined: every call fails "missing". */
@@ -576,28 +580,32 @@ export type GhRunnerOptions = {
   hostAsksPerHour?: number;
   /** Hosts the gate remembers (default HOSTS_KEPT; tests). */
   hostsKept?: number;
+  /**
+   * The server's one set of checks (Stage 3.5a, D115: createGhChecks, made with this runner's path, cwd and env): the
+   * read runner, the write runner (src/github-write.ts) and a host git share its latch, its pin and its logged refusal.
+   * Absent: the runner makes its own (tests, old callers; `home` and `projects` stay required).
+   */
+  checks?: GhChecks;
 };
 
-/** How long the gate trusts what `config get -h H user` said: signed in an hour, not signed in a minute. */
-const HOST_OK_MS = 3_600_000, HOST_NO_MS = 60_000;
-/** Hosts the gate remembers (a "not signed in" one dropped first, the oldest of them; a signed-in one only when all are). */
-const HOSTS_KEPT = 100;
 /**
- * The gate's asks an hour (each a gh process; not in GH_CALLS_PER_HOUR, but not unbounded: new host names cost one
- * each). Asking again about a host whose last answer was "signed in" takes none: names an agent makes up cannot use
- * them up for the hosts the owner signed gh in to (a host is "signed in" only by the owner's gh login).
+ * What keeps gh from running now (Stage 3.5a: out of createGhRunner): `check()` throws the GhError, else returns. `path`,
+ * `cwd` and `configDir` are what it was made for: a runner given these checks must run that gh, in that folder, with
+ * that config (ghChecksFor), or the pin and the guard would have looked at another one.
  */
-export const GH_HOST_ASKS_PER_HOUR = 60;
-/** Errors exec threw for a gh that ran and exited non-zero (the gate reads those as "not signed in"; any other failure is not). */
-const exitedErrors = new WeakSet<GhError>();
-
+export type GhChecks = { check(): void; readonly path: string | undefined; readonly cwd: string; readonly configDir: string | undefined };
+export type GhChecksOptions = Pick<GhRunnerOptions, "path" | "cwd" | "home" | "projects" | "hostEnv" | "uid" | "log"> & {
+  /** gh's environment (default ghEnv()): its config folder is the one checked. */
+  env?: Record<string, string>;
+};
 /**
- * The runner (the server makes one at start): the allowlist check, the guard, the Enterprise host gate (Stage 3.4j), the
- * budget, two at a time, the limits.
+ * The checks every host gh call passes (Stage 3.4z; Stage 3.5a, D115: one instance the server makes once and gives to
+ * every runner, so a latch or a logged refusal is the server's, not one runner's): the unsafe-project guard
+ * (hostGuard), gh's file as the server started with it (fileIdentity), gh's config without http_unix_socket
+ * (ghConfigUnsafe). A project that held gh's own folder keeps gh off until the server restarts, for every runner.
  */
-export function createGhRunner(o: GhRunnerOptions): Gh {
+export function createGhChecks(o: GhChecksOptions): GhChecks {
   const env = o.env ?? ghEnv();
-  for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (env[k]) registerSecret(env[k], `${k} (gh)`);
   const unsafe = hostGuard({ home: o.home, projects: o.projects, envs: [env, o.hostEnv ?? process.env], binaries: () => [o.path], uid: o.uid ?? process.getuid?.(),
     extra: [{ path: o.cwd, what: "gh's working folder" }] });
   /** gh's file as the server started with it (a gh replaced since is never run: restart the server after checking it). */
@@ -622,6 +630,43 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
     if (bad) refuse(`config:${bad}`, `gh: not run: gh's ${bad} sets http_unix_socket (or cannot be checked): remove that line`, new GhError("unsafe_config", `refused: gh's ${bad} sets http_unix_socket (or cannot be checked)`));
     if (refusedFor) { refusedFor = ""; o.log?.("gh: runs again (no project holds what gh depends on; gh's config and file checked)"); }
   };
+  return { check, path: o.path, cwd: o.cwd, configDir: ghConfigDir(env) };
+}
+
+/**
+ * A runner's checks: the server's instance when given (refused at construction unless it was made for this runner's gh,
+ * working folder and gh config), else its own.
+ */
+export function ghChecksFor(o: GhRunnerOptions, env: Record<string, string>): GhChecks {
+  if (!o.checks) return createGhChecks({ path: o.path, cwd: o.cwd, home: o.home, projects: o.projects, env, hostEnv: o.hostEnv, uid: o.uid, log: o.log });
+  if (o.checks.path !== o.path || o.checks.cwd !== o.cwd || o.checks.configDir !== ghConfigDir(env)) {
+    throw new Error("gh runner: the shared checks were made for another gh, working folder or gh config");
+  }
+  return o.checks;
+}
+
+/** How long the gate trusts what `config get -h H user` said: signed in an hour, not signed in a minute. */
+const HOST_OK_MS = 3_600_000, HOST_NO_MS = 60_000;
+/** Hosts the gate remembers (a "not signed in" one dropped first, the oldest of them; a signed-in one only when all are). */
+const HOSTS_KEPT = 100;
+/**
+ * The gate's asks an hour (each a gh process; not in GH_CALLS_PER_HOUR, but not unbounded: new host names cost one
+ * each). Asking again about a host whose last answer was "signed in" takes none: names an agent makes up cannot use
+ * them up for the hosts the owner signed gh in to (a host is "signed in" only by the owner's gh login).
+ */
+export const GH_HOST_ASKS_PER_HOUR = 60;
+/** Errors exec threw for a gh that ran and exited non-zero (the gate reads those as "not signed in"; any other failure is not). */
+const exitedErrors = new WeakSet<GhError>();
+
+/**
+ * The runner (the server makes one at start): the allowlist check, the guard, the Enterprise host gate (Stage 3.4j), the
+ * budget, two at a time, the limits.
+ */
+export function createGhRunner(o: GhRunnerOptions): Gh {
+  const env = o.env ?? ghEnv();
+  for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (env[k]) registerSecret(env[k], `${k} (gh)`);
+  // the guard, the pin, the config check (Stage 3.5a: the server's shared instance when given)
+  const { check } = ghChecksFor(o, env);
   const perHour = o.perHour ?? GH_CALLS_PER_HOUR, limit = o.concurrency ?? GH_CONCURRENCY, now = o.now ?? Date.now;
   const calls: number[] = [];
   let running = 0;

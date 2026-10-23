@@ -4,7 +4,11 @@
 # - with $GH_CONFIG_DIR/fake/<name> present: that file's content (<name>.fail present: its content on stderr, exit 1);
 # - otherwise a default: gh signed in as "piayn-owner", every repository pushable, branch feat-x's PR #7 open with one
 #   passing check, no comments.
-# Names: viewer, prlist, pr-<n>, lines, reviews (Stage 3.5t: the REST list of reviews), perm-<login>, repo-<owner>_<name>, log-<job>.
+# Names: viewer, prlist, pr-<n>, lines, reviews (Stage 3.5t: the REST list of reviews), perm-<login>, repo-<owner>_<name>, log-<job>,
+# comment-<n> (Stage 3.5a: the write `api --method POST repos/O/N/issues/<n>/comments --input -`; default
+# {"id":901,"html_url":"https://github.com/O/N/pull/<n>#issuecomment-901"}; comment-<n>.sleep: sleep that many seconds
+# first). The write's stdin (the comment's JSON, never in its argv) is recorded in $GH_CONFIG_DIR/gh.stdin when that is a
+# folder: <n>, a NUL, the JSON, a 0x1e byte.
 # Enterprise hosts (Stage 3.4j): `api --hostname H ...` and `--repo H/o/n` are answered as on github.com, with addresses
 # on H (https://H/o/n/pull/N); `config get -h H user` answers the content of $GH_CONFIG_DIR/fake/host-H (gh's
 # "could not find key" on stderr, exit 1, when there is none: gh has no login for H).
@@ -43,6 +47,17 @@ if [ "$1" = pr ] && [ "$2" = view ]; then
   answer "pr-$n" "{\"number\":$n,\"url\":\"https://$host/$r/pull/$n\",\"title\":\"Fix the parser\",\"author\":{\"login\":\"piayn-owner\"},\"state\":\"OPEN\",\"headRefName\":\"feat-x\",\"headRefOid\":\"abc1234def5678abc1234def5678abc1234def56\",\"baseRefName\":\"main\",\"isCrossRepository\":false,\"headRepository\":{\"name\":\"${r#*/}\"},\"headRepositoryOwner\":{\"login\":\"${r%%/*}\"},\"mergeable\":\"MERGEABLE\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"test\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://$host/$r/actions/runs/1/job/2\"}],\"comments\":[],\"reviews\":[]}"
 fi
 if [ "$1" = run ] && [ "$2" = view ]; then answer "log-$4" ''; fi
+if [ "$1" = api ] && [ "$2" = --method ] && [ "$3" = POST ] && [ "$5" = --input ] && [ "$6" = - ] && [ "$#" = 6 ]; then
+  case "$4" in
+    repos/*/*/issues/*/comments)
+      k="${4%/comments}"; k="${k##*/}"; r="${4#repos/}"; r="${r%/issues/*}"
+      if [ -n "${GH_CONFIG_DIR:-}" ] && [ -d "$GH_CONFIG_DIR" ]; then
+        { printf '%s\0' "$k"; cat; printf '\036'; } >> "$GH_CONFIG_DIR/gh.stdin"
+      else cat >/dev/null; fi
+      if [ -f "$d/comment-$k.sleep" ]; then sleep "$(cat "$d/comment-$k.sleep")"; fi
+      answer "comment-$k" "{\"id\":901,\"html_url\":\"https://$host/$r/pull/$k#issuecomment-901\"}" ;;
+  esac
+fi
 if [ "$1" = api ]; then
   case "$2" in
     repos/*/pulls/*/comments\?*) answer lines '[]' ;;

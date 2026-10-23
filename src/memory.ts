@@ -100,9 +100,12 @@ export class MemoryRefused extends Error {
 
 /**
  * Characters nobody sees: controls, format characters (zero-width, bidi, tags), private use, unassigned, lone
- * surrogates, the variation selectors and the blank letters (Hangul fillers, the braille blank).
+ * surrogates, the variation selectors and the blank letters (Hangul fillers, the braille blank). As the inside of a
+ * `[…]` for a regular expression with the `u` flag (Stage 3.5a: src/github-write.ts builds its own, stateless one from
+ * it). Never share INVISIBLE itself: its `g` flag keeps state between calls of `.test()`.
  */
-const INVISIBLE = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}ᅟᅠㅤﾠ⠀]/gu;
+export const INVISIBLE_CHARS = "\\p{Cc}\\p{Cf}\\p{Co}\\p{Cn}\\p{Cs}\\u{FE00}-\\u{FE0F}\\u{E0100}-\\u{E01EF}\\u{115F}\\u{1160}\\u{3164}\\u{FFA0}\\u{2800}";
+const INVISIBLE = new RegExp(`[${INVISIBLE_CHARS}]`, "gu");
 /** One line with nothing hidden: whitespace first (a newline becomes a space before the controls go). */
 export const flat = (text: string): string => text.replace(/\s+/g, " ").replace(INVISIBLE, "").replace(/ {2,}/g, " ").trim();
 

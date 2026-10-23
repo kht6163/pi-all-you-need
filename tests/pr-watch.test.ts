@@ -1381,7 +1381,10 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     for (const n of [2, 3, 4, 5]) expect((await start(c, String(n))).created).toBe(true);
     const calls1 = fake.calls.length;
     expect(await code(start(c, "6"))).toBe(`409 prw_session_full {"max":${MAX_PER_SESSION}}`);
-    expect(fake.calls.length).toBe(calls1);
+    // (Stage 3.5a: no gh call at all but the five watches' own looks, every 25 ms here, which may land meanwhile —
+    // counting every call raced them, and createPrLookup's extra await turned the race into a loss)
+    const looks = (a: readonly string[]) => (a[0] === "pr" && a[1] === "view" && ["1", "2", "3", "4", "5"].includes(a[2]!)) || /^repos\/[^/]+\/[^/]+\/pulls\/[1-5]\/(?:comments|reviews)\?/.test(a[1] ?? "");
+    expect(fake.calls.slice(calls1).filter((a) => !looks(a))).toEqual([]);
     expect((await start(c, "5")).created).toBe(false); // (a PR it watches: that watch, even when full)
     // (Stage 3.5s) the branch form when full: gh says the branch's PR; one it watches -> that watch; any other -> the cap
     fake.lists.set(`${repo} feat-x`, [{ number: 5, url: `https://github.com/${repo}/pull/5`, headRepositoryOwner: { login: "o" } }]);

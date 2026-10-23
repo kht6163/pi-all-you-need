@@ -169,3 +169,34 @@ describe("Stage 3.7f (MCP tool schemas, src/mcp/tools.ts acceptSchema)", () => {
     }
   });
 });
+
+describe("Stage 3.5a (a PR comment's body, src/github-write.ts)", () => {
+  test("commentBodyRefusal's and commentWarnings' patterns stay linear: 1e6-character inputs in well under 100 ms each", async () => {
+    const { checkCommentBody, commentBodyRefusal, commentWarnings } = await import("../src/github-write.ts");
+    const inputs: [string, string][] = [
+      ["\\n x1e6", "\n".repeat(1e6)], ["[\\n x5e5", "[\n".repeat(5e5)], ["blank x1e6", " ".repeat(1e6)], ["@ x1e6", "@".repeat(1e6)],
+      ["/ x1e6", "/".repeat(1e6)], ["[ x1e6", "[".repeat(1e6)], ["< x1e6", "<".repeat(1e6)], ["(test + 1000 blanks) x1000", ("test" + " ".repeat(1000)).repeat(1000)],
+      ["> x1e6", ">".repeat(1e6)], ["\\n> x5e5", "\n>".repeat(5e5)], ["ok + 1e6 blanks", "ok" + " ".repeat(1e6)], ["(ok to + 1000 blanks) x1000", ("ok to" + " ".repeat(1000)).repeat(1000)],
+      ["(bors + 1000 tabs) x1000", ("bors" + "\t".repeat(1000)).repeat(1000)], ["(src + 1000 blanks) x1000", ("src" + " ".repeat(1000)).repeat(1000)],
+      ["// x5e5", "//".repeat(5e5)], ["www. x25e4", "www.".repeat(25e4)], ["(href= + 1000 blanks) x1000", ("href=" + " ".repeat(1000)).repeat(1000)],
+      ["(x@a + 1000 dashes) x1000", ("x@a" + "-".repeat(1000)).repeat(1000)], ["![ x5e5", "![".repeat(5e5)], ["<! x5e5", "a<".repeat(5e5)],
+      // (review of 3.5a) other spaces, character references, definitions after container markers or over lines, .word
+      ["\\u00A0 x1e6", "\u00A0".repeat(1e6)], ["&# x5e5", "&#".repeat(5e5)], ["&a1 x333333", "&a1".repeat(333_333)], ["]: x5e5", "]:".repeat(5e5)],
+      ["(- > 1. + 1000 blanks) x1000 lines", ("- > 1. " + " ".repeat(1000) + "x\n").repeat(1000)], ["- x5e5", "- ".repeat(5e5)], ["[\\\\ x5e5", "[\\".repeat(5e5)],
+      ["([a + 1000 blanks)\\n x1000", ("[a" + " ".repeat(1000) + "\n").repeat(1000)], ["\\n1 x5e5", "\n1".repeat(5e5)], [" .x", " ".repeat(1e6) + ".x"],
+    ];
+    const slow: string[] = [];
+    let worst = 0;
+    for (const [name, text] of inputs) {
+      const t = performance.now();
+      commentBodyRefusal(text);
+      commentWarnings(text);
+      checkCommentBody(text);
+      const ms = performance.now() - t;
+      worst = Math.max(worst, ms);
+      if (ms >= 100) slow.push(`${name}: ${ms.toFixed(0)}ms`);
+    }
+    console.log(`3.5a comment body patterns, worst of ${inputs.length} 1e6-character inputs: ${worst.toFixed(1)}ms`);
+    expect(slow).toEqual([]);
+  }, 60_000);
+});

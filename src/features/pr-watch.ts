@@ -1,7 +1,8 @@
 /**
  * PR watch in the server (Stage 3.3j, src/pr-watch.ts, src/github.ts; D100, D101): the host's gh runner, the session
  * folder's remotes, the session route, the state field and the deletes. Registered by registerPrWatchRoutes with
- * src/server.ts sessionRoute / registerState; the gh runner and the timings come into openAgent through prWatchOptions.
+ * src/server.ts sessionRoute / registerState; the gh runner (githubRunners, the server's one, Stage 3.5a) and the
+ * timings come into openAgent through prWatchOptions.
  *
  * Stage 3.4k (D108): a session watches several PRs (up to MAX_PER_SESSION at once); a watch's `id` is its task id.
  * - GET /api/sessions/<id>/watch -> 200 {enabled, maxSent, maxPerSession, prWatches?, prWatchRefused?} (maxSent: the
@@ -38,7 +39,7 @@
  */
 import { join } from "node:path";
 import { context, getSession, onSessionDeleted, SessionGone, type Agent } from "../agent.ts";
-import { createGhRunner, ghPath, isBranch, parseRemote, refName } from "../github.ts";
+import { createGhChecks, createGhRunner, ghPath, isBranch, parseRemote, refName } from "../github.ts";
 import { maskAll } from "../mask.ts";
 import { git } from "../project-sandbox.ts";
 import { MAX_PER_SESSION, MAX_SENT, PR_WATCH_EXTENSION, PrWatchRefused, refusalOf, shortTiming, type PrWatchTiming, type SessionRemotes } from "../pr-watch.ts";
@@ -46,16 +47,53 @@ import type { BranchFolder } from "./branches.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import type { Gh, GuardedProject } from "../github.ts";
+import type { Gh, GhChecks, GuardedProject } from "../github.ts";
 
 /**
- * openAgent's `prWatch` option (src/server.ts): the gh runner (found once now: PIAYN_GH or gh on the server's PATH; it
- * runs in $PIAYN_HOME/data/run/gh; refused while a registered project holds $PIAYN_HOME, gh's config or the like:
- * src/github.ts hostGuard, Stage 3.4z) and, with PIAYN_PRWATCH_MS (tests), every wait that long.
+ * The server's gh (Stage 3.5a, D115; src/server.ts makes them once): ONE set of checks (createGhChecks: the
+ * unsafe-project guard, gh's pinned file, gh's config; refused while a registered project holds $PIAYN_HOME, gh's
+ * config or the like, Stage 3.4z) and ONE read runner on it (600 calls an hour, two at a time, the Enterprise host gate)
+ * for PR watch, PR comment (Stage 3.5b) and push (Stage 3.5d-e): a latch, a budget and a gate are the server's, never
+ * one feature's. gh is found once now (PIAYN_GH or gh on the server's PATH) and runs in $PIAYN_HOME/data/run/gh.
  */
-export function prWatchOptions(o: { runDir: string; log: Log; home: string; projects: () => readonly GuardedProject[] }): { gh: Gh; timing?: Partial<PrWatchTiming> } {
+export function githubRunners(o: { runDir: string; log: Log; home: string; projects: () => readonly GuardedProject[] }): { checks: GhChecks; gh: Gh } {
+  const base = { path: ghPath(), cwd: join(o.runDir, "gh"), home: o.home, projects: o.projects, log: (l: string) => o.log(l) };
+  const checks = createGhChecks(base);
+  return { checks, gh: createGhRunner({ ...base, checks }) };
+}
+
+/**
+ * openAgent's `prWatch` option (src/server.ts): the server's gh read runner (githubRunners) and, with PIAYN_PRWATCH_MS
+ * (tests), every wait that long.
+ */
+export function prWatchOptions(o: { gh: Gh }): { gh: Gh; timing?: Partial<PrWatchTiming> } {
   const ms = Number(process.env.PIAYN_PRWATCH_MS);
-  return { gh: createGhRunner({ path: ghPath(), cwd: join(o.runDir, "gh"), home: o.home, projects: o.projects, log: (l) => o.log(l) }), ...(ms > 0 ? { timing: shortTiming(ms) } : {}) };
+  return { gh: o.gh, ...(ms > 0 ? { timing: shortTiming(ms) } : {}) };
+}
+
+/**
+ * The session folder's GitHub remotes (github.com or an Enterprise host) and branch, read with the sandboxed git in the
+ * session's folder (never a host git: the repository's config is the agent's to write). Stage 3.5a: out of
+ * registerPrWatchRoutes, for PR comment's routes too (import it from the route side only: src/pr-comment.ts importing
+ * this file would be a cycle through ../agent.ts).
+ */
+export function sessionRemotes(agent: Agent, folderOf: (conv: any) => Promise<BranchFolder>): (cid: string) => Promise<SessionRemotes> {
+  return async (cid) => {
+    const conv = await getSession(agent, cid);
+    if (!conv) return { remotes: [] };
+    const f = await folderOf(conv);
+    const read = async (args: string[]) => {
+      const r = await git(f.sb, f.cwd, args, { timeoutMs: 10_000, maxBytes: 4096 });
+      return r.code === 0 ? (r.stdout.split("\n")[0] ?? "").trim() : "";
+    };
+    const out: SessionRemotes["remotes"] = [];
+    for (const name of ["upstream", "origin"]) {
+      const ref = parseRemote(await read(["remote", "get-url", name]));
+      if (ref) out.push({ name, repo: ref.repo, ...(ref.host ? { host: ref.host } : {}) });
+    }
+    const branch = out.length ? await read(["rev-parse", "--abbrev-ref", "HEAD"]) : "";
+    return { remotes: out, ...(isBranch(branch) && branch !== "HEAD" ? { branch } : {}) };
+  };
 }
 
 export type PrWatchRouteDeps = {
@@ -72,23 +110,7 @@ export function registerPrWatchRoutes({ sessionRoute, json, log, agent, extensio
   if (!pw) return;
   registerState("prWatches", { order: 86, hub: true, load: (conv) => pw.view(String(conv.id)) });
 
-  /** The session folder's GitHub remotes (github.com or an Enterprise host) and branch, read with the sandboxed git (never a host git). */
-  const remotes = async (cid: string): Promise<SessionRemotes> => {
-    const conv = await getSession(agent, cid);
-    if (!conv) return { remotes: [] };
-    const f = await folderOf(conv);
-    const read = async (args: string[]) => {
-      const r = await git(f.sb, f.cwd, args, { timeoutMs: 10_000, maxBytes: 4096 });
-      return r.code === 0 ? (r.stdout.split("\n")[0] ?? "").trim() : "";
-    };
-    const out: SessionRemotes["remotes"] = [];
-    for (const name of ["upstream", "origin"]) {
-      const ref = parseRemote(await read(["remote", "get-url", name]));
-      if (ref) out.push({ name, repo: ref.repo, ...(ref.host ? { host: ref.host } : {}) });
-    }
-    const branch = out.length ? await read(["rev-parse", "--abbrev-ref", "HEAD"]) : "";
-    return { remotes: out, ...(isBranch(branch) && branch !== "HEAD" ? { branch } : {}) };
-  };
+  const remotes = sessionRemotes(agent, folderOf);
   pw.attach({ remotes, onChange: (cid) => { void refreshState(String(Number(cid)), "prWatches").catch(() => {}); } });
 
   // a deleted session's watches end (each task also finds the delete at its next look)
