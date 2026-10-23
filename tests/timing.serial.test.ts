@@ -181,7 +181,7 @@ describe("Stage 3.5a (a PR comment's body, src/github-write.ts)", () => {
       ["// x5e5", "//".repeat(5e5)], ["www. x25e4", "www.".repeat(25e4)], ["(href= + 1000 blanks) x1000", ("href=" + " ".repeat(1000)).repeat(1000)],
       ["(x@a + 1000 dashes) x1000", ("x@a" + "-".repeat(1000)).repeat(1000)], ["![ x5e5", "![".repeat(5e5)], ["<! x5e5", "a<".repeat(5e5)],
       // (review of 3.5a) other spaces, character references, definitions after container markers or over lines, .word
-      ["\\u00A0 x1e6", "\u00A0".repeat(1e6)], ["&# x5e5", "&#".repeat(5e5)], ["&a1 x333333", "&a1".repeat(333_333)], ["]: x5e5", "]:".repeat(5e5)],
+      ["\\u00A0 x1e6", "\u00A0".repeat(1e6)], ["&# x5e5", "&#".repeat(5e5)], ["&nbs x25e4", "&nbs".repeat(25e4)], ["&a1 x333333", "&a1".repeat(333_333)], ["]: x5e5", "]:".repeat(5e5)],
       ["(- > 1. + 1000 blanks) x1000 lines", ("- > 1. " + " ".repeat(1000) + "x\n").repeat(1000)], ["- x5e5", "- ".repeat(5e5)], ["[\\\\ x5e5", "[\\".repeat(5e5)],
       ["([a + 1000 blanks)\\n x1000", ("[a" + " ".repeat(1000) + "\n").repeat(1000)], ["\\n1 x5e5", "\n1".repeat(5e5)], [" .x", " ".repeat(1e6) + ".x"],
     ];

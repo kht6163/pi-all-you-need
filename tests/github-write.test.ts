@@ -168,7 +168,9 @@ describe("the write runner", () => {
     expect(got).toEqual(["failed no", "failed no", "rate_limited no", "failed maybe", "failed maybe", "failed maybe", "failed maybe"]);
     // what gh said is kept as one masked line
     const e: any = await W(11).catch((x) => x);
-    expect([e instanceof GhError, e.message]).toEqual([true, "gh: Validation Failed (HTTP 422)"]);
+    expect([e instanceof GhError, e.message, e.http]).toEqual([true, "gh: Validation Failed (HTTP 422)", true]);
+    // (review of 3.5b) `http`: GitHub's 4xx only (#12's on its first line too); exit 4, 5xx and every refusal before gh ran: false
+    expect([(await W(12).catch((x) => x)).http, (await W(14).catch((x) => x)).http]).toEqual([true, false]);
     // gh's exit 4 (no login: nothing was sent)
     expect(await outcome(createGhWriteRunner({ path: script("noauth", "cat >/dev/null; echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4"), env, ...G })(ghWriteArgs.issueComment("o/n", 1), body("x")))).toBe("signed_out no");
     // an answer over 1 MiB: killed, never parsed cut
@@ -179,7 +181,7 @@ describe("the write runner", () => {
     mkdirSync(other, { recursive: true });
     symlinkSync(other, join(dir, "cwd-link"));
     const linked: any = await createGhWriteRunner({ path: gh, env, ...G, cwd: join(dir, "cwd-link") })(ghWriteArgs.issueComment("o/n", 1), body("x")).catch((x) => x);
-    expect([linked.kind, linked.sent, linked.message]).toEqual(["failed", "no", "refused: gh's working folder is not a folder of the server's own"]);
+    expect([linked.kind, linked.sent, linked.message, linked.http]).toEqual(["failed", "no", "refused: gh's working folder is not a folder of the server's own", false]);
     for (const n of [11, 12, 13, 14, 15, 16]) fake(`comment-${n}.fail`);
     fake("comment-17.sleep");
   }, 20_000);
@@ -347,6 +349,9 @@ describe("checkCommentBody (what a comment may say)", () => {
       code('- x\n\n    [r]: /u "HIDDEN"'), code("[a\\]b]: # (hidden)"), code("[^1]: a footnote"), code("    [r]: indented code")]).toEqual(Array(9).fill("prc_hidden"));
     // HTML character references (decoded on the rendered page into what this scan never saw): any, code too
     expect([code("hello&#8203;world"), code("&#x202E;evil"), code("a&ZeroWidthSpace;b"), code("ping &#64;someone"), code("a &amp; b")]).toEqual(Array(5).fill("prc_hidden"));
+    // (review of 3.5b) with no `;`: numeric ones and the legacy names, decoded in an HTML block whatever follows
+    expect([code("<div>\n&#64claude please fix\n</div>"), code("<div>\nping &#64some-user\n</div>"), code("&#x40ghost"), code("&#0064x"), code("<p>\nhi&#8203there\n</p>"),
+      code("<div>\na&nbsp/deploy\n</div>"), code("x&shyy"), code("a &amp b"), code("&AMP"), code("q?a=1&region=eu")]).toEqual(Array(10).fill("prc_hidden"));
     expect([code("see [docs](https://example.com/d)"), code("a < b and c > d"), code("```py\ndef f() -> dict[str, int]:\n    return {}\n```"), code("const o = { [k]: v };"), code("[a]\nb]: c d"), code("[a\n\nb]: c"), code("a & b; c&d"), code("&#;")])
       .toEqual(Array(8).fill("ok"));
     // every space but U+0020 (a bot's trim() or \s reads it as a blank before /deploy, atlantis, recheck), and U+2028

@@ -1,0 +1,37 @@
+/* PR comment (Stage 3.5b, public/app.d/pr-comment.js): the part of a pr_comment card under the call (the target, the
+   warnings, the body exactly as it would be posted — every line, wrapped, no inner scroll —, Post… / Reject, then what
+   became of it) with the badge on the card's line; the confirm dialog's name / value rows. What is shown is what is
+   posted: the repository, the title and the body are isolated (bidi). */
+/* (while it waits: the whole card shows, no inner scroll of the tool's body: the buttons and every line in view) */
+.tool-body:has(> .prc-call[data-state="pending"]), .tool-body:has(> .prc-call[data-state="posting"]){ max-height:none; overflow:visible; }
+.prc-call{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); background:var(--surface-2); min-width:0; }
+.prc-call[data-state="pending"], .prc-call[data-state="posting"]{ border-left:3px solid var(--accent); }
+.prc-head{ margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; font-size:13px; }
+.prc-repo{ font-weight:600; font-family:var(--font-mono); overflow-wrap:anywhere; unicode-bidi:isolate; }
+.prc-num{ color:var(--fg-muted); }
+.prc-vis{ color:var(--fg-muted); background:var(--surface); }
+.prc-vis[data-private="1"]{ color:var(--warning); }
+.prc-first{ color:var(--danger); background:var(--danger-soft); }
+.prc-auto{ margin:0; font-size:13px; color:var(--warning); overflow-wrap:anywhere; }
+.prc-title{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; unicode-bidi:isolate; }
+.prc-warn{ margin:0; font-size:13px; color:var(--warning); overflow-wrap:anywhere; }
+.prc-body{ margin:0; padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; unicode-bidi:isolate; font-size:13.5px; line-height:1.5; }
+.prc-body-done{ color:var(--fg-muted); }
+.prc-size, .prc-note, .prc-outcome, .prc-msg{ margin:0; font-size:13px; overflow-wrap:anywhere; }
+.prc-size, .prc-outcome{ color:var(--fg-muted); }
+.prc-note{ color:var(--warning); }
+.prc-actions{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.prc-link{ color:var(--accent); overflow-wrap:anywhere; }
+.prc-call-badge{ color:var(--fg-muted); background:var(--surface-2); }
+.prc-call-badge[data-state="pending"]{ color:var(--accent); background:var(--accent-soft); }
+.prc-call-badge[data-state="posted"]{ color:var(--success); }
+.prc-call-badge[data-state="failed"], .prc-call-badge[data-state="unknown"]{ color:var(--danger); }
+.prc-call-badge[data-state="rejected"], .prc-call-badge[data-state="missing"]{ color:var(--fg-subtle); }
+/* the confirm dialog (public/app.js confirmDanger; lib.d prCommentConfirmRows): names and values in two columns */
+.confirm:has(.prc-cf-k) .cf-panel{ width:min(600px, 100%); }
+.cf-body:has(> .prc-cf-k){ display:grid; grid-template-columns:minmax(80px, max-content) minmax(0, 1fr); gap:var(--s-2) var(--s-4); font-size:13px; }
+.cf-body .prc-cf-k{ color:var(--fg-muted); }
+.cf-body .prc-cf-v{ overflow-wrap:anywhere; word-break:break-word; unicode-bidi:isolate; }
+.cf-body .prc-cf-repo{ font-weight:600; }
+.cf-body .prc-cf-w{ grid-column:1 / -1; }
+@media (max-width: 599px){ .prc-call{ padding:var(--s-2) var(--s-3); } }

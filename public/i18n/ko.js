@@ -1211,6 +1211,83 @@
     "err.plan_off": "플랜 모드가 켜져 있지 않아요",
     "err.not_supervised": "서버가 piayn serve --supervise로 실행되지 않아 여기서 다시 시작할 수 없어요",
 
+    // ---- pr-comment
+    // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
+    // request errors; the "pr-comment" switch in Settings > Extensions
+    "ext.pr-comment.title": "PR 댓글",
+    "ext.pr-comment.desc": "세션이 github.com의 자기 PR에 댓글을 제안할 수 있어요. 게시는 에이전트의 도구 호출 아래에서 당신이 직접 승인할 때만 이 컴퓨터에 로그인된 gh로 이뤄지고, 거절할 수도 있어요. --auth off로 실행 중이면 이 서버에 닿는 누구나(tailnet의 다른 기기, 이 컴퓨터의 로컬 프로세스, 켜 둔 호스트 MCP 서버 포함) 당신의 GitHub 계정으로 게시를 승인할 수 있어요. 끄면 도구가 제공되지 않고 아무것도 게시되지 않아요.",
+    "prc.badge.pending": "대기 중", // SHORT
+    "prc.badge.posting": "게시 중", // SHORT
+    "prc.badge.posted": "게시됨", // SHORT
+    "prc.badge.rejected": "거절됨", // SHORT
+    "prc.badge.failed": "게시 안 됨", // SHORT
+    "prc.badge.unknown": "확인 필요", // SHORT
+    "prc.badge.missing": "없음", // SHORT
+    "prc.public": "공개",
+    "prc.private": "비공개",
+    "prc.firstRepo": "처음 게시하는 저장소",
+    "prc.auto": "최근 사람이 보내지 않은 메시지가 있었음: {source}",
+    "prc.auto.webhook": "웹훅",
+    "prc.auto.pr-watch": "PR 감시",
+    "prc.auto.schedule": "예약 메시지",
+    "prc.auto.team": "팀",
+    "prc.auto.subagent": "하위 에이전트",
+    "prc.auto.pip": "PiP",
+    "prc.botsWarn": "게시하면 이 저장소의 댓글 봇과 워크플로가 당신의 권한으로 반응할 수 있어요.",
+    "prc.links": "링크 {count}개: {hosts}",
+    "prc.mentions": "멘션 {count}개: {names}",
+    "prc.size": "{lines}줄 · {chars}자",
+    "prc.masked": "등록된 비밀이 들어 있어 게시할 수 없어요.",
+    "prc.notPostedAgain": "게시되지 않았어요: {reason} 다시 게시할 수 있어요.",
+    "prc.posting": "게시하는 중…",
+    "prc.postAsk": "게시…", // SHORT
+    "prc.reject": "거절", // SHORT
+    "prc.posted": "게시했어요.",
+    "prc.openComment": "댓글 보기",
+    "prc.rejected": "게시하지 않았어요(거절).",
+    "prc.failed": "게시되지 않았어요: {reason}",
+    "prc.unknown": "게시됐을 수도 있어요. PR을 확인하세요(다시 게시하지 않아요).",
+    "prc.openPr": "PR #{number} 열기",
+    "prc.missing": "이 세션의 제안이 아니에요(포크로 이어받았거나 오래되어 지워짐).",
+    "prc.requestFailed": "요청에 실패했어요. 다시 시도하세요.",
+    "prc.confirmTitle": "이 댓글을 GitHub에 게시할까요?",
+    "prc.post": "게시", // SHORT
+    "prc.cancel": "취소", // SHORT
+    "prc.cfRepo": "저장소",
+    "prc.cfPr": "PR",
+    "prc.cfSize": "길이",
+    "prc.cfWarn": "주의",
+    "prc.firstRepoWarn": "이 프로젝트에서 {repo}에 게시하는 것은 처음이에요. 에이전트가 고른 저장소가 맞는지 확인하세요.",
+    "note.prc_posted": "제안된 댓글 [{id}]을 PR #{number}에 게시했어요.",
+    "note.prc_rejected": "제안된 댓글 [{id}](PR #{number})을 게시하지 않았어요.",
+    "note.prc_failed": "제안된 댓글 [{id}](PR #{number})이 게시되지 않았어요. 이유는 카드에 있어요.",
+    "note.prc_unknown": "제안된 댓글 [{id}](PR #{number})이 게시됐을 수도 있어요. PR을 확인하세요.",
+    "err.bad_pr_comment": "요청이 올바르지 않아요.",
+    "err.prc_no_such": "이 세션에 그 제안된 댓글이 없어요.",
+    "err.prc_off": "PR 댓글이 꺼져 있어요. 설정 > 확장에서 켜세요.",
+    "err.prc_busy": "이 댓글을 게시하는 중이에요.",
+    "err.prc_decided": "이 제안은 이미 처리됐어요.",
+    "err.prc_changed": "본 것과 다른 댓글이에요. 다시 확인하세요.",
+    "err.prc_subagent": "다른 세션을 위해 일하는 세션은 PR에 댓글을 달 수 없어요.",
+    "err.prc_moved": "본 뒤에 저장소가 바뀌었어요(이름 변경, 이동, 교체, 공개 범위 변경).",
+    "err.prc_not_open": "PR이 더 이상 열려 있지 않아요.",
+    "err.prc_no_access": "gh 계정이 더 이상 이 PR에 댓글을 달 수 없어요.",
+    "err.prc_gh_busy": "GitHub가 바쁘거나 시간당 한도에 닿았어요. 잠시 뒤 다시 시도하세요.",
+    "err.prc_gh_missing": "서버에 gh가 설치되어 있지 않아요.",
+    "err.prc_gh_signed_out": "서버의 gh가 로그아웃되어 있어요(gh auth login).",
+    "err.prc_gh_failed": "GitHub에 물어볼 수 없었어요(서버 로그 참고).",
+    "err.prc_gh_refused": "GitHub가 댓글을 거부했어요.",
+    "err.prc_unknown": "게시됐을 수도 있어요. PR을 확인하세요(다시 게시하지 않아요).",
+    "err.prc_too_long": "댓글이 너무 길거나 너무 성겨요(최대 {max}).",
+    "err.prc_empty": "댓글이 비어 있어요.",
+    "err.prc_mention": "댓글에 @piayn을 쓸 수 없어요.",
+    "err.prc_mention_other": "댓글에 멘션(@{name})을 쓸 수 없어요.",
+    "err.prc_hidden": "댓글에 보이지 않는 문자나 숨은 마크업이 있어요.",
+    "err.prc_secret": "댓글에 등록된 비밀이 들어 있어요.",
+    "err.prc_secret_like": "댓글에 키나 토큰처럼 보이는 것이 있어요.",
+    "err.prc_bot_command": "댓글에 봇 명령({trigger})이 있어요.",
+    "err.prc_command": "댓글의 한 줄이 명령처럼 시작해요(/word).",
+    "err.prc_image": "댓글에 이미지를 넣을 수 없어요.",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

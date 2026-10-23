@@ -40,6 +40,7 @@
 import { join } from "node:path";
 import { context, getSession, onSessionDeleted, SessionGone, type Agent } from "../agent.ts";
 import { createGhChecks, createGhRunner, ghPath, isBranch, parseRemote, refName } from "../github.ts";
+import { createGhWriteRunner, type GhWrite } from "../github-write.ts";
 import { maskAll } from "../mask.ts";
 import { git } from "../project-sandbox.ts";
 import { MAX_PER_SESSION, MAX_SENT, PR_WATCH_EXTENSION, PrWatchRefused, refusalOf, shortTiming, type PrWatchTiming, type SessionRemotes } from "../pr-watch.ts";
@@ -54,12 +55,13 @@ import type { Gh, GhChecks, GuardedProject } from "../github.ts";
  * unsafe-project guard, gh's pinned file, gh's config; refused while a registered project holds $PIAYN_HOME, gh's
  * config or the like, Stage 3.4z) and ONE read runner on it (600 calls an hour, two at a time, the Enterprise host gate)
  * for PR watch, PR comment (Stage 3.5b) and push (Stage 3.5d-e): a latch, a budget and a gate are the server's, never
- * one feature's. gh is found once now (PIAYN_GH or gh on the server's PATH) and runs in $PIAYN_HOME/data/run/gh.
+ * one feature's. Stage 3.5b: and ONE write runner (src/github-write.ts: PR comment's posts, 20 an hour, one at a time). gh is found once now (PIAYN_GH or gh on the server's PATH) and runs in $PIAYN_HOME/data/run/gh.
  */
-export function githubRunners(o: { runDir: string; log: Log; home: string; projects: () => readonly GuardedProject[] }): { checks: GhChecks; gh: Gh } {
+export function githubRunners(o: { runDir: string; log: Log; home: string; projects: () => readonly GuardedProject[] }): { checks: GhChecks; gh: Gh; ghWrite: GhWrite } {
   const base = { path: ghPath(), cwd: join(o.runDir, "gh"), home: o.home, projects: o.projects, log: (l: string) => o.log(l) };
   const checks = createGhChecks(base);
-  return { checks, gh: createGhRunner({ ...base, checks }) };
+  // (Stage 3.5b: the one write runner, PR comment's, on the same checks and the same gh, folder and environment)
+  return { checks, gh: createGhRunner({ ...base, checks }), ghWrite: createGhWriteRunner({ ...base, checks }) };
 }
 
 /**

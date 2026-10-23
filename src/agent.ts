@@ -36,8 +36,10 @@ import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; 
 import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limits' stop note (Stage 3.4i)
+import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import type { Gh } from "./github.ts";
+import type { GhWrite } from "./github-write.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 
 /**
@@ -148,6 +150,12 @@ export type AgentOptions = {
   onSubagents?: (parentId: string) => void;
   /** PiP's tools and tasks (Stage 3.3h, src/pip.ts; the server: on, then src/features/pip.ts attaches its part). */
   pip?: boolean;
+  /**
+   * PR comment (Stage 3.5b, src/pr-comment.ts): the server's gh read runner (PR watch's: the same instance, one budget)
+   * and its write runner (src/github-write.ts; tests: fakes). Absent (tests of a bare agent): no pr_comment tool. The
+   * server attaches the session folder's remotes and its state pushes (Agent.prComment.attach, src/features/pr-comment.ts).
+   */
+  prComment?: { gh: Gh; ghWrite: GhWrite };
   /**
    * PR watch (Stage 3.3j, src/pr-watch.ts): the host's read-only gh (src/github.ts createGhRunner; tests: a fake) and
    * shorter waits (tests). Absent (tests of a bare agent): no watch_pr tool and no watch task. The server attaches the
@@ -730,6 +738,15 @@ export async function openAgent(opts: AgentOptions) {
     working: async (cid) => { const c = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined); return c ? sessionOccupied(c) : true; },
     send: sendPrReport, now: () => (opts.now ?? Date.now)(), timing: opts.prWatch.timing,
   }) : undefined;
+  // ---- PR comment (Stage 3.5b, pr-comment.ts; D115) ----
+  // The agent proposes a comment on its session's PR (the pr_comment tool, in an extension of its own, installed while
+  // the "pr-comment" switch is on); the owner posts or rejects it under the call (src/features/pr-comment.ts), the
+  // server posts with the host's gh through the one write argv. No prompt section, no tool guard (plan mode and
+  // read-only sessions block it as any tool outside ALWAYS_ALLOWED).
+  const prComment = opts.prComment ? createPrComment({
+    gh: opts.prComment.gh, ghWrite: opts.prComment.ghWrite, meta: SessionMeta, harness: () => harnessRef, log: opts.log,
+    enabled: () => ext.isEnabled(PR_COMMENT_EXTENSION), now: () => (opts.now ?? Date.now)(),
+  }) : undefined;
   // ---- agent teams (Stage 3.3g, teams.ts; adapted from pi-pocket (MIT) linked-sessions.ts / extensions/agent-teams.ts) ----
   // The `team` tool in an extension of its own (in the default selection, installed while the "teams" switch is on, as
   // subagents' tool). Members are real piayn sessions; every team message goes through sendInto (one path: the session
@@ -905,6 +922,10 @@ export async function openAgent(opts: AgentOptions) {
   const syncPrWatchTool = () => { if (!prWatch) return; if (ext.isEnabled(PR_WATCH_EXTENSION)) registry.install(prWatch.toolExtension); else registry.uninstall(prWatch.toolExtension); };
   syncPrWatchTool();
   ext.onChange?.((v) => { if (v.id === PR_WATCH_EXTENSION) syncPrWatchTool(); });
+  /** PR comment's tool follows its switch the same way (Stage 3.5b; no tasks). */
+  const syncPrCommentTool = () => { if (!prComment) return; if (ext.isEnabled(PR_COMMENT_EXTENSION)) registry.install(prComment.toolExtension); else registry.uninstall(prComment.toolExtension); };
+  syncPrCommentTool();
+  ext.onChange?.((v) => { if (v.id === PR_COMMENT_EXTENSION) syncPrCommentTool(); });
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   const syncTeamTool = () => { if (opts.teams && ext.isEnabled(TEAMS_EXTENSION)) registry.install(teams.toolExtension); else registry.uninstall(teams.toolExtension); };
   syncTeamTool();
@@ -917,6 +938,7 @@ export async function openAgent(opts: AgentOptions) {
     piayn,
     ...(memoryExt ? [memoryExt] : []),
     ...(opts.subagents ? [subagents.toolExtension] : []),
+    ...(prComment ? [prComment.toolExtension] : []),
     ...(prWatch ? [prWatch.toolExtension] : []),
     ...(opts.teams ? [teams.toolExtension] : []),
     ...(opts.extraExtensions ?? []),
@@ -1030,6 +1052,8 @@ export async function openAgent(opts: AgentOptions) {
     scheduleTask,
     /** PR watch (Stage 3.3j, src/pr-watch.ts): start / stop / stopAll / get / list / view, attach (the server); undefined without opts.prWatch. */
     prWatch,
+    /** PR comment (Stage 3.5b, src/pr-comment.ts): list / post / reject / field, attach (the server); undefined without opts.prComment. */
+    prComment,
     /** Wait until the running title requests (Stage 2.5r) are done (tests; the shutdown, after closeTitles). */
     settleTitles: async (): Promise<void> => { while (titleJobs.size) await Promise.allSettled([...titleJobs.values()]); },
     /** The server shuts down: running title requests are aborted and new ones not started. */
@@ -2105,6 +2129,16 @@ entryViews.register(PR_REPORT_ENTRY_KIND, {
     });
   },
 });
+// PR comment (Stage 3.5b, src/pr-comment.ts): what became of a proposed comment (posted, rejected, not posted, maybe
+// posted) as a note; its write entry also tells the model (a [note] message: no new turn).
+entryViews.register(PR_COMMENT_ENTRY_KIND, {
+  notes: ["prc_posted", "prc_rejected", "prc_failed", "prc_unknown"],
+  view: (entry, { items }) => {
+    const n = prCommentNote(entry.data);
+    if (!n) return;
+    items.push({ type: "note", code: `prc_${n.event}`, params: n.params, text: n.text, ...stamp(entry, entry.data) });
+  },
+});
 // Agent Teams (Stage 3.3g, src/teams.ts): a start's card in the lead (item type "team-member": the member's name and
 // session; its status comes with the state's `team`), display-only, so its time is the data's own; and a team message
 // (item "team-message": who sent it to whom, the message as sent, without the lines around its fence).
@@ -2957,9 +2991,11 @@ entryViews.register("pi.tool-result", {
     // memory (Stage 3.2f): what a remember call proposed ({id, kind, text?}, memory.ts memoryCall): its card offers the
     // owner's decision under the call and says what became of it (public/app.d/memory.js)
     const mem = tool?.name === REMEMBER_TOOL && !message.isError ? memoryCall(message.details) : undefined;
+    // PR comment (Stage 3.5b): the proposal a pr_comment call made ({id, nonce}; its card: public/app.d/pr-comment.js)
+    const prc = tool?.name === PR_COMMENT_TOOL && !message.isError ? prCommentCall(message.details) : undefined;
     // mcp (Stage 3.7i): an MCP call's server, transport, scope and tool name from its details (src/mcp/tools.ts mcpCardOf;
     // the card's badge, public/app.d/mcp.js)
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

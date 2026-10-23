@@ -43,6 +43,7 @@ import { registerMcpRoutes } from "./features/mcp.ts";
 import { registerMemoryRoutes } from "./features/memory.ts";
 import { registerPipRoutes } from "./features/pip.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
+import { registerPrCommentRoutes } from "./features/pr-comment.ts";
 import { githubRunners, prWatchOptions, registerPrWatchRoutes } from "./features/pr-watch.ts";
 import { createPriceBook, registerPriceRoutes } from "./features/prices.ts";
 import { registerProjectRoutes } from "./features/projects.ts";
@@ -497,6 +498,7 @@ export async function serve(opts: ServeOptions) {
     onTeams: (id) => teamsChanged(id),
     onTitle: (id, title) => titleWritten(id, title),
     pip: true,
+    prComment: { gh: ghRunners.gh, ghWrite: ghRunners.ghWrite }, // PR comment (Stage 3.5b): the server's read runner (PR watch's) and its one write runner
     projectModel: (id) => projects.get(id)?.defaultModel,
     provider,
     prWatch: prWatchOptions({ gh: ghRunners.gh }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts; 3.4z: refused while a project holds what gh depends on; 3.5a: the server's one runner)
@@ -1557,6 +1559,7 @@ export async function serve(opts: ServeOptions) {
   registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerPrWatchRoutes({ sessionRoute, json, log, agent, extensions, folderOf, registerState: sessionState.register, refreshState }); // PR watch (Stage 3.3j)
+  registerPrCommentRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, dataDir: paths.data, registerState: sessionState.register, refreshState }); // PR comment (Stage 3.5b)
   registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)

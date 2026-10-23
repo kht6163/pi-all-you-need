@@ -1189,6 +1189,83 @@
     "err.plan_off": "プランモードはオンになっていません",
     "err.not_supervised": "サーバーが piayn serve --supervise で起動されていないため、ここからは再起動できません",
 
+    // ---- pr-comment
+    // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
+    // request errors; the "pr-comment" switch in Settings > Extensions
+    "ext.pr-comment.title": "PR コメント",
+    "ext.pr-comment.desc": "セッションが github.com の自分の PR へのコメントを提案できます。コメントは、エージェントのツール呼び出しの下であなたが承認したときだけ、このマシンでログイン済みの gh で投稿されます。却下もできます。--auth off で動いているときは、このサーバーに届く誰でも(tailnet の他の機器、このマシンのローカルプロセス、有効なホスト MCP サーバーを含む)あなたの GitHub アカウントでの投稿を承認できます。オフ: ツールは提供されず、何も投稿されません。",
+    "prc.badge.pending": "待機中", // SHORT
+    "prc.badge.posting": "投稿中", // SHORT
+    "prc.badge.posted": "投稿済み", // SHORT
+    "prc.badge.rejected": "却下", // SHORT
+    "prc.badge.failed": "未投稿", // SHORT
+    "prc.badge.unknown": "要確認", // SHORT
+    "prc.badge.missing": "なし", // SHORT
+    "prc.public": "公開",
+    "prc.private": "非公開",
+    "prc.firstRepo": "初めて投稿するリポジトリ",
+    "prc.auto": "最近、人が送っていないメッセージがありました: {source}",
+    "prc.auto.webhook": "Webhook",
+    "prc.auto.pr-watch": "PR 監視",
+    "prc.auto.schedule": "予約メッセージ",
+    "prc.auto.team": "チーム",
+    "prc.auto.subagent": "サブエージェント",
+    "prc.auto.pip": "PiP",
+    "prc.botsWarn": "投稿すると、このリポジトリのコメントボットやワークフローがあなたの権限で反応することがあります。",
+    "prc.links": "リンク {count} 件: {hosts}",
+    "prc.mentions": "メンション {count} 件: {names}",
+    "prc.size": "{lines} 行 · {chars} 文字",
+    "prc.masked": "登録済みのシークレットが含まれているため投稿できません。",
+    "prc.notPostedAgain": "投稿されませんでした: {reason} もう一度投稿できます。",
+    "prc.posting": "投稿しています…",
+    "prc.postAsk": "投稿…", // SHORT
+    "prc.reject": "却下", // SHORT
+    "prc.posted": "投稿しました。",
+    "prc.openComment": "コメントを開く",
+    "prc.rejected": "投稿しませんでした(却下)。",
+    "prc.failed": "投稿されませんでした: {reason}",
+    "prc.unknown": "投稿された可能性があります。PR を確認してください(再投稿はしません)。",
+    "prc.openPr": "PR #{number} を開く",
+    "prc.missing": "このセッションの提案ではありません(フォーク元から引き継いだか、古くなって削除されました)。",
+    "prc.requestFailed": "リクエストに失敗しました。もう一度試してください。",
+    "prc.confirmTitle": "このコメントを GitHub に投稿しますか?",
+    "prc.post": "投稿", // SHORT
+    "prc.cancel": "キャンセル", // SHORT
+    "prc.cfRepo": "リポジトリ",
+    "prc.cfPr": "PR",
+    "prc.cfSize": "長さ",
+    "prc.cfWarn": "注意",
+    "prc.firstRepoWarn": "このプロジェクトから {repo} に投稿するのは初めてです。意図したリポジトリか確認してください(エージェントのリモートで決まりました)。",
+    "note.prc_posted": "提案されたコメント [{id}] を PR #{number} に投稿しました。",
+    "note.prc_rejected": "提案されたコメント [{id}](PR #{number})は投稿しませんでした。",
+    "note.prc_failed": "提案されたコメント [{id}](PR #{number})は投稿されませんでした。理由はカードにあります。",
+    "note.prc_unknown": "提案されたコメント [{id}](PR #{number})は投稿された可能性があります。PR を確認してください。",
+    "err.bad_pr_comment": "リクエストが正しくありません。",
+    "err.prc_no_such": "このセッションにその提案コメントはありません。",
+    "err.prc_off": "PR コメントはオフです。設定 > 拡張機能でオンにしてください。",
+    "err.prc_busy": "このコメントは投稿中です。",
+    "err.prc_decided": "この提案はすでに処理されています。",
+    "err.prc_changed": "見たものとは別のコメントです。もう一度確認してください。",
+    "err.prc_subagent": "別のセッションのために動くセッションは PR にコメントできません。",
+    "err.prc_moved": "見た後でリポジトリが変わりました(名前の変更、移動、置き換え、公開範囲の変更)。",
+    "err.prc_not_open": "PR はもう開いていません。",
+    "err.prc_no_access": "gh のアカウントはもうこの PR にコメントできません。",
+    "err.prc_gh_busy": "GitHub が混雑しているか、1 時間あたりの上限に達しました。しばらくしてから試してください。",
+    "err.prc_gh_missing": "サーバーに gh がインストールされていません。",
+    "err.prc_gh_signed_out": "サーバーの gh がログアウトしています(gh auth login)。",
+    "err.prc_gh_failed": "GitHub に問い合わせできませんでした(サーバーログを参照)。",
+    "err.prc_gh_refused": "GitHub がコメントを拒否しました。",
+    "err.prc_unknown": "投稿された可能性があります。PR を確認してください(再投稿はしません)。",
+    "err.prc_too_long": "コメントが長すぎるか、空白が多すぎます(最大 {max})。",
+    "err.prc_empty": "コメントが空です。",
+    "err.prc_mention": "コメントに @piayn は書けません。",
+    "err.prc_mention_other": "コメントにメンション(@{name})は書けません。",
+    "err.prc_hidden": "コメントに見えない文字や隠れたマークアップがあります。",
+    "err.prc_secret": "コメントに登録済みのシークレットが含まれています。",
+    "err.prc_secret_like": "コメントにキーやトークンのようなものがあります。",
+    "err.prc_bot_command": "コメントにボットコマンド({trigger})があります。",
+    "err.prc_command": "コメントのある行がコマンドのように始まっています(/word)。",
+    "err.prc_image": "コメントに画像は入れられません。",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

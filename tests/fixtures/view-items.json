@@ -1414,6 +1414,91 @@
      }
     },
     {
+     "id": 280,
+     "kind": "piayn.pr-comment",
+     "data": {
+      "event": "posted",
+      "id": 3,
+      "number": 12,
+      "url": "https://github.com/o/n/pull/12#issuecomment-901",
+      "at": 1760000068000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user posted your proposed comment [3] on PR #12: https://github.com/o/n/pull/12#issuecomment-901."
+        }
+       ],
+       "timestamp": 1760000068000
+      }
+     ]
+    },
+    {
+     "id": 281,
+     "kind": "piayn.pr-comment",
+     "data": {
+      "event": "rejected",
+      "id": 4,
+      "number": 12,
+      "at": 1760000069000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user did not post your proposed comment [4] on PR #12."
+        }
+       ],
+       "timestamp": 1760000069000
+      }
+     ]
+    },
+    {
+     "id": 282,
+     "kind": "piayn.pr-comment",
+     "data": {
+      "event": "failed",
+      "id": 5,
+      "number": 12,
+      "code": "prc_moved",
+      "at": 1760000070000
+     }
+    },
+    {
+     "id": 283,
+     "kind": "piayn.pr-comment",
+     "data": {
+      "event": "unknown",
+      "id": 6,
+      "number": 12,
+      "url": "https://github.com/o/n/pull/12",
+      "at": 1760000071000
+     }
+    },
+    {
+     "id": 284,
+     "kind": "piayn.pr-comment",
+     "data": {
+      "event": "posted",
+      "id": 0,
+      "number": 12
+     }
+    },
+    {
+     "id": 285,
+     "kind": "piayn.pr-comment",
+     "data": {
+      "event": "deleted",
+      "id": 7,
+      "number": "12"
+     }
+    },
+    {
      "id": 56,
      "kind": "pi.unknown-kind",
      "model": [
@@ -2757,6 +2842,51 @@
     "text": "Stopped: today's token limit was reached (1000123 of 1000000 tokens).",
     "entryId": 261,
     "at": 1760000067000
+   },
+   {
+    "type": "note",
+    "code": "prc_posted",
+    "params": {
+     "id": 3,
+     "number": 12
+    },
+    "text": "Your proposed comment [3] was posted on PR #12.",
+    "entryId": 280,
+    "at": 1760000068000
+   },
+   {
+    "type": "note",
+    "code": "prc_rejected",
+    "params": {
+     "id": 4,
+     "number": 12
+    },
+    "text": "The owner did not post the proposed comment [4] on PR #12.",
+    "entryId": 281,
+    "at": 1760000069000
+   },
+   {
+    "type": "note",
+    "code": "prc_failed",
+    "params": {
+     "id": 5,
+     "number": 12,
+     "code": "prc_moved"
+    },
+    "text": "The proposed comment [5] on PR #12 was not posted (prc_moved).",
+    "entryId": 282,
+    "at": 1760000070000
+   },
+   {
+    "type": "note",
+    "code": "prc_unknown",
+    "params": {
+     "id": 6,
+     "number": 12
+    },
+    "text": "The proposed comment [6] on PR #12 may have been posted: check the PR.",
+    "entryId": 283,
+    "at": 1760000071000
    },
    {
     "type": "tool",

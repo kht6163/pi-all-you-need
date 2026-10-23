@@ -2,8 +2,8 @@
 # A fake `gh` for piayn's PR watch tests (Stage 3.3j): it never reaches GitHub. The server runs it as its gh
 # (PIAYN_GH=<this file>, or first on the server's PATH). Answers:
 # - with $GH_CONFIG_DIR/fake/<name> present: that file's content (<name>.fail present: its content on stderr, exit 1);
-# - otherwise a default: gh signed in as "piayn-owner", every repository pushable, branch feat-x's PR #7 open with one
-#   passing check, no comments.
+# - otherwise a default: gh signed in as "piayn-owner", every repository pushable (public, id 4242: Stage 3.5b), branch
+#   feat-x's PR #7 open with one passing check, no comments.
 # Names: viewer, prlist, pr-<n>, lines, reviews (Stage 3.5t: the REST list of reviews), perm-<login>, repo-<owner>_<name>, log-<job>,
 # comment-<n> (Stage 3.5a: the write `api --method POST repos/O/N/issues/<n>/comments --input -`; default
 # {"id":901,"html_url":"https://github.com/O/N/pull/<n>#issuecomment-901"}; comment-<n>.sleep: sleep that many seconds
@@ -63,7 +63,7 @@ if [ "$1" = api ]; then
     repos/*/pulls/*/comments\?*) answer lines '[]' ;;
     repos/*/pulls/*/reviews\?*) answer reviews '[]' ;;
     repos/*/collaborators/*/permission) l="${2%/permission}"; l="${l##*/}"; answer "perm-$l" '{"permission":"read"}' ;;
-    repos/*) r="${2#repos/}"; answer "repo-${r//\//_}" "{\"full_name\":\"$r\",\"private\":false,\"permissions\":{\"push\":true,\"admin\":false},\"default_branch\":\"main\"}" ;;
+    repos/*) r="${2#repos/}"; answer "repo-${r//\//_}" "{\"id\":4242,\"full_name\":\"$r\",\"private\":false,\"permissions\":{\"push\":true,\"admin\":false},\"default_branch\":\"main\"}" ;;
   esac
 fi
 echo "unknown command: $*" >&2

@@ -1189,6 +1189,83 @@
     "err.plan_off": "Plan mode is not on",
     "err.not_supervised": "The server was not started with piayn serve --supervise, so it can't restart from here",
 
+    // ---- pr-comment
+    // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
+    // request errors; the "pr-comment" switch in Settings > Extensions
+    "ext.pr-comment.title": "PR comments",
+    "ext.pr-comment.desc": "Sessions can propose comments on their pull requests on github.com. A comment is posted only when you approve it under the agent's call, with this machine's signed-in gh; you can also reject it. With --auth off, anyone who can reach this server (tailnet peers, local processes on this machine, enabled host MCP servers) can approve a post under your GitHub account. Off: no tool is offered and nothing is posted.",
+    "prc.badge.pending": "Waiting", // SHORT
+    "prc.badge.posting": "Posting", // SHORT
+    "prc.badge.posted": "Posted", // SHORT
+    "prc.badge.rejected": "Rejected", // SHORT
+    "prc.badge.failed": "Not posted", // SHORT
+    "prc.badge.unknown": "Check PR", // SHORT
+    "prc.badge.missing": "Not here", // SHORT
+    "prc.public": "public",
+    "prc.private": "private",
+    "prc.firstRepo": "First post to this repository",
+    "prc.auto": "A message a person did not send came lately: {source}",
+    "prc.auto.webhook": "webhook",
+    "prc.auto.pr-watch": "PR watch",
+    "prc.auto.schedule": "scheduled message",
+    "prc.auto.team": "team",
+    "prc.auto.subagent": "subagent",
+    "prc.auto.pip": "PiP",
+    "prc.botsWarn": "Once posted, this repository's comment bots and workflows may act on it with your rights.",
+    "prc.links": "{count, plural, one {# link} other {# links}}: {hosts}",
+    "prc.mentions": "{count, plural, one {# mention} other {# mentions}}: {names}",
+    "prc.size": "{lines, plural, one {# line} other {# lines}} · {chars, plural, one {# character} other {# characters}}",
+    "prc.masked": "It holds a registered secret: it cannot be posted.",
+    "prc.notPostedAgain": "Not posted: {reason} You can post it again.",
+    "prc.posting": "Posting…",
+    "prc.postAsk": "Post…", // SHORT
+    "prc.reject": "Reject", // SHORT
+    "prc.posted": "Posted.",
+    "prc.openComment": "Open the comment",
+    "prc.rejected": "Not posted (rejected).",
+    "prc.failed": "Not posted: {reason}",
+    "prc.unknown": "It may have been posted: check the PR (it will not be posted again).",
+    "prc.openPr": "Open PR #{number}",
+    "prc.missing": "Not a proposal of this session (inherited from the session it was forked from, or removed as old).",
+    "prc.requestFailed": "The request failed. Try again.",
+    "prc.confirmTitle": "Post this comment on GitHub?",
+    "prc.post": "Post", // SHORT
+    "prc.cancel": "Cancel", // SHORT
+    "prc.cfRepo": "Repository",
+    "prc.cfPr": "PR",
+    "prc.cfSize": "Length",
+    "prc.cfWarn": "Note",
+    "prc.firstRepoWarn": "This project has never posted to {repo}: check that this is the repository you mean (the agent's remote chose it).",
+    "note.prc_posted": "The proposed comment [{id}] was posted on PR #{number}.",
+    "note.prc_rejected": "The proposed comment [{id}] on PR #{number} was not posted (rejected).",
+    "note.prc_failed": "The proposed comment [{id}] on PR #{number} was not posted: its card says why.",
+    "note.prc_unknown": "The proposed comment [{id}] on PR #{number} may have been posted: check the PR.",
+    "err.bad_pr_comment": "The request is not valid.",
+    "err.prc_no_such": "This session has no such proposed comment.",
+    "err.prc_off": "PR comments are off. Turn them on in Settings > Extensions.",
+    "err.prc_busy": "This comment is being posted.",
+    "err.prc_decided": "This proposal was decided already.",
+    "err.prc_changed": "This is not the comment you looked at. Look again.",
+    "err.prc_subagent": "A session that works for another one cannot comment on a PR.",
+    "err.prc_moved": "The repository changed since you looked (renamed, moved, replaced, or made public or private).",
+    "err.prc_not_open": "The PR is no longer open.",
+    "err.prc_no_access": "gh's account can no longer comment on this PR.",
+    "err.prc_gh_busy": "GitHub is busy or the hourly limit was reached. Try again in a while.",
+    "err.prc_gh_missing": "gh is not installed for the server.",
+    "err.prc_gh_signed_out": "The server's gh is signed out (gh auth login).",
+    "err.prc_gh_failed": "GitHub could not be asked (see the server log).",
+    "err.prc_gh_refused": "GitHub refused the comment.",
+    "err.prc_unknown": "It may have been posted: check the PR (it will not be posted again).",
+    "err.prc_too_long": "The comment is too long or too spread out (at most {max}).",
+    "err.prc_empty": "The comment is empty.",
+    "err.prc_mention": "A comment cannot mention @piayn.",
+    "err.prc_mention_other": "A comment cannot mention anyone (@{name}).",
+    "err.prc_hidden": "The comment holds an invisible character or hidden markup.",
+    "err.prc_secret": "The comment holds a registered secret.",
+    "err.prc_secret_like": "The comment holds something shaped like a key or token.",
+    "err.prc_bot_command": "The comment holds a bot command ({trigger}).",
+    "err.prc_command": "A line of the comment starts like a command (/word).",
+    "err.prc_image": "A comment cannot hold an image.",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

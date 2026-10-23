@@ -34,9 +34,13 @@ export const GH_WRITE_OUT_MAX = 1024 * 1024;
 /** The most of the JSON sent on stdin, in UTF-8 bytes. */
 export const GH_WRITE_IN_MAX = 64 * 1024;
 
-/** A write that failed: `sent` "no" = surely no comment, "maybe" = there may be one (never post it again by itself). */
+/**
+ * A write that failed: `sent` "no" = surely no comment, "maybe" = there may be one (never post it again by itself).
+ * `http`: gh said GitHub answered 4xx (anywhere in what it said): GitHub refused THIS comment. Every refusal before gh
+ * ran (the allowlist, the checks, the payload, the working folder, a spawn error) is false: the cause is the server's.
+ */
 export class GhWriteError extends GhError {
-  constructor(kind: GhErrorKind, message: string, readonly sent: "no" | "maybe", params?: { project: string; what: string }) { super(kind, message, params); }
+  constructor(kind: GhErrorKind, message: string, readonly sent: "no" | "maybe", params?: { project: string; what: string }, readonly http = false) { super(kind, message, params); }
 }
 /** Runs gh with the argv ghWriteArgs built and `payload` on stdin; resolves to its stdout (RAW), rejects with a GhWriteError. */
 export type GhWrite = (args: readonly string[], payload: string) => Promise<string>;
@@ -140,8 +144,8 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
         if (code !== 0) {
           const why = said(err.text) || `gh exited ${code}`;
           // the whole of what gh said (its end), not only the last line: a status on an earlier line counts too
-          const refused = /\bHTTP 4\d\d\b/.test(err.text) || code === 4;
-          throw new GhWriteError(code === 4 ? "signed_out" : ghErrorKind(why), why, refused ? "no" : "maybe");
+          const http = /\bHTTP 4\d\d\b/.test(err.text), refused = http || code === 4;
+          throw new GhWriteError(code === 4 ? "signed_out" : ghErrorKind(why), why, refused ? "no" : "maybe", undefined, http);
         }
         return out.text;
       } finally { clearTimeout(timer); }
@@ -195,10 +199,23 @@ const PRC_INVISIBLE = new RegExp(`[${INVISIBLE_CHARS}\\u00A0\\u1680\\u2000-\\u20
 /** Markup that renders as nothing: `<!--`, `<![CDATA[`, any `<!…`, `<?…`. */
 const HIDDEN_MARKUP = /<[!?]/;
 /**
- * An HTML character reference (`&#8203;`, `&#x202E;`, `&ZeroWidthSpace;`, `&#64;`): the rendered page decodes it into a
- * character this scan never saw (a hidden one, or the `@` of a mention). Refused anywhere (code too), named or not.
+ * The names HTML decodes with no `;` (the WHATWG list's legacy ones), decoded in text whatever follows (`&nbsp/deploy`,
+ * `&shyy`): exact case, as HTML reads them.
  */
-const CHAR_REFERENCE = /&(?:#[0-9]{1,8}|#[xX][0-9a-fA-F]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/;
+const LEGACY_NAMES = ["AElig", "AMP", "Aacute", "Acirc", "Agrave", "Aring", "Atilde", "Auml", "COPY", "Ccedil", "ETH", "Eacute", "Ecirc", "Egrave", "Euml", "GT",
+  "Iacute", "Icirc", "Igrave", "Iuml", "LT", "Ntilde", "Oacute", "Ocirc", "Ograve", "Oslash", "Otilde", "Ouml", "QUOT", "REG", "THORN", "Uacute", "Ucirc", "Ugrave",
+  "Uuml", "Yacute", "aacute", "acirc", "acute", "aelig", "agrave", "amp", "aring", "atilde", "auml", "brvbar", "ccedil", "cedil", "cent", "copy", "curren", "deg",
+  "divide", "eacute", "ecirc", "egrave", "eth", "euml", "frac12", "frac14", "frac34", "gt", "iacute", "icirc", "iexcl", "igrave", "iquest", "iuml", "laquo", "lt",
+  "macr", "micro", "middot", "nbsp", "not", "ntilde", "oacute", "ocirc", "ograve", "ordf", "ordm", "oslash", "otilde", "ouml", "para", "plusmn", "pound", "quot",
+  "raquo", "reg", "sect", "shy", "sup1", "sup2", "sup3", "szlig", "thorn", "times", "uacute", "ucirc", "ugrave", "uml", "uuml", "yacute", "yen", "yuml"];
+/**
+ * An HTML character reference (`&#8203;`, `&#x202E;`, `&ZeroWidthSpace;`, `&#64;`): the rendered page (an HTML block
+ * passes through raw, GitHub's sanitizer decodes it) turns it into a character this scan never saw (a hidden one, or
+ * the `@` of a mention). Refused anywhere (code too), named or not: a numeric one with or without `;` (`&#64claude`,
+ * `&#x40x`), a named one with `;`, and a legacy name with none (`&nbsp`, `&shy`, `&amp`: also `&region=` in an address
+ * — fail closed, the cost the review of 3.5b accepted).
+ */
+const CHAR_REFERENCE = new RegExp(`&(?:#[0-9xX]|[A-Za-z][A-Za-z0-9]{1,31};|(?:${LEGACY_NAMES.join("|")}))`);
 /** A line's container markers (block quote `>`, list `-` `+` `*` `1.` `1)`) and blanks, any indent (an indented code line too). */
 const CONTAINER_PREFIX = /^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)])){0,10}[ \t]*/;
 /** A line that starts like a command (`/deploy`, `  /x`, `> /x`), or a comment that starts `.word` / `/word`. */
@@ -284,7 +301,7 @@ export function commentWarnings(body: string): Pick<CommentChecked, "warnings" |
  * 2. `@piayn` anywhere, any case: prc_mention (PR watch reads gh's own comments only when they name it: no loop).
  * 3. A character nobody sees (src/memory.ts INVISIBLE_CHARS, tabs and newlines aside; an unassigned one too — fail
  *    closed), or a space other than U+0020 (no-break, ideographic, line separator, …): prc_hidden {cp: "U+XXXX"}.
- * 4. Markup that does not render as written: `<!…`, `<?…`, an HTML character reference (`&#64;`, `&amp;`), a link
+ * 4. Markup that does not render as written: `<!…`, `<?…`, an HTML character reference (`&#64;`, `&#64x`, `&amp;`, `&nbsp`), a link
  *    reference or footnote definition (`[//]: # (…)`, `[^1]: …`) after any quote or list marker or indent, its label
  *    on one line or more: prc_hidden.
  * 5. A secret (checkSecrets): prc_secret; anything the display mask would change: prc_secret_like.

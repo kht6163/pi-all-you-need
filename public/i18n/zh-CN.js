@@ -1190,6 +1190,83 @@
     "err.plan_off": "计划模式未开启",
     "err.not_supervised": "服务器不是通过 piayn serve --supervise 启动的，无法在此重启",
 
+    // ---- pr-comment
+    // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
+    // request errors; the "pr-comment" switch in Settings > Extensions
+    "ext.pr-comment.title": "PR 评论",
+    "ext.pr-comment.desc": "会话可以对其在 github.com 上的 PR 提议评论。只有你在代理的工具调用下批准后，才会用本机已登录的 gh 发布；你也可以拒绝。使用 --auth off 运行时，任何能访问此服务器的人（tailnet 中的其他设备、本机的本地进程、已启用的主机 MCP 服务器）都可以用你的 GitHub 账号批准发布。关闭：不提供该工具，也不会发布任何内容。",
+    "prc.badge.pending": "等待中", // SHORT
+    "prc.badge.posting": "发布中", // SHORT
+    "prc.badge.posted": "已发布", // SHORT
+    "prc.badge.rejected": "已拒绝", // SHORT
+    "prc.badge.failed": "未发布", // SHORT
+    "prc.badge.unknown": "需确认", // SHORT
+    "prc.badge.missing": "不在此", // SHORT
+    "prc.public": "公开",
+    "prc.private": "私有",
+    "prc.firstRepo": "首次发布到此仓库",
+    "prc.auto": "最近有一条不是人发送的消息：{source}",
+    "prc.auto.webhook": "Webhook",
+    "prc.auto.pr-watch": "PR 监视",
+    "prc.auto.schedule": "定时消息",
+    "prc.auto.team": "团队",
+    "prc.auto.subagent": "子代理",
+    "prc.auto.pip": "PiP",
+    "prc.botsWarn": "发布后，此仓库的评论机器人和工作流可能会以你的权限做出响应。",
+    "prc.links": "{count} 个链接：{hosts}",
+    "prc.mentions": "{count} 个提及：{names}",
+    "prc.size": "{lines} 行 · {chars} 个字符",
+    "prc.masked": "其中含有已登记的机密，无法发布。",
+    "prc.notPostedAgain": "未发布：{reason} 你可以再次发布。",
+    "prc.posting": "正在发布…",
+    "prc.postAsk": "发布…", // SHORT
+    "prc.reject": "拒绝", // SHORT
+    "prc.posted": "已发布。",
+    "prc.openComment": "打开评论",
+    "prc.rejected": "未发布（已拒绝）。",
+    "prc.failed": "未发布：{reason}",
+    "prc.unknown": "可能已经发布：请查看 PR（不会再次发布）。",
+    "prc.openPr": "打开 PR #{number}",
+    "prc.missing": "这不是此会话的提议（从分叉来源继承，或因过旧已删除）。",
+    "prc.requestFailed": "请求失败，请重试。",
+    "prc.confirmTitle": "要将这条评论发布到 GitHub 吗？",
+    "prc.post": "发布", // SHORT
+    "prc.cancel": "取消", // SHORT
+    "prc.cfRepo": "仓库",
+    "prc.cfPr": "PR",
+    "prc.cfSize": "长度",
+    "prc.cfWarn": "注意",
+    "prc.firstRepoWarn": "此项目从未向 {repo} 发布过：请确认这是你想要的仓库（由代理的远程仓库决定）。",
+    "note.prc_posted": "提议的评论 [{id}] 已发布到 PR #{number}。",
+    "note.prc_rejected": "提议的评论 [{id}]（PR #{number}）未发布（已拒绝）。",
+    "note.prc_failed": "提议的评论 [{id}]（PR #{number}）未发布，原因见其卡片。",
+    "note.prc_unknown": "提议的评论 [{id}]（PR #{number}）可能已发布：请查看 PR。",
+    "err.bad_pr_comment": "请求无效。",
+    "err.prc_no_such": "此会话中没有该提议的评论。",
+    "err.prc_off": "PR 评论已关闭。请在 设置 > 扩展 中开启。",
+    "err.prc_busy": "此评论正在发布。",
+    "err.prc_decided": "此提议已处理。",
+    "err.prc_changed": "这不是你查看的评论，请再看一遍。",
+    "err.prc_subagent": "为其他会话工作的会话不能评论 PR。",
+    "err.prc_moved": "你查看后仓库发生了变化（重命名、移动、替换或公开范围变化）。",
+    "err.prc_not_open": "该 PR 已不再处于打开状态。",
+    "err.prc_no_access": "gh 账号已无法再评论此 PR。",
+    "err.prc_gh_busy": "GitHub 繁忙或已达到每小时上限，请稍后再试。",
+    "err.prc_gh_missing": "服务器未安装 gh。",
+    "err.prc_gh_signed_out": "服务器的 gh 未登录（gh auth login）。",
+    "err.prc_gh_failed": "无法访问 GitHub（请查看服务器日志）。",
+    "err.prc_gh_refused": "GitHub 拒绝了该评论。",
+    "err.prc_unknown": "可能已经发布：请查看 PR（不会再次发布）。",
+    "err.prc_too_long": "评论过长或空白过多（最多 {max}）。",
+    "err.prc_empty": "评论为空。",
+    "err.prc_mention": "评论中不能提及 @piayn。",
+    "err.prc_mention_other": "评论中不能提及任何人（@{name}）。",
+    "err.prc_hidden": "评论中含有不可见字符或隐藏标记。",
+    "err.prc_secret": "评论中含有已登记的机密。",
+    "err.prc_secret_like": "评论中含有类似密钥或令牌的内容。",
+    "err.prc_bot_command": "评论中含有机器人命令（{trigger}）。",
+    "err.prc_command": "评论中有一行像命令一样开头（/word）。",
+    "err.prc_image": "评论中不能包含图片。",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions
