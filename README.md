@@ -36,10 +36,16 @@ where they left off.
   step.
 - **Subagents and teams.** The agent can start background helper sessions, or lead a team of named member sessions.
   The sidebar shows the members nested under their lead (teams are optional and off by default).
-- **PiP.** A floating assistant window (a bottom sheet on phones) that can look into and steer your other sessions.
-- **Automation.** Scheduled and repeating messages, "done when" goals (`/until bun test`), webhooks that turn incoming
-  POSTs into messages, and **PR watch**, which follows a session's GitHub pull requests with a read-only `gh` (webhooks
-  and PR watch are optional and off by default).
+- **PiP.** A floating assistant window (a bottom sheet on phones) that can look into and steer your other sessions, with
+  its own image attachments.
+- **Automation and GitHub.** Scheduled and repeating messages, "done when" goals (`/until bun test`), webhooks that turn
+  incoming POSTs into messages, **PR watch** (follows a session's GitHub pull requests with a read-only `gh`), **PR
+  comments** (the agent proposes a comment and you approve the exact bytes before `gh` posts it), and **Push to GitHub**
+  (preview commits, diffstat and warnings in a dialog and push from a server mirror with `git`, never from the agent's
+  sandbox). Webhooks, PR watch, PR comments and push are optional and off by default.
+- **MCP servers.** Connect stdio MCP servers (commands, or pinned `npm` / PyPI / Docker packages installed and run on
+  the host after you approve their exact launch spec in **Settings > MCP**) and remote Streamable HTTP MCP servers,
+  globally or per project (optional and off by default).
 - **Spend and limits.** Token use by day, model, session and project, estimated cost where prices are known, and token
   limits per session and per day.
 - **Workspace tools.** A Files tile, find in session, a launcher (Ctrl+K / ⌘K), slash commands, `!cmd` shell commands,
@@ -89,7 +95,7 @@ where they left off.
 - **[Bun](https://bun.sh) 1.4** or newer. piayn has no native modules: SQLite is Bun's `node:sqlite`.
 - **git**, for worktrees, branches and the Changes view.
 - Optional: [Tailscale](https://tailscale.com) to reach piayn from your other devices, the GitHub CLI `gh` (signed in)
-  for PR watch, and Chrome or Chromium for the browser end-to-end tests.
+  for PR watch, PR comments and push, and Chrome or Chromium for the browser end-to-end tests.
 
 ## Quick start
 
@@ -148,8 +154,9 @@ piayn runs an agent that can read, change and run things on your machine, so che
 > **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
 > can browse every folder the server user can read and open **any host folder as a project, including your whole home
 > folder and piayn's own `$PIAYN_HOME/data/`** (provider keys and sign-ins, the login token hash, the session
-> database) or `~/.ssh`. There, the agent can read and change those files and send them out through the egress proxy.
-> Use `--auth token` whenever anyone but you can reach the port.
+> database) or `~/.ssh`. There, the agent can read and change those files and send them out through the egress proxy;
+> if you turn on the optional MCP, PR comment or push extensions, any allowed peer can also approve and run a host MCP
+> server or post and push under your GitHub account. Use `--auth token` whenever anyone but you can reach the port.
 
 > **WARNING:** the sandbox confines the agent, not what *you* later run in its project. Anything it writes there runs
 > **outside the sandbox, as you**, once you act on it: git hooks (`.git/hooks/*`), `.git/config` entries git executes
@@ -177,8 +184,8 @@ The full security model (request checks, masking, the sandbox and its network, u
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state): every file piayn writes
 - [Security model](GUIDE.md#security-model): auth modes, request checks, masking, sandbox, network
 - [Web UI](GUIDE.md#web-ui): settings, projects, sessions, shortcuts, attachments, languages
-- [Agents, automation and extensions](GUIDE.md#agents-automation-and-extensions): subagents, teams, PiP, PR watch,
-  webhooks, spend
+- [Agents, automation and extensions](GUIDE.md#agents-automation-and-extensions): subagents, teams, PiP, PR watch, PR
+  comments, push, webhooks, spend, MCP servers
 - [HTTP API](GUIDE.md#http): every route, including `GET /api/version`
 - [Tests](GUIDE.md#tests)
 

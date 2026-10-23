@@ -22,8 +22,9 @@ piayn (Pi All You Need) は、**Bun** と [@earendil-works/pi-durable](https://w
 - **多数のプロバイダー。** pi-ai に組み込まれた約 40 のプロバイダー (Anthropic、OpenAI、Google、xAI、OpenRouter、Groq、Mistral、DeepSeek、GitHub Copilot、Amazon Bedrock など) を、API キーまたはサブスクリプションのサインイン (Claude Pro/Max、ChatGPT、GitHub Copilot、SuperGrok) で追加できます。**CLIProxyAPI** にも対応しており、piayn はそこで提供されているすべてのモデルを取得します。
 - **モデルピッカー。** セッションごとにモデルと推論レベルを選び、プロジェクト単位または全体のデフォルトを設定し、よく使うモデルを星でお気に入りに追加できます。オプションの **コードモード** を使うと、モデルは短いスクリプトをひとつ書き、1 ステップで複数のツールを呼び出せます。
 - **サブエージェントとチーム。** エージェントはバックグラウンドで補助セッションを起動したり、名前つきのメンバーセッションからなるチームを率いたりできます。サイドバーではメンバーがリーダーの下に入れ子で表示されます (チームはオプションで、デフォルトではオフです)。
-- **PiP。** ほかのセッションをのぞき込み、操作もできる、浮かぶアシスタントウィンドウです (スマートフォンではボトムシート)。
-- **自動化。** 予約・繰り返しメッセージ、完了条件 (`/until bun test`)、受け取った POST をメッセージに変える webhook、そして読み取り専用の `gh` でセッションの GitHub プルリクエストを追う **PR 監視** (webhook と PR 監視はオプションで、デフォルトではオフです)。
+- **PiP。** ほかのセッションをのぞき込み、操作もできる、浮かぶアシスタントウィンドウです (スマートフォンではボトムシート、画像の添付にも対応)。
+- **自動化と GitHub。** 予約・繰り返しメッセージ、完了条件 (`/until bun test`)、受け取った POST をメッセージに変える webhook、読み取り専用の `gh` でセッションの GitHub プルリクエストを追う **PR 監視**、エージェントが提案したコメントのバイト列を確認ダイアログで承認して投稿する **PR コメント**、そしてコミット・差分統計・警告をダイアログでプレビューしてサーバー側のミラーから送る **GitHub Push** (webhook、PR 監視、PR コメント、Push はオプションで、デフォルトではオフです)。
+- **MCP サーバー。** **設定 > MCP** で起動仕様を確認・承認してホスト上で動かす stdio MCP サーバー (コマンド、またはバージョンを固定してインストールする `npm` / PyPI / Docker パッケージ) と、リモートの Streamable HTTP MCP サーバーを全体またはプロジェクト単位で接続できます (オプションで、デフォルトではオフです)。
 - **使用量 (Spend) と上限。** 日・モデル・セッション・プロジェクトごとのトークン使用量、価格がわかる場合は推定コスト、そしてセッション単位および 1 日単位のトークン上限 (設定 > Spend)。
 - **ワークスペースツール。** 「ファイル」タイル、セッション内検索、「セッション・プロジェクト・操作を検索」 (Ctrl+K / ⌘K)、スラッシュコマンド、`!cmd` によるシェルコマンド、ファイル添付と画像の貼り付け、そしてあなたが承認するメモリ (プロジェクトのメモ)。
 - **4 言語対応。** UI は韓国語・英語・日本語・簡体字中国語に対応し、ライト・ダーク・システムのテーマを選べます。
@@ -67,7 +68,7 @@ piayn (Pi All You Need) は、**Bun** と [@earendil-works/pi-durable](https://w
 - [bubblewrap](https://github.com/containers/bubblewrap) が入った **Linux** (`bwrap` が `PATH` にあるか、`PIAYN_BWRAP` を設定)。すべてのツール呼び出しはその中で実行されます。
 - **[Bun](https://bun.sh) 1.4** 以降。piayn はネイティブモジュールを使いません。SQLite は Bun の `node:sqlite` です。
 - **git** (worktree、ブランチ、「変更」ビューに使います)。
-- オプション: ほかの端末から piayn に接続するための [Tailscale](https://tailscale.com)、PR 監視用の GitHub CLI `gh` (サインイン済み)、ブラウザの E2E テスト用の Chrome または Chromium。
+- オプション: ほかの端末から piayn に接続するための [Tailscale](https://tailscale.com)、PR 監視・PR コメント・Push 用の GitHub CLI `gh` (サインイン済み)、ブラウザの E2E テスト用の Chrome または Chromium。
 
 ## クイックスタート
 
@@ -110,7 +111,7 @@ piayn はあなたのマシン上で読み取り・変更・実行ができる�
 - デフォルトの `--auth off` では、サーバーはループバックと Tailscale のアドレスからの接続だけを受け付けます。それ以外のアドレスで待ち受けることは拒否します。
 - すべてのツール呼び出しは bubblewrap サンドボックスの中で実行されます。サンドボックスは専用の名前空間を持ち、セッションのプロジェクトフォルダーだけ (と読み取り専用の `/usr`、いくつかの `/etc` ファイル) が見え、ネットワークには piayn のプロキシ経由でしか出られません。そのプロキシは、ループバック・プライベート・Tailscale のアドレスには決して接続しません。
 
-> **WARNING:** piayn に接続を許可されたピア (`--auth off` では、許可されたすべてのループバック / Tailscale のピアがログインなしで) は、サーバーのユーザーが読めるすべてのフォルダーを閲覧でき、**ホームフォルダー全体や piayn 自身の `$PIAYN_HOME/data/`** (プロバイダーのキーとサインイン情報、ログイントークンのハッシュ、セッションデータベース) **を含め、ホストのどのフォルダーでもプロジェクトとして開けます**。`~/.ssh` も同様です。そこでエージェントはそれらのファイルを読み、変更し、送信プロキシを通して外部に送れます。あなた以外の誰かがポートに届く可能性があるなら、必ず `--auth token` を使ってください。
+> **WARNING:** piayn に接続を許可されたピア (`--auth off` では、許可されたすべてのループバック / Tailscale のピアがログインなしで) は、サーバーのユーザーが読めるすべてのフォルダーを閲覧でき、**ホームフォルダー全体や piayn 自身の `$PIAYN_HOME/data/`** (プロバイダーのキーとサインイン情報、ログイントークンのハッシュ、セッションデータベース) **を含め、ホストのどのフォルダーでもプロジェクトとして開けます**。`~/.ssh` も同様です。そこでエージェントはそれらのファイルを読み、変更し、送信プロキシを通して外部に送れます。また、オプションの MCP、PR コメント、Push 拡張をオンにすると、接続できるピアがホスト MCP サーバーを承認して実行したり、あなたの GitHub アカウントでコメント投稿や push を行ったりできます。あなた以外の誰かがポートに届く可能性があるなら、必ず `--auth token` を使ってください。
 
 > **WARNING:** サンドボックスが閉じ込めるのはエージェントであって、あとで *あなた* がそのプロジェクトで実行するものではありません。エージェントがそこに書いたものは、あなたがそれに手を出した時点で **サンドボックスの外で、あなたの権限で** 実行されます: git フック (`.git/hooks/*`)、git が実行する `.git/config` の項目 (`core.fsmonitor`、`core.pager`、`core.hooksPath`、`core.sshCommand`、エイリアス、フィルター)、direnv を使う場合の `.envrc`、エディターのタスク / 起動設定ファイル、`Makefile` や `package.json` のスクリプトなどです。エージェントが作業したプロジェクトで git やほかのツールを実行する前に、`git config --local -l` と `.git/hooks` を確認するか、git を `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...` のように実行してください。
 
@@ -132,7 +133,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state): piayn が書き込むすべてのファイル
 - [セキュリティモデル](GUIDE.md#security-model): 認証モード、リクエストの検査、マスキング、サンドボックス、ネットワーク
 - [Web UI](GUIDE.md#web-ui): 設定、プロジェクト、セッション、ショートカット、添付ファイル、言語
-- [エージェント、自動化、拡張機能](GUIDE.md#agents-automation-and-extensions): サブエージェント、チーム、PiP、PR 監視、webhook、使用量 (Spend)
+- [エージェント、自動化、拡張機能](GUIDE.md#agents-automation-and-extensions): サブエージェント、チーム、PiP、PR 監視、PR コメント、Push、webhook、使用量 (Spend)、MCP サーバー
 - [HTTP API](GUIDE.md#http): `GET /api/version` を含むすべてのルート
 - [テスト](GUIDE.md#tests)
 

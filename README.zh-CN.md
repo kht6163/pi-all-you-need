@@ -22,8 +22,9 @@ piayn（Pi All You Need）是一个小巧的 Web 编程工具，运行在 **Bun*
 - **多种提供商。** 内置约 40 个 pi-ai 提供商（Anthropic、OpenAI、Google、xAI、OpenRouter、Groq、Mistral、DeepSeek、GitHub Copilot、Amazon Bedrock 等），可通过 API 密钥或订阅登录（Claude Pro/Max、ChatGPT、GitHub Copilot、SuperGrok）添加。同时支持 **CLIProxyAPI**：piayn 会获取它提供的全部模型。
 - **模型选择器。** 可为每个会话选择模型和推理级别，为单个项目或全局设置默认值，并收藏常用模型。可选的**代码模式**让模型编写一段简短脚本，在一步之内调用多个工具。
 - **子代理与团队。** 代理可以启动后台辅助会话，也可以带领一个由具名成员会话组成的团队。侧边栏会把成员嵌套显示在负责人之下（团队功能为可选项，默认关闭）。
-- **PiP。** 一个浮动的助手窗口（在手机上是底部面板），可以查看并引导你的其他会话。
-- **自动化。** 定时与重复消息、“完成条件”目标（`/until bun test`）、把收到的 POST 请求转为消息的 Webhook，以及 **PR 监视**——用只读的 `gh` 跟踪会话的 GitHub Pull Request（Webhook 和 PR 监视为可选项，默认关闭）。
+- **PiP。** 一个浮动的助手窗口（在手机上是底部面板），可以查看并引导你的其他会话，并支持粘贴或附上图片。
+- **自动化与 GitHub。** 定时与重复消息、“完成条件”目标（`/until bun test`）、把收到的 POST 请求转为消息的 Webhook、用只读 `gh` 跟踪会话 GitHub Pull Request 的 **PR 监视**、由代理提议并在确认对话框中核对字节后经你批准发布的 **PR 评论**，以及在对话框中预览提交、diff 统计与警告后从服务器镜像推送的 **GitHub Push**（Webhook、PR 监视、PR 评论和 Push 均为可选项，默认关闭）。
+- **MCP 服务器。** 可在**设置 > MCP** 中核对并批准启动规格后在主机上运行 stdio MCP 服务器（命令，或固定版本安装的 `npm` / PyPI / Docker 包），以及连接远程 Streamable HTTP MCP 服务器，支持全局或按项目启用（可选项，默认关闭）。
 - **用量与限额（设置 > Spend）。** 按日期、模型、会话和项目统计 token 用量，在已知价格时显示估算费用，并可设置每个会话和每天的 token 上限。
 - **工作区工具。** 文件面板、会话内查找、“搜索会话、项目和操作”面板（Ctrl+K / ⌘K）、斜杠命令、`!cmd` shell 命令、文件附件与图片粘贴，以及需经你批准的项目记忆。
 - **四种语言。** 界面支持韩语、英语、日语和简体中文，并提供浅色、深色和跟随系统三种主题。
@@ -67,7 +68,7 @@ piayn（Pi All You Need）是一个小巧的 Web 编程工具，运行在 **Bun*
 - **Linux**，并安装 [bubblewrap](https://github.com/containers/bubblewrap)（`bwrap` 位于 `PATH` 中，或设置 `PIAYN_BWRAP`）。所有工具调用都在其中运行。
 - **[Bun](https://bun.sh) 1.4** 或更高版本。piayn 没有原生模块：SQLite 使用的是 Bun 的 `node:sqlite`。
 - **git**，用于工作树、分支和“更改”视图。
-- 可选：[Tailscale](https://tailscale.com)，用于从你的其他设备访问 piayn；已登录的 GitHub CLI `gh`，用于 PR 监视；Chrome 或 Chromium，用于浏览器端到端测试。
+- 可选：[Tailscale](https://tailscale.com)，用于从你的其他设备访问 piayn；已登录的 GitHub CLI `gh`，用于 PR 监视、PR 评论和 Push；Chrome 或 Chromium，用于浏览器端到端测试。
 
 ## 快速开始
 
@@ -110,7 +111,7 @@ piayn 运行的代理可以在你的机器上读取、修改和执行内容，�
 - 在默认的 `--auth off` 下，服务器只接受来自回环地址和 Tailscale 地址的连接，并拒绝绑定其他任何地址。
 - 每次工具调用都在 bubblewrap 沙箱中运行。沙箱拥有私有命名空间，只能看到会话的项目文件夹（外加只读的 `/usr` 和少量 `/etc` 文件），并且只能通过 piayn 的代理访问网络。该代理从不连接回环、私有或 Tailscale 地址。
 
-> **警告：** 任何被允许访问 piayn 的对端（在 `--auth off` 下：所有被允许的回环 / Tailscale 对端，且无需登录）都能浏览服务器用户可读的每个文件夹，并能把**任何主机文件夹作为项目打开，包括你的整个 home 文件夹和 piayn 自己的 `$PIAYN_HOME/data/`**（提供商密钥和登录信息、登录令牌的哈希、会话数据库）或 `~/.ssh`。在那里，代理可以读取和修改这些文件，并通过出站代理把它们发送出去。只要除你之外还有人能访问该端口，就请使用 `--auth token`。
+> **警告：** 任何被允许访问 piayn 的对端（在 `--auth off` 下：所有被允许的回环 / Tailscale 对端，且无需登录）都能浏览服务器用户可读的每个文件夹，并能把**任何主机文件夹作为项目打开，包括你的整个 home 文件夹和 piayn 自己的 `$PIAYN_HOME/data/`**（提供商密钥和登录信息、登录令牌的哈希、会话数据库）或 `~/.ssh`。在那里，代理可以读取和修改这些文件，并通过出站代理把它们发送出去；如果你开启了可选的 MCP、PR 评论或 Push 扩展，任何被允许的对端还可以批准并运行主机 MCP 服务器，或以你的 GitHub 账号发表评论和推送分支。只要除你之外还有人能访问该端口，就请使用 `--auth token`。
 
 > **警告：** 沙箱约束的是代理，而不是*你*之后在其项目中运行的东西。代理在那里写入的任何内容，一旦你据此操作，就会**在沙箱之外、以你的身份**运行：git 钩子（`.git/hooks/*`）、git 会执行的 `.git/config` 条目（`core.fsmonitor`、`core.pager`、`core.hooksPath`、`core.sshCommand`、别名、过滤器）、配合 direnv 的 `.envrc`、编辑器的任务/启动配置文件、`Makefile` 和 `package.json` 脚本。在代理工作过的项目中运行 git 或其他工具之前，请检查 `git config --local -l` 和 `.git/hooks`，或以 `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...` 的方式运行 git。
 
@@ -132,7 +133,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state)：piayn 写入的每个文件
 - [安全模型](GUIDE.md#security-model)：认证模式、请求检查、遮盖、沙箱、网络
 - [Web 界面](GUIDE.md#web-ui)：设置、项目、会话、快捷键、附件、语言
-- [代理、自动化与扩展](GUIDE.md#agents-automation-and-extensions)：子代理、团队、PiP、PR 监视、Webhook、用量（Spend）
+- [代理、自动化与扩展](GUIDE.md#agents-automation-and-extensions)：子代理、团队、PiP、PR 监视、PR 评论、Push、Webhook、用量（Spend）、MCP 服务器
 - [HTTP API](GUIDE.md#http)：所有路由，包括 `GET /api/version`
 - [测试](GUIDE.md#tests)
 

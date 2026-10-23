@@ -34,10 +34,14 @@ piayn(Pi All You Need)은 **Bun**과
   선택 기능인 **코드 모드**를 켜면 모델이 짧은 스크립트 하나로 여러 도구를 한 번에 호출할 수 있어요.
 - **서브에이전트와 팀.** 에이전트가 백그라운드 보조 세션을 띄우거나, 이름 붙은 팀원 세션들로 이뤄진 팀을 이끌 수 있어요.
   사이드바에는 팀원이 리더 아래에 들여쓰기되어 보여요(팀은 선택 기능이고 기본값은 꺼짐이에요).
-- **PiP.** 떠 있는 비서 창(휴대폰에서는 바텀 시트)이 다른 세션들을 들여다보고 조종할 수 있어요.
-- **자동화.** 예약 메시지와 반복 메시지, 완료 조건(`/until bun test`), 들어온 POST를 메시지로 바꾸는 웹훅,
-  그리고 읽기 전용 `gh`로 세션의 GitHub 풀 리퀘스트를 따라가는 **PR 감시**가 있어요(웹훅과 PR 감시는 선택 기능이고 기본값은
-  꺼짐이에요).
+- **PiP.** 떠 있는 비서 창(휴대폰에서는 바텀 시트)이 다른 세션들을 들여다보고 조종할 수 있고, 이미지 첨부도 지원해요.
+- **자동화와 GitHub.** 예약 메시지와 반복 메시지, 완료 조건(`/until bun test`), 들어온 POST를 메시지로 바꾸는 웹훅,
+  읽기 전용 `gh`로 세션의 GitHub 풀 리퀘스트를 따라가는 **PR 감시**, 에이전트가 제안한 댓글의 바이트를 내가 확인 창에서
+  승인해 게시하는 **PR 댓글**, 그리고 커밋·변경 통계·경고를 대화상자에서 미리 보고 서버 미러에서 올리는 **GitHub Push**가
+  있어요(웹훅, PR 감시, PR 댓글, Push는 선택 기능이고 기본값은 꺼짐이에요).
+- **MCP 서버.** **설정 > MCP**에서 실행 명세를 직접 확인·승인해 호스트에서 돌리는 stdio MCP 서버(명령, 또는 버전을 고정해
+  설치하는 `npm` / PyPI / Docker 패키지)와 원격 Streamable HTTP MCP 서버를 전역이나 프로젝트별로 연결할 수 있어요(선택 기능이고
+  기본값은 꺼짐이에요).
 - **사용량과 한도(설정 > Spend).** 일별·모델별·세션별·프로젝트별 토큰 사용량과, 가격을 아는 모델이면 예상 비용을 보여 줘요. 세션별·일별
   토큰 한도도 걸 수 있어요.
 - **작업 공간 도구.** **파일** 타일, **세션에서 찾기**, 세션·프로젝트·동작 찾기(Ctrl+K / ⌘K), 슬래시 명령, `!cmd` 셸 명령, 파일 첨부와 이미지
@@ -85,7 +89,7 @@ piayn(Pi All You Need)은 **Bun**과
   지정). 모든 도구 호출이 그 안에서 돌아요.
 - **[Bun](https://bun.sh) 1.4** 이상. piayn에는 네이티브 모듈이 없어요: SQLite는 Bun의 `node:sqlite`를 써요.
 - **git**: worktree, 브랜치, **변경 사항** 화면에 필요해요.
-- 선택: 다른 기기에서 piayn에 접속하려면 [Tailscale](https://tailscale.com), PR 감시에는 로그인된 GitHub CLI `gh`,
+- 선택: 다른 기기에서 piayn에 접속하려면 [Tailscale](https://tailscale.com), PR 감시·PR 댓글·Push에는 로그인된 GitHub CLI `gh`,
   브라우저 end-to-end 테스트에는 Chrome이나 Chromium이 필요해요.
 
 ## 빠르게 시작하기
@@ -143,8 +147,9 @@ piayn은 내 컴퓨터에서 파일을 읽고 바꾸고 명령을 실행할 수 
 > **WARNING:** piayn에 접속이 허용된 상대라면 누구든(`--auth off`에서는 허용된 loopback / Tailscale 상대 전부, 로그인 없이)
 > 서버 사용자가 읽을 수 있는 모든 폴더를 둘러볼 수 있고, **호스트의 어떤 폴더든 프로젝트로 열 수 있어요. 홈 폴더 전체나 piayn
 > 자신의 `$PIAYN_HOME/data/`**(프로바이더 키와 로그인 정보, 로그인 토큰 해시, 세션 데이터베이스), `~/.ssh`도 예외가
-> 아니에요. 그러면 에이전트가 그 파일들을 읽고 바꾸고, egress 프록시를 통해 밖으로 보낼 수 있어요. 나 말고 다른 누군가가
-> 이 포트에 닿을 수 있다면 반드시 `--auth token`을 쓰세요.
+> 아니에요. 그러면 에이전트가 그 파일들을 읽고 바꾸고, egress 프록시를 통해 밖으로 보낼 수 있어요. 선택 기능인 MCP, PR 댓글,
+> Push 확장을 켜 두면 접속 가능한 상대가 호스트 MCP 서버를 승인해 실행하거나 내 GitHub 계정으로 댓글을 달고 push할 수도 있어요.
+> 나 말고 다른 누군가가 이 포트에 닿을 수 있다면 반드시 `--auth token`을 쓰세요.
 
 > **WARNING:** 샌드박스가 가두는 것은 에이전트이지, 나중에 *내가* 그 프로젝트에서 실행하는 것이 아니에요. 에이전트가 거기에
 > 써 둔 것은 내가 손대는 순간 **샌드박스 밖에서, 내 권한으로** 실행돼요: git hook(`.git/hooks/*`), git이 실행하는
@@ -172,7 +177,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state): piayn이 쓰는 모든 파일
 - [보안 모델](GUIDE.md#security-model): 인증 모드, 요청 검사, 마스킹, 샌드박스, 네트워크
 - [웹 UI](GUIDE.md#web-ui): 설정, 프로젝트, 세션, 단축키, 첨부, 언어
-- [에이전트, 자동화, 확장](GUIDE.md#agents-automation-and-extensions): 서브에이전트, 팀, PiP, PR 감시, 웹훅, 사용량
+- [에이전트, 자동화, 확장](GUIDE.md#agents-automation-and-extensions): 서브에이전트, 팀, PiP, PR 감시, PR 댓글, Push, 웹훅, 사용량, MCP 서버
 - [HTTP API](GUIDE.md#http): `GET /api/version`을 포함한 모든 경로
 - [테스트](GUIDE.md#tests)
 

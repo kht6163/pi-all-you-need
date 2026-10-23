@@ -81,14 +81,18 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [Subagents and teams](#subagents-and-teams)
   - [PiP](#pip)
   - [PR watch](#pr-watch)
+  - [PR comments](#pr-comments)
+  - [Push to GitHub](#push-to-github)
   - [Webhooks](#webhooks)
   - [Spend and token limits](#spend-and-token-limits)
   - [Memory](#memory)
+  - [MCP servers](#mcp-servers)
 - [HTTP](#http)
   - [Static files and caching](#static-files-and-caching)
   - [Server and login](#server-and-login)
   - [Providers, models and settings](#providers-models-and-settings)
   - [Projects and folders](#projects-and-folders)
+  - [Extensions, memory, webhooks, spend, PiP and MCP](#extensions-memory-webhooks-spend-pip-and-mcp)
   - [Sessions](#sessions-1)
   - [Not yet](#not-yet)
 - [Tests](#tests)
@@ -217,12 +221,9 @@ off). See **Security model > Code mode**.
 
 ### Running under a supervisor
 
-For supervision (systemd, scripts that send signals), run the **real** Bun binary, not `/usr/local/bin/bun`
-(on this box that is a pnpm `/bin/sh` shim that does not `exec`, so signals would hit the shim):
-
-```bash
-exec "$(bun -e 'console.log(process.execPath)')" bin/piayn.ts serve --host <your Tailscale IP> --port 8788
-```
+Run the server with a real Bun binary installed under `/usr` (such as `/usr/local/bin/bun`): the bubblewrap sandbox
+mounts `/usr` read-only and spawns `process.execPath` inside the sandbox to run the file helper (`src/fs-helper.ts`), so
+a Bun binary under `$HOME` (`~/.bun/bin/bun`) is not visible inside the sandbox.
 
 **`serve --supervise`** runs the server as a child of a small supervisor (`src/supervise.ts`; the child gets the same
 arguments and `PIAYN_SUPERVISED=1`). The child is started again **at once** when it exits 75 (a restart asked for by
@@ -332,7 +333,12 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/auth.json`, `sessions.json` | SHA-256 of the login token and of browser session cookies (600). Still piayn's login token, not a provider file (provider sign-ins are in `credentials.json`) |
 | `$PIAYN_HOME/data/piayn.lock` | single-instance lock (`flock`; the file holds `pid starttime` for messages only) |
 | `$PIAYN_HOME/data/projects.json` | the project list `{v: 1, projects: [{id, path (realpath), name, color, createdAt, lastUsed, legacy?, defaultModel?}]}` (600, atomic writes). `legacy: "default"` marks the project that took over the old default project's sessions (see below). `defaultModel: {provider, modelId, thinkingLevel?}` is the project's default model (a malformed one is ignored). A file that does not parse is logged once and never overwritten: the server runs with no project and every project change answers 503 `projects_unreadable` until you fix or remove it |
-| `$PIAYN_HOME/data/run/` | generated sandbox shells (`sh/<project id>`, one per project, 700) + entry script + forwarder, file helper bundle, pidfiles, `proxy/proxy.sock` (700), `spill/` (700) |
+| `$PIAYN_HOME/data/extensions.json`, `prices.json`, `webhooks.json` | global extension switches (`extensions.json`, 600), cached `models.dev` price table (`prices.json`, 600), and webhook definitions with their secrets (`webhooks.json`, 600) |
+| `$PIAYN_HOME/data/memory/<project id>.json` | approved project notes and pending proposals for each project (600, dir 700; removed when its project is removed) |
+| `$PIAYN_HOME/data/pip.json`, `data/pip/uploads/<PiP id>/` | PiP's session id and persisted rate-limit state (`pip.json`, 600), and images attached in the PiP panel (up to 50 kept, confined by the `"pip"` bwrap file-helper pool; deleted when PiP is reset) |
+| `$PIAYN_HOME/data/pr-comment.json`, `data/push.json`, `data/push/` | repositories the owner has posted PR comments to (`pr-comment.json`, 600), confirmed push targets and pushed branches per project (`push.json`, 600), and per-project × target bare mirrors (`data/push/<project id>/<owner>__<name>.git`) plus temporary bundle/quarantine directories (`data/push/tmp/`, `data/push/home/`) |
+| `$PIAYN_HOME/data/mcp.json`, `mcp-secrets.json`, `mcp-state.json`, `$PIAYN_HOME/mcp/` | MCP server definitions and approval hashes (`mcp.json`, 600), write-only secrets and full URLs bound to their origin (`mcp-secrets.json`, 600), expected file SHA-256 digests (`mcp-state.json`, 600), and installed `npm` / PyPI / Docker package pins, caches and tool schemas (`$PIAYN_HOME/mcp/pkgs/`, `mcp/tools.json`, `logs/mcp/<id>.log`) |
+| `$PIAYN_HOME/data/run/` | generated sandbox shells (`sh/<project id>`, one per project, 700) + entry script + forwarder, file helper bundle, pidfiles (`pgids/`, including `push-*` and `mcp-*`), `proxy/proxy.sock` (700), `spill/` (700), `gh/` (700, empty working directory for host `gh` and `git`), `mcp/` (700, neutral cwd and run records) |
 | `$PIAYN_HOME/homes/<project id>/` | the sandbox `HOME` of each project (700, created on first use; mounted at `/run/piayn/home`), so npm / pip / git caches never land in your repository |
 | `$PIAYN_HOME/logs/server.log`, `proxy.log` | server log and sandbox-proxy log (masked, 600; rotated at 10 MiB / 1 MiB, 2 old files kept: `.1`, `.2`) |
 | `$PIAYN_HOME/sandbox-allowlist.txt` | host list for `--sandbox-net allowlist` (created deny-all with commented examples on first use) |
@@ -862,7 +868,8 @@ their order numbers (pinned by `tests/hooks.test.ts`).
 
 **Slash commands**: typing `/` at the start of the composer lists the app's commands (`/compact [what to keep]`,
 `/reset [handoff note]`, `/instructions` (opens the editor), `/model [name | default]`, `/thinking [level]`, `/stop`, `/changes`,
-`/export`, `/plan [on | off]`, `/until [command]`, `/schedule [when message]`, `/help`), filtered as the name is typed; ↑/↓ move, Tab completes, Enter picks, Esc closes, a tap picks.
+`/export`, `/plan [on | off]`, `/until [command]`, `/schedule [when message]`, `/branch [name | -c name]`,
+`/pip [message]`, `/watch [pr | stop [pr] | list]`, `/push [origin | upstream]`, `/spend [tokens | off]`, `/help`), filtered as the name is typed; ↑/↓ move, Tab completes, Enter picks, Esc closes, a tap picks.
 They run in the app with the routes below and are never sent to the model. Only these names are taken: a message such
 as `/usr/bin/foo is broken` is sent as usual, and so is a command without an argument followed by text. While a
 message is still being sent `/stop` works at once and the others say to wait; `/help` lists every command even with
@@ -1248,6 +1255,9 @@ model request and reaches every open tab at once).
 | `spend` | on | token use per day, model, session and project, estimated cost, token limits |
 | `webhooks` | off | addresses other services POST to; each delivery becomes a session's next message |
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |
+| `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings in a sandbox jail and pushes from a server mirror |
+| `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
+| `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project |
 
 ### Shell commands (`!cmd`)
 
@@ -1274,27 +1284,64 @@ subagents and members may use is a list you keep in settings > Models.
 PiP is one real session per server (stored in `data/pip.json`) with tools to look into and steer the other sessions.
 It opens as a floating window on wide screens and as a bottom sheet below 900px: the header button, **Alt+A**, the
 launcher, a session's ⋯ menu ("ask PiP about this session") or `/pip [text]`. The window moves by its head and can be
-resized.
+resized. You can attach, drop or paste images in the PiP panel (up to 4 per message, 10 MiB each; the 50 newest are
+kept in `data/pip/uploads/<PiP id>/` through PiP's own bwrap file-helper pool and deleted when PiP is reset). A session
+that receives a `[via PiP]` message from PiP gets a system-prompt note (`pip_relay`) telling the model that `[via PiP]`
+messages were relayed by the owner's assistant at the owner's request (the unattended MCP gate below still applies).
 
 ### PR watch
 
-`/watch` (or the session menu) makes a session watch pull requests of its repository (up to 5 per session). A durable
+`/watch` (or the session menu) makes a session watch pull requests of its repository (up to 5 per session, on
+`github.com` or on a GitHub Enterprise host the server's `gh` is signed in to). A durable
 background task looks at each one every few minutes with the server's logged-in **read-only** `gh` and, while the
 session is idle, sends one follow-up message when there is something to do: failing checks, a merge conflict, new
-comments or reviews from people with write access or review bots. It is the only binary the server itself runs on the
-host; the call list is fixed, and no call runs while a registered project contains piayn's home, gh's config or other
-sensitive folders.
+comments or reviews from people with write access or review bots. All host `gh` and `git` calls share one server-wide
+**unsafe-project guard** (`src/github.ts`): no call runs while any registered project contains `$PIAYN_HOME`, `gh`'s
+config or working folder, `git` or `gh`'s binary folder, `$XDG_RUNTIME_DIR`, D-Bus or tmux sockets, or while `gh`'s
+config sets `http_unix_socket` or a pinned binary changed since startup.
+
+### PR comments
+
+With `pr-comment` on (off by default), the agent gets the `pr_comment` tool to *propose* a comment on a pull request of
+its session's `github.com` repository (up to 5 pending proposals per session). The agent never posts directly: the body
+is checked first (mentions `@user`, bot triggers, slash commands, images, HTML character references, link reference
+definitions, non-ASCII whitespace and known or secret-shaped strings are refused), and the proposal card under the tool
+call shows the target repository, visibility, any warnings and the exact text. Only when you press **Post…** and confirm
+in the dialog does the server post the comment through one fixed write argv (`gh api --method POST
+repos/<o>/<n>/issues/<N>/comments --input -`, body on stdin, bound by SHA-256 of the repository id, visibility, PR
+number and normalized body so a concurrent change or duplicate submit is refused). Repositories you have not posted to
+before show a first-time badge and confirmation warning (`data/pr-comment.json`).
+
+### Push to GitHub
+
+With `push` on (off by default), `/push` (or the session menu's **Push to GitHub…** and the launcher) opens a dialog to
+preview and push the session's current branch to its `github.com` remote (`origin` or `upstream`, never the default
+branch, fast-forward or a new branch only, no `--force`). The agent has no push tool, and the host's `git` never opens
+the agent's repository directly:
+1. **Target check**: on a first or changed target repository for the project (`data/push.json`), you type `<owner>/<name>`
+   before the server fetches anything from it.
+2. **Quarantine preview**: the sandbox creates a thin bundle (`run({stdoutTo})`), the server checks its header, and a
+   networkless `bwrap` jail fetches it with strict `fsck` into a temporary quarantine repository against a per-project ×
+   target bare mirror (`data/push/<pid>/<owner>__<name>.git`). Changes to `.github/workflows/**` or
+   `.github/actions/**` (including when a new branch forked from an older commit of the default branch whose workflows
+   differ from the current tip), Git LFS objects and known secrets or GitHub token shapes are refused; other CI/config
+   files, secret-like patterns and large diffs require per-kind acknowledgement checkboxes, and deployment-like branch
+   names require typing the branch name.
+3. **Push**: pressing **Push** re-verifies the remote branch tip with `ls-remote` and pushes the exact previewed commit
+   SHA from the mirror with `--force-with-lease=refs/heads/<branch>:<previewed sha or empty>`, authenticating through
+   `gh auth git-credential` under a fixed `git` argv allowlist (`src/git-host.ts`).
 
 ### Webhooks
 
-Settings > Webhooks creates addresses: `POST /hook/<id>` checked with GitHub's `X-Hub-Signature-256`, or a generic
+Settings > Webhooks creates addresses: `POST /hook/<id>` checked with GitHub's `X-Hub-Signature-256` (with optional
+`<event>` / `<event>.<action>` filters), or a generic
 `POST /hook/<id>/<secret>`. A delivery becomes the target session's next message, with the payload fenced as data.
 Every failure answers the same 404.
 
 ### Spend and token limits
 
 Tokens are the main measure; dollars are shown only as estimates (`≈$`) for models whose prices are known. Prices come
-from the public `https://models.dev/api.json` list (the server's only outgoing request of its own). Settings > Spend
+from the public `https://models.dev/api.json` list. Settings > Spend
 shows use by day, model, session or project; a session's Usage dialog and `/spend` show one session (its subagents
 included). Token limits per session and per day stop a run that goes over them; `/spend <tokens>` or `/spend off` sets
 the session's limit.
@@ -1304,6 +1351,37 @@ the session's limit.
 The `remember` tool proposes a note (or a change or removal of an approved one). Proposals wait in settings > Memory and
 under the tool call; only approved notes are added to the prompts of later sessions in that project, so a web page or
 file the agent read cannot plant a note by itself.
+
+### MCP servers
+
+With `mcp` on (off by default), **Settings > MCP** (`#settings/mcp`) configures Model Context Protocol servers globally
+or per project (an enabled project server shadows a global one of the same name). You can add a server by form or paste
+a `mcpServers` JSON fragment, a remote URL, or a README command line:
+- **Approval (`launchHash`)**: every stdio server and every non-public HTTP server requires approval in a confirmation
+  dialog showing its canonical launch specification (command realpath, arguments, environment names and plain values,
+  secret names, package name and exact version, runtime paths, opt-ins, or HTTP origin and address class). Editing
+  `data/mcp.json` or `data/mcp-secrets.json` outside the server sets `configChanged`, blocking starts and edits until
+  acknowledged (`POST /api/mcp/ack`), which clears all approvals.
+- **Host stdio (`command`, `npm`, `pypi`, `docker`)**: approved stdio servers run on the host as the server user under
+  `setpriv --pdeathsig KILL` in their own process group, in an empty working directory (`data/run/mcp/cwd/<id>` unless
+  `cwd: "project"` is opted into and approved), with a built environment (never inherited) and a `PIAYN_MCP_RUN` nonce
+  used to sweep any detached descendants on stop and at boot. `npm`, `pypi` and `docker` servers are installed once by
+  an approved install job into `$PIAYN_HOME/mcp/pkgs/<id>/` (`--ignore-scripts` and `UV_NO_BUILD=1` unless opted in;
+  Docker images are pulled and pinned by `@sha256:` registry digest) and started from the pinned `install.json`;
+  `command` servers pin the executable and script SHA-256 and file identity at approval time. Every start and call passes
+  both the unsafe-project guard and an argument guard (refusing paths inside `$PIAYN_HOME`, `gh` config or runtime
+  sockets unless `reachesHome` is approved).
+- **Remote Streamable HTTP (`http`)**: the server connects directly to the resolved IP after checking that every address
+  matches the saved and approved `addressClass` (`public` over `https:` only, or approved `private` / `tailnet` /
+  `loopback`), refusing link-local/metadata addresses and piayn's own ports, local provider ports, Chrome DevTools
+  (9222–9229) and Docker (2375/2376). Secrets (full URL, bearer token, headers) are write-only in `data/mcp-secrets.json`
+  and bound to the server's origin.
+- **Tools and unattended gate**: turning the `mcp` switch on, turning an approved server on (globally or in a project),
+  approving an enabled server, or finishing an install starts it once to cache `tools/list` (`autoList`) before the idle
+  timer stops it. Sessions receive tools as `mcp__<server>__<tool>` (or through `tool_search` when a project has more
+  than 32 MCP tools), with outputs wrapped in `<mcp-result>` fences. In turns not started by a person typing in the
+  session (webhooks, PR watch, schedules, subagent or team messages, PiP relays), only servers with `unattended` enabled
+  may be called (`mcp_turn` guard).
 
 ## HTTP
 
@@ -1344,6 +1422,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/settings/titles` `{on}` | session titles written by the model (`true` / `false`; body ≤ 256 bytes): `{ok, autoTitles}`; 400 `bad_auto_titles`. Applies from the next session's first answer; a retitled session's open tabs get `event: title` `{id, title}` (masked) on every SSE stream |
 | `POST /api/settings/codemode` `{mode}` | sets the code mode (`off`, `on`, `only`, `auto`; body ≤ 256 bytes): `{ok, codeMode}`; 400 `bad_code_mode`; 409 `code_mode_pinned` (`--code-mode`); 413 over the cap. Applies from each session's next message |
 | `POST /api/models/default` `{provider, modelId, thinkingLevel?}` or `{model: null}` | sets (or clears) the default model: `{ok, default}`; 400 `unknown_model` / `bad_thinking`; 409 `provider_unconfigured` / `model_pinned` |
+| `GET` / `POST /api/settings/subagent-models` `{model, on}` or `{subagentModels}` | the allowlist of models subagents (`subagent` spawn) and team members (`team` start) may use besides their session's model (`data/provider.json` `subagentModels`, up to 50 `provider/modelId` keys): `{ok?, subagentModels, max, pinned}` |
 
 ### Projects and folders
 
@@ -1362,6 +1441,20 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 Project routes (`/api/projects*`, `/api/fs*`) are behind the same Host, peer, Origin, JSON content-type and auth checks;
 their bodies are never logged; responses are display-masked. Every id in a path must be `default` or `p` + 10 of
 `[a-z0-9]` (else 404); a wrong method on a known path answers 405.
+
+### Extensions, memory, webhooks, spend, PiP and MCP
+
+| Route | |
+|---|---|
+| `GET` / `POST /api/extensions` `{id, on}` | global extension switches (`context-files`, `memory`, `webhooks`, `pr-watch`, `push`, `pr-comment`, `subagents`, `teams`, `pip`, `spend`, `mcp`), saved in `data/extensions.json` and broadcast as `event: extensions` |
+| `GET /api/memory?project=<id>` / `POST /api/memory` | project notes and proposals (`approve`, `reject`, `add`, `edit`, `delete`; `409 memory_changed` when the target note changed) |
+| `GET` / `POST /api/webhooks`, `POST /api/webhooks/:id`, `DELETE /api/webhooks/:id`, `POST /hook/:id[/:secret]` | manage webhooks (Settings > Webhooks) and receive GitHub (`X-Hub-Signature-256`) or generic webhook deliveries (every failure on `/hook/*` answers 404) |
+| `GET /api/prices`, `POST /api/prices` `{on}`, `POST /api/prices/refresh` | `models.dev` estimated price table status, toggle and manual refresh (at most once a minute) |
+| `GET` / `POST /api/spend` | server-wide token and estimated-cost ledger (by day, model, session and project) and the daily token limit (`{dailyLimit: tokens \| null}`) |
+| `GET /api/pip`, `POST /api/pip/open`, `POST /api/pip/limits` | PiP assistant session status, create/open (`{id}`), and reset PiP's turn/send limits |
+| `GET` / `POST /api/mcp`, `POST /api/mcp/import`, `POST /api/mcp/latest`, `POST /api/mcp/runtimes`, `POST /api/mcp/ack` | list and create MCP servers, parse/apply pasted configs, check the latest `npm`/PyPI version before adding, set runtime paths, or acknowledge external config changes (clearing all approvals) |
+| `POST` / `DELETE /api/mcp/:id`, `GET` / `POST /api/mcp/:id/approve` `{hash \| null}`, `POST /api/mcp/:id/enable` `{on}`, `POST /api/mcp/:id/project` `{projectId, on}` | edit or delete an MCP server, inspect or approve/revoke its `launchHash`, toggle it globally or per project (turning the switch on, enabling or approving an `ok` server, or turning a global server on in a project starts it once to list its tools) |
+| `POST /api/mcp/:id/test`, `start`, `stop`, `restart`, `install`, `check`, `update`, `reinstall`, `trust`, `tools`, `GET /api/mcp/:id/logs` | test, run or stop an MCP server instance, run or update its pinned package install, re-pin a moved `command` binary, filter its tools (`disabled`, `readOnly`), or read its masked stderr log |
 
 ### Sessions
 
@@ -1406,6 +1499,13 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `POST /api/sessions/:id/rename` `{title}` | 1–80 characters after collapsing whitespace (else 400 `title_required` / `title_too_long` `{max}` / `title_unscannable`); stored display-masked; a renamed session keeps its title (the first message no longer sets it); does not change its position. `{ok, session}` (the list row) |
 | `POST /api/sessions/:id/archive` `{archived}` | `true` hides it from the default list, `false` returns it (anything else: 400); does not stop a running session; a new message also un-archives it. `{ok, session}` |
 | `POST /api/sessions/:id/delete` | stops a running session (queued messages withdrawn), then hides it for good: every route for it answers 404 and its open event streams end with `event: gone`. The transcript stays in `data/piayn.sqlite` (see PIAYN_HOME). `{ok: true}` |
+| `GET /api/sessions/:id/tree?path=&all=1`, `GET /api/sessions/:id/tree/status` | the Files tile's directory listing (git-ignored entries hidden unless `all=1`) and git status marks (`M`/`A`/`R`/`U`, folder dots, deleted count) |
+| `POST /api/sessions/:id/shell` `{command, context?}`, `POST /api/sessions/:id/shell/stop`, `GET /api/sessions/:id/shell/:entryId` | run a user `!cmd` (`context: true`) or `!!cmd` (`context: false`) shell command in the session's sandbox, stop a running one, or fetch its full output |
+| `GET` / `POST /api/sessions/:id/spend` `{limit: tokens \| null}` | the session's token and estimated-cost breakdown (its subagents included) and its per-session token limit |
+| `GET` / `POST /api/sessions/:id/team` | the session's team status (lead and members) and continuing after the 20-message personless relay cap |
+| `GET` / `POST /api/sessions/:id/watch` `{pr?}`, `DELETE /api/sessions/:id/watch[/:watchId]` | list, start or stop PR watches on the session's repository (up to 5 per session) |
+| `GET` / `POST /api/sessions/:id/pr-comment` `{action: "post", id, expect} \| {action: "reject", id}` | list the session's PR comment proposals, post an approved proposal (`expect` = the proposal's 64-hex SHA-256), or reject one |
+| `GET` / `POST /api/sessions/:id/push` `{action: "preview" \| "push" \| "cancel", …}` | check whether push is enabled for the session, preview a branch push in the quarantine jail, push the previewed commit from the mirror, or cancel a preview |
 
 rename / archive / delete are JSON POSTs under the same global rules as every state-changing request (Origin
 required, `application/json`, else 403 / 415) and each caps its body at 4 KB (**413**); the delete body is ignored
