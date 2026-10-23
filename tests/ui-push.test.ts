@@ -108,7 +108,10 @@ describe("app.d/push.js, css.d/push.css, the sprite", () => {
     for (const hook of ["launcher", "sessionMenu"]) expect([hook, hooks(frag, hook).map((h) => h.order)]).toEqual([hook, [68]]);
     for (const h of ["sessionOpen", "sessionClose", "relocalize", "launcher", "sessionMenu"]) { const o = hooks(app, h).map((x) => x.order); expect([h, o.length]).toEqual([h, new Set(o).size]); }
     const entry = menuEntry(app, "sessionMenu", "push");
-    expect(entry).toContain('hidden: s.id !== current || pushOn !== true || pushIsSub()');
+    expect(entry).toContain('hidden: !pushMenuShown(s)');
+    expect(entry).toContain("askPushSwitch();"); // (Stage 3.7w: not known yet, asked when the menu opens, joining a GET under way)
+    expect(fnBody(app, "askPushSwitch")).toContain("if (pushOn === null && !pushSwitchLoading) void loadPushSwitch();");
+    expect(fnBody(app, "pushMenuShown")).toContain("return !!s && s.id === current && pushOn === true && !pushIsSub();");
     expect(entry).toContain('icon: "upload", label: "push.menu"');
     expect(hooks(frag, "launcher")[0]!.fn).toContain('if (current && pushOn === true && !pushIsSub())');
     const ov = overlayRegs(app).find((o) => o.name === "push");
@@ -119,7 +122,7 @@ describe("app.d/push.js, css.d/push.css, the sprite", () => {
     expect(fnBody(app, "openPush")).toContain('App.closeOverlays("open:overlay");');
     // a stream that opens while Settings > Extensions shows reads nothing (that tab's one GET); the next session opened does
     expect(fnBody(app, "loadPushSwitch")).toContain('if (page === "settings" && settingsTab === "extensions") return;');
-    expect(fnBody(app, "pushOpened")).toContain("if (pushOn === null) void loadPushSwitch();");
+    expect(fnBody(app, "pushOpened")).toContain("askPushSwitch();");
   });
 
   test("server strings as text only; the shared form controls with the busy flag; no native controls, no autofocus, no Enter that pushes, no inline style", () => {
@@ -168,5 +171,102 @@ describe("app.d/push.js, css.d/push.css, the sprite", () => {
     for (const rule of [".psh-repo-name{", ".psh-subject{", ".psh-error{", ".psh-vis[data-vis=public]{", ".psh-kind[data-kind=new]{"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain("unicode-bidi:isolate");
     expect(cssSource()).toContain(".psh-actions .btn{ flex:1 1 auto; justify-content:center; height:44px; }");
+  });
+
+  test("Stage 3.7w: the open session menu's Push entry follows the switch as it becomes known or changes (shown, hidden, the menu placed again, a focused entry's focus to the first); Settings > Extensions' own list sets it", () => {
+    const btn = (act: string, hidden = false) => ({ act, hidden, focus() { active = this; } }) as any;
+    let active: any = null;
+    const run = new Function("menu", "doc", "placeMenu", `
+      let pushOn = null, pshDlg = null, current = "s1", lastState = null, pushSwitchSeq = 0;
+      const $ = () => menu, document = doc;
+      const menuItems = () => menu.items.filter((b) => !b.hidden);
+      const pushIsSub = () => !!(lastState && (lastState.prWatchRefused || lastState.subagentOf));
+      ${fnBody(app, "pushMenuShown")}
+}
+      ${fnBody(app, "pushMenuFollow")}
+}
+      ${fnBody(app, "takePushOn")}
+}
+      ${fnBody(app, "takePushSwitch")}
+}
+      ${fnBody(app, "pushFromExtList")}
+}
+      return { on: takePushOn, tab: pushFromExtList, sub: (v) => { lastState = v ? { subagentOf: "p" } : null; }, seq: () => pushSwitchSeq };`);
+    const placed: unknown[] = [];
+    const items = [btn("rename"), btn("find"), btn("push", true)];
+    const opener = { isConnected: true };
+    const menu: any = { hidden: false, __s: { id: "s1" }, __btn: opener, items, querySelector: (q: string) => items.find((b) => q === `button[data-act="${b.act}"]`) ?? null };
+    const doc = { get activeElement() { return active; } };
+    const h = run(menu, doc, (_m: unknown, b: unknown) => placed.push(b));
+    // the menu opened before the switch was known: on -> Push shows, the menu placed again
+    h.on(true);
+    expect([items[2].hidden, placed]).toEqual([false, [opener]]);
+    // the focused entry hides (off): the focus goes to the first entry
+    items[2].focus();
+    h.on(false);
+    expect([items[2].hidden, active === items[0], placed.length]).toEqual([true, true, 2]);
+    // Settings > Extensions' list (not an event) sets it too, and counts as the newest answer
+    h.tab({ extensions: [{ id: "push", on: true }] });
+    expect([items[2].hidden, h.seq()]).toEqual([false, 1]);
+    // another session's menu (a card's ⋯), a subagent's, a closed menu: no Push
+    menu.__s = { id: "s2" };
+    h.on(false); h.on(true);
+    expect(items[2].hidden).toBe(true);
+    menu.__s = { id: "s1" };
+    h.sub(true); h.on(false); h.on(true);
+    expect(items[2].hidden).toBe(true);
+    h.sub(false); menu.hidden = true; h.on(false); h.on(true);
+    expect(items[2].hidden).toBe(true);
+    // the hook in Settings > Extensions' takeExtensions, as spend's
+    expect(fnBody(app, "takeExtensions")).toContain('if (!event && typeof pushFromExtList === "function") pushFromExtList(body);');
+    expect(fnBody(app, "takePushOn")).toContain("pushOn = on;\n  pushMenuFollow();");
+    // the session menu's placement shared with openMenu
+    expect(fnBody(app, "openMenu")).toContain("placeMenu(m, btn);");
+  });
+
+  test("Stage 3.7w review: a menu opened while the switch is not known joins the GET under way (one request), and its late answer shows Push in the open menu; a failed GET is asked again at the next open", async () => {
+    const items = [{ act: "rename", hidden: false }, { act: "push", hidden: true }] as any[];
+    const menu: any = { hidden: false, __s: { id: "s1" }, __btn: { isConnected: true }, items, querySelector: (q: string) => items.find((b) => q === `button[data-act="${b.act}"]`) ?? null };
+    const calls: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    const api = (path: string) => { expect(path).toBe("/api/extensions"); return new Promise((resolve, reject) => calls.push({ resolve, reject })); };
+    const run = new Function("menu", "api", `
+      let pushOn = null, pshDlg = null, current = "s1", lastState = null, pushSwitchSeq = 0, pushSwitchLoading = 0, page = "chat", settingsTab = null;
+      const $ = () => menu, document = { activeElement: null };
+      const menuItems = () => menu.items.filter((b) => !b.hidden), placeMenu = () => {};
+      const pushIsSub = () => false;
+      ${fnBody(app, "pushMenuShown")}
+}
+      ${fnBody(app, "pushMenuFollow")}
+}
+      ${fnBody(app, "takePushOn")}
+}
+      ${fnBody(app, "takePushSwitch")}
+}
+      ${fnBody(app, "loadPushSwitch")}
+}
+      ${fnBody(app, "askPushSwitch")}
+}
+      const hook = () => askPushSwitch();
+      return { open: () => loadPushSwitch(), hook, on: () => pushOn };`);
+    const h = run(menu, api);
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    // the stream's open GET runs; the menu opened twice meanwhile sends nothing more
+    const first = h.open();
+    h.hook(); h.hook();
+    expect(calls.length).toBe(1);
+    calls[0]!.resolve({ extensions: [{ id: "push", on: true }] });
+    await first;
+    expect([h.on(), items[1].hidden]).toEqual([true, false]);
+    // a failed first GET: the next menu open asks once more
+    const h2 = run(menu, api);
+    items[1].hidden = true;
+    const f2 = h2.open();
+    calls[1]!.reject(new Error("net"));
+    await f2;
+    h2.hook(); h2.hook();
+    expect(calls.length).toBe(3);
+    calls[2]!.resolve({ extensions: [{ id: "push", on: true }] });
+    await tick();
+    expect([h2.on(), items[1].hidden]).toEqual([true, false]);
   });
 });

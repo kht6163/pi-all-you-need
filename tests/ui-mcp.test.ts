@@ -1101,7 +1101,7 @@ describe("app.d/mcp.js on a fake DOM", () => {
     expect(logs()).toBe(n + 1);
   });
 
-  test("Stage 3.7r: the off banner's link opens the MCP card of Settings > Extensions; CSS — the badge keeps its space, MCP's segments are 44px on touch, the listbox may outgrow its trigger with the name first", async () => {
+  test("Stage 3.7r: the off banner's link opens the MCP card of Settings > Extensions; CSS — the badge keeps its space, MCP's segments are 44px on touch (Stage 3.7w: app.css's shared rule), the listbox may outgrow its trigger with the name first", async () => {
     const h = harness(() => list([], { enabled: false }));
     await h.loadMcp();
     const go = all(h.$("smc-off")).find((x) => x.nodeName === "BUTTON");
@@ -1109,7 +1109,12 @@ describe("app.d/mcp.js on a fake DOM", () => {
     expect(h.calls.at(-1).path).toBe("openExtension:mcp");
     expect(publicSource("app.d/extensions.js")).toContain("function openExtension(id) {");
     const css = cssSource();
-    for (const rule of [".tool summary .smc-tc-b{ flex:none; white-space:pre; }", "#st-mcp .ui-seg .seg-btn{ min-height:44px; }", "max-width:min(440px, calc(100vw - 32px))", ".smc-option-hint{ flex:0 100 auto; min-width:0;"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
+    expect(fnBody(appSource(), "uiSeg")).toContain('el("div", "seg st-seg ui-seg")'); // (so app.css's touch rule for .st-seg .seg-btn is MCP's too)
+    expect(css).not.toContain("#st-mcp .ui-seg .seg-btn");
+    // after the 899px block's 40px (same specificity: the later rule wins on a phone)
+    expect(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }")).toBeGreaterThan(0);
+    expect(css.indexOf("  .st-seg .seg-btn{ min-height:44px; }")).toBeGreaterThan(css.indexOf("  .st-seg .seg-btn{ min-height:40px; }"));
+    for (const rule of [".tool summary .smc-tc-b{ flex:none; white-space:pre; }", "@media (pointer: coarse){\n  #st-close{ width:44px; height:44px; }\n  .st-seg .seg-btn{ min-height:44px; }\n}", "max-width:min(440px, calc(100vw - 32px))", ".smc-option-hint{ flex:0 100 auto; min-width:0;"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
     expect(between(css, ".menu.smc-listbox{", "}")).not.toContain("right:0");
   });
 });

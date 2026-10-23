@@ -19,6 +19,7 @@
 const { pushPreview, pushResult, pushWarningGroups, pushRetypeOk, pushArg, pushErrorText } = window.PiaynLib;
 let pushOn = null; // the "push" switch as last seen (null: not known yet)
 let pushSwitchSeq = 0; // (an event or a newer GET leaves out a GET's late answer)
+let pushSwitchLoading = 0; // the seq of the GET under way (0: none), so askPushSwitch joins it instead of sending another
 /**
  * The dialog while it shows: { opener, sid, remote, phase: loading | off | refused | checking | target | ready | pushing
  * | done | error, preview, typed, acks (kinds checked), ctl (the request's AbortController), err {code, message, params},
@@ -403,11 +404,28 @@ App.command("push", async (arg) => {
   if (a.usage) return () => t("push.cmdUsage");
   openPush(a.remote);
 });
-App.on("sessionMenu", (menu, s) => menu.item({ act: "push", icon: "upload", label: "push.menu", hidden: s.id !== current || pushOn !== true || pushIsSub(), run: () => openPush() }), 68); // the open session's (not a subagent's), while the switch is on
+App.on("sessionMenu", (menu, s) => { askPushSwitch(); menu.item({ act: "push", icon: "upload", label: "push.menu", hidden: !pushMenuShown(s), run: () => openPush() }); }, 68); // the open session's (not a subagent's), while the switch is on; not known yet: asked now, the entry follows (pushMenuFollow)
 App.on("launcher", (L) => { if (current && pushOn === true && !pushIsSub()) L.act(t("push.menu"), "upload", () => openPush(), { keywords: "git push github upload branch" }); }, 68);
 
+/** Whether the session menu of `s` has Push: the open session's, not a subagent's, while the switch is on. */
+function pushMenuShown(s) { return !!s && s.id === current && pushOn === true && !pushIsSub(); }
+/**
+ * (Stage 3.7w) The switch became known or changed while the session menu shows: its Push entry (built hidden when the
+ * menu opened, e.g. right after a page load, before GET /api/extensions answered) shows or hides at once, the menu
+ * placed again; a focused entry that hides hands the focus to the first one.
+ */
+function pushMenuFollow() {
+  const m = $("session-menu"), b = m.hidden || !m.__s ? null : m.querySelector('button[data-act="push"]');
+  if (!b) return;
+  const hide = !pushMenuShown(m.__s);
+  if (b.hidden === hide) return;
+  const had = document.activeElement === b;
+  b.hidden = hide;
+  if (m.__btn && m.__btn.isConnected) placeMenu(m, m.__btn);
+  if (had) { const first = menuItems()[0]; if (first) first.focus(); }
+}
 /** Another session opened, or this one closed: the dialog goes (its preview cancelled); the switch read when not known yet. */
-function pushOpened() { closePush(false); if (pushOn === null) void loadPushSwitch(); }
+function pushOpened() { closePush(false); askPushSwitch(); }
 function pushClosed() { closePush(false); }
 function pushRelocalized() { labelPush(); renderPush(); }
 App.on("sessionOpen", pushOpened, 178);
@@ -417,6 +435,7 @@ App.on("relocalize", pushRelocalized, 278);
 function takePushOn(on) {
   if (typeof on !== "boolean" || on === pushOn) return;
   pushOn = on;
+  pushMenuFollow();
   const d = pshDlg;
   if (!d || pshBusy(d)) return;
   if (on && d.phase === "off") void pshPreview(d.remote ? { remote: d.remote } : {});
@@ -426,6 +445,11 @@ function takePushOn(on) {
 function takePushSwitch(body) {
   const x = body && Array.isArray(body.extensions) ? body.extensions.find((e) => e && e.id === "push") : null;
   if (x) takePushOn(x.on);
+}
+/** (Stage 3.7w) Settings > Extensions' own list (a GET or a save's answer, takeExtensions; events come to onPushSwitch): the switch from it, so a load skipped while that tab showed (loadPushSwitch) is not needed. */
+function pushFromExtList(body) {
+  pushSwitchSeq++;
+  takePushSwitch(body);
 }
 /** The "push" switch changed anywhere (`event: extensions` {extensions, rev, boot}, Stage 3.2e). */
 function onPushSwitch(ev) {
@@ -443,8 +467,14 @@ App.onSse("extensions", onPushSwitch, { stream: "both", order: 108 }); // the "p
 async function loadPushSwitch() {
   if (page === "settings" && settingsTab === "extensions") return;
   const seq = ++pushSwitchSeq;
+  pushSwitchLoading = seq;
   let r;
-  try { r = await api("/api/extensions"); } catch { return; }
+  try { r = await api("/api/extensions"); } catch { return; } finally { if (pushSwitchLoading === seq) pushSwitchLoading = 0; }
   if (seq === pushSwitchSeq) takePushSwitch(r);
 }
+/**
+ * (Stage 3.7w review) The switch not known yet (the first GET failed, or still runs right after a load): read it, joining
+ * the GET under way (one more would only throw that one's answer away), for the session menu and a session opened.
+ */
+function askPushSwitch() { if (pushOn === null && !pushSwitchLoading) void loadPushSwitch(); }
 App.onSse("open", loadPushSwitch, { stream: "both", order: 118 }); // the "push" switch as it is now (Stage 3.5e)

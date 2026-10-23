@@ -1182,6 +1182,18 @@ function closeRowMenu() {
 }
 function menuOutside(e) { const m = $("session-menu"); if (!m.contains(e.target) && e.target !== m.__btn && !(m.__btn && m.__btn.contains(e.target))) closeMenu(false); }
 App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { login: 15, "open:menu": 10, "open:overlay": 10, "open:ctx-dialog": 20, "open:launcher": 10, "open:picker": 20, "open:settings": 20, settings: 10 } }); // (the project header menu with it)
+/**
+ * The session menu `m` placed next to its ⋯ `btn`: position:fixed, kept inside the viewport (opens upwards when there is
+ * no room below). Again when an entry shows or hides while it is open (Stage 3.7w: push's, once its switch is known).
+ */
+function placeMenu(m, btn) {
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
+  let top = r.bottom + 4;
+  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  m.style.left = `${left}px`;
+  m.style.top = `${top}px`;
+}
 function openMenu(s, btn) {
   const m = $("session-menu");
   if (!m.hidden && m.__btn === btn) { closeMenu(true); return; } // the same ⋯ again: toggle
@@ -1190,13 +1202,7 @@ function openMenu(s, btn) {
   m.__btn = btn; m.__s = s;
   m.hidden = false;
   backStack.open("session-menu", () => closeMenu(false));
-  // position:fixed next to the button, kept inside the viewport (opens upwards when there is no room below)
-  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
-  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
-  let top = r.bottom + 4;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
-  m.style.left = `${left}px`;
-  m.style.top = `${top}px`;
+  placeMenu(m, btn);
   btn.setAttribute("aria-expanded", "true");
   addEventListener("pointerdown", menuOutside, true);
   menuItems()[0].focus();

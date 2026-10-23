@@ -185,7 +185,6 @@
   .smc-listbox [role=option]{ min-height:44px; }
   .smc-more{ width:44px; height:44px; }
   .smc-summary{ min-height:44px; box-sizing:border-box; padding:12px 0; line-height:20px; }
-  #st-mcp .ui-seg .seg-btn{ min-height:44px; } /* (Stage 3.7r: app.css's 40px below 900px is the settings tabs' own) */
 }
 
 /* a session's MCP tool card (Stage 3.7i, the ToolCard board): the badge after the server's own tool name, an 11px pill;

@@ -127,13 +127,13 @@ function spendDate(ymd) {
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   return window.PiaynI18n ? window.PiaynI18n.dateTime(d, { month: "short", day: "numeric" }) : ymd;
 }
-/** The off banner with its way to Settings > Extensions. */
+/** The off banner with its way to Settings > Extensions (the "spend" card). */
 function spendOffNodes(key, act) {
   const p = el("p", "pv-banner ssp-off", t(key));
   const b = el("button", "btn btn-sm btn-outline", t("spend.openExtensions"));
   b.type = "button";
   b.dataset.sspKey = act;
-  b.onclick = () => { closeSpendDialog(false); openSettings("extensions"); };
+  b.onclick = () => { closeSpendDialog(false); openExtension("spend"); }; // (Stage 3.7w: the card scrolled into view, its switch focused)
   return [p, b];
 }
 function setSpendMsg(fn, kind) {

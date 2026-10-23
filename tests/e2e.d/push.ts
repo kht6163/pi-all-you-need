@@ -3,8 +3,9 @@
 // loopback git-http-backend as GitHub (tests/helpers/git-remote.ts, started inside the step on the port this module
 // chose at load: the fragment server's PIAYN_PUSH_REMOTE). The module makes its own git repository from the test
 // process (a clone of the remote's main, origin named github.com/acme/api, branch release/login with one commit that
-// adds a .gitmodules file) as a project with one session, and turns the "push" switch on: the session menu's "Push to
-// GitHub…" opens the dialog, which checks at once; a first target asks for the repository's name (Continue only once it
+// adds a .gitmodules file) as a project with one session, opens the session menu with the "push" switch off (no Push
+// entry) and turns the switch on (Stage 3.7w: the entry shows in the open menu, hides when it is turned off and shows
+// again): the session menu's "Push to GitHub…" opens the dialog, which checks at once; a first target asks for the repository's name (Continue only once it
 // is typed); the preview shows the branch, the commit, the .gitmodules warning with its own check and asks for the
 // deployment-like branch's name (Push only once both are done; nothing focused on Push); at 390 px the dialog fits the
 // screen; Push lands exactly that commit on the remote, the result's compare link opens a new tab without an opener;
@@ -61,13 +62,25 @@ export default [
         const s = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ projectId: pid }) })).json() as any;
         const sid = String(s.id);
         made = { sid, pid };
-        expect(await postFromPage(page, "/api/extensions", { id: "push", on: true })).toBe(200);
         await page.eval(`location.hash = ${JSON.stringify(`#${sid}`)}`);
         await page.until(`location.hash === ${JSON.stringify(`#${sid}`)} && ${shown} === ${JSON.stringify(sid)} && !document.getElementById("text").disabled`, "the repository's session open");
-        // the session menu's entry (the switch is on: the event reached the page)
+        // Stage 3.7w: the session menu opened while the switch is off has no Push; turned on (the event reaching the page,
+        // as GET /api/extensions answering after a page load would), the entry shows in the menu still open, and hides
+        // again when it is turned off — no reopening (a list refresh landing now would close a row's menu: settled first)
         await page.until(`!!document.querySelector("#sessions .s-row.active .s-more")`, "the open session's row");
+        await page.eval(`refreshSessions()`);
         await page.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
-        await page.until(`!document.getElementById("session-menu").hidden && !!document.querySelector('#session-menu [data-act="push"]') && !document.querySelector('#session-menu [data-act="push"]').hidden`, "the menu's Push entry");
+        const entry = `document.querySelector('#session-menu [data-act="push"]')`;
+        const menuOpen = `!document.getElementById("session-menu").hidden && document.getElementById("session-menu").__btn === document.querySelector("#sessions .s-row.active .s-more")`;
+        await page.until(`${menuOpen} && !!${entry} && ${entry}.hidden`, "the menu without Push (switch off)");
+        expect(await postFromPage(page, "/api/extensions", { id: "push", on: true })).toBe(200);
+        await page.until(`${menuOpen} && !${entry}.hidden && ${entry}.getClientRects().length > 0`, "Push shown in the open menu");
+        const box = await page.eval<number[]>(`(() => { const r = document.getElementById("session-menu").getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()`);
+        expect([box[0]! >= 0, box[1]! <= box[2]!]).toEqual([true, true]); // (placed again: within the window)
+        expect(await postFromPage(page, "/api/extensions", { id: "push", on: false })).toBe(200);
+        await page.until(`${menuOpen} && ${entry}.hidden`, "Push hidden again in the open menu");
+        expect(await postFromPage(page, "/api/extensions", { id: "push", on: true })).toBe(200);
+        await page.until(`${menuOpen} && !${entry}.hidden`, "the menu's Push entry");
         await page.eval(`document.querySelector('#session-menu [data-act="push"]').click()`);
         // a first target: the name typed before any host git; Continue only then
         await page.until(`${visible("psh-dialog")} && document.getElementById("psh-body").dataset.phase === "target" && ${layers(1)}`, "the target check", 20_000);

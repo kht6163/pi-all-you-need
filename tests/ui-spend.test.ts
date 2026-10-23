@@ -221,7 +221,7 @@ describe("the page", () => {
     expect(fnBody(app, "takeSpendSwitch")).toContain('e.id === "spend"');
     // Settings > Extensions' own list (a GET or a save's answer; not an event: those come to onSpendSwitch) reaches it (Stage 3.5n)
     expect(fnBody(app, "takeExtensions")).toContain('if (!event && typeof spendFromExtList === "function") spendFromExtList(body);');
-    expect(fnBody(app, "spendOffNodes")).toContain('openSettings("extensions")');
+    expect(fnBody(app, "spendOffNodes")).toContain('openExtension("spend")'); // (Stage 3.7w: its card in view, as MCP's)
     // a refresh only while it can fetch (a 409 from the page would be a console error)
     expect(fnBody(app, "spendPricesCard")).toContain("b.disabled = ssp.busy || !sv.canRefresh;");
   });

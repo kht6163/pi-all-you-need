@@ -6,7 +6,8 @@
 // the session. Then the session menu's Usage dialog (per model, Esc closes it, the focus goes back to the ⋯ button), at
 // 390 px the dialog fits, and "/spend" opens it. With the "spend" switch off, a reload still hides the menu's Usage entry
 // and the launcher's (the switch is read when the stream opens), and switched back on (the module leaves it on, its
-// default, as it found it) the entry shows again at once. Refusals (prices_off on Refresh) are tested in tests/ui-spend.test.ts
+// default, as it found it) the entry shows again at once; meanwhile Settings > Spend's off banner link opens Settings >
+// Extensions at the "spend" card (Stage 3.7w: openExtension). Refusals (prices_off on Refresh) are tested in tests/ui-spend.test.ts
 // and the server's own tests, not from the page (a 4xx there is a console error).
 // Stage 3.4i (token limits): in the Usage dialog a tiny session limit (Set) makes the header's #spend-chip show "over",
 // the dialog offers Raise (prefilled) and No limit; "/spend 2m" and "/spend off" from the composer; in Settings > Spend
@@ -128,6 +129,13 @@ export default [
         await page.until(`spendOn === false`, "the switch read at the stream's open");
         expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
         expect(await page.eval<boolean>(usage)).toBe(false);
+        // (Stage 3.7w) Settings > Spend's off banner: its link opens Settings > Extensions at the "spend" card, its switch focused
+        await page.eval(`location.hash = "#settings/spend"`);
+        await page.until(`!!document.querySelector('#ssp-body [data-ssp-key="ext"]')`, "Settings > Spend's off banner");
+        await page.eval(`document.querySelector('#ssp-body [data-ssp-key="ext"]').click()`);
+        await page.until(`location.hash === "#settings/extensions" && !!document.activeElement && !!document.activeElement.closest('#se-list [data-ext="spend"]')`, "the spend card's switch focused");
+        await page.eval(`document.getElementById("st-close").click()`);
+        await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
       } finally { reset = await setSpend(ctx, null).catch(() => 0); } // (a failure above stays the one reported)
       expect(reset).toBe(200);
       // on again (the event): the entry and the launcher's line show at once

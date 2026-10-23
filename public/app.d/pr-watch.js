@@ -279,7 +279,7 @@ async function prwRequest(sid, method, body, id) {
 async function prwDo(act, id) {
   const d = prwDlg;
   if (!d || d.busy) return;
-  if (act === "extensions") { closePrWatch(false); openSettings("extensions"); return; }
+  if (act === "extensions") { closePrWatch(false); openExtension("pr-watch"); return; } // (Stage 3.7w: its card in view)
   if (act === "stop" || act === "keep") {
     d.asking = act === "stop" ? id : 0;
     d.msg = null;

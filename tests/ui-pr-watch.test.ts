@@ -151,7 +151,7 @@ describe("the page", () => {
     for (const s of ["for (const w of ws) list.append(prwRow(w, d));", 'ws.filter((w) => w.status === "watching").length >= d.maxPerSession) kids.push(el("p", "field-hint prw-full", t("prw.sessionFull", { max: d.maxPerSession })));', 't(ws.length ? "prw.another" : "prw.prLabel")']) expect([s, render.includes(s)]).toEqual([s, true]);
     // Stage 3.4j: an Enterprise watch's label names its host before o/n (the link: prWatchUrl's address on that host)
     expect(row).toContain('t("prw.pr", { number: w.number, repo: w.host ? `${w.host}/${w.repo}` : w.repo })');
-    expect(act).toContain('openSettings("extensions")');
+    expect(act).toContain('if (act === "extensions") { closePrWatch(false); openExtension("pr-watch"); return; }'); // (Stage 3.7w: its card in view)
   });
 
   test("the pill and the icon are the fragment's own (no index.html edit); links open GitHub safely; CSS; no inline style", () => {
