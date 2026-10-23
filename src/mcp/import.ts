@@ -4,17 +4,23 @@
  *
  * Accepted: the `mcpServers` JSON of Claude Desktop, Cursor and Claude Code (type stdio | http | streamable-http |
  * sse), VS Code's `{servers, inputs}` (a `${input:x}` value needs a value), one server object, one command line.
+ * Stage 3.7r: also a remote server's address alone (`https://host/mcp`: an HTTP candidate named from the host), a
+ * README's `"name": {...}` fragment without its outer braces, Windsurf's `serverUrl` / Gemini's `httpUrl` for `url`,
+ * and another client's install line (`claude mcp add [opts] <name> <url | command...>`, `claude mcp add-json <name>
+ * '<json>'`, `code --add-mcp '<json>'`; any other such line is the blocking issue client_install_line, never a host
+ * command).
  * Two steps (POST /api/mcp/import): apply:false answers the candidates without any secret value (names, whether each
  * env / header entry is secret and has a value, versionNeeded, issues, warnings); apply:true parses the same text again
  * and builds the picked ones (src/features/mcp.ts creates them disabled and unapproved).
  * Nothing here logs the text.
  */
 import { dockerFixedEnv, envMustBePlain, envReserved, ENV_NAME, McpRefused, refuse } from "./config.ts";
-import { parseLaunch, shellSyntax } from "./launch.ts";
+import { clientInstallLine, parseLaunch, shellSyntax, splitLine } from "./launch.ts";
 import { MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type LaunchSpec, type McpErrorCode } from "./types.ts";
 import { maskAll, maskSecrets } from "../mask.ts";
 
-export type ImportIssue = { code: McpErrorCode | "secret_in_args"; params?: Record<string, unknown> };
+/** An issue: an MCP error code, or one of import's own (secret_in_args; client_install_line, Stage 3.7r). */
+export type ImportIssue = { code: McpErrorCode | "secret_in_args" | "client_install_line"; params?: Record<string, unknown> };
 /** One server found in the text. `env` / `headers` values stay server-side (never answered by apply:false). */
 export type ImportCandidate = {
   name: string;
@@ -42,6 +48,11 @@ export type ImportPreview = {
 
 /** A placeholder a README leaves for the person: <YOUR_TOKEN>, YOUR_API_KEY, ${input:x}, "...". */
 const PLACEHOLDER = /^(<[^<>]{1,80}>|\$\{input:[^}]{1,80}\}|your[_-][a-z0-9_-]{1,60}|xxx+|\.\.\.|changeme)$/i;
+/**
+ * A value that looks like a key whatever its name (the browser's mcpPastedSecrets TOKEN_LIKE, public/lib.d/mcp.js; Stage
+ * 3.7r: a value is classified the same whether the browser moved it out of the paste or not).
+ */
+const TOKEN_LIKE = /^(sk-|sk_|rk_|pk_live|ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|xox[abpr]-|AKIA|AIza|ya29\.|eyJ)[A-Za-z0-9._-]{8,}/;
 /** Env names that hold credentials (made secret entries on import). */
 const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|AUTH|CREDENTIAL|PRIVATE|COOKIE|SESSION|DSN|_URI|_URL)$/i;
 
@@ -54,7 +65,12 @@ export function nameOf(key: string): string {
 }
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
-const issueOf = (e: unknown): ImportIssue => e instanceof McpRefused ? { code: e.code, ...(e.params ? { params: e.params } : {}) } : { code: "bad_mcp", params: { field: "server" } };
+const issueOf = (e: unknown): ImportIssue => {
+  if (!(e instanceof McpRefused)) return { code: "bad_mcp", params: { field: "server" } };
+  // (Stage 3.7r) a launch that installs into another client (launch.ts installLineClient): import's own blocking issue
+  if (e.params?.clientInstall === true) return { code: "client_install_line", params: { client: e.params.client } };
+  return { code: e.code, ...(e.params ? { params: e.params } : {}) };
+};
 
 /** An env value from the text: a secret entry when its name or value looks like a credential, or it is a placeholder. */
 function envEntry(name: string, raw: string | null, scope: "global" | "project", issues: ImportIssue[], warnings: Set<string>) {
@@ -67,7 +83,7 @@ function envEntry(name: string, raw: string | null, scope: "global" | "project",
     if (scope === "global" && value.includes("${project}")) issues.push({ code: "mcp_project_only" });
     return { name, secret: false, value };
   }
-  const secret = value === null || SECRET_NAME.test(name) || maskSecrets(value).text !== value;
+  const secret = value === null || SECRET_NAME.test(name) || TOKEN_LIKE.test(value.trim()) || maskSecrets(value).text !== value;
   if (!secret) {
     if (shellSyntax(value!)) warnings.add("shell_syntax");
     if (scope === "global" && value!.includes("${project}")) issues.push({ code: "mcp_project_only" });
@@ -88,13 +104,18 @@ export function classifyEnv(name: string, raw: string | null, scope: "global" | 
   return x!;
 }
 
+/** A server object's address: `url`, Windsurf's `serverUrl` or Gemini CLI's `httpUrl` (Stage 3.7r). */
+const urlOf = (o: Record<string, any>): string | undefined =>
+  typeof o.url === "string" ? o.url : typeof o.serverUrl === "string" ? o.serverUrl : typeof o.httpUrl === "string" ? o.httpUrl : undefined;
+
 /** One server object ({command, args, env} or {type, url, headers}) -> a candidate. */
 function fromObject(key: string, o: Record<string, any>, scope: "global" | "project"): ImportCandidate {
   const issues: ImportIssue[] = [], warnings = new Set<string>();
   const name = nameOf(key);
   if (!name) issues.push({ code: "mcp_bad_name", params: { max: MCP_NAME_MAX } });
   const type = typeof o.type === "string" ? o.type.toLowerCase() : undefined;
-  const isHttp = typeof o.url === "string" || type === "http" || type === "streamable-http" || type === "sse";
+  const url = urlOf(o);
+  const isHttp = url !== undefined || type === "http" || type === "streamable-http" || type === "sse";
   if (isHttp) {
     if (type === "sse") warnings.add("legacy_sse"); // tried as Streamable HTTP (legacy SSE is not in the first phase)
     const headers: ImportCandidate["headers"] = [];
@@ -105,13 +126,13 @@ function fromObject(key: string, o: Record<string, any>, scope: "global" | "proj
         if (/^authorization$/i.test(h)) {
           const m = val ? /^Bearer\s+(\S+)$/i.exec(val) : null;
           if (m && !PLACEHOLDER.test(m[1]!)) { bearer = m[1]!; continue; }
-          if (!val || /^Bearer\s+/i.test(String(v))) { bearer = null; continue; }
+          if (!val || /^Bearer(\s|$)/i.test(String(v).trim())) { bearer = null; continue; }
         }
         headers.push({ name: h, value: val });
       }
     }
-    if (typeof o.url !== "string" || !o.url) issues.push({ code: "mcp_bad_url" });
-    return { name, transport: "http", env: [], url: typeof o.url === "string" ? o.url : undefined, ...(bearer !== undefined ? { bearer } : {}), headers, versionNeeded: false, issues, warnings: [...warnings] };
+    if (!url) issues.push({ code: "mcp_bad_url" });
+    return { name, transport: "http", env: [], url: url || undefined, ...(bearer !== undefined ? { bearer } : {}), headers, versionNeeded: false, issues, warnings: [...warnings] };
   }
   if (typeof o.command !== "string" || !o.command) {
     issues.push({ code: "mcp_bad_command" });
@@ -165,31 +186,170 @@ export function parseImport(text: unknown, scope: "global" | "project"): ImportC
   if (t.startsWith("{")) {
     let j: any;
     try { j = JSON.parse(t); } catch { throw refuse("mcp_import_empty", "the text is not JSON (paste the whole config) nor a command line"); }
-    if (!isObj(j)) throw refuse("mcp_import_empty", "no server in the text");
-    const map = isObj(j.mcpServers) ? j.mcpServers : isObj(j.servers) ? j.servers : null;
-    if (map) {
-      out = Object.entries(map).map(([k, v]) => (isObj(v) ? fromObject(k, v, scope) : { name: nameOf(k), transport: "stdio" as const, env: [], headers: [], versionNeeded: false, issues: [{ code: "bad_mcp" as const, params: { field: "server" } }], warnings: [] }));
-    } else if (typeof j.command === "string" || typeof j.url === "string") {
-      const key = typeof j.name === "string" ? j.name : defaultName(j);
-      out = [fromObject(key, j, scope)];
-    } else throw refuse("mcp_import_empty", "no server in the text (mcpServers, servers, or one server object)");
+    out = fromJson(j, scope);
   } else {
-    out = [fromLaunch(nameOf(defaultName({ line: t })) || "server", t, {}, scope, [], new Set<string>())];
+    // (Stage 3.7r) a README's `"name": {...}` (or `"mcpServers": {...}`) without the outer braces: read as the object
+    // it is part of; not that, a command line as before
+    const frag = t.startsWith('"') ? fragment(t) : undefined;
+    out = frag ? fromJson(frag, scope) : HTTP_LINE.test(t) && urlOk(t) ? [fromObject(defaultName({ url: t }), { url: t }, scope)] : fromLine(t, scope);
   }
   if (!out.length) throw refuse("mcp_import_empty", "no server in the text");
   if (out.length > MCP_LIMITS.importServers) throw refuse("mcp_too_many", `at most ${MCP_LIMITS.importServers} servers at a time`, { max: MCP_LIMITS.importServers });
   return out;
 }
 
-/** A name for a server the text does not name: the package or image's last part, the command's file name, the host. */
+/** Parsed JSON -> candidates: the mcpServers / servers map, or one server object (a command, or an address). */
+function fromJson(j: unknown, scope: "global" | "project"): ImportCandidate[] {
+  if (!isObj(j)) throw refuse("mcp_import_empty", "no server in the text");
+  const map = isObj(j.mcpServers) ? j.mcpServers : isObj(j.servers) ? j.servers : null;
+  if (map) {
+    return Object.entries(map).map(([k, v]) => (isObj(v) ? fromObject(k, v, scope) : { name: nameOf(k), transport: "stdio" as const, env: [], headers: [], versionNeeded: false, issues: [{ code: "bad_mcp" as const, params: { field: "server" } }], warnings: [] }));
+  }
+  if (typeof j.command === "string" || urlOf(j) !== undefined) {
+    const key = typeof j.name === "string" ? j.name : defaultName({ ...j, url: urlOf(j) });
+    return [fromObject(key, j, scope)];
+  }
+  // (Stage 3.7r) a fragment's servers (`"a": {...}, "b": {...}` read as one object): each value a server object
+  const servers = Object.entries(j).filter(([, v]) => isObj(v) && (typeof v.command === "string" || urlOf(v) !== undefined));
+  if (servers.length && servers.length === Object.keys(j).length) return servers.map(([k, v]) => fromObject(k, v as Record<string, any>, scope));
+  throw refuse("mcp_import_empty", "no server in the text (mcpServers, servers, or one server object)");
+}
+/** `"name": {...}` (a trailing comma allowed) as the object `{"name": {...}}`; undefined when it is not JSON that way. */
+function fragment(t: string): Record<string, any> | undefined {
+  try {
+    const j = JSON.parse(`{${t.replace(/,\s*$/, "")}}`);
+    return isObj(j) ? j : undefined;
+  } catch { return undefined; }
+}
+/** A remote server's address alone on the line (Stage 3.7r). */
+const HTTP_LINE = /^https?:\/\/\S+$/i;
+const urlOk = (t: string) => { try { new URL(t); return true; } catch { return false; } };
+
+/**
+ * One command line -> one candidate (Stage 3.7r: another MCP client's install line is read for the server it adds:
+ * `claude|gemini|codex mcp add [opts] <name> <url | command...>`, `claude mcp add-json <name> '<json>'`, `code
+ * --add-mcp '<json>'`; any other line of those clients is the blocking issue client_install_line).
+ */
+function fromLine(t: string, scope: "global" | "project"): ImportCandidate[] {
+  let words: string[] | undefined;
+  try { words = splitLine(t); } catch {}
+  if (words && clientInstallLine(words)) return [fromClientLine(words, scope)];
+  return [fromLaunch(nameOf(defaultName({ line: t })) || "server", t, {}, scope, [], new Set<string>())];
+}
+/** Another client's install line (clientInstallLine) -> the server it adds, or a candidate with client_install_line. */
+function fromClientLine(words: string[], scope: "global" | "project"): ImportCandidate {
+  const base = words[0]!.split("/").pop()!;
+  const blocked = (): ImportCandidate => ({ name: nameOf(base) || "server", transport: "stdio", env: [], headers: [], versionNeeded: false, issues: [{ code: "client_install_line", params: { client: base } }], warnings: [] });
+  const json = (raw: string | undefined): Record<string, any> | undefined => {
+    try { const j = JSON.parse(raw ?? ""); return isObj(j) ? j : undefined; } catch { return undefined; }
+  };
+  // code --add-mcp '{"name": ..., "command" | "url": ...}'
+  if (base === "code" || base === "code-insiders" || base === "cursor") {
+    const i = words.findIndex((w) => w === "--add-mcp" || w.startsWith("--add-mcp="));
+    const j = i < 0 ? undefined : json(words[i]!.startsWith("--add-mcp=") ? words[i]!.slice(10) : words[i + 1]);
+    if (!j || (typeof j.command !== "string" && urlOf(j) === undefined)) return blocked();
+    return fromObject(typeof j.name === "string" ? j.name : defaultName({ ...j, url: urlOf(j) }), j, scope);
+  }
+  if (words[1] !== "mcp") return blocked();
+  // claude mcp add-json <name> '<json>'
+  if (words[2] === "add-json") {
+    const rest = words.slice(3).filter((w) => !w.startsWith("-"));
+    const j = json(rest[1]);
+    if (!rest[0] || !j || (typeof j.command !== "string" && urlOf(j) === undefined)) return blocked();
+    return fromObject(rest[0], j, scope);
+  }
+  if (words[2] !== "add") return blocked();
+  // claude|gemini|codex mcp add [-s scope] [-t transport] [-e K=V]... [-H 'K: V']... <name> [--] <url | command...>
+  const env: Record<string, string> = {}, headers: Record<string, string> = {};
+  // (options may follow the address too: `... <name> <url> --header 'K: V'`; a command's words are its own)
+  let name: string | undefined, transport: string | undefined, url: string | undefined, i = 3, sawDashes = false;
+  for (; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === "--") { if (url !== undefined) return blocked(); sawDashes = true; i++; break; }
+    if (!w.startsWith("-")) {
+      if (name === undefined) { name = w; continue; }
+      if (url === undefined && HTTP_LINE.test(w) && urlOk(w)) { url = w; continue; }
+      if (url !== undefined) return blocked();
+      break;
+    }
+    const eq = w.indexOf("=");
+    const flag = w.startsWith("--") && eq > 0 ? w.slice(0, eq) : w;
+    const value = () => (w.startsWith("--") && eq > 0 ? w.slice(eq + 1) : words[++i]);
+    if (flag === "-s" || flag === "--scope") { value(); continue; }
+    if (flag === "-t" || flag === "--transport") { transport = value()?.toLowerCase(); continue; }
+    if (flag === "-e" || flag === "--env") {
+      const kv = value() ?? "", k = kv.indexOf("=");
+      if (k <= 0) return blocked();
+      env[kv.slice(0, k)] = kv.slice(k + 1);
+      continue;
+    }
+    if (flag === "-H" || flag === "--header") {
+      const hv = value() ?? "", k = hv.indexOf(":");
+      if (k <= 0) return blocked();
+      headers[hv.slice(0, k).trim()] = hv.slice(k + 1).trim();
+      continue;
+    }
+    return blocked(); // an option this reader does not know: not guessed
+  }
+  let rest = words.slice(i);
+  if (!name) return blocked();
+  // (Stage 3.7r) with no `--`, the client's own options may follow the command (commander reads them anywhere): read
+  // -e / -H / -s / -t there as the client's, never as the server's arguments (a key would land in a host argv)
+  if (!sawDashes && url === undefined) {
+    const kept: string[] = [];
+    for (let k = 0; k < rest.length; k++) {
+      const w = rest[k]!, eq = w.indexOf("=");
+      const flag = w.startsWith("--") && eq > 0 ? w.slice(0, eq) : w;
+      if (!CLIENT_OPTS.has(flag)) { kept.push(w); continue; }
+      const v = w.startsWith("--") && eq > 0 ? w.slice(eq + 1) : rest[++k];
+      if (v === undefined) return blocked();
+      if (flag === "-e" || flag === "--env") { const e = v.indexOf("="); if (e <= 0) return blocked(); env[v.slice(0, e)] = v.slice(e + 1); }
+      else if (flag === "-H" || flag === "--header") { const h = v.indexOf(":"); if (h <= 0) return blocked(); headers[v.slice(0, h).trim()] = v.slice(h + 1).trim(); }
+      else if (flag === "-t" || flag === "--transport") transport = v.toLowerCase();
+    }
+    rest = kept;
+  }
+  if (url !== undefined) {
+    if (rest.length || transport === "stdio") return blocked();
+    return fromObject(name, { url, ...(transport === "sse" ? { type: "sse" } : {}), ...(Object.keys(headers).length ? { headers } : {}) }, scope);
+  }
+  if (!rest.length || transport === "http" || transport === "sse" || Object.keys(headers).length) return blocked();
+  const issues: ImportIssue[] = [];
+  const c = fromLaunch(nameOf(name), rest, env, scope, issues, new Set<string>());
+  if (!nameOf(name)) c.issues.unshift({ code: "mcp_bad_name", params: { max: MCP_NAME_MAX } });
+  return c;
+}
+
+/** `claude|gemini|codex mcp add` options that take a value (read after the command words too when no `--` came). */
+const CLIENT_OPTS = new Set(["-e", "--env", "-H", "--header", "-s", "--scope", "-t", "--transport"]);
+
+/** Leading host labels that name no service (mcp.example.com, api.example.com: the next label names it). */
+const GENERIC_LABEL = new Set(["mcp", "api", "www", "server", "app"]);
+/** A package or image part that names no service (`@playwright/mcp`, `acme/server`: the scope or owner names it). */
+const GENERIC_PART = new Set(["", "mcp", "server", "mcp-server", "server-mcp"]);
+/** A package's or image's name: its last part stripped of mcp words, or its scope / owner when that part is generic. */
+function partName(full: string): string {
+  const parts = full.split("/");
+  const strip = (x: string) => x.replace(/^@/, "").replace(/^(mcp-server-|server-)/, "").replace(/(-mcp-server|-mcp)$/, "");
+  const last = strip(parts.at(-1) ?? "");
+  if (!GENERIC_PART.has(last)) return last;
+  const owner = parts.length > 1 ? strip(parts.at(-2)!) : "";
+  return owner && !GENERIC_PART.has(owner) ? owner : "server";
+}
+/** A name for a server the text does not name: the package or image's last part (or scope), the command's file name, the host. */
 function defaultName(o: { line?: string; command?: string; args?: unknown; url?: string }): string {
   try {
-    if (o.url) return new URL(o.url).hostname.split(".")[0] ?? "server";
+    if (o.url) {
+      // (Stage 3.7r) mcp.deepwiki.com -> deepwiki: generic leading labels go while more than two remain
+      const labels = new URL(o.url).hostname.split(".").filter(Boolean);
+      while (labels.length > 2 && GENERIC_LABEL.has(labels[0]!)) labels.shift();
+      return labels[0] ?? "server";
+    }
     const p = parseLaunch(o.line ?? [o.command!, ...(Array.isArray(o.args) ? o.args.filter((a) => typeof a === "string") : [])]).launch;
     const last = (s: string) => s.split("/").pop() ?? s;
-    if (p.kind === "npm") return last(p.package).replace(/^(mcp-server-|server-)/, "").replace(/(-mcp-server|-mcp)$/, "") || "server";
+    if (p.kind === "npm") return partName(p.package);
     if (p.kind === "pypi") return p.package.replace(/^(mcp-server-)/, "").replace(/(-mcp-server|-mcp)$/, "") || "server";
-    if (p.kind === "docker") return last(p.image).replace(/(-mcp-server|-mcp)$/, "") || "server";
+    if (p.kind === "docker") return partName(p.image);
     return last(p.args.find((a) => a.startsWith("/")) ?? p.command).replace(/\.[a-z]+$/, "") || "server";
   } catch { return "server"; }
 }

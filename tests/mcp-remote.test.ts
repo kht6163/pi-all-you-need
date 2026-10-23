@@ -754,6 +754,7 @@ describe("through the server (/api/mcp, NO_MCP)", () => {
       await approveForTest(srv.base, s.id);
       const t = await c.post(`/api/mcp/${s.id}/test`, {});
       expect([t.status, t.j.ok, t.j.serverInfo?.name, t.j.tools.map((x: any) => x.name)]).toEqual([200, true, "remote-fake", expect.arrayContaining(["mcp__loop__echo"])]); // the exposed names (3.7f)
+      expect(t.j.serverInfo.protocol).toMatch(/^\d{4}-\d{2}-\d{2}$/); // (Stage 3.7r: the negotiated version, no longer "")
       expect(f.requests[0]!.headers["user-agent"]).toBe("piayn-mcp");
       await c.post(`/api/mcp/${s.id}/stop`, {});
       await waitFor(() => f.requests.some((r) => r.method === "DELETE"), 5000, "the DELETE");

@@ -53,9 +53,9 @@ import { commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readI
 import { dockerOnly, homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
 import { reapRuns } from "./procs.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
-import type { McpEffectiveServer } from "./tools.ts";
+import { matchesTool, type McpEffectiveServer } from "./tools.ts";
 import {
-  MCP_ERRORS, MCP_ID, MCP_LIMITS, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
+  MCP_ERRORS, MCP_ID, MCP_LIMITS, type LaunchSpec, type McpConfigStatus, type McpErrorCode, type McpInstanceState, type McpInstanceView, type McpOrigin, type McpServer,
   type McpTestResult, type McpToolsView, type McpToolView, type McpView,
 } from "./types.ts";
 
@@ -176,6 +176,11 @@ export interface McpManager {
   install(id: string): Promise<void>;
   /** The newest exact version in the registry (npm, PyPI; Stage 3.7d): remembered for installView's `check`. */
   check(id: string): Promise<{ latest: string }>;
+  /**
+   * (Stage 3.7r) The newest exact version of a package not saved yet (the add form's [Find latest version]): the same
+   * one GET as check, with the same gate (the switch on), remembered nowhere.
+   */
+  checkLaunch(l: LaunchSpec): Promise<{ latest: string }>;
   /** Every npm / pypi / docker server's install state (SSE `event: mcp` install; Stage 3.7d). */
   installs(): { id: string; state: McpView["install"]["state"]; version: string | null }[];
   close(): Promise<void>;
@@ -615,6 +620,19 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         throw err;
       } finally { changed(); }
     },
+    async checkLaunch(l) {
+      if (!need().enabled()) throw refuse("mcp_off", "MCP is turned off (Settings > Extensions)");
+      if (l.kind !== "npm" && l.kind !== "pypi") throw refuse("bad_mcp", "only npm and PyPI packages have a registry version to look up", { field: "kind" });
+      try {
+        const latest = await latestVersion(l, env, { fetch: o.fetch });
+        o.log(`mcp: version lookup (${l.kind}): ${latest}`);
+        return { latest };
+      } catch (e: any) {
+        const err = e instanceof McpRefused ? e : refuse("mcp_unreachable", "the registry could not be reached");
+        o.log(`mcp: version lookup (${l.kind}) failed (${err.code})`);
+        throw err;
+      }
+    },
     async close() {
       closingAll = true;
       job?.abort.abort();
@@ -670,6 +688,15 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     changed();
   }
 
+  /**
+   * (Stage 3.7r) A server's usable tools: the cached list less its turned-off ones (as the card counts from GET's
+   * tools list, so event: mcp and a reload say the same number).
+   */
+  const usableTools = (id: string): number => {
+    const tools = cache.get(id)?.tools ?? [];
+    const s = a?.store.get(id);
+    return s ? tools.filter((t: any) => !matchesTool(s.tools.disabled, typeof t?.name === "string" ? t.name : "")).length : tools.length;
+  };
   /** Every instance and every backoff / broken server without one, as the view and SSE show them. */
   function views(): InstanceStatus[] {
     const store = a?.store;
@@ -677,7 +704,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const s = store?.get(i.id);
       return {
         id: i.id, project: i.project, state: i.state, since: i.since, lastUsedAt: i.lastUsedAt, idleStopAt: i.idleAt, error: i.error, serverInfo: i.serverInfo,
-        stale: !!s && i.state === "ready" && launchHash(s) !== i.hash, tools: cache.get(i.id)?.tools.length ?? 0,
+        stale: !!s && i.state === "ready" && launchHash(s) !== i.hash, tools: usableTools(i.id),
         ...(i.closed ? { closed: true } : {}),
       };
     });
@@ -688,13 +715,13 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (!backoff && !c.broken) continue;
       out.push({
         id, project: c.project, state: c.broken ? "broken" : "backoff", since: c.error.at, lastUsedAt: null, idleStopAt: null, error: c.error,
-        ...(backoff ? { retryInSec: Math.max(1, Math.ceil((c.until - now) / 1000)) } : {}), serverInfo: null, stale: false, tools: cache.get(id)?.tools.length ?? 0,
+        ...(backoff ? { retryInSec: Math.max(1, Math.ceil((c.until - now) / 1000)) } : {}), serverInfo: null, stale: false, tools: usableTools(id),
       });
     }
     // (Stage 3.7d) an install shows as a pseudo-instance: "installing" while its job runs, "install_failed" after a
     // failure for the server's current seq and specHash (event: mcp carries instances; its install list is the routes')
     const row = (id: string, project: string | null, state: McpInstanceState, since: number, error: McpInstanceView["error"]): InstanceStatus =>
-      ({ id, project, state, since, lastUsedAt: null, idleStopAt: null, error, serverInfo: null, stale: false, tools: cache.get(id)?.tools.length ?? 0 });
+      ({ id, project, state, since, lastUsedAt: null, idleStopAt: null, error, serverInfo: null, stale: false, tools: usableTools(id) });
     if (job && !out.some((r) => r.id === job!.id)) out.push(row(job.id, job.project, "installing", job.started, null));
     for (const [id, f] of failures) {
       const s = store?.get(id);
@@ -929,7 +956,10 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         if (inst.crashed) throw exitedError(inst.crashed); // it ended right after initialize (onExit left it to this path)
         if (inst.stopped || insts.get(id) !== inst) throw stoppedMeanwhile();
         const info: any = client.getServerVersion?.() ?? null;
-        inst.serverInfo = info ? { name: maskAll(String(info.name ?? "")).slice(0, 100), version: maskAll(String(info.version ?? "")).slice(0, 50), protocol: "" } : null;
+        // (Stage 3.7r) the protocol version initialize settled on (a date, YYYY-MM-DD; anything else is left out)
+        const pv: unknown = (client as any).getNegotiatedProtocolVersion?.();
+        const protocol = typeof pv === "string" && /^\d{4}-\d{2}-\d{2}$/.test(pv) ? pv : "";
+        inst.serverInfo = info ? { name: maskAll(String(info.name ?? "")).slice(0, 100), version: maskAll(String(info.version ?? "")).slice(0, 50), protocol } : null;
         inst.proxy = wrap(inst, client);
         inst.state = "ready";
         inst.since = inst.readyAt = Date.now();

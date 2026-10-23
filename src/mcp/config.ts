@@ -708,6 +708,9 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
         if ("value" in e) patch.headers[e.name] = e.value === null ? null : headerValue(e.value, e.name);
       }
     }
+    // (Stage 3.7r) an edit that turns bearer on keeps no Authorization header of before (the edit form switches auth)
+    const authHeader = auth === "bearer" ? headers.find((e) => /^authorization$/i.test(e.name)) : undefined;
+    if (authHeader) throw refuse("mcp_header_reserved", `${authHeader.name} is set by piayn`, { name: authHeader.name });
     server.http = { origin, net, auth, headers, legacySse: false };
     if (prev && (prev.origin !== origin || prev.net !== net)) changed.add("launch");
   }

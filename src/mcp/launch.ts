@@ -136,6 +136,88 @@ function parseDocker(argv: string[], env: ParsedLaunch["env"]): LaunchSpec {
   return { kind: "docker", image, tag, ...(digest ? { digest } : {}), flags, args };
 }
 
+/** The MCP clients whose own CLI adds servers to their config (claude mcp add, code --add-mcp, gemini mcp add, ...). */
+export const MCP_CLIENTS = ["claude", "code", "code-insiders", "cursor", "gemini", "codex", "windsurf"];
+/**
+ * The `<client> mcp <verb>` verbs that change or read that client's own config (Stage 3.7r). Any other verb is the client
+ * run as a program, e.g. Claude Code's own stdio server `claude mcp serve` (its documented config is
+ * {"command": "claude", "args": ["mcp", "serve"]}) or older Codex's `codex mcp`: an ordinary command.
+ */
+export const MCP_CLIENT_VERBS: ReadonlySet<string> = new Set(["add", "add-json", "add-from-claude-desktop", "remove", "list", "get", "reset-project-choices", "login", "logout"]);
+/**
+ * (Stage 3.7r) Whether argv words are another MCP client's install command (`claude mcp add ...`, `code --add-mcp ...`):
+ * the client's name (a bare name or a path to it) followed by `mcp` and one of MCP_CLIENT_VERBS, or an `--add-mcp` flag.
+ * Such a line is not a server.
+ */
+export function clientInstallLine(words: readonly string[]): boolean {
+  const base = (words[0] ?? "").split("/").pop()!;
+  if (!MCP_CLIENTS.includes(base)) return false;
+  return (words[1] === "mcp" && MCP_CLIENT_VERBS.has(words[2] ?? "")) || words.slice(1).some((w) => w === "--add-mcp" || w.startsWith("--add-mcp="));
+}
+/** npm packages that write an MCP client's config instead of serving MCP (Stage 3.7r): the package, and its installing first word when it has others. */
+const INSTALLER_PACKAGES: ReadonlyMap<string, ReadonlySet<string> | null> = new Map([
+  ["@smithery/cli", new Set(["install", "uninstall"])], ["install-mcp", null], ["add-mcp", null],
+]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+/**
+ * (Stage 3.7r) The MCP client a launch would reconfigure when run, or undefined: another client's install line
+ * (clientInstallLine) also behind `env [-i] [K=V]...`, `nohup`, `exec`, `timeout [opts] N` or `sh|bash -c '<line>'`, or a
+ * package runner's installer package (`npx @smithery/cli install ... --client claude`, `npx install-mcp ...`). A
+ * confusion guard (the approval still shows every argument), not a boundary.
+ */
+export function installLineClient(launch: { kind: string; command?: string; args?: readonly string[]; package?: string }): string | undefined {
+  const args = launch.args ?? [];
+  if (launch.kind === "npm" && typeof launch.package === "string" && INSTALLER_PACKAGES.has(launch.package)) {
+    const verbs = INSTALLER_PACKAGES.get(launch.package);
+    if (!verbs || verbs.has(args[0] ?? "")) {
+      const i = args.findIndex((a) => a === "--client" || a.startsWith("--client="));
+      const c = i < 0 ? "" : args[i]!.startsWith("--client=") ? args[i]!.slice(9) : args[i + 1] ?? "";
+      return c || launch.package;
+    }
+    return undefined;
+  }
+  if (launch.kind !== "command" || typeof launch.command !== "string") return undefined;
+  let w: string[] = [launch.command, ...args];
+  for (let depth = 0; depth < 6 && w.length; depth++) {
+    if (clientInstallLine(w)) return w[0]!.split("/").pop()!;
+    const base = w[0]!.split("/").pop()!;
+    let i = 1;
+    if (base === "env") {
+      for (; i < w.length; i++) {
+        const a = w[i]!;
+        if (a === "-u" || a === "--unset" || a === "-C" || a === "--chdir") { i++; continue; }
+        if (a === "-S" || a === "--split-string") { try { w = [...splitLine(w[i + 1] ?? ""), ...w.slice(i + 2)]; } catch { return undefined; } i = -1; break; }
+        if (a.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(a)) continue;
+        break;
+      }
+      if (i >= 0) w = w.slice(i);
+      continue;
+    }
+    if (base === "nohup" || base === "exec" || base === "command" || base === "nice" || base === "stdbuf") {
+      for (; i < w.length && w[i]!.startsWith("-"); i++) if (base === "nice" && (w[i] === "-n" || w[i] === "--adjustment")) i++;
+      w = w.slice(i);
+      continue;
+    }
+    if (base === "timeout") {
+      for (; i < w.length && w[i]!.startsWith("-"); i++) if (["-s", "--signal", "-k", "--kill-after"].includes(w[i]!)) i++;
+      w = w.slice(i + 1); // the duration
+      continue;
+    }
+    if (SHELLS.has(base)) {
+      const c = w.findIndex((x, k) => k > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(x));
+      if (c < 0 || w[c + 1] === undefined) return undefined;
+      try { w = splitLine(w[c + 1]!); } catch { return undefined; }
+      continue;
+    }
+    return undefined;
+  }
+  return undefined;
+}
+/** A refusal for a launch that installs into another client (installLineClient); params.client names it. */
+export function refuseInstallLine(client: string) {
+  return refuse("mcp_bad_command", "another MCP client's install command (claude mcp add, code --add-mcp, an installer package): paste it into the paste box, or give the server's own command", { client, clientInstall: true });
+}
+
 /**
  * One launch: a whole command line (`line`, split here) or argv words (from a JSON config's command + args, not split
  * again). Throws an McpRefused (mcp_shell_syntax, mcp_unpinnable, mcp_bad_command) for what cannot be launched.
@@ -174,7 +256,10 @@ export function parseLaunch(input: string | string[]): ParsedLaunch {
     const spec = npmSpec(pkg ?? first);
     const bin = pkg ? first : undefined;
     if (bin !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(bin)) throw refuse("mcp_bad_command", "not a command name");
-    return finish({ kind: "npm", package: spec.name, version: spec.version, ...(bin ? { bin } : {}), args: words.slice(i + 1) }, spec.needed);
+    const npm: LaunchSpec = { kind: "npm", package: spec.name, version: spec.version, ...(bin ? { bin } : {}), args: words.slice(i + 1) };
+    const installer = installLineClient(npm);
+    if (installer) throw refuseInstallLine(installer);
+    return finish(npm, spec.needed);
   }
   // pypi: uvx / uv tool run
   if (base === "uvx" || (base === "uv" && words[1] === "tool" && words[2] === "run")) {
@@ -210,6 +295,9 @@ export function parseLaunch(input: string | string[]): ParsedLaunch {
     if (words[1] !== "run") throw refuse("mcp_bad_command", "only docker run starts a server");
     return finish(parseDocker(words.slice(2), env), false);
   }
+  // (Stage 3.7r) another MCP client's own install command is no server: run, it would change that client's config
+  const client = installLineClient({ kind: "command", command: cmd, args: words.slice(1) });
+  if (client) throw refuseInstallLine(client);
   // a command: an absolute path, a name on the PATH, or an interpreter with an absolute script
   if (cmd.startsWith("/") || /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/.test(cmd)) {
     if (["node", "python3", "python", "bun", "deno"].includes(base) && words[1] !== undefined && !words[1].startsWith("/") && !words[1].startsWith("-")) {

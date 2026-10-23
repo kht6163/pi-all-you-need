@@ -234,6 +234,14 @@ describe("secrets (§2.5)", () => {
     expect(code(() => build({ http: { url: "https://b.example/mcp" } }, ctxOf(), first.server, first.row))).toBe('400 mcp_secret_required {"names":["bearer","X-Key"]}');
     const moved = build({ http: { url: "https://b.example/mcp", bearer: SECRET2, headers: [{ name: "X-Key", value: SECRET }] } }, ctxOf(), first.server, first.row);
     expect(moved.row).toEqual({ url: "https://b.example/mcp", origin: "https://b.example", bearer: SECRET2, headers: { "X-Key": SECRET } });
+    // (Stage 3.7r) the edit form switches auth: none -> bearer takes a bearer, bearer -> none drops it; an Authorization
+    // header kept from before is refused when bearer turns on
+    const plain = build({ name: "p", scope: "global", transport: "http", http: { url: "https://a.example/mcp", headers: [{ name: "Authorization", value: SECRET2 }, { name: "X-Key", value: SECRET2 }] } });
+    expect(code(() => build({ http: { auth: "bearer", bearer: SECRET } }, ctxOf(), plain.server, plain.row))).toBe('400 mcp_header_reserved {"name":"Authorization"}');
+    const on = build({ http: { auth: "bearer", bearer: SECRET, headers: [{ name: "X-Key" }] } }, ctxOf(), plain.server, plain.row);
+    expect([on.server.http!.auth, on.row]).toEqual(["bearer", { url: "https://a.example/mcp", origin: "https://a.example", bearer: SECRET, headers: { "X-Key": SECRET2 } }]);
+    const off = build({ http: { auth: "none" } }, ctxOf(), on.server, on.row);
+    expect([off.server.http!.auth, off.row]).toEqual(["none", { url: "https://a.example/mcp", origin: "https://a.example", headers: { "X-Key": SECRET2 } }]);
   });
 
   test("derived forms: JSON escaping, URL encoding, a DSN's password, Basic base64 both ways; 16+ characters only", () => {
@@ -562,6 +570,11 @@ describe("the manager skeleton (src/mcp/manager.ts)", () => {
     const t = await m.test(server.id);
     expect([t.ok, t.serverInfo?.name, t.tools.map((x) => x.original), t.tools.map((x) => x.name)]).toEqual([true, "fake-mgr", expect.arrayContaining(["echo", "env_has"]), expect.arrayContaining(["mcp__mgr__echo", "mcp__mgr__env_has"])]); // (exposed names: Stage 3.7f)
     expect([m.status().map((i) => [i.id, i.state]), m.instancesOf(server.id).map((i) => i.state), changes >= 2]).toEqual([[[server.id, "ready"]], ["ready"], true]);
+    // (Stage 3.7r) the negotiated protocol version; the status's tool count leaves turned-off tools out (as the card's)
+    expect(t.serverInfo?.protocol).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const all = m.status()[0]!.tools;
+    st.replace({ ...st.get(server.id)!, tools: { ...st.get(server.id)!.tools, disabled: ["echo"] } });
+    expect([all, m.status()[0]!.tools]).toEqual([t.tools.length, t.tools.length - 1]);
     const client = await m.acquire(server.id, { origin: "person" });
     expect(await m.acquire(server.id, { origin: "person" })).toBe(client); // one instance per id
     expect(fakes.length).toBe(1);

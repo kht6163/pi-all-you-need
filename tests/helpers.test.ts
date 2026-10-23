@@ -9,7 +9,8 @@
 // and the scans below read them too); withLocale (Stage 3.3k: the one way a test switches the shared i18n locale, so a
 // serial `bun test` gets every file's locale back); sseState (Stage 3.5u: an open /events stream and its waits); fnBody
 // on a one-line function and Page.key's typed text (Stage 3.5x); launchBrowser's navigation-rate-limit flag (Stage 3.6c:
-// with Page.key, the two tests here that use Chrome, sharing one launch, skipped without it); NO_MCP (Stage 3.7a: every
+// with Page.key, the two tests here that use Chrome, sharing one launch, skipped without it; Stage 3.7r: a TMPDIR too long
+// for Chrome's singleton socket, its own launch); NO_MCP (Stage 3.7a: every
 // test server's MCP runtimes do not exist, remote MCP loopback only, no registry; what a test may give instead).
 // Run:
 //   bun test tests/helpers.test.ts
@@ -436,6 +437,22 @@ describe("browser (Stage 3.0g)", () => {
     expect(await page.eval(`(() => { for (let i = 0; i < 250; i++) { history.replaceState({ i }, ""); if (!history.state || history.state.i !== i) return i; } return 250; })()`)).toBe(250);
     expect(page.errors).toEqual([]);
   }, E2E_STEP_MS); // launchBrowser waits up to 15 s for a cold start; bun's default 5 s would fail with a bare timeout
+  test.skipIf(!chrome)("launchBrowser (Stage 3.7r): a TMPDIR too long for Chrome's 107-byte singleton socket path still starts Chrome (it gets /tmp; it hung before)", async () => {
+    const long = join(tmp, `t${"x".repeat(Math.max(1, 120 - tmp.length))}`);
+    mkdirSync(long, { recursive: true });
+    const was = process.env.TMPDIR;
+    process.env.TMPDIR = long;
+    let b: Browser | undefined;
+    try {
+      expect(Buffer.byteLength(join(long, ".com.google.Chrome.XXXXXX", "SingletonSocket"))).toBeGreaterThan(107);
+      b = await launchBrowser(chrome!, [], 8000);
+      expect(await b.page.eval("1 + 1")).toBe(2);
+    } finally {
+      if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+      await b?.close();
+    }
+    expect(readdirSync(long).filter((f) => f.startsWith(".com.google.Chrome."))).toEqual([]); // (nothing of Chrome's left under it)
+  }, E2E_STEP_MS);
   test.skipIf(!chrome)("Page.key (Stage 3.5x): text is what the keyDown types (a letter; \"\\r\" with Enter submits an <input>'s form); without it only key handlers see the press", async () => {
     const { page } = await shared();
     await page.eval(`document.body.innerHTML = '<form><input id="in"></form>'; window.seen = []; document.forms[0].addEventListener("submit", (e) => { e.preventDefault(); seen.push("submit"); }); document.getElementById("in").addEventListener("keydown", (e) => seen.push(e.key)); document.getElementById("in").focus(); true`);

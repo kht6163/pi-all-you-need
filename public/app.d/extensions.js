@@ -11,6 +11,13 @@
 // loads again (an event sent while it was down is not replayed).
 const { extensionRows, extensionChoice, extensionNote, extensionRev, extensionNewer } = window.PiaynLib;
 let extList = null, extBusy = false, extMsg = null, extLoadFailed = false, extSeq = 0, extRev = null, extServer = null;
+/** (Stage 3.7r) The card a link asked for (openExtension): scrolled into view and its switch focused at the next render with the list. */
+let extWant = null;
+/** Settings > Extensions with one switch's card in view and its chosen option focused (e.g. MCP's "turn it on" link). */
+function openExtension(id) {
+  extWant = id;
+  openSettings("extensions"); // (its pane's load renders the list: the card is found then)
+}
 /** Takes a list the server sent (an answer, or an event: `event`) when it is not older than the one shown; whether it did. */
 function takeExtensions(body, event) {
   const rev = extensionRev(body);
@@ -63,6 +70,11 @@ function renderExtensions() {
     list.replaceChildren(...(extList.length ? extList.map(extCard) : [el("p", "field-hint", t("ext.none"))]));
   }
   if (focused) list.querySelector(`[data-ext="${CSS.escape(focused.dataset.ext)}"] [aria-checked="true"]`)?.focus();
+  if (extWant && extList) {
+    const card = list.querySelector(`[data-ext="${CSS.escape(extWant)}"]`);
+    extWant = null;
+    if (card) { card.scrollIntoView({ block: "nearest" }); card.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true }); }
+  }
   setExtMsg(extMsg && extMsg.fn, extMsg && extMsg.kind);
 }
 async function loadExtensions() {

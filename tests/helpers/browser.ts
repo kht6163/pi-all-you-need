@@ -73,7 +73,12 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
     "--password-store=basic", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--disable-background-networking",
     "--disable-sync", "--disable-component-update", "--mute-audio", "--window-size=1280,900", "--disable-ipc-flooding-protection", ...args];
   if (process.getuid?.() === 0) flags.push("--no-sandbox"); // Chrome refuses its sandbox as root (a CI container)
-  const proc = Bun.spawn([chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore" });
+  // (Stage 3.7r) Chrome's process-singleton socket is $TMPDIR/.com.google.Chrome.XXXXXX/SingletonSocket, and a unix
+  // socket's path has 107 bytes at most: under a longer TMPDIR (a deep scratch folder) Chrome hangs silently. It then
+  // gets /tmp (it makes its own unique folder there; the profile stays where it is)
+  const longTmp = Buffer.byteLength(join(tmpdir(), ".com.google.Chrome.XXXXXX", "SingletonSocket")) > 107;
+  // (the environment as it is now, given explicitly: the one tmpdir() read above)
+  const proc = Bun.spawn([chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore", env: { ...process.env, ...(longTmp ? { TMPDIR: "/tmp" } : {}) } });
   let ws: WebSocket | null = null, page: Page | null = null;
   // Browser.close shuts Chrome down with its helper processes (a SIGTERM to the browser alone leaves the network
   // process writing into the profile after it is removed); SIGTERM, then SIGKILL, when that does not end it
@@ -88,7 +93,7 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
     const until = Date.now() + timeoutMs;
     let target: any;
     while (!target) {
-      if (Date.now() > until || proc.exitCode !== null) throw new Error(`chrome did not start (${chrome}, exit ${proc.exitCode})`);
+      if (Date.now() > until || proc.exitCode !== null) throw new Error(`chrome did not start (${chrome}, exit ${proc.exitCode}${proc.exitCode === null ? `; TMPDIR ${longTmp ? "was replaced by /tmp" : "is short enough"} for its 107-byte singleton socket path` : ""})`);
       try {
         const port = Number(readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
         // a DevTools endpoint that stalls gives up at the deadline too (the signal also covers the body)

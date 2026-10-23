@@ -18,8 +18,8 @@
   const I18N = () => root.PiaynI18n;
   const t = (key, params) => (I18N() ? I18N().t(key, params) : key);
   api.registerSettingsTab("mcp");
-  // MCP_ERRORS (src/mcp/types.ts) but too_large, each with its text err.<code>; secret_in_args is an import issue
-  // (src/mcp/import.ts). One literal, as tests/lib-exports.test.ts reads every registerErrors call.
+  // MCP_ERRORS (src/mcp/types.ts) but too_large, each with its text err.<code>; secret_in_args and client_install_line
+  // (Stage 3.7r) are import issues (src/mcp/import.ts). One literal, as tests/lib-exports.test.ts reads every registerErrors call.
   api.registerErrors({
     bad_mcp: "err.bad_mcp", mcp_bad_name: "err.mcp_bad_name", mcp_bad_command: "err.mcp_bad_command",
     mcp_bad_args: "err.mcp_bad_args", mcp_bad_env: "err.mcp_bad_env",
@@ -55,6 +55,7 @@
     mcp_http_error: "err.mcp_http_error", mcp_bad_content_type: "err.mcp_bad_content_type",
     mcp_bad_session_id: "err.mcp_bad_session_id", mcp_session_expired: "err.mcp_session_expired",
     mcp_reconnect_budget: "err.mcp_reconnect_budget", secret_in_args: "err.mcp_secret_in_args",
+    client_install_line: "err.mcp_client_install_line",
   });
   const MCP_ERROR_CODES = Object.freeze([
     "bad_mcp", "mcp_bad_name", "mcp_bad_command", "mcp_bad_args", "mcp_bad_env", "mcp_env_must_be_plain",
@@ -87,6 +88,22 @@
   const CONFIG_STATES = ["switch_off", "disabled", "file_unusable", "config_changed", "needs_value", "needs_approval", "unsafe_project", "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok"];
   const INSTANCE_STATES = ["stopped", "starting", "ready", "stopping", "backoff", "broken", "installing", "install_failed", "error"];
   const LIMIT_KEYS = ["startSec", "callSec", "callMaxMin", "idleMin", "outputKiB"];
+  /** (Stage 3.7r) src/mcp/types.ts MCP_LIMIT_RANGES (inclusive; tests/ui-mcp.test.ts pins them equal): the edit form's min / max. */
+  const MCP_LIMIT_RANGES = Object.freeze({ startSec: { min: 1, max: 180 }, callSec: { min: 1, max: 1800 }, callMaxMin: { min: 1, max: 30 }, idleMin: { min: 0, max: 1440 }, outputKiB: { min: 8, max: 512 } });
+  /**
+   * A limit field's text against its range: null when it is fine (blank keeps the stored value), else {field, min, max}
+   * (the err.mcp_bad_limits params).
+   */
+  function mcpLimitError(key, text) {
+    const r = MCP_LIMIT_RANGES[key];
+    const v = String(text == null ? "" : text).trim();
+    if (!r || v === "") return null;
+    return /^\d+$/.test(v) && Number(v) >= r.min && Number(v) <= r.max ? null : { field: key, min: r.min, max: r.max };
+  }
+  /** (Stage 3.7r) src/mcp/config.ts NPM_EXACT / PEP440_EXACT (pinned equal): whether a typed version is exact. */
+  const NPM_EXACT = /^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?$/;
+  const PEP440_EXACT = /^\d{1,9}(\.\d{1,9}){0,5}((a|b|rc)\d{1,9})?(\.post\d{1,9})?(\.dev\d{1,9})?$/;
+  const mcpVersionExact = (kind, v) => (kind === "npm" ? NPM_EXACT : kind === "pypi" ? PEP440_EXACT : null)?.test(String(v == null ? "" : v).trim()) ?? false;
   /** A secret reference ({name, set, short}): never a value. */
   const ref = (r) => (isObj(r) && typeof r.name === "string" ? { name: r.name, set: bool(r.set), short: bool(r.short) } : null);
   const refs = (x) => (Array.isArray(x) ? x.map(ref).filter(Boolean) : []);
@@ -223,7 +240,8 @@
   /**
    * A card's status (design §6.2, first that holds): switch off › server off › off in this project › shadowed › config
    * status (file, outside change, values, approval, unsafe project, unsafe argument, command moved, install, pin) ›
-   * the instance (broken, error, backoff, starting, running / connected, stopped). {id, tone, text, stale}; tone is the
+   * never listed (Stage 3.7r: no tools yet, [Test] gets them) › the instance (broken, error, backoff, starting, running /
+   * connected, stopped). {id, tone, text, stale}; tone is the
    * dot's colour (ok, warn, danger, busy, muted). `inst`: the instance shown (null: none yet).
    */
   function mcpStatus(s, inst, enabled) {
@@ -244,6 +262,8 @@
     if (s.install.state === "failed" || (inst && inst.state === "install_failed")) return out("install_failed", "danger");
     if (c === "needs_install") return out("needs_install", "warn");
     if (c === "pin_changed") return out("pin_changed", "danger");
+    // (Stage 3.7r, design §5.10) never listed: sessions get no tool of it, so nothing ever "connects when needed" — [Test]
+    if ((!inst || !["ready", "starting", "stopping", "backoff", "broken", "error"].includes(inst.state)) && !s.tools.at && !s.tools.list.length) return out("not_listed", "warn");
     if (!inst) return out(s.transport === "http" ? "idle" : "stopped", "muted");
     if (inst.state === "broken") return out("broken", "danger");
     // (Stage 3.7m) a connection that closed under a running server (its reconnects spent, its session gone) is no fault
@@ -496,7 +516,8 @@
     return {
       id: s.id, rev: s.rev, name: s.name, line: s.launch ? s.launch.display : "", url: "",
       env, headers: s.secrets.headers.map((r) => ({ name: r.name, value: "", clear: false, was: r.name, set: r.set })),
-      bearer: s.secrets.bearer ? { value: "", clear: false, set: s.secrets.bearer.set } : null,
+      // (Stage 3.7r) every http server has the field: `had` = bearer auth now (clear: auth none), else typing one turns it on
+      bearer: s.transport === "http" ? { value: "", clear: false, set: !!(s.secrets.bearer && s.secrets.bearer.set), had: !!s.secrets.bearer } : null,
       passEnv: s.passEnv.join(", "), cwd: s.launch ? s.launch.cwd : "neutral", opts: { ...s.opts },
       unattended: s.unattended, instructions: s.instructions, maskPatterns: s.maskPatterns, limits: { ...s.limits },
     };
@@ -507,7 +528,8 @@
   const envShape = (rows) => rows.filter((e) => e.name.trim()).map((e) => (e.secret ? `s:${e.name.trim()}` : `p:${e.name.trim()}=${e.value}`));
   /**
    * POST /api/mcp/<id>'s body for an edit: only what changed, with `rev` (409 mcp_changed when the server changed meanwhile).
-   * Secrets by the three rules: a typed value sets it, an empty field keeps it (no `value` key), a cleared one is null.
+   * Secrets by the three rules: a typed value sets it, an empty field keeps it (no `value` key), a cleared one is null
+   * (the bearer: cleared is auth "none", typed on a server without one is auth "bearer" — Stage 3.7r).
    * The env list goes whole when anything in it changed (a secret entry without `value` keeps the stored one).
    */
   function mcpDraftBody(d, s) {
@@ -539,7 +561,9 @@
       if (touched || d.headers.length !== s.secrets.headers.length) {
         h.headers = d.headers.filter((x) => x.name.trim()).map((x) => (x.clear ? { name: x.name.trim(), value: null } : x.value !== "" ? { name: x.name.trim(), value: x.value } : { name: x.name.trim() }));
       }
-      if (d.bearer && (d.bearer.clear || d.bearer.value !== "")) h.bearer = d.bearer.clear ? null : d.bearer.value;
+      // (Stage 3.7r) the bearer field switches auth: a value on a server without one turns bearer on, clearing turns it off
+      if (d.bearer && d.bearer.had) { if (d.bearer.clear) h.auth = "none"; else if (d.bearer.value !== "") h.bearer = d.bearer.value; }
+      else if (d.bearer && d.bearer.value !== "") { h.auth = "bearer"; h.bearer = d.bearer.value; }
       if (Object.keys(h).length) body.http = h;
     }
     for (const k of ["unattended", "instructions", "maskPatterns"]) if (d[k] !== s[k]) body[k] = d[k];
@@ -593,12 +617,18 @@
   function mcpPastedSecrets(text) {
     const raw = String(text == null ? "" : text);
     const s = raw.trim();
-    if (s.startsWith("{")) {
-      let j;
-      try { j = JSON.parse(s); } catch { return { text: raw, moved: [] }; }
+    // (Stage 3.7r) a README's `"name": {...}` fragment is read as the object it is part of, as import reads it
+    let frag;
+    if (s.startsWith('"')) { try { const f = JSON.parse(`{${s.replace(/,\s*$/, "")}}`); if (isObj(f)) frag = f; } catch {} }
+    if (s.startsWith("{") || frag) {
+      let j = frag;
+      if (!j) { try { j = JSON.parse(s); } catch { return { text: raw, moved: [] }; } }
       if (!isObj(j)) return { text: raw, moved: [] };
       const map = isObj(j.mcpServers) ? j.mcpServers : isObj(j.servers) ? j.servers : null;
-      const entries = map ? Object.values(map) : [j];
+      const one = (o) => isObj(o) && (typeof o.command === "string" || typeof o.url === "string" || typeof o.serverUrl === "string" || typeof o.httpUrl === "string");
+      // a fragment's servers (`"a": {...}, "b": {...}`): each value a server, as import's fromJson reads them
+      const vals = Object.values(j);
+      const entries = map ? Object.values(map) : !one(j) && vals.length && vals.every(one) ? vals : [j];
       let any = false;
       const moved = entries.map((o) => {
         const m = { env: {}, headers: {} };
@@ -617,12 +647,20 @@
       });
       return any ? { text: JSON.stringify(j, null, 2), moved } : { text: raw, moved };
     }
-    // a command line: leading NAME=value words, and docker's -e / --env NAME=value
+    // a command line: leading NAME=value words, docker's (and another client's add line's) -e / --env NAME=value, and
+    // (Stage 3.7r) an `Authorization: Bearer <token>` header's token (claude mcp add -H ...: the box keeps `Bearer '`)
     const words = s.split(/\s+/);
     const m = { env: {}, headers: {} };
     let any = false, lead = true;
     for (let i = 0; i < words.length; i++) {
       const w = words[i];
+      if (i >= 2 && /^Bearer$/i.test(w) && /^['"]?Authorization:$/i.test(words[i - 1]) && i + 1 < words.length) {
+        const q = /^(.*?)(['"]?)$/.exec(words[i + 1]);
+        if (q[1] && !PLACEHOLDER.test(q[1])) { m.bearer = q[1]; words[i + 1] = q[2]; any = true; }
+        lead = false;
+        i++;
+        continue;
+      }
       const kvm = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(w);
       const isEnvFlag = i > 0 && (words[i - 1] === "-e" || words[i - 1] === "--env");
       if (kvm && (lead || isEnvFlag)) {
@@ -669,6 +707,6 @@
     mcpToolBadge,
     mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody,
     mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, MCP_ERROR_CODES,
-    mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain,
+    mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact,
   });
 })(typeof window !== "undefined" ? window : globalThis);

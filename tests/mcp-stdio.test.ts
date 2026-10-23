@@ -157,7 +157,7 @@ describe("pure parts", () => {
     expect(env.PATH).toBe("/opt/node/bin:/usr/bin:/bin");
     expect(dropped).toEqual(["relative/bin", join(proj, "bin")]);
     expect(env).toMatchObject({
-      NO_COLOR: "1", TERM: "dumb", NPM_CONFIG_USERCONFIG: mp.npmrc, NPM_CONFIG_GLOBALCONFIG: mp.npmrc, npm_config_cache: mp.npmCache, UV_NO_CONFIG: "1",
+      NO_COLOR: "1", TERM: "dumb", NPM_CONFIG_USERCONFIG: mp.npmrc, NPM_CONFIG_GLOBALCONFIG: mp.npmrcGlobal, npm_config_cache: mp.npmCache, UV_NO_CONFIG: "1",
       UV_CACHE_DIR: mp.uvCache, PYTHONSAFEPATH: "1", PYTHONNOUSERSITE: "1", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_1: "/dev/null",
     });
     const hooks = mcpEnv({ server: { ...server, stdio: { ...server.stdio!, allowRepoHooks: true, launch: { kind: "docker", image: "x", tag: "1", flags: [], args: [] } } } as McpServer, secrets: undefined, from: SERVER_ENV, nonce: "b".repeat(32), mp, projectPaths: [], project: proj }).env;
@@ -312,6 +312,8 @@ describe("pure parts", () => {
     expect(alive(c.pid)).toBe(true);
     const mp = mcpPaths({ root: join(tmp, "reap-root"), run: join(tmp, "reap-root", "run"), logs: join(tmp, "reap-root", "logs") });
     ensureMcpDirs(mp);
+    // (Stage 3.7r) npm's user and global config: two empty 600 files (npm 11 refuses one file loaded as both)
+    expect([mp.npmrc !== mp.npmrcGlobal, statSync(mp.npmrc).mode & 0o777, statSync(mp.npmrcGlobal).mode & 0o777, readFileSync(mp.npmrcGlobal, "utf8")]).toEqual([true, 0o600, 0o600, ""]);
     writeRun(mp, n2, { id: "mreaptest01", createdAt: 1, pid: c.pid });
     writeFileSync(join(mp.runs, `${"f".repeat(32)}.json`), "{}"); // a forged record: kills nothing that does not carry it
     expect(reapRuns(mp)).toEqual({ killed: 1, records: 2, containers: [] }); // (containers: Stage 3.7d's docker reap)

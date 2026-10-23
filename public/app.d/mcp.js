@@ -19,12 +19,14 @@
 // Registrations (design §8.5): settingsPane mcp, relocalize 287, headMenu 27, SSE mcp 77 / extensions 87 / open 97 (both
 // streams), the overlay mcp-listbox (the spares: login 77, hashchange 37, open:overlay 27, settings 47, open:settings 57),
 // toolCard 57 (Stage 3.7i: a session's MCP tool card — the server icon, the server's own tool name, its badge).
-const { mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody, mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, mcpToolBadge, mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain } = window.PiaynLib;
-let mcpData = null, mcpScope = "", mcpBusy = false, mcpSeq = 0, mcpMsg = null, mcpDraft = null, mcpAddDraft = null, mcpLoadFailed = false, mcpFailCode = "";
+const { mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody, mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, mcpToolBadge, mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact } = window.PiaynLib;
+let mcpData = null, mcpScope = "", mcpBusy = false, mcpSeq = 0, mcpMsg = null, mcpDraft = null, mcpAddDraft = null, mcpLoadFailed = false, mcpFailCode = "", mcpFailParams = null;
 /** Cards whose "⋯" part is open, the <details> open (`<id>:tools`, `<id>:log`), tools whose diff shows (`<id>:<tool>`). */
 const mcpOpen = new Set(), mcpDetails = new Set(), mcpDiffs = new Set();
 /** Logs fetched for open log <details>: id -> {stderr, install} | "loading" | "failed". */
 const mcpLogs = new Map();
+/** (Stage 3.7r) The newest log request per server: an older answer that lands later is dropped. */
+const mcpLogSeq = new Map();
 /** The open listbox: {button, pop, wrap, key} or null. */
 let mcpLb = null;
 /** The control that had the focus when a render found it disabled (a change in flight): the next render puts it back. */
@@ -105,6 +107,7 @@ function mcpListboxOpen({ key, wrap, button, options, value, onPick }) {
     r.dataset.value = o.value;
     r.append(icon(o.icon || "globe"), el("span", "smc-option-label", o.label));
     if (o.hint) r.appendChild(el("span", "smc-option-hint", o.hint));
+    r.title = o.hint ? `${o.label} · ${o.hint}` : o.label; // (Stage 3.7r: the whole name and path, when a row cuts them)
     r.appendChild(icon("check", "smc-option-check"));
     parent.appendChild(r);
   }
@@ -178,7 +181,7 @@ function mcpCheck(key, labelText, hintText, checked, onChange, disabled) {
   return lab;
 }
 /** A text input in the app's .input look; `secret`: a password field with a show / hide button; `lead`: an icon inside. */
-function mcpInput({ key, value, oninput, placeholder, secret, mono, lead, label, warn, disabled, type }) {
+function mcpInput({ key, value, oninput, placeholder, secret, mono, lead, label, warn, disabled, type, min, max, invalid }) {
   const box = el("div", `smc-input${mono ? " smc-mono" : ""}${warn ? " smc-input-warn" : ""}`);
   if (lead) box.appendChild(icon(lead, "smc-input-icon"));
   const inp = el("input", "smc-input-field");
@@ -192,6 +195,10 @@ function mcpInput({ key, value, oninput, placeholder, secret, mono, lead, label,
   inp.setAttribute("autocapitalize", "off");
   if (placeholder) inp.placeholder = placeholder;
   if (label) inp.setAttribute("aria-label", label);
+  // (Stage 3.7r) a number's range (the limits), and a field the last save refused
+  if (min !== undefined) inp.min = String(min);
+  if (max !== undefined) { inp.max = String(max); inp.step = "1"; }
+  if (invalid) inp.setAttribute("aria-invalid", "true");
   inp.disabled = !!disabled || mcpBusy;
   inp.oninput = () => oninput(inp.value);
   box.appendChild(inp);
@@ -274,7 +281,7 @@ function renderMcp() {
   if (!off.hidden) {
     const go = el("button", "link-btn", t("mcp.offGo"));
     go.type = "button";
-    go.onclick = () => openSettings("extensions");
+    go.onclick = () => openExtension("mcp"); // (Stage 3.7r: the Extensions tab scrolled to the MCP card, its switch focused)
     off.replaceChildren(el("span", "", t("mcp.off")), go);
   }
   $("smc-unsafe").hidden = !(d && d.unsafe);
@@ -321,6 +328,7 @@ function mcpSetScope(pid) {
   if (mcpAddDraft && !mcpAddDraft.dirty) mcpAddDraft.scope = pid;
   mcpData = null;
   mcpDraft = null;
+  setMcpMsg(null); // (Stage 3.7r) a line about the other view's servers does not stay
   renderMcp();
   void mcpFetch();
 }
@@ -364,8 +372,9 @@ function mcpRenderList(pid) {
 function mcpGlobalRow(s, pid) {
   const row = el("div", "smc-grow");
   row.dataset.mcpId = s.id;
-  // shadowed by this project's server of the same name, also while the mcp switch is off (the route then says switch-off)
-  const by = s.effective === "shadowed" ? null : mcpData.servers.find((x) => x.scope === "project" && x.projectId === pid && x.name === s.name);
+  // shadowed by this project's server of the same name that is on (an off one hides nothing: config.ts effectiveServers,
+  // Stage 3.7r), also while the mcp switch is off (the route then says switch-off)
+  const by = s.effective === "shadowed" ? null : mcpData.servers.find((x) => x.scope === "project" && x.projectId === pid && x.enabled && x.name === s.name);
   const eff = by ? "shadowed" : s.effective || "on";
   row.dataset.effective = eff;
   row.append(el("span", "smc-grow-name", s.name), mcpPill(mcpTransportText(s)));
@@ -460,6 +469,11 @@ function mcpCardHint(s, st, inst) {
   if (st.id === "needs_value") return t("mcp.hint.needsValue");
   if (st.id === "needs_install") return t("mcp.hint.install");
   if (st.id === "install_failed" && s.install.error) return mcpClip(s.install.error, 300);
+  // (Stage 3.7r) never listed: no session has its tools until [Test] (one of this project's shadowing a global server: none of that name)
+  if (st.id === "not_listed") {
+    const shadows = s.scope === "project" && mcpData && Array.isArray(mcpData.effective) && mcpData.effective.some((e) => e.id === s.id && e.shadows);
+    return t(shadows ? "mcp.hint.shadowsEmpty" : "mcp.hint.notListed");
+  }
   // the server's own sentence only from a public remote server (design §6.2-9; a host process's text stays in the log)
   if ((st.id === "error" || st.id === "closed") && inst && inst.error && inst.error.text && s.http && s.http.net === "public") return mcpClip(inst.error.text, 300);
   return "";
@@ -474,11 +488,16 @@ function mcpActions(s, inst, st) {
     (v) => mcpChange(`/api/mcp/${id}/enable`, "POST", { on: v }, () => t(v ? "mcp.turnedOn" : "mcp.turnedOff", { name: s.name }))));
   row.appendChild(el("span", "smc-spacer"));
   const running = inst && (inst.state === "ready" || inst.state === "starting");
+  const pkg = s.launch && s.launch.kind !== "command";
   if (!needs && s.enabled && mcpData.enabled) {
-    if (st.id === "needs_install" && s.launch && s.launch.kind !== "command") row.appendChild(mcpBtn(`install:${s.id}`, t("mcp.install"), "btn-primary", () => mcpInstall(s)));
-    else {
+    if (st.id === "needs_install" && pkg) row.appendChild(mcpBtn(`install:${s.id}`, t("mcp.install"), "btn-primary", () => mcpInstall(s)));
+    // (Stage 3.7r) an install that failed is tried again as it is (the same approval: the route takes the same seq); a
+    // test or start would only answer "not installed"
+    else if (st.id === "install_failed" && pkg && s.status.config === "needs_install") row.appendChild(mcpBtn(`install:${s.id}`, t("mcp.installRetry"), "btn-primary", () => mcpInstall(s)));
+    else if (st.id !== "installing") {
       row.appendChild(mcpBtn(`test:${s.id}`, t("mcp.test"), "btn-outline", () => mcpTest(s)));
-      if (s.transport === "stdio") row.appendChild(running ? mcpBtn(`stop:${s.id}`, t("mcp.stop"), "btn-outline", () => mcpRun(s, "stop")) : mcpBtn(`start:${s.id}`, t("mcp.start"), "btn-outline", () => mcpRun(s, "start")));
+      // (Stage 3.7r) HTTP too: start connects, stop closes the session (the routes take any transport)
+      row.appendChild(running ? mcpBtn(`stop:${s.id}`, t("mcp.stop"), "btn-outline", () => mcpRun(s, "stop")) : mcpBtn(`start:${s.id}`, t("mcp.start"), "btn-outline", () => mcpRun(s, "start")));
     }
   }
   // (npm and PyPI: their registries answer a newest version; docker has no lookup — the same tag again is "Reinstall" in ⋯)
@@ -539,7 +558,7 @@ function mcpDetail(s, inst) {
   box.appendChild(mcpLogDetails(s));
   const foot = el("div", "smc-actions smc-foot");
   foot.appendChild(el("span", "smc-spacer"));
-  if (s.transport === "stdio" && inst && inst.state === "ready") foot.appendChild(mcpBtn(`restart:${s.id}`, t("mcp.restart"), "btn-outline", () => mcpRun(s, "restart")));
+  if (inst && inst.state === "ready") foot.appendChild(mcpBtn(`restart:${s.id}`, t("mcp.restart"), "btn-outline", () => mcpRun(s, "restart")));
   foot.appendChild(mcpBtn(`delete:${s.id}`, t("mcp.delete"), "btn-ghost smc-danger", () => mcpDelete(s)));
   box.appendChild(foot);
   return box;
@@ -551,7 +570,7 @@ function mcpDetailsBox(key, summary, onOpen) {
   d.appendChild(el("summary", "smc-summary", summary));
   d.addEventListener("toggle", () => {
     if (d.open === mcpDetails.has(key)) return;
-    if (d.open) { mcpDetails.add(key); if (onOpen) onOpen(); } else mcpDetails.delete(key);
+    if (d.open) { mcpDetails.add(key); if (onOpen) onOpen(); } else { mcpDetails.delete(key); if (key.endsWith(":log")) mcpLogs.delete(key.slice(0, -4)); }
   });
   return d;
 }
@@ -644,14 +663,33 @@ function mcpLogDetails(s) {
   d.appendChild(body);
   return d;
 }
-async function mcpLoadLog(s) {
-  mcpLogs.set(s.id, "loading");
+/**
+ * GET a server's log. `quiet` (Stage 3.7r: an open log box loaded again after a change, an install's end, a reload):
+ * the text shown stays until the answer comes; an answer older than the newest request is dropped.
+ */
+async function mcpLoadLog(s, quiet) {
+  const seq = (mcpLogSeq.get(s.id) || 0) + 1;
+  mcpLogSeq.set(s.id, seq);
+  const had = mcpLogs.get(s.id);
+  if (!quiet || !had || typeof had !== "object") mcpLogs.set(s.id, "loading");
   const pid = mcpScopeNow();
+  let got;
   try {
     const r = await api(`/api/mcp/${encodeURIComponent(s.id)}/log${pid ? `?project=${encodeURIComponent(pid)}` : ""}`);
-    mcpLogs.set(s.id, mcpStderrLines(r));
-  } catch { mcpLogs.set(s.id, "failed"); }
+    got = mcpStderrLines(r);
+  } catch { got = quiet && had && typeof had === "object" ? had : "failed"; }
+  if (mcpLogSeq.get(s.id) !== seq) return;
+  mcpLogs.set(s.id, got);
   if (mcpShown()) renderMcp();
+}
+/** (Stage 3.7r) Every open log box loaded again (quietly): its install output and stderr follow the server's. */
+function mcpReloadOpenLogs(ids) {
+  if (!mcpData) return;
+  for (const key of mcpDetails) {
+    if (!key.endsWith(":log")) continue;
+    const s = mcpData.servers.find((x) => `${x.id}:log` === key);
+    if (s && (!ids || ids.includes(s.id))) void mcpLoadLog(s, true);
+  }
 }
 
 // ---- the edit form (one card at a time; mcpDraft keeps what is typed)
@@ -707,7 +745,10 @@ function mcpEditForm(s) {
   const lim = mcpDetailsBox(`${s.id}:limits`, t("mcp.limits"));
   const lg = el("div", "smc-grid smc-limits");
   for (const k of ["startSec", "callSec", "callMaxMin", "idleMin", "outputKiB"]) {
-    lg.appendChild(mcpField(t(`mcp.lim.${k}`), mcpInput({ key: `e:lim:${k}`, value: String(d.limits[k]), type: "number", oninput: (v) => { d.limits[k] = v; } })));
+    // (Stage 3.7r) the range on the input, and a value the save refused said under its own field (not only at the tab's top)
+    const r = MCP_LIMIT_RANGES[k], bad = d.limitErr && d.limitErr.field === k;
+    lg.appendChild(mcpField(t(`mcp.lim.${k}`), mcpInput({ key: `e:lim:${k}`, value: String(d.limits[k]), type: "number", min: r.min, max: r.max, invalid: bad, warn: bad, oninput: (v) => { d.limits[k] = v; } }),
+      bad ? mcpLimitText(d.limitErr) : "", bad ? "error" : ""));
   }
   lim.appendChild(lg);
   form.appendChild(lim);
@@ -722,6 +763,8 @@ function mcpEditForm(s) {
   form.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.target && e.target.tagName === "INPUT" && e.target.type !== "checkbox") { e.preventDefault(); if (!mcpBusy) void mcpSaveEdit(s); } });
   return form;
 }
+/** err.mcp_bad_limits with the field's own label (the server's params name the key). */
+const mcpLimitText = (e) => t("err.mcp_bad_limits", { field: t(`mcp.lim.${e.field}`), min: e.min, max: e.max });
 /** The draft's notes that change while typing (no render: the caret stays): a new approval needed. */
 function mcpEditNotes(s) {
   const n = $("smc-reapprove");
@@ -747,7 +790,12 @@ function mcpEnvRows(d, s) {
 function mcpHeaderRows(d, s) {
   const box = el("div", "smc-rows");
   if (d.bearer) {
-    box.appendChild(mcpField(t("mcp.bearer"), mcpInput({ key: "e:bearer", value: d.bearer.value, secret: true, disabled: d.bearer.clear, placeholder: d.bearer.clear ? t("mcp.secretCleared") : d.bearer.set ? t("mcp.secretKeep") : t("mcp.secretNeeded"), warn: !d.bearer.set && !d.bearer.value, oninput: (v) => { d.bearer.value = v; } })));
+    // (Stage 3.7r) every http server: one without a bearer takes one here (optional; typing one turns bearer auth on),
+    // one with it can clear it (auth none)
+    const b = d.bearer;
+    const field = mcpField(t("mcp.bearer"), mcpInput({ key: "e:bearer", value: b.value, secret: true, disabled: b.clear, placeholder: b.clear ? t("mcp.secretCleared") : !b.had ? t("mcp.optional") : b.set ? t("mcp.secretKeep") : t("mcp.secretNeeded"), warn: b.had && !b.clear && !b.set && !b.value, oninput: (v) => { b.value = v; } }));
+    if (b.had) field.appendChild(mcpBtn("e:bearer:clear", t(b.clear ? "mcp.secretKeepBtn" : "mcp.secretClear"), "btn-ghost", () => { b.clear = !b.clear; b.value = ""; renderMcp(); }));
+    box.appendChild(field);
   }
   box.appendChild(el("span", "field-label", t("mcp.headers")));
   d.headers.forEach((h, i) => {
@@ -761,15 +809,31 @@ function mcpHeaderRows(d, s) {
   void s;
   return box;
 }
+/** A refused limit: the limits box open, the field marked and focused, the tab's line in the field's words. */
+function mcpLimitShow(s, d) {
+  const e = d.limitErr;
+  mcpDetails.add(`${s.id}:limits`);
+  setMcpMsg(() => mcpLimitText(e), "error");
+  renderMcp();
+  const n = $("st-mcp").querySelector(`[data-smc-key="e:lim:${d.limitErr.field}"]`);
+  if (n) { n.focus(); if (n.scrollIntoView) n.scrollIntoView({ block: "nearest" }); }
+}
 /** Save: only what changed (nothing: the form closes); the secrets typed leave the draft with it. */
 async function mcpSaveEdit(s) {
   if (!mcpDraft || mcpDraft.id !== s.id) return;
-  const body = mcpDraftBody(mcpDraft, s);
+  const d = mcpDraft;
+  // (Stage 3.7r) a limit out of its range: said under that field (its <details> opened, the field focused), nothing sent
+  d.limitErr = null;
+  for (const k of Object.keys(MCP_LIMIT_RANGES)) { const e = mcpLimitError(k, d.limits[k]); if (e) { d.limitErr = e; break; } }
+  if (d.limitErr) { mcpLimitShow(s, d); return; }
+  const body = mcpDraftBody(d, s);
   if (Object.keys(body).length === 1) { mcpCancelEdit(); return; }
   if (body.name !== undefined && !body.name) { setMcpMsg(() => t("err.mcp_bad_name", { max: 20 }), "error"); return; }
   const r = await mcpChange(`/api/mcp/${encodeURIComponent(s.id)}`, "POST", body, () => t("mcp.saved", { name: body.name || s.name }), { keepDraft: true });
   if (!r) {
     if (mcpFailCode === "no_such_mcp") { mcpDraft = null; void mcpFetch(); }
+    // (the server refused a limit: under its field too)
+    else if (mcpFailCode === "mcp_bad_limits" && mcpDraft === d && mcpFailParams && MCP_LIMIT_RANGES[mcpFailParams.field]) { d.limitErr = { field: mcpFailParams.field, min: mcpFailParams.min, max: mcpFailParams.max }; mcpLimitShow(s, d); }
     return;
   }
   mcpDraft = null;
@@ -789,6 +853,7 @@ function mcpAddOpen() {
 }
 function mcpAddClose() {
   mcpAddDraft = null;
+  setMcpMsg(null); // (Stage 3.7r) the parse's "found N servers" (or its error) goes with the card it was about
   renderMcp();
   $("smc-add-btn").focus();
 }
@@ -864,7 +929,9 @@ async function mcpAddParse() {
       return { pick: !(c.issues || []).length, name: String(c.name || ""), version: c.launch && c.launch.version ? c.launch.version : "", env: { ...m.env }, headers: { ...m.headers }, bearer: m.bearer || "", unattended: false, allowInstallScripts: false, allowBuild: false };
     }),
   };
-  setMcpMsg(() => t("mcp.parsedN", { count: cands.length }), "ok");
+  // (Stage 3.7r) nothing that can be added: a warning, not a green "found" (the issues are under each candidate)
+  const blocked = cands.length && cands.every((c) => (c.issues || []).length);
+  setMcpMsg(() => t(blocked ? "mcp.parsedBlocked" : "mcp.parsedN", { count: cands.length }), blocked ? "warn" : "ok");
   renderMcp();
   const n = $("st-mcp").querySelector('[data-smc-key="a:0:name"]');
   if (n) n.focus();
@@ -889,7 +956,12 @@ function mcpCandidate(a, c, i) {
   if (c.launch) head.appendChild(mcpPill(t(MCP_KIND_KEYS[c.launch.kind] || "mcp.kind.command")));
   block.appendChild(head);
   const grid = el("div", "smc-grid");
-  grid.appendChild(mcpField(t("mcp.name"), mcpInput({ key: `a:${i}:name`, value: p.name, oninput: (v) => { p.name = v; } }), t("mcp.nameHint", { name: (p.name || c.name).replace(/-/g, "_") })));
+  // (Stage 3.7r) the name's hint follows what is typed (no render: the caret stays): the tools' prefix, or that a server
+  // here has that name already (the import then creates it under the name typed — values[<name>].name)
+  const nameNote = () => { const n = (p.name.trim() || c.name); return mcpNameTaken(n, a.scope) ? [t("mcp.nameTaken"), "warn"] : [t("mcp.nameHint", { name: n.replace(/-/g, "_") }), ""]; };
+  const [nt, nk] = nameNote();
+  const nameF = mcpField(t("mcp.name"), mcpInput({ key: `a:${i}:name`, value: p.name, warn: nk === "warn", oninput: (v) => { p.name = v; mcpLiveHint(nameF, nameNote()); } }), nt, nk);
+  grid.appendChild(nameF);
   if (a.parsed.cands.length === 1) grid.appendChild(mcpAddScopeField(a));
   if (c.launch) {
     const what = c.launch.kind === "docker" ? c.launch.image : c.launch.kind === "command" ? c.launch.display : c.launch.package;
@@ -897,7 +969,16 @@ function mcpCandidate(a, c, i) {
     ro.append(icon(c.launch.kind === "docker" ? "box" : c.launch.kind === "command" ? "terminal" : "box", "smc-input-icon"), el("code", "smc-ro-text", what || ""));
     grid.appendChild(mcpField(t(c.launch.kind === "command" ? "mcp.line" : "mcp.package"), ro));
     if (c.launch.kind === "npm" || c.launch.kind === "pypi") {
-      grid.appendChild(mcpField(t("mcp.version"), mcpInput({ key: `a:${i}:version`, value: p.version, mono: true, warn: c.versionNeeded && !p.version, placeholder: "1.2.3", oninput: (v) => { p.version = v; } }), t(c.versionNeeded ? "mcp.versionNeeded" : "mcp.versionHint"), c.versionNeeded ? "warn" : ""));
+      // (Stage 3.7r) the warning follows the typed version (exact: gone), and [Find latest version] fills it from the
+      // registry (one GET, as [Check for updates]); the confirm dialog still shows the version that is approved
+      const kind = c.launch.kind;
+      const verNote = () => (mcpVersionExact(kind, p.version) ? [t("mcp.versionHint"), ""] : [t("mcp.versionNeeded"), "warn"]);
+      const [vt, vk] = verNote();
+      const row = el("div", "smc-inline");
+      row.append(mcpInput({ key: `a:${i}:version`, value: p.version, mono: true, warn: vk === "warn", placeholder: "1.2.3", label: t("mcp.version"), oninput: (v) => { p.version = v; mcpLiveHint(verF, verNote()); } }),
+        mcpBtn(`a:${i}:latest`, t("mcp.findLatest"), "btn-ghost", () => mcpFindLatest(a, c, i), { icon: "search" }));
+      const verF = mcpField(t("mcp.version"), row, vt, vk);
+      grid.appendChild(verF);
     }
   } else if (c.origin) {
     const ro = el("div", "smc-input smc-readonly smc-mono");
@@ -926,6 +1007,30 @@ function mcpCandidate(a, c, i) {
   if (c.transport === "stdio") block.appendChild(el("p", "field-hint smc-cand-note", t("mcp.hostNote")));
   return block;
 }
+/** (Stage 3.7r) Whether a server in `pid`'s scope ("": global) has `name` (the list this tab holds; unknown: no). */
+function mcpNameTaken(name, pid) {
+  const scope = pid && projects.some((p) => p.id === pid) ? pid : "";
+  return !!(mcpData && mcpData.servers.some((s) => s.name === name && (scope ? s.scope === "project" && s.projectId === scope : s.scope === "global")));
+}
+/** A field's hint and warning border set in place while typing ([text, kind]): no render, so the caret stays. */
+function mcpLiveHint(field, [text, kind]) {
+  const kids = field.childNodes || [];
+  const hint = [...kids].find((n) => n.nodeName === "P" && /\bfield-hint\b/.test(n.className || ""));
+  if (hint) { hint.textContent = text; hint.className = `field-hint${kind ? ` smc-hint-${kind}` : ""}`; }
+  const box = [...kids].map((n) => (/\bsmc-input\b/.test(n.className || "") ? n : [...(n.childNodes || [])].find((x) => /\bsmc-input\b/.test(x.className || "")))).find(Boolean);
+  if (box) box.className = `${box.className.replace(/\s*\bsmc-input-warn\b/g, "")}${kind === "warn" ? " smc-input-warn" : ""}`;
+}
+/** [Find latest version] (Stage 3.7r): POST /api/mcp/latest {kind, package}, the exact version into the field. */
+async function mcpFindLatest(a, c, i) {
+  const p = a.parsed && a.parsed.picks[i];
+  if (!p || !c.launch || !c.launch.package) return;
+  const r = await mcpChange("/api/mcp/latest", "POST", { kind: c.launch.kind, package: c.launch.package }, null, { noReload: true, keepDraft: true });
+  if (!r || mcpAddDraft !== a || typeof r.latest !== "string") return;
+  p.version = r.latest;
+  a.dirty = true;
+  setMcpMsg(() => t("mcp.latestFilled", { version: r.latest }), "ok");
+  renderMcp();
+}
 function mcpAddDirect(a) {
   const x = a.direct;
   const box = el("div", "smc-result");
@@ -934,7 +1039,11 @@ function mcpAddDirect(a) {
   grid.appendChild(mcpAddScopeField(a));
   grid.appendChild(mcpField(t("mcp.name"), mcpInput({ key: "a:d:name", value: x.name, placeholder: "github", oninput: (v) => { x.name = v; a.dirty = true; mcpAddCan(); } }), t("mcp.nameRule")));
   if (x.transport === "stdio") {
-    grid.appendChild(mcpWide(mcpField(t("mcp.line"), mcpInput({ key: "a:d:line", value: x.line, mono: true, lead: "terminal", placeholder: "npx -y @scope/server@1.2.3", oninput: (v) => { x.line = v; a.dirty = true; mcpAddCan(); } }), t("mcp.lineExact"))));
+    // (Stage 3.7r) a refused line is said under it (and the field marked), where the person looks; typing clears it
+    const lineErr = x.err ? requestErrorText(x.err.code, x.err.code, x.err.params) : "";
+    const lineF = mcpWide(mcpField(t("mcp.line"), mcpInput({ key: "a:d:line", value: x.line, mono: true, lead: "terminal", placeholder: "npx -y @scope/server@1.2.3", warn: !!x.err, invalid: !!x.err,
+      oninput: (v) => { x.line = v; a.dirty = true; mcpAddCan(); if (x.err) { x.err = null; mcpLiveHint(lineF, [t("mcp.lineExact"), ""]); const n = lineF.querySelector && lineF.querySelector("input"); if (n) n.removeAttribute("aria-invalid"); } } }), lineErr || t("mcp.lineExact"), lineErr ? "error" : ""));
+    grid.appendChild(lineF);
   } else {
     grid.appendChild(mcpWide(mcpField(t("mcp.url"), mcpInput({ key: "a:d:url", value: x.url, mono: true, lead: "globe", placeholder: "https://example.com/mcp", oninput: (v) => { x.url = v; a.dirty = true; mcpAddCan(); } }), t("mcp.urlSecret"))));
     grid.appendChild(mcpField(t("mcp.bearer"), mcpInput({ key: "a:d:bearer", value: x.bearer, secret: true, lead: "key", placeholder: t("mcp.optional"), oninput: (v) => { x.bearer = v; a.dirty = true; } })));
@@ -979,8 +1088,19 @@ async function mcpAddSubmit() {
     } else {
       body.http = { url: x.url.trim(), auth: x.bearer ? "bearer" : "none", ...(x.bearer ? { bearer: x.bearer } : {}), headers: x.headers.filter((h) => h.name.trim()).map((h) => (h.value ? { name: h.name.trim(), value: h.value } : { name: h.name.trim() })) };
     }
-    const r = await mcpChange("/api/mcp", "POST", body, () => t("mcp.added", { name: body.name }), { keepDraft: true, noReload: true });
-    if (!r) return;
+    // (Stage 3.7r) "needs approval" only when the server says so (a public https server needs none)
+    const LINE_CODES = ["mcp_version_needed", "mcp_unpinnable", "mcp_shell_syntax", "mcp_bad_command", "mcp_bad_args", "mcp_secret_in_args"];
+    const r = await mcpChange("/api/mcp", "POST", body, (res) => t(res && res.server && res.server.approval && res.server.approval.state === "not_needed" ? "mcp.addedOff" : "mcp.added", { name: body.name }),
+      { keepDraft: true, noReload: true, inline: x.transport === "stdio" });
+    if (!r) {
+      if (x.transport === "stdio" && LINE_CODES.includes(mcpFailCode)) {
+        x.err = { code: mcpFailCode, params: mcpFailParams || {} };
+        renderMcp();
+        const n = $("st-mcp").querySelector('[data-smc-key="a:d:line"]');
+        if (n) { n.focus(); if (n.scrollIntoView) n.scrollIntoView({ block: "nearest" }); }
+      } else { const m = $("smc-msg"); if (m.scrollIntoView) m.scrollIntoView({ block: "nearest" }); }
+      return;
+    }
     mcpAddDraft = null;
     await mcpReloadFocus(r.server && r.server.id);
     return;
@@ -993,6 +1113,9 @@ async function mcpAddSubmit() {
     if (!p.pick || (c.issues && c.issues.length)) return;
     pick.push(c.name);
     const v = {};
+    // (Stage 3.7r) the name typed goes with the create (values[<text's name>].name): a text name taken here is no refusal
+    const name = p.name.trim() || c.name;
+    if (name !== c.name) v.name = name;
     const env = Object.fromEntries(Object.entries(p.env).filter(([, x]) => x));
     if (Object.keys(env).length) v.env = env;
     const headers = Object.fromEntries(Object.entries(p.headers).filter(([, x]) => x));
@@ -1001,25 +1124,27 @@ async function mcpAddSubmit() {
     if (p.version && c.launch && (c.launch.kind === "npm" || c.launch.kind === "pypi")) v.version = p.version.trim();
     values[c.name] = v;
     const fix = {};
-    if (p.name.trim() && p.name.trim() !== c.name) fix.name = p.name.trim();
     if (p.unattended) fix.unattended = true;
     if (p.allowInstallScripts || p.allowBuild) fix.stdio = { ...(p.allowInstallScripts ? { allowInstallScripts: true } : {}), ...(p.allowBuild ? { allowBuild: true } : {}) };
-    after.push([c.name, fix]);
+    after.push([name, fix]);
   });
   const r = await mcpChange("/api/mcp/import", "POST", { text: parsed.text, ...where, apply: true, pick, values }, null, { keepDraft: true, noReload: true });
   if (!r) return;
   const created = Array.isArray(r.created) ? r.created : [];
   const skipped = Array.isArray(r.skipped) ? r.skipped : [];
-  // the name, unattended and opt-ins the form changed: an edit of each created server (import keeps the text's own)
-  let firstId = created[0] && created[0].id;
+  // the unattended switch and opt-ins the form changed: an edit of each created server (by its name, the one typed);
+  // a failed one leaves its error line, and the list still loads with the new servers
+  let firstId = created[0] && created[0].id, editFailed = false;
   for (const [name, fix] of after) {
     const s = created.find((x) => x && x.name === name);
     if (!s || !Object.keys(fix).length) continue;
     const e = await mcpChange(`/api/mcp/${encodeURIComponent(s.id)}`, "POST", { rev: s.rev, ...fix }, null, { keepDraft: true, noReload: true });
-    if (!e) return;
+    if (!e) editFailed = true;
   }
   mcpAddDraft = skipped.length && !created.length ? a : null;
-  setMcpMsg(skipped.length ? () => t("mcp.addedSkipped", { count: created.length, skipped: skipped.map((x) => `${x.name}: ${requestErrorText(x.code, x.code, x.params)}`).join("; ") }) : () => t("mcp.addedN", { count: created.length }), skipped.length ? "warn" : "ok");
+  // (Stage 3.7r) "needs approval" only when one of them does (a public https server needs none)
+  const needAp = created.filter((x) => x && x.approval && x.approval.state !== "not_needed").length;
+  if (!editFailed) setMcpMsg(skipped.length ? () => t("mcp.addedSkipped", { count: created.length, skipped: skipped.map((x) => `${x.name}: ${requestErrorText(x.code, x.code, x.params)}`).join("; ") }) : () => t(needAp || !created.length ? "mcp.addedN" : "mcp.addedNOff", { count: created.length }), skipped.length ? "warn" : "ok");
   await mcpReloadFocus(firstId);
 }
 /** After an add: the list again, the new server's first button focused. */
@@ -1032,8 +1157,9 @@ async function mcpReloadFocus(id) {
 
 // ---- requests
 /**
- * One change, then the list again. `done`: the line it leaves (null: none). Returns the answer (undefined: it failed;
- * mcpFailCode says why). opts.keepDraft: an open edit's draft stays (the caller decides); opts.noReload: no GET after.
+ * One change, then the list again. `done(answer)`: the line it leaves (null: none). Returns the answer (undefined: it
+ * failed; mcpFailCode and mcpFailParams say why). opts.keepDraft: an open edit's draft stays (the caller decides);
+ * opts.noReload: no GET after; opts.inline: a refusal is shown by the caller next to its field (no scroll to the line).
  */
 async function mcpChange(path, method, body, done, opts = {}) {
   mcpBusy = true;
@@ -1041,13 +1167,17 @@ async function mcpChange(path, method, body, done, opts = {}) {
   renderMcp();
   let r;
   mcpFailCode = "";
+  mcpFailParams = null;
+  let failed = false;
   try {
     r = await api(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
-    if (done) setMcpMsg(done, "ok");
+    const answer = r;
+    if (done) setMcpMsg(() => done(answer), "ok"); // (Stage 3.7r: `done` may read the answer)
   } catch (err) {
     r = undefined;
     mcpFailCode = err.code || "";
-    if (!(err.message === "unauthorized" && !err.code)) setMcpMsg(mcpFailed(err), "error");
+    mcpFailParams = err.params && typeof err.params === "object" ? err.params : null;
+    if (!(err.message === "unauthorized" && !err.code)) { setMcpMsg(mcpFailed(err), "error"); failed = !opts.inline; }
   }
   mcpBusy = false;
   // a change to the server being edited (from its ⋯ part, another tab's delete) ends that edit; others keep it
@@ -1055,6 +1185,10 @@ async function mcpChange(path, method, body, done, opts = {}) {
   if (r !== undefined && !opts.noReload) await mcpFetch();
   else renderMcp();
   if (r === undefined && mcpFailCode === "no_such_mcp" && !opts.noReload) void mcpFetch();
+  // (Stage 3.7r) the line at the tab's top may be out of view (a long form scrolled to its button): brought into view
+  // (opts.inline: the caller says it next to the field instead)
+  const m = $("smc-msg");
+  if (failed && m.scrollIntoView) m.scrollIntoView({ block: "nearest" });
   return r;
 }
 async function loadMcp() {
@@ -1076,6 +1210,7 @@ async function mcpFetch() {
     mcpData = null;
   }
   renderMcp();
+  mcpReloadOpenLogs(); // (Stage 3.7r) after a change, a test, an install or a reload: the open log boxes too
 }
 App.settingsPane("mcp", { load: loadMcp }); // (a catch-up on focus too: nothing while something is typed or in flight)
 /**
@@ -1192,8 +1327,11 @@ function onMcpEvent(ev) {
   const m = mcpMerge(mcpData, ev.data);
   if (m.reload) { if (mcpShown()) void loadMcp(); return; }
   if (m.view === mcpData) return;
+  // (Stage 3.7r) a server whose install or instance state changed: its open log box loads again (not on every event)
+  const sig = (s) => `${s.install.state}|${s.instances.map((i) => `${i.project}:${i.state}`).join(",")}`;
+  const moved = m.view.servers.filter((s) => { const was = mcpData.servers.find((x) => x.id === s.id); return !was || sig(was) !== sig(s); }).map((s) => s.id);
   mcpData = m.view;
-  if (mcpShown()) renderMcp();
+  if (mcpShown()) { renderMcp(); if (moved.length) mcpReloadOpenLogs(moved); }
 }
 App.onSse("mcp", onMcpEvent, { stream: "both", order: 77 }); // a server's config or state changed (Stage 3.7h)
 /** `event: extensions`: the "mcp" switch turned on or off: the banner and every status follow (a GET when the tab shows). */

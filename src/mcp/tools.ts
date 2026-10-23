@@ -596,8 +596,19 @@ export function createMcpTools(o: {
       const sc = raw?.structuredContent;
       let size = Infinity;
       try { size = isObj(sc) ? Buffer.byteLength(JSON.stringify(sc), "utf8") : Infinity; } catch {}
-      if (size > MCP_STRUCTURED_BYTES) return fail(`MCP server ${s.name} gave no structured result within ${MCP_STRUCTURED_BYTES / 1024 / 1024} MiB for ${tool}`, base);
-      out.structuredOutput = maskExecDeep(s.maskPatterns ? patternMaskDeep(sc) : sc);
+      if (size <= MCP_STRUCTURED_BYTES) out.structuredOutput = maskExecDeep(s.maskPatterns ? patternMaskDeep(sc) : sc);
+      else {
+        // (Stage 3.7r) none, or over the cap (a big wiki's {result} past 1 MiB): the model never reads structured output,
+        // so its call keeps the text (already cut to outputKiB; details.mcp.structuredDropped says why); a program's call
+        // (nested, which needs the declared shape) is an error naming the case, the cut text after it
+        const why = isObj(sc) && Number.isFinite(size) ? "too_large" : "missing";
+        const text = why === "too_large"
+          ? `MCP server ${s.name} gave a structured result of ${size} bytes for ${tool}, over the ${MCP_STRUCTURED_BYTES / 1024 / 1024} MiB limit`
+          : `MCP server ${s.name} gave no structured result for ${tool}`;
+        const details = { mcp: { ...r.details.mcp, structuredDropped: why } };
+        if (nested) return { output: [{ type: "text", text: `${text}; its text result:` }, ...r.output], isError: true, details };
+        out.details = details;
+      }
     }
     return out;
   }

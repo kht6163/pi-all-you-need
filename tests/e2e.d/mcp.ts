@@ -7,7 +7,9 @@
 // server off in this project and on again. An edit that changes the name with the secret field left empty keeps the
 // secret. Delete (confirmed) empties the list. At 390, 360 and 320 px the nine settings tabs' bar scrolls on its own
 // (Stage 3.7k), never the page, with the chosen tab whole and in view (the last one too) and icon tabs 40 px wide. The project
-// header's ⋯ > MCP opens the tab in that project's view. Every
+// header's ⋯ > MCP opens the tab in that project's view. Stage 3.7r: the off banner's link lands on the MCP card of
+// Settings > Extensions (on screen, its switch focused); the view listbox shows every name whole; the tool card's
+// "· host" keeps its space. Every
 // request from the page succeeds (refusals are tests/mcp-routes.test.ts's). It leaves no server and no switch changed.
 // Stage 3.7i (D142; §7.4 steps 2 and 3), with real runtimes: the "mcp" switch on (POST /api/extensions), a command
 // server running tests/fixtures/fake-mcp.ts on the host (made and approved over HTTP from the test process —
@@ -84,6 +86,12 @@ export default [
       await page.until(`!document.getElementById("settings").hidden`, "settings open");
       await page.eval(`document.getElementById("st-tab-mcp").click()`);
       await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && !document.getElementById("smc-off").hidden && !!document.querySelector("#smc-list .smc-empty")`, "the MCP tab: the switch-off banner, no server");
+      // (Stage 3.7r) the banner's link: Settings > Extensions with the MCP card on screen and its switch focused
+      await page.eval(`document.querySelector("#smc-off .link-btn").click()`);
+      await page.until(`location.hash === "#settings/extensions" && !!document.activeElement.closest && !!document.activeElement.closest('section[data-ext="mcp"]')`, "the Extensions tab, the MCP card's switch focused");
+      expect(await page.eval(`(() => { const r = document.querySelector('section[data-ext="mcp"]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`)).toBe(true);
+      await page.eval(`document.getElementById("st-tab-mcp").click()`);
+      await page.until(`location.hash === "#settings/mcp" && !document.getElementById("st-mcp").hidden && !!document.querySelector("#smc-list .smc-empty")`, "the MCP tab again");
       // add: paste, parse (the secret moves into its field), rename, add
       await page.eval(`document.getElementById("smc-add-btn").click()`);
       await page.until(`!!document.getElementById("smc-paste") && document.activeElement === document.getElementById("smc-paste")`, "the add card, the paste box focused");
@@ -122,6 +130,9 @@ export default [
       const pid = await page.eval<string>(`projects[0].id`);
       await page.eval(`${q('[data-smc-key="scope"]')}.click()`);
       await page.until(`!!document.querySelector(".smc-listbox") && document.activeElement.getAttribute("role") === "option" && document.activeElement.getAttribute("aria-selected") === "true"`, "the view listbox, the chosen view focused");
+      // (Stage 3.7r) every option's name whole (the folder's path gives way first), the popup within the window
+      expect(await page.eval(`(() => { const lb = document.querySelector(".smc-listbox"), r = lb.getBoundingClientRect();
+        return [[...lb.querySelectorAll(".smc-option-label")].every((l) => l.scrollWidth <= l.clientWidth), r.right <= innerWidth - 15, [...lb.querySelectorAll("[role=option]")].every((o) => !!o.title)]; })()`)).toEqual([true, true, true]);
       await page.key("ArrowDown", "ArrowDown", 40);
       expect(await page.eval(`document.activeElement.dataset.value`)).toBe(pid);
       await page.key("Enter", "Enter", 13);
@@ -251,6 +262,10 @@ export default [
           return [n.querySelector(".smc-tc").textContent, n.querySelector(".verb").textContent, n.querySelector(".ti use").getAttribute("href"),
             kids.indexOf(n.querySelector(".smc-tc")) === kids.indexOf(n.querySelector(".verb")) + 1, n.querySelector("pre.term").textContent.includes('tool="echo">\\ne2e\\n'),
             document.querySelectorAll("#log .smc-tc").length]; })()`)).toEqual([host, "echo", "#i-server", true, true, 1]);
+        // (Stage 3.7r) the "· host" tail keeps its leading space on screen (a flex item's line-start space was collapsed:
+        // "MCP · e2e· host"): the range over that space has a width
+        expect(await page.eval(`(() => { const b = (${tc}).querySelector(".smc-tc-b"), r = document.createRange(); r.setStart(b.firstChild, 0); r.setEnd(b.firstChild, 1);
+          return [b.firstChild.data.startsWith(" "), r.getBoundingClientRect().width > 1]; })()`)).toEqual([true, true]);
         // a phone: the card's summary keeps its width (the name gives way first, then the badge's "MCP · <server>" part,
         // never its "· host" part), its chevron on screen, no sideways page scroll — at 390 px, then at 360 px where the
         // 20-character server's badge has to give way

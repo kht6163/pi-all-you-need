@@ -11,6 +11,8 @@
 //   <dir>/fake-npm.log    one JSON line per call: {argv, cwd, env: the environment's NAMES (never values)}
 //   <dir>/fake-npm.fail   its text on stderr, exit 1 (the install fails)
 //   <dir>/fake-npm.slow   sleep that many milliseconds first (a long install)
+// Like npm 11 (Stage 3.7r), every call fails before anything else when NPM_CONFIG_USERCONFIG and NPM_CONFIG_GLOBALCONFIG
+// name the same file ("double-loading config ... as \"global\", previously loaded as \"user\"", exit 1).
 import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -21,6 +23,11 @@ const here = dir && existsSync(dir) ? dir : "";
 if (here) appendFileSync(join(here, "fake-npm.log"), `${JSON.stringify({ argv, cwd: process.cwd(), env: Object.keys(process.env).sort() })}\n`);
 const control = (name: string) => (here && existsSync(join(here, `fake-npm.${name}`)) ? readFileSync(join(here, `fake-npm.${name}`), "utf8") : undefined);
 
+const userrc = process.env.NPM_CONFIG_USERCONFIG, globalrc = process.env.NPM_CONFIG_GLOBALCONFIG;
+if (userrc && userrc === globalrc) {
+  console.error(`Exit prior to config file resolving\ncause\ndouble-loading config "${globalrc}" as "global", previously loaded as "user"`);
+  process.exit(1);
+}
 if (argv[0] === "--version") { console.log("10.0.0-fake"); process.exit(0); }
 if (argv[0] !== "install") { console.error(`fake-npm: unknown command ${argv[0]}`); process.exit(1); }
 const slow = Number(control("slow") ?? 0);

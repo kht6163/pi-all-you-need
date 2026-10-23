@@ -262,12 +262,30 @@ describe("auth off", () => {
     expect([r.status, r.j.created.map((x: any) => [x.name, x.enabled, x.approval.state]), r.j.skipped]).toEqual([200, [["one", false, "needed"], ["two", false, "needed"], ["alpha2", false, "needed"]], [{ name: "shared", code: "mcp_name_taken" }]]);
     expect(r.j.created[0].secrets.env).toEqual([{ name: "API_KEY", set: true, short: false }]);
     expect(r.j.created[2].secrets.bearer).toEqual({ name: "bearer", set: true, short: false });
+    // (Stage 3.7r) the preview's name: a text name already taken is created under the new one; a new name taken is skipped
+    // under that name (the text's own as `from`) and nothing is made
+    const before = (await c.get("/api/mcp")).j.servers.length;
+    const rn = await c.post("/api/mcp/import", { text, scope: "global", apply: true, pick: ["shared", "one"], values: { shared: { name: "shared-2" }, one: { name: "two", env: { API_KEY: SECRET } } } });
+    expect([rn.status, rn.j.created.map((x: any) => x.name), rn.j.skipped]).toEqual([200, ["shared-2"], [{ name: "two", from: "one", code: "mcp_name_taken" }]]);
+    expect((await c.get("/api/mcp")).j.servers.length).toBe(before + 1);
+    expect((await c.post("/api/mcp/import", { text, scope: "global", apply: true, pick: ["shared"], values: { shared: { name: "Bad Name" } } })).j.skipped).toEqual([{ name: "Bad Name", from: "shared", code: "mcp_bad_name", params: { max: 20 } }]);
+    expect((await fetch(`${srv.base}/api/mcp/${rn.j.created[0].id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
     expect((await c.post("/api/mcp/import", { text: "", apply: false })).j.code).toBe("mcp_import_empty");
     expect((await c.post("/api/mcp/import", { text: "npx a@1.0.0", scope: "project", projectId: "pnosuchproj" })).j.code).toBe("mcp_no_project");
     // a one-line create through stdio.line
     const l = await c.post("/api/mcp", { name: "liner", scope: "global", transport: "stdio", stdio: { line: `MODE=fast ${MCP_TEST_BUN} ${FAKE_MCP} --name liner` } });
     expect([l.status, l.j.server.launch.args, l.j.server.env]).toEqual([201, [FAKE_MCP, "--name", "liner"], [{ name: "MODE", value: "fast" }]]);
     expect((await c.post("/api/mcp", { name: "liner2", scope: "global", transport: "stdio", stdio: { line: "npx -y pkg" } })).j.code).toBe("mcp_version_needed");
+    // (Stage 3.7r) a pinned package takes the preview's version (typed or [Find latest version]); one not exact is refused
+    const pin = await c.post("/api/mcp/import", { text: "npx -y pkg-pin@0.0.40 --x", scope: "global", apply: true, pick: ["pkg-pin"], values: { "pkg-pin": { version: "0.0.41" } } });
+    expect(pin.j.created.map((x: any) => [x.name, x.launch.version])).toEqual([["pkg-pin", "0.0.41"]]);
+    expect((await c.post("/api/mcp/import", { text: "npx -y pkg-pin2@0.0.40", scope: "global", apply: true, pick: ["pkg-pin2"], values: { "pkg-pin2": { version: "latest" } } })).j.skipped).toEqual([{ name: "pkg-pin2", code: "mcp_version_needed" }]);
+    expect((await fetch(`${srv.base}/api/mcp/${pin.j.created[0].id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
+    // (Stage 3.7r) a structured launch that installs into another client is refused like its line (the edit too)
+    const inst = await c.post("/api/mcp", { name: "inst", scope: "global", transport: "stdio", stdio: { launch: { kind: "npm", package: "@smithery/cli", version: "1.0.0", args: ["install", "@upstash/context7-mcp", "--client", "claude"] } } });
+    expect([inst.status, inst.j.code]).toEqual([400, "mcp_bad_command"]);
+    const wrapped = await c.post(`/api/mcp/${l.j.server.id}`, { stdio: { launch: { kind: "command", command: "/usr/bin/env", args: ["claude", "mcp", "add", "x", "--", "npx", "-y", "foo@1.0.0"] } } });
+    expect([wrapped.status, wrapped.j.code]).toEqual([400, "mcp_bad_command"]);
   });
 
   test("front checks: no Origin 403, a form 415, a body over 256 KiB 413; unknown paths 404, wrong methods 405", async () => {

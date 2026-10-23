@@ -481,6 +481,16 @@ describe("the routes", () => {
     const ck = await c.post(`/api/mcp/${id}/check`, {});
     expect([ck.status, ck.j.latest]).toEqual([200, "0.0.2"]);
     expect((await view()).install.check).toMatchObject({ latest: "0.0.2", error: null });
+    // (Stage 3.7r) the add form's lookup of a package not saved yet: names only, the switch's gate, nothing stored
+    const latest = (b: Record<string, unknown>) => c.post("/api/mcp/latest", b).then((x) => [x.status, x.j.latest ?? x.j.code]);
+    expect(await latest({ kind: "npm", package: "@piayn-test/fake-mcp" })).toEqual([200, "0.0.2"]);
+    expect(await latest({ kind: "pypi", package: "fake-tool" })).toEqual([200, "1.2.0"]);
+    for (const b of [{ kind: "npm", package: "@piayn-test/fake-mcp@0.0.1" }, { kind: "pypi", package: "x==1.0" }, { kind: "docker", package: "x" }, { kind: "npm" }, { kind: "npm", package: "" }]) expect([b, await latest(b)]).toEqual([b, [400, "bad_mcp"]]);
+    for (const p of ["github:a/b", "pkg --x"]) expect(await latest({ kind: "npm", package: p })).toEqual([400, "mcp_unpinnable"]);
+    expect(await latest({ kind: "npm", package: "missing" })).toEqual([409, "mcp_http_error"]); // (as check answers it)
+    expect((await c.post("/api/extensions", { id: "mcp", on: false })).status).toBe(200);
+    expect(await latest({ kind: "npm", package: "@piayn-test/fake-mcp" })).toEqual([409, "mcp_off"]);
+    expect((await c.post("/api/extensions", { id: "mcp", on: true })).status).toBe(200);
     await c.post(`/api/mcp/${id}/update`, { version: "0.0.2" });
     expect((await view()).status.config).toBe("needs_approval");
     await approveForTest(srv.base, id);

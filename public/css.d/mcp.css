@@ -29,10 +29,12 @@
 .smc-select-value{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:550; }
 .smc-select-hint{ flex:none; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-muted); font-size:12px; }
 .smc-select-chev{ flex:none; width:16px; height:16px; color:var(--fg-muted); }
-.menu.smc-listbox{ position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:20; min-width:220px; max-height:min(360px, 60vh); overflow-y:auto; padding:6px; }
+/* (Stage 3.7r) the popup may be wider than its trigger (a project's name whole), within the screen's 16px gutters; in a
+   row the name comes first: the folder's path gives way long before it (it shrinks 100 times as fast) */
+.menu.smc-listbox{ position:absolute; top:calc(100% + 6px); left:0; z-index:20; width:max-content; min-width:max(100%, 220px); max-width:min(440px, calc(100vw - 32px)); max-height:min(360px, 60vh); overflow-y:auto; padding:6px; box-sizing:border-box; }
 .smc-lb-caption{ display:block; padding:4px 10px 2px; font-size:12px; color:var(--fg-subtle); }
-.smc-option-label{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.smc-option-hint{ flex:none; max-width:50%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--fg-muted); }
+.smc-option-label{ flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.smc-option-hint{ flex:0 100 auto; min-width:0; margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--fg-muted); }
 .smc-option-check{ color:var(--accent); visibility:hidden; }
 .smc-listbox [aria-selected=true]{ background:var(--accent-soft); }
 .smc-listbox [aria-selected=true] .smc-option-label{ font-weight:600; }
@@ -156,6 +158,12 @@
 .smc-field-wide{ grid-column:1 / -1; }
 .smc-field > .smc-seg{ align-self:flex-start; }
 .smc-hint-warn{ color:var(--warning); }
+.smc-hint-error{ color:var(--danger); }
+.smc-input:has(> [aria-invalid=true]){ border-color:var(--danger); }
+/* (Stage 3.7r) an input with a button beside it (the add preview's version and [Find latest version]) */
+.smc-inline{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.smc-inline > .smc-input{ flex:1 1 auto; }
+.smc-inline > .btn{ flex:none; white-space:nowrap; }
 .smc-rows{ display:flex; flex-direction:column; gap:var(--s-2); align-items:flex-start; }
 .smc-row{ display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.4fr) auto auto auto; gap:var(--s-2); align-items:center; width:100%; }
 .smc-limits{ grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); margin-top:var(--s-2); }
@@ -200,6 +208,7 @@
   .smc-check{ min-height:44px; }
   .smc-more{ width:44px; height:44px; }
   .smc-summary{ min-height:44px; box-sizing:border-box; padding:12px 0; line-height:20px; }
+  #st-mcp .smc-seg .seg-btn{ min-height:44px; } /* (Stage 3.7r: app.css's 40px below 900px is the settings tabs' own) */
 }
 
 /* a session's MCP tool card (Stage 3.7i, the ToolCard board): the badge after the server's own tool name, an 11px pill;
@@ -209,4 +218,5 @@
 .tool summary .smc-tc-verb{ flex:0 4 auto; min-width:3em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tool summary .smc-tc{ font-size:11px; flex:0 1 auto; min-width:0; display:inline-flex; align-items:baseline; overflow:hidden; white-space:nowrap; }
 .tool summary .smc-tc-a{ flex:0 1 auto; min-width:2.5em; overflow:hidden; text-overflow:ellipsis; }
-.tool summary .smc-tc-b{ flex:none; }
+/* (Stage 3.7r) its leading space kept: a flex item's text starts a line, where a collapsible space is dropped */
+.tool summary .smc-tc-b{ flex:none; white-space:pre; }

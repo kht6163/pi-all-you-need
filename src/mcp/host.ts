@@ -22,8 +22,11 @@ import { MCP_PROJECT_PLACEHOLDER, type McpServer, type McpWarning } from "./type
 
 /** The folders and files MCP keeps under $PIAYN_HOME (all 700 / 600; mcpPaths computes, ensureMcpDirs makes them). */
 export type McpPaths = {
-  /** $PIAYN_HOME/mcp: installs, caches, the managed npmrc. */
-  mcp: string; pkgs: string; npmCache: string; uvCache: string; python: string; npmrc: string;
+  /**
+   * $PIAYN_HOME/mcp: installs, caches, the managed npmrc (npm's user config) and npmrc-global (its global config: npm 11
+   * refuses one file loaded as both, "double-loading config", so they are two empty files — Stage 3.7r).
+   */
+  mcp: string; pkgs: string; npmCache: string; uvCache: string; python: string; npmrc: string; npmrcGlobal: string;
   /** data/run/mcp: the neutral working folders and the run records. */
   runMcp: string; cwds: string; runs: string;
   /** data/run/pgids: the sandbox's process-group files (the boot reap and the 60 s prune read MCP's too). */
@@ -34,7 +37,7 @@ export type McpPaths = {
 export function mcpPaths(p: { root: string; run: string; logs: string; pgids?: string }): McpPaths {
   const mcp = join(p.root, "mcp"), runMcp = join(p.run, "mcp");
   return {
-    mcp, pkgs: join(mcp, "pkgs"), npmCache: join(mcp, "cache", "npm"), uvCache: join(mcp, "cache", "uv"), python: join(mcp, "python"), npmrc: join(mcp, "npmrc"),
+    mcp, pkgs: join(mcp, "pkgs"), npmCache: join(mcp, "cache", "npm"), uvCache: join(mcp, "cache", "uv"), python: join(mcp, "python"), npmrc: join(mcp, "npmrc"), npmrcGlobal: join(mcp, "npmrc-global"),
     runMcp, cwds: join(runMcp, "cwd"), runs: join(runMcp, "runs"), pgids: p.pgids ?? join(p.run, "pgids"), logs: join(p.logs, "mcp"),
   };
 }
@@ -46,10 +49,13 @@ export const ownDir = (d: string) => {
   if (!own) throw refuse("mcp_spawn_failed", "an MCP folder of the server's own is not a folder (a link?)");
   try { chmodSync(d, 0o700); } catch {}
 };
-/** Makes the folders (700, never through a link) and the managed npmrc (an empty 600 file: no user ~/.npmrc registry or token). */
+/**
+ * Makes the folders (700, never through a link) and the managed npmrc files (empty 600 files: no user ~/.npmrc or global
+ * npmrc registry or token; the user and the global config are two files, Stage 3.7r).
+ */
 export function ensureMcpDirs(mp: McpPaths): void {
   for (const d of [mp.mcp, mp.pkgs, dirname(mp.npmCache), mp.npmCache, mp.uvCache, mp.python, mp.runMcp, mp.cwds, mp.runs, mp.pgids, mp.logs]) ownDir(d);
-  if (!existsSync(mp.npmrc)) writeFileSync(mp.npmrc, "", { mode: 0o600 });
+  for (const f of [mp.npmrc, mp.npmrcGlobal]) if (!existsSync(f)) writeFileSync(f, "", { mode: 0o600 });
 }
 /** The server's neutral working folder data/run/mcp/cwd/<id> (700, empty at first, a link refused; §3.6). */
 export function neutralCwd(mp: McpPaths, id: string): string {
@@ -124,7 +130,7 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
   env.PATH = [...new Set([...(o.pkgBin ?? []), ...runtimeDirs, ...searched])].join(delimiter);
   Object.assign(env, {
     NO_COLOR: "1", TERM: "dumb", NO_UPDATE_NOTIFIER: "1", NPM_CONFIG_UPDATE_NOTIFIER: "false",
-    NPM_CONFIG_USERCONFIG: o.mp.npmrc, NPM_CONFIG_GLOBALCONFIG: o.mp.npmrc, npm_config_cache: o.mp.npmCache,
+    NPM_CONFIG_USERCONFIG: o.mp.npmrc, NPM_CONFIG_GLOBALCONFIG: o.mp.npmrcGlobal, npm_config_cache: o.mp.npmCache,
     UV_NO_CONFIG: "1", UV_CACHE_DIR: o.mp.uvCache, UV_PYTHON_INSTALL_DIR: o.mp.python,
     PYTHONSAFEPATH: "1", PYTHONNOUSERSITE: "1", PYTHONUNBUFFERED: "1",
   });

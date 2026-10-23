@@ -124,6 +124,76 @@ describe("pasted text (src/mcp/import.ts)", () => {
     expect(JSON.stringify(previewOf(c))).not.toContain(SECRET);
   });
 
+  test("Stage 3.7r: an address alone, serverUrl / httpUrl, a `\"name\": {...}` fragment, other clients' install lines; default names from a host or a scope", () => {
+    const one = (t: string) => { const c = parseImport(t, "global"); expect(c.length).toBe(1); return c[0]!; };
+    const brief = (c: ReturnType<typeof one>) => [c.name, c.transport, c.issues.map((i) => i.code), c.url ?? null];
+    // a remote server's address alone: an HTTP candidate named from the host (generic leading labels skipped)
+    expect(brief(one("https://mcp.example.com/mcp"))).toEqual(["example", "http", [], "https://mcp.example.com/mcp"]);
+    expect(previewOf(one("  https://mcp.example.com/mcp?key=abc  "))).toMatchObject({ name: "example", transport: "http", origin: "https://mcp.example.com", issues: [] });
+    expect(JSON.stringify(previewOf(one("https://mcp.example.com/mcp?key=abc")))).not.toContain("key=abc");
+    expect(brief(one("http://127.0.0.1:8931/mcp"))).toEqual(["m-127", "http", [], "http://127.0.0.1:8931/mcp"]);
+    expect([one("https://api.example.com/v1/mcp").name, one("https://www.mcp.example.org/").name, one("https://mcp.io/x").name, one("https://tools.example.com/").name]).toEqual(["example", "example", "mcp", "tools"]);
+    expect(brief(one(JSON.stringify({ url: "https://mcp.example.com/mcp" })))).toEqual(["example", "http", [], "https://mcp.example.com/mcp"]);
+    // Windsurf's serverUrl, Gemini CLI's httpUrl: the address (no "bad command")
+    expect(brief(one(JSON.stringify({ mcpServers: { wiki: { serverUrl: "https://mcp.example.com/sse" } } })))).toEqual(["wiki", "http", [], "https://mcp.example.com/sse"]);
+    expect(brief(one(JSON.stringify({ httpUrl: "https://mcp.example.com/mcp", headers: { "X-Org": "o" } })))).toEqual(["example", "http", [], "https://mcp.example.com/mcp"]);
+    // a README fragment without the outer braces (a trailing comma too), and "mcpServers": {...} alone
+    expect(brief(one('"wiki": {"url": "https://mcp.example.com/mcp"},'))).toEqual(["wiki", "http", [], "https://mcp.example.com/mcp"]);
+    expect(parseImport('"a": {"command": "npx", "args": ["pkg@1.0.0"]}, "b": {"url": "https://b.example.com/mcp"}', "global").map((c) => [c.name, c.transport])).toEqual([["a", "stdio"], ["b", "http"]]);
+    expect(brief(one('"mcpServers": {"wiki": {"url": "https://mcp.example.com/mcp"}}'))).toEqual(["wiki", "http", [], "https://mcp.example.com/mcp"]);
+    // not a fragment (a quoted command, a string): a command line as before
+    expect(one('"/opt/my server" --x').launch).toEqual({ kind: "command", command: "/opt/my server", args: ["--x"] });
+    // a scoped package whose own name is generic: the scope names it (no mcp__mcp__ tools)
+    expect([one("npx @playwright/mcp@0.0.83 --headless").name, one("npx -y @foo/server@1.0.0").name, one("npx -y @upstash/context7-mcp@1.0.0").name, one("npx -y @modelcontextprotocol/server-filesystem@1.0.0").name, one("npx -y mcp@1.0.0").name, one("docker run -i acme/mcp:1").name])
+      .toEqual(["playwright", "foo", "context7", "filesystem", "server", "acme"]);
+    // another client's install line: the server it adds, never `claude` run as a host command
+    const dw = one("claude mcp add -s user -t http wiki https://mcp.example.com/mcp");
+    expect(brief(dw)).toEqual(["wiki", "http", [], "https://mcp.example.com/mcp"]);
+    const hd = one(`claude mcp add --transport http corp https://mcp.example.com/mcp -H "Authorization: Bearer ${SECRET}" -H "X-Org: o1"`);
+    expect([hd.bearer, hd.headers]).toEqual([SECRET, [{ name: "X-Org", value: "o1" }]]);
+    expect(JSON.stringify(previewOf(hd))).not.toContain(SECRET);
+    expect(one("claude mcp add --transport sse old https://mcp.example.com/sse").warnings).toEqual(["legacy_sse"]);
+    const pw = one(`claude mcp add pw -e API_KEY=${SECRET} -- npx @playwright/mcp@0.0.83 --headless`);
+    expect([pw.name, pw.launch, pw.env, pw.issues]).toEqual(["pw", { kind: "npm", package: "@playwright/mcp", version: "0.0.83", args: ["--headless"] }, [{ name: "API_KEY", secret: true, value: SECRET }], []]);
+    expect([one("gemini mcp add fs npx -y pkg@1.0.0").launch, one("codex mcp add fs npx pkg@latest").versionNeeded]).toEqual([{ kind: "npm", package: "pkg", version: "1.0.0", args: [] }, true]);
+    expect(brief(one(`claude mcp add-json wiki '{"type":"http","url":"https://mcp.example.com/mcp"}' -s user`))).toEqual(["wiki", "http", [], "https://mcp.example.com/mcp"]);
+    expect(brief(one(`code --add-mcp '{"name":"wiki","url":"https://mcp.example.com/mcp"}'`))).toEqual(["wiki", "http", [], "https://mcp.example.com/mcp"]);
+    expect(one(`code-insiders --add-mcp '{"name":"fs","command":"npx","args":["pkg@1.0.0"]}'`).launch).toEqual({ kind: "npm", package: "pkg", version: "1.0.0", args: [] });
+    // what this reader cannot read is blocked (never a host command named claude / code)
+    for (const l of ["claude mcp list", "claude mcp add", "claude mcp add --weird x https://a.example.com/", "claude mcp add -t http x npx pkg@1.0.0", "code --add-mcp '{not json}'", "/usr/local/bin/claude mcp remove x", "cursor --add-mcp '{\"name\":\"x\"}'"]) {
+      const c = one(l);
+      expect([l, c.transport, c.launch ?? null, c.issues]).toEqual([l, "stdio", null, [{ code: "client_install_line", params: { client: l.split(" ")[0]!.split("/").pop() } }]]);
+    }
+    // the direct entry's line (parseLaunch) refuses one too; `claude` alone, or code with a file, is still a command
+    expect(code(() => parseLaunch("claude mcp add x https://a.example.com/"))).toBe("400 mcp_bad_command");
+    expect([parseLaunch("claude --version").launch.kind, parseLaunch("code ./x").launch.kind]).toEqual(["command", "command"]);
+    // (Stage 3.7r) only the config verbs are install lines: Claude Code's own server `claude mcp serve` (and old `codex mcp`)
+    // is an ordinary command, as a line, its documented JSON and the direct entry
+    for (const l of ["claude mcp serve", "codex mcp"]) expect([l, one(l).launch, one(l).issues]).toEqual([l, { kind: "command", command: l.split(" ")[0], args: l.split(" ").slice(1) }, []]);
+    expect([one('{"command":"claude","args":["mcp","serve"]}').launch, one('{"command":"claude","args":["mcp","serve"]}').issues]).toEqual([{ kind: "command", command: "claude", args: ["mcp", "serve"] }, []]);
+    expect(parseLaunch("claude mcp serve").launch).toEqual({ kind: "command", command: "claude", args: ["mcp", "serve"] });
+    // a wrapped install line, or an installer package run by npx, is blocked too (the client named)
+    for (const [l, client] of [
+      ["/usr/bin/env claude mcp add x -- npx -y foo@1.0.0", "claude"], ["env -i FOO=1 gemini mcp add x npx pkg@1.0.0", "gemini"],
+      ["sh -c 'claude mcp add x https://a.example.com/'", "claude"], ["nohup timeout -s KILL 30 code --add-mcp '{}'", "code"],
+      ["npx -y @smithery/cli@1.0.0 install @upstash/context7-mcp --client claude", "claude"], ["npx -y install-mcp@1.0.0 https://a.example.com/mcp", "install-mcp"],
+    ] as const) {
+      const c = one(l);
+      expect([l, c.issues]).toEqual([l, [{ code: "client_install_line", params: { client } }]]);
+      expect([l, code(() => parseLaunch(l))]).toEqual([l, "400 mcp_bad_command"]);
+    }
+    expect(one("npx -y @smithery/cli@1.0.0 run @upstash/context7-mcp").issues).toEqual([]);
+    // without `--`, the client's own -e / -H after the command are its options: never server arguments
+    const late = one(`claude mcp add x npx -y foo@1.0.0 -e API_KEY=${SECRET} --env LEVEL=2`);
+    expect([late.launch, late.env, late.issues]).toEqual([{ kind: "npm", package: "foo", version: "1.0.0", args: [] }, [{ name: "API_KEY", secret: true, value: SECRET }, { name: "LEVEL", secret: false, value: "2" }], []]);
+    // an emptied `Authorization: Bearer ` (the browser moved its token) asks for the bearer; never a header named Authorization
+    const eb = one("claude mcp add -t http corp https://mcp.example.com/mcp -H 'Authorization: Bearer '");
+    expect([eb.bearer, eb.headers]).toEqual([null, []]);
+    // a value shaped like a key is a secret entry whatever the paste's shape (the browser's TOKEN_LIKE)
+    const rk = `rk_live_${"c".repeat(24)}`;
+    expect(one(`"s": {"command": "npx", "args": ["pkg@1.0.0"], "env": {"FOO_CONFIG": "${rk}"}}`).env).toEqual([{ name: "FOO_CONFIG", secret: true, value: rk }]);
+  });
+
   test("caps and empties: 64 KiB of text (413), 20 servers (409), nothing found (400); names", () => {
     expect(code(() => parseImport("x".repeat(64 * 1024 + 1), "global"))).toBe("413 too_large");
     const many = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`s${i}`, { command: "/bin/true" }]));

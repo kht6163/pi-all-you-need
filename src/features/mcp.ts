@@ -18,9 +18,11 @@
  *        server on or off in one project).
  * - GET  /api/mcp/<id>/approve -> {hash, spec, notes}; POST {hash} approves (409 mcp_approval_stale when it is not the
  *        current hash, 409 mcp_config_changed while an outside change waits), POST {hash: null} revokes (stops it).
+ * - POST /api/mcp/latest {kind: npm | pypi, package} -> {ok, latest} (Stage 3.7r: a package not saved yet; check's gate).
  * - POST /api/mcp/<id>/install (202; 409 mcp_needs_approval first), /check, /update {version}, /reinstall, /trust
  *        (install.seq + 1: approve again), /test, /start, /stop, /restart, /tools/ack {names}; GET /api/mcp/<id>/log.
- * - POST /api/mcp/import {text, scope, projectId?, apply, pick?, values?}, /api/mcp/ack {at}, /api/mcp/runtimes.
+ * - POST /api/mcp/import {text, scope, projectId?, apply, pick?, values?} (values[<text's name>]: {env?, headers?, bearer?,
+ *        version?, name?} — name: created under it, Stage 3.7r), /api/mcp/ack {at}, /api/mcp/runtimes.
  * Logs name ids, names, scopes and what changed (launch / secrets / toggle / filters), never values or arguments.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
@@ -31,7 +33,7 @@ import {
 } from "../mcp/config.ts";
 import { mcpPaths, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
-import { parseLaunch } from "../mcp/launch.ts";
+import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
 import { MCP_ID, MCP_LIMITS, type McpEvent, type McpListResponse, type McpNet, type McpServer, type McpView } from "../mcp/types.ts";
 import type { LookupFn } from "../netproxy.ts";
@@ -206,16 +208,30 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     const env = rest.env === undefined ? p.env.map((e) => classifyEnv(e.name, e.value, sc)).map((e) => (e.secret ? (e.value === null ? { name: e.name, secret: true } : { name: e.name, secret: true, value: e.value }) : { name: e.name, secret: false, value: e.value })) : [];
     body.stdio = { ...rest, launch: p.launch, ...(env.length ? { env } : {}) };
   };
+  /**
+   * (Stage 3.7r) A request's structured stdio.launch is refused like a line when it would install into another MCP client
+   * (launch.ts installLineClient). Only a launch given in a request: a saved one is never dropped for it.
+   */
+  const notInstaller = (body: Record<string, any>) => {
+    const l = isObj(body.stdio) ? body.stdio.launch : undefined;
+    if (!isObj(l)) return;
+    const client = installLineClient({ kind: String(l.kind), command: typeof l.command === "string" ? l.command : undefined, package: typeof l.package === "string" ? l.package : undefined, args: Array.isArray(l.args) ? l.args.filter((a: unknown) => typeof a === "string") : [] });
+    if (client) throw refuseInstallLine(client);
+  };
   const bump = (s: McpServer) => { s.rev++; s.updatedAt = Date.now(); return s; };
   const pickProject = (url: URL) => {
     const p = url.searchParams.get("project");
     return p === null ? undefined : projectOf(p);
   };
 
-  /** A candidate from import -> a create request with its values (the text's own, then `values`). */
+  /**
+   * A candidate from import -> a create request with its values (the text's own, then `values`; values[<text's name>].name,
+   * Stage 3.7r: the name the preview gave it, so a name the text shares with a server already here can be changed
+   * before the create — buildServer checks it like any name).
+   */
   const fromCandidate = (c: ImportCandidate, scope: "global" | "project", projectId: string | undefined, values: Record<string, any>) => {
     const v = isObj(values[c.name]) ? values[c.name] : {};
-    const base = { name: c.name, scope, ...(projectId ? { projectId } : {}), transport: c.transport };
+    const base = { name: finalName(c, values), scope, ...(projectId ? { projectId } : {}), transport: c.transport };
     if (c.transport === "http") {
       const auth = c.bearer !== undefined || typeof v.bearer === "string" ? "bearer" : "none";
       return { ...base, http: {
@@ -225,7 +241,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       } };
     }
     const launch: any = { ...c.launch };
-    if (c.versionNeeded && typeof v.version === "string") launch.version = v.version;
+    // a package's version from values: the one a versionless line needs, or (Stage 3.7r) one typed or found ([Find latest
+    // version]) over the text's own pin; the save checks it is exact (mcp_version_needed)
+    if ((launch.kind === "npm" || launch.kind === "pypi") && typeof v.version === "string" && (c.versionNeeded || v.version.trim())) launch.version = v.version.trim();
     return { ...base, stdio: {
       launch,
       env: c.env.map((e) => {
@@ -234,6 +252,11 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         return e.secret ? (val === null ? { name: e.name, secret: true } : { name: e.name, secret: true, value: val }) : { name: e.name, secret: false, value: val };
       }),
     } };
+  };
+  /** The name a picked candidate is created under: values[<its name>].name when given (a string; the save checks it), else its own. */
+  const finalName = (c: ImportCandidate, values: Record<string, any>): string => {
+    const v = isObj(values[c.name]) ? values[c.name] : {};
+    return typeof v.name === "string" && v.name.trim() ? v.name.trim() : c.name;
   };
   /** `net`: the import's lookup, made beside the others' (a refusal settles as its error). */
   const create = async (body: Record<string, any>, net?: Promise<{ net?: McpNet; err?: unknown }>) => {
@@ -282,6 +305,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (m !== "POST") return json(405, { error: "method not allowed" });
         const b = await body();
         lineToLaunch(b, b.scope);
+        notInstaller(b);
         const s = await create(b);
         return ok(201, answer(s));
       }
@@ -296,7 +320,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (b.apply !== true) return ok(200, { ok: true, candidates: cands.map(previewOf) });
         if (!Array.isArray(b.pick) || b.pick.some((x: unknown) => typeof x !== "string")) throw refuse("bad_mcp", "pick: the names to create", { field: "pick" });
         const values = isObj(b.values) ? b.values : {};
-        const created: McpView[] = [], skipped: { name: string; code: string; params?: Record<string, unknown> }[] = [];
+        const created: McpView[] = [], skipped: { name: string; from?: string; code: string; params?: Record<string, unknown> }[] = [];
         // (Stage 3.7j) the http candidates' names are looked up side by side (each up to 5 s), not one after another
         const bodies = new Map(cands.filter((c) => b.pick.includes(c.name) && !c.issues.length).map((c) => {
           const body = fromCandidate(c, scope, projectId, values);
@@ -310,10 +334,23 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           try { created.push(view(await create(one.body, one.net))); }
           catch (e) {
             if (!(e instanceof McpRefused)) throw e;
-            skipped.push({ name: c.name, code: e.code, ...(e.params ? { params: e.params } : {}) });
+            // (Stage 3.7r) under the name it was to get (a new name taken: that name), the text's own as `from`
+            const name = finalName(c, values);
+            skipped.push({ name, ...(name !== c.name ? { from: c.name } : {}), code: e.code, ...(e.params ? { params: e.params } : {}) });
           }
         }
         return ok(200, { ok: true, created, skipped, rev: store.rev() });
+      }
+      // (Stage 3.7r) the add form's [Find latest version]: a package not saved yet, its newest exact version (one registry
+      // GET, check's gate; nothing stored). The package is read as a line would read it (npm / PyPI names, no spec)
+      if (segs.length === 1 && segs[0] === "latest") {
+        if (m !== "POST") return json(405, { error: "method not allowed" });
+        const b = await body();
+        if (b.kind !== "npm" && b.kind !== "pypi") throw refuse("bad_mcp", "kind: npm or pypi", { field: "kind" });
+        if (typeof b.package !== "string" || !b.package || b.package.length > MCP_LIMITS.argChars) throw refuse("bad_mcp", "package: a package name", { field: "package" });
+        const p = parseLaunch(b.kind === "npm" ? ["npx", b.package] : ["uvx", b.package]).launch;
+        if ((p.kind !== "npm" && p.kind !== "pypi") || p.package !== b.package || p.version !== "" || p.args.length) throw refuse("bad_mcp", "package: a package name (no version, spec or argument)", { field: "package" });
+        return ok(200, { ok: true, ...(await manager.checkLaunch(p)) });
       }
       if (segs.length === 1 && segs[0] === "ack") {
         if (m !== "POST") return json(405, { error: "method not allowed" });
@@ -365,6 +402,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (m !== "POST") return json(405, { error: "method not allowed" });
         if (b.rev !== undefined && b.rev !== s.rev) throw refuse("mcp_changed", "the server changed since you opened it");
         lineToLaunch(b, s.scope);
+        notInstaller(b);
         const ctx = vctx(net);
         const { server, patch, changed } = buildServer(b, ctx, s);
         const row = applySecrets(server, patch, ctx, store.secretValues(id), s);
