@@ -139,6 +139,14 @@ export type UploadsOptions = {
   images: () => Promise<ImageProcessor>;
   /** Files per session directory (tests lower it). */
   perSession?: number;
+  /**
+   * PiP's own uploads (Stage 3.5f, D118; src/features/pip.ts). `imagesOnly`: save() refuses bytes that are not a
+   * png/jpeg/gif/webp (415 pip_images_only, before the secret scan) and forMessage() a name without an image extension
+   * (400 pip_images_only). `noPaths`: the note names the files without a path (PiP has no folder and no tool to read
+   * one). `maxAttachments`: per message (default MAX_ATTACHMENTS). `keep`: before a save, the oldest files of the
+   * session's directory are removed until fewer than this many are left (no dead end at `perSession`).
+   */
+  imagesOnly?: boolean; noPaths?: boolean; maxAttachments?: number; keep?: number;
 };
 
 export class Uploads {
@@ -207,6 +215,8 @@ export class Uploads {
   save(id: string, originalName: string, bytes: Uint8Array): Promise<Omit<AttachmentRef, "sent">> {
     return this.serial(id, async () => {
       if (bytes.length > UPLOAD_MAX_BYTES) throw new UploadError(413, "too_large", "file too large (max 10 MiB)");
+      // (PiP, Stage 3.5f: not an image is refused before 10 MiB of it are scanned; an image is scanned as always)
+      if (this.o.imagesOnly && !sniffImage(bytes)) throw new UploadError(415, "pip_images_only", "PiP takes images only (png, jpeg, gif, webp)");
       // Every file (images and binaries too) is checked as lossy UTF-8: ASCII bytes survive the decoding, so an ASCII
       // secret inside a binary is found. A known secret is REFUSED, not masked: masking would silently corrupt the file,
       // and piayn never writes a known secret into the workspace (write/edit calls holding one are refused, agent.ts).
@@ -225,7 +235,9 @@ export class Uploads {
       const made = await this.o.fs.call("createDir", [absDir, { recursive: true }]);
       if (!made?.ok) throw new UploadError(500, "fs", maskAll(`cannot create the uploads directory: ${made?.error?.message ?? "unknown"}`));
       const list = await this.o.fs.call("listDir", [absDir]);
-      if (list?.ok && Array.isArray(list.value) && list.value.length >= (this.o.perSession ?? UPLOADS_PER_SESSION)) {
+      let count = list?.ok && Array.isArray(list.value) ? list.value.length : 0;
+      if (this.o.keep !== undefined && count >= this.o.keep) count = await this.rotate(absDir, list.value, count, this.o.keep);
+      if (count >= (this.o.perSession ?? UPLOADS_PER_SESSION)) {
         throw new UploadError(409, "too_many", `too many files in ${this.prefix}/${id} (max ${this.o.perSession ?? UPLOADS_PER_SESSION})`);
       }
       for (let i = 1; i <= 50; i++) {
@@ -240,6 +252,29 @@ export class Uploads {
       }
       throw new UploadError(409, "exists", "too many files with this name");
     });
+  }
+
+  /**
+   * `keep` (PiP, Stage 3.5f): the oldest entries that are not directories (mtime, then name) go through the helper
+   * until fewer than `keep` are left; the count after. Runs in save()'s serial chain (no race with another save).
+   */
+  private async rotate(absDir: string, entries: any[], count: number, keep: number): Promise<number> {
+    const old = entries.filter((e) => e && typeof e.name === "string" && STORED_NAME.test(e.name) && e.kind !== "directory")
+      .sort((a, b) => (Number(a.mtimeMs) || 0) - (Number(b.mtimeMs) || 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of old) {
+      if (count < keep) break;
+      const r = await this.o.fs.call("remove", [join(absDir, e.name), { force: true }]);
+      if (r?.ok) count--;
+    }
+    return count;
+  }
+  /** Removes the session's whole directory (PiP deleted, Stage 3.5f) through the helper; whether it went. */
+  async removeAll(id: string): Promise<boolean> {
+    if (!/^\d+$/.test(id)) return false;
+    let abs: string;
+    try { abs = await this.dir(id); } catch { return false; }
+    const r = await this.o.fs.call("remove", [abs, { recursive: true, force: true }]);
+    return !!r?.ok;
   }
 
   /** A stored image for a thumbnail, sniffed again on every request (the agent may have replaced the file). */
@@ -267,12 +302,14 @@ export class Uploads {
    */
   async forMessage(id: string, atts: { name: string; display?: string }[], model: ModelImageInput, absolute = false): Promise<{ refs: AttachmentRef[]; images: ImageContent[]; note: string; skipped: number }> {
     if (!Array.isArray(atts)) throw new UploadError(400, "bad_attachment", "attachments must be an array");
-    if (atts.length > MAX_ATTACHMENTS) throw new UploadError(400, "too_many_attachments", `at most ${MAX_ATTACHMENTS} attachments per message`);
+    const most = this.o.maxAttachments ?? MAX_ATTACHMENTS;
+    if (atts.length > most) throw new UploadError(400, "too_many_attachments", `at most ${most} attachments per message`);
     const seen = new Set<string>();
     for (const a of atts) {
       if (typeof a?.name !== "string" || !STORED_NAME.test(a.name) || seen.has(a.name)) throw new UploadError(400, "bad_attachment", "invalid attachment");
       // save() never stores such a name; a file created another way (the agent's tools) is not sent to the model by name
       if (unsafeName(a.name)) throw new UploadError(400, "secret", "attachment name contains a secret value of this server");
+      if (this.o.imagesOnly && !IMAGE_EXTS.has(a.name.includes(".") ? a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase() : "")) throw new UploadError(400, "pip_images_only", "PiP takes images only (png, jpeg, gif, webp)");
       seen.add(a.name);
     }
     const refs: AttachmentRef[] = [], images: ImageContent[] = [], lines: string[] = [];
@@ -310,10 +347,12 @@ export class Uploads {
       }
       const kind = ref.mime ? `${ref.mime}, ` : "";
       const orig = display !== a.name ? `; original name ${JSON.stringify(display)}` : "";
-      lines.push(`- ${absolute ? abs : path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
+      // (PiP: its name only, no path: PiP has no folder and nothing to read one with)
+      lines.push(this.o.noPaths ? `- ${JSON.stringify(display)} (${kind}${ref.size} bytes${why ? `; ${why}` : ""})` : `- ${absolute ? abs : path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
       refs.push(ref);
     }
-    return { refs, images, skipped, note: `[Attached files: the user saved these in the project folder]\n${lines.join("\n")}` };
+    const head = this.o.noPaths ? "[Attached images: the owner attached these to this message]" : "[Attached files: the user saved these in the project folder]";
+    return { refs, images, skipped, note: `${head}\n${lines.join("\n")}` };
   }
 }
 

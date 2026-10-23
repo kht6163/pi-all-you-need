@@ -17,18 +17,25 @@
  *   own summary failed (src/pip-compact.ts), until a later one is written. POST /compact says "failed" for it too.
  * - The tools' server part (PipServer): the session list, reads, new sessions, stop, archive, rename and schedules, with
  *   the same functions the HTTP routes use.
+ * - PiP's own uploads (Stage 3.5f, D118): images the owner attaches in the panel. uploadsFor (returned; server.ts's
+ *   uploadsFor asks it first) gives PiP's session the generic upload, thumbnail and message routes on its own folder,
+ *   $PIAYN_HOME/data/pip/uploads/<PiP's id>/: an Uploads (src/upload.ts) on the file helper pool "pip" (the same bwrap
+ *   helpers as a project's, rooted at data/pip alone), images only, a note without paths, 4 a message, the newest
+ *   PIP_UPLOADS_KEEP kept; deleting PiP removes its folder.
  * Nothing here imports src/server.ts.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { configure } from "@earendil-works/pi-durable";
 import { addSchedule, archiveSession, cancelSchedule, context, getSession, historyItems, listSessions, mcpCardFor, onSessionDeleted, registerSendGate, renameSession, SendRefused, SessionMeta, sessionSchedules, sessionWorktree, stoppedTasks, TITLE_MAX, type Agent } from "../agent.ts";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll } from "../mask.ts";
-import { PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, type PipServer } from "../pip.ts";
-import type { ProjectStore } from "../projects.ts";
+import { PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, PIP_UPLOADS_KEEP, type PipServer } from "../pip.ts";
+import type { ProjectSandboxes } from "../project-sandbox.ts";
+import { ProjectError, type ProjectStore } from "../projects.ts";
 import { scheduleRequest } from "../schedules.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import { MAX_MODEL_IMAGES, Uploads } from "../upload.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -45,9 +52,13 @@ export type PipRouteDeps = {
   stopRun: (conv: any, id: string) => Promise<boolean>;
   refreshState: RefreshStateFn;
   registerState: RegisterStateFn;
+  /** The server's sandboxes: PiP's uploads use the file helper pool "pip" rooted at `uploadsDir` (Stage 3.5f). */
+  sandboxes: Pick<ProjectSandboxes, "get">;
+  /** $PIAYN_HOME/data/pip (Stage 3.5f): PiP's uploads are in its uploads/<PiP's id>/. */
+  uploadsDir: string;
 };
 
-export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState, registerState }: PipRouteDeps): { pipId: () => string | undefined } {
+export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState, registerState, sandboxes, uploadsDir }: PipRouteDeps): { pipId: () => string | undefined; uploadsFor: (pid: string | undefined) => Uploads | undefined } {
   const pip = agent.pip;
   if (!pip) throw new Error("registerPipRoutes: the agent has no PiP (openAgent pip: true)");
   const enabled = () => extensions.isEnabled(PIP_EXTENSION);
@@ -124,10 +135,47 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
   registerSendGate((cid) => (pipId !== undefined && String(Number(cid)) === pipId && !enabled()
     ? new SendRefused("PiP is turned off in Settings > Extensions", "pip_off", 409, untilOn()) : undefined));
   // PiP deleted through the generic route: the next open makes a new one (its follows and courier end themselves: a
-  // courier waiting for the switch is let go, finds the session gone and ends)
+  // courier waiting for the switch is let go, finds the session gone and ends). Its uploads folder goes after the
+  // session's lock (an `after` hook: the helper's start and remove never hold up the delete or the abort of its run)
+  let removing: string | undefined;
   onSessionDeleted(async (cid) => {
-    if (pipId !== undefined && String(Number(cid)) === pipId) { pipId = undefined; save(); endWait(); log(`PiP session ${cid} deleted; the next open makes a new one`); }
+    if (pipId !== undefined && String(Number(cid)) === pipId) {
+      pipId = undefined; save(); endWait(); log(`PiP session ${cid} deleted; the next open makes a new one`);
+      removing = String(Number(cid));
+    }
   });
+  onSessionDeleted(async (cid) => {
+    if (removing === undefined || String(Number(cid)) !== removing) return;
+    removing = undefined;
+    await removeUploads(String(Number(cid)));
+  }, { after: true });
+
+  // ---- PiP's own uploads (Stage 3.5f, D118): data/pip/uploads/<PiP's id>/, through the file helper pool "pip" (root
+  // data/pip alone: a link an agent planted there - a project may hold $PIAYN_HOME - is never followed out of it) ----
+  let uploadsHit: { fs: unknown; up: Uploads } | undefined;
+  /** PiP's Uploads for a session whose project is PiP's (else undefined: a project's own). ProjectError 409 when data/pip is not a plain folder. */
+  const uploadsFor = (pid: string | undefined): Uploads | undefined => {
+    if (pid !== PIP_PROJECT) return undefined;
+    // made on first use; then, as a project's stored realpath, the folder itself (never a symlink swapped in for it)
+    let plain = false;
+    try {
+      mkdirSync(uploadsDir, { recursive: true, mode: 0o700 });
+      plain = realpathSync(uploadsDir) === join(realpathSync(dirname(uploadsDir)), basename(uploadsDir));
+    } catch {}
+    if (!plain) throw new ProjectError(409, "project_unavailable", "PiP's uploads folder is not a plain folder", { reason: "project_replaced" });
+    const sb = sandboxes.get({ id: PIP_PROJECT, path: uploadsDir });
+    if (uploadsHit && uploadsHit.fs === sb.fs) return uploadsHit.up;
+    const up = new Uploads({ fs: sb.fs, workspace: uploadsDir, prefix: "uploads", imagesOnly: true, noPaths: true, maxAttachments: MAX_MODEL_IMAGES, keep: PIP_UPLOADS_KEEP, images: agent.images, log: (l) => log(l) });
+    uploadsHit = { fs: sb.fs, up };
+    return up;
+  };
+  /** A deleted PiP's folder goes (its thumbnails have no session left); a failure is only logged. */
+  const removeUploads = async (cid: string) => {
+    if (!existsSync(join(uploadsDir, "uploads", cid))) return;
+    try {
+      if (!(await uploadsFor(PIP_PROJECT)!.removeAll(cid))) log(`PiP session ${cid}: its uploads were not removed`);
+    } catch (e: any) { log(`PiP session ${cid}: its uploads were not removed: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+  };
 
   // ---- PiP's own compaction summary (Stage 3.4m, src/pip-compact.ts): state pipCompact {taskId, error} = the newest
   // one that failed (declined: no summary of pi-durable's), until one is written; PiP's session only (others: absent; a
@@ -205,5 +253,5 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     }
     return json(404, { error: "not found" });
   });
-  return { pipId: () => pipId };
+  return { pipId: () => pipId, uploadsFor };
 }

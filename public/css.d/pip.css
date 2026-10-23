@@ -126,6 +126,16 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-send:not(:disabled){ color:var(--accent); }
 .pip-send:disabled{ opacity:.5; }
 .pip-form .icon-btn[hidden]{ display:none; }
+/* images for PiP (Stage 3.5f, app.d/pip.js): the composer's chips (.attachments, .att-chip) above PiP's box, wrapping
+   inside the panel (no sideways scroll at 390px); thumbnails under a bubble; an image's drag over the panel marks it */
+.pip-atts{ flex:none; margin:0; padding:var(--s-2) var(--s-2) 0; max-height:132px; overflow-y:auto; border-top:1px solid var(--border); }
+.pip-atts[hidden]{ display:none; }
+.pip-atts:not([hidden]) + .pip-form{ border-top:none; }
+.pip .att-chip{ max-width:100%; min-width:0; }
+.pip-thumbs{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--s-1); max-width:88%; }
+.pip-thumb{ width:48px; height:48px; flex:none; border-radius:var(--r-sm); object-fit:cover; background:var(--surface-3); display:grid; place-items:center; color:var(--fg-muted); }
+.pip-thumb .i{ width:18px; height:18px; }
+.pip.pip-drop{ outline:2px dashed var(--accent); outline-offset:-2px; }
 /* PiP's model (Stage 3.4o, app.d/pip.js): the chip in the foot under the box (the composer's chip's looks, smaller),
    its menu inside the panel above the foot (the foot is 32px high, 40px on touch screens: the menu's bottom follows),
    at most 60% of the panel high, scrolling */

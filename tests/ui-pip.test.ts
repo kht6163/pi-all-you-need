@@ -44,7 +44,7 @@ describe("lib.d/pip.js", () => {
     };
     const rows = UI.pipRows(state);
     expect(rows.map((r: any) => r.kind)).toEqual(["user", "steps", "answer", "report", "note", "working", "user"]);
-    expect(rows[0]).toEqual({ kind: "user", key: rows[0].key, text: "what is up?", queued: false, mode: "", via: false, scheduled: false, attachments: 0 });
+    expect(rows[0]).toEqual({ kind: "user", key: rows[0].key, text: "what is up?", queued: false, mode: "", via: false, scheduled: false, attachments: 0, images: [] });
     expect(rows[1]).toMatchObject({ kind: "steps", count: 3, name: "session_send", running: true, failed: 1 });
     expect(rows[1].key).toBe("s:t:a"); // (keyed by its first call: the line stays one node while the run grows)
     expect(rows[2]).toMatchObject({ kind: "answer", text: "Session #12 works.", live: false });
@@ -219,6 +219,30 @@ describe("lib.d/pip.js: PiP's context (Stage 3.4p)", () => {
   });
 });
 
+describe("lib.d/pip.js images (Stage 3.5f)", () => {
+  test("pipImageFiles, pipDragKind, pipRows' images", () => {
+    const f = (name: string, type: string) => ({ name, type });
+    const files = [f("a.png", "image/png"), f("b.txt", "text/plain"), f("c.jpg", "image/jpeg"), f("d.svg", "image/svg+xml"), f("e", ""), f("g.webp", "image/webp"), f("h.gif", "image/gif")];
+    const split = UI.pipImageFiles(files);
+    expect([split.images.map((x: any) => x.name), split.others.map((x: any) => x.name)]).toEqual([["a.png", "c.jpg", "g.webp", "h.gif"], ["b.txt", "d.svg", "e"]]);
+    expect(UI.pipImageFiles(null)).toEqual({ images: [], others: [] });
+    expect([UI.PIP_MAX_IMAGES, UI.PIP_IMAGE_TYPES]).toEqual([4, ["image/png", "image/jpeg", "image/gif", "image/webp"]]);
+    // a drag: its file items' types (a type not told yet may be one: the drop sorts them), else its files', else "Files"
+    const item = (type: string, kind = "file") => ({ kind, type });
+    expect([
+      UI.pipDragKind(null), UI.pipDragKind({ items: [item("text/plain", "string")], types: ["text/plain"] }),
+      UI.pipDragKind({ items: [item("image/png")], types: ["Files"] }), UI.pipDragKind({ items: [item("application/json")], types: ["Files"] }),
+      UI.pipDragKind({ items: [item("application/json"), item("image/webp")], types: ["Files"] }), UI.pipDragKind({ items: [item("")], types: ["Files"] }),
+      UI.pipDragKind({ files: [f("x.txt", "text/plain")], types: [] }), UI.pipDragKind({ files: [], types: ["Files"] }), UI.pipDragKind({ items: [item("image/svg+xml")], types: ["Files"] }),
+    ]).toEqual([null, null, "images", "other", "images", "images", "other", "images", "other"]);
+    // a user row's images: stored names only, at most 4; the count stays every attachment's
+    const atts = [{ name: "a.png", display: "화면.png", image: true }, { name: "notes.txt", image: false }, { name: "../x.png", image: true }, { name: "b.png", image: true }, { name: "c.png", display: "", image: true }, { name: "d.png", image: true }, { name: "e.png", image: true }];
+    const [row] = UI.pipRows({ items: [{ type: "user", text: "", attachments: atts }] });
+    expect([row.attachments, row.images]).toEqual([7, [{ name: "a.png", display: "화면.png" }, { name: "b.png", display: "b.png" }, { name: "c.png", display: "c.png" }, { name: "d.png", display: "d.png" }]]);
+    expect(UI.pipRows({ items: [{ type: "user", text: "x", attachments: "no" }] })[0].images).toEqual([]);
+  });
+});
+
 describe("the page", () => {
   test("every language has the PiP texts, with the same placeholders as English; every key the panel uses exists", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
@@ -269,7 +293,7 @@ describe("the page", () => {
     expect(frag).toContain('App.openAux("pip", pipNow.id)');
     const build = fnBody(frag, "pipBuild");
     expect(build).toContain('if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (pipGeoGrab) pipGeoCancel(); else if (pipModelOpen) pipModelClose(true); else closePip(true); }');
-    expect(build).toContain('for (const type of ["dragenter", "dragover", "drop"]) box.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = "none";');
+    expect(build).toContain('for (const type of ["dragenter", "dragover", "dragleave", "drop"]) box.addEventListener(type, (e) => pipDrag(e, type));');
     expect(build).toContain('$("app").append(scrim, box);'); // (inside #app: a modal's #app.inert covers it)
     // opening: the sheet only gets a Back entry; closing gives it back and closes the stream
     const open = fnBody(frag, "openPip");
@@ -290,12 +314,16 @@ describe("the page", () => {
     expect(build).toContain("pipCopyAnswer(ans);");
     for (const cls of ['"ans-copy"', '".ans-copy"']) expect([cls, frag.includes(cls)]).toEqual([cls, false]);
     expect(fnBody(frag, "pipCopyAnswer")).toContain('await copyText(b.closest(".pip-answer").__text || "");');
-    // a file dragged over the panel or pasted: the panel's line says PiP takes none (still swallowed: never the main
-    // composer's). The line comes on "dragenter": the drop effect "none" means a browser fires no "drop" on the panel
-    expect(build).toContain('if (type !== "dragover" && pipHasFiles(e.dataTransfer)) pipNoFiles(); });');
-    expect(build).toContain('text.addEventListener("paste", (e) => { if (pipHasFiles(e.clipboardData)) pipNoFiles(); });');
-    expect(fnBody(frag, "pipNoFiles")).toContain('if (pipErr !== pipNoFilesText) pipSetErr(pipNoFilesText, "info");');
-    expect(fnBody(frag, "pipNoFilesText")).toContain('return t("pip.noFiles");');
+    // a file dragged over the panel (Stage 3.5f; 3.4q before): always swallowed (never the main composer's); an image's
+    // drag is taken (the effect "copy"), any other file's refused (the effect "none": a browser fires no "drop" then) with
+    // the line as it enters; a pasted image is attached, another file gets the line
+    const drag = fnBody(frag, "pipDrag");
+    for (const line of ["e.preventDefault();", "e.stopPropagation(); // (never the main composer's)", '$("form").classList.remove("dragover");', 'if (dt) dt.dropEffect = kind === "images" ? "copy" : "none";', 'if (kind === "images") box.classList.add("pip-drop");', 'else if (kind && type === "dragenter") pipImagesOnly();',
+      'if (type === "drop") { box.classList.remove("pip-drop"); if (dt && dt.files && dt.files.length) pipAddFiles([...dt.files], false); return; }']) expect([line, drag.includes(line)]).toEqual([line, true]);
+    expect(drag.indexOf("e.stopPropagation();")).toBeLessThan(drag.indexOf("return;"));
+    expect(build).toContain('text.addEventListener("paste", (e) => { const files = [...((e.clipboardData && e.clipboardData.files) || [])]; if (!files.length) return; if (pipImageFiles(files).images.length && ![...(e.clipboardData.types || [])].includes("text/plain")) e.preventDefault(); pipAddFiles(files, true); });');
+    expect(fnBody(frag, "pipImagesOnly")).toContain('if (pipErr !== pipImagesOnlyText) pipSetErr(pipImagesOnlyText, "info");');
+    expect(fnBody(frag, "pipImagesOnlyText")).toContain('return t("pip.imagesOnly");');
     // opening closes the app's open menus first (Stage 3.4q: Alt+A over the session / fork menu), as openFiles
     expect(open).toContain('App.closeOverlays("open:overlay");');
     expect(open.indexOf('App.closeOverlays("open:overlay");')).toBeLessThan(open.indexOf("pipShown = {"));
@@ -309,10 +337,44 @@ describe("the page", () => {
     expect(frag).toContain('if ($("app").hidden || $("app").inert || pk || e.defaultPrevented || !pipNow.enabled) return;');
   });
 
+  test("images for PiP (Stage 3.5f, D118): app.js's upload queue, never the composer's draft; the paperclip; the texts; CSS", () => {
+    const build = fnBody(frag, "pipBuild");
+    for (const line of ['const attach = btn("pip-attach", "paperclip"), file = el("input");', 'file.type = "file";', 'file.accept = "image/png,image/jpeg,image/gif,image/webp";', "file.hidden = true;", "form.append(attach, text, stop, send, file);",
+      'const atts = el("ul", "attachments pip-atts");', "attach.onclick = () => file.click();", 'file.onchange = () => { const files = [...file.files]; file.value = ""; pipAddFiles(files, false); };']) expect([line, build.includes(line)]).toEqual([line, true]);
+    // the uploads go through app.js's own queue (one at a time per tab); the composer's draft code is never used
+    expect(fnBody(frag, "pipAddFiles")).toContain("enqueueUpload(sid, a);");
+    for (const bad of ["addFiles(", "drafts", "draft(", "renderAttachments(", "chipFor(", "touched(", "canRetry("]) expect([bad, frag.includes(bad)]).toEqual([bad, false]);
+    expect(fnBody(frag, "pipAttMeta")).toContain('return a.code === "login" ? t("att.loginRequired") : requestErrorText(a.code, a.detail);');
+    expect(fnBody(frag, "pipAttChip")).toContain("uploadUrl(a.sid, a.name)");
+    // PiP changed: its attachments go (forget, gone, another id from open)
+    expect(fnBody(frag, "pipConnect")).toContain("if (pipAtts.some((a) => a.sid !== pipNow.id)) pipAttsClear();");
+    expect(fnBody(frag, "pipStreamClosed")).toContain("pipAttsClear();");
+    expect(frag).toContain("pipLast = null; pipAttsClear(); closePip(false); pipSyncButton(); } }, 54);");
+    expect(frag).toContain("for (const a of pipAtts) a.li = null; pipAttsRender(); }, 284);");
+    // a send with only images; the paperclip's label follows PiP's model
+    expect(fnBody(frag, "pipSyncForm")).toContain('pipDom.send.disabled = pipSending || (!pipDom.text.value.trim() && !pipAtts.some((a) => a.status === "done"));');
+    expect(fnBody(frag, "pipModelChip")).toContain("pipAttachLabel();");
+    expect(fnBody(frag, "pipAttachLabel")).toContain('const info = pipModelNow(), key = info && info.vision === false ? "pip.attachNoVision" : "pip.attach";');
+    // the texts: the 3.4q line's key is gone, the new ones in every language (placeholders: the test above)
+    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
+    for (const l of Object.keys(dicts)) {
+      expect([l, "pip.noFiles" in dicts[l]!]).toEqual([l, false]);
+      for (const k of ["pip.attach", "pip.attachNoVision", "pip.imagesOnly", "pip.maxImages", "pip.imagesSkipped", "err.pip_images_only"]) expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
+    }
+    expect(UI.requestErrorText("pip_images_only", "x")).not.toBe("x");
+    // CSS: the chips wrap inside the panel and scroll there; the drop mark; the thumbnails
+    const pcss = publicSource("css.d/pip.css");
+    for (const line of [".pip-atts{ flex:none; margin:0; padding:var(--s-2) var(--s-2) 0; max-height:132px; overflow-y:auto; border-top:1px solid var(--border); }", ".pip-atts[hidden]{ display:none; }", ".pip .att-chip{ max-width:100%; min-width:0; }",
+      ".pip.pip-drop{ outline:2px dashed var(--accent); outline-offset:-2px; }", ".pip-thumb{ width:48px; height:48px;"]) expect([line, pcss.includes(line)]).toEqual([line, true]);
+    // the chips take the form's top line only while shown (a sibling rule ignores display:none: else no line without chips)
+    expect(pcss).toContain(".pip-atts:not([hidden]) + .pip-form{ border-top:none; }");
+    expect(pcss).not.toContain(".pip-atts + .pip-form");
+  });
+
   test("PiP's model (Stage 3.4o): a chip in the foot, its own menu in the panel on PiP's /model; the overlay; Esc closes the menu first", () => {
     const build = fnBody(frag, "pipBuild");
     expect(build).toContain('const foot = el("div", "pip-foot"), model = el("button", "pip-model")');
-    expect(build).toContain('box.append(head, log, err, form, foot, menu, ...edges, grip);'); // (the menu inside the panel: #app.inert covers it)
+    expect(build).toContain('box.append(head, log, err, atts, form, foot, menu, ...edges, grip);'); // (the menu inside the panel: #app.inert covers it)
     expect(build).toContain('const f = [...box.querySelectorAll("button, textarea, input, a[href], summary")]'); // (the sheet's Tab reaches the search field)
     expect(build).toContain('menu.addEventListener("keydown", pipModelKeys);');
     // the menu: one overlay line, closed with the other menus and overlays and by the launcher; the panel's close closes
@@ -373,16 +435,16 @@ describe("the page", () => {
     for (const bad of ["compactDialog(", "runCompact(", "compactPending", "watchCompaction", "seenFailures", "notice("]) expect([bad, frag.includes(bad)]).toEqual([bad, false]);
     // "/compact" in PiP's box (and "/pip /compact"): checked before the message goes, compacts PiP, sends nothing
     const send = fnBody(frag, "pipSend");
-    expect(send).toContain("const cmd = pipCompactCmd(value);");
+    expect(send).toContain("const cmd = value ? pipCompactCmd(value) : null;");
     expect(send.indexOf("if (cmd) { const err = await pipCompact(cmd.focus); if (err) throw err; }")).toBeGreaterThan(-1);
     expect(send.indexOf("if (cmd) {")).toBeLessThan(send.indexOf("/messages`"));
-    expect(send).toContain("else await api(`/api/sessions/${pipNow.id}/messages`");
+    expect(send).toContain("const res = await api(`/api/sessions/${pipNow.id}/messages`");
     // every state goes through the watch; Stop clears a summarizing compaction before its request
     expect(fnBody(frag, "pipStreamState")).toContain("pipCompactWatch(state);");
     const stop = fnBody(frag, "pipStop");
     expect(stop.indexOf("if (waited) pipCompactPending = null;")).toBeLessThan(stop.indexOf("/abort`"));
     // the line's kind survives a language switch (the one relocalize handler)
-    expect(frag).toContain('App.on("relocalize", () => { pipTexts(); pipRender(); pipSetErr(pipErr, pipErrKind); pipSyncButton(); }, 284);');
+    expect(frag).toContain('App.on("relocalize", () => { pipTexts(); pipRender(); pipSetErr(pipErr, pipErrKind); pipSyncButton(); for (const a of pipAtts) a.li = null; pipAttsRender(); }, 284);');
     for (const k of ["pip.compact", "pip.compactTitle", "pip.compactLead", "pip.meter"]) expect([k, frag.includes(`"${k}"`)]).toEqual([k, true]);
     expect(publicSource("lib.d/pip.js")).toContain('"pip.compactAutoFailed"'); // (pipCompactNews's line; every language has it: the texts test)
     const pcss = publicSource("css.d/pip.css");
@@ -421,6 +483,7 @@ describe("the page", () => {
 
 describe("rendered on a fake DOM", () => {
   class El extends FakeEl {
+    replaceWith(n: El) { this.parentNode!.insertBefore(n, this); this.remove(); }
     open = false;
     title = "";
     href = "";
@@ -442,9 +505,9 @@ describe("rendered on a fake DOM", () => {
   const md: string[] = [];
   // app.js timeNode's stand-in: a <time> with the number as its text (none without one)
   const timeNode = (at: unknown) => (typeof at === "number" ? el("time", "msg-time", `@${at}`) : null);
-  const f = new Function("el", "icon", "t", "I18N", "pipToolKey", "fillMarkdown", "pipLinkify", "timeNode",
-    `"use strict";\n${["pipRef", "pipAnswerBar", "pipFillRow", "pipUserCard"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipFillRow, pipUserCard };`)(
-    el, icon, t, { has: (k: string) => k in texts }, UI.pipToolKey, (n: El, text: string, sid: unknown) => { md.push(`${text}|${sid}`); n.textContent = text; }, () => {}, timeNode);
+  const f = new Function("el", "icon", "t", "I18N", "pipToolKey", "fillMarkdown", "pipLinkify", "timeNode", "uploadUrl", "pipNow",
+    `"use strict";\n${["pipRef", "pipAnswerBar", "pipThumbs", "pipFillRow", "pipUserCard"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipFillRow, pipUserCard };`)(
+    el, icon, t, { has: (k: string) => k in texts }, UI.pipToolKey, (n: El, text: string, sid: unknown) => { md.push(`${text}|${sid}`); n.textContent = text; }, () => {}, timeNode, UI.uploadUrl, { id: "77" });
 
   test("rows: a user bubble (queued: its mode), a steps line, an answer as markdown with no folder, a report with its links, a note, working, the welcome", () => {
     const user = el("div");
@@ -496,12 +559,119 @@ describe("rendered on a fake DOM", () => {
     expect(ser(hello)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">2 files</div></div>');
   });
 
+  test("a bubble's images (Stage 3.5f): thumbnails from PiP's folder after the bubble; one that fails to load becomes an icon", () => {
+    const n = el("div");
+    f.pipFillRow(n, { kind: "user", text: "", queued: false, scheduled: false, via: false, attachments: 3, images: [{ name: "a.png", display: "화면.png" }, { name: "b.png", display: "b.png" }], at: 5 });
+    expect(ser(n)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">3 files</div><div class="pip-thumbs"><img class="pip-thumb"></img><img class="pip-thumb"></img></div><time class="msg-time">@5</time></div>');
+    const [a, b] = n.children[1]!.children as El[];
+    expect([a!.src, a!.alt, a!.title, a!.loading, b!.src]).toEqual(["/api/sessions/77/uploads/a.png", "화면.png", "화면.png", "lazy", "/api/sessions/77/uploads/b.png"]);
+    a!.onerror();
+    expect(ser(n.children[1]!)).toBe('<div class="pip-thumbs"><span role="img" aria-label="화면.png" class="pip-thumb gone"><svg class="i image"></svg></span><img class="pip-thumb"></img></div>');
+    expect((n.children[1]!.children[0] as El).title).toBe("화면.png");
+    // none (or none with a stored name): no row of thumbnails
+    const m = el("div");
+    f.pipFillRow(m, { kind: "user", text: "hi", queued: false, scheduled: false, via: false, attachments: 1, images: [] });
+    expect(ser(m)).toBe('<div class="pip-msg pip-user"><div class="pip-bubble">hi</div></div>');
+  });
+
+  test("images for PiP (Stage 3.5f): chips through app.js's upload queue (4 at most, others a line), remove calls off, the send carries the uploaded ones", async () => {
+    const lines: string[] = [], queued: any[] = [], posts: any[] = [];
+    let answer: any = { images: { sent: 1, skipped: 0 } };
+    const focus = () => {};
+    const pipDom = { atts: el("ul"), text: Object.assign(el("textarea"), { value: "", focus }) };
+    const names = ["pipImagesOnly", "pipImagesOnlyText", "pipAddFiles", "pipAttsTick", "pipAttsRender", "pipAttsClear", "pipAttMeta", "pipAttChip", "pipSend"];
+    const timers: (() => void)[] = [];
+    let model: any = { id: "77", vision: false };
+    const g = new Function("el", "icon", "t", "pipDom", "pipImageFiles", "PIP_MAX_IMAGES", "enqueueUpload", "uploadUrl", "requestErrorText", "attMeta", "RETRYABLE", "pasteName", "api", "lines", "setInterval", "clearInterval", "mobile", "modelInfo",
+      `"use strict";
+let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, attKey = 0, busyMode = "steer";
+const uploadMax = 100, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = () => {}, pipModelNow = () => modelInfo();
+function pipSetErr(fn, kind) { pipErr = fn; if (fn) lines.push((kind || "error") + ":" + fn()); }
+${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", ")}, atts: () => pipAtts, timer: () => pipAttsTimer };`)(
+      el, icon, t, pipDom, UI.pipImageFiles, UI.PIP_MAX_IMAGES, (sid: string, a: any) => queued.push([sid, a]), UI.uploadUrl, (code: string) => `E:${code}`,
+      (a: any) => (a.status === "done" ? `${a.size} B` : a.status), UI.RETRYABLE, (_n: string, type: string) => `paste.${type.split("/")[1]}`,
+      async (url: string, o: any) => { posts.push([url, JSON.parse(o.body)]); return answer; }, lines, (fn: () => void) => { timers.push(fn); return timers.length; }, () => {}, { matches: true }, () => model);
+    const file = (name: string, type: string, size = 10) => ({ name, type, size });
+    // a text file: the line; five images: four chips queued, the line says four at most
+    await g.pipAddFiles([file("a.txt", "text/plain")], false);
+    expect([lines, queued.length, pipDom.atts.hidden]).toEqual([["info:pip.imagesOnly"], 0, undefined]);
+    await g.pipAddFiles([file("a.png", "image/png"), file("b.jpg", "image/jpeg"), file("big.png", "image/png", 1000), file("c.gif", "image/gif"), file("d.webp", "image/webp")], false);
+    expect(lines.at(-1)).toBe("info:pip.maxImages");
+    expect(queued.map(([sid, a]: any) => [sid, a.uploadName])).toEqual([["77", "a.png"], ["77", "b.jpg"], ["77", "c.gif"]]); // (big.png: over uploadMax, an error chip, not queued)
+    expect(g.atts().map((a: any) => [a.display, a.status, a.code])).toEqual([["a.png", "reading", undefined], ["b.jpg", "reading", undefined], ["big.png", "error", "too_large"], ["c.gif", "reading", undefined]]);
+    expect([pipDom.atts.hidden, pipDom.atts.children.length, timers.length]).toEqual([false, 4, 1]); // (a tick while they upload)
+    expect(ser(pipDom.atts.children[2]!)).toBe('<li class="att-chip"><span class="att-thumb"><svg class="i alert"></svg></span><div class="att-text"><span class="att-name">big.png</span><span class="att-meta">E:too_large</span></div><button aria-label="att.removeLabel" class="icon-btn"><svg class="i x"></svg></button></li>');
+    // a send while one uploads or one failed: a line, nothing posted
+    pipDom.text.value = "look";
+    expect([await g.pipSend(), lines.at(-1), posts.length]).toEqual([false, "info:send.waitUpload", 0]);
+    for (const a of g.atts()) if (a.status === "reading") Object.assign(a, { status: "done", name: a.uploadName, image: true, size: 70 });
+    expect([await g.pipSend(), lines.at(-1), posts.length]).toEqual([false, "info:send.fixFailed", 0]);
+    // remove the failed one (✕): it leaves the chips; one uploading is called off
+    const big = g.atts()[2];
+    g.pipAttsTick();
+    // a tick that changes no chip's status re-attaches none (a chip moved out and back loses its focus and a held press)
+    const kids = pipDom.atts.children, moved: unknown[] = [];
+    for (const k of kids) { const r = k.remove.bind(k); k.remove = () => { moved.push(k); r(); }; }
+    g.pipAttsTick();
+    g.pipAttsTick();
+    expect([moved.length, pipDom.atts.children.every((c, i) => c === kids[i])]).toEqual([0, true]);
+    // a chip rebuilt for a new status that held the focus gives it to its new ✕ (one that did not: no focus)
+    const focused: El[] = [];
+    (El.prototype as any).focus = function (this: El) { focused.push(this); };
+    try {
+      const c = g.atts()[3], li = c.li;
+      li.matches = (q: string) => q === ":focus-within";
+      Object.assign(c, { status: "error", code: "x" });
+      g.pipAttsTick();
+      expect([c.li !== li, focused.length, focused[0] === c.li.children.at(-1), c.refocus, pipDom.atts.children[3] === c.li]).toEqual([true, 1, true, null, true]);
+      Object.assign(c, { status: "done", code: undefined });
+      g.pipAttsTick();
+      expect(focused.length).toBe(1);
+    } finally { delete (El.prototype as any).focus; }
+    (pipDom.atts.children[2]!.children.at(-1) as El).onclick();
+    expect([g.atts().includes(big), big.removed, pipDom.atts.children.length]).toEqual([false, true, 3]);
+    // the done chip: its thumbnail from PiP's folder
+    expect([(pipDom.atts.children[0]!.children[0] as El).nodeName, (pipDom.atts.children[0]!.children[0] as El).src]).toEqual(["IMG", "/api/sessions/77/uploads/a.png"]);
+    const xhr = { aborted: false, abort() { this.aborted = true; } };
+    const late = { key: 99, sid: "77", display: "late.png", status: "uploading", progress: 0.5, xhr };
+    g.atts().push(late);
+    g.pipAttsTick();
+    (pipDom.atts.children[3]!.children.at(-1) as El).onclick();
+    expect([xhr.aborted, late.removed, g.atts().length]).toEqual([true, true, 3]);
+    // the send: the text and the uploaded ones (name, display); they leave the chips; a model that sees none: the line
+    answer = { images: { sent: 0, skipped: 3 } };
+    expect(await g.pipSend()).toBe(true);
+    expect(posts).toEqual([["/api/sessions/77/messages", { text: "look", requestId: "u", whenBusy: "steer", attachments: [{ name: "a.png", display: "a.png" }, { name: "b.jpg", display: "b.jpg" }, { name: "c.gif", display: "c.gif" }] }]]);
+    expect([g.atts().length, pipDom.atts.hidden, lines.at(-1), pipDom.text.value]).toEqual([0, true, "info:pip.imagesSkipped", ""]);
+    // a model that sees images skips one past its own limit (or one it could not prepare): no such line (the composer's way)
+    model = { id: "77", vision: true };
+    pipDom.text.value = "again";
+    const before = lines.length;
+    expect(await g.pipSend()).toBe(true);
+    expect(lines.length).toBe(before);
+    model = { id: "77", vision: false };
+    // images only, no text: sent; a pasted one is named by pasteName; "/pip <text>" (textIn) never takes them
+    await g.pipAddFiles([file("image.png", "image/png")], true);
+    expect(g.atts()[0].uploadName).toBe("paste.png");
+    Object.assign(g.atts()[0], { status: "done", name: "paste.png", image: true });
+    expect(await g.pipSend("from the command")).toBe(true);
+    expect([posts.at(-1)[1].attachments, g.atts().length]).toEqual([undefined, 1]);
+    answer = { images: { sent: 1, skipped: 0 } };
+    expect(await g.pipSend()).toBe(true);
+    expect([posts.at(-1)[1].text, posts.at(-1)[1].attachments]).toEqual(["", [{ name: "paste.png", display: "paste.png" }]]);
+    // PiP changed: every one called off and gone
+    await g.pipAddFiles([file("z.png", "image/png")], false);
+    const z = g.atts()[0];
+    g.pipAttsClear();
+    expect([z.removed, g.atts().length, pipDom.atts.hidden]).toEqual([true, 0, true]);
+  });
+
   test("an answer's Copy (Stage 3.4q): the answer's text copied, the label says so (or that it failed), then Copy again; a file in a drag or paste", async () => {
     const copied: string[] = [];
     let ok = true;
     const timers: (() => void)[] = [];
     const g = new Function("el", "icon", "t", "copyText", "setTimeout", "clearTimeout", "timeNode",
-      `"use strict";\n${["pipAnswerBar", "pipCopyAnswer", "pipCopied", "pipHasFiles"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipAnswerBar, pipCopyAnswer, pipHasFiles };`)(
+      `"use strict";\n${["pipAnswerBar", "pipCopyAnswer", "pipCopied"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipAnswerBar, pipCopyAnswer };`)(
       el, icon, t, async (x: string) => { copied.push(x); return ok; }, (fn: () => void) => { timers.push(fn); return timers.length; }, () => {}, () => null);
     const row = el("div") as El;
     row.__text = "**the** answer";
@@ -519,18 +689,16 @@ describe("rendered on a fake DOM", () => {
     ok = false;
     await g.pipCopyAnswer(b);
     expect(ser(b)).toContain('<svg class="i alert"></svg><span>code.copyFailed</span>');
-    // files: a list with one, or the type "Files" (a drag's list is empty until the drop); text or a link is not one
-    expect([g.pipHasFiles(null), g.pipHasFiles({ files: [], types: ["text/plain"] }), g.pipHasFiles({ files: [{}], types: [] }), g.pipHasFiles({ files: [], types: ["Files"] }), g.pipHasFiles({ types: ["text/uri-list"] })]).toEqual([false, false, true, true, false]);
-    // the line: set once while it shows (a drag enters each of the panel's children: no repeated status), again after
-    // another line replaced it
+    // the images-only line (Stage 3.5f; 3.4q's no-files line before): set once while it shows (a drag enters each of
+    // the panel's children: no repeated status), again after another line replaced it
     const set: string[] = [];
-    const h = new Function("t", "set", `"use strict";\nlet pipErr = null;\nfunction pipSetErr(fn, kind) { pipErr = fn; if (fn) set.push(kind + ":" + fn()); }\n${["pipNoFiles", "pipNoFilesText"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipNoFiles, other: () => pipSetErr(() => "x", "info") };`)(t, set);
-    h.pipNoFiles();
-    h.pipNoFiles();
-    expect(set).toEqual(["info:pip.noFiles"]);
+    const h = new Function("t", "set", `"use strict";\nlet pipErr = null;\nfunction pipSetErr(fn, kind) { pipErr = fn; if (fn) set.push(kind + ":" + fn()); }\n${["pipImagesOnly", "pipImagesOnlyText"].map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { pipImagesOnly, other: () => pipSetErr(() => "x", "info") };`)(t, set);
+    h.pipImagesOnly();
+    h.pipImagesOnly();
+    expect(set).toEqual(["info:pip.imagesOnly"]);
     h.other();
-    h.pipNoFiles();
-    expect(set).toEqual(["info:pip.noFiles", "info:x", "info:pip.noFiles"]);
+    h.pipImagesOnly();
+    expect(set).toEqual(["info:pip.imagesOnly", "info:x", "info:pip.imagesOnly"]);
   });
 
   test("the main log: a message PiP sent shows \"via PiP\" over its bubble (after a schedule's mark); others have none", () => {

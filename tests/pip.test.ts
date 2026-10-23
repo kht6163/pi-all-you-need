@@ -10,10 +10,11 @@
 // webhook into PiP; PiP deleted (the next open makes a new one, its old follow reports nothing); a restart while a follow
 // waits with the switch off (the report and PiP's own schedule wait, then arrive once; PiP's schedule into a session
 // fires marked); the caps and looks, kept in PipDoc (Stage 3.4l: a server with low ones keeps them through a restart; a
-// deleted PiP's successor starts afresh, its looks too); the pure parts.
+// deleted PiP's successor starts afresh, its looks too); PiP's own uploads (Stage 3.5f, D118: images only, in
+// data/pip/uploads/<PiP>, a note without paths, its folder gone with it); the pure parts.
 // Run: bun test tests/pip.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { ago, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_TOOL_EXT, quoted, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -34,6 +35,7 @@ afterAll(async () => { await srv?.stop(); });
 /** PiP on the first server: the one "open" made, else opened here (Stage 3.5r: a test run alone with -t has no PiP yet). */
 const ensurePip = async () => { pip ??= String((await c.post("/api/pip/open", {})).j.id); return pip; };
 
+const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const PIP_TOOLS = ["sessions", "session_read", "session_start", "session_send", "session_follow", "session_stop", "session_archive", "session_schedule"];
 const state = async (id: string, cl: Client = c) => (await cl.get(`/api/sessions/${id}/state`)).j;
 /** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
@@ -228,7 +230,6 @@ describe("over HTTP (stub server)", () => {
       ["changes", c.get(`/api/sessions/${pip}/changes`), 409, "project_unavailable"],
       ["tree", c.get(`/api/sessions/${pip}/tree`), 409, "project_unavailable"],
       ["branches", c.get(`/api/sessions/${pip}/branches`), 409, "project_unavailable"],
-      ["uploads", c.post(`/api/sessions/${pip}/uploads`, { name: "a.txt", data: btoa("x") }), 409, "project_unavailable"],
       // a "!" command is refused before it is taken (no project, no sandbox; no card)
       ["shell", c.post(`/api/sessions/${pip}/shell`, { command: "echo ran", context: false }), 409, "project_unavailable"],
       ["fork", c.post(`/api/sessions/${pip}/fork`, { entryId: answer }), 404, "no_such_project"],
@@ -244,6 +245,55 @@ describe("over HTTP (stub server)", () => {
     const other = await c.post("/api/webhooks", { name: "sample", session: await newSession(), kind: "generic" });
     const moved = await c.post(`/api/webhooks/${other.j.hook.id}`, { session: pip });
     expect([other.status, moved.status, moved.j.code, (await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === other.j.hook.id).session]).toEqual([201, 404, "webhook_no_session", other.j.hook.session]);
+  });
+
+  test("PiP's own uploads (Stage 3.5f, D118): images only, in data/pip/uploads/<PiP>; a thumbnail; a message's image reaches the model with a note that names no path", async () => {
+    await ensurePip();
+    const up = (name: string, data: string) => c.post(`/api/sessions/${pip}/uploads`, { name, data });
+    const img = await up("화면.png", PNG_1x1);
+    expect([img.status, img.j]).toEqual([201, { name: "file.png", display: "화면.png", path: `uploads/${pip}/file.png`, size: 70, mime: "image/png", image: true }]);
+    const dir = join(home, "data", "pip", "uploads", pip);
+    expect(readFileSync(join(dir, "file.png")).toString("base64")).toBe(PNG_1x1);
+    expect((statSync(join(home, "data", "pip")).mode & 0o777).toString(8)).toBe("700");
+    // not an image (text, an SVG): refused before anything is written
+    for (const [name, data] of [["a.txt", btoa("x")], ["a.svg", btoa("<svg xmlns='http://www.w3.org/2000/svg'/>")]] as const) {
+      const r = await up(name, data);
+      expect([name, r.status, r.j.code]).toEqual([name, 415, "pip_images_only"]);
+    }
+    expect(readdirSync(dir)).toEqual(["file.png"]);
+    // its thumbnail, as a project session's
+    const th = await fetch(`${srv.base}/api/sessions/${pip}/uploads/file.png`);
+    expect([th.status, th.headers.get("content-type")]).toEqual([200, "image/png"]);
+    expect(Buffer.from(await th.arrayBuffer()).toString("base64")).toBe(PNG_1x1);
+    // a message: the image goes to the model (the stub takes images) with a note that names it, never a path
+    const n = answers(await state(pip)).length;
+    const m = await c.post(`/api/sessions/${pip}/messages`, { text: "", attachments: [{ name: "file.png", display: "화면.png" }] });
+    expect([m.status, m.j.images]).toEqual([202, { sent: 1, skipped: 0 }]);
+    const st = await answered(pip, n);
+    const said = answers(st).at(-1)!;
+    expect(said).toContain('[Attached images: the owner attached these to this message]\n- "화면.png" (image/png, 70 bytes; shown to you as an image in this message)');
+    for (const bad of ["uploads/", "data/pip", "project folder", home]) expect([bad, said.includes(bad)]).toEqual([bad, false]);
+    expect(st.items.findLast((x: any) => x.type === "user")).toMatchObject({ text: "", attachments: [{ name: "file.png", display: "화면.png", image: true, sent: true }] });
+    expect(JSON.stringify(st).includes("iVBOR")).toBe(false);
+    // a name that is no image, more than 4 a message: refused
+    const txt = await c.post(`/api/sessions/${pip}/messages`, { text: "x", attachments: [{ name: "notes.txt" }] });
+    expect([txt.status, txt.j.code]).toEqual([400, "pip_images_only"]);
+    const five = await c.post(`/api/sessions/${pip}/messages`, { text: "x", attachments: ["a", "b", "c", "d", "e"].map((x) => ({ name: `${x}.png` })) });
+    expect([five.status, five.j.code]).toEqual([400, "too_many_attachments"]);
+    // data/pip swapped for a link (an agent whose project holds $PIAYN_HOME could): refused, never followed
+    const pd = join(home, "data", "pip");
+    renameSync(pd, `${pd}-moved`);
+    symlinkSync(`${pd}-moved`, pd);
+    try {
+      const r = await up("y.png", PNG_1x1);
+      expect([r.status, r.j.code, r.j.params]).toEqual([409, "project_unavailable", { reason: "project_replaced" }]);
+      expect((await fetch(`${srv.base}/api/sessions/${pip}/uploads/file.png`)).status).toBe(409);
+    } finally { unlinkSync(pd); renameSync(`${pd}-moved`, pd); }
+    expect((await fetch(`${srv.base}/api/sessions/${pip}/uploads/file.png`)).status).toBe(200);
+    // a project's session still uploads into its project
+    const other = await newSession();
+    const p = await c.post(`/api/sessions/${other}/uploads`, { name: "a.txt", data: btoa("x") });
+    expect([p.status, p.j.path]).toEqual([201, `.piayn/uploads/${other}/a.txt`]);
   });
 
   test("sessions and session_read; a send needs a read first; it is marked via PiP; its report comes back", async () => {
@@ -451,9 +501,14 @@ describe("over HTTP (stub server)", () => {
   test("PiP deleted through the generic route: the next open makes a new one; its follow reports nothing", async () => {
     await ensurePip();
     const old = pip;
+    // (Stage 3.5f) an image it got: its folder goes with it
+    expect((await c.post(`/api/sessions/${old}/uploads`, { name: "x.png", data: PNG_1x1 })).status).toBe(201);
+    const uploads = join(home, "data", "pip", "uploads", old);
+    expect(existsSync(uploads)).toBe(true);
     const t = await busyRead(600);
     expect((await call("session_follow", { session: t })).output).toStartWith("Following ");
     expect((await c.post(`/api/sessions/${old}/delete`, {})).status).toBe(200);
+    for (const end = Date.now() + 5000; existsSync(uploads);) { expect(Date.now() < end).toBe(true); await Bun.sleep(20); }
     // the follow ends when its run does, and puts nothing into the deleted PiP
     const end = Date.now() + 15_000;
     while (!srv.log().includes(`PiP session ${old}: no report on session ${t} `)) { expect(Date.now() < end).toBe(true); await Bun.sleep(20); }

@@ -20,10 +20,15 @@
 // CDP drag) or pasted into it gives a line (PiP takes none; the main composer gets nothing); Alt+A over an open
 // session menu closes it. Stage 3.5r: with more than 8 models (rows of a provider of the step's own added to the page's
 // model cache) PiP's model menu shows its search, focused on a desktop (not in the phone's sheet): it filters and says
-// when nothing matches, Esc clears it and then closes the menu only, Enter picks the first model. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
+// when nothing matches, Esc clears it and then closes the menu only, Enter picks the first model. Stage 3.5f (D118): an
+// image dragged onto the panel (a CDP drag of a PNG the step writes) becomes a chip there (never the composer's), goes
+// with PiP's next message (the stub's answer echoes a note naming no path) and shows in PiP's bubble; a pasted one and
+// its ✕; the phone's sheet keeps chips and thumbnails inside its width. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
 import { expect } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { freshSession, layers, postFromPage, shown, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
@@ -40,6 +45,8 @@ const mouse = (ctx: E2ECtx, type: string, x: number, y: number, clickCount = 1) 
 const rectOf = (ctx: E2ECtx, id: string) => ctx.page.eval<number[]>(`(() => { const b = document.getElementById("${id}").getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); })()`);
 /** A committed file for a CDP drag (Chrome reads it from this path). */
 const dragFile = fileURLToPath(new URL("../fixtures/models-dev-mini.json", import.meta.url));
+/** A 1×1 PNG (Stage 3.5f; written into the run's temp folder by the step, no committed binary). */
+const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 /** The window's width cap at the page's width: from 1200px 800px stay for the sidebar and the main column (pip.css --pip-max). */
 const pipMax = (w: number) => (w >= 1200 ? Math.max(320, w - 800) : w - 32);
 /** The window's corner on <body> (floating) and what this browser stores (Stage 3.6b). */
@@ -721,9 +728,10 @@ export default [
         await page.until(`window.__copied !== undefined && (${answer}).querySelector(".pip-copy span").textContent === ${JSON.stringify(await tr(page, "code.copied"))}`, "Copy copied the answer");
         expect(await page.eval(`window.__copied`)).toBe(text);
       } finally { await page.eval(`(() => { window.copyText = window.__realCopy; delete window.__copied; delete window.__realCopy; })()`); }
-      // a file dragged onto the panel (the browser's own drag: CDP, a real file) or pasted into its box: the line says PiP
-      // takes none; the main composer gets nothing (the drop effect "none": no drop event, the drag just leaves)
-      const noFiles = JSON.stringify(await tr(page, "pip.noFiles"));
+      // a file that is no image dragged onto the panel (the browser's own drag: CDP, a real file) or pasted into its box:
+      // the line says PiP takes images only (Stage 3.5f; 3.4q: no files); the main composer gets nothing (the drop
+      // effect "none": no drop event, the drag just leaves)
+      const noFiles = JSON.stringify(await tr(page, "pip.imagesOnly"));
       await page.eval(`pipSetErr(null)`);
       const [lx, ly, lw, lh] = await rectOf(ctx, "pip-log");
       const drag = { items: [], files: [dragFile], dragOperationsMask: 1 | 2 | 16 };
@@ -746,6 +754,68 @@ export default [
         await page.eval(`(${answer}).querySelector(".pip-copy").click()`);
         const said = [await tr(page, "code.copied"), await tr(page, "code.copyFailed")];
         await page.until(`${JSON.stringify(said)}.includes((${answer}).querySelector(".pip-copy span").textContent)`, "Copy answered in the sheet");
+        await page.eval(`history.back()`);
+        await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
+      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "pip images (Stage 3.5f): a dropped image is PiP's chip, goes with its message and shows in its bubble; a pasted one and its ✕; the phone's sheet",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
+      await page.eval(`document.getElementById("pip-btn").click()`);
+      // the paperclip, labelled once PiP's model is read (the stub sees images)
+      const attachLabel = JSON.stringify(await tr(page, "pip.attach"));
+      await page.until(`${pipOpen} && !document.getElementById("pip-model").hidden && document.getElementById("pip-attach").title === ${attachLabel}`, "the panel with its paperclip");
+      const png = join(ctx.tmp, "pip-3.5f-shot.png");
+      writeFileSync(png, Buffer.from(PNG_1x1, "base64"));
+      // a real drag (CDP) of an image onto PiP's log: the panel takes it (the drop mark), the composer gets nothing
+      const [lx, ly, lw, lh] = await rectOf(ctx, "pip-log");
+      const at = { x: lx + lw / 2, y: ly + lh / 2 }, drag = { items: [], files: [png], dragOperationsMask: 1 | 2 | 16 };
+      for (const type of ["dragEnter", "dragOver"]) await page.send("Input.dispatchDragEvent", { type, ...at, data: drag });
+      await page.until(`document.getElementById("pip").classList.contains("pip-drop")`, "the drop mark");
+      await page.send("Input.dispatchDragEvent", { type: "drop", ...at, data: drag });
+      const chip = `document.querySelector("#pip-atts .att-chip[data-status=done]")`;
+      const loaded = (img: string) => `(${img}) && (${img}).complete && (${img}).naturalWidth > 0`;
+      await page.until(`${chip} && ${loaded(`${chip}.querySelector("img.att-thumb")`)}`, "the dropped image's chip and its thumbnail");
+      expect(await page.eval(`[document.getElementById("pip").classList.contains("pip-drop"), document.getElementById("attachments").children.length, document.getElementById("form").classList.contains("dragover"), ${chip}.querySelector(".att-name").textContent, document.getElementById("pip-send").disabled]`)).toEqual([false, 0, false, "pip-3.5f-shot.png", false]);
+      // sent with a text: the chips go, PiP's bubble shows the image, the stub's answer echoes the note (no path)
+      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "what is in it 3.5f"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      const answer = `[...document.querySelectorAll("#pip-log .pip-answer")].find((n) => n.textContent.includes("stub reply: what is in it 3.5f"))`;
+      await page.until(`(${answer}) && document.getElementById("pip-stop").hidden`, "PiP's answer");
+      const said = await page.eval<string>(`(${answer}).__text`);
+      expect(said).toContain('[Attached images: the owner attached these to this message]\n- "pip-3.5f-shot.png" (image/png, 70 bytes; shown to you as an image in this message)');
+      for (const bad of ["uploads/", "data/pip", ctx.tmp]) expect([bad, said.includes(bad)]).toEqual([bad, false]);
+      const thumb = `[...document.querySelectorAll("#pip-log .pip-user")].find((n) => n.textContent.includes("what is in it 3.5f")).querySelector(".pip-thumbs img.pip-thumb")`;
+      await page.until(`document.getElementById("pip-atts").hidden && ${loaded(thumb)}`, "the bubble's thumbnail");
+      expect(await page.eval(`(${thumb}).alt`)).toBe("pip-3.5f-shot.png");
+      // a pasted image: a chip (its pasted name); its ✕ takes it off
+      const paste = `(() => { const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob("${PNG_1x1}"), (c) => c.charCodeAt(0))], "image.png", { type: "image/png" })); document.getElementById("pip-text").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); })()`;
+      await page.eval(paste);
+      await page.until(`${chip} && ${loaded(`${chip}.querySelector("img.att-thumb")`)}`, "the pasted image's chip");
+      expect(await page.eval(`${chip}.querySelector(".att-name").textContent.startsWith("paste-")`)).toBe(true);
+      await page.eval(`${chip}.querySelector("button:last-child").click()`);
+      await page.until(`document.getElementById("pip-atts").hidden && !document.querySelector("#pip-atts .att-chip")`, "the ✕ took it off");
+      // no chips: the box keeps its line above it (the chips take it only while shown)
+      expect(await page.eval(`getComputedStyle(document.getElementById("pip-form")).borderTopWidth`)).toBe("1px");
+      await page.eval(`document.getElementById("pip-close").click()`);
+      await page.until(pipClosed, "closed");
+      // the phone's sheet: a pasted chip and the bubble's thumbnail inside its width (no sideways scroll)
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      try {
+        await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
+        await page.eval(`document.getElementById("pip-btn").click()`);
+        await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && ${loaded(thumb)}`, "the sheet with the thumbnail");
+        await page.eval(paste);
+        await page.until(`${chip} && ${loaded(`${chip}.querySelector("img.att-thumb")`)}`, "the sheet's chip");
+        expect(await page.eval(`(() => { const c = ${chip}.getBoundingClientRect(), x = ${chip}.querySelector("button:last-child").getBoundingClientRect(), t = (${thumb}).getBoundingClientRect(), a = document.getElementById("pip-attach").getBoundingClientRect(); return [c.left >= 0 && c.right <= innerWidth, x.right <= innerWidth && x.width > 0, t.right <= innerWidth, a.width > 0, document.documentElement.scrollWidth]; })()`)).toEqual([true, true, true, true, 390]);
+        await page.eval(`${chip}.querySelector("button:last-child").click()`);
+        await page.until(`document.getElementById("pip-atts").hidden`, "the sheet's ✕");
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
       } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }

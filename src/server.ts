@@ -542,6 +542,8 @@ export async function serve(opts: ServeOptions) {
   /** The session's project, checked (ProjectError 409 project_unavailable), and its Uploads. */
   const uploadsFor = async (conv: any): Promise<Uploads> => {
     const pid = await sessionProject(agent, conv);
+    const own = pipRoutes.uploadsFor(pid); // PiP's own folder, data/pip (Stage 3.5f; no project)
+    if (own) return own;
     return uploadsOf(projects.resolveFor({ conversationId: conv.id, projectId: pid || null }));
   };
   /**
@@ -968,7 +970,7 @@ export async function serve(opts: ServeOptions) {
   registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
-  registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register }); // PiP (Stage 3.3h)
+  const pipRoutes = registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register, sandboxes, uploadsDir: join(paths.data, "pip") }); // PiP (Stage 3.3h; its uploads: Stage 3.5f)
   // runs the server stopped go on from here (Stage 3.7m: after registerMcpRoutes's attach, above; nothing awaits between)
   agent.harness.resume();
 

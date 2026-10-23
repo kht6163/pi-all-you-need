@@ -55,6 +55,11 @@ export const PIP_TOOL_EXT = "piayn-pip";
 export const PIP_TASK_EXT = "piayn-pip-tasks";
 /** PiP's meta.projectId: no project has it (ids are "p" + 10 characters), so project-bound verbs fail closed. */
 export const PIP_PROJECT = "pip";
+/**
+ * Images the owner attached to PiP (Stage 3.5f, D118) stay in $PIAYN_HOME/data/pip/uploads/<PiP's id>/ for the panel's
+ * thumbnails: before a new one is saved the oldest go until fewer than this many are left (src/features/pip.ts).
+ */
+export const PIP_UPLOADS_KEEP = 50;
 /** PiP's title (set: no first message or model-written title replaces it). */
 export const PIP_TITLE = "PiP";
 /** What a message PiP sends to a session starts with, for that session's model (the transcript shows it without). */

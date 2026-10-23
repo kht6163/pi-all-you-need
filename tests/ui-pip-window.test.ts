@@ -237,7 +237,7 @@ describe("app.d/pip.js and css.d/pip.css: the window's geometry", () => {
       'grip.addEventListener("keydown", pipGeoKeyDown);',
       "dock.onclick = () => { pipGeoDock(); grip.focus(); }; // (docked hides the button: the focus stays in the panel, on the grip)",
       'if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (pipGeoGrab) pipGeoCancel(); else if (pipModelOpen) pipModelClose(true); else closePip(true); }',
-      "box.append(head, log, err, form, foot, menu, ...edges, grip);",
+      "box.append(head, log, err, atts, form, foot, menu, ...edges, grip);",
       'const edges = ["n", "s", "e", "w", "ne", "se", "sw"].map((k) => { const s = el("span", "pip-edge"); s.dataset.edge = k; s.setAttribute("aria-hidden", "true"); return s; });',
       'grip.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown Home");',
       'const dock = btn("pip-dock", "home"), fresh = btn("pip-fresh", "rotate-ccw"), close = btn("pip-close", "x");',

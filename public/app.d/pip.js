@@ -23,9 +23,12 @@
 // (PiP's context, never the open session's); the outcome, a summary still running, and later a failed one (its own
 // summary declined: state pipCompact, Stage 3.4m; or pi-durable's compactionFailure) are lines under PiP's log. Stage
 // 3.4q: a message's time (app.js timeNode) under PiP's bubbles and finished answers, which also get a Copy button (the
-// panel's own .pip-copy, its own delegate); a file dropped or pasted on the panel says PiP takes none (a line under its
-// log); opening the panel closes the app's open menus first (the "open:overlay" occasion, as the Files tile).
-const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipGeoDrag, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews } = window.PiaynLib;
+// panel's own .pip-copy, its own delegate); opening the panel closes the app's open menus first (the "open:overlay"
+// occasion, as the Files tile). Stage 3.5f (D118): images attached to PiP (the paperclip, a drop on the panel, a paste
+// in its box; at most 4 a message): uploaded at once through app.js's own enqueueUpload / upload (one at a time per tab)
+// into PiP's folder on the server, shown as the composer's chips (.att-chip) under PiP's log, sent with the next
+// message, then thumbnails in PiP's bubble; any other file gets a line (PiP takes images only).
+const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipGeoDrag, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews, PIP_MAX_IMAGES, pipImageFiles, pipDragKind } = window.PiaynLib;
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
 // what the server said about PiP (GET /api/pip, the `extensions` and `sessions` events): { enabled, id, busy, endedAt? }
@@ -38,6 +41,10 @@ let pipConn = ""; // "" or "reconnecting" (the stream is down)
 let pipErr = null; // the panel's error line: a function giving its text, or null
 let pipErrKind = ""; // "" (an error) or "info" (a compaction's outcome: not an alert)
 let pipSeq = 0, pipSending = false, pipRemadeAt = 0;
+// the images attached to PiP's next message (Stage 3.5f; this tab's memory only), each app.js upload()'s entry:
+// { key, sid, file, uploadName, display, size, status: reading | uploading | done | error, progress, name, image, code, detail, xhr, removed, li, meta }
+let pipAtts = [];
+let pipAttsTimer = 0; // while one reads or uploads: the chips follow it every 250 ms (upload() redraws only the open session's)
 const pipStore = (kind) => { try { return kind === "session" ? sessionStorage : localStorage; } catch { return null; } };
 const pipGet = (kind, key) => { try { return pipStore(kind)?.getItem(key) ?? null; } catch { return null; } };
 const pipPut = (kind, key, v) => { try { const s = pipStore(kind); if (!s) return; if (v === null) s.removeItem(key); else s.setItem(key, v); } catch {} };
@@ -296,7 +303,18 @@ function pipBuild() {
   stop.hidden = true;
   send.type = "submit";
   send.classList.add("pip-send");
-  form.append(text, stop, send);
+  // images for PiP (Stage 3.5f): the paperclip opens the file picker (a hidden file input, as the composer's #attach);
+  // the chips above the box
+  const attach = btn("pip-attach", "paperclip"), file = el("input");
+  file.id = "pip-file";
+  file.type = "file";
+  file.accept = "image/png,image/jpeg,image/gif,image/webp";
+  file.multiple = true;
+  file.hidden = true;
+  form.append(attach, text, stop, send, file);
+  const atts = el("ul", "attachments pip-atts");
+  atts.id = "pip-atts";
+  atts.hidden = true;
   const grip = el("button", "pip-grip");
   grip.id = "pip-grip";
   grip.type = "button";
@@ -337,9 +355,9 @@ function pipBuild() {
   msg.setAttribute("role", "status");
   msg.hidden = true;
   menu.append(lock, search, list, msg);
-  box.append(head, log, err, form, foot, menu, ...edges, grip);
+  box.append(head, log, err, atts, form, foot, menu, ...edges, grip);
   $("app").append(scrim, box);
-  pipDom = { box, scrim, head, title, state, dock, fresh, close, log, err, form, text, stop, send, grip, edges, model, modelName, modelLevel, meter, meterPct, menu, lock, search, q, list, msg };
+  pipDom = { box, scrim, head, title, state, dock, fresh, close, log, err, atts, form, attach, file, text, stop, send, grip, edges, model, modelName, modelLevel, meter, meterPct, menu, lock, search, q, list, msg };
   text.value = pipGet("local", "piayn.pip.draft") || "";
   close.onclick = () => closePip(true);
   scrim.onclick = () => closePip(true);
@@ -364,13 +382,15 @@ function pipBuild() {
   menu.addEventListener("focusout", tabOut);
   model.addEventListener("focusout", tabOut);
   stop.onclick = () => pipStop();
+  attach.onclick = () => file.click();
+  file.onchange = () => { const files = [...file.files]; file.value = ""; pipAddFiles(files, false); };
   form.onsubmit = (e) => { e.preventDefault(); pipSend(); };
   text.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); pipSend(); }
   });
   text.addEventListener("input", () => { pipPut("local", "piayn.pip.draft", text.value || null); pipSyncForm(); });
-  // a pasted file (an image copied from somewhere): PiP takes none, the line says so (any text pasted with it goes in)
-  text.addEventListener("paste", (e) => { if (pipHasFiles(e.clipboardData)) pipNoFiles(); });
+  // a pasted image (a screenshot) is attached; another file gets the line (any text pasted with it goes in)
+  text.addEventListener("paste", (e) => { const files = [...((e.clipboardData && e.clipboardData.files) || [])]; if (!files.length) return; if (pipImageFiles(files).images.length && ![...(e.clipboardData.types || [])].includes("text/plain")) e.preventDefault(); pipAddFiles(files, true); });
   log.addEventListener("click", (e) => {
     const sug = e.target.closest(".pip-suggest");
     if (sug) { text.value = sug.dataset.text || ""; pipPut("local", "piayn.pip.draft", text.value); pipSyncForm(); text.focus(); return; }
@@ -400,10 +420,10 @@ function pipBuild() {
       f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
     }
   });
-  // a file dropped on the panel is not for the main composer (PiP takes no attachments: it has no project). The drop
-  // effect "none" refuses it, so a browser never fires "drop" here (a "dragleave" instead): the line says so when a
-  // file's drag comes over the panel ("dragenter"; its types carry "Files"), the drop is still swallowed
-  for (const type of ["dragenter", "dragover", "drop"]) box.addEventListener(type, (e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = "none"; $("form").classList.remove("dragover"); if (type !== "dragover" && pipHasFiles(e.dataTransfer)) pipNoFiles(); });
+  // a file dropped on the panel is never the main composer's: an image's drag is taken (Stage 3.5f: the drop effect
+  // "copy", the panel marked); any other file's is refused (the effect "none": a browser fires no "drop" then, a
+  // "dragleave" instead), so its line comes as the drag enters
+  for (const type of ["dragenter", "dragover", "dragleave", "drop"]) box.addEventListener(type, (e) => pipDrag(e, type));
   pipTexts();
   return pipDom;
 }
@@ -426,17 +446,126 @@ function pipCopied(b, ok) {
   clearTimeout(b.__t);
   b.__t = setTimeout(() => { b.replaceChildren(icon("copy"), label); label.textContent = t("code.copy"); }, 1500);
 }
-/** Whether a drop's or a paste's data carries a file (a drag of text or a link does not). */
-function pipHasFiles(dt) {
-  return !!dt && ((dt.files && dt.files.length > 0) || [...(dt.types || [])].includes("Files"));
+/** A drag over the panel (Stage 3.5f): an image's is taken (lib.d pipDragKind), another file's refused with the line. */
+function pipDrag(e, type) {
+  e.preventDefault();
+  e.stopPropagation(); // (never the main composer's)
+  $("form").classList.remove("dragover");
+  const dt = e.dataTransfer, box = pipDom.box;
+  if (type === "dragleave") { if (!box.contains(e.relatedTarget)) box.classList.remove("pip-drop"); return; }
+  if (type === "drop") { box.classList.remove("pip-drop"); if (dt && dt.files && dt.files.length) pipAddFiles([...dt.files], false); return; }
+  const kind = pipDragKind(dt);
+  if (dt) dt.dropEffect = kind === "images" ? "copy" : "none";
+  if (kind === "images") box.classList.add("pip-drop");
+  else if (kind && type === "dragenter") pipImagesOnly();
 }
-/** PiP takes no files (it has no project folder; attachments: a later stage): the line under its log says so. */
-function pipNoFiles() {
-  if (pipErr !== pipNoFilesText) pipSetErr(pipNoFilesText, "info"); // once while it shows (a drag enters each child)
+/** PiP takes images only (it has no folder and nothing to read a file with): the line under its log says so. */
+function pipImagesOnly() {
+  if (pipErr !== pipImagesOnlyText) pipSetErr(pipImagesOnlyText, "info"); // once while it shows (a drag enters each child)
 }
-/** The no-files line's text (one function, so pipNoFiles knows the line already shows). */
-function pipNoFilesText() {
-  return t("pip.noFiles");
+/** The images-only line's text (one function, so pipImagesOnly knows the line already shows). */
+function pipImagesOnlyText() {
+  return t("pip.imagesOnly");
+}
+/**
+ * Files for PiP's next message (the paperclip, a drop, a paste): its images are uploaded at once into PiP's folder
+ * through app.js's enqueueUpload / upload (the composer's queue: one at a time per tab), at most PIP_MAX_IMAGES; any
+ * other file gets the line. PiP is made first when it does not exist yet.
+ */
+async function pipAddFiles(files, pasted) {
+  const { images, others } = pipImageFiles(files);
+  if (others.length) pipImagesOnly();
+  if (!images.length) return;
+  if (!pipNow.id) await pipConnect();
+  const sid = pipNow.id;
+  if (!sid) return;
+  for (const file of images) {
+    if (pipAtts.length >= PIP_MAX_IMAGES) { pipSetErr(() => t("pip.maxImages", { max: PIP_MAX_IMAGES }), "info"); break; }
+    const name = pasted ? pasteName(file.name, file.type, new Date()) : file.name || "image";
+    const a = { key: ++attKey, sid, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0 };
+    pipAtts.push(a);
+    if (file.size > uploadMax) { Object.assign(a, { status: "error", code: "too_large", file: null }); continue; }
+    enqueueUpload(sid, a);
+  }
+  pipAttsTick();
+}
+/** The chips follow the uploads: drawn now, then every 250 ms while one reads or uploads. */
+function pipAttsTick() {
+  pipAttsRender();
+  const busy = pipAtts.some((a) => a.status === "reading" || a.status === "uploading");
+  if (busy && !pipAttsTimer) pipAttsTimer = setInterval(pipAttsTick, 250);
+  else if (!busy && pipAttsTimer) { clearInterval(pipAttsTimer); pipAttsTimer = 0; }
+}
+/** The chips above PiP's box (hidden without any); the send button follows. Re-attached only when the chips changed:
+ *  a chip taken out and put back every tick would lose its focus and a held press on its ✕ (a chip rebuilt for a new
+ *  status that held the focus gives it to its new ✕). */
+function pipAttsRender() {
+  if (!pipDom) return;
+  pipDom.atts.hidden = !pipAtts.length;
+  const lis = pipAtts.map(pipAttChip), now = pipDom.atts.children;
+  if (lis.length !== now.length || lis.some((li, i) => li !== now[i])) pipDom.atts.replaceChildren(...lis);
+  for (const a of pipAtts) if (a.refocus) { const b = a.refocus; a.refocus = null; b.focus(); }
+  pipSyncForm();
+}
+/** PiP changed (a new one, deleted): its attachments go (an upload in flight is called off). */
+function pipAttsClear() {
+  for (const a of pipAtts) { a.removed = true; if (a.xhr) a.xhr.abort(); }
+  pipAtts = [];
+  pipAttsTick();
+}
+/** A chip's second line: its state, its size, or what went wrong (requestErrorText: pip_images_only is a request error). */
+function pipAttMeta(a) {
+  if (a.status !== "error") return attMeta(a);
+  return a.code === "login" ? t("att.loginRequired") : requestErrorText(a.code, a.detail);
+}
+/** One chip, the composer's markup (.att-chip; app.js chipFor): rebuilt when its status changes, else its meta only. */
+function pipAttChip(a) {
+  if (a.li && a.li.__st === a.status) { a.meta.textContent = pipAttMeta(a); return a.li; }
+  const refocus = !!a.li && typeof a.li.matches === "function" && a.li.matches(":focus-within");
+  const li = el("li", "att-chip");
+  li.dataset.status = a.status;
+  li.__st = a.status;
+  li.title = a.status === "error" ? `${a.display} · ${pipAttMeta(a)}` : a.display;
+  const url = a.status === "done" && a.image ? uploadUrl(a.sid, a.name) : undefined;
+  let thumb;
+  if (url) { thumb = el("img", "att-thumb"); thumb.src = url; thumb.alt = ""; }
+  else { thumb = el("span", "att-thumb"); thumb.append(icon(a.status === "error" ? "alert" : a.status === "done" ? "image" : "loader")); }
+  const txt = el("div", "att-text");
+  a.meta = el("span", "att-meta", pipAttMeta(a));
+  txt.append(el("span", "att-name", a.display), a.meta);
+  li.append(thumb, txt);
+  if (a.status === "error" && a.file && (RETRYABLE.has(a.code) || a.code === "login")) {
+    const r = el("button", "icon-btn");
+    r.type = "button";
+    r.title = t("att.retry");
+    r.setAttribute("aria-label", t("att.retryLabel", { name: a.display }));
+    r.append(icon("rotate-ccw"));
+    r.onclick = () => { Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 }); enqueueUpload(a.sid, a); pipAttsTick(); };
+    li.append(r);
+  }
+  const x = el("button", "icon-btn");
+  x.type = "button";
+  x.title = t("att.remove");
+  x.setAttribute("aria-label", t("att.removeLabel", { name: a.display }));
+  x.append(icon("x"));
+  x.onclick = () => {
+    a.removed = true;
+    if (a.xhr) a.xhr.abort();
+    pipAtts = pipAtts.filter((b) => b !== a);
+    pipAttsTick();
+    if (!mobile.matches) pipDom.text.focus();
+  };
+  li.append(x);
+  a.li = li;
+  if (refocus) a.refocus = x;
+  return li;
+}
+/** The paperclip's label: PiP's model may not see images (GET /model's vision; they are still sent, as the composer's). */
+function pipAttachLabel() {
+  if (!pipDom) return;
+  const info = pipModelNow(), key = info && info.vision === false ? "pip.attachNoVision" : "pip.attach";
+  pipDom.attach.title = t(key);
+  pipDom.attach.setAttribute("aria-label", t(key));
 }
 /** The panel's fixed texts (again on a language switch). */
 function pipTexts() {
@@ -499,6 +628,7 @@ async function pipConnect() {
     if (seq !== pipSeq || !pipShown) return;
     pipNow = { ...pipNow, id: String(id) };
     pipRemember(pipNow.id);
+    if (pipAtts.some((a) => a.sid !== pipNow.id)) pipAttsClear(); // (another PiP's)
     unknownBusy.add(pipNow.id);
   }
   if (pipSource && pipSource.id === pipNow.id) return;
@@ -555,6 +685,7 @@ function pipStreamClosed(h, why) {
   pipNow = { ...pipNow, id: null, busy: false };
   pipRemember(null);
   pipLast = null;
+  pipAttsClear();
   pipModelInfo = null;
   pipModelSig = "";
   if (!pipShown) return;
@@ -582,7 +713,7 @@ function pipSyncForm() {
   if (!pipDom) return;
   const busy = !!(pipLast && (pipLast.busy || pipLast.compacting));
   pipDom.stop.hidden = !busy;
-  pipDom.send.disabled = pipSending || !pipDom.text.value.trim();
+  pipDom.send.disabled = pipSending || (!pipDom.text.value.trim() && !pipAtts.some((a) => a.status === "done"));
 }
 /** Draws the open panel from the last state (the rows reconciled by key: an opened report stays open). */
 function pipRender() {
@@ -601,7 +732,7 @@ function pipRender() {
   pipModelChip();
   pipSyncMeter();
 }
-App.on("relocalize", () => { pipTexts(); pipRender(); pipSetErr(pipErr, pipErrKind); pipSyncButton(); }, 284);
+App.on("relocalize", () => { pipTexts(); pipRender(); pipSetErr(pipErr, pipErrKind); pipSyncButton(); for (const a of pipAtts) a.li = null; pipAttsRender(); }, 284);
 // ---- PiP's model (Stage 3.4o, D110): the chip and PiP's own model menu (lib.d pipModelLabel / pipModelOptions; the
 // models' list and the stars are app.js's loadModels / modelRows / favoritesState, shared with the main menu)
 let pipModelInfo = null; // GET / POST /api/sessions/<PiP>/model's answer, with PiP's id: { id, model, thinkingLevel, modelSet, pinned, state }
@@ -656,6 +787,7 @@ function pipModelChip() {
   d.model.title = title;
   d.model.setAttribute("aria-label", title);
   d.model.setAttribute("aria-expanded", String(pipModelOpen));
+  pipAttachLabel(); // (the paperclip says when PiP's model takes no images)
 }
 function pipModelSetMsg(fn, kind) {
   pipModelMsg = fn ? { fn, kind } : null;
@@ -925,6 +1057,8 @@ function pipFillRow(n, row) {
     const kids = [];
     if (row.scheduled) kids.push(el("div", "pip-mark", t("sched.mark")));
     kids.push(el("div", "pip-bubble", row.text || (row.attachments ? t("pip.attachments", { count: row.attachments }) : "")));
+    const thumbs = pipThumbs(row); // (Stage 3.5f: its images)
+    if (thumbs) kids.push(thumbs);
     const when = row.queued ? null : timeNode(row.at); // (Stage 3.4q: its time; a queued one has none yet)
     if (when) kids.push(when);
     if (row.queued) kids.push(el("div", "pip-mark", t(row.mode === "steer" ? "queue.metaSteer" : row.mode === "followUp" ? "queue.metaFollowUp" : "queue.metaOther")));
@@ -981,6 +1115,33 @@ function pipFillRow(n, row) {
     n.textContent = t("pip.loading");
   }
 }
+/**
+ * A bubble's images (Stage 3.5f): thumbnails from PiP's folder (GET /uploads/<name>: the server sniffs them again); one
+ * that is gone (removed to keep the newest, or no longer an image) becomes an image icon.
+ */
+function pipThumbs(row) {
+  if (!row.images || !row.images.length || !pipNow.id) return null;
+  const box = el("div", "pip-thumbs");
+  for (const im of row.images) {
+    const url = uploadUrl(pipNow.id, im.name);
+    if (!url) continue;
+    const img = el("img", "pip-thumb");
+    img.alt = im.display;
+    img.title = im.display;
+    img.loading = "lazy";
+    img.onerror = () => {
+      const s = el("span", "pip-thumb gone");
+      s.title = im.display;
+      s.setAttribute("role", "img");
+      s.setAttribute("aria-label", im.display);
+      s.append(icon("image"));
+      img.replaceWith(s);
+    };
+    img.src = url;
+    box.append(img);
+  }
+  return box.children.length ? box : null;
+}
 /** The row under a finished answer: Copy (the panel's own .pip-copy) and the answer's time. */
 function pipAnswerBar(at) {
   const bar = el("div", "pip-acts"), b = el("button", "pip-copy");
@@ -1017,21 +1178,36 @@ function pipLinkify(node) {
     c.replaceWith(frag);
   }
 }
-/** Sends the box's text to PiP (while it works: as the app's busy mode says, steer by default). */
+/** Sends the box's text and its uploaded images to PiP (while it works: as the app's busy mode says, steer by default). */
 async function pipSend(textIn) {
   const d = pipBuild();
   const value = (textIn ?? d.text.value).trim();
-  if (!value || pipSending) return false;
+  if (pipSending) return false;
+  // "/compact [what to keep]" (also "/pip /compact …"): PiP's own context is compacted, nothing is sent to PiP (the chips stay)
+  const cmd = value ? pipCompactCmd(value) : null;
+  // the images go with the box's own send (Stage 3.5f; not "/pip <text>"), once every one is uploaded
+  const atts = textIn === undefined && !cmd ? pipAtts : [];
+  if (atts.some((a) => a.status === "reading" || a.status === "uploading")) { pipSetErr(() => t("send.waitUpload"), "info"); return false; }
+  if (atts.some((a) => a.status === "error")) { pipSetErr(() => t("send.fixFailed"), "info"); return false; }
+  const done = atts.filter((a) => a.status === "done");
+  if (!value && !done.length) return false;
   if (!pipNow.id) await pipConnect();
   if (!pipNow.id) return false;
   pipSending = true;
   pipSetErr(null);
   pipSyncForm();
   try {
-    // "/compact [what to keep]" (also "/pip /compact …"): PiP's own context is compacted, nothing is sent to PiP
-    const cmd = pipCompactCmd(value);
     if (cmd) { const err = await pipCompact(cmd.focus); if (err) throw err; }
-    else await api(`/api/sessions/${pipNow.id}/messages`, { method: "POST", body: JSON.stringify({ text: value, requestId: uuid(), whenBusy: busyMode }) });
+    else {
+      const body = { text: value, requestId: uuid(), whenBusy: busyMode };
+      if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
+      const res = await api(`/api/sessions/${pipNow.id}/messages`, { method: "POST", body: JSON.stringify(body) });
+      // exactly the sent ones leave (one added meanwhile stays); PiP's model that sees none: the line says so (as the
+      // composer's: only then; one that sees images skips one past its own limit or one it could not prepare)
+      if (done.length) { pipAtts = pipAtts.filter((a) => !done.includes(a)); pipAttsTick(); }
+      const info = pipModelNow();
+      if (res && res.images && res.images.skipped > 0 && info && info.vision === false) pipSetErr(() => t("pip.imagesSkipped"), "info");
+    }
     if (textIn === undefined || d.text.value.trim() === value) { d.text.value = ""; pipPut("local", "piayn.pip.draft", null); }
     return true;
   } catch (err) {
@@ -1092,7 +1268,7 @@ function pipNotAPage(id) {
   });
 }
 App.on("sessionOpen", pipNotAPage, 34);
-App.on("sessionForget", (id) => { if (id === pipNow.id) { pipNow = { ...pipNow, id: null, busy: false }; pipRemember(null); pipLast = null; closePip(false); pipSyncButton(); } }, 54); // PiP deleted here
+App.on("sessionForget", (id) => { if (id === pipNow.id) { pipNow = { ...pipNow, id: null, busy: false }; pipRemember(null); pipLast = null; pipAttsClear(); closePip(false); pipSyncButton(); } }, 54); // PiP deleted here (its attachments too)
 App.on("launcher", (L) => { if (pipNow.enabled) L.act(t("pip.title"), "message", () => { leaveSettings(); openPip(); }, { keys: "Alt A", keywords: "pip assistant pocket ask" }); }, 46);
 App.on("sessionMenu", (menu, s) => menu.item({ act: "pip", icon: "message", label: "pip.askAbout", hidden: !pipNow.enabled, run: (s) => pipAskAbout(s) }), 56);
 /** A message PiP sent to a session: "via PiP" above its bubble (Stage 3.3h stores via: "pip"). */

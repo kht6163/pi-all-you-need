@@ -7,7 +7,9 @@
 // PIP_GEO / pipGeoRead / pipGeoText / pipGeoCss / pipGeoDrag / pipGeoPlace / pipGeoKey are the window's geometry (Stage
 // 3.6b); pipModelLabel / pipModelOptions are PiP's model chip and menu (Stage 3.4o); pipCompactCmd / pipCompactFailure /
 // pipCompactNews are PiP's compaction from the panel (Stage 3.4p: "/compact" in its box, the lines its outcomes and
-// failures give).
+// failures give). Stage 3.5f (D118): PiP takes images (PIP_IMAGE_TYPES, at most PIP_MAX_IMAGES a message):
+// pipImageFiles splits picked / dropped / pasted files, pipDragKind tells whether a drag may hold one, pipRows gives a
+// user row its images (thumbnails).
 "use strict";
 (function (root) {
   const api = root.PiaynLib;
@@ -18,13 +20,18 @@
   /** A report's statuses (src/pip.ts PIP_REPORT_STATUSES); anything else reads as answered. */
   const PIP_REPORT_STATUSES = ["answered", "finished", "stopped", "failed", "gone"];
   const ID = /^\d{1,15}$/;
+  /** The images PiP takes (Stage 3.5f; the server sniffs the bytes again: src/upload.ts imagesOnly) and how many a message. */
+  const PIP_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+  const PIP_MAX_IMAGES = 4;
+  /** src/upload.ts STORED_NAME: a stored upload's name. */
+  const STORED = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
   const str = (x) => (typeof x === "string" ? x : "");
   /** The label key of a tool in the steps line: PiP's own tools by name, any other its name as is (null). */
   const pipToolKey = (name) => (PIP_TOOLS.includes(name) ? `pip.tool.${name}` : null);
   /**
    * PiP's state (a session's full state from its stream) as the panel's rows, oldest first, each with a stable `key`
-   * (lib.js itemKeys, so a refill keeps the nodes): { kind: "user", text, queued, mode, via, scheduled, at? } (attachments
-   * counted, not shown), { kind: "answer", text, live, at? }, { kind: "steps", count, name (the last call's tool), running,
+   * (lib.js itemKeys, so a refill keeps the nodes): { kind: "user", text, queued, mode, via, scheduled, attachments (how
+   * many), images ([{ name, display }]: its images, Stage 3.5f), at? }, { kind: "answer", text, live, at? }, { kind: "steps", count, name (the last call's tool), running,
    * failed } for each run of tool calls (keyed by its first call), { kind: "report", reports: [{ sessionId, title,
    * status }], text }, { kind: "note", text, code, params }, and { kind: "working", compacting } while it works (before
    * the queued messages, as in the main log). Thinking is left out. Only the last `max` rows. `at` (Stage 3.4q): the
@@ -47,8 +54,11 @@
       }
       steps = null;
       if (it.type === "user") {
-        const atts = Array.isArray(it.attachments) ? it.attachments.length : 0;
-        rows.push({ kind: "user", key, text: str(it.text), queued: !!it.queued, mode: it.queued ? str(it.mode) : "", via: it.via === "pip", scheduled: !!it.scheduled, attachments: atts, ...at });
+        const list = Array.isArray(it.attachments) ? it.attachments : [];
+        // (Stage 3.5f) its images, for thumbnails: stored names only, at most PIP_MAX_IMAGES
+        const images = list.filter((a) => a && a.image === true && typeof a.name === "string" && STORED.test(a.name)).slice(0, PIP_MAX_IMAGES)
+          .map((a) => ({ name: a.name, display: str(a.display) || a.name }));
+        rows.push({ kind: "user", key, text: str(it.text), queued: !!it.queued, mode: it.queued ? str(it.mode) : "", via: it.via === "pip", scheduled: !!it.scheduled, attachments: list.length, images, ...at });
       } else if (it.type === "assistant") {
         if (str(it.text)) rows.push({ kind: "answer", key, text: it.text, live: !!it.live, ...at });
       } else if (it.type === "pip-report") {
@@ -332,8 +342,26 @@
     }
     return { seen, pending, line };
   }
+  /** Files picked, dropped or pasted on the panel (Stage 3.5f): { images (a type PiP takes), others }. */
+  function pipImageFiles(files) {
+    const images = [], others = [];
+    for (const f of Array.from(files || [])) (f && PIP_IMAGE_TYPES.includes(f.type) ? images : others).push(f);
+    return { images, others };
+  }
+  /**
+   * A drag over the panel (Stage 3.5f): "images" when it may hold an image PiP takes (a file of such a type, or of a
+   * type the browser does not tell yet: the drop sorts them), "other" when its files are all something else, null with
+   * no file (text, a link). Only "images" opens the drop: a browser fires no "drop" where the effect is "none".
+   */
+  function pipDragKind(dt) {
+    if (!dt) return null;
+    const items = Array.from(dt.items || []).filter((i) => i && i.kind === "file");
+    const types = items.length ? items.map((i) => str(i.type)) : Array.from(dt.files || []).map((f) => str(f && f.type));
+    if (types.length) return types.some((x) => x === "" || PIP_IMAGE_TYPES.includes(x)) ? "images" : "other";
+    return Array.from(dt.types || []).includes("Files") ? "images" : null;
+  }
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
-  api.registerErrors({ pip_off: "err.pip_off" });
+  api.registerErrors({ pip_off: "err.pip_off", pip_images_only: "err.pip_images_only" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews });
+  Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews });
 })(typeof window !== "undefined" ? window : globalThis);

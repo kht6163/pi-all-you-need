@@ -236,6 +236,63 @@ describe("Feature 3: uploads", () => {
     } finally { h.stop(); }
   }, 30000);
 
+  test("Uploads for PiP (Stage 3.5f, D118): images only (before the secret scan), a note without paths, 4 a message, the newest `keep` kept, removeAll", async () => {
+    const { Uploads, UploadError } = await import("../src/upload.ts");
+    const w = join(tmp, "f3-pip");
+    mkdirSync(w, { recursive: true });
+    const h = rawHelper(w);
+    const images = async () => ({ prepare: async (bytes: Uint8Array, mime: string) => ({ data: Buffer.from(bytes).toString("base64"), mimeType: mime }) });
+    const up = new Uploads({ fs: h, workspace: w, prefix: "uploads", imagesOnly: true, noPaths: true, maxAttachments: 4, keep: 3, images: images as any });
+    const png = new Uint8Array(Buffer.from(PNG_1x1, "base64"));
+    const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e instanceof UploadError ? `${e.status} ${e.code}` : `other: ${e?.message}`; } };
+    const lim = { maxWidth: 2000, maxHeight: 2000, maxBytes: 2 * 1024 * 1024 };
+    try {
+      expect(await up.save("5", "화면.png", png)).toEqual({ name: "file.png", display: "화면.png", path: "uploads/5/file.png", size: png.length, mime: "image/png", image: true });
+      // not an image: refused, also one holding a known secret (refused as not an image: it is never scanned), an SVG, nothing
+      registerSecret("pip-upload-secret-445566");
+      for (const bytes of [new TextEncoder().encode("hello"), new TextEncoder().encode("K=pip-upload-secret-445566"), new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"), new Uint8Array()]) {
+        expect(await code(up.save("5", "x.png", bytes))).toBe("415 pip_images_only");
+      }
+      // an image holding a known secret: scanned and refused as always
+      expect(await code(up.save("5", "s.png", new Uint8Array([...png, ...new TextEncoder().encode("pip-upload-secret-445566")])))).toBe("400 secret");
+      expect(require("node:fs").readdirSync(join(w, "uploads/5"))).toEqual(["file.png"]);
+      // the note: the display name, the type and size, never a path or "project folder"
+      writeFileSync(join(w, "uploads/5/notes.txt"), "x");
+      const m = await up.forMessage("5", [{ name: "file.png", display: "화면.png" }], { vision: true, limits: lim, maxImages: 4 });
+      expect([m.images.length, m.skipped, m.refs[0]!.path]).toEqual([1, 0, "uploads/5/file.png"]);
+      expect(m.note).toBe('[Attached images: the owner attached these to this message]\n- "화면.png" (image/png, 70 bytes; shown to you as an image in this message)');
+      // a name that is no image (even a file that exists), more than 4
+      expect(await code(up.forMessage("5", [{ name: "notes.txt" }], { vision: true, limits: lim, maxImages: 4 }))).toBe("400 pip_images_only");
+      expect(await code(up.forMessage("5", [{ name: "noext" }], { vision: true, limits: lim, maxImages: 4 }))).toBe("400 pip_images_only");
+      expect(await code(up.forMessage("5", ["a", "b", "c", "d", "e"].map((x) => ({ name: `${x}.png` })), { vision: true, limits: lim, maxImages: 4 }))).toBe("400 too_many_attachments");
+      rmSync(join(w, "uploads/5/notes.txt"));
+      // keep 3: a save with 3 there removes the oldest first (mtime, then name); another session's folder stays
+      const { utimesSync } = require("node:fs");
+      await up.save("6", "other.png", png);
+      await up.save("5", "b.png", png);
+      await up.save("5", "c.png", png);
+      utimesSync(join(w, "uploads/5/file.png"), new Date(2000, 0, 1), new Date(2000, 0, 1)); // the oldest
+      utimesSync(join(w, "uploads/5/c.png"), new Date(2001, 0, 1), new Date(2001, 0, 1)); // then this one
+      await up.save("5", "d.png", png);
+      expect(require("node:fs").readdirSync(join(w, "uploads/5")).sort()).toEqual(["b.png", "c.png", "d.png"]);
+      await up.save("5", "e.png", png);
+      expect(require("node:fs").readdirSync(join(w, "uploads/5")).sort()).toEqual(["b.png", "d.png", "e.png"]);
+      expect(require("node:fs").readdirSync(join(w, "uploads/6"))).toEqual(["other.png"]);
+      // a directory planted there is not removed (only files go)
+      mkdirSync(join(w, "uploads/5/sub"));
+      await up.save("5", "f.png", png);
+      expect(require("node:fs").readdirSync(join(w, "uploads/5")).sort()).toEqual(["e.png", "f.png", "sub"]);
+      // removeAll: the session's folder, never another one's; a symlinked folder is refused (never followed)
+      expect(await up.removeAll("5")).toBe(true);
+      expect([existsSync(join(w, "uploads/5")), existsSync(join(w, "uploads/6/other.png"))]).toEqual([false, true]);
+      mkdirSync(join(w, "keep"), { recursive: true });
+      writeFileSync(join(w, "keep/x.png"), png);
+      symlinkSync(join(w, "keep"), join(w, "uploads", "7"));
+      expect([await up.removeAll("7"), await up.removeAll("../keep"), existsSync(join(w, "keep/x.png"))]).toEqual([false, false, true]);
+      expect(await code(up.save("7", "a.png", png))).toBe("409 not_plain");
+    } finally { h.stop(); }
+  }, 30000);
+
   test("Uploads with legacyPrefix (the migrated old default project): a new upload never takes a name an old one has, so old thumbnails keep their file", async () => {
     const { Uploads } = await import("../src/upload.ts");
     const w = join(tmp, "f3-legacy-ws");
