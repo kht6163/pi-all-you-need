@@ -244,6 +244,8 @@ type Preview = {
   sha?: string; remoteSha?: string; baseSha?: string; newBranch?: boolean; ahead?: number; mirror?: string;
   needs: { retype?: "repo" | "branch"; acks: string[] }; warningsHash?: string; expires: number;
   ac: AbortController; answer?: Record<string, unknown>;
+  /** A push of this preview under way (claimed before its first await: a second request with the token is refused at once). */
+  pushing?: boolean;
 };
 type Stage1 = {
   session: PushSession; f: Pick<BranchFolder, "pid" | "sb" | "cwd">; branch: string; remote: "origin" | "upstream"; remotes: string[];
@@ -253,6 +255,17 @@ type Stage1 = {
 /** The model's note of a push (the entry's `model`). */
 export function pushNoteText(d: { repo: string; branch: string; sha: string; count: number }): string {
   return `[note] The user pushed this folder's branch ${maskExec(d.branch)} (${d.sha.slice(0, 7)}, ${d.count} commit${d.count === 1 ? "" : "s"}) to ${maskExec(d.repo)} on GitHub. Later commits are not pushed until the user pushes again.`;
+}
+/**
+ * A push entry's data as its transcript note shows it (Stage 3.5e: agent.ts's entry view, note code push_done): the
+ * repository, the branch, the commit's first 7 hex, the commits and whether the branch was new; undefined when the
+ * data is not a push's (nothing is shown).
+ */
+export function pushNote(d: any): { params: { repo: string; branch: string; sha7: string; count: number; kind: "new" | "ff" }; text: string } | undefined {
+  if (!d || typeof d.repo !== "string" || !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(d.repo) || !isPushBranch(d.branch) || typeof d.sha !== "string" || !HEX40.test(d.sha)) return undefined;
+  if (!Number.isSafeInteger(d.count) || d.count < 0 || typeof d.newBranch !== "boolean") return undefined;
+  const repo = maskAll(d.repo), branch = maskAll(d.branch), sha7 = d.sha.slice(0, 7);
+  return { params: { repo, branch, sha7, count: d.count, kind: d.newBranch ? "new" : "ff" }, text: `Pushed ${branch} (${sha7}, ${d.count} commit${d.count === 1 ? "" : "s"}${d.newBranch ? ", a new branch" : ""}) to ${repo} on GitHub.` };
 }
 /** The transcript entry of a push (and the model's note). */
 export async function notePush(conv: any, d: { repo: string; branch: string; sha: string; count: number; newBranch: boolean }): Promise<void> {
@@ -710,6 +723,16 @@ export function createPush(d: PushDeps): Push {
       const acks = new Set(o.acks ?? []);
       if (!p.needs.acks.every((k) => acks.has(k))) throw new PushError(400, "push_ack", "acknowledge every warning first", { acks: p.needs.acks });
       if (p.needs.retype === "branch" && o.retype !== p.branch) throw new PushError(400, "push_retype", "type the branch's name to confirm it");
+      // one push a preview (a double submit, a second tab): claimed here, before any await, so a second request with the
+      // token costs no budget, gh call or host git and is not told the branch moved by its own twin (review fix)
+      if (p.pushing) throw new PushError(409, "push_running", "this preview is being pushed");
+      p.pushing = true;
+      try { return await pushClaimed(sid, p, ctx); } finally { p.pushing = false; }
+    } catch (e) { throw asPushError(e); }
+  };
+  /** push's steps once the preview is claimed (p.pushing). */
+  const pushClaimed = async (sid: string, p: Preview, ctx: PushContext) => {
+    try {
       gh.check(true);
       const session = await d.session(sid);
       const f = await d.folderOf(sid);

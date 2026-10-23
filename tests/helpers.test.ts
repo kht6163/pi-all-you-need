@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, NO_MCP, NO_PRICES, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
+import { freePort, NO_MCP, NO_PRICES, NO_PUSH, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
@@ -267,7 +267,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_MCP, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
     // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:
     // URL written out in full (http://127.0.0.1 / localhost / [::1], a template literal may put ${port} after the host; no
     // userinfo `@`; a variable such as fx.url is not read, write `http://127.0.0.1:${fx.port}/api.json`). Never undefined:
@@ -348,6 +348,44 @@ describe("parallel runs (Stage 3.0c)", () => {
     let seen = 0;
     for (const f of sources) for (const kv of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(kv)) bad.push(`${f}: PIAYN_MCP_${kv[0]} ${kv[1]}`); }
     expect(seen).toBeGreaterThanOrEqual(Object.keys(NO_MCP).length); // the helper's own NO_MCP is read, so the scan reaches tests/helpers
+    expect(bad).toEqual([]);
+  });
+
+  test("NO_PUSH (Stage 3.5e, D116): every test server's PIAYN_PUSH_REMOTE is unset unless the test names a loopback git-http-backend, http://127.0.0.1:<port>/ written out in full", () => {
+    expect(NO_PUSH).toEqual({ PIAYN_PUSH_REMOTE: undefined });
+    // every value a test file or shared helper gives PIAYN_PUSH_REMOTE (object key or assignment): exactly
+    // http://127.0.0.1:<digits or ${…}>/ (src/git-host.ts gitRemote takes nothing else: no localhost, no path, no
+    // userinfo, never a file: remote, never GitHub). A variable (remote.base) is not read: write
+    // `http://127.0.0.1:${remote.port}/`. The helper's own NO_PUSH (undefined: unset) is the one exception, in
+    // tests/helpers/server.ts only. A value is read as in the NO_PRICES test (a whole literal or one call before a
+    // terminator, else up to the next , ; ) } across lines).
+    const values = (src: string) => [...src.matchAll(/PIAYN_PUSH_REMOTE["']?\]?\s*(?:[:=](?!=)|,)\s*((?:(["'])(?:\\.|(?!\2)[^\\\n])*\2|`(?:\$\{[^}]*\}|[^`\\])*`|[\w.]+\([^()\n]*\))(?=\s*(?:[,;)}\]]|$))|[^,;)}]+)/g)].map((m) => m[1]!.trim());
+    const ok = (v: string) => /^(["'`])http:\/\/127\.0\.0\.1:(?:\d{1,5}|\$\{[\w.]+\})\/\1$/.test(v);
+    for (const [src, bad] of [
+      ["{ PIAYN_PUSH_REMOTE: `http://127.0.0.1:${remote.port}/` }", []], ['{ PIAYN_PUSH_REMOTE: "http://127.0.0.1:24680/" }', []],
+      ["env.PIAYN_PUSH_REMOTE = `http://127.0.0.1:${PORT}/`;", []], ['{\n  PIAYN_PUSH_REMOTE: "http://127.0.0.1:1/"\n}', []],
+      ['{ PIAYN_PUSH_REMOTE: remote.base }', ["remote.base"]], ['{ PIAYN_PUSH_REMOTE: undefined }', ["undefined"]],
+      ['{ PIAYN_PUSH_REMOTE: "https://github.com/" }', ['"https://github.com/"']], ['{ PIAYN_PUSH_REMOTE: "file:///tmp/x" }', ['"file:///tmp/x"']],
+      ['{ PIAYN_PUSH_REMOTE: "http://localhost:8080/" }', ['"http://localhost:8080/"']], ['{ PIAYN_PUSH_REMOTE: "http://[::1]:8080/" }', ['"http://[::1]:8080/"']],
+      ['{ PIAYN_PUSH_REMOTE: "http://127.0.0.1:80@github.com/" }', ['"http://127.0.0.1:80@github.com/"']],
+      ["{ PIAYN_PUSH_REMOTE: `http://127.0.0.1:${p}@github.com/` }", ["`http://127.0.0.1:${p}@github.com/`"]],
+      ['{ PIAYN_PUSH_REMOTE: "http://127.0.0.1:8080/x/" }', ['"http://127.0.0.1:8080/x/"']], ['{ PIAYN_PUSH_REMOTE: "http://127.0.0.1/" }', ['"http://127.0.0.1/"']],
+      ['{ PIAYN_PUSH_REMOTE: "http://127.0.0.1:1/" || "https://github.com/" }', ['"http://127.0.0.1:1/" || "https://github.com/"']],
+      ['{ PIAYN_PUSH_REMOTE: "http://127.0.0.1:1/"\n  || "https://github.com/" }', ['"http://127.0.0.1:1/"\n  || "https://github.com/"']],
+      ['env["PIAYN_PUSH_REMOTE"] = "https://github.com/";', ['"https://github.com/"']],
+    ] as const) expect(values(src).filter((v) => !ok(v))).toEqual([...bad]);
+    const bad: string[] = [];
+    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    let seen = 0, own = 0;
+    for (const f of sources) {
+      for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) {
+        seen++;
+        if (f === "helpers/server.ts" && v === "undefined") { own++; continue; } // (NO_PUSH itself)
+        if (!ok(v)) bad.push(`${f}: ${v}`);
+      }
+    }
+    expect(own).toBe(1);
+    expect(seen).toBeGreaterThanOrEqual(3); // NO_PUSH, the push HTTP test's and the e2e module's remotes: the scan reaches them
     expect(bad).toEqual([]);
   });
 

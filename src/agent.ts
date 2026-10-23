@@ -36,6 +36,7 @@ import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; 
 import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limits' stop note (Stage 3.4i)
+import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note (Stage 3.5e, D116)
 import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import type { Gh } from "./github.ts";
@@ -2166,6 +2167,16 @@ entryViews.register(SPEND_ENTRY_KIND, {
     const ok = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
     if (!d || d.event !== "stopped" || (d.scope !== "session" && d.scope !== "daily") || !ok(d.limit) || !ok(d.used)) return;
     items.push({ type: "note", code: `spend_${d.scope}_stopped`, params: { limit: d.limit, used: d.used }, text: spendStopText(d.scope, d.limit, d.used), ...stamp(entry, d) });
+  },
+});
+// Push (Stage 3.5e, D116; src/push.ts notePush): the owner pushed the folder's branch to GitHub (a note; its write entry
+// also tells the model, a [note] message: no new turn). A failed or cancelled push leaves no entry.
+entryViews.register(PUSH_ENTRY_KIND, {
+  notes: ["push_done"],
+  view: (entry, { items }) => {
+    const n = pushNote(entry.data);
+    if (!n) return;
+    items.push({ type: "note", code: "push_done", params: n.params, text: n.text, ...stamp(entry, entry.data) });
   },
 });
 /** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`. */

@@ -1414,6 +1414,73 @@
      }
     },
     {
+     "id": 290,
+     "kind": "piayn.push",
+     "data": {
+      "repo": "acme/api",
+      "branch": "feat/login",
+      "sha": "0123456789abcdef0123456789abcdef01234567",
+      "count": 3,
+      "newBranch": true,
+      "at": 1760000072000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user pushed this folder's branch feat/login (0123456, 3 commits) to acme/api on GitHub. Later commits are not pushed until the user pushes again."
+        }
+       ],
+       "timestamp": 1760000072000
+      }
+     ]
+    },
+    {
+     "id": 291,
+     "kind": "piayn.push",
+     "data": {
+      "repo": "acme/api",
+      "branch": "feat/login",
+      "sha": "89abcdef0123456789abcdef0123456789abcdef",
+      "count": 1,
+      "newBranch": false,
+      "at": 1760000073000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user pushed this folder's branch feat/login (89abcde, 1 commit) to acme/api on GitHub. Later commits are not pushed until the user pushes again."
+        }
+       ],
+       "timestamp": 1760000073000
+      }
+     ]
+    },
+    {
+     "id": 292,
+     "kind": "piayn.push",
+     "data": {
+      "repo": "acme/api",
+      "branch": "-x",
+      "sha": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+      "count": -1,
+      "newBranch": "yes"
+     }
+    },
+    {
+     "id": 293,
+     "kind": "piayn.push",
+     "data": {
+      "repo": "acme/api",
+      "branch": "feat/login"
+     }
+    },
+    {
      "id": 280,
      "kind": "piayn.pr-comment",
      "data": {
@@ -2842,6 +2909,34 @@
     "text": "Stopped: today's token limit was reached (1000123 of 1000000 tokens).",
     "entryId": 261,
     "at": 1760000067000
+   },
+   {
+    "type": "note",
+    "code": "push_done",
+    "params": {
+     "repo": "acme/api",
+     "branch": "feat/login",
+     "sha7": "0123456",
+     "count": 3,
+     "kind": "new"
+    },
+    "text": "Pushed feat/login (0123456, 3 commits, a new branch) to acme/api on GitHub.",
+    "entryId": 290,
+    "at": 1760000072000
+   },
+   {
+    "type": "note",
+    "code": "push_done",
+    "params": {
+     "repo": "acme/api",
+     "branch": "feat/login",
+     "sha7": "89abcde",
+     "count": 1,
+     "kind": "ff"
+    },
+    "text": "Pushed feat/login (89abcde, 1 commit) to acme/api on GitHub.",
+    "entryId": 291,
+    "at": 1760000073000
    },
    {
     "type": "note",

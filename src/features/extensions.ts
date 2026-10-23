@@ -18,6 +18,7 @@
  *   memory 20 (src/memory.ts, Stage 3.1b).
  *   webhooks 30 (src/webhooks.ts, Stage 3.2g).
  *   pr-watch 36 (src/pr-watch.ts, Stage 3.3j; default off).
+ *   push 37 (src/features/push.ts, Stage 3.5e; default off).
  *   pr-comment 38 (src/pr-comment.ts, Stage 3.5b; default off).
  *   subagents 40 (src/subagents.ts, Stage 3.2h).
  *   teams 42 (src/teams.ts, Stage 3.3g; off by default).

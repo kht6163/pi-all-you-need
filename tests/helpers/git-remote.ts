@@ -37,8 +37,11 @@ const run = (args: string[], cwd?: string) => {
   return r.stdout;
 };
 
-/** Starts the remote (port chosen by the system). `token`: the password it takes (default FAKE_GH_TOKEN). */
-export function gitHttpRemote(root: string, token = FAKE_GH_TOKEN): GitHttpRemote {
+/**
+ * Starts the remote (port chosen by the system, or `at`: Stage 3.5e, an e2e module's port fixed at its load for the
+ * fragment server's PIAYN_PUSH_REMOTE). `token`: the password it takes (default FAKE_GH_TOKEN).
+ */
+export function gitHttpRemote(root: string, token = FAKE_GH_TOKEN, at = 0): GitHttpRemote {
   if (!HTTP_BACKEND) throw new Error("git-http-backend is not installed");
   mkdirSync(root, { recursive: true });
   const want = `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
@@ -46,7 +49,7 @@ export function gitHttpRemote(root: string, token = FAKE_GH_TOKEN): GitHttpRemot
   const self: Partial<GitHttpRemote> = { delayMs: 0 };
   const server = Bun.serve({
     hostname: "127.0.0.1",
-    port: 0,
+    port: at,
     async fetch(req) {
       const url = new URL(req.url);
       const auth = req.headers.get("authorization") ?? "";

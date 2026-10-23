@@ -28,7 +28,7 @@ export function seedTestProject(home: string) {
 export type ServerOptions = {
   /** PIAYN_HOME (--home). */
   home: string;
-  /** Extra environment over process.env, PIAYN_STUB=1, NO_GH, NO_PRICES and NO_MCP; undefined unsets a variable. HOME is not changed unless given. */
+  /** Extra environment over process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_MCP and NO_PUSH; undefined unsets a variable. HOME is not changed unless given. */
   env?: Record<string, string | undefined>;
   /** Extra serve arguments (after --home/--host/--port). */
   args?: string[];
@@ -71,6 +71,14 @@ export const NO_MCP = {
   PIAYN_MCP_NET: "loopback",
   PIAYN_MCP_REGISTRY: "off",
 } as const;
+/**
+ * Every test server's push remote unless the test gives its own (Stage 3.5e, D116): PIAYN_PUSH_REMOTE unset (a value
+ * from the caller's shell is dropped). The push switch is off by default and NO_GH leaves the server no gh to sign a
+ * push in, so a test server never pushes anywhere; a push test names a loopback git-http-backend
+ * (tests/helpers/git-remote.ts) written out in full, `http://127.0.0.1:<port>/` (src/git-host.ts gitRemote takes nothing
+ * else), and tests/helpers.test.ts checks every value a test gives.
+ */
+export const NO_PUSH = { PIAYN_PUSH_REMOTE: undefined } as const;
 
 /**
  * Starts `piayn serve` and waits for its "piayn listening" line. A picked port can be taken by another process
@@ -93,7 +101,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const host = o.host ?? "127.0.0.1";
   if (o.seedProject) seedTestProject(o.home);
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...o.env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...NO_PUSH, ...o.env })) if (v !== undefined) e[k] = v;
   const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
   let out = "";
@@ -137,7 +145,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ?? freePort)();
     const e: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...o.env })) if (v !== undefined) e[k] = v;
+    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...NO_PUSH, ...o.env })) if (v !== undefined) e[k] = v;
     const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe" });
     let out = "";
