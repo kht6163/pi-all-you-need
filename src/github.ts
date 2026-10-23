@@ -442,6 +442,34 @@ export function unsafeProject(projects: readonly GuardedProject[], sensitive: re
   }
   return undefined;
 }
+/**
+ * Every (project, folder) pair unsafeProject would refuse for, in its order (the first is unsafeProject's answer; Stage
+ * 3.7x): a latch ("gh's folder", git's folders) is decided from all of them, not only the first (a project that is the
+ * user's $HOME holds $PIAYN_HOME first, and gh's ~/.local/bin too).
+ */
+export function unsafeProjects(projects: readonly GuardedProject[], sensitive: readonly HostPath[]): UnsafeProject[] {
+  const out: UnsafeProject[] = [];
+  for (const p of projects) {
+    if (typeof p?.path !== "string" || !isAbsolute(p.path)) continue;
+    const folders = new Set([resolve(p.path), realOr(p.path)]);
+    for (const s of sensitive) if ([...folders].some((f) => holds(f, s.path))) out.push({ project: nameOf(p), what: s.what });
+  }
+  return out;
+}
+/**
+ * The first project that lies INSIDE one of `dirs` (as written or its realpath, either side): D117's guard looks one way
+ * only (a project holding a folder), so a folder whose contents a host process uses also refuses a project in it (Stage
+ * 3.7x: gh's working folder, as push's review A4 did for data/push). Undefined: none.
+ */
+export function projectInside(projects: readonly GuardedProject[], dirs: readonly HostPath[]): UnsafeProject | undefined {
+  const forms = dirs.flatMap((d) => (abs(d.path) ? [...new Set([resolve(d.path), realOr(d.path)])].map((path) => ({ path, what: d.what })) : []));
+  for (const p of projects) {
+    if (typeof p?.path !== "string" || !isAbsolute(p.path)) continue;
+    const folders = new Set([resolve(p.path), realOr(p.path)]);
+    for (const d of forms) for (const f of folders) if (holds(d.path, f)) return { project: nameOf(p), what: d.what };
+  }
+  return undefined;
+}
 
 export type HostGuardOptions = Omit<HostPathOptions, "binaries"> & {
   /** The registered projects, read at each call (src/projects.ts ProjectStore.list). */
@@ -455,6 +483,10 @@ export type HostGuardOptions = Omit<HostPathOptions, "binaries"> & {
  */
 export function hostGuard(o: HostGuardOptions): () => UnsafeProject | undefined {
   return () => unsafeProject(o.projects(), sensitiveHostPaths({ home: o.home, envs: o.envs, binaries: o.binaries(), uid: o.uid, extra: o.extra }));
+}
+/** hostGuard's every match (unsafeProjects): what a latch is decided from (Stage 3.7x). Empty: none. */
+export function hostGuardAll(o: HostGuardOptions): () => UnsafeProject[] {
+  return () => unsafeProjects(o.projects(), sensitiveHostPaths({ home: o.home, envs: o.envs, binaries: o.binaries(), uid: o.uid, extra: o.extra }));
 }
 /** The refusal hostGuard's answer becomes (kind unsafe_project; the name in its params, never a path). */
 export const unsafeError = (u: UnsafeProject): GhError =>
@@ -602,12 +634,16 @@ export type GhChecksOptions = Pick<GhRunnerOptions, "path" | "cwd" | "home" | "p
  * The checks every host gh call passes (Stage 3.4z; Stage 3.5a, D115: one instance the server makes once and gives to
  * every runner, so a latch or a logged refusal is the server's, not one runner's): the unsafe-project guard
  * (hostGuard), gh's file as the server started with it (fileIdentity), gh's config without http_unix_socket
- * (ghConfigUnsafe). A project that held gh's own folder keeps gh off until the server restarts, for every runner.
+ * (ghConfigUnsafe). A project that held gh's own folder keeps gh off until the server restarts, for every runner
+ * (Stage 3.7x: whatever else it held first, e.g. a project that is the user's $HOME). A project that lies inside gh's
+ * working folder is refused too (Stage 3.7x: the guard only asks whether a project holds a folder).
  */
 export function createGhChecks(o: GhChecksOptions): GhChecks {
   const env = o.env ?? ghEnv();
-  const unsafe = hostGuard({ home: o.home, projects: o.projects, envs: [env, o.hostEnv ?? process.env], binaries: () => [o.path], uid: o.uid ?? process.getuid?.(),
+  const unsafe = hostGuardAll({ home: o.home, projects: o.projects, envs: [env, o.hostEnv ?? process.env], binaries: () => [o.path], uid: o.uid ?? process.getuid?.(),
     extra: [{ path: o.cwd, what: "gh's working folder" }] });
+  /** A project inside gh's working folder (Stage 3.7x: D101's empty folder; push's host git runs there too). */
+  const inside = () => projectInside(o.projects(), [{ path: o.cwd, what: "gh's working folder" }]);
   /** gh's file as the server started with it (a gh replaced since is never run: restart the server after checking it). */
   const pinned = fileIdentity(o.path);
   /** A project that held gh's own folder: gh stays off until the server restarts (that gh cannot be checked). */
@@ -620,10 +656,12 @@ export function createGhChecks(o: GhChecksOptions): GhChecks {
   };
   /** Everything that keeps gh from running now: before the budget, and again once the call has its slot. */
   const check = () => {
-    const u = heldGh ?? unsafe();
+    // (the latch from every match, not only the first: Stage 3.7x; the refusal names the first, or the latch once set)
+    const was = heldGh, all = was ? [] : unsafe();
+    heldGh ??= all.find((x) => x.what === "gh's folder");
+    const u = was ?? all[0] ?? inside();
     if (u) {
-      if (u.what === "gh's folder") heldGh = u;
-      refuse(`project:${u.project}`, `gh: not run while project "${u.project}" holds ${u.what} (remove that project, then check gh's config.yml, hosts.yml and the gh binary${u.what === "gh's folder" ? "; gh stays off until the server restarts" : ""})`, unsafeError(u));
+      refuse(`project:${u.project}`, `gh: not run while project "${u.project}" holds ${u.what} (remove that project, then check gh's config.yml, hosts.yml and the gh binary${heldGh ? "; gh stays off until the server restarts" : ""})`, unsafeError(u));
     }
     if (o.path && fileIdentity(o.path) !== pinned) refuse("changed", "gh: not run: gh's file changed since the server started (check it, then restart the server)", new GhError("changed", "refused: gh's file changed since the server started; restart the server"));
     const bad = ghConfigUnsafe(ghConfigDir(env));

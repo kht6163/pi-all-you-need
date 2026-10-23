@@ -3,7 +3,8 @@
  * side without routes, switch or UI (Stage 3.5e: src/features/push.ts gives `enabled`, the session and its folder, the
  * shared gh read runner and the request's signal). User decisions (2026-10-23): build it with the switch off by default
  * (1 A); both auth modes, the peer address in the log (2: 1); no force, exactly one compare-and-swap lease form (3: 2);
- * any change under .github/workflows/** or .github/actions/** refused, push_ci_files (4: 1).
+ * any change under .github/workflows/** or .github/actions/** refused, push_ci_files (4: 1; Stage 3.7x: for a new branch
+ * also against the default branch's tip, not only since the branch split from it).
  *
  * The flow (every git that touches GitHub or the agent's objects is src/git-host.ts's; the agent's repository is only
  * ever read with the SANDBOXED git, in the session's folder, with GIT_NO_LAZY_FETCH=1):
@@ -19,7 +20,8 @@
  *   sandbox's commit (up to date / behind / no new commits); the sandbox's bundle (thin against the remote tips the
  *   sandbox has) into data/push/tmp/<hex>.bundle (run's stdoutTo, Stage 3.5c); its header read by the server (review
  *   A2); a fresh quarantine repository q fetching the bundle in the jail (fsck strict, one pack), q's files checked; the
- *   commit, ancestry, new roots, count, log, diffstat (paths: CI files refused, other config files warned), every new
+ *   commit, ancestry, new roots, count, log, diffstat (paths: CI files refused, other config files warned; a new branch's
+ *   CI paths against the default branch's tip too, Stage 3.7x), every new
  *   object listed and found IN the bundle's pack (self-containment, review B1 (b)), scanned (known secrets, the login
  *   token, GitHub token shapes: refused; Git LFS: refused; secret-like patterns: a warning to acknowledge); the pack
  *   moved into the mirror only when all passed.
@@ -541,8 +543,20 @@ export function createPush(d: PushDeps): Push {
         if (!stat) { logFail("diff-tree", ds); throw failed(); }
         const ci = stat.paths.filter((x) => CI_REFUSED.test(x));
         if (ci.length) throw new PushError(409, "push_ci_files", "the push changes GitHub Actions workflows or actions: push those from a terminal", { paths: ci.slice(0, 10).map((x) => shown(x, 300)) });
+        // (Stage 3.7x) a new branch that starts from an older commit of the default branch: GitHub runs the PUSHED commit's
+        // workflows, so they (and the actions) must be the default branch's as they are now — not what that older commit
+        // had (since changed or removed on the default branch); the other config files there differ: warned. (A
+        // fast-forward of a piayn-pushed branch: its diff is against what GitHub has on that branch already.)
+        let tip: string[] = [];
+        if (!remoteSha && base !== baseSha) {
+          const cp = await jail("ciPaths", gitHostArgs.ciPaths(baseSha, sha));
+          if (cp.code !== 0 || cp.large) { logFail("diff-tree of the CI paths", cp); throw failed(); }
+          tip = cp.stdout.split("\0").filter(Boolean);
+          const stale = tip.filter((x) => CI_REFUSED.test(x));
+          if (stale.length) throw new PushError(409, "push_ci_files", "the branch's GitHub Actions workflows or actions are not the default branch's (it starts from an older commit): rebase it onto the default branch, or push it from a terminal", { paths: stale.slice(0, 10).map((x) => shown(x, 300)), stale: 1 });
+        }
         const warnings: PushWarning[] = [];
-        for (const x of stat.paths) if (CI_WARNED.test(x) && warnings.filter((w) => w.kind === "ci_config").length < 20) warnings.push({ kind: "ci_config", path: shown(x, 300) });
+        for (const x of new Set([...stat.paths, ...tip])) if (CI_WARNED.test(x) && warnings.filter((w) => w.kind === "ci_config").length < 20) warnings.push({ kind: "ci_config", path: shown(x, 300) });
         const lines2 = stat.added + stat.removed;
         if ((stat.paths.length > 50 && stat.paths.length > 50 * ahead) || (lines2 > 5000 && lines2 > 5000 * ahead)) warnings.push({ kind: "large_change" });
         // every object the push adds must be IN the bundle's pack (review B1 (b)), then each is scanned. (No pack at all:

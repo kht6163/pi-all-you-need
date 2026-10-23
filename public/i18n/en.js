@@ -1668,6 +1668,7 @@
     "err.push_not_ff": "This would not be a fast-forward of GitHub's branch: pull (rebase or merge) and check again.",
     "err.push_unrelated": "The branch shares no history with the repository on GitHub, or adds a new root commit.",
     "err.push_ci_files": "The commits change GitHub Actions workflows or actions ({paths}): piayn does not push those.",
+    "err.push_ci_stale": "This branch starts from an older commit of the default branch, and its GitHub Actions workflows or actions ({paths}) are not the default branch's now: rebase it onto the default branch, then check again.",
     "err.push_secret": "The commits hold a secret (a known value, the login token or a GitHub token) at {places}: remove it from the history.",
     "err.push_lfs": "The commits use Git LFS: push them from a terminal with git-lfs.",
     "err.push_lfsAt": "The commits use Git LFS ({places}): push them from a terminal with git-lfs.",

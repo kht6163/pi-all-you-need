@@ -65,6 +65,10 @@ describe("lib.d/push.js", () => {
     withLocale("en", () => {
       for (const code of CODES) expect([code, UI.requestErrorText(code, "SERVER") !== "SERVER"]).toEqual([code, true]);
       expect(UI.pushErrorText("push_ci_files", "x", { paths: [".github/workflows/a.yml", ".github/actions/b", 5] })).toBe("The commits change GitHub Actions workflows or actions (.github/workflows/a.yml, .github/actions/b): piayn does not push those.");
+      // (Stage 3.7x) a branch from an older commit of the default branch: its own text (rebase), not "the commits change"
+      expect(UI.pushErrorText("push_ci_files", "x", { paths: [".github/workflows/deploy.yml"], stale: 1 })).toBe("This branch starts from an older commit of the default branch, and its GitHub Actions workflows or actions (.github/workflows/deploy.yml) are not the default branch's now: rebase it onto the default branch, then check again.");
+      withLocale("ko", () => expect(UI.pushErrorText("push_ci_files", "x", { paths: ["a"], stale: 1 })).toContain("rebase"));
+      expect(UI.pushErrorText("push_ci_files", "x", { paths: ["a"], stale: "1" })).toContain("The commits change");
       expect(UI.pushErrorText("push_secret", "x", { where: [{ sha7: "0123456", path: "src/k.ts" }, { sha7: "89abcde" }, { sha7: "<b>" }] })).toBe("The commits hold a secret (a known value, the login token or a GitHub token) at 0123456 src/k.ts, 89abcde: remove it from the history.");
       // push_lfs: where the pointer is when the server found it (GitHub's own GH008 names none)
       expect(UI.pushErrorText("push_lfs", "x", { where: [{ sha7: "0123456", path: "big.bin" }] })).toBe("The commits use Git LFS (0123456 big.bin): push them from a terminal with git-lfs.");
@@ -161,7 +165,7 @@ describe("app.d/push.js, css.d/push.css, the sprite", () => {
     expect(fnBody(app, "closePush")).toContain('document.querySelector("#sessions .s-row.active .s-more") || $("text")');
     // up to date, behind, no commits: a neutral status line; the terminal hint says CI or LFS
     expect(render).toContain('p.setAttribute("role", info ? "status" : "alert");');
-    expect(render).toContain('t("push.terminalHintCi")');
+    expect(render).toContain('if (e.code === "push_ci_files" && e.params?.stale !== 1) kids.push(el("p", "field-hint", t("push.terminalHintCi")));');
     expect(render).toContain('t("push.terminalHintLfs")');
     expect(css).toContain(".psh-error[data-tone=info]{ color:var(--fg); }");
     // the upload icon in index.html's sprite (not injected by the fragment)

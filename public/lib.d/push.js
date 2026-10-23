@@ -99,6 +99,7 @@
     if (code === "push_rejected") flat.why = t(`push.rejected.${["non-fast-forward", "stale", "protected"].includes(p.reason) ? p.reason : "other"}`);
     if (code === "project_unavailable" && typeof p.reason === "string") flat.reason = p.reason;
     if (code === "push_lfs" && flat.places) return t("err.push_lfsAt", flat); // (where the LFS pointer is; GitHub's own refusal names none)
+    if (code === "push_ci_files" && p.stale === 1) return t("err.push_ci_stale", flat); // (Stage 3.7x: the branch predates the default branch's workflows, the commits do not change them)
     return api.requestErrorText(code, message, flat);
   }
   api.registerCommand({ name: "push", args: "[origin|upstream]", session: true });

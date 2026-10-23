@@ -178,7 +178,11 @@ export const PRC_BOT_TRIGGERS = {
   /** `@` names, matched as a beginning (`@claude` also catches `@claude-bot`, and an address like x@claude.ai). */
   mentions: ["@claude", "@copilot", "@codex", "@coderabbitai", "@gemini-code-assist", "@cursor", "@devin", "@sweep", "@dependabot", "@renovate", "@mergify", "@mergifyio",
     "@bors", "@github-actions", "@openhands", "@openhands-agent", "@sentry", "@greptileai", "@ellipsis-dev", "@sourcery-ai", "@korbit-ai", "@qodo-merge"],
-  /** Phrases (words apart by anything but a letter or digit): bors, the Jenkins GitHub pull request builder. */
+  /**
+   * Phrases (words apart by anything but a letter or digit), anywhere, inside a word too: bors, and the Jenkins GitHub
+   * pull request builder, whose defaults (`.*ok\W+to\W+test.*`, ...) have no word boundary — "look to test" fires it
+   * (Stage 3.7x; the false positives are the fail-closed cost, as `@claude` in an address).
+   */
   phrases: ["bors r+", "bors r=", "bors try", "bors delegate", "ok to test", "test this please", "retest this please", "add to whitelist", "add to allowlist"],
   /** Words that start a line (after blanks or `>`): Terraform runners (Atlantis, Digger, Terrateam), Zuul, Prow, bors. */
   lineWords: ["atlantis", "digger", "terrateam", "recheck", "retest", "bors"],
@@ -188,7 +192,7 @@ const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
 // line's start: any other space is refused first, PRC_INVISIBLE) and stateless (no `g` on any used with `.test()` /
 // `.exec()`: they keep no lastIndex between calls; LINK's `g` is for matchAll only) — tests/timing.serial.test.ts
 const MENTION_TRIGGER = new RegExp(PRC_BOT_TRIGGERS.mentions.map(escRe).join("|"), "i");
-const PHRASE_TRIGGER = new RegExp(PRC_BOT_TRIGGERS.phrases.map((p) => p.split(" ").map((w) => (/^\w/.test(w) ? "\\b" : "") + escRe(w)).join("[\\W_]+")).join("|"), "i");
+const PHRASE_TRIGGER = new RegExp(PRC_BOT_TRIGGERS.phrases.map((p) => p.split(" ").map(escRe).join("[\\W_]+")).join("|"), "i");
 const LINE_TRIGGER = new RegExp(`^[ \\t>]*(?:${PRC_BOT_TRIGGERS.lineWords.map(escRe).join("|")})\\b`, "im");
 /**
  * Characters nobody sees (src/memory.ts's set; `u`, no `g`), looked for once tabs and newlines are taken out, and every
@@ -229,8 +233,20 @@ const IMAGE_ATTR = /\b(?:src|srcset|poster|background)[ \t\n]*=/i;
  * mention; `_@x_` renders as an emphasised `@x`, and `-@x`, `.@x`, `a/@x` are refused too: user decision 2).
  */
 const MENTION = /(?:^|[^A-Za-z0-9])@([A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\/[A-Za-z0-9][\w.-]{0,99})?)/;
-/** Links: http(s), scheme-relative `//host`, `www.host`, `mailto:`, `href=`. */
-const LINK = /(?:https?:)?\/\/([^\s/?#<>"'`()[\]\\]{1,253})|\bwww\.([^\s/?#<>"'`()[\]\\]{1,253})|\bmailto:([^\s<>"'`()[\]\\;,]{1,200})|\bhref[ \t\n]*=[ \t\n]*["']?([^\s"'<>]{0,200})/gi;
+/**
+ * Links: http(s) with 0-2 slashes or backslashes (`http:evil.example/x` and `https:\\evil.example` leave github.com: a
+ * special scheme other than the page's has no relative form, and a backslash is a slash there; Stage 3.7x), scheme-relative
+ * `//host` or `\\host`, `www.host`, `mailto:`, `href=`. (No `\b` before the first: `see //host` has none.)
+ */
+const LINK = /(?:https?:[\\/]{0,2}|[\\/]{2})([^\s/?#<>"'`()[\]\\]{1,253})|\bwww\.([^\s/?#<>"'`()[\]\\]{1,253})|\bmailto:([^\s<>"'`()[\]\\;,]{1,200})|\bhref[ \t\n]*=[ \t\n]*["']?([^\s"'<>]{0,200})/gi;
+/**
+ * A Markdown backslash escape of ASCII punctuation (CommonMark: the backslash is dropped, in a link destination too:
+ * `[x](http\:evil.example)` is `href="http:evil.example"`; Stage 3.7x review). commentWarnings scans the body with
+ * these undone as well as as written (raw HTML keeps its backslashes). One character class: linear.
+ */
+const MD_ESCAPE = /\\([!-\/:-@[-`{-~])/g;
+/** An href= value's host (LINK's first rule). */
+const HREF_HOST = /^(?:https?:[\\/]{0,2}|[\\/]{2})([^\s/?#<>"'`()[\]\\]{1,253})/i;
 
 /** Why a comment cannot be posted: its code (prc_*), an English message for the model, params for the owner's page. */
 export type CommentRefusal = { ok: false; code: string; message: string; params?: Record<string, string | number> };
@@ -277,21 +293,30 @@ export function checkCommentBody(raw: unknown): CommentChecked | CommentRefusal 
 }
 
 /**
- * What the owner is warned about before posting (never refused): the links (http(s), `//host`, `www.host`, `mailto:`,
- * `href=`: their hosts), at most 10 listed (once each, 200 characters, masked), all counted. Mentions are refused
+ * What the owner is warned about before posting (never refused): the links (http(s) with 0-2 slashes or backslashes, `//host` or `\\host`, `www.host`, `mailto:`,
+ * `href=`: their hosts; in the body as Markdown renders it, its backslash escapes undone, and as written), at most 10
+ * listed (once each, 200 characters, masked), all counted. Mentions are refused
  * (user decision 2), so their list stays empty. (Exported for the linearity test.)
  */
 export function commentWarnings(body: string): Pick<CommentChecked, "warnings" | "counts"> {
-  const links: string[] = [], seen = new Set<string>();
+  const links: string[] = [], seen = new Set<string>(), counted = new Set<string>(), tried = new Set<string>();
   let nLinks = 0;
-  for (const m of body.matchAll(LINK)) {
-    nLinks++;
-    // (an href= value that is an address: its host)
-    const href = m[4] !== undefined ? /^(?:https?:)?\/\/([^\s/?#<>"'`()[\]\\]{1,253})/i.exec(m[4])?.[1] : undefined;
-    const what = m[1] !== undefined ? m[1].toLowerCase() : m[2] !== undefined ? `www.${m[2].toLowerCase()}` : m[3] !== undefined ? `mailto:${m[3]}` : href !== undefined ? href.toLowerCase() : `href=${m[4] ?? ""}`;
-    const item = shown(what, LISTED_CHARS);
-    if (links.length < LISTED && !seen.has(item)) { seen.add(item); links.push(item); }
-  }
+  // the body as Markdown renders it (escapes undone: `http\:host`, `http:\/\/host`, `www\.host`), then as written for
+  // what that loses (an HTML attribute's `\\host`): a link the second scan finds again is not counted twice
+  const unescaped = body.replace(MD_ESCAPE, "$1");
+  const scans = unescaped === body ? [body] : [unescaped, body];
+  scans.forEach((text, i) => {
+    for (const m of text.matchAll(LINK)) {
+      // (an href= value that is an address: its host)
+      const href = m[4] !== undefined ? HREF_HOST.exec(m[4])?.[1] : undefined;
+      const what = m[1] !== undefined ? m[1].toLowerCase() : m[2] !== undefined ? `www.${m[2].toLowerCase()}` : m[3] !== undefined ? `mailto:${m[3]}` : href !== undefined ? href.toLowerCase() : `href=${m[4] ?? ""}`;
+      if (i === 0) counted.add(what);
+      else if (counted.has(what)) continue;
+      nLinks++;
+      // (each link masked once, while the list has room: a long body of one tiny link repeated costs no mask each)
+      if (links.length < LISTED && !tried.has(what)) { tried.add(what); const item = shown(what, LISTED_CHARS); if (!seen.has(item)) { seen.add(item); links.push(item); } }
+    }
+  });
   return { warnings: { links, mentions: [] }, counts: { links: nLinks, mentions: 0 } };
 }
 

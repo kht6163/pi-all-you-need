@@ -46,6 +46,7 @@ describe("the argv allowlist", () => {
     ["log", gitHostArgs.log(H, [H2])], ["diffstat", gitHostArgs.diffstat(H2, H)], ["objects", gitHostArgs.objects(H, [H2, H3])],
     ["catBatch", gitHostArgs.catBatch()], ["packIndex", gitHostArgs.packIndex()],
     ["push", gitHostArgs.push(R, "acme/api", H, "feat/x", "")], ["push", gitHostArgs.push(R, "acme/api", H, "feat/x", H2)], ["dropRefs", gitHostArgs.dropRefs()],
+    ["ciPaths", gitHostArgs.ciPaths(H2, H)],
   ];
 
   test("every builder's exact argv", () => {
@@ -70,6 +71,7 @@ describe("the argv allowlist", () => {
       "17 push": `push --porcelain --no-verify --no-follow-tags --no-recurse-submodules --no-signed --force-with-lease=refs/heads/feat/x: https://github.com/acme/api.git ${H}:refs/heads/feat/x`,
       "18 push": `push --porcelain --no-verify --no-follow-tags --no-recurse-submodules --no-signed --force-with-lease=refs/heads/feat/x:${H2} https://github.com/acme/api.git ${H}:refs/heads/feat/x`,
       "19 dropRefs": "update-ref --stdin",
+      "20 ciPaths": `diff-tree -r -z --no-renames --name-only ${H2} ${H} -- .github .husky .devcontainer .gitmodules .vscode/tasks.json`,
     });
     expect(dropRefsInput(["12", "7"])).toBe("delete refs/piayn/s12/remote\ndelete refs/piayn/s12/base\ndelete refs/piayn/s7/remote\ndelete refs/piayn/s7/base\n");
   });
@@ -113,6 +115,11 @@ describe("the argv allowlist", () => {
       ["objects", ["rev-list", "--objects", H, "--not", H2]],
       ["revParse", gitHostArgs.catExists(H)],
       ["catExists", gitHostArgs.revParse(H)],
+      ["ciPaths", [...gitHostArgs.ciPaths(H2, H).slice(0, 8), ".", ...gitHostArgs.ciPaths(H2, H).slice(8)]],
+      ["ciPaths", gitHostArgs.ciPaths(H2, H).slice(0, 7)],
+      ["ciPaths", gitHostArgs.ciPaths(H2, H).map((a) => (a === ".github" ? ":(glob).github" : a))],
+      ["ciPaths", gitHostArgs.ciPaths(H2, H).map((a) => (a === "--name-only" ? "--raw" : a))],
+      ["diffstat", gitHostArgs.ciPaths(H2, H)],
     ];
     expect(bad.map(([s, a]) => allowedGitHostArgs(s, a, ok)).map((x, i) => `${i} ${x}`)).toEqual(bad.map((_, i) => `${i} false`));
     // the builders refuse bad values (never escape them)
@@ -346,7 +353,8 @@ describe.skipIf(!bwrapAvailable())("the runner", () => {
     const got: string[] = [];
     for (const [p, _] of cases) {
       projects = [{ path: join(tmp, "fine"), name: "fine" }, p];
-      const h = p.name === "ghbin" ? make({ checks: createGhChecks({ path: gh, cwd: join(runDir, "gh"), home, projects: () => projects, env: ghEnv(from), hostEnv: from }) }) : host;
+      // (git's folders latch until a restart, Stage 3.7x: each such case on a host of its own)
+      const h = p.name === "ghbin" ? make({ checks: createGhChecks({ path: gh, cwd: join(runDir, "gh"), home, projects: () => projects, env: ghEnv(from), hostEnv: from }) }) : p.name === "usrbin" || p.name === "core" ? make() : host;
       got.push(await code(h.host("init", gitHostArgs.init(mirror), {})));
     }
     projects = [];
@@ -365,6 +373,57 @@ describe.skipIf(!bwrapAvailable())("the runner", () => {
     expect((await h.host("init", gitHostArgs.init(m2), {})).code).toBe(0);
     utimesSync(copy, new Date(), new Date(Date.now() - 86_400_000));
     expect(await code(h.host("init", gitHostArgs.init(join(h.pushDir, "pchanged000", "o2__n.git")), {}))).toBe("push_git_changed: refused: git's file changed since the server started; restart the server");
+  });
+
+  test("Stage 3.7x: git found through a link runs its real file; the link repointed is push_git_changed; a project that held git's folder keeps git off until a restart, also when it held $PIAYN_HOME first", async () => {
+    const code = async (p: Promise<unknown>) => { try { await p; return "ran"; } catch (e: any) { return e instanceof PushError ? `${e.code}${e.params?.project ? ` ${e.params.project}` : ""}` : String(e); } };
+    const real = gitHostPath({ PATH: "/usr/bin:/bin" })!.real;
+    const lbin = join(tmp, "linked", ".local", "bin"), link = join(lbin, "git");
+    mkdirSync(lbin, { recursive: true });
+    symlinkSync(real, link);
+    const found = gitHostPath({ PIAYN_GIT: link })!;
+    expect(found).toEqual({ path: link, real });
+    mkdirSync(join(host.pushDir, "plinked0000"), { recursive: true });
+    const m = (n: string) => join(host.pushDir, "plinked0000", `${n}__n.git`);
+    // the host step runs the real file, never the link (the jail did already)
+    const h1 = make({ git: found });
+    expect((await h1.host("init", gitHostArgs.init(m("a")), {})).code).toBe(0);
+    expect(spawns.at(-1)!.argv[9]).toBe(real);
+    // the link repointed (by an agent that could write its folder): never run, with no project there now
+    const n0 = spawns.length;
+    mkdirSync(join(tmp, "linked", "evil"), { recursive: true });
+    copyFileSync(real, join(tmp, "linked", "evil", "git"));
+    rmSync(link);
+    symlinkSync(join(tmp, "linked", "evil", "git"), link);
+    expect(await code(h1.host("init", gitHostArgs.init(m("b")), {}))).toBe("push_git_changed");
+    rmSync(link);
+    symlinkSync(real, link);
+    // a project that holds git's folder (the link's): refused, and still after it is removed (no spawn at all)
+    const h2 = make({ git: found });
+    projects = [{ path: join(tmp, "linked", ".local"), name: "dotlocal" }];
+    expect(await code(h2.host("init", gitHostArgs.init(m("c")), {}))).toBe("gh_unsafe_project dotlocal");
+    projects = [];
+    expect(await code(h2.host("init", gitHostArgs.init(m("c")), {}))).toBe("gh_unsafe_project dotlocal");
+    expect(logs).toContain('push: git not run while project "dotlocal" holds git\'s folder (remove that project; git stays off until the server restarts)');
+    // a project that is the user's home: it holds $PIAYN_HOME first (and git's folder): the latch all the same
+    const uhome = join(tmp, "linked");
+    const h3 = make({ git: found, home: join(uhome, ".piayn") });
+    projects = [{ path: uhome, name: "home" }];
+    expect(await code(h3.host("init", gitHostArgs.init(m("d")), {}))).toBe("gh_unsafe_project home");
+    expect(logs).toContain('push: git not run while project "home" holds PIAYN_HOME (remove that project; git stays off until the server restarts)');
+    projects = [];
+    expect(await code(h3.host("init", gitHostArgs.init(m("d")), {}))).toBe("gh_unsafe_project home");
+    // as in production: the shared gh checks have the same $PIAYN_HOME and refuse first; git's latch is set all the same
+    const shared = createGhChecks({ path: gh, cwd: join(runDir, "gh"), home: join(uhome, ".piayn"), projects: () => projects, env: ghEnv(from), hostEnv: from });
+    const h4 = make({ git: found, home: join(uhome, ".piayn"), checks: shared });
+    projects = [{ path: uhome, name: "home2" }];
+    expect(await code(h4.host("init", gitHostArgs.init(m("d")), {}))).toBe("gh_unsafe_project home2");
+    projects = [];
+    expect(() => shared.check()).not.toThrow(); // (gh's own checks pass again: gh is outside that project)
+    expect(await code(h4.host("init", gitHostArgs.init(m("d")), {}))).toBe("gh_unsafe_project home2");
+    // (a host without the latch runs as before)
+    expect((await make({ git: found }).host("init", gitHostArgs.init(m("e")), {})).code).toBe(0);
+    expect(spawns.length).toBe(n0 + 1);
   });
 
   test("a host step: prlimit and setpriv, its own group with a pgid file while it runs, gh's working folder as cwd; a jail step reads the mirror read-only", async () => {

@@ -184,6 +184,8 @@ describe("Stage 3.5a (a PR comment's body, src/github-write.ts)", () => {
       ["\\u00A0 x1e6", "\u00A0".repeat(1e6)], ["&# x5e5", "&#".repeat(5e5)], ["&nbs x25e4", "&nbs".repeat(25e4)], ["&a1 x333333", "&a1".repeat(333_333)], ["]: x5e5", "]:".repeat(5e5)],
       ["(- > 1. + 1000 blanks) x1000 lines", ("- > 1. " + " ".repeat(1000) + "x\n").repeat(1000)], ["- x5e5", "- ".repeat(5e5)], ["[\\\\ x5e5", "[\\".repeat(5e5)],
       ["([a + 1000 blanks)\\n x1000", ("[a" + " ".repeat(1000) + "\n").repeat(1000)], ["\\n1 x5e5", "\n1".repeat(5e5)], [" .x", " ".repeat(1e6) + ".x"],
+      // (Stage 3.7x) links with 0-2 slashes or backslashes, phrases inside words
+      ["http: x2e5", "http:".repeat(2e5)], ["\\\\ x1e6", "\\".repeat(1e6)], ["(http:\\/ + 1000 a) x1000", ("http:\\/" + "a".repeat(1000)).repeat(1000)], ["(xok + 1000 dashes) x1000", ("xok" + "-".repeat(1000)).repeat(1000)], ["\\:\\/ x2.5e5", "\\:\\/".repeat(2.5e5)],
     ];
     const slow: string[] = [];
     let worst = 0;

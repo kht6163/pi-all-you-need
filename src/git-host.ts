@@ -32,14 +32,16 @@
  * Guard (each call, and again right before each spawn): the server's shared gh checks (createGhChecks, Stage 3.5a: the
  * D117 guard, gh's pinned file, gh's config), then push's own: no registered project may hold the push mirrors
  * (data/push), gh's working folder, git's folder or git's helpers folder (`git --exec-path`), and none may lie INSIDE
- * data/push (review A4: D117 looks one way only); git's file must be the one found at start (push_git_changed).
+ * data/push (review A4: D117 looks one way only); git's file must be the one found at start, and its path (a link,
+ * maybe) must still lead to it (push_git_changed). Both places run git's real file, never the path as found, and a
+ * project that held git's folder or git's helpers folder keeps git off until the server restarts (Stage 3.7x).
  * Nothing here imports src/agent.ts or src/server.ts.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
-import { drain, fileIdentity, ghEnv, GhError, holds, hostGuard, isBranch, isRepo, PIPE_GRACE_MS, STDERR_MAX, type GhChecks, type GuardedProject, type UnsafeProject } from "./github.ts";
+import { drain, fileIdentity, ghEnv, GhError, holds, hostGuardAll, isBranch, isRepo, PIPE_GRACE_MS, projectInside, STDERR_MAX, type GhChecks, type GuardedProject, type UnsafeProject } from "./github.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll, registerSecret } from "./mask.ts";
 import { killGroup, procStat } from "./mcp/procs.ts";
@@ -111,7 +113,7 @@ type Where = "host" | "jail";
 /** The protocol a step may use: none, the remote's (https; tests http), or file (the bundle). */
 type Proto = "none" | "remote" | "file";
 export type GitStep = "init" | "lsRemote" | "fetchRemote" | "fetchBundle" | "revParse" | "catExists" | "isAncestor" | "mergeBase" | "count" | "roots" | "log"
-  | "diffstat" | "objects" | "catBatch" | "packIndex" | "push" | "dropRefs";
+  | "diffstat" | "ciPaths" | "objects" | "catBatch" | "packIndex" | "push" | "dropRefs";
 const KiB = 1024, MiB = 1024 * 1024;
 /** Where each step runs, its protocol, its time limit and its stdout cap (design §4.1). */
 export const GIT_STEPS: Record<GitStep, { where: Where; proto: Proto; timeoutMs: number; max: number }> = {
@@ -127,6 +129,7 @@ export const GIT_STEPS: Record<GitStep, { where: Where; proto: Proto; timeoutMs:
   roots: { where: "jail", proto: "none", timeoutMs: 30_000, max: 64 * KiB },
   log: { where: "jail", proto: "none", timeoutMs: 30_000, max: 1 * MiB },
   diffstat: { where: "jail", proto: "none", timeoutMs: 60_000, max: 8 * MiB },
+  ciPaths: { where: "jail", proto: "none", timeoutMs: 60_000, max: 1 * MiB },
   objects: { where: "jail", proto: "none", timeoutMs: 120_000, max: 32 * MiB },
   // (a stream: the caller's consumer reads it and keeps its own budget; this cap is a last bound)
   catBatch: { where: "jail", proto: "none", timeoutMs: 300_000, max: 80 * MiB },
@@ -143,6 +146,8 @@ const branchRef = (b: string) => (isPushBranch(b) ? `refs/heads/${b}` : refuse("
 const anyRef = (b: string) => (isRefName(b) ? `refs/heads/${b}` : refuse("not a branch"));
 const plainPath = (p: string) => (typeof p === "string" && isAbsolute(p) && !/[\0\n\r]/.test(p) && resolve(p) === p ? p : refuse("not a path"));
 const urlOk = (remote: GitRemote, repo: string) => remoteUrl(remote, repo);
+/** ciPaths' pathspecs: what src/push.ts's CI_REFUSED and CI_WARNED look at (plain names: no glob, no magic). */
+export const CI_PATHSPECS: readonly string[] = [".github", ".husky", ".devcontainer", ".gitmodules", ".vscode/tasks.json"];
 
 /**
  * Every argv tail push gives git (after the fixed prefix; `init` has none). Values are checked, never escaped: a bad
@@ -180,6 +185,12 @@ export const gitHostArgs = {
   log: (h: string, nots: readonly string[]): string[] => ["log", "-z", "--no-decorate", "--no-show-signature", "--format=%h%x00%s%x00%an%x00%ae%x00%cn%x00%ce", "-n", "21", hex(h), "--not", ...hexes(nots)],
   /** What changes between base and the pushed commit: blob ids with their paths (--raw), and lines (--numstat). */
   diffstat: (base: string, h: string): string[] => ["diff-tree", "-r", "-z", "--no-renames", "--raw", "--numstat", hex(base), hex(h)],
+  /**
+   * The CI and config paths that differ between the default branch's tip and the pushed commit (names only; Stage 3.7x:
+   * a new branch from an older commit carries that commit's workflows). The pathspecs match each entry itself too (a
+   * link or a submodule standing in for `.github`).
+   */
+  ciPaths: (base: string, h: string): string[] => ["diff-tree", "-r", "-z", "--no-renames", "--name-only", hex(base), hex(h), "--", ...CI_PATHSPECS],
   /** Every object the push adds (ids only: names never parsed). */
   objects: (h: string, nots: readonly string[]): string[] => ["rev-list", "--objects", "--no-object-names", hex(h), "--not", ...hexes(nots)],
   /** Objects' contents (stdin: their ids), a stream. */
@@ -238,6 +249,7 @@ export function allowedGitHostArgs(step: GitStep, args: readonly string[], o: { 
     case "roots": built = tryBuild(() => A.roots(args[2] ?? "", notsOf(args, 4))); break;
     case "log": built = tryBuild(() => A.log(args[7] ?? "", notsOf(args, 9))); break;
     case "diffstat": built = tryBuild(() => A.diffstat(args[6] ?? "", args[7] ?? "")); break;
+    case "ciPaths": built = tryBuild(() => A.ciPaths(args[5] ?? "", args[6] ?? "")); break;
     case "objects": built = tryBuild(() => A.objects(args[3] ?? "", notsOf(args, 5))); break;
     case "catBatch": built = A.catBatch(); break;
     case "packIndex": built = A.packIndex(); break;
@@ -474,9 +486,6 @@ export type GitHost = {
   url(repo: string): string;
 };
 
-/** A project's name for a refusal (as the D117 guard names it: never a path). */
-const nameOf = (p: GuardedProject): string => maskAll(String(p.name || basename(p.path) || "/")).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim().slice(0, 80) || "?";
-const realOrSelf = (p: string): string => { try { return realpathSync(p); } catch { return resolve(p); } };
 /** A shared gh check's refusal as push answers it. */
 export function pushErrorOf(e: unknown): PushError {
   if (e instanceof PushError) return e;
@@ -500,16 +509,18 @@ export function createGitHost(o: GitHostOptions): GitHost {
   let execPath: string | undefined, versionOk = false;
   if (found && executable(PRLIMIT) && executable(SETPRIV)) {
     const env = { PATH: "/usr/bin:/bin", HOME: "/nonexistent", LC_ALL: "C", ...GIT_FIXED };
-    const ask = (arg: string) => { try { const r = spawnSync(found.path, [arg], { cwd: "/", env, encoding: "utf8", timeout: 10_000 }); return r.status === 0 ? r.stdout.trim() : ""; } catch { return ""; } };
+    const ask = (arg: string) => { try { const r = spawnSync(found.real, [arg], { cwd: "/", env, encoding: "utf8", timeout: 10_000 }); return r.status === 0 ? r.stdout.trim() : ""; } catch { return ""; } };
     versionOk = gitVersionOk(ask("--version"));
     const ep = ask("--exec-path");
     execPath = isAbsolute(ep) && !/[\0\n]/.test(ep) ? ep : undefined;
   }
   const git = found && versionOk && execPath ? found : undefined;
-  const pinned = fileIdentity(git?.real);
+  // git's file, and what its path (a link, maybe) leads to: a link repointed since start is push_git_changed (Stage 3.7x;
+  // the host and the jail both run git.real, never the path as found)
+  const pinned = fileIdentity(git?.real), pinnedPath = fileIdentity(git?.path);
   const gh = o.checks.path;
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (from[k]) registerSecret(from[k], `${k} (gh)`);
-  const unsafe = hostGuard({
+  const unsafe = hostGuardAll({
     home: o.home, projects: o.projects, envs: [ghEnv(from), from], binaries: () => [gh], uid,
     extra: [
       { path: ghCwd, what: "gh's working folder" }, { path: pushDir, what: "the push mirrors" },
@@ -517,26 +528,27 @@ export function createGitHost(o: GitHostOptions): GitHost {
       ...(execPath ? [{ path: execPath, what: "git's helpers folder" }] : []),
     ],
   });
-  /** A project inside data/push (review A4: D117 only asks whether a project holds a folder). */
-  const inside = (): UnsafeProject | undefined => {
-    const dirs = new Set([resolve(pushDir), realOrSelf(pushDir)]);
-    for (const p of o.projects()) {
-      if (typeof p?.path !== "string" || !isAbsolute(p.path)) continue;
-      for (const f of new Set([resolve(p.path), realOrSelf(p.path)])) for (const d of dirs) if (holds(d, f)) return { project: nameOf(p), what: "the push mirrors" };
-    }
-    return undefined;
-  };
+  /** A project inside data/push (review A4: D117 only asks whether a project holds a folder; gh's working folder: the shared checks). */
+  const inside = (): UnsafeProject | undefined => projectInside(o.projects(), [{ path: pushDir, what: "the push mirrors" }]);
+  /**
+   * A project that held git's folder or git's helpers folder: git stays off until the server restarts (Stage 3.7x, as gh's
+   * folder in createGhChecks: what that project's agent could put there is never checked), whatever else it held first.
+   */
+  let heldGit: UnsafeProject | undefined;
   let refusedFor = "";
   const check = (needsGh: boolean) => {
     if (!git) throw new PushError(503, "push_git_missing", `git ${GIT_MIN_VERSION.join(".")} or newer under /usr is not there for the server (or prlimit / setpriv is missing)`);
+    // (the latch before the shared checks: a project that holds $PIAYN_HOME too is refused there first)
+    const was = heldGit, all = was ? [] : unsafe();
+    heldGit ??= all.find((x) => x.what === "git's folder" || x.what === "git's helpers folder");
     try { o.checks.check(); } catch (e) { throw pushErrorOf(e); }
-    const u = unsafe() ?? inside();
+    const u = was ?? all[0] ?? inside();
     if (u) {
-      if (refusedFor !== u.project) { refusedFor = u.project; o.log?.(`push: git not run while project "${u.project}" holds ${u.what} (remove that project)`); }
+      if (refusedFor !== u.project) { refusedFor = u.project; o.log?.(`push: git not run while project "${u.project}" holds ${u.what} (remove that project${heldGit ? "; git stays off until the server restarts" : ""})`); }
       throw new PushError(409, "gh_unsafe_project", `refused: project "${u.project}" holds ${u.what}; git is not run while it is a project`, { project: u.project });
     }
     if (refusedFor) { refusedFor = ""; o.log?.("push: git runs again (no project holds what it depends on)"); }
-    if (fileIdentity(git.real) !== pinned) throw new PushError(409, "push_git_changed", "refused: git's file changed since the server started; restart the server");
+    if (fileIdentity(git.real) !== pinned || fileIdentity(git.path) !== pinnedPath) throw new PushError(409, "push_git_changed", "refused: git's file changed since the server started; restart the server");
     if (needsGh && (!gh || !GH_PATH.test(gh))) throw new PushError(503, "push_gh_missing", "gh is not installed for the server (it signs push in to GitHub)");
     if (needsGh && !o.checks.configDir) throw new PushError(503, "push_gh_missing", "gh's config folder is not known to the server");
   };
@@ -599,7 +611,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
       ownFolder(pushDir); // (before its home: a data/push planted as a link is never followed)
       ownFolder(homeDir);
       const env = gitHostEnv(s.proto, remote, { from, pushHome: homeDir, ghConfigDir: o.checks.configDir });
-      const argv = [PRLIMIT, `--as=${GIT_HOST_AS}`, `--fsize=${PUSH_MIRROR_MAX}`, "--nofile=256", "--", SETPRIV, "--pdeathsig", "KILL", "--", git!.path,
+      const argv = [PRLIMIT, `--as=${GIT_HOST_AS}`, `--fsize=${PUSH_MIRROR_MAX}`, "--nofile=256", "--", SETPRIV, "--pdeathsig", "KILL", "--", git!.real,
         ...(step === "init" ? [] : gitHostPrefix(r.gitDir!, s.proto, remote, s.proto === "remote" ? gh : undefined)), ...args];
       let start = "", pid = 0;
       const killer = (p: Subprocess) => { if (start) killGroup(p.pid, start, "SIGKILL"); else { try { p.kill("SIGKILL"); } catch {} } };

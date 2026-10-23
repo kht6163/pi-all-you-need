@@ -1669,6 +1669,7 @@
     "err.push_not_ff": "这不会是 GitHub 分支的 fast-forward：请先拉取（rebase 或 merge）再重新检查。",
     "err.push_unrelated": "该分支与 GitHub 上的仓库没有共同历史，或添加了新的根提交。",
     "err.push_ci_files": "这些提交更改了 GitHub Actions 的工作流或动作（{paths}）：piayn 不推送这些。",
+    "err.push_ci_stale": "此分支从默认分支的较旧提交分出，其 GitHub Actions 工作流或动作（{paths}）与默认分支当前的不同：请将它 rebase 到默认分支上，然后再检查。",
     "err.push_secret": "提交中含有机密值（已知值、登录令牌或 GitHub 令牌），位于 {places}：请从历史中移除。",
     "err.push_lfs": "这些提交使用了 Git LFS：请在装有 git-lfs 的终端中推送。",
     "err.push_lfsAt": "这些提交使用了 Git LFS（{places}）：请在装有 git-lfs 的终端中推送。",

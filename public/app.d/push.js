@@ -234,7 +234,7 @@ function renderPush() {
     p.setAttribute("role", info ? "status" : "alert");
     if (info) p.dataset.tone = "info";
     kids.push(p);
-    if (e.code === "push_ci_files") kids.push(el("p", "field-hint", t("push.terminalHintCi")));
+    if (e.code === "push_ci_files" && e.params?.stale !== 1) kids.push(el("p", "field-hint", t("push.terminalHintCi"))); // (a stale branch: rebase, not a terminal push of the old workflows)
     else if (e.code === "push_lfs") kids.push(el("p", "field-hint", t("push.terminalHintLfs")));
     kids.push(actions(...(e.code === "push_off" ? [pshButton("extensions", "push.openExtensions", "btn-outline")] : [pshButton("again", "push.again", "btn-outline")]), pshButton("close", "push.close", "btn-outline")));
   }

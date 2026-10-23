@@ -214,7 +214,7 @@ describe("the write runner", () => {
     const W = (n: number) => outcome(write(ghWriteArgs.issueComment("o/n", n), body("x")));
     // the first holds the slot (spawned at once); the second passed its first check and waits for the slot
     const first = W(1), second = W(2);
-    projects = [P(dir, "dotfiles")]; // a project now holds $PIAYN_HOME: the second is refused in its slot
+    projects = [P(home, "dotfiles")]; // a project now holds $PIAYN_HOME (not gh's folder: no latch): the second is refused in its slot
     expect([await first, await second]).toEqual(["ok {}", "unsafe_project no"]);
     projects = [];
     // the budget holds 2 an hour: the first and this one (the refused call gave its share back)
@@ -253,9 +253,10 @@ describe("the server's one set of checks (Stage 3.5a: shared by the read and the
     const W = () => write(ghWriteArgs.issueComment("o/n", 7), body("hi"));
     expect([(await outcome(W())).startsWith("ok "), ran()]).toEqual([true, 1]);
     // another project holds gh's config folder: the write is refused before the budget and any spawn
-    projects = [P(join(dir, "elsewhere"), "fine"), P(dir, "dotfiles")];
+    // (not gh's own folder too: that one latches, Stage 3.7x, below)
+    projects = [P(join(dir, "elsewhere"), "fine"), P(cfg, "dotfiles")];
     const e: any = await W().catch((x) => x);
-    expect([e instanceof GhWriteError, e.kind, e.sent, e.params, ran()]).toEqual([true, "unsafe_project", "no", { project: "dotfiles", what: "PIAYN_HOME" }, 1]);
+    expect([e instanceof GhWriteError, e.kind, e.sent, e.params, ran()]).toEqual([true, "unsafe_project", "no", { project: "dotfiles", what: "gh's config folder" }, 1]);
     projects = [];
     // gh's config sends requests to a socket: refused
     writeFileSync(join(cfg, "config.yml"), "version: 1\nhttp_unix_socket: /x/s.sock\n");
@@ -285,6 +286,41 @@ describe("the server's one set of checks (Stage 3.5a: shared by the read and the
     ]);
     expect(logs.filter((l) => l.startsWith("gh: not run")).length).toBe(4); // dotfiles, the config, tools, changed
     expect(logs.join("\n")).not.toContain(`project "${dir}`);
+  }, 20_000);
+
+  test("Stage 3.7x: a project that held gh's folder after something else (the user's $HOME) latches too; a project that is, holds or lies inside gh's working folder is refused by both runners, nothing spawned", async () => {
+    const dir = join(tmp, "shared37x");
+    const bin = join(dir, ".local", "bin"), cfg = join(dir, "ghcfg"), home = join(dir, ".piayn"), cwd = join(home, "data", "run", "gh");
+    for (const d of [bin, join(cfg, "fake"), home, join(cwd, "x")]) mkdirSync(d, { recursive: true });
+    const gh = join(bin, "gh");
+    copyFileSync(join(ROOT, "tests", "fixtures", "fake-gh"), gh);
+    chmodSync(gh, 0o755);
+    const logs: string[] = [];
+    let projects: GuardedProject[] = [];
+    const base = { path: gh, cwd, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GH_CONFIG_DIR: cfg }, home, projects: () => projects, hostEnv: {}, uid: 4242, log: (l: string) => logs.push(l) };
+    const ran = () => (existsSync(join(cfg, "gh.log")) ? readFileSync(join(cfg, "gh.log"), "latin1").split("\x1f").filter(Boolean).length : 0);
+    const both = async (checks: ReturnType<typeof createGhChecks>) => {
+      const r: any = await createGhRunner({ ...base, checks })(ghArgs.viewer()).catch((x) => x);
+      const w: any = await createGhWriteRunner({ ...base, checks })(ghWriteArgs.issueComment("o/n", 7), body("hi")).catch((x) => x);
+      return [typeof r === "string" ? "ok" : `${r.kind} ${r.params?.what}`, w instanceof GhWriteError ? `${w.kind} ${w.params?.what}` : "ok"];
+    };
+    // gh's working folder: the project is it, holds it, or lies inside it
+    for (const p of [cwd, join(home, "data", "run"), join(cwd, "x"), join(cwd, "x", "not-made-yet")]) {
+      projects = [P(join(dir, "elsewhere"), "fine"), P(p, "cwd")];
+      expect([p, ...(await both(createGhChecks(base)))]).toEqual([p, "unsafe_project gh's working folder", "unsafe_project gh's working folder"]);
+    }
+    projects = [];
+    expect(await both(createGhChecks(base))).toEqual(["ok", "ok"]);
+    expect(ran()).toBe(2);
+    // the user's $HOME: $PIAYN_HOME is the first match (named), gh's folder latches all the same
+    const checks = createGhChecks(base);
+    projects = [P(dir, "home")];
+    expect(await both(checks)).toEqual(["unsafe_project PIAYN_HOME", "unsafe_project gh's folder"]); // (the second: the latch's own)
+    projects = [];
+    expect(await both(checks)).toEqual(["unsafe_project gh's folder", "unsafe_project gh's folder"]);
+    expect(ran()).toBe(2);
+    expect(logs).toContain(`gh: not run while project "home" holds PIAYN_HOME (remove that project, then check gh's config.yml, hosts.yml and the gh binary; gh stays off until the server restarts)`);
+    expect(logs.filter((l) => !l.startsWith(`gh: ${gh}`)).join("\n")).not.toContain(dir); // (the runner names gh's own file once)
   }, 20_000);
 });
 
@@ -320,6 +356,11 @@ describe("checkCommentBody (what a comment may say)", () => {
       ["can someone say OK  to\ttest", '{"trigger":"ok to test"}'],
       ["please retest this please", '{"trigger":"retest this please"}'],
       ["add to allowlist", '{"trigger":"add to allowlist"}'],
+      // (Stage 3.7x: inside a word too, as ghprb's defaults `.*ok\\W+to\\W+test.*` match)
+      ["I will look to test the fix after lunch.", '{"trigger":"ok to test"}'],
+      ["The latest this please: rebase onto main.", '{"trigger":"test this please"}'],
+      ["We should badd to whitelist.", '{"trigger":"add to whitelist"}'],
+      ["neighbors try it", '{"trigger":"bors try"}'],
       ["Atlantis apply", '{"trigger":"atlantis"}'],
       ["x\n  digger plan", '{"trigger":"digger"}'],
       ["```\nterrateam apply\n```", '{"trigger":"terrateam"}'],
@@ -373,6 +414,15 @@ describe("checkCommentBody (what a comment may say)", () => {
   test("the warnings: links' hosts (http(s), //host, www., <…>, mailto:, href=), 10 listed, all counted, masked; an ordinary comment passes as it is", () => {
     const r = checkCommentBody("See https://Example.com/a, <https://docs.example.org/x> and www.h.example/x; //cdn.example.net/y; mailto:me@x.example; <a href=\"https://a.example/\">");
     expect(r.ok && [r.warnings, r.counts]).toEqual([{ links: ["example.com", "docs.example.org", "www.h.example", "cdn.example.net", "mailto:me@x.example", "a.example"], mentions: [] }, { links: 6, mentions: 0 }]);
+    // (Stage 3.7x) a scheme with 0-2 slashes or backslashes leaves github.com too (http: is not the page's scheme; a
+    // backslash is a slash in https:); `https:/h` stays on github.com but costs nothing to warn on; `//h` after a space
+    const odd = checkCommentBody("[a](http:h1.example/p?d=x) <http:h2.example> [c](https:\\\\h3.example) [d](https:/h4.example) see //h5.example \\\\h6.example/x <a href=\"http:h7.example\">x</a> [e](HTTPS:\\/h8.example)");
+    // (`\\h6` is Markdown's `\h6`: found by the scan as written, after the rendered text's)
+    expect(odd.ok && [odd.warnings.links, odd.counts.links]).toEqual([["h1.example", "h2.example", "h3.example", "h4.example", "h5.example", "h7.example", "h8.example", "h6.example"], 8]);
+    // (3.7x review) Markdown's backslash escapes are undone first: `[x](http\:h)` links to http:h; raw HTML keeps its
+    // backslashes (`href="\\h"` is //h: the rendered scan lists it as written too); a host found by both scans is counted once
+    const esc = checkCommentBody("[x](http\\:e1.example/p?d=1) [y](HTTP\\:e2.example) http:\\/\\/e3.example www\\.e4.example <a href=\"\\\\e5.example\">x</a> [z](https\\://e1.example)");
+    expect(esc.ok && [esc.warnings.links, esc.counts.links]).toEqual([["e1.example", "e2.example", "e3.example", "www.e4.example", "href=\\e5.example", "e5.example"], 7]);
     const many = Array.from({ length: 12 }, (_, i) => `https://h${i}.example/p`).join("\n");
     const m = checkCommentBody(many);
     expect(m.ok && [m.warnings.links.length, m.counts.links, m.warnings.links[9]]).toEqual([10, 12, "h9.example"]);

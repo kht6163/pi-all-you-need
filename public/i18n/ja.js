@@ -1668,6 +1668,7 @@
     "err.push_not_ff": "GitHub のブランチの fast-forward になりません。pull(rebase か merge)してからもう一度確認してください。",
     "err.push_unrelated": "ブランチが GitHub のリポジトリと履歴を共有していないか、新しいルートコミットを加えます。",
     "err.push_ci_files": "コミットが GitHub Actions のワークフローかアクションを変更します({paths})。piayn はこれを push しません。",
+    "err.push_ci_stale": "このブランチはデフォルトブランチの古いコミットから分かれていて、GitHub Actions のワークフローかアクション({paths})が今のデフォルトブランチのものと違います。デフォルトブランチの上に rebase してから、もう一度確認してください。",
     "err.push_secret": "コミットに秘密の値(既知の値、ログイントークン、GitHub トークン)があります: {places}。履歴から取り除いてください。",
     "err.push_lfs": "コミットが Git LFS を使っています。git-lfs のあるターミナルから push してください。",
     "err.push_lfsAt": "コミットが Git LFS を使っています({places})。git-lfs のあるターミナルから push してください。",

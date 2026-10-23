@@ -1690,6 +1690,7 @@
     "err.push_not_ff": "GitHub 브랜치의 fast-forward가 아니에요. pull(rebase나 merge)한 뒤 다시 확인하세요.",
     "err.push_unrelated": "브랜치가 GitHub의 저장소와 이력을 공유하지 않거나 새 root 커밋을 더해요.",
     "err.push_ci_files": "커밋이 GitHub Actions workflow나 action을 바꿔요({paths}). piayn은 이것을 push하지 않아요.",
+    "err.push_ci_stale": "이 브랜치는 기본 브랜치의 옛 커밋에서 갈라져서, GitHub Actions workflow나 action({paths})이 지금 기본 브랜치의 것과 달라요. 기본 브랜치 위로 rebase한 뒤 다시 확인하세요.",
     "err.push_secret": "커밋에 비밀 값(알려진 값, 로그인 토큰, GitHub 토큰)이 있어요: {places}. 이력에서 지우세요.",
     "err.push_lfs": "커밋이 Git LFS를 써요. git-lfs가 있는 터미널에서 push하세요.",
     "err.push_lfsAt": "커밋이 Git LFS를 써요({places}). git-lfs가 있는 터미널에서 push하세요.",
