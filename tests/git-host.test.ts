@@ -1,0 +1,463 @@
+// Push's host git (Stage 3.5d, D116; src/git-host.ts; design push.md §4, §8.2), without GitHub and without any network:
+// - the argv allowlist: every builder's exact argv, the runner's rebuild (allowedGitHostArgs) taking those and nothing
+//   else (--upload-pack, another -c, a forced or `+` push, tags, other lease forms, a non-hex id, an odd branch, another
+//   URL, a file: remote), refused before any spawn;
+// - the fixed prefix byte for byte (review S2: the credential settings' order), the remote override changing exactly the
+//   URL base, the protocol and the helper's scope, and the production default;
+// - the environments: built from a polluted server environment (no GIT_DIR / GIT_SSH_COMMAND / proxies / traces /
+//   GIT_CONFIG_* / GIT_EXEC_PATH / XDG_CONFIG_HOME), HOME the server's empty folder, gh only for remote steps, the jail's
+//   (no gh, no token, the mirror as the alternate);
+// - isPushBranch, the version check, gitHostPath (only under /usr);
+// - the mirror and quarantine allowlists (lstat: links, planted files, a changed config);
+// - the runner: refusals without a spawn (allowlist, a project holding data/push / git's folder / git's helpers folder /
+//   gh's config, a project inside data/push, no git), prlimit + setpriv on every spawn, a pgid file while a host git
+//   runs, the jail seeing the mirror read-only through the alternate, and (git-http-backend behind a loopback server) gh's
+//   credential helper as the only credential: a ~/.netrc in the server's HOME is never read, an abort kills the group.
+// Run: bun test tests/git-host.test.ts
+import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createGhChecks, ghEnv, type GuardedProject } from "../src/github.ts";
+import {
+  allowedGitHostArgs, createGitHost, GIT_HOST_CONFIG, GITHUB_REMOTE, gitHostArgs, gitHostEnv, gitHostPath, gitHostPrefix, gitJailEnv, gitRemote,
+  gitVersionOk, isPushBranch, MIRROR_CONFIG, mirrorState, PushError, quarantinePack, remoteUrl, dropRefsInput, type GitHost,
+} from "../src/git-host.ts";
+import { bwrapAvailable } from "../src/sandbox.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { FAKE_GH_TOKEN, gitHttpRemote, gitIn, HTTP_BACKEND } from "./helpers/git-remote.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-githost-");
+const H = "a".repeat(40), H2 = "b".repeat(40), H3 = "c".repeat(40);
+const refused = (f: () => unknown): string => { try { f(); return "built"; } catch (e: any) { return e instanceof PushError ? `${e.code}: ${e.message}` : String(e); } };
+
+describe("the argv allowlist", () => {
+  const R = GITHUB_REMOTE, PD = "/h/data/push";
+  const ok = { remote: R, pushDir: PD };
+  const all: [Parameters<typeof allowedGitHostArgs>[0], string[]][] = [
+    ["init", gitHostArgs.init("/h/data/push/pabcdefghij/acme__api.git")],
+    ["lsRemote", gitHostArgs.lsRemote(R, "acme/api", "feat/x", "main")],
+    ["fetchRemote", gitHostArgs.fetchRemote(R, "acme/api", "12", "feat/x", "main")],
+    ["fetchRemote", gitHostArgs.fetchRemote(R, "acme/api", "12", undefined, "main")],
+    ["fetchBundle", gitHostArgs.fetchBundle("/h/data/push/tmp/0123.bundle", "feat/x")],
+    ["revParse", gitHostArgs.revParse(H)], ["catExists", gitHostArgs.catExists(H)],
+    ["isAncestor", gitHostArgs.isAncestor(H, H2)], ["mergeBase", gitHostArgs.mergeBase(H, H2)],
+    ["count", gitHostArgs.count(H, [H2, H3])], ["count", gitHostArgs.count(H, [])], ["roots", gitHostArgs.roots(H, [H2])],
+    ["log", gitHostArgs.log(H, [H2])], ["diffstat", gitHostArgs.diffstat(H2, H)], ["objects", gitHostArgs.objects(H, [H2, H3])],
+    ["catBatch", gitHostArgs.catBatch()], ["packIndex", gitHostArgs.packIndex()],
+    ["push", gitHostArgs.push(R, "acme/api", H, "feat/x", "")], ["push", gitHostArgs.push(R, "acme/api", H, "feat/x", H2)], ["dropRefs", gitHostArgs.dropRefs()],
+  ];
+
+  test("every builder's exact argv", () => {
+    expect(Object.fromEntries(all.map(([k, a], i) => [`${i} ${k}`, a.join(" ")]))).toEqual({
+      "0 init": "init --bare --quiet --template= /h/data/push/pabcdefghij/acme__api.git",
+      "1 lsRemote": "ls-remote --heads https://github.com/acme/api.git refs/heads/feat/x refs/heads/main",
+      "2 fetchRemote": "-c fetch.fsckObjects=false -c transfer.fsckObjects=false fetch --quiet --no-tags --no-write-fetch-head --no-auto-gc --no-recurse-submodules https://github.com/acme/api.git +refs/heads/feat/x:refs/piayn/s12/remote +refs/heads/main:refs/piayn/s12/base",
+      "3 fetchRemote": "-c fetch.fsckObjects=false -c transfer.fsckObjects=false fetch --quiet --no-tags --no-write-fetch-head --no-auto-gc --no-recurse-submodules https://github.com/acme/api.git +refs/heads/main:refs/piayn/s12/base",
+      "4 fetchBundle": "-c transfer.fsckObjects=true -c fetch.fsckObjects=true -c fetch.unpackLimit=1 -c transfer.unpackLimit=1 fetch --quiet --no-tags --no-write-fetch-head --no-auto-gc /h/data/push/tmp/0123.bundle +refs/heads/feat/x:refs/piayn/head",
+      "5 revParse": `rev-parse --verify --quiet ${H}^{commit}`,
+      "6 catExists": `cat-file -e ${H}^{commit}`,
+      "7 isAncestor": `merge-base --is-ancestor ${H} ${H2}`,
+      "8 mergeBase": `merge-base ${H} ${H2}`,
+      "9 count": `rev-list --count ${H} --not ${H2} ${H3}`,
+      "10 count": `rev-list --count ${H} --not`,
+      "11 roots": `rev-list --max-parents=0 ${H} --not ${H2}`,
+      "12 log": `log -z --no-decorate --no-show-signature --format=%h%x00%s%x00%an%x00%ae%x00%cn%x00%ce -n 21 ${H} --not ${H2}`,
+      "13 diffstat": `diff-tree -r -z --no-renames --raw --numstat ${H2} ${H}`,
+      "14 objects": `rev-list --objects --no-object-names ${H} --not ${H2} ${H3}`,
+      "15 catBatch": "cat-file --batch",
+      "16 packIndex": "show-index",
+      "17 push": `push --porcelain --no-verify --no-follow-tags --no-recurse-submodules --no-signed --force-with-lease=refs/heads/feat/x: https://github.com/acme/api.git ${H}:refs/heads/feat/x`,
+      "18 push": `push --porcelain --no-verify --no-follow-tags --no-recurse-submodules --no-signed --force-with-lease=refs/heads/feat/x:${H2} https://github.com/acme/api.git ${H}:refs/heads/feat/x`,
+      "19 dropRefs": "update-ref --stdin",
+    });
+    expect(dropRefsInput(["12", "7"])).toBe("delete refs/piayn/s12/remote\ndelete refs/piayn/s12/base\ndelete refs/piayn/s7/remote\ndelete refs/piayn/s7/base\n");
+  });
+
+  test("allowedGitHostArgs takes exactly those and refuses every other argv", () => {
+    for (const [step, a] of all) expect(allowedGitHostArgs(step, a, ok)).toBe(true);
+    const push = gitHostArgs.push(R, "acme/api", H, "feat/x", "");
+    const bad: [Parameters<typeof allowedGitHostArgs>[0], string[]][] = [
+      ["push", [...push.slice(0, 6), "--upload-pack=x", ...push.slice(6)]],
+      ["push", push.map((a) => a.replace(`${H}:`, `+${H}:`))],
+      ["push", [...push.slice(0, 6), "--force", ...push.slice(7)]],
+      ["push", push.map((a) => (a.startsWith("--force-with-lease") ? "--force-with-lease" : a))],
+      ["push", push.map((a) => (a.startsWith("--force-with-lease") ? "--force-with-lease=refs/heads/other:" : a))],
+      ["push", push.map((a) => (a.startsWith("--force-with-lease") ? `--force-with-lease=feat/x:${H2}` : a))],
+      ["push", [...push, "--tags"]],
+      ["push", [...push.slice(0, 1), "-o", "x", ...push.slice(1)]],
+      ["push", push.map((a) => a.replace("https://github.com/", "https://evil.example/"))],
+      ["push", push.map((a) => a.replace("https://github.com/acme/api.git", "file:///h/x.git"))],
+      ["push", push.map((a) => a.replace("https://github.com/acme/api.git", "/h/x.git"))],
+      ["push", push.map((a) => a.replace(":refs/heads/feat/x", ":refs/tags/v1"))],
+      ["push", push.map((a) => a.replace(H, "HEAD"))],
+      ["lsRemote", ["ls-remote", "--heads", "https://github.com/acme/api.git", "refs/heads/-x", "refs/heads/main"]],
+      ["lsRemote", ["ls-remote", "--heads", "--upload-pack=touch /tmp/x", "https://github.com/acme/api.git", "refs/heads/a"]],
+      ["lsRemote", ["ls-remote", "--heads", "https://github.com/acme/../api.git", "refs/heads/a", "refs/heads/main"]],
+      ["fetchRemote", gitHostArgs.fetchRemote(R, "acme/api", "12", "feat/x", "main").map((a) => a.replace("transfer.fsckObjects=false", "core.fsmonitor=x"))],
+      ["fetchRemote", [...gitHostArgs.fetchRemote(R, "acme/api", "12", "feat/x", undefined), "+refs/heads/b:refs/piayn/s13/base"]],
+      ["fetchRemote", gitHostArgs.fetchRemote(R, "acme/api", "12", "feat/x", "main").map((a) => a.replace("refs/piayn/s12/remote", "refs/heads/main"))],
+      ["fetchBundle", gitHostArgs.fetchBundle("/h/data/push/tmp/0123.bundle", "feat/x").map((a) => a.replace("/h/data/push/tmp", "/h/project"))],
+      ["fetchBundle", gitHostArgs.fetchBundle("/h/data/push/tmp/0123.bundle", "feat/x").map((a) => a.replace("fsckObjects=true", "fsckObjects=false"))],
+      ["init", ["init", "--bare", "--quiet", "--template=", "/h/project/x"]],
+      ["init", ["init", "--bare", "--quiet", "--template=/h/t", "/h/data/push/x"]],
+      ["init", ["init", "--bare", "--quiet", "--template=", "/h/data/push/../x"]],
+      ["revParse", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]],
+      ["revParse", ["rev-parse", "--verify", "--quiet", `${H.toUpperCase()}^{commit}`]],
+      ["count", ["rev-list", "--count", H, "--not", H2, H3, H]],
+      ["count", ["rev-list", "--count", H, "--all"]],
+      ["log", gitHostArgs.log(H, [H2]).map((a) => (a.startsWith("--format") ? "--format=%B" : a))],
+      ["log", [...gitHostArgs.log(H, [H2]).slice(0, 1), "--ext-diff", ...gitHostArgs.log(H, [H2]).slice(1)]],
+      ["catBatch", ["cat-file", "--batch", "--follow-symlinks"]],
+      ["dropRefs", ["update-ref", "-d", "refs/heads/main"]],
+      ["objects", ["rev-list", "--objects", H, "--not", H2]],
+      ["revParse", gitHostArgs.catExists(H)],
+      ["catExists", gitHostArgs.revParse(H)],
+    ];
+    expect(bad.map(([s, a]) => allowedGitHostArgs(s, a, ok)).map((x, i) => `${i} ${x}`)).toEqual(bad.map((_, i) => `${i} false`));
+    // the builders refuse bad values (never escape them)
+    expect([
+      refused(() => gitHostArgs.push(R, "acme/api", H, "main~1", "")), refused(() => gitHostArgs.push(R, "acme/api", H, "refs/heads/x", "")),
+      refused(() => gitHostArgs.push(R, "acme/api", H, "x", "HEAD")), refused(() => gitHostArgs.push(R, "acme", H, "x", "")),
+      refused(() => gitHostArgs.fetchRemote(R, "acme/api", "x1", "a", "main")), refused(() => gitHostArgs.fetchRemote(R, "acme/api", "1", undefined, undefined)),
+      refused(() => gitHostArgs.count(H, [H, H, H])), refused(() => gitHostArgs.init("relative/x")),
+    ]).toEqual([
+      "push_failed: refused: not a branch push takes", "push_failed: refused: not a branch push takes", "push_failed: refused: not an object id",
+      "push_failed: refused: not a repository", "push_failed: refused: not a session id", "push_failed: refused: nothing to fetch",
+      "push_failed: refused: too many excluded commits", "push_failed: refused: not a path",
+    ]);
+  });
+
+  test("the remote: GitHub by default, a loopback http base only (URL, protocol and helper scope change together)", () => {
+    expect(gitRemote()).toBe(GITHUB_REMOTE);
+    expect(gitRemote("")).toBe(GITHUB_REMOTE);
+    expect(remoteUrl(GITHUB_REMOTE, "o/n")).toBe("https://github.com/o/n.git");
+    expect(gitRemote("http://127.0.0.1:4567/")).toEqual({ base: "http://127.0.0.1:4567/", protocol: "http", credential: "http://127.0.0.1:4567" });
+    for (const bad of ["file:///tmp/x/", "http://localhost:1/", "https://127.0.0.1:1/", "http://127.0.0.1:1/x/", "http://127.0.0.1:99999/", "http://u@127.0.0.1:1/", "http://127.0.0.1:1", "http://127.0.0.1:0/", "http://127.0.0.2:1/"]) {
+      expect(() => gitRemote(bad)).toThrow(/only http:\/\/127\.0\.0\.1/);
+    }
+    const T = gitRemote("http://127.0.0.1:4567/");
+    const a = gitHostArgs.push(T, "o/n", H, "b", "");
+    expect(a[7]).toBe("http://127.0.0.1:4567/o/n.git");
+    expect(allowedGitHostArgs("push", a, { remote: T, pushDir: "/h" })).toBe(true);
+    expect(allowedGitHostArgs("push", a, { remote: GITHUB_REMOTE, pushDir: "/h" })).toBe(false); // a runner takes its own remote's URLs only
+    expect(allowedGitHostArgs("push", gitHostArgs.push(GITHUB_REMOTE, "o/n", H, "b", ""), { remote: T, pushDir: "/h" })).toBe(false);
+  });
+});
+
+describe("the prefix and the environments", () => {
+  test("the prefix, byte for byte (production: https, gh's helper scoped to https://github.com after the reset)", () => {
+    const p = gitHostPrefix("/h/data/push/pabcdefghij/acme__api.git", "remote", GITHUB_REMOTE, "/usr/bin/gh");
+    expect(p.join("\n")).toBe([
+      "--git-dir=/h/data/push/pabcdefghij/acme__api.git", "--no-replace-objects",
+      ...[
+        "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.attributesFile=/dev/null", "core.askPass=",
+        "core.sshCommand=/bin/false", "core.gitProxy=", "core.alternateRefsCommand=", "safe.bareRepository=explicit",
+        "gc.auto=0", "maintenance.auto=false", "pack.threads=1", "core.deltaBaseCacheLimit=32m", "core.bigFileThreshold=8m",
+        "core.packedGitWindowSize=32m", "core.packedGitLimit=256m",
+        "core.commitGraph=false", "core.multiPackIndex=false", "pack.useBitmaps=false", "push.useBitmaps=false",
+        "fetch.writeCommitGraph=false", "pack.writeReverseIndex=false",
+        "fetch.recurseSubmodules=false", "submodule.recurse=false",
+        "transfer.bundleURI=false", "fetch.bundleURI=", "push.followTags=false", "push.gpgSign=false", "push.recurseSubmodules=no",
+        "http.followRedirects=false", "http.lowSpeedLimit=1000", "http.lowSpeedTime=60",
+        "http.proxy=", "http.sslVerify=true", "http.extraHeader=", "http.cookieFile=", "http.emptyAuth=false",
+        "protocol.allow=never", "protocol.https.allow=always",
+        "credential.helper=", "credential.useHttpPath=false",
+        "credential.https://github.com.helper=!'/usr/bin/gh' auth git-credential",
+      ].flatMap((c) => ["-c", c]),
+    ].join("\n"));
+    expect(GIT_HOST_CONFIG.some((c) => /sslCA/.test(c))).toBe(false); // (an empty CA file breaks every https request)
+    // a step with no remote: no protocol, no helper; the bundle: file only; the test remote: http and its own origin
+    const none = gitHostPrefix("/h/data/push/x", "none", GITHUB_REMOTE, "/usr/bin/gh");
+    expect(none.slice(-6)).toEqual(["-c", "protocol.allow=never", "-c", "credential.helper=", "-c", "credential.useHttpPath=false"]);
+    expect(gitHostPrefix("/h/data/push/x", "file", GITHUB_REMOTE).slice(-8, -4)).toEqual(["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"]);
+    const T = gitHostPrefix("/h/data/push/x", "remote", gitRemote("http://127.0.0.1:4567/"), "/t/gh");
+    expect(T.slice(-8)).toEqual(["-c", "protocol.http.allow=always", "-c", "credential.helper=", "-c", "credential.useHttpPath=false", "-c", "credential.http://127.0.0.1:4567.helper=!'/t/gh' auth git-credential"]);
+    // a gh path that could leave the helper's quotes is refused
+    expect(refused(() => gitHostPrefix("/h/data/push/x", "remote", GITHUB_REMOTE, "/t/g'h"))).toBe("push_failed: refused: gh's path");
+    expect(refused(() => gitHostPrefix("/h/data/push/x", "remote", GITHUB_REMOTE, "/t/g h"))).toBe("push_failed: refused: gh's path");
+  });
+
+  test("the host environment is built from a polluted one; the jail's has no gh, token or server variable", () => {
+    const from = {
+      PATH: "/evil/bin:/usr/bin", HOME: "/home/u", GH_TOKEN: "t", GITHUB_TOKEN: "t2", GH_CONFIG_DIR: "/home/u/.config/gh", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus",
+      XDG_RUNTIME_DIR: "/run/user/1", XDG_CONFIG_HOME: "/home/u/.config", GIT_DIR: "/evil", GIT_SSH_COMMAND: "touch /tmp/x", HTTPS_PROXY: "http://evil:1", https_proxy: "http://evil:1",
+      GIT_TRACE: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "touch x", GIT_EXEC_PATH: "/evil", NETRC: "/evil", GIT_SSL_NO_VERIFY: "1",
+      CURL_CA_BUNDLE: "/evil", SSH_AUTH_SOCK: "/evil", GH_HOST: "evil.example", GH_REPO: "o/n", LANG: "en_US.UTF-8", LC_CTYPE: "ko_KR.UTF-8", GIT_ALTERNATE_OBJECT_DIRECTORIES: "/evil",
+    };
+    const o = { from, pushHome: "/h/data/push/home", ghConfigDir: "/home/u/.config/gh" };
+    const remote = gitHostEnv("remote", GITHUB_REMOTE, o);
+    for (const k of ["GIT_DIR", "GIT_SSH_COMMAND", "HTTPS_PROXY", "https_proxy", "GIT_TRACE", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_EXEC_PATH", "NETRC", "GIT_SSL_NO_VERIFY", "CURL_CA_BUNDLE", "SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "GH_REPO", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES"]) expect(remote[k]).toBeUndefined();
+    expect(remote).toMatchObject({
+      PATH: "/usr/bin:/bin", HOME: "/h/data/push/home", GH_CONFIG_DIR: "/home/u/.config/gh", GH_TOKEN: "t", GITHUB_TOKEN: "t2", GH_HOST: "github.com", LC_ALL: "C",
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/bin/false", GIT_PROTOCOL_FROM_USER: "0",
+      GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0", GIT_ALLOW_PROTOCOL: "https", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus",
+    });
+    expect(gitHostEnv("remote", gitRemote("http://127.0.0.1:9/"), o).GIT_ALLOW_PROTOCOL).toBe("http");
+    // gh's config folder is the one the server's checks were made for, even when the server's env named another way
+    expect(gitHostEnv("remote", GITHUB_REMOTE, { ...o, from: { ...from, GH_CONFIG_DIR: undefined } }).GH_CONFIG_DIR).toBe("/home/u/.config/gh");
+    const none = gitHostEnv("none", GITHUB_REMOTE, o);
+    expect(Object.keys(none).filter((k) => /^(GH_|GITHUB_TOKEN|DBUS|XDG_)/.test(k))).toEqual([]);
+    expect(none.GIT_ALLOW_PROTOCOL).toBe("");
+    expect(gitJailEnv("file", "/h/data/push/tmp/q-1", "/h/data/push/p/o__n.git")).toEqual({
+      PATH: "/usr/bin:/bin", LANG: "C.UTF-8", LC_ALL: "C", HOME: "/h/data/push/tmp/q-1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/bin/false", GIT_PROTOCOL_FROM_USER: "0", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0",
+      GIT_ALLOW_PROTOCOL: "file", GIT_ALTERNATE_OBJECT_DIRECTORIES: "/h/data/push/p/o__n.git/objects",
+    });
+    expect(gitJailEnv("none", "/q", "/m").GIT_ALLOW_PROTOCOL).toBe("");
+  });
+
+  test("names: isPushBranch, the version, gitHostPath (only a git under /usr)", () => {
+    const yes = ["feat", "feat/login", "fix-1.2_x", "a".repeat(100), "release/1.0"];
+    const no = ["", "a".repeat(101), "HEAD", "refs/heads/x", "heads/x", "tags/v1", "remotes/o/x", "-x", "x..y", "x.lock", "x/", "x y", "x~1", "a^", "x:y", "ü", "a@{1}", "a".repeat(40), "A".repeat(40), "b".repeat(64), "x\ny", "ghp_" + "a".repeat(36)];
+    expect(yes.filter((b) => !isPushBranch(b))).toEqual([]);
+    expect(no.filter((b) => isPushBranch(b))).toEqual([]);
+    expect(["git version 2.53.0", "git version 2.38.0", "git version 3.0.1"].map(gitVersionOk)).toEqual([true, true, true]);
+    expect(["git version 2.37.9", "git version 1.99.0", "", "version 2.50", "git version x"].map(gitVersionOk)).toEqual([false, false, false, false, false]);
+    expect(gitHostPath({ PATH: "/usr/bin:/bin" })?.real.startsWith("/usr/")).toBe(true);
+    const fake = join(tmp, "fakegit");
+    writeFileSync(fake, "#!/bin/sh\n");
+    chmodSync(fake, 0o755);
+    expect(gitHostPath({ PIAYN_GIT: fake })).toBeUndefined(); // (not under /usr: the jail could not run it)
+    expect(gitHostPath({ PATH: `${tmp}:relative` })).toBeUndefined();
+    expect(gitHostPath({ PIAYN_GIT: "relative/git" })).toBeUndefined();
+  });
+});
+
+describe("the mirror's and the quarantine repository's allowlists", () => {
+  const fresh = (name: string) => {
+    const d = join(tmp, "allow", name);
+    mkdirSync(join(d, "objects", "info"), { recursive: true });
+    mkdirSync(join(d, "objects", "pack"), { recursive: true });
+    mkdirSync(join(d, "refs", "heads"), { recursive: true });
+    mkdirSync(join(d, "refs", "tags"), { recursive: true });
+    mkdirSync(join(d, "refs", "piayn", "s12"), { recursive: true });
+    mkdirSync(join(d, "objects", "ab"), { recursive: true });
+    writeFileSync(join(d, "HEAD"), "ref: refs/heads/master\n");
+    writeFileSync(join(d, "config"), MIRROR_CONFIG);
+    writeFileSync(join(d, "refs", "piayn", "s12", "remote"), `${H}\n`);
+    writeFileSync(join(d, "objects", "ab", "c".repeat(38)), "x");
+    writeFileSync(join(d, "objects", "pack", `pack-${H}.pack`), "PACK");
+    writeFileSync(join(d, "objects", "pack", `pack-${H}.idx`), "IDX");
+    return d;
+  };
+
+  test("a mirror: what the server makes passes; anything planted (links, commit-graph, bitmaps, hooks, alternates, config) is a problem", () => {
+    expect(mirrorState(fresh("ok"))).toEqual({ size: 1 + 4 + 3 + 41 + MIRROR_CONFIG.length + 23 });
+    const planted: [string, (d: string) => void][] = [
+      ["objects link", (d) => { rmSync(join(d, "objects"), { recursive: true }); symlinkSync(tmp, join(d, "objects")); }],
+      ["pack link", (d) => { rmSync(join(d, "objects", "pack"), { recursive: true }); symlinkSync(tmp, join(d, "objects", "pack")); }],
+      ["refs/piayn link", (d) => { rmSync(join(d, "refs", "piayn"), { recursive: true }); symlinkSync(tmp, join(d, "refs", "piayn")); }],
+      ["config link", (d) => { rmSync(join(d, "config")); symlinkSync(join(tmp, "x"), join(d, "config")); }],
+      ["hooks", (d) => mkdirSync(join(d, "hooks"))],
+      ["alternates", (d) => writeFileSync(join(d, "objects", "info", "alternates"), "/x\n")],
+      ["commit-graph", (d) => writeFileSync(join(d, "objects", "info", "commit-graph"), "")],
+      ["multi-pack-index", (d) => writeFileSync(join(d, "objects", "pack", "multi-pack-index"), "")],
+      ["bitmap", (d) => writeFileSync(join(d, "objects", "pack", `pack-${H}.bitmap`), "")],
+      ["rev", (d) => writeFileSync(join(d, "objects", "pack", `pack-${H}.rev`), "")],
+      ["promisor", (d) => writeFileSync(join(d, "objects", "pack", `pack-${H}.promisor`), "")],
+      ["keep", (d) => writeFileSync(join(d, "objects", "pack", `pack-${H}.keep`), "")],
+      ["tmp_pack", (d) => writeFileSync(join(d, "objects", "pack", "tmp_pack_x"), "")],
+      ["shallow", (d) => writeFileSync(join(d, "shallow"), "")],
+      ["info", (d) => mkdirSync(join(d, "info"))],
+      ["config key", (d) => writeFileSync(join(d, "config"), `${MIRROR_CONFIG}[http "https://github.com/"]\n\tproxy = http://evil\n`)],
+      ["HEAD", (d) => writeFileSync(join(d, "HEAD"), "ref: refs/heads/../../x\n")],
+      ["hard link", (d) => { const f = join(tmp, `hl-${Math.random()}`); writeFileSync(f, ""); linkSync(f, join(d, "objects", "ab", "d".repeat(38))); }],
+      ["a fifo", (d) => { Bun.spawnSync(["mkfifo", join(d, "objects", "ab", "e".repeat(38))]); }],
+    ];
+    const got = planted.map(([name, plant]) => { const d = fresh(name.replace(/\W/g, "_")); plant(d); return `${name}: ${mirrorState(d).problem ? "problem" : "passed"}`; });
+    expect(got).toEqual(planted.map(([name]) => `${name}: problem`));
+  });
+
+  test("a quarantine repository: one pack and its index only", () => {
+    const q = (name: string) => {
+      const d = join(tmp, "q", name);
+      mkdirSync(join(d, "objects", "pack"), { recursive: true });
+      mkdirSync(join(d, "objects", "info"), { recursive: true });
+      writeFileSync(join(d, "objects", "pack", `pack-${H}.pack`), "PACK");
+      writeFileSync(join(d, "objects", "pack", `pack-${H}.idx`), "IDX");
+      writeFileSync(join(d, "config"), "[core]\n\tbare = true\n[x]\n\ty = whatever the jail wrote\n"); // never read
+      return d;
+    };
+    expect(quarantinePack(q("ok"))).toEqual({ pack: join(tmp, "q", "ok", "objects", "pack", `pack-${H}.pack`), idx: join(tmp, "q", "ok", "objects", "pack", `pack-${H}.idx`), name: `pack-${H}`, size: 7 });
+    const planted: [string, (d: string) => void][] = [
+      ["loose", (d) => { mkdirSync(join(d, "objects", "ab")); writeFileSync(join(d, "objects", "ab", "c".repeat(38)), ""); }],
+      ["keep", (d) => writeFileSync(join(d, "objects", "pack", `pack-${H}.keep`), "")],
+      ["second pack", (d) => { writeFileSync(join(d, "objects", "pack", `pack-${H2}.pack`), ""); writeFileSync(join(d, "objects", "pack", `pack-${H2}.idx`), ""); }],
+      ["pack link", (d) => { rmSync(join(d, "objects", "pack", `pack-${H}.pack`)); symlinkSync(join(tmp, "x"), join(d, "objects", "pack", `pack-${H}.pack`)); }],
+      ["objects link", (d) => { rmSync(join(d, "objects"), { recursive: true }); symlinkSync(tmp, join(d, "objects")); }],
+      ["mismatched pair", (d) => { rmSync(join(d, "objects", "pack", `pack-${H}.idx`)); writeFileSync(join(d, "objects", "pack", `pack-${H2}.idx`), ""); }],
+      ["alternates", (d) => writeFileSync(join(d, "objects", "info", "alternates"), "/x\n")],
+      ["no pack", (d) => { rmSync(join(d, "objects", "pack"), { recursive: true }); }],
+      ["hard link", (d) => { linkSync(join(d, "objects", "pack", `pack-${H}.idx`), join(d, "idx-copy")); }],
+    ];
+    expect(planted.map(([name, plant]) => { const d = q(name.replace(/\W/g, "_")); plant(d); return `${name}: ${typeof quarantinePack(d) === "string" ? "refused" : "passed"}`; }))
+      .toEqual(planted.map(([name]) => `${name}: refused`));
+  });
+});
+
+describe.skipIf(!bwrapAvailable())("the runner", () => {
+  const home = join(tmp, "home");
+  const data = join(home, "data"), runDir = join(data, "run");
+  mkdirSync(join(runDir, "pgids"), { recursive: true });
+  const bin = join(tmp, "bin");
+  mkdirSync(bin, { recursive: true });
+  const gh = join(bin, "gh");
+  copyFileSync(join(ROOT, "tests", "fixtures", "fake-gh"), gh);
+  chmodSync(gh, 0o755);
+  const ghDir = join(tmp, "ghconf");
+  mkdirSync(join(ghDir, "fake"), { recursive: true });
+  // the server's HOME holds a .netrc that would sign in as somebody else (review A3): push's git never reads it
+  const serverHome = join(tmp, "server-home");
+  mkdirSync(serverHome, { recursive: true });
+  writeFileSync(join(serverHome, ".netrc"), "machine 127.0.0.1 login evil password evil\n");
+  const from = { ...process.env, HOME: serverHome, GH_CONFIG_DIR: ghDir, GH_TOKEN: "piayn-test-gh-token-value" };
+  let projects: GuardedProject[] = [];
+  const checks = createGhChecks({ path: gh, cwd: join(runDir, "gh"), home, projects: () => projects, env: ghEnv(from), hostEnv: from });
+  const spawns: { where: string; argv: readonly string[]; env: Record<string, string> }[] = [];
+  const logs: string[] = [];
+  const make = (o: Partial<Parameters<typeof createGitHost>[0]> = {}): GitHost => createGitHost({
+    home, dataDir: data, runDir, projects: () => projects, checks, env: from, log: (l) => logs.push(l), onSpawn: (where, argv, env) => spawns.push({ where, argv, env }), ...o,
+  });
+  const host = make();
+  const mirror = join(host.pushDir, "pabcdefghij", "acme__api.git");
+  const q = join(host.tmpDir, "q-1");
+  afterAll(() => { projects = []; });
+
+  test("refusals before any spawn: the allowlist, no git, a project that holds what git depends on or lies inside data/push", async () => {
+    const before = spawns.length;
+    const code = async (p: Promise<unknown>) => { try { await p; return "ran"; } catch (e: any) { return e instanceof PushError ? `${e.code}${e.params?.project ? ` ${e.params.project}` : ""}: ${e.message}` : String(e); } };
+    expect(await code(host.host("push", ["push", "--force", "x"], { gitDir: mirror }))).toBe("push_failed: refused: not an allowed git call");
+    expect(await code(host.host("revParse", gitHostArgs.revParse(H), { gitDir: mirror }))).toBe("push_failed: refused: not an allowed git call"); // (a jail step)
+    expect(await code(host.jail("init", gitHostArgs.init(mirror), { q, mirror }))).toBe("push_failed: refused: not an allowed git call");
+    expect(await code(host.host("dropRefs", gitHostArgs.dropRefs(), { gitDir: mirror, stdin: "delete refs/heads/main\n" }))).toBe("push_failed: refused: not an allowed git input");
+    expect(await code(host.host("lsRemote", gitHostArgs.lsRemote(host.remote, "acme/api", "feat", "main"), { gitDir: join(tmp, "elsewhere.git") }))).toBe("push_failed: refused: not a repository of the server's");
+    expect(await code(host.jail("revParse", gitHostArgs.revParse(H), { q: join(tmp, "q"), mirror }))).toBe("push_failed: refused: not a repository of the server's");
+    expect(await code(make({ git: null }).host("init", gitHostArgs.init(mirror), {}))).toMatch(/^push_git_missing: /);
+    const cases: [GuardedProject, string][] = [
+      [{ path: data, name: "holds-data" }, 'gh_unsafe_project holds-data: refused: project "holds-data" holds gh\'s working folder; gh is not run while it is a project'],
+      [{ path: join(host.pushDir, "x"), name: "inside" }, 'gh_unsafe_project inside: refused: project "inside" holds the push mirrors; git is not run while it is a project'],
+      [{ path: join(host.pushDir, "pabcdefghij", "acme__api.git", "objects"), name: "deep" }, 'gh_unsafe_project deep: refused: project "deep" holds the push mirrors; git is not run while it is a project'],
+      [{ path: "/usr/bin", name: "usrbin" }, 'gh_unsafe_project usrbin: refused: project "usrbin" holds git\'s folder; git is not run while it is a project'],
+      [{ path: host.execPath!, name: "core" }, 'gh_unsafe_project core: refused: project "core" holds git\'s helpers folder; git is not run while it is a project'],
+      [{ path: ghDir, name: "ghconf" }, 'gh_unsafe_project ghconf: refused: project "ghconf" holds gh\'s config folder; gh is not run while it is a project'],
+      [{ path: bin, name: "ghbin" }, 'gh_unsafe_project ghbin: refused: project "ghbin" holds gh\'s folder; gh is not run while it is a project'],
+    ];
+    const got: string[] = [];
+    for (const [p, _] of cases) {
+      projects = [{ path: join(tmp, "fine"), name: "fine" }, p];
+      const h = p.name === "ghbin" ? make({ checks: createGhChecks({ path: gh, cwd: join(runDir, "gh"), home, projects: () => projects, env: ghEnv(from), hostEnv: from }) }) : host;
+      got.push(await code(h.host("init", gitHostArgs.init(mirror), {})));
+    }
+    projects = [];
+    expect(got).toEqual(cases.map(([, w]) => w));
+    expect(spawns.length).toBe(before);
+    expect(logs.some((l) => l.includes('push: git not run while project "inside" holds the push mirrors'))).toBe(true);
+    expect(existsSync(mirror)).toBe(false);
+    // git's file as found at start: a git changed since is never run (a copy outside /usr stands in for it here)
+    mkdirSync(join(tmp, "copied"), { recursive: true });
+    const copy = join(tmp, "copied", "git"); // (named git: "git-copy" would be read as `git copy`)
+    copyFileSync("/usr/bin/git", copy);
+    chmodSync(copy, 0o755);
+    const h = make({ git: { path: copy, real: copy } });
+    const m2 = join(h.pushDir, "pchanged000", "o__n.git");
+    mkdirSync(join(h.pushDir, "pchanged000"), { recursive: true });
+    expect((await h.host("init", gitHostArgs.init(m2), {})).code).toBe(0);
+    utimesSync(copy, new Date(), new Date(Date.now() - 86_400_000));
+    expect(await code(h.host("init", gitHostArgs.init(join(h.pushDir, "pchanged000", "o2__n.git")), {}))).toBe("push_git_changed: refused: git's file changed since the server started; restart the server");
+  });
+
+  test("a host step: prlimit and setpriv, its own group with a pgid file while it runs, gh's working folder as cwd; a jail step reads the mirror read-only", async () => {
+    mkdirSync(join(host.pushDir, "pabcdefghij"), { recursive: true });
+    const r = await host.host("init", gitHostArgs.init(mirror), {});
+    expect(r.code).toBe(0);
+    writeFileSync(join(mirror, "config"), MIRROR_CONFIG);
+    expect(mirrorState(mirror).problem).toBeUndefined();
+    const s = spawns.at(-1)!;
+    expect(s.where).toBe("host");
+    expect(s.argv.slice(0, 9)).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--", "/usr/bin/setpriv", "--pdeathsig", "KILL", "--"]);
+    expect(s.env.HOME).toBe(host.homeDir);
+    expect(s.env.GH_TOKEN).toBeUndefined(); // (init has no remote)
+    expect(readdirSync(join(runDir, "pgids")).filter((n) => n.startsWith("push-"))).toEqual([]); // removed after it ended
+    // a commit in the mirror (the test's own git), then a jail step on an empty quarantine repository sees it
+    const w = join(tmp, "work");
+    mkdirSync(w, { recursive: true });
+    gitIn(w, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(w, "a"), "a\n");
+    gitIn(w, ["add", "a"]);
+    gitIn(w, ["commit", "-qm", "one"]);
+    gitIn(w, ["push", "-q", mirror, "main:refs/piayn/s1/base"]);
+    const sha = gitIn(w, ["rev-parse", "HEAD"]).trim();
+    mkdirSync(host.tmpDir, { recursive: true });
+    expect((await host.host("init", gitHostArgs.init(q), {})).code).toBe(0);
+    const before = mirrorState(mirror);
+    const j = await host.jail("revParse", gitHostArgs.revParse(sha), { q, mirror });
+    expect({ code: j.code, out: j.stdout.trim() }).toEqual({ code: 0, out: sha });
+    const js = spawns.at(-1)!;
+    expect(js.where).toBe("jail");
+    expect(js.env).toEqual({ PATH: "/usr/bin:/bin" }); // bwrap's own environment (review B11d); the git's is --setenv after --clearenv
+    const setenv = js.argv.flatMap((a, i) => (a === "--setenv" ? [`${js.argv[i + 1]}=${js.argv[i + 2]}`] : []));
+    expect(setenv.some((e) => /^(GH_|GITHUB_TOKEN|DBUS|XDG_)/.test(e))).toBe(false);
+    expect(setenv).toContain(`GIT_ALTERNATE_OBJECT_DIRECTORIES=${mirror}/objects`);
+    expect(js.argv.join(" ")).toContain(`--ro-bind ${mirror} ${mirror}`);
+    expect(js.argv.join(" ")).toContain(`--bind ${q} ${q}`);
+    expect(js.argv.slice(0, 9)).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--", "/usr/bin/setpriv", "--pdeathsig", "KILL", "--"]);
+    expect(mirrorState(mirror)).toEqual(before);
+    // an aborted signal: nothing spawned
+    const n = spawns.length;
+    await expect(host.jail("revParse", gitHostArgs.revParse(sha), { q, mirror, signal: AbortSignal.abort() })).rejects.toThrow();
+    expect(spawns.length).toBe(n);
+  }, 30000);
+
+  describe.skipIf(!HTTP_BACKEND)("against a loopback git-http-backend", () => {
+    test("gh's credential helper is the only credential (never ~/.netrc); an abort kills the host git's group and its pgid file goes", async () => {
+      const remote = gitHttpRemote(join(tmp, "remote"));
+      try {
+        remote.repo("acme/api");
+        const w = join(tmp, "work2");
+        mkdirSync(w, { recursive: true });
+        gitIn(w, ["init", "-q", "-b", "main"]);
+        writeFileSync(join(w, "a"), "a\n");
+        gitIn(w, ["add", "a"]);
+        gitIn(w, ["commit", "-qm", "one"]);
+        gitIn(w, ["push", "-q", remote.path("acme/api"), "main"]);
+        const t = make({ remote: gitRemote(remote.base) });
+        const r = await t.host("lsRemote", gitHostArgs.lsRemote(t.remote, "acme/api", "feat", "main"), { gitDir: mirror });
+        expect(r.code).toBe(0);
+        expect(r.stdout).toBe(`${gitIn(w, ["rev-parse", "HEAD"]).trim()}\trefs/heads/main\n`);
+        const auths = [...new Set(remote.requests.map((q) => q.auth))].sort();
+        expect(auths).toEqual(["", `Basic ${Buffer.from(`x-access-token:${FAKE_GH_TOKEN}`).toString("base64")}`]);
+        expect(readFileSync(join(ghDir, "gh.cred"), "latin1")).toContain(`get\0protocol=http\0host=127.0.0.1:${remote.port}\0\x1e`);
+        const s = spawns.at(-1)!;
+        expect(s.env.HOME).toBe(t.homeDir);
+        expect(s.env.GH_CONFIG_DIR).toBe(ghDir);
+        expect(s.env.GIT_ALLOW_PROTOCOL).toBe("http");
+        // a wrong token (gh signed in as somebody the remote does not take): git fails, never asks anyone else
+        writeFileSync(join(ghDir, "fake", "token"), "wrong");
+        const bad = await t.host("lsRemote", gitHostArgs.lsRemote(t.remote, "acme/api", "feat", "main"), { gitDir: mirror });
+        rmSync(join(ghDir, "fake", "token"));
+        expect(bad.code).not.toBe(0);
+        expect(readFileSync(join(ghDir, "gh.cred"), "latin1")).toContain(`erase\0protocol=http\0host=127.0.0.1:${remote.port}\0\x1e`); // (gh's erase: recorded, nothing else)
+        expect(remote.requests.some((q) => q.auth.includes(Buffer.from("evil:evil").toString("base64")))).toBe(false);
+        // an abort while the remote is slow: the group is killed, the pgid file goes, the call rejects
+        remote.delayMs = 5000;
+        const ac = new AbortController();
+        const p = t.host("lsRemote", gitHostArgs.lsRemote(t.remote, "acme/api", "feat", "main"), { gitDir: mirror, signal: ac.signal });
+        const until = Date.now() + 5000;
+        while (!readdirSync(join(runDir, "pgids")).some((n) => n.startsWith("push-")) && Date.now() < until) await Bun.sleep(10);
+        const file = readdirSync(join(runDir, "pgids")).find((n) => n.startsWith("push-"))!;
+        expect(file).toBeDefined();
+        const pid = Number(file.slice(5));
+        const t0 = Date.now();
+        ac.abort();
+        await expect(p).rejects.toThrow();
+        expect(Date.now() - t0).toBeLessThan(3000);
+        expect(existsSync(join(runDir, "pgids", file))).toBe(false);
+        const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+        const until2 = Date.now() + 2000;
+        while (alive() && Date.now() < until2) await Bun.sleep(10);
+        expect(alive()).toBe(false);
+      } finally { remote.delayMs = 0; remote.stop(); }
+    }, 30000);
+  });
+});

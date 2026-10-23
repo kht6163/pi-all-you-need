@@ -200,3 +200,36 @@ describe("Stage 3.5a (a PR comment's body, src/github-write.ts)", () => {
     expect(slow).toEqual([]);
   }, 60_000);
 });
+
+describe("Stage 3.5d (push: names, GitHub's and git's answers, src/push.ts, src/git-host.ts)", () => {
+  test("push's patterns and parsers stay linear: 1e6-character inputs in well under 100 ms each", async () => {
+    const { GITHUB_TOKEN_SHAPE, LFS_ATTR, lsRemoteHeads, parseDiffstat, porcelainFor, PUSH_GUARDED_BRANCHES } = await import("../src/push.ts");
+    const { isPushBranch } = await import("../src/git-host.ts");
+    const H = "a".repeat(40);
+    const inputs: [string, string][] = [
+      ["a x1e6", "a".repeat(1e6)], ["release x142857", "release".repeat(142_857)], ["prod- x2e5", "prod-".repeat(2e5)], ["ghp_ x25e4", "ghp_".repeat(25e4)],
+      ["(ghp_ + 35 a) x25000", ("ghp_" + "a".repeat(35) + " ").repeat(25_000)], ["github_pat_ + 1e6 a", "github_pat_" + "a".repeat(1e6)], ["_ x1e6", "_".repeat(1e6)],
+      ["(filter + 1000 blanks) x1000", ("filter" + " ".repeat(1000)).repeat(1000)], ["(filter= + 1000 blanks) x1000", ("filter=" + " ".repeat(1000)).repeat(1000)],
+      ["\\t x1e6", "\t".repeat(1e6)], ["(hex\\trefs/heads/ + 1000 a) x1000", (H + "\trefs/heads/" + "a".repeat(1000) + "\n").repeat(1000)], ["\\0 x1e6", "\0".repeat(1e6)],
+      [": x1e6", ":".repeat(1e6)], ["(1\\t + 1000 digits) x1000", ("1\t" + "9".repeat(1000) + "\0").repeat(1000)], ["!\\t x5e5", "!\t".repeat(5e5)],
+      ["(*\\t + 1000 :) x1000", ("*\t" + ":".repeat(1000) + "\n").repeat(1000)],
+    ];
+    const slow: string[] = [];
+    let worst = 0;
+    for (const [name, text] of inputs) {
+      const t = performance.now();
+      isPushBranch(text);
+      PUSH_GUARDED_BRANCHES.test(text);
+      GITHUB_TOKEN_SHAPE.test(text);
+      LFS_ATTR.test(text);
+      lsRemoteHeads(text, ["main", "a".repeat(1000)]);
+      parseDiffstat(text);
+      porcelainFor(text, "main");
+      const ms = performance.now() - t;
+      worst = Math.max(worst, ms);
+      if (ms >= 100) slow.push(`${name}: ${ms.toFixed(0)}ms`);
+    }
+    console.log(`3.5d push patterns, worst of ${inputs.length} 1e6-character inputs: ${worst.toFixed(1)}ms`);
+    expect(slow).toEqual([]);
+  }, 60_000);
+});

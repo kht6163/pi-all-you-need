@@ -12,6 +12,10 @@
 # Enterprise hosts (Stage 3.4j): `api --hostname H ...` and `--repo H/o/n` are answered as on github.com, with addresses
 # on H (https://H/o/n/pull/N); `config get -h H user` answers the content of $GH_CONFIG_DIR/fake/host-H (gh's
 # "could not find key" on stderr, exit 1, when there is none: gh has no login for H).
+# git's credential helper (Stage 3.5d, push: the host git runs `gh auth git-credential <op>`): `get` answers
+# username=x-access-token and the password $GH_CONFIG_DIR/fake/token holds (default "piayn-fake-token"), with the protocol
+# and host lines it was given; `erase` and `store` answer nothing. Each op is recorded in $GH_CONFIG_DIR/gh.cred when that
+# is a folder: the op, then the protocol= / host= lines it read, NUL-separated, ended by a 0x1e byte.
 # With $GH_CONFIG_DIR a folder, every call first runs `git status` where it was started, then is recorded in $GH_CONFIG_DIR/gh.log: cwd, GH_HOST, GH_REPO,
 # GH_PROMPT_DISABLED, GIT_CONFIG_KEY_0, then the arguments, NUL-separated, the call ended by a 0x1e byte, and after that
 # byte (Stage 3.4j) whether GH_TOKEN / GITHUB_TOKEN / GH_ENTERPRISE_TOKEN came with it: "tok"/"" each, NUL-separated, ended
@@ -29,6 +33,19 @@ answer() {
   if [ -f "$d/$1" ]; then cat "$d/$1"; else printf '%s' "$2"; fi
   exit 0
 }
+if [ "$1" = auth ] && [ "$2" = git-credential ] && [ "$#" = 3 ]; then
+  input="$(cat)"
+  lines="$(printf '%s\n' "$input" | grep -E '^(protocol|host)=' || true)"
+  if [ -n "${GH_CONFIG_DIR:-}" ] && [ -d "$GH_CONFIG_DIR" ]; then
+    { printf '%s\0' "$3"; printf '%s\n' "$lines" | while IFS= read -r l; do [ -n "$l" ] && printf '%s\0' "$l"; done; printf '\036'; } >> "$GH_CONFIG_DIR/gh.cred"
+  fi
+  if [ "$3" = get ]; then
+    tok=piayn-fake-token
+    if [ -f "$d/token" ]; then tok="$(cat "$d/token")"; fi
+    printf '%s\nusername=x-access-token\npassword=%s\n' "$lines" "$tok"
+  fi
+  exit 0
+fi
 if [ "$1" = config ] && [ "$2" = get ] && [ "$3" = -h ] && [ "$5" = user ]; then
   if [ -f "$d/host-$4" ]; then cat "$d/host-$4"; exit 0; fi
   echo 'could not find key "user"' >&2; exit 1
