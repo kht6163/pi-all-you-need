@@ -7,7 +7,9 @@
 // broken / backing off); one start per trigger, shared with a Test or a second trigger under way; a failure is the
 // server's "error" row until a list works, a person acts or its config changes, with no retry; a public remote server
 // (no approval) lists when turned on; a project twin's tools replace the global server's once listed (shadowing and the
-// agent's tool list, createMcpTools), and a twin that cannot list leaves no tool of that name. Run:
+// agent's tool list, createMcpTools), and a twin that cannot list leaves no tool of that name. Stage 3.7z (user decision
+// 2026-10-23): the switch turned on (off before) lists each server that is on, runnable and never listed, one at a time,
+// and a global server turned on in a project where it was off lists as enable does. Run:
 //   bun test tests/mcp-autolist.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
@@ -42,13 +44,16 @@ function rig(name: string, o: { idleMs?: number; backoffBaseMs?: number } = {}) 
   const paths = { root, data, run: join(data, "run"), logs: join(root, "logs") };
   const logs: string[] = [], events: any[] = [];
   const sw = { on: true };
+  // (Stage 3.7z) the settings' set(): the value, then every listener with the view (a repeat fires too, as set() does)
+  const swFns: ((v: { id: string; on: boolean }) => void)[] = [];
+  const setSwitch = (on: boolean) => { sw.on = on; for (const f of swFns) f({ id: "mcp", on }); };
   const m = createMcpManager({ paths, log: (l) => logs.push(l), env: {}, idleMs: o.idleMs ?? 150, backoffBaseMs: o.backoffBaseMs ?? 400 });
   closers.push(() => m.close());
   let handler!: (c: any) => Promise<Response>;
   const project = { id: PID, path: proj, name: "Auto" };
   const store = registerMcpRoutes({
     route: (_p, _o, h) => { handler = h; }, json: (status, body) => Response.json(body, { status }), log: (l) => logs.push(l), paths,
-    extensions: { isEnabled: () => sw.on, onChange: () => {} } as any,
+    extensions: { isEnabled: () => sw.on, onChange: (fn: (v: { id: string; on: boolean }) => void) => { swFns.push(fn); } } as any,
     projects: { get: (id: string) => (id === PID ? project : undefined), list: () => [project], knownIds: () => [PID], onRemoved: () => {}, unreadable: false } as any,
     auth: "off", manager: m, env: {}, notify: (d: string, ev?: string) => { if (ev === "mcp") events.push(JSON.parse(d)); },
     lookup: (async () => [{ address: "8.8.8.8", family: 4 }]) as any,
@@ -80,9 +85,10 @@ function rig(name: string, o: { idleMs?: number; backoffBaseMs?: number } = {}) 
     const res = await handler({ req: new Request(url, { method }), url, smallJson: async () => ({ body }) });
     return { status: res.status, j: (await res.json()) as any };
   };
-  const create = async (sname: string, o2: { project?: boolean; http?: string } = {}) => {
+  const create = async (sname: string, o2: { project?: boolean; http?: string; npm?: boolean } = {}) => {
     const body = o2.http
       ? { name: sname, scope: "global", transport: "http", http: { url: o2.http } }
+      : o2.npm ? { name: sname, scope: "global", transport: "stdio", stdio: { launch: { kind: "npm", package: "@piayn-test/fake-mcp", version: "0.0.1", args: [] } } }
       : { name: sname, scope: o2.project ? "project" : "global", ...(o2.project ? { projectId: PID } : {}), transport: "stdio", stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [FAKE_MCP] } } };
     const r = await call("POST", "/api/mcp", body);
     if (r.status !== 201) throw new Error(`create: ${r.status} ${JSON.stringify(r.j)}`);
@@ -97,7 +103,8 @@ function rig(name: string, o: { idleMs?: number; backoffBaseMs?: number } = {}) 
   const listedLines = (id: string) => logs.filter((l) => l.startsWith(`mcp ${id}: started to list its tools`));
   /** Waits for the instance to go (the idle stop, or the stop after a failed list). */
   const gone = (id: string) => waitFor(() => !m.status().some((i) => i.id === id && ["ready", "starting", "stopping"].includes(i.state)), 5000, `${id} stopped`);
-  return { m, store, sw, logs, events, starts, mode, tools, release, call, create, approve, enable, view, listedLines, gone };
+  const inProject = (id: string, on: boolean) => call("POST", `/api/mcp/${id}/project`, { projectId: PID, on });
+  return { m, store, sw, setSwitch, inProject, logs, events, starts, mode, tools, release, call, create, approve, enable, view, listedLines, gone };
 }
 
 describe("auto-list (Stage 3.7u)", () => {
@@ -312,5 +319,121 @@ describe("auto-list (Stage 3.7u)", () => {
     await waitFor(() => !solo().length, 5000, "no solo tool");
     const list = (await r.call("GET", `/api/mcp?project=${PID}`)).j;
     expect([list.effective.find((e: any) => e.id === q), list.servers.find((s: any) => s.id === q).tools.at]).toEqual([{ id: q, source: "project", shadows: sg }, null]);
+  });
+});
+
+describe("auto-list from the switch and a project (Stage 3.7z, user decision 2026-10-23)", () => {
+  test("the switch turned on lists each server that is on, runnable and never listed, one after another; not one listed before, off, unapproved or needing an install; a repeat of on lists nothing", async () => {
+    const r = rig("switch-on");
+    const listed = await r.create("listed");
+    await r.enable(listed);
+    await r.approve(listed);
+    await waitFor(() => r.m.cachedTools(listed), 5000, "listed before");
+    await r.gone(listed);
+    r.setSwitch(false);
+    // approved and on while the switch is off: nothing runs
+    const [fresh1, fresh2, nolist, unapproved, off, pkg] = [await r.create("fresh1"), await r.create("fresh2"), await r.create("nolist"), await r.create("unapproved"), await r.create("off"), await r.create("pkg", { npm: true })];
+    r.mode.set(nolist, "failList");
+    for (const id of [fresh1, fresh2, nolist, unapproved, pkg]) await r.enable(id);
+    for (const id of [fresh1, fresh2, nolist, off, pkg]) await r.approve(id);
+    expect(r.starts).toEqual([listed]);
+    r.setSwitch(true);
+    expect([(await r.view(unapproved)).status.config, (await r.view(off)).status.config, (await r.view(pkg)).status.config]).toEqual(["needs_approval", "disabled", "needs_install"]);
+    await waitFor(() => r.m.cachedTools(fresh1) && r.m.cachedTools(fresh2) && r.m.instancesOf(nolist)[0]?.state === "error", 5000, "the never-listed servers listed");
+    // (the store's order, one at a time: each started after the one before it ended its list)
+    expect([r.starts, r.listedLines(fresh1), r.listedLines(fresh2), r.listedLines(listed).length]).toEqual([
+      [listed, fresh1, fresh2, nolist], [`mcp ${fresh1}: started to list its tools (switch on)`], [`mcp ${fresh2}: started to list its tools (switch on)`], 1,
+    ]);
+    expect(r.m.instancesOf(nolist).map((i) => [i.state, i.error?.code])).toEqual([["error", "mcp_protocol"]]);
+    for (const id of [unapproved, off, pkg]) expect([id, r.m.cachedTools(id), r.listedLines(id)]).toEqual([id, undefined, []]);
+    await r.gone(fresh1);
+    await r.gone(fresh2);
+    // on again while on (set() fires the listeners on a repeat too): no retry of the one that failed (autoList logs its
+    // line before its first await: a run would show at once)
+    r.setSwitch(true);
+    expect([r.listedLines(nolist).length, r.starts.length]).toEqual([1, 4]);
+    // off (a stop of every row: the failure's row goes) and on: only the never-listed one tries once more
+    r.setSwitch(false);
+    r.setSwitch(true);
+    await waitFor(() => r.listedLines(nolist).length === 2 && r.m.instancesOf(nolist)[0]?.state === "error", 5000, "its second failure");
+    expect([r.starts, r.listedLines(fresh1).length, r.listedLines(listed).length]).toEqual([[listed, fresh1, fresh2, nolist, nolist], 1, 1]);
+  });
+
+  test("off and on while a switch-on pass waits on a start: the newer pass starts that server afresh after the stop, one pass at a time; a broken never-listed server gets one try from off and on (the off is a person's stop)", async () => {
+    const r = rig("switch-again", { backoffBaseMs: 1 });
+    r.setSwitch(false);
+    const [slow, next] = [await r.create("slow"), await r.create("next")];
+    r.mode.set(slow, "slow");
+    for (const id of [slow, next]) { await r.enable(id); await r.approve(id); }
+    expect(r.starts).toEqual([]);
+    r.setSwitch(true);
+    await waitFor(() => r.m.instancesOf(slow)[0]?.state === "starting", 5000, "the first pass's start");
+    // off (its stop ends that start: "ended", no row) and on before the stop settled: the second pass waits for the
+    // first, then starts it again (not the ended run); the first pass goes no further
+    r.setSwitch(false);
+    r.setSwitch(true);
+    await waitFor(() => r.starts.length === 2, 5000, "the second pass's start");
+    expect([r.starts, r.listedLines(next)]).toEqual([[slow, slow], []]); // (next waits behind the held one: one pass)
+    r.release();
+    await waitFor(() => r.m.cachedTools(slow) && r.m.cachedTools(next), 5000, "both listed");
+    expect([r.starts, r.listedLines(slow), r.listedLines(next)]).toEqual([
+      [slow, slow, next], [`mcp ${slow}: started to list its tools (switch on)`, `mcp ${slow}: started to list its tools (switch on)`], [`mcp ${next}: started to list its tools (switch on)`],
+    ]);
+    expect(r.logs).toContain(`mcp ${slow}: listing its tools ended (mcp_spawn_failed)`);
+    await r.gone(slow);
+    await r.gone(next);
+    // broken and never listed: on alone starts nothing; off (a stop of every row clears broken, as one server's off
+    // does) and on gives it one try
+    const flaky = await r.create("flaky");
+    r.mode.set(flaky, "failInit");
+    await r.enable(flaky);
+    await r.approve(flaky);
+    await waitFor(() => r.logs.includes(`mcp ${flaky}: listing its tools failed (mcp_spawn_failed)`), 5000, "the first failure");
+    for (let k = 0; k < 6 && r.m.instancesOf(flaky)[0]?.state !== "broken"; k++) await r.m.acquire(flaky, { origin: "person" }).catch(() => {});
+    expect(r.m.instancesOf(flaky).map((i) => i.state)).toEqual(["broken"]);
+    const n = r.starts.length;
+    r.setSwitch(true);
+    expect([r.starts.length, r.listedLines(flaky).length]).toEqual([n, 1]);
+    r.setSwitch(false);
+    r.setSwitch(true);
+    await waitFor(() => r.logs.filter((l) => l === `mcp ${flaky}: listing its tools failed (mcp_spawn_failed)`).length === 2, 5000, "its one try");
+    expect([r.starts.slice(n), r.listedLines(flaky).length, r.listedLines(slow).length, r.listedLines(next).length]).toEqual([[flaky], 2, 2, 1]);
+  });
+
+  test("a global server turned on in a project where it was off lists once; not while it stays on there, before the approval, needing an install or broken", async () => {
+    const r = rig("project-on", { backoffBaseMs: 1 });
+    const id = await r.create("shared");
+    await r.enable(id);
+    await r.approve(id);
+    await waitFor(() => r.m.cachedTools(id), 5000, "the approval's list");
+    await r.gone(id);
+    expect((await r.inProject(id, false)).status).toBe(200);
+    expect((await r.view(id)).effective).toBe("off-here");
+    expect(r.starts).toEqual([id]); // (off lists nothing)
+    expect((await r.inProject(id, true)).status).toBe(200);
+    await waitFor(() => r.starts.length === 2 && r.logs.includes(`mcp ${id}: tools listed (8)`), 5000, "the project's list");
+    expect(r.listedLines(id).at(-1)).toBe(`mcp ${id}: started to list its tools (turned on in a project)`);
+    await r.gone(id);
+    await r.inProject(id, true); // (on already: no change, no list; autoList logs its line before its first await)
+    expect(r.listedLines(id).length).toBe(2);
+    // before the approval, and an npm server not installed: nothing
+    const [unapproved, pkg] = [await r.create("unapproved"), await r.create("pkg", { npm: true })];
+    for (const x of [unapproved, pkg]) await r.enable(x);
+    await r.approve(pkg);
+    for (const x of [unapproved, pkg]) { await r.inProject(x, false); await r.inProject(x, true); }
+    expect([(await r.view(unapproved)).status.config, (await r.view(pkg)).status.config, r.listedLines(unapproved), r.listedLines(pkg)]).toEqual(["needs_approval", "needs_install", [], []]);
+    // broken (calls failed before initialize until it is): on in the project again starts nothing
+    const flaky = await r.create("flaky");
+    r.mode.set(flaky, "failInit");
+    await r.enable(flaky);
+    await r.approve(flaky);
+    await waitFor(() => r.logs.includes(`mcp ${flaky}: listing its tools failed (mcp_spawn_failed)`), 5000, "the first failure");
+    for (let k = 0; k < 6 && r.m.instancesOf(flaky)[0]?.state !== "broken"; k++) await r.m.acquire(flaky, { origin: "person" }).catch(() => {});
+    expect(r.m.instancesOf(flaky).map((i) => i.state)).toEqual(["broken"]);
+    const n = r.starts.length;
+    await r.inProject(flaky, false);
+    await r.inProject(flaky, true);
+    expect([r.starts.length, r.listedLines(flaky).length, r.starts.filter((x) => x === unapproved || x === pkg)]).toEqual([n, 1, []]);
+    expect(r.listedLines(id).length).toBe(2);
   });
 });

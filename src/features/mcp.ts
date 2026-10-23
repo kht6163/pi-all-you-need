@@ -16,7 +16,8 @@
  *        null clears, absent keeps. DELETE /api/mcp/<id> -> {ok, rev}: stopped, its secrets, files and "off" marks gone.
  * - POST /api/mcp/<id>/enable {on} (installs nothing; Stage 3.7u: on, with the switch on and the config state ok, starts
  *        it once in the background to list its tools — manager.autoList — and the idle stop ends it), /project
- *        {projectId, on} (a global server on or off in one project; lists nothing).
+ *        {projectId, on} (a global server on or off in one project; Stage 3.7z: on where it was off, the same auto-list).
+ *        (Stage 3.7z) The switch turned on lists every server that is on, runnable and never listed (no tools cache).
  * - GET  /api/mcp/<id>/approve -> {hash, spec, notes}; POST {hash} approves (409 mcp_approval_stale when it is not the
  *        current hash, 409 mcp_config_changed while an outside change waits; Stage 3.7u: then the auto-list as enable's),
  *        POST {hash: null} revokes (stops it).
@@ -87,9 +88,36 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   };
   store.onChange((config) => send(config));
   manager.onChange(() => send(false));
+  // the switch off stops every instance; (Stage 3.7z, user decision 2026-10-23) turned on (off before: a repeat of "on"
+  // lists nothing), every server that is on, can run (config state ok) and was never listed (no tools cache) lists its
+  // tools once through manager.autoList, one server after another (a server listed before keeps its cache and is not
+  // started; the 8-instance cap's least recently used idle stop makes room); the switch's answer does not wait.
+  // One pass at a time (passes chain on `listing`), each after the last off's stops settled (`stopping`: an auto-list
+  // the off ended is out of the manager's autoListing, so the new pass starts it afresh instead of joining it), and a
+  // pass ends once the switch changed again (`switchGen`: off, or off and on, meanwhile; the newer pass goes on)
+  let switchWasOn = enabled();
+  let switchGen = 0;
+  let stopping: Promise<unknown> = Promise.resolve();
+  let listing: Promise<void> = Promise.resolve();
+  const listNeverListed = async (gen: number) => {
+    for (const s of store.list()) {
+      if (gen !== switchGen || !enabled()) return; // (turned off meanwhile: the rest wait for the next "on")
+      if (!s.enabled || manager.cachedTools(s.id) || manager.statusOf(s).config !== "ok") continue;
+      await manager.autoList(s.id, "switch on");
+    }
+  };
   extensions.onChange?.((v) => {
-    if (v.id !== MCP_EXTENSION || v.on) return;
-    for (const i of manager.status()) void manager.stop(i.id).catch(() => {});
+    if (v.id !== MCP_EXTENSION) return;
+    const was = switchWasOn;
+    switchWasOn = v.on;
+    if (v.on !== was) switchGen++;
+    if (v.on) {
+      if (was) return;
+      const gen = switchGen, after = stopping;
+      listing = listing.then(() => after).then(() => listNeverListed(gen)).catch(() => {});
+      return;
+    }
+    stopping = Promise.allSettled(manager.status().map((i) => manager.stop(i.id)));
   });
 
   // a removed project's servers (secrets, files) and marks go with it; at startup those of projects removed meanwhile
@@ -456,8 +484,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           if (s.scope !== "global") throw refuse("bad_mcp", "only a global server is turned on or off per project", { field: "projectId" });
           const pid = projectOf(b.projectId);
           if (typeof b.on !== "boolean") throw refuse("bad_mcp", "on: true or false", { field: "on" });
+          const wasOff = store.doc().projects[pid]?.disabledGlobals.includes(id) ?? false;
           store.setProjectOff(id, pid, !b.on);
           log(`mcp ${id} (${s.name}): ${b.on ? "on" : "off"} in project ${pid} (toggle)`);
+          // (Stage 3.7z, user decision 2026-10-23) on again in a project: the auto-list as enable's (the manager's checks;
+          // the answer does not wait)
+          if (b.on && wasOff) void manager.autoList(id, "turned on in a project");
           return ok(200, answer(s, {}, pid));
         }
         case "install": {

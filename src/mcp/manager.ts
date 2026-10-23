@@ -15,7 +15,8 @@
  *   revoked approval). The stdio transport checks the guards once more right before its spawn, a call once more after
  *   it got its slot.
  * - Lifecycle (Stage 3.7c, §3.6): lazy start (the first call, Test or Start; nothing at boot; Stage 3.7u: autoList, one
- *   start to list the tools when a person turns a server on, approves it or its install ends), concurrent starts of one
+ *   start to list the tools when a person turns a server on, approves it or its install ends; Stage 3.7z: also a global
+ *   server turned on in a project, and the switch turned on for each server never listed), concurrent starts of one
  *   id share one start, at most 16 calls in flight per instance (the rest wait), at most 8 instances running (a full
  *   table stops the least recently used idle one, else waits 30 s, then mcp_too_many_running), idle stop after
  *   idleMin, a crash backs off (nextMcpStep: 1, 2, 4 ... 60 s; 5 exits before initialize in a row or 8 crashes in 10
@@ -212,9 +213,11 @@ export interface McpManager {
   /** Lists a ready instance's tools again into the cache (Stage 3.7f: a call to a tool the server no longer has). */
   refreshTools(id: string): Promise<void>;
   /**
-   * (Stage 3.7u, user decision 2026-10-23) One start to list a server's tools, after a person turned it on or approved
-   * it, or its install ended (`why`, logged): only while the switch and the server are on and its config state is ok
-   * (never before the approval, never needing an install or after a failed one), not while it is broken or backs off.
+   * (Stage 3.7u, user decision 2026-10-23) One start to list a server's tools, after a person turned it on (Stage 3.7z:
+   * also in one project) or approved it, its install ended, or (Stage 3.7z) the switch turned on and it was never listed
+   * (`why`, logged; the caller src/features/mcp.ts picks the servers): only while the switch and the server are on and
+   * its config state is ok (never before the approval, never needing an install or after a failed one), not while it is
+   * broken or backs off.
    * It shares a start under way (startInst) and the idle stop takes the instance down. Never throws and never retries: a
    * failure is the server's "error" row until a list works, a person starts, tests or stops it, or its config changes.
    */
