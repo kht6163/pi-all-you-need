@@ -25,11 +25,12 @@
 //   says a lead's live members and which work in its worktree (the delete's own test), a member's role, none.
 // Run: bun test tests/teams.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { bwrapAvailable } from "../src/sandbox.ts";
 import { join } from "node:path";
 import { clipItems, MAX_TOOL_OUTPUT, searchText } from "../src/agent.ts";
 import { transcriptMarkdown } from "../src/export.ts";
-import { createTeams, LEAD, MAX_MEMBERS, MAX_RELAYED, MAX_TEAM_MESSAGE, memberInstructions, memberStatus, TeamDoc, teamMessageBody, teamMessageText } from "../src/teams.ts";
+import { createTeams, LEAD, MAX_MEMBERS, MAX_RELAYED, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, TeamDoc, teamMessageBody, teamMessageText } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -476,6 +477,72 @@ describe("over HTTP (stub server)", () => {
     expect(ms.team.role).toBe("member");
   }, 60_000);
 
+  test("cwd (Stage 3.8f, D149): a folder inside the project, by realpath; refusals (.. out, absolute out, a link out, missing, a file, .piayn); blank: the lead's folder; the member runs there", async () => {
+    const ws = realpathSync(join(home, "workspace"));
+    mkdirSync(join(ws, "pkg", "sub"), { recursive: true });
+    writeFileSync(join(ws, "pkg", "file.txt"), "x");
+    const outside = join(tmp, "outside-folder");
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(ws, "pkg", "out-link"));
+    symlinkSync(join(ws, "pkg", "sub"), join(ws, "in-link"));
+    mkdirSync(join(ws, ".piayn", "worktrees", "999"), { recursive: true });
+    const lead = await newSession();
+    const DONT = " Do not work around it: tell the user.";
+    const refused = async (cwd: string, want: string) => {
+      const t = await call(lead, { action: "start", name: "cwd-x", message: "hi", cwd });
+      expect([cwd, t.output, failed(t)]).toEqual([cwd, want + DONT, true]);
+    };
+    await refused("..", ".. is outside the project: a member works inside it.");
+    await refused("pkg/../../", "pkg/../../ is outside the project: a member works inside it.");
+    await refused(outside, `${outside} is outside the project: a member works inside it.`);
+    // a link out, or a missing folder: one answer (no host path existence oracle through a link the agent made)
+    await refused("pkg/out-link", "No folder pkg/out-link in the project (a link out of it does not count).");
+    await refused("pkg/nope", "No folder pkg/nope in the project (a link out of it does not count).");
+    await refused("pkg/file.txt", "pkg/file.txt is not a folder.");
+    await refused(".piayn/worktrees/999", ".piayn/worktrees/999 is in .piayn, piayn's own folder (the sessions' worktrees): a member cannot start there.");
+    // nothing was made, nothing counted
+    expect((await state(lead)).team).toBeUndefined();
+    // a folder inside: the member's own cwd; the answer, the list and the folder its model is told say it
+    const t = await call(lead, { action: "start", name: "in-pkg", message: "hi", cwd: "pkg/sub" });
+    expect([t.output, failed(t)]).toEqual([expect.stringMatching(/^Started in-pkg \(session \d+\) in pkg\/sub on piayn-stub\/stub/), false]);
+    const m = sidOf(t);
+    await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    await send(m, "STUB_CWD");
+    await until(m, (s) => !s.busy && s.items.findLast((x: any) => x.type === "assistant")?.text === `cwd=${ws}/pkg/sub`);
+    expect((await state(m)).projectId).toBe(TEST_PROJECT);
+    expect((await call(lead, { action: "list" })).output).toStartWith(`in-pkg (session ${m}, in pkg/sub): `);
+    // the browser's file features follow it: the viewer's ".", a "!" command's folder
+    const v = await c.get(`/api/sessions/${m}/view?path=.`);
+    expect([v.status, v.j.kind, v.j.path, v.j.display]).toEqual([200, "dir", `${ws}/pkg/sub`, "."]);
+    if (bwrapAvailable()) {
+      const shells = (s: any) => (s.items ?? []).filter((x: any) => x.type === "shell");
+      expect((await c.post(`/api/sessions/${m}/shell`, { command: "pwd", context: false })).status).toBe(202);
+      const sh = await until(m, (s) => !s.shell && shells(s).length === 1 && shells(s)[0]);
+      expect([sh.status, sh.output]).toEqual(["done", `${ws}/pkg/sub\n`]);
+      // ...and its agent's own bash tool
+      const before = tools(await state(m)).length;
+      await send(m, `STUB_TOOL:bash ${JSON.stringify({ command: "pwd" })}`);
+      const b = await until(m, (s) => { const x = tools(s); return !s.busy && x.length > before && done(x.at(-1)) && x.at(-1); });
+      expect(String(b.output).trim()).toBe(`${ws}/pkg/sub`);
+    }
+    // a link inside the project: started where it points; an absolute path inside; a blank cwd: the lead's folder
+    expect((await call(lead, { action: "start", name: "via-link", message: "hi", cwd: "in-link" })).output).toStartWith("Started via-link (session ");
+    expect((await call(lead, { action: "list" })).output).toContain(", in pkg/sub): ");
+    const abs = await call(lead, { action: "start", name: "abs-pkg", message: "hi", cwd: join(ws, "pkg") });
+    expect(abs.output).toMatch(/^Started abs-pkg \(session \d+\) in pkg on /);
+    const blank = await start(lead, "blank-cwd", "hi", { cwd: "  " });
+    expect((await call(lead, { action: "list" })).output).toContain(`blank-cwd (session ${blank}): `);
+    await until(blank, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    await send(blank, "STUB_CWD");
+    await until(blank, (s) => !s.busy && s.items.findLast((x: any) => x.type === "assistant")?.text === `cwd=${ws}`);
+    // the pure part: a cwd that is not a string; no folder at all
+    expect(memberFolder({ asked: 5, leadCwd: ws, root: ws })).toEqual({ refuse: "cwd must be a folder path." });
+    expect(memberFolder({ asked: "x\0", leadCwd: ws, root: ws })).toEqual({ refuse: "cwd must be a folder path." });
+    expect(memberFolder({ asked: "pkg", leadCwd: undefined })).toEqual({ refuse: "This session has no folder: a member starts only in it." });
+    expect(memberFolder({ asked: undefined, leadCwd: ws, root: ws })).toEqual({ cwd: ws });
+    expect(memberFolder({ asked: ".", leadCwd: ws, root: ws })).toEqual({ cwd: ws });
+  }, 60_000);
+
   test("a lead in a worktree: its members work in it (shared); Remove worktree is refused while they do; the lead's delete takes them and the folder", async () => {
     if (!Bun.which("git")) return;
     const proj = join(tmp, "gitproj");
@@ -483,6 +550,7 @@ describe("over HTTP (stub server)", () => {
     const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...a], { cwd: proj, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode !== 0) throw new Error(r.stderr.toString()); };
     git("init");
     await Bun.write(join(proj, "a.txt"), "a\n");
+    await Bun.write(join(proj, "d", "b.txt"), "b\n");
     git("add", "."); git("commit", "-m", "init");
     const pr = await c.post("/api/projects", { path: proj });
     expect(pr.status).toBe(201);
@@ -507,15 +575,26 @@ describe("over HTTP (stub server)", () => {
     expect(back.j).toMatchObject({ ok: true, changed: true, branch, notified: 1 });
     expect(back.j.sharers).toEqual([{ id: m, worktree: { branch } }]);
     expect((await state(m)).worktree).toEqual({ branch });
+    // a member started in a folder of the worktree (Stage 3.8f): it shares it too; the project root is outside it
+    const out = await call(lead, { action: "start", name: "wt-root", message: "hi", cwd: realpathSync(proj) });
+    expect([out.output, failed(out)]).toEqual([`${realpathSync(proj)} is outside your worktree: a member works inside it. Do not work around it: tell the user.`, true]);
+    expect((await call(lead, { action: "start", name: "wt-sub", message: "hi", cwd: "d" })).output).toMatch(/^Started wt-sub \(session \d+\) in d on /);
+    const sub = await until(lead, (s) => s.team?.members?.find((x: any) => x.name === "wt-sub")?.id);
+    await until(sub, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
+    expect((await state(sub)).worktree).toEqual({ branch });
+    await send(sub, "STUB_CWD");
+    await until(sub, (s) => !s.busy && s.items.findLast((x: any) => x.type === "assistant")?.text === `cwd=${wtPath}/d`);
+    await until(lead, (s) => !s.busy);
     const rm = await c.call(`/api/sessions/${lead}/worktree`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
-    expect([rm.status, rm.j.code, rm.j.params]).toEqual([409, "subagents_in_worktree", { count: 1 }]);
-    // GET /team says the member goes with the lead (the delete's own test, Stage 3.4w), and it does
-    expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "wt-member", id: m, inWorktree: true }] });
+    expect([rm.status, rm.j.code, rm.j.params]).toEqual([409, "subagents_in_worktree", { count: 2 }]);
+    // GET /team says the members go with the lead (the delete's own test, Stage 3.4w), and they do
+    expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "wt-member", id: m, inWorktree: true }, { name: "wt-sub", id: sub, inWorktree: true }] });
     // a member in the project root (another lead's) is not touched by this delete
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
     await until(lead, () => !existsSync(wtPath) || undefined).catch(() => undefined);
     const gone = await c.get(`/api/sessions/${m}/state`);
     expect(gone.status).toBe(404);
+    expect((await c.get(`/api/sessions/${sub}/state`)).status).toBe(404);
     expect(existsSync(wtPath)).toBe(false);
     expect(srv.log()).toContain(`deleted (team member wt-member of deleted session ${lead}, in its worktree)`);
   }, 60_000);

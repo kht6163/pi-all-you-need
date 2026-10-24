@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
@@ -407,11 +407,14 @@ export async function serve(opts: ServeOptions) {
   /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
   // (a cwd outside the root, or gone, falls back to the root), the context files' walk stops at the worktree's top.
+  const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
   const envFor = (t: { conversationId: unknown; cwd?: string; projectId?: string }) => {
     const p = projects.resolveFor(t); // throws ProjectError project_unavailable: the tool call ends with a clean error
     const sb = sandboxes.get(p);
     const contextRoot = t.cwd !== undefined ? worktreeRootOf(p.path, t.cwd) : undefined;
-    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath, cwd: t.cwd, ...(contextRoot ? { contextRoot } : {}) });
+    // a team member's folder inside a worktree that is gone (Stage 3.8f): the worktree's top, not the project root's checkout
+    const cwd = t.cwd !== undefined && contextRoot !== undefined && t.cwd !== contextRoot && !isDir(t.cwd) && isDir(contextRoot) ? contextRoot : t.cwd;
+    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath, cwd, ...(contextRoot ? { contextRoot } : {}) });
   };
   /**
    * After a session is deleted: its worktree folder goes (forced; git prunes its record), its branch stays. Best effort:
@@ -501,6 +504,7 @@ export async function serve(opts: ServeOptions) {
     pip: true,
     prComment: { gh: ghRunners.gh, ghWrite: ghRunners.ghWrite }, // PR comment (Stage 3.5b): the server's read runner (PR watch's) and its one write runner
     projectModel: (id) => projects.get(id)?.defaultModel,
+    projectPath: (id) => projects.get(id)?.path, // a team member's cwd stays inside it (Stage 3.8f)
     provider,
     prWatch: prWatchOptions({ gh: ghRunners.gh }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts; 3.4z: refused while a project holds what gh depends on; 3.5a: the server's one runner)
     ready,
@@ -570,7 +574,7 @@ export async function serve(opts: ServeOptions) {
    */
   const sessionCommands = async (conv: any) => {
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-    const cwd = (await sessionWorktree(agent, conv))?.path ?? p.path;
+    const cwd = (await sessionFolder(agent, conv, p.path)) ?? p.path;
     return commands.find(cwd, p.path, worktreeRootOf(p.path, cwd));
   };
   /**
@@ -1025,7 +1029,7 @@ export async function serve(opts: ServeOptions) {
     if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site export request" });
     const p = projects.get(await sessionProject(agent, conv));
     let title: string, markdown: string;
-    try { ({ title, markdown } = await exportSession(agent, conv, (await sessionWorktree(agent, conv))?.path ?? p?.path)); } catch (e) {
+    try { ({ title, markdown } = await exportSession(agent, conv, p ? (await sessionFolder(agent, conv, p.path)) ?? p.path : (await sessionWorktree(agent, conv))?.path)); } catch (e) {
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1044,7 +1048,7 @@ export async function serve(opts: ServeOptions) {
     }
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { fs: sandboxes.get(p).fs, root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      const target = { fs: sandboxes.get(p).fs, root: p.path, cwd: await sessionFolder(agent, conv, p.path) };
       const path = url.searchParams.get("path") ?? "";
       if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
       const img = await rawImage(target, path, (l) => log(`session ${id}: ${l}`));
@@ -1066,7 +1070,7 @@ export async function serve(opts: ServeOptions) {
     if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const cwd = (await sessionWorktree(agent, conv))?.path;
+      const cwd = await sessionFolder(agent, conv, p.path);
       const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: sandboxes.get(p), root: p.path, cwd });
       if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
       return json(200, maskDeep(filterFiles(list, q)));

@@ -20,7 +20,7 @@
  * State (/state and the SSE state, order 64, hub): {shell: {running: {id, command, context, at}}} while one runs.
  * The command text is never logged (only its length and the outcome).
  */
-import { getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionProject, sessionWorking, sessionWorktree, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
+import { getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionFolder, sessionProject, sessionWorking, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
 import { maskAll, maskDeep, maskExec } from "../mask.ts";
 import type { ProjectSandboxes } from "../project-sandbox.ts";
 import { run as sandboxRun } from "../project-sandbox.ts";
@@ -82,7 +82,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     try {
       const pid = await sessionProject(agent, conv);
       const p = projects.resolveFor({ conversationId: conv.id, projectId: pid || null });
-      const cwd = (await sessionWorktree(agent, conv))?.path;
+      const cwd = await sessionFolder(agent, conv, p.path); // (its worktree, or a team member's own folder: Stage 3.8f)
       const res = await sandboxRun(sandboxes.get(p), ["/bin/bash", "-c", `exec 2>&1\n${r.command}`], { cwd, net: true, timeoutMs, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal });
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
       return { ...base, status, code: res.code, ms: Date.now() - t0, output: shellOutput(res.stdout + res.stderr, res.truncated), ...(res.truncated ? { truncated: true } : {}), at: r.at };

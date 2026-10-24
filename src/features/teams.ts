@@ -28,6 +28,7 @@
 import { context, deleteSession, getSession, onModelChanged, onPersonMessage, onSessionDeleted, SessionGone, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { maskAll, maskDeep } from "../mask.ts";
+import { within } from "../projects.ts";
 import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -69,13 +70,15 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
     return records(await teamOf(id)).length ? String(Number(id)) : undefined;
   };
   /**
-   * Whether a live member works in its lead's worktree (its folder is the worktree's path): it goes when the lead is
-   * deleted. One test for the delete below and for GET /team (Stage 3.4w), so what the confirmation says is what happens.
+   * Whether a live member works in its lead's worktree (its folder is the worktree's path, or since Stage 3.8f a folder
+   * inside it: a start's cwd): it goes when the lead is deleted. One test for the delete below and for GET /team (Stage
+   * 3.4w), so what the confirmation says is what happens.
    */
   const inLeadWorktree = async (leadMeta: any, member: any): Promise<boolean> => {
     const wt = typeof leadMeta?.worktree?.path === "string" ? leadMeta.worktree.path : undefined;
     if (!wt) return false;
-    return (await member.agent(context).catch(() => undefined))?.cwd === wt;
+    const cwd = (await member.agent(context).catch(() => undefined))?.cwd;
+    return typeof cwd === "string" && within(cwd, wt);
   };
   /** Sets the relay count back to 0 (a person is in the loop again); true when it changed. */
   const resume = async (leadId: string, why: string): Promise<boolean> => {

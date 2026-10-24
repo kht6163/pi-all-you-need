@@ -1,4 +1,5 @@
 // The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, configure, createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
@@ -16,6 +17,7 @@ import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/p
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
+import { within } from "./projects.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
 import { createRememberTool, MEMORY_EXTENSION, memoryCall, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
@@ -195,6 +197,8 @@ export type AgentOptions = {
    * that follow the default use it instead of the global default (pickModel). Absent: no project has one.
    */
   projectModel?: (projectId: string) => OwnModel | null | undefined;
+  /** A project's folder (projects.ts Project.path; Stage 3.8f: a team member's cwd stays inside it). Absent: the lead's folder. */
+  projectPath?: (projectId: string) => string | undefined;
   /** The env factory waits for it before building any environment (the server: the startup migration, legacy.ts). */
   ready?: Promise<unknown>;
   dbPath: string; shellPath?: string; log: (...a: unknown[]) => void;
@@ -770,7 +774,7 @@ export async function openAgent(opts: AgentOptions) {
   // subagents' tool). Members are real piayn sessions; every team message goes through sendInto (one path: the session
   // lock, a send gate waited for at most 30 s, the model a typed message would get, masking), queued as a follow-up.
   const teams = createTeams({
-    meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), log: opts.log, levels: THINKING_LEVELS,
+    meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), projectPath: opts.projectPath, log: opts.log, levels: THINKING_LEVELS,
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto,
     enabled: () => !!opts.teams && ext.isEnabled(TEAMS_EXTENSION), onChange: (id) => opts.onTeams?.(id),
     removeTools: () => (opts.subagents ? [subagents.tool] : []), // (a member never starts subagents)
@@ -1941,13 +1945,14 @@ export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionW
   if (w && typeof w.path === "string" && typeof w.branch === "string") return { path: w.path, branch: w.branch, source: String(w.source ?? "") };
   // a linked session (a subagent, Stage 3.2h, or a team member, links.ts: one level, neither has linked sessions of its
   // own) working in its parent's worktree: that one, marked shared (its delete, Remove worktree and the like never act
-  // on it: the parent owns it); only while the linked session's folder is that worktree
+  // on it: the parent owns it); only while the linked session's folder is that worktree or one inside it (a team member
+  // started in a cwd, Stage 3.8f)
   const p = meta?.parent;
   if (!p || typeof p.sessionId !== "string" || !/^\d{1,15}$/.test(p.sessionId)) return undefined;
   const pw: any = (await agent.harness.snapshot(SessionMeta, Number(p.sessionId) as any, context).catch(() => undefined) as any)?.worktree;
   if (!pw || typeof pw.path !== "string" || typeof pw.branch !== "string") return undefined;
   const cwd = (await conv.agent(context).catch(() => undefined))?.cwd;
-  return cwd === pw.path ? { path: pw.path, branch: pw.branch, source: String(pw.source ?? ""), shared: true, owner: String(Number(p.sessionId)) } : undefined;
+  return typeof cwd === "string" && within(cwd, pw.path) ? { path: pw.path, branch: pw.branch, source: String(pw.source ?? ""), shared: true, owner: String(Number(p.sessionId)) } : undefined;
 }
 /**
  * The live linked sessions of session `ownerId` whose folder is `path` (its worktree, which they share; Stage 3.2h,
@@ -1967,9 +1972,24 @@ export async function worktreeSharers(agent: Agent, ownerId: string, path: strin
   for (const r of recs) {
     if (r.deletedAt) continue;
     const c = await getSession(agent, String(r.sessionId));
-    if (c && (await c.agent(context).catch(() => undefined))?.cwd === path) out.push(c);
+    const cwd = c ? (await c.agent(context).catch(() => undefined))?.cwd : undefined;
+    if (typeof cwd === "string" && within(cwd, path)) out.push(c);
   }
   return out;
+}
+/**
+ * The folder the browser's file features use for a session (Stage 3.8f, D149): its worktree's path (its own or the one
+ * it shares), or undefined for the project root `root`, unless its own folder is an existing folder below that one (a
+ * team member started in a cwd, src/teams.ts memberFolder), which it is then. The "!" commands, the @-mention list, the
+ * viewer's relative paths, the templates and skills and the export's folder follow it; the Files tree, Changes and the
+ * branch stay on the checkout (git's unit; their paths are absolute or the checkout's).
+ */
+export async function sessionFolder(agent: Agent, conv: any, root: string): Promise<string | undefined> {
+  const wt = (await sessionWorktree(agent, conv))?.path;
+  const own = (await conv.agent(context).catch(() => undefined))?.cwd;
+  const top = wt ?? root;
+  if (typeof own !== "string" || own === top || !within(own, top) || (!wt && within(own, join(root, ".piayn")))) return wt;
+  try { return statSync(own).isDirectory() ? own : wt; } catch { return wt; }
 }
 /**
  * A new session moves into its worktree: the conversation's cwd becomes its path, meta.worktree is stored and the note

@@ -2,8 +2,8 @@
  * Agent Teams (Stage 3.3g, D97; adapted from pi-pocket (MIT) src/server/linked-sessions.ts and extensions/agent-teams.ts).
  * One `team` tool: a session (the lead) starts named members, and the lead and its members message each other.
  * A member is a REAL piayn session, listed like any other: the lead's project, folder (inside the lead's worktree when it
- * has one; never a worktree of its own) and model (or, since Stage 3.4t, one of the owner's allowed models the start
- * names: src/linked-models.ts), thinking no harder than the lead; its meta links it to the lead
+ * has one; never a worktree of its own; since Stage 3.8f a `cwd` the start names inside it: memberFolder) and model
+ * (or, since Stage 3.4t, one of the owner's allowed models the start names: src/linked-models.ts), thinking no harder than the lead; its meta links it to the lead
  * (`parent: {sessionId, kind: "team", name}`, src/links.ts). A person can open it and talk to it as to any session.
  *
  * Differences from a subagent (src/subagents.ts): nothing comes back by itself (no report: a member answers only when it
@@ -24,6 +24,8 @@
  *
  * Nothing here imports src/agent.ts (it imports this): what the tool needs from it comes in TeamDeps.
  */
+import { realpathSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "@earendil-works/pi-ai";
 import { configure, defineDoc, defineExtension, defineTool, LiveDoc } from "@earendil-works/pi-durable";
@@ -32,6 +34,7 @@ import { unfence } from "./fence.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
+import { within } from "./projects.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: subagents 40, teams 42). Off by default: it lets
  * one session start runs in others. */
@@ -46,6 +49,8 @@ export const MAX_MEMBERS = 8;
 export const MAX_RELAYED = 20;
 /** Longest team message (characters). */
 export const MAX_TEAM_MESSAGE = 20_000;
+/** Longest `cwd` a start takes (as the file viewer's path, src/view.ts VIEW_PATH_MAX). */
+export const MAX_CWD = 4096;
 /** The lead's address in the tool (reserved: no member is named so). */
 export const LEAD = "lead";
 /** How long a message waits for a send gate (a "!" command running in the target) before the call gives up. */
@@ -60,9 +65,10 @@ export const MESSAGE_TAG = "team-message";
 /**
  * One member as its lead keeps it. `asked`: the last message it was sent (display-masked, 300 characters). `model` (Stage
  * 3.4t): the "provider/modelId" the start chose when it was not the lead's own (absent: started on the lead's model);
- * display only (a team send checks nothing again: a member is a session of its own, D97).
+ * display only (a team send checks nothing again: a member is a session of its own, D97). `folder` (Stage 3.8f): where it
+ * started when not in the lead's folder, relative to the lead's folder (display-masked; the list action names it).
  */
-export type TeamMember = { sessionId: string; startedAt: number; asked?: string; askedAt?: number; deletedAt?: number; model?: string };
+export type TeamMember = { sessionId: string; startedAt: number; asked?: string; askedAt?: number; deletedAt?: number; model?: string; folder?: string };
 /** The lead's team: its members by name, and the messages sent since a person last wrote (`at`: the last one). */
 export type TeamState = { members: Record<string, TeamMember>; relay: { sent: number; at?: number } };
 export const TeamDoc = defineDoc<TeamState>({
@@ -98,14 +104,52 @@ export function memberStatus(rec: TeamMember, live: { deleted: boolean; busy: bo
   return live.busy ? "working" : "idle";
 }
 
+/**
+ * The folder a member starts in (Stage 3.8f, D149; after pi-pocket 6fe69ab and d6767e2). `asked` absent or blank: the
+ * lead's own folder (`leadCwd` as it is; today's behavior). Else a path relative to the lead's folder (absolute allowed),
+ * normalized, which must be an existing folder, by realpath (symlinks followed: a link out is refused), inside the lead's
+ * checkout: its worktree (`worktree`) when it has one, else the project root (`root`; absent, as in a bare openAgent:
+ * the lead's folder), and, under the project root, not inside its .piayn folder (the other sessions' worktrees go with
+ * their owners). The member stays in the lead's project and sandbox (meta.projectId); its tools are confined to the
+ * project root as every session's (src/sandbox.ts cwdInside, workspaceConfiner) whatever this answered. `cwd`: the
+ * path as the sandbox sees it (the checkout's own path + the part inside it), `folder`: relative to the lead's folder
+ * (display-masked; absent when it is the lead's folder). A refusal is the tool's error text.
+ */
+export function memberFolder(o: { asked: unknown; leadCwd: string | undefined; worktree?: string; root?: string }): { cwd: string | undefined; folder?: string } | { refuse: string } {
+  const a = o.asked;
+  if (a === undefined || a === null || (typeof a === "string" && !a.trim())) return { cwd: o.leadCwd };
+  if (typeof a !== "string" || a.length > MAX_CWD || a.includes("\0")) return { refuse: "cwd must be a folder path." };
+  const top = o.worktree ?? o.root ?? o.leadCwd;
+  if (!o.leadCwd || !top) return { refuse: "This session has no folder: a member starts only in it." };
+  const shown = maskAll(a).slice(0, 300);
+  const where = o.worktree ? "your worktree" : "the project";
+  let topReal: string, leadReal: string, real: string;
+  try { topReal = realpathSync(top); leadReal = realpathSync(o.leadCwd); } catch { return { refuse: "Your folder is gone: a member cannot start in it." }; }
+  // outside by its name ("..", an absolute path): said so. Inside by its name but missing or a link out of it: one answer,
+  // so the agent cannot learn whether a host path exists through a link it made
+  const want = resolve(o.leadCwd, a);
+  if (!within(want, top) && !within(want, topReal)) return { refuse: `${shown} is outside ${where}: a member works inside it.` };
+  try { real = realpathSync(want); } catch { real = ""; }
+  if (!real || !within(real, topReal)) return { refuse: `No folder ${shown} in ${where} (a link out of it does not count).` };
+  if (!o.worktree && within(real, join(topReal, ".piayn"))) return { refuse: `${shown} is in .piayn, piayn's own folder (the sessions' worktrees): a member cannot start there.` };
+  let dir = false;
+  try { dir = statSync(real).isDirectory(); } catch {}
+  if (!dir) return { refuse: `${shown} is not a folder.` };
+  if (real === leadReal) return { cwd: o.leadCwd };
+  const rel = relative(topReal, real);
+  return { cwd: rel ? join(top, rel) : top, folder: maskAll(relative(leadReal, real)).slice(0, 300) };
+}
+
 // (Stage 3.8e, D148, after pi-pocket e806009: when to start a member, when not, the first message)
-export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project and folder as the lead's) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer; for a short helper whose report you want back, use a subagent if you have that tool. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, and what to send back to whom: answer first, then evidence. Nothing comes back by itself: a member, or the lead, answers only by sending a message with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, never higher than the lead's), send (to: "${LEAD}" or a member's name; message; steer optional), list. At most ${MAX_MEMBERS} members; after ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer; for a short helper whose report you want back, use a subagent if you have that tool. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, and what to send back to whom: answer first, then evidence. Nothing comes back by itself: a member, or the lead, answers only by sending a message with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, never higher than the lead's; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list. At most ${MAX_MEMBERS} members; after ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 
 export type TeamDeps = {
   /** agent.ts SessionMeta (the doc token). */
   meta: any;
   /** The session's project id from its meta ("" when it has none). */
   projectOf: (meta: any) => string;
+  /** A project's folder (projects.ts Project.path; Stage 3.8f: a start's cwd stays inside it). Absent: the lead's folder. */
+  projectPath?: (projectId: string) => string | undefined;
   log: (...a: unknown[]) => void;
   /** Thinking levels, lowest first (agent.ts THINKING_LEVELS). */
   levels: readonly string[];
@@ -169,6 +213,8 @@ export function createTeams(deps: TeamDeps) {
       thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "start only: its thinking level, the lead's or lower." })),
       // (Stage 3.4t: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section)
       model: Type.Optional(Type.String({ description: "start only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use the lead's model." })),
+      // (Stage 3.8f, D149)
+      cwd: Type.Optional(Type.String({ description: "start only: the folder it works in, relative to yours (absolute allowed): one in the project, or in your worktree if you have one. Leave it out for your folder." })),
     }),
     // not run again after a crash: a repeated start or send could do it twice; the model sees the interruption and lists
     replay: "unsafe",
@@ -197,7 +243,7 @@ export function createTeams(deps: TeamDeps) {
         if (link) lines.push(`${LEAD} (session ${leadId}): ${(await busy(leadId)) ? "working" : "idle"}`);
         for (const [name, rec] of Object.entries(doc.members)) {
           const live = await isLive(rec);
-          lines.push(`${name} (session ${rec.sessionId}): ${memberStatus(rec, { deleted: !live, busy: live && await busy(rec.sessionId) })}${rec.sessionId === callerId ? " (you)" : ""}`);
+          lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: !live, busy: live && await busy(rec.sessionId) })}${rec.sessionId === callerId ? " (you)" : ""}`);
         }
         if (!lines.length) return reply("No team yet: start a member.");
         lines.push(`Messages without the user: ${Math.min(doc.relay?.sent ?? 0, MAX_RELAYED)} of ${MAX_RELAYED}.`);
@@ -253,6 +299,9 @@ export function createTeams(deps: TeamDeps) {
       const pick = await chooseLinkedModel(models, { asked: args?.model, askedThinking: args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, most, who: "member" });
       if ("refuse" in pick) return reply(pick.refuse, true);
       const run = pick.model, thinking = pick.thinking;
+      // its folder (Stage 3.8f, D149): the lead's, or a cwd inside the lead's checkout; a refusal makes nothing
+      const where = memberFolder({ asked: args?.cwd, leadCwd: typeof lead?.cwd === "string" ? lead.cwd : undefined, worktree: typeof meta.worktree?.path === "string" ? meta.worktree.path : undefined, root: deps.projectPath?.(pid) });
+      if ("refuse" in where) return reply(`${where.refuse}${DONT}`, true);
       const leadOwn = typeof lead?.instructions === "string" && lead.instructions.trim() ? lead.instructions : "";
       const now = Date.now();
       const made: { id?: string; why?: string } = await api.commit(async (tx: any) => {
@@ -270,11 +319,11 @@ export function createTeams(deps: TeamDeps) {
         if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { why: paused };
         const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
         const cid = String(created.id);
-        // the lead's (or the chosen) model and the lead's folder; its own instructions after the member's; never the
-        // subagent tool (a tool filter)
+        // the lead's (or the chosen) model and the lead's folder (or the cwd chosen); its own instructions after the
+        // member's; never the subagent tool (a tool filter)
         await configure(tx, created.id, {
           model: { provider: run.provider, modelId: run.modelId }, thinkingLevel: thinking as any,
-          ...(typeof lead?.cwd === "string" ? { cwd: lead.cwd } : {}),
+          ...(where.cwd !== undefined ? { cwd: where.cwd } : {}),
           instructions: leadOwn ? `${memberInstructions(name)}\n\n${leadOwn}` : memberInstructions(name),
           ...(deps.removeTools?.().length ? { tools: { remove: deps.removeTools() } } : {}),
         });
@@ -284,19 +333,19 @@ export function createTeams(deps: TeamDeps) {
           parent: { sessionId: callerId, kind: "team", name } satisfies SessionLink,
           modelSet: true, ownModel: { provider: run.provider, modelId: run.modelId, thinkingLevel: thinking },
         });
-        state.members[name] = { sessionId: cid, startedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}) };
+        state.members[name] = { sessionId: cid, startedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder ? { folder: where.folder } : {}) };
         state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: now };
         // its card in the lead's transcript (display-only: the tool's result tells the model)
         await tx.appendEntry(api.conversationId, { kind: MEMBER_ENTRY_KIND, data: { name, sessionId: cid, at: now } });
         return { id: cid };
       }, context);
       if (!made.id) { changed(callerId); return reply(made.why!, true); }
-      deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${run.provider}/${run.modelId}${pick.other ? ", not the lead's" : ""}, thinking ${thinking})`);
+      deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${run.provider}/${run.modelId}${pick.other ? ", not the lead's" : ""}, thinking ${thinking}${where.folder ? `, in ${where.folder}` : ""})`);
       changed(callerId);
       const why = await deliver(made.id, name, LEAD, callerId, message, requestId, false, signal);
       changed(callerId);
       if (why) return reply(`Started ${name} (session ${made.id}), but the first message did not go: ${why}`, true, { action, name, sessionId: made.id });
-      return reply(`Started ${name} (session ${made.id}) on ${run.provider}/${run.modelId}${pick.note}. Nothing comes back by itself: ask it to send you what it finds.`, false, { action, name, sessionId: made.id });
+      return reply(`Started ${name} (session ${made.id})${where.folder ? ` in ${where.folder}` : ""} on ${run.provider}/${run.modelId}${pick.note}. Nothing comes back by itself: ask it to send you what it finds.`, false, { action, name, sessionId: made.id });
     },
   });
 
