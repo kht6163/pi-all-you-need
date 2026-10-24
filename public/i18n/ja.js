@@ -326,6 +326,7 @@
     "composer.hint": "Enter で送信 · Shift+Enter で改行",
     "composer.busySteer": "作業中 · 送信すると次のステップに反映されます",
     "composer.busyFollowUp": "作業中 · 送信すると完了後に実行されます",
+    "composer.busyInterrupt": "作業中 · 送信すると作業を止めてすぐ送ります",
     "composer.pasteHint": "貼り付けた長いテキストは [Pasted #…] の位置に全文が入って送信されます",
     "composer.pasteNotKept": "ブラウザーに空きがないため、貼り付けたテキストは再読み込みで消えます",
     "chat.showMore": "もっと見る",
@@ -1095,6 +1096,9 @@
     "queue.steerTitle": "現在の作業の途中 (次のツール実行の後) にすぐ渡します",
     "queue.followUp": "キュー", // SHORT
     "queue.followUpTitle": "現在の作業が終わった後、順番に実行します",
+    "queue.interrupt": "中断", // SHORT
+    "queue.interruptTitle": "現在の作業をすぐに止め(実行中のツールも、停止と同じく)、メッセージを送ります。1回だけ",
+    "queue.interruptTitleQueue": "現在の作業をすぐに止め(実行中のツールも、停止と同じく。待機中のメッセージも取り消されます)、メッセージを送ります。1回だけ",
     "queue.cancelAll": "すべて取消", // SHORT
     "queue.count": "{count, plural, other {待機中 #件}}",
     "esc.hint": "もう一度 Esc を押すと停止",

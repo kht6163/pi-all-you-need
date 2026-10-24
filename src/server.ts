@@ -942,8 +942,9 @@ export async function serve(opts: ServeOptions) {
    * message (steer and followUp; queued writes stay), so Stop discards the queue too; the UI says so. stopSession records
    * the stopped task first (note "Stopped."). A Stop of a run also ends its goal loop (Stage 2.5j): a running check is
    * killed and the goal dropped (with a note). `id`: the session id as the caller spelled it (logs, refreshState).
+   * `o.locked` (Stage 3.8b, D145: a message's Interrupt, inside sendMessage): the caller holds the session lock.
    */
-  const stopRun = async (conv: any, id: string): Promise<boolean> => {
+  const stopRun = async (conv: any, id: string, o: { locked?: boolean } = {}): Promise<boolean> => {
     // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
     let ran = false;
     await stopSession(conv, async (task) => {
@@ -952,7 +953,7 @@ export async function serve(opts: ServeOptions) {
       for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
     });
     if (ran) {
-      const g = await clearGoal(conv, agent).catch(() => undefined);
+      const g = await clearGoal(conv, agent, !!o.locked).catch(() => undefined);
       if (g?.changed) { log(`session ${id} goal dropped by Stop`); await refreshState(id, "goal"); }
     }
     return ran;
@@ -1258,9 +1259,13 @@ export async function serve(opts: ServeOptions) {
     if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(400, { error: "text is required", code: "text_required" });
     const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
     // What happens when the session is busy (see WhenBusy in agent.ts). The default keeps the old behavior for every
-    // existing client (QA, curl); an idle session ignores it.
+    // existing client (QA, curl); an idle session ignores it. "interrupt" (Stage 3.8b, D145; HTTP only, a person's
+    // message): once nothing refuses the message (model gate, uploads, expansion, send gates), a working session is
+    // stopped as POST /abort stops it (stopRun: the queue withdrawn, the goal loop ended, "Stopped.") and the message
+    // goes to the idle session; a retried requestId stops nothing (sendMessage's how.interrupt).
     const whenBusy = body.whenBusy ?? "steer";
-    if (whenBusy !== "steer" && whenBusy !== "followUp") return json(400, { error: 'whenBusy must be "steer" or "followUp"' });
+    if (whenBusy !== "steer" && whenBusy !== "followUp" && whenBusy !== "interrupt") return json(400, { error: 'whenBusy must be "steer", "followUp" or "interrupt"' });
+    const interrupt = whenBusy === "interrupt" ? async () => { log(`session ${id} interrupted by a message`); await stopRun(conv, id, { locked: true }); } : undefined;
     // No usable model: refused up front (pi-durable would otherwise end the run with "model not available"). The
     // model is the session's own (POST /model) or the default; English messages, the web UI shows the codes in its
     // own language (params.model for model_unavailable, params.provider for needs_sign_in).
@@ -1282,7 +1287,7 @@ export async function serve(opts: ServeOptions) {
       // a typed prompt template or skill is sent as the text it expands to (expandFor)
       expanded = await expandFor(conv, body.text);
       await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage, Stage 3.3g: Agent Teams' relay count)
-      const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, whenBusy, prepared, next, agent.chooseNext, expanded);
+      const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, interrupt ? "steer" : whenBusy, prepared, next, agent.chooseNext, expanded, undefined, undefined, { interrupt });
       return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
     } catch (e) {
       if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });

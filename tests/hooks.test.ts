@@ -160,7 +160,7 @@ describe("app.js registrations", () => {
       "syncHash",
       "markOpenRow",
       "syncRowStates",
-      "() => { if (events) events.close(); lastState = null; queuedCount = 0; }",
+      "() => { if (events) events.close(); lastState = null; queuedCount = 0; setInterrupt(false); }", // (3.8b: an unused Interrupt goes)
       "hideEscHint",
       "renderAttachments",
       '() => $("col").replaceChildren()',

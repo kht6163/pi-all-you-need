@@ -127,6 +127,9 @@ let liveNow = null, liveSeen, liveTimer, dayTimer, liveActive = false, liveFor =
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
 // runs after the answer ends), the queued count from the last state, and the Esc-Esc stop timing.
 let busyMode = "steer", queuedCount = 0, escAt = 0, escTimer = 0;
+// Interrupt (Stage 3.8b, D145): the next message stops the run (as Stop: the queue withdrawn too), then goes. One use,
+// never remembered: a send, the agent going idle or another session puts it back to busyMode.
+let sendInterrupt = false;
 try { const m = localStorage.getItem("piayn-busy-mode"); if (m === "steer" || m === "followUp") busyMode = m; } catch {}
 // Attachments (see the attachments section below): per-session drafts in memory, the server's limits from /api/me.
 const { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
@@ -1515,7 +1518,7 @@ function markOpenRow(id) {
   }
 }
 App.on("sessionOpen", markOpenRow, 60);
-App.on("sessionOpen", () => { if (events) events.close(); lastState = null; queuedCount = 0; }, 80); // (the new session's state brings its own queue)
+App.on("sessionOpen", () => { if (events) events.close(); lastState = null; queuedCount = 0; setInterrupt(false); }, 80); // (the new session's state brings its own queue)
 App.on("sessionOpen", () => $("col").replaceChildren(), 110); // a different session: start from an empty log
 App.on("sessionClose", () => $("col").replaceChildren(), 80);
 App.on("sessionOpen", () => { stick = true; setView(true); }, 150);
@@ -2809,6 +2812,7 @@ function syncBusy(state) {
   busy = !!state.busy;
   // (compacting is set in render) a manual compaction of an idle session is not busy; Stop still shows (syncComposer)
   if (!busy) hideEscHint();
+  if (!busy) setInterrupt(false); // an unused Interrupt is for the run it was chosen in (Stage 3.8b)
   setStatus(state.compacting ? "status.compacting" : busy ? "status.working" : "status.idle", busy || !!state.compacting);
 }
 App.on("state", syncBusy, 110);
@@ -2842,19 +2846,37 @@ function syncComposer() {
   $("queue-count").textContent = queuedCount ? t("queue.count", { count: queuedCount }) : "";
   $("withdraw-all").hidden = queuedCount === 0;
   $("paste-hint").hidden = !hasPastes(text.value, pastesOf(current)); // Stage 2.5n
-  text.placeholder = !providerReady ? blocked : busy ? t(busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
+  text.placeholder = !providerReady ? blocked : busy ? t(sendInterrupt ? "composer.busyInterrupt" : busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
+  // Interrupt: only while the agent works; like Stop it withdraws the queue (its title says so while there is one)
+  const ib = $("queue-bar").querySelector('[data-mode="interrupt"]'), it = t(queuedCount ? "queue.interruptTitleQueue" : "queue.interruptTitle");
+  ib.hidden = !busy;
+  if (ib.title !== it) ib.title = it;
 }
 App.on("state", syncComposer, 180);
 App.on("relocalize", syncComposer, 110);
 // steer / follow-up: Enter sends in the selected mode (no extra key chord: Tab is focus navigation, Alt/Ctrl+Enter
 // collide with IMEs and OS shortcuts). Remembered across reloads; the default "steer" is the old behavior.
 function setBusyMode(m) {
+  if (m === "interrupt") { setInterrupt(!sendInterrupt); return; } // (a second press puts it back)
   busyMode = m;
+  sendInterrupt = false;
   try { localStorage.setItem("piayn-busy-mode", m); } catch {}
-  for (const b of $("queue-bar").querySelectorAll(".seg-btn")) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
-  syncComposer();
+  syncModeButtons();
   syncSettingsGeneral();
 }
+/** Interrupt on or off (Stage 3.8b): busyMode, the remembered choice, stays as it is. */
+function setInterrupt(on) {
+  if (sendInterrupt === on) return;
+  sendInterrupt = on;
+  syncModeButtons();
+}
+function syncModeButtons() {
+  const m = sendMode();
+  for (const b of $("queue-bar").querySelectorAll(".seg-btn")) b.setAttribute("aria-pressed", String(b.dataset.mode === m));
+  syncComposer();
+}
+/** What a message sent now does while the agent works (POST /messages whenBusy). */
+function sendMode() { return sendInterrupt ? "interrupt" : busyMode; }
 for (const b of $("queue-bar").querySelectorAll(".seg-btn")) b.onclick = () => { setBusyMode(b.dataset.mode); if (!mobile.matches) text.focus(); };
 setBusyMode(busyMode);
 /** The notice line above the composer: an error (red) by default, kind "info" for a neutral note. */
@@ -3374,9 +3396,10 @@ $("form").onsubmit = async (e) => {
     // (attachments imply an open session: addFiles created it). ensureSession, not an inline POST: a file dropped while
     // this create is in flight joins the same session.
     const sid = current || await ensureSession(rawTitle(full.slice(0, 80)));
-    const body = { text: full, requestId: uuid(), whenBusy: busyMode };
+    const body = { text: full, requestId: uuid(), whenBusy: sendMode() };
     if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
     const res = await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
+    if (body.whenBusy === "interrupt") setInterrupt(false); // one use (Stage 3.8b)
     if (text.value === value) { text.value = ""; autosize(); browsing = null; } // clear only after the server accepted it
     else if (texts.get(sid) === value) texts.delete(sid); // switched away meanwhile: the parked copy was sent, drop it
     // its stored draft goes too, unless more was typed into it meanwhile (the next debounced write stores that)

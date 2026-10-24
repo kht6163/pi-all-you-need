@@ -327,6 +327,7 @@
     "composer.hint": "Enter 发送 · Shift+Enter 换行",
     "composer.busySteer": "运行中 · 发送后将在下一步生效",
     "composer.busyFollowUp": "运行中 · 发送后将在完成后执行",
+    "composer.busyInterrupt": "运行中 · 发送后将立即停止当前任务再发送",
     "composer.pasteHint": "粘贴的长文本会以全文替换 [Pasted #…] 占位符后发送",
     "composer.pasteNotKept": "浏览器空间不足，粘贴的文本在刷新后会丢失",
     "chat.showMore": "展开",
@@ -1096,6 +1097,9 @@
     "queue.steerTitle": "立即在当前任务中途（下一次工具执行后）送达",
     "queue.followUp": "排队", // SHORT
     "queue.followUpTitle": "在当前任务结束后依次执行",
+    "queue.interrupt": "中断", // SHORT
+    "queue.interruptTitle": "立即停止当前任务（包括正在运行的工具，与停止相同），然后发送消息。仅一次",
+    "queue.interruptTitleQueue": "立即停止当前任务（包括正在运行的工具，与停止相同；排队中的消息也会取消），然后发送消息。仅一次",
     "queue.cancelAll": "全部取消", // SHORT
     "queue.count": "{count, plural, other {# 条排队中}}",
     "esc.hint": "再按一次 Esc 停止",

@@ -210,6 +210,8 @@
         <div class="seg" role="group" data-i18n-aria-label="queue.groupLabel">
           <button type="button" class="seg-btn" data-mode="steer" aria-pressed="true" data-i18n-title="queue.steerTitle" data-i18n="queue.steer"></button>
           <button type="button" class="seg-btn" data-mode="followUp" aria-pressed="false" data-i18n-title="queue.followUpTitle" data-i18n="queue.followUp"></button>
+          <!-- one use (Stage 3.8b): stops the run as Stop does, then sends; only while the agent works (syncComposer) -->
+          <button type="button" class="seg-btn seg-interrupt" data-mode="interrupt" aria-pressed="false" data-i18n-title="queue.interruptTitle" data-i18n="queue.interrupt" hidden></button>
         </div>
         <span id="queue-count" class="queue-count"></span>
         <button type="button" id="withdraw-all" class="link-btn" data-i18n="queue.cancelAll" hidden></button>

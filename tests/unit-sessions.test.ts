@@ -129,7 +129,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
 
   test("UI wiring: whenBusy is sent, Esc-Esc ignores IME/repeat/consumed Escs, Stop warns about the queue", () => {
     const app = appSource();
-    expect(app).toContain("whenBusy: busyMode");
+    expect(app).toContain("whenBusy: sendMode()");
     expect(app).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
     expect(app).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/);
     expect(app).toContain('t(queuedCount ? "stop.withQueue" : "stop")');

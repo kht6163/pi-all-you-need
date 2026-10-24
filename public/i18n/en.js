@@ -326,6 +326,7 @@
     "composer.hint": "Enter to send · Shift+Enter for a new line",
     "composer.busySteer": "Working · a message now goes into the next step",
     "composer.busyFollowUp": "Working · a message now runs when this one ends",
+    "composer.busyInterrupt": "Working · a message now stops the work, then goes",
     "composer.pasteHint": "Pasted text goes out in full where its [Pasted #…] placeholder is",
     "composer.pasteNotKept": "This browser has no room to keep the pasted text after a reload",
     "chat.showMore": "Show more",
@@ -1095,6 +1096,9 @@
     "queue.steerTitle": "Delivered right away, in the middle of the current task (after the next tool run)",
     "queue.followUp": "Queue", // SHORT
     "queue.followUpTitle": "Runs in order after the current task ends",
+    "queue.interrupt": "Interrupt", // SHORT
+    "queue.interruptTitle": "Stops the current task right away (its tool run too, as Stop does), then sends the message. Once only",
+    "queue.interruptTitleQueue": "Stops the current task right away (its tool run too, as Stop does; queued messages are canceled too), then sends the message. Once only",
     "queue.cancelAll": "Cancel all", // SHORT
     "queue.count": "{count, plural, one {# queued} other {# queued}}",
     "esc.hint": "Press Esc again to stop",

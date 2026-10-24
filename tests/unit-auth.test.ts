@@ -169,7 +169,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect([del.status, await del.json()]).toEqual([200, { withdrawn: 0 }]);
       expect(await (await fetch(Q, { method: "DELETE", headers: { ...O, ...J } })).json()).toEqual({ withdrawn: 0 });
       const bogus = await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, ...J }, body: JSON.stringify({ text: "x", whenBusy: "bogus" }) });
-      expect([bogus.status, (await bogus.json()).error]).toEqual([400, 'whenBusy must be "steer" or "followUp"']);
+      expect([bogus.status, (await bogus.json()).error]).toEqual([400, 'whenBusy must be "steer", "followUp" or "interrupt"']);
       expect(s.log()).toContain("auth off");
     } finally { await s.stop(); }
   }, 90000);

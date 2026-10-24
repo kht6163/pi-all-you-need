@@ -1499,8 +1499,13 @@ export function checkSendable(text: string): void {
  * `scheduled`: a scheduled message going out (Stage 2.5k, schedules.ts): the model gets the text after SCHEDULED_PREFIX,
  * the entry (piayn.user) marks it, so the transcript shows the text alone with a "scheduled" mark (userItem).
  * `input`: the input's entry kind and data instead (Stage 3.2h: subagents' reports to their parent, subagents.ts).
+ * `how.interrupt` (Stage 3.8b, D145: POST /messages whenBusy "interrupt", a person's message only): once every refusal
+ * of this send has passed (send gates, a deleted session), and when the session works (a run, or queued messages) and
+ * `requestId` is not admitted yet (a retry must not stop the run its first submission started), it is called under the
+ * session lock before the submit: the server's Stop (stopRun with `locked`: the queue is withdrawn, so the queue cap
+ * does not apply). The message then goes to the idle session.
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string }, input?: { kind: string; data: Record<string, unknown> }) {
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: () => Promise<unknown> } = {}) {
   // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below
   // (InputRejected, SendRefused, QueueFull) opens nothing; only a send that looks like a person's takes the note
   const personNoted = mcpOrigin(requestId, input) === "person" && mcpPersonNoted.delete(String(conv?.id));
@@ -1523,6 +1528,7 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     // for a later send. Only when the mode differs: every change restarts the provider's prompt cache.
     const cm = want.codeModeChange && !(await sessionBusy(conv)) ? want.codeModeChange : undefined;
     if (change.thinkingLevel || change.model || cm) await conv.configure({ ...change, ...(cm ?? {}) }, context);
+    let stop = false;
     const full = await conv.commit(async (tx: any) => {
       // Deleted meanwhile: refused before anything else (a throw rolls the whole commit back).
       const m = await tx.doc(SessionMeta, conv.id);
@@ -1535,13 +1541,16 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
       // summary, reset) are not the user's messages and do not count.
       const known = requestId !== undefined && await tx.submissionByRequest(conv.id, requestId);
       const queued = (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length;
-      if (!known && queued >= MAX_QUEUED) return true;
+      // an Interrupt (how.interrupt) stops a working session first: its queue is withdrawn, so no cap
+      stop = !!how.interrupt && !known && (queued > 0 || (await tx.doc(LiveDoc, conv.id)).run !== undefined);
+      if (!known && !stop && queued >= MAX_QUEUED) return true;
       // a person's message opens the unattended gate (Stage 3.7g), but not ahead of a message that set it and is still
-      // queued (its own turn has not started): those stay pending (reads, before the writes below)
+      // queued (its own turn has not started): those stay pending (reads, before the writes below); an Interrupt
+      // withdraws them all
       let stillQueued: string[] | undefined;
       if (personNoted && gateOf(m)) {
         stillQueued = [];
-        for (const rid of gatePending(gateOf(m))) {
+        if (!stop) for (const rid of gatePending(gateOf(m))) {
           if (rid === "" ? queued > 0 : (await tx.submissionByRequest(conv.id, rid))?.status === "queued") stillQueued.push(rid);
         }
       }
@@ -1562,6 +1571,7 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
       return false;
     }, context);
     if (full) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
+    if (stop) await how.interrupt!();
     // User input is masked (execution level) before it is stored and before the model sees it. With attachments the
     // content is parts: the text (if any), the note listing the paths, then the image parts. Image base64 is NOT masked:
     // it must stay byte-exact, and forMessage refused images holding a known secret. The entry records only the
@@ -1700,15 +1710,15 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
 // Meta change of one live session under its lock; SessionGone if it was deleted meanwhile. Returns the row after it.
 // The meta document is not part of the conversation view (pi-durable mounts only its own documents, view.js), so
 // these changes fire no SSE update: the UI updates its own list, other tabs on their next list refresh.
-async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn = (m) => projectOf(m), status?: StatusFn) {
-  return withSessionLock(String(conv.id), async () => {
-    return conv.commit(async (tx: any) => {
-      const m = await tx.doc(SessionMeta, conv.id);
-      if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-      change(m);
-      return rowOf(of, String(conv.id), m, status); // plain values read from the draft after the change
-    }, context);
-  });
+async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn = (m) => projectOf(m), status?: StatusFn, locked = false) {
+  const run = () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    change(m);
+    return rowOf(of, String(conv.id), m, status); // plain values read from the draft after the change
+  }, context);
+  // `locked`: the caller holds the session lock already (it is not reentrant)
+  return locked ? run() : withSessionLock(String(conv.id), run);
 }
 
 /**
@@ -1835,10 +1845,13 @@ export async function setGoal(conv: any, command: string, agent?: Pick<Agent, "p
   await goalNote(conv, "set", g).catch(() => {});
   return { row, ...goalField(g, maskAll) };
 }
-/** Drop the session's goal: {changed} false when it had none. A transcript note says so. Under the session lock. */
-export async function clearGoal(conv: any, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>): Promise<{ changed: boolean; row: any }> {
+/**
+ * Drop the session's goal: {changed} false when it had none. A transcript note says so. Under the session lock
+ * (`locked`: the caller holds it, Stage 3.8b: an Interrupt's Stop inside sendMessage).
+ */
+export async function clearGoal(conv: any, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>, locked = false): Promise<{ changed: boolean; row: any }> {
   let old: GoalState | undefined;
-  const row = await changeMeta(conv, (m) => { old = m.goal ? { ...m.goal } : undefined; delete m.goal; }, agent?.projectOf, statusOf(agent));
+  const row = await changeMeta(conv, (m) => { old = m.goal ? { ...m.goal } : undefined; delete m.goal; }, agent?.projectOf, statusOf(agent), locked);
   if (old?.command) await goalNote(conv, "dropped", old).catch(() => {});
   return { changed: !!old?.command, row };
 }

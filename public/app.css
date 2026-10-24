@@ -454,6 +454,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .seg{ display:inline-flex; padding:2px; border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); }
 .seg-btn{ padding:4px 12px; border-radius:var(--r-full); color:var(--fg-muted); font-size:13px; }
 .seg-btn[aria-pressed=true]{ background:var(--surface-2); color:var(--fg); font-weight:600; }
+.seg-interrupt[aria-pressed=true]{ background:var(--danger-soft); color:var(--danger); } /* Interrupt chosen: the next message stops the run (3.8b) */
 .seg-btn:focus-visible, .link-btn:focus-visible, .q-withdraw:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
 .queue-count{ margin-left:auto; }
 .link-btn{ font-size:13px; color:var(--fg-muted); text-decoration:underline; }
