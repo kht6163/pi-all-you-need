@@ -106,7 +106,7 @@ describe("subagent spawn {model}", () => {
     t = await call(c, parent, { action: "spawn", name: "remote", message: "hello there", model: KEY });
     expect(t.status).toBe("done");
     const remote = String(t.details?.sessionId ?? /session (\d+)/.exec(t.output)![1]);
-    expect(t.output).toBe(`Started remote (session ${remote}) on ${KEY}. Its answer comes back to you as a message; do not poll.`);
+    expect(t.output).toBe(`Started remote (session ${remote}) on ${KEY}. Its answer comes back to you by itself: carry on with your own part, or finish your reply; do not poll.`);
     // the child really runs on it: its own model (set), and the stub-key provider's answer in the report
     const cm = (await c.get(`/api/sessions/${remote}/model`)).j;
     expect([cm.modelSet, cm.model]).toEqual([true, { provider: "stub-key", modelId: "stub-key-model" }]);

@@ -118,7 +118,7 @@ describe("a read-only subagent", () => {
     t = await call(parent, { action: "spawn", name: "looker", message: "hello there", toolset: "read-only" });
     expect(t.status).toBe("done");
     const ro = spawned(t);
-    expect(t.output).toBe(`Started looker (session ${ro}) on piayn-stub/stub, read-only. Its answer comes back to you as a message; do not poll.`);
+    expect(t.output).toBe(`Started looker (session ${ro}) on piayn-stub/stub, read-only. Its answer comes back to you by itself: carry on with your own part, or finish your reply; do not poll.`);
     const all = await call(parent, { action: "spawn", name: "doer", message: "hi", toolset: "all" });
     expect(all.output).not.toContain("read-only");
     const rw = spawned(all);

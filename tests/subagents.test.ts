@@ -109,7 +109,7 @@ describe("over HTTP (stub server)", () => {
     expect(card).toMatchObject({ type: "subagent", name: "helper", sessionId: child });
     expect(typeof card.entryId).toBe("number");
     const tool = st.items.find((x: any) => x.type === "tool" && x.name === "subagent");
-    expect(tool.output).toBe(`Started helper (session ${child}) on piayn-stub/stub, thinking at off: no higher than yours. Its answer comes back to you as a message; do not poll.`);
+    expect(tool.output).toBe(`Started helper (session ${child}) on piayn-stub/stub, thinking at off: no higher than yours. Its answer comes back to you by itself: carry on with your own part, or finish your reply; do not poll.`);
     const rep = reports(st)[0];
     const cwd = realpathSync(join(home, "workspace"));
     expect(rep).toMatchObject({ reports: [{ name: "helper", sessionId: child, status: "answered" }], text: `[subagent helper answered, no reply needed] cwd=${cwd}` });
