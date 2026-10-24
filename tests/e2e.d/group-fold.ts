@@ -1,0 +1,70 @@
+// Stage 3.8d (D147): a long tool-call group draws its newest 24 steps. The step renders made-up states in the page
+// (render(), the app's own: the stub model makes no long runs; nothing is sent or stored): a finished group of 30 calls
+// (folded, an earlier turn) and a running one of 30 after the last message. The running one draws 24 steps under "Show
+// 12 earlier steps"; the folded one draws 24 too and shows no button. With the log scrolled up (scroll anchoring off, as
+// on iOS Safari) one more call moves the drawn part on (13 earlier, the newest call last, the kept cards the same nodes)
+// and a card in view stays where it was. The button shows the group whole (focus on its first step) and it stays whole
+// as the run grows; Find's lookup of an entry the folded group leaves out (findNode) shows that group whole first.
+import { expect } from "bun:test";
+import { freshSession, tr, type E2EStep } from "../helpers/e2e.ts";
+
+/** A state: run A (30 calls, a thinking before every fifth, done), a message, run B (`b` calls, the last running). */
+const STATE = (b: number) => `(() => {
+  const run = (p, n, eid, live) => { const out = []; for (let i = 0; i < n; i++) {
+    if (i % 5 === 4) out.push({ type: "thinking", text: p + " thinks " + i, entryId: eid + i });
+    out.push({ type: "tool", id: p + i, name: "read", args: { path: p + "/f" + i + ".ts" }, status: live && i === n - 1 ? "running" : "done", output: "line " + i, entryId: eid + i });
+  } return out; };
+  const items = [{ type: "user", text: "first", entryId: 1 }, ...run("a", 30, 100, false), { type: "assistant", text: "done", entryId: 200 },
+    { type: "user", text: "second", entryId: 201 }, ...run("b", ${b}, 300, true)];
+  render({ ...lastState, items, busy: false, live: null });
+})()`;
+const GROUPS = `[...document.querySelectorAll("#col > .tool-group")]`;
+const READ = `${GROUPS}.map((g) => ({ open: g.classList.contains("open"), steps: g.lastChild.children.length, last: g.lastChild.lastElementChild.dataset.key,
+  button: g.querySelector(":scope > .tool-group-earlier").hidden ? null : g.querySelector(":scope > .tool-group-earlier").textContent,
+  shown: g.querySelector(":scope > .tool-group-earlier").getClientRects().length > 0 }))`;
+
+export default [
+  {
+    name: "group fold (Stage 3.8d): 24 newest steps and \"Show N earlier\", following the run in place, the button and Find show it whole",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.eval(STATE(30));
+      await page.until(`${GROUPS}.length === 2`, "two groups");
+      let r = await page.eval<any[]>(READ);
+      expect(r[0]).toEqual({ open: false, steps: 24, last: "t:a29", button: await tr(page, "toolGroup.earlier", { count: 12 }), shown: false });
+      expect(r[1]).toEqual({ open: true, steps: 24, last: "t:b29", button: await tr(page, "toolGroup.earlier", { count: 12 }), shown: true });
+
+      // scrolled up, no scroll anchoring: one more call drops the oldest drawn step, the card in view does not move
+      await page.eval(`(() => { const log = document.getElementById("log"); log.style.overflowAnchor = "none";
+        const c = document.querySelector('#col [data-key="t:b14"]'); c.__mark = 1;
+        log.scrollTop = log.scrollTop + c.getBoundingClientRect().top - log.getBoundingClientRect().top - 40;
+        log.dispatchEvent(new Event("scroll")); })()`);
+      expect(await page.eval<boolean>(`stick`)).toBe(false);
+      const before = await page.eval<number>(`document.querySelector('#col [data-key="t:b14"]').getBoundingClientRect().top`);
+      await page.eval(STATE(31));
+      r = await page.eval<any[]>(READ);
+      expect(r[1]).toMatchObject({ steps: 24, last: "t:b30", button: await tr(page, "toolGroup.earlier", { count: 13 }) });
+      const after = await page.eval<any>(`(() => { const c = document.querySelector('#col [data-key="t:b14"]'); return { top: c.getBoundingClientRect().top, same: c.__mark === 1 }; })()`);
+      expect(after.same).toBe(true);
+      expect(Math.abs(after.top - before)).toBeLessThan(1.5);
+
+      // the button: whole, the same nodes kept, focus on the first step; it stays whole as the run grows
+      await page.eval(`document.querySelectorAll("#col > .tool-group")[1].querySelector(".tool-group-earlier").click()`);
+      r = await page.eval<any[]>(READ);
+      expect(r[1]).toMatchObject({ steps: 37, last: "t:b30", button: null });
+      expect(await page.eval<any>(`(() => { const g = document.querySelectorAll("#col > .tool-group")[1]; return [document.activeElement === g.lastChild.firstElementChild.querySelector("summary"), g.querySelector('[data-key="t:b14"]').__mark]; })()`)).toEqual([true, 1]);
+      await page.eval(STATE(32));
+      expect((await page.eval<any[]>(READ))[1]).toMatchObject({ steps: 38, last: "t:b31", button: null });
+
+      // Find's lookup of a call the folded group leaves out: that group shows whole and the card is found
+      const found = await page.eval<any>(`(() => { const n = findNode({ entryId: 101, type: "tool", n: 0 }); return n ? n.dataset.key : null; })()`);
+      expect(found).toBe("t:a1");
+      expect((await page.eval<any[]>(READ))[0]).toMatchObject({ steps: 36, button: null });
+      await page.eval(`document.getElementById("log").style.overflowAnchor = ""`);
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

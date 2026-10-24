@@ -138,25 +138,28 @@ describe("groupItems", () => {
 
 describe("tool-call group texts and wiring", () => {
   const dicts = (globalThis as any).PiaynLocales;
-  const KEYS = ["toolGroup.read", "toolGroup.edit", "toolGroup.write", "toolGroup.bash", "toolGroup.codemode", "toolGroup.other", "toolGroup.sep", "toolGroup.failed", "toolGroup.interrupted"];
+  const KEYS = ["toolGroup.read", "toolGroup.edit", "toolGroup.write", "toolGroup.bash", "toolGroup.codemode", "toolGroup.other", "toolGroup.sep", "toolGroup.failed", "toolGroup.interrupted", "toolGroup.earlier"];
   test("every text in every language", () => {
     for (const l of I18N_LOCALES) for (const k of KEYS) expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
     expect(withLocale("en", () => I18N.t("toolGroup.failed", { count: 2 }))).toBe("2 failed");
     expect(withLocale("en", () => I18N.t("toolGroup.interrupted", { count: 2 }))).toBe("2 interrupted");
+    expect(withLocale("en", () => [1, 6].map((count) => I18N.t("toolGroup.earlier", { count })))).toEqual(["Show 1 earlier step", "Show 6 earlier steps"]);
+    expect(withLocale("ko", () => I18N.t("toolGroup.earlier", { count: 6 }))).toBe("이전 단계 6개 보기");
+    for (const l of I18N_LOCALES) expect(withLocale(l, () => I18N.t("toolGroup.earlier", { count: 7 }))).toContain("7");
   });
 
   test("app.js: both lists grouped, the group's body reconciled with its members' keys, the reader's choice kept", () => {
     const app = appSource();
     expect(app).toContain("const shown = groupItems(items, keys);");
     expect(app).toContain("groupItems(items, v.keys, { recent: false })");
-    expect(app).toContain("reconcile(n.lastChild, item.memberKeys, item.members,");
+    expect(app).toContain("reconcile(n.lastChild, cut.keys, cut.members,");
     expect(app).toContain("showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n))));");
     // the log's cards move into a group's body before it is reconciled (a new group: from the log passed to make)
     expect(app).toContain("function makeItem(item, key, parent) {");
     expect(app).toContain('\nApp.itemType("group", { make: makeGroup, fill: fillGroup });'); // (makeItem passes the parent on)
     expect(app).toContain("fillGroup(n, item, parent);");
-    expect(app.indexOf("adoptNodes(parent, item.memberKeys, n.lastChild);")).toBeGreaterThan(0);
-    expect(app.indexOf("adoptNodes(parent, item.memberKeys, n.lastChild);")).toBeLessThan(app.indexOf("reconcile(n.lastChild, item.memberKeys,"));
+    expect(app.indexOf("adoptNodes(parent, cut.keys, n.lastChild);")).toBeGreaterThan(0);
+    expect(app.indexOf("adoptNodes(parent, cut.keys, n.lastChild);")).toBeLessThan(app.indexOf("reconcile(n.lastChild, cut.keys,"));
     expect(app).toContain('t("toolGroup.interrupted", { count: sm.interrupted })');
     const css = cssSource();
     for (const s of [".tool-group{", ".tool-group-head{", ".tool-group-body{", ".tool-group.open > .tool-group-head .chev{"]) expect(css).toContain(s);
@@ -221,5 +224,95 @@ describe("a group adopts the log's cards (the same nodes)", () => {
     expect(UI.adoptNodes(from, ["y", "z", "w"], to)).toBe(2);
     expect([from.children.map((c) => c.dataset.key), to.children.map((c) => c.dataset.key)]).toEqual([["x"], ["y", "z"]]);
     expect([UI.adoptNodes(null, ["x"], to), UI.adoptNodes(from, ["x"], from)]).toEqual([0, 0]);
+  });
+});
+
+describe("a long group draws its newest steps (Stage 3.8d: groupCut / groupHides)", () => {
+  const user = { type: "user", text: "go" };
+  /** A run of `n` calls (entry i, ids c0..), a thinking before every fifth one; then the working row. */
+  const run = (n: number, last = "done") => {
+    const out: any[] = [user];
+    for (let i = 0; i < n; i++) {
+      if (i % 5 === 4) out.push({ type: "thinking", text: `t${i}`, entryId: 100 + i });
+      out.push({ ...tool(`c${i}`, "read", { path: `f${i}` }, i === n - 1 ? last : "done"), entryId: 100 + i });
+    }
+    return [...out, { type: "working" }];
+  };
+  const group = (items: any[]) => {
+    const keys = UI.itemKeys(items).map((k: string, i: number) => (items[i].type === "working" ? "working" : k));
+    return UI.groupItems(items, keys).items.find((it: any) => it.type === "group");
+  };
+
+  test("24 newest members drawn, the rest counted; whole: all; short groups untouched", () => {
+    expect(UI.GROUP_STEPS).toBe(24);
+    const g = group(run(30)); // 30 calls + 6 thinking = 36 members
+    expect(g.members.length).toBe(36);
+    const cut = UI.groupCut(g, false);
+    expect([cut.hidden, cut.members.length, cut.keys.length]).toEqual([12, 24, 24]);
+    expect(cut.members).toEqual(g.members.slice(12));
+    expect(cut.keys).toEqual(g.memberKeys.slice(12));
+    expect(cut.keys.at(-1)).toBe("t:c29");
+    const whole = UI.groupCut(g, true);
+    expect([whole.hidden, whole.members, whole.keys]).toEqual([0, g.members, g.memberKeys]);
+    const short = group(run(20)); // 24 members exactly
+    expect(short.members.length).toBe(24);
+    expect(UI.groupCut(short, false).hidden).toBe(0);
+    expect(UI.groupCut(group(run(21)), false)).toMatchObject({ hidden: 1 });
+    expect(UI.groupCut(null, false)).toEqual({ members: [], keys: [], hidden: 0 });
+  });
+
+  test("keys stay the members' own: a growing run moves the cut, every drawn key is the one it had, nothing re-keys when it shows whole", () => {
+    const a = group(run(30, "running")), b = group(run(31, "running"));
+    const ca = UI.groupCut(a, false), cb = UI.groupCut(b, false);
+    expect(cb.hidden).toBe(ca.hidden + 1); // 31 calls + 6 thinking = 37 members
+    expect(cb.keys.slice(0, -1)).toEqual(ca.keys.slice(1)); // the oldest drawn one left, the new call c30 joined at the end
+    expect(cb.keys.at(-1)).toBe("t:c30");
+    expect(cb.keys).toEqual(b.memberKeys.slice(cb.hidden));
+    for (const k of cb.keys) expect(UI.groupCut(b, true).keys).toContain(k);
+    // the group's own key holds while it grows
+    const keysOf = (items: any[]) => UI.groupItems(items, UI.itemKeys(items)).keys;
+    expect(keysOf(run(30))[1]).toBe(keysOf(run(31))[1]);
+  });
+
+  test("groupHides: only a left-out member's entry; never when whole or short", () => {
+    const g = group(run(30));
+    const hiddenIds = g.members.slice(0, 12).map((m: any) => m.entryId), shownIds = g.members.slice(12).map((m: any) => m.entryId);
+    for (const id of hiddenIds) expect(UI.groupHides(g, false, id)).toBe(true);
+    for (const id of shownIds) if (!hiddenIds.includes(id)) expect(UI.groupHides(g, false, id)).toBe(false);
+    expect(UI.groupHides(g, true, hiddenIds[0])).toBe(false);
+    expect(UI.groupHides(group(run(5)), false, 100)).toBe(false);
+    expect(UI.groupHides(g, false, 99999)).toBe(false);
+  });
+
+  test("the body reconciled with the cut: the drawn part follows the run, kept steps are the same nodes, whole adds the rest above", () => {
+    const body = new FakeEl("body");
+    const make = (it: any) => new FakeEl(it.type);
+    const draw = (g: any, whole: boolean) => {
+      const c = UI.groupCut(g, whole);
+      return UI.reconcile(body, c.keys, c.members, c.members.map((it: any) => JSON.stringify(it)), make, () => {});
+    };
+    draw(group(run(30, "running")), false);
+    expect(body.children.length).toBe(24);
+    const last = body.children.find((c) => c.dataset.key === "t:c28");
+    const st = draw(group(run(31, "running")), false);
+    expect(body.children.length).toBe(24);
+    expect(body.children.find((c) => c.dataset.key === "t:c28")).toBe(last);
+    expect([st.created, st.removed]).toEqual([1, 1]);
+    expect(body.children.at(-1)!.dataset.key).toBe("t:c30");
+    const kept = body.children.slice();
+    const w = draw(group(run(31, "running")), true);
+    expect([w.created, w.removed, body.children.length]).toEqual([13, 0, 37]);
+    expect(body.children.slice(13)).toEqual(kept); // the same nodes, after the ones shown now
+  });
+
+  test("app.js: the cut on every group, the button's text and the jump (Find) showing a group whole", () => {
+    const app = appSource();
+    expect(app).toContain('const cut = groupCut(item, groupWhole.has(groupChoiceKey(n)))');
+    expect(app).toContain('t("toolGroup.earlier", { count: cut.hidden })');
+    expect(app).toContain('groupHides(g.__item, groupWhole.has(groupChoiceKey(g)), eid)) showGroupWhole(g, false);');
+    expect(app).toContain('more.addEventListener("click", () => showGroupWhole(n, true));');
+    expect(app).not.toMatch(/tool-group-earlier[^\n]*\.style\./);
+    const css = cssSource();
+    expect(css).toContain(".tool-group-earlier[hidden], .tool-group:not(.open) > .tool-group-earlier{ display:none; }");
   });
 });

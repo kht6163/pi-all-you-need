@@ -1523,7 +1523,7 @@ App.on("sessionClose", () => setView(true), 170);
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, toolHunks, toolOpen, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, speedView, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, groupCut, groupHides, toolHunks, toolOpen, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, speedView, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1891,7 +1891,12 @@ $("log").addEventListener("click", async (e) => {
 // the body first (adoptNodes), the same nodes: a card opened by hand stays open. Open while it runs and in the newest
 // turn (groupOpen), folded before; a click keeps the reader's choice for this session's group (groupChoice, by group
 // key) until a reload.
+// A long group draws only its newest steps (Stage 3.8d, D147, PiaynLib.groupCut: 24), open or folded, with "Show N
+// earlier steps" between its line and its body; a click on it, or a jump to a step it leaves out (Find: findNode),
+// shows it whole for as long as the page is open (groupWhole, by the same key as groupChoice). While it runs the drawn
+// part follows the newest steps; a reader who scrolled up keeps the place (groupKeepPlace).
 const groupChoice = new Map();
+const groupWhole = new Set();
 const groupChoiceKey = (n) => `${current}\u0000${n.dataset.key}`;
 function makeGroup(item, key, parent) {
   const n = el("div", "tool-group");
@@ -1903,9 +1908,40 @@ function makeGroup(item, key, parent) {
     groupChoice.set(groupChoiceKey(n), open);
     showGroup(n, open);
   });
-  n.append(head, el("div", "tool-group-body"));
+  const more = el("button", "link-btn tool-group-earlier");
+  more.type = "button";
+  more.hidden = true;
+  more.addEventListener("click", () => showGroupWhole(n, true));
+  n.append(head, more, el("div", "tool-group-body"));
   fillGroup(n, item, parent);
   return n;
+}
+/** Draw all of a group's steps from now on (the earlier-steps button; `focus`: then on its first step, for a keyboard). */
+function showGroupWhole(n, focus) {
+  groupWhole.add(groupChoiceKey(n));
+  if (n.__item) fillGroup(n, n.__item);
+  if (!focus) return;
+  const first = n.lastChild.firstElementChild, sm = first && first.querySelector(":scope > summary");
+  (sm || n.firstChild).focus({ preventScroll: true });
+}
+/**
+ * Before a group's body drops its oldest drawn steps (a running group's drawn part moves on): when the reader scrolled
+ * up (not following the end) and the group is open, the first step that stays is noted, and the returned function puts
+ * the log back by however far it moved (browsers without scroll anchoring, iOS Safari, would jump by the dropped
+ * height; where anchoring already held it, it moved 0). Nothing when the step is below the log's view. null: nothing to do.
+ */
+function groupKeepPlace(n, body, keys) {
+  if (stick || !n.isConnected || !n.classList.contains("open")) return null;
+  const want = new Set(keys);
+  let drops = false, anchor = null;
+  for (const c of body.children) {
+    if (!want.has(c.dataset.key)) drops = true;
+    else if (!anchor) anchor = c;
+  }
+  if (!drops || !anchor) return null;
+  const log = $("log"), top = anchor.getBoundingClientRect().top;
+  if (top > log.getBoundingClientRect().bottom) return null;
+  return () => { const d = anchor.isConnected ? anchor.getBoundingClientRect().top - top : 0; if (d) log.scrollTop += d; };
 }
 function showGroup(n, open) {
   n.classList.toggle("open", open);
@@ -1913,6 +1949,7 @@ function showGroup(n, open) {
   n.lastChild.hidden = !open;
 }
 function fillGroup(n, item, parent = n.parentNode) {
+  n.__item = item; // (the earlier-steps button and a jump fill it again whole)
   const sm = groupSummary(item.members);
   n.dataset.live = item.live ? "1" : "";
   const head = n.firstChild, parts = [icon(item.live ? "loader" : "wrench", "st"), el("span", "tool-group-text", sm.text)];
@@ -1925,8 +1962,13 @@ function fillGroup(n, item, parent = n.parentNode) {
   const loc = I18N.locale() + new Date().toDateString();
   // (a new group is not in the log yet: its reconcile passes the log as `parent`; the log's own reconcile then leaves
   // the moved nodes where they went)
-  adoptNodes(parent, item.memberKeys, n.lastChild);
-  reconcile(n.lastChild, item.memberKeys, item.members, item.members.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  const cut = groupCut(item, groupWhole.has(groupChoiceKey(n))), more = n.firstChild.nextSibling;
+  more.hidden = !cut.hidden;
+  if (cut.hidden) more.textContent = t("toolGroup.earlier", { count: cut.hidden });
+  adoptNodes(parent, cut.keys, n.lastChild);
+  const back = groupKeepPlace(n, n.lastChild, cut.keys);
+  reconcile(n.lastChild, cut.keys, cut.members, cut.members.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  if (back) back();
 }
 App.itemType("group", { make: makeGroup, fill: fillGroup }); // (fill gets (n, item): the group's parent is its own)
 
@@ -2359,7 +2401,11 @@ async function runFind(load) {
 }
 /** The log node of a match (one of its entry's items), or undefined while it is not in the log. */
 function findNode(m) {
-  const cands = [...$("log").querySelectorAll(`[data-eid="${Number(m.entryId)}"]`)].map((node) => ({ type: node.dataset.itype, node }));
+  // a step a long group leaves out (Stage 3.8d, groupCut): the group shows whole first, and stays so (an entry's items
+  // may straddle the cut, so this is asked even when some of them are drawn)
+  const eid = Number(m.entryId);
+  for (const g of $("log").querySelectorAll(".tool-group")) if (g.__item && groupHides(g.__item, groupWhole.has(groupChoiceKey(g)), eid)) showGroupWhole(g, false);
+  const cands = [...$("log").querySelectorAll(`[data-eid="${eid}"]`)].map((node) => ({ type: node.dataset.itype, node }));
   return findTarget(cands, m);
 }
 /** Show match `i`: placed in the log (`load`: loading earlier history until it is there), unfolded, outlined, in view. */

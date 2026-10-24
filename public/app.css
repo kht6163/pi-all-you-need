@@ -330,6 +330,10 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .tool-group-text{ min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tool-group.open > .tool-group-head .chev{ transform:rotate(90deg); }
 .tool-group-body{ display:flex; flex-direction:column; gap:var(--s-3); margin:var(--s-1) 0 0 calc(var(--s-2) + 7px); padding-left:var(--s-3); border-left:2px solid var(--border); min-width:0; }
+/* a long group's "Show N earlier steps" (Stage 3.8d): above its newest steps, on the body's rule (dashed: more above) */
+.tool-group-earlier{ align-self:flex-start; margin:var(--s-1) 0 0 calc(var(--s-2) + 7px); padding:2px var(--s-3) var(--s-2); border-left:2px dashed var(--border); text-align:left; }
+.tool-group-earlier[hidden], .tool-group:not(.open) > .tool-group-earlier{ display:none; }
+.tool-group-earlier:not([hidden]) + .tool-group-body{ margin-top:0; }
 
 .diff{ font:13px/1.6 var(--font-mono); padding:var(--s-1) 0; min-width:max-content; }
 .hunk{ color:var(--fg-subtle); padding:2px var(--s-3); font-size:12px; }

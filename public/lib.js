@@ -445,6 +445,32 @@
   const groupOpen = (group, chosen) => (typeof chosen === "boolean" ? chosen : !!(group && (group.live || group.recent)));
   Object.assign(api, { groupSummary, GROUP_MIN, groupItems, groupOpen });
 
+  // ---- a long group's newest steps (Stage 3.8d, D147; adapted from pi-pocket (MIT) 0.20.0 transcript.js ActivityGroup
+  // GROUP_STEPS / wholeGroups): a long run of the agent alone can be a hundred steps or more, and every group after the
+  // last person's message is open, so opening that session drew thousands of nodes (froze on a phone).
+  /** How many of a group's members (tool calls and the thinking between them) its body draws until it shows whole. */
+  const GROUP_STEPS = 24;
+  /**
+   * The part of a group's body that is drawn: its newest GROUP_STEPS members, or all of them when `whole` (shown in full
+   * by hand or by a jump to one of its items, for as long as the page is open). hidden: how many of the oldest are left
+   * out (the "Show N earlier steps" count). The keys are the members' own (memberKeys, sliced): every member is keyed as
+   * before, so nothing re-keys when the rest shows and a step moving into the drawn part keeps its key while the run
+   * grows. Returns {members, keys, hidden}.
+   */
+  function groupCut(group, whole) {
+    const members = (group && Array.isArray(group.members)) ? group.members : [];
+    const keys = (group && Array.isArray(group.memberKeys)) ? group.memberKeys : [];
+    const hidden = whole ? 0 : Math.max(0, members.length - GROUP_STEPS);
+    return { members: members.slice(hidden), keys: keys.slice(hidden), hidden };
+  }
+  /** Whether a group leaves out (groupCut) an item of stored entry `entryId`: a jump to it must show the group whole. */
+  function groupHides(group, whole, entryId) {
+    const hidden = groupCut(group, whole).hidden;
+    for (let i = 0; i < hidden; i++) { const m = group.members[i]; if (m && m.entryId === entryId) return true; }
+    return false;
+  }
+  Object.assign(api, { GROUP_STEPS, groupCut, groupHides });
+
   // ---- syntax highlighting ------------------------------------------------------------------------------------------
   // Offline, no library. One forward scan per block, no backtracking: every rule either consumes at least one character
   // or falls through to "plain"; closers are found with indexOf / sticky regexes from the current position, so a run of

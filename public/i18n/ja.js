@@ -233,6 +233,7 @@
     "toolGroup.sep": "、",
     "toolGroup.failed": "{count} 件失敗", // SHORT
     "toolGroup.interrupted": "{count} 件中断", // SHORT
+    "toolGroup.earlier": "{count, plural, other {前のステップ # 件を表示}}",
     "diff.label": "変更内容",
     "diff.more": "… {count, plural, other {あと#行}}",
 

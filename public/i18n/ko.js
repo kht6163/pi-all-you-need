@@ -255,6 +255,7 @@
     "toolGroup.sep": ", ",
     "toolGroup.failed": "{count}개 실패", // SHORT
     "toolGroup.interrupted": "{count}개 중단됨", // SHORT
+    "toolGroup.earlier": "{count, plural, other {이전 단계 #개 보기}}",
     "diff.label": "변경 내용",
     "diff.more": "… {count, plural, other {#줄 더}}",
 

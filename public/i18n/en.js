@@ -233,6 +233,7 @@
     "toolGroup.sep": ", ",
     "toolGroup.failed": "{count} failed", // SHORT
     "toolGroup.interrupted": "{count} interrupted", // SHORT
+    "toolGroup.earlier": "{count, plural, one {Show # earlier step} other {Show # earlier steps}}",
     "diff.label": "Changes",
     "diff.more": "… {count, plural, one {# more line} other {# more lines}}",
 

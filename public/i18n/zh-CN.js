@@ -234,6 +234,7 @@
     "toolGroup.sep": "，",
     "toolGroup.failed": "{count} 个失败", // SHORT
     "toolGroup.interrupted": "{count} 个已中断", // SHORT
+    "toolGroup.earlier": "{count, plural, other {显示前面的 # 个步骤}}",
     "diff.label": "改动内容",
     "diff.more": "… {count, plural, other {还有 # 行}}",
 
