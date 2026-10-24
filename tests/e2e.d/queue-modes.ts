@@ -36,4 +36,43 @@ export default [
       expect(page.errors).toEqual([]);
     },
   },
+  {
+    name: "queue-modes (Stage 3.8c): a queued message's row moves it to Steer and back, Esc closes it, Interrupt asks once more and sends it first",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      await submit(page, "STUB_LONG:3000");
+      await page.until(`busy`, "working");
+      for (const [text, whenBusy] of [["m1", "followUp"], ["m2", "followUp"]]) {
+        expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text, whenBusy, requestId: `e2e-${sid}-${text}` })).toBe(202);
+      }
+      const Q = (text: string) => `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === ${JSON.stringify(text)})`;
+      await page.until(`${Q("m1")} && ${Q("m2")}`, "both queued");
+      await page.eval(`${Q("m1")}.querySelector(".q-more").click()`);
+      await page.until(`${Q("m1")}.querySelector(".q-actions .q-move")`, "the row opens");
+      expect(await page.eval<string>(`${Q("m1")}.querySelector(".q-move").textContent`)).toBe(await tr(page, "queue.toSteer"));
+      expect(await page.eval<string>(`${Q("m1")}.querySelector(".q-more").getAttribute("aria-expanded")`)).toBe("true");
+      expect(await page.eval<boolean>(`!${Q("m2")}.querySelector(".q-actions")`)).toBe(true); // one row at a time
+      await page.eval(`${Q("m1")}.querySelector(".q-move").focus(); ${Q("m1")}.querySelector(".q-move").click()`);
+      const steerMeta = await tr(page, "queue.metaSteer");
+      await page.until(`${Q("m1")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(steerMeta)}) && ${Q("m1")}.querySelector(".q-move") && ${Q("m1")}.querySelector(".q-move").textContent === PiaynI18n.t("queue.toFollowUp")`, "moved to steer, the row stays with Move to queue");
+      expect(await page.eval<boolean>(`document.activeElement === ${Q("m1")}.querySelector(".q-move")`)).toBe(true); // the refill kept the focus
+      await page.key("Escape", "Escape", 27);
+      await page.until(`!${Q("m1")}.querySelector(".q-actions") && document.activeElement === ${Q("m1")}.querySelector(".q-more")`, "Esc closed the row, focus on its button");
+      expect(await page.eval<boolean>(`busy`)).toBe(true); // (that Esc did not count toward Esc-Esc stop)
+      // Interrupt on m2: the first tap asks, the second sends it; m1 stays queued behind it
+      await page.eval(`${Q("m2")}.querySelector(".q-more").click()`);
+      await page.until(`${Q("m2")}.querySelector(".q-int")`, "m2's row");
+      await page.eval(`${Q("m2")}.querySelector(".q-int").click()`);
+      await page.until(`${Q("m2")}.querySelector(".q-int[data-armed]")`, "Interrupt? armed");
+      expect(await page.eval<string>(`${Q("m2")}.querySelector(".q-int").textContent`)).toBe(await tr(page, "queue.interruptConfirm"));
+      expect(await page.eval<boolean>(`busy`)).toBe(true); // nothing sent yet
+      await page.eval(`${Q("m2")}.querySelector(".q-int").click()`);
+      await page.until(`!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: m1"))`, "m2 then m1 answered", 20_000);
+      const users = await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`);
+      expect(users.slice(-3)).toEqual(["STUB_LONG:3000", "m2", "m1"]);
+      expect(page.errors).toEqual([]);
+    },
+  },
 ] satisfies E2EStep[];

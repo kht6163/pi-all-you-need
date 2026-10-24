@@ -171,6 +171,17 @@
     "queue.withdraw": "撤回发送",
     "queue.alreadySent": "消息已发送给智能体，无法撤回",
     "queue.withdrawFailed": "撤回失败：{error}",
+    "queue.actions": "移动或立即发送",
+    "queue.toSteer": "立即插入", // SHORT
+    "queue.toFollowUp": "移到队列", // SHORT
+    "queue.interruptConfirm": "确定中断？", // SHORT
+    "queue.interruptQueuedTitle": "立即停止当前任务（包括正在运行的工具），然后发送这条消息。其他排队的消息继续等待",
+    "queue.interruptConfirmTitle": "再按一次即停止任务并立即发送。其他排队的消息继续等待",
+    "queue.moveFailed": "无法移动：{error}",
+    "queue.moveGone": "已发送给智能体",
+    "queue.moveChanging": "队列一直在变化，请重试",
+    "queue.moveNotMovable": "报告不能作为中断发送",
+    "queue.moveBad": "这条消息不能这样移动",
     "code.copy": "复制", // SHORT
     "code.copyLabel": "复制代码",
     "code.copied": "已复制", // SHORT

@@ -507,6 +507,7 @@ export async function serve(opts: ServeOptions) {
     runGoalCheck,
     scheduleTickMs,
     spillDir: paths.spill,
+    stopRun: (conv, id, only) => stopRun(conv, id, { only }), // a queued message's Interrupt (Stage 3.8c): Stop of that run only
     stub: opts.stub,
     stubProviders: opts.stubProviders,
     subagents: true,
@@ -943,15 +944,16 @@ export async function serve(opts: ServeOptions) {
    * the stopped task first (note "Stopped."). A Stop of a run also ends its goal loop (Stage 2.5j): a running check is
    * killed and the goal dropped (with a note). `id`: the session id as the caller spelled it (logs, refreshState).
    * `o.locked` (Stage 3.8b, D145: a message's Interrupt, inside sendMessage): the caller holds the session lock.
+   * `o.only` (Stage 3.8c, D146: a queued message's Interrupt task): only that run; another one (or none) is left alone.
    */
-  const stopRun = async (conv: any, id: string, o: { locked?: boolean } = {}): Promise<boolean> => {
+  const stopRun = async (conv: any, id: string, o: { locked?: boolean; only?: number } = {}): Promise<boolean> => {
     // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
     let ran = false;
     await stopSession(conv, async (task) => {
       ran = true;
       agent.cancelGoalCheck(String(conv.id));
       for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
-    });
+    }, o.only);
     if (ran) {
       const g = await clearGoal(conv, agent, !!o.locked).catch(() => undefined);
       if (g?.changed) { log(`session ${id} goal dropped by Stop`); await refreshState(id, "goal"); }
@@ -1309,7 +1311,28 @@ export async function serve(opts: ServeOptions) {
   // Withdraw queued messages: one (/queue/<submission id>) or all (/queue) -> {withdrawn: n}; 0 for one id means it
   // was already placed or withdrawn (not an error). DELETE is state-changing, so the global checks in fetch() apply
   // (Origin required, application/json content-type, else 403/415). No body is read; anything over 1 KB is refused.
-  sessionRoute("queue", { sub: ID_SUB }, async ({ req, len, conv, sub }) => {
+  // Move one (Stage 3.8c, D146): POST /queue/<submission id> {mode: "steer" | "followUp" | "interrupt"} -> 200
+  // {moved: true}; 409 queue_already_sent (placed, withdrawn, a write), queue_changing (the queue kept changing while it
+  // was read), queue_not_movable (a report batch as an Interrupt); 400 bad_queue_move. Interrupt: the message and the
+  // other queued ones leave the queue in one commit with a task that stops the run, sends it and queues the others again
+  // (src/queue-move.ts). Only steer / followUp items move, as only those can be withdrawn.
+  sessionRoute("queue", { sub: ID_SUB }, async ({ req, len, smallJson, conv, sub, id, gone }) => {
+    if (req.method === "POST") {
+      if (len > 1024) return json(413, { error: "request too large" });
+      const sid = Number(sub);
+      if (sub === undefined || !Number.isSafeInteger(sid) || sid <= 0) return json(400, { error: "say which queued message to move", code: "bad_queue_move" });
+      const { body, error } = await smallJson(1024);
+      if (error) return error;
+      const mode = body?.mode;
+      if (mode !== "steer" && mode !== "followUp" && mode !== "interrupt") return json(400, { error: 'mode must be "steer", "followUp" or "interrupt"', code: "bad_queue_move" });
+      let r: Awaited<ReturnType<Agent["moveQueued"]>>;
+      try { r = await agent.moveQueued(conv, sid, mode); } catch (e) { if (e instanceof SessionGone) return gone(); throw e; }
+      if (r === "gone") return json(409, { error: "that message has already gone to the agent", code: "queue_already_sent" });
+      if (r === "changing") return json(409, { error: "the queue keeps changing; try again", code: "queue_changing" });
+      if (r === "not_movable") return json(409, { error: "reports cannot be sent as an Interrupt", code: "queue_not_movable" });
+      if (mode === "interrupt") log(`session ${id} queued message ${sid} sent as an Interrupt`);
+      return json(200, { moved: true });
+    }
     if (req.method !== "DELETE") return;
     if (len > 1024) return json(413, { error: "request too large" });
     let sid: number | undefined;

@@ -39,6 +39,7 @@ import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limit
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note (Stage 3.5e, D116)
 import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
+import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
 import type { Gh } from "./github.ts";
 import type { GhWrite } from "./github-write.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
@@ -244,6 +245,11 @@ export type AgentOptions = {
   now?: () => number;
   /** How often a sleeping schedule looks at itself again (default schedules.ts SCHEDULE_TICK_MS; tests shorten it). */
   scheduleTickMs?: number;
+  /**
+   * Stop session `id`'s run `only` as POST /abort does (Stage 3.8c: a queued message's Interrupt, src/queue-move.ts;
+   * the server's stopRun: the stop recorded for its open views, the goal loop ended). Absent (tests): stopSession.
+   */
+  stopRun?: (conv: any, id: string, only: number) => Promise<unknown>;
   /** Called after a schedule task changed a session's schedules (sent, moved on, ended): the server pushes the new state. */
   onSchedule?: (conversationId: string) => void;
   /**
@@ -644,6 +650,12 @@ export async function openAgent(opts: AgentOptions) {
     }
   };
   const scheduleTask = createScheduleTask({ send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs });
+  // a queued message moved to Steer / Queue or sent now as an Interrupt (Stage 3.8c, D146; src/queue-move.ts): its task
+  // in the piayn extension (always installed, so one made before a restart resumes)
+  const queueMove = createQueueMove({
+    meta: SessionMeta, harness: () => harnessRef, log: opts.log, gone: () => new SessionGone("no such session"),
+    stop: (conv, cid, run) => (opts.stopRun ? opts.stopRun(conv, cid, run) : stopSession(conv, undefined, run)),
+  });
   // ---- project memory (Stage 3.1b, memory.ts; adapted from pi-pocket (MIT) extensions/memory.ts) ----
   // The approved notes of the session's project (opts.memory), fenced as the owner's approved background (memorySection).
   // None approved, no store, a session without a project, or the "memory" switch off: no section (a patch removes it),
@@ -864,7 +876,7 @@ export async function openAgent(opts: AgentOptions) {
   if (mcpTools) onPersonMessage((cid) => { mcpPersonNoted.add(String(cid)); });
   const piayn = defineExtension({
     name: "piayn",
-    tasks: [scheduleTask as any],
+    tasks: [scheduleTask as any, queueMove.task as any],
     // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
     // script's nested calls may run in parallel, and bash / write / edit must never race another tool (read is shared).
     tools: [lockedTool(ct.get("read"), "shared"), lockedTool(ct.get("write"), "exclusive"), lockedTool(ct.get("edit"), "exclusive"),
@@ -1062,6 +1074,13 @@ export async function openAgent(opts: AgentOptions) {
     closeGoals: (): void => { goalsClosing = true; },
     /** The durable task behind each schedule (addSchedule creates one per schedule). */
     scheduleTask,
+    /**
+     * Move queued message `sid` to "steer" / "followUp", or send it now ("interrupt"), under the session lock (Stage 3.8c,
+     * src/queue-move.ts): "moved" | "gone" | "changing" | "not_movable"; SessionGone for a deleted session.
+     */
+    moveQueued: (conv: any, sid: number, mode: MoveMode): Promise<MoveResult> => withSessionLock(String(conv.id), () => queueMove.move(conv, sid, mode)),
+    /** The durable task a queued message's Interrupt makes (moveQueued; tests rerun it as a restart would). */
+    queueInterruptTask: queueMove.task,
     /** PR watch (Stage 3.3j, src/pr-watch.ts): start / stop / stopAll / get / list / view, attach (the server); undefined without opts.prWatch. */
     prWatch,
     /** PR comment (Stage 3.5b, src/pr-comment.ts): list / post / reject / field, attach (the server); undefined without opts.prComment. */
@@ -2430,12 +2449,15 @@ export const STOPPED_KEEP = 50;
  * generation ends without answering looked exactly like a Stop). onRecorded runs before the abort (the server adds the
  * task to its open view's set, so the aborted entry never shows as anything else). A failed record never blocks the
  * Stop. Then pi-durable's abort, which also withdraws every queued message.
+ * `only` (Stage 3.8c: a queued message's Interrupt, src/queue-move.ts): stop only that run; another run (or none) is
+ * left alone (nothing recorded, no abort; false). Otherwise true.
  */
-export async function stopSession(conv: any, onRecorded?: (taskId: number) => unknown): Promise<void> {
-  let task: number | undefined;
+export async function stopSession(conv: any, onRecorded?: (taskId: number) => unknown, only?: number): Promise<boolean> {
+  let task: number | undefined, other = false;
   try {
     task = await conv.commit(async (tx: any) => {
       const id = (await tx.doc(LiveDoc, conv.id)).run?.taskId;
+      if (only !== undefined && Number(id) !== only) { other = true; return undefined; }
       if (id === undefined) return undefined;
       const m = await tx.doc(SessionMeta, conv.id);
       if (!m.createdAt) return undefined;
@@ -2443,9 +2465,11 @@ export async function stopSession(conv: any, onRecorded?: (taskId: number) => un
       m.stoppedTasks = [...kept, Number(id)].slice(-STOPPED_KEEP);
       return Number(id);
     }, context);
-  } catch { task = undefined; }
+  } catch { task = undefined; if (only !== undefined) other = true; }
+  if (other) return false;
   if (task !== undefined) await onRecorded?.(task);
   await conv.abort(context);
+  return true;
 }
 
 /** The generation tasks recorded as stopped (stopSession), for summarize's opts.stopped. */

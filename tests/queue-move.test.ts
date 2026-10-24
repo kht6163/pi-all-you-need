@@ -1,0 +1,141 @@
+// Moving a queued message (Stage 3.8c, D146; adapted from pi-pocket (MIT) 0.20.0 4f91a23 / 367f91c / f5700c9):
+// POST /api/sessions/:id/queue/<submission id> {mode} moves a queued steer to the queue (followUp) and back, or sends it
+// now as an Interrupt: the run stops ("Stopped."), the message is answered first, the other queued messages come after
+// it in their order with their modes. A message that already went refuses (409); a rerun of the task (what a restart
+// does) sends nothing twice and stops no other run. The stub model streams STUB_LONG slowly (PIAYN_STUB_TPS 20).
+// Run: bun test tests/queue-move.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, type Client } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-qmove-");
+let s: Srv, c: Client;
+beforeAll(async () => {
+  s = await startServer({ home: join(tmp, "srv"), host: "127.0.0.1", seedProject: true, env: { PIAYN_STUB_TPS: "20" } });
+  c = client(s.base);
+});
+afterAll(async () => { await s?.stop(); });
+
+const newSession = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+const send = async (id: string, text: string, whenBusy = "steer") => {
+  const r = await c.post(`/api/sessions/${id}/messages`, { text, whenBusy, requestId: `rq-${id}-${text}` });
+  expect(r.status).toBe(202);
+  return String(r.j.id);
+};
+const move = (id: string, sid: string, mode: unknown) => c.post(`/api/sessions/${id}/queue/${sid}`, { mode });
+async function until(id: string, pred: (st: any) => unknown, what: string, ms = 10_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const st = await state(id);
+    if (pred(st)) return st;
+    if (Date.now() > end) throw new Error(`${what}: ${JSON.stringify(st).slice(-600)}`);
+    await Bun.sleep(20);
+  }
+}
+const streaming = (st: any) => st.busy && st.items.some((i: any) => i.type === "assistant" && i.live);
+const queued = (st: any) => st.items.filter((i: any) => i.queued).map((i: any) => `${i.text}:${i.mode}`);
+const placed = (st: any) => st.items.filter((i: any) => i.type === "user" && !i.queued).map((i: any) => i.text);
+const notes = (st: any) => st.items.filter((i: any) => i.type === "note").map((i: any) => i.code);
+const answers = (st: any) => st.items.filter((i: any) => i.type === "assistant").map((i: any) => i.text).filter((t: string) => t.startsWith("stub reply"));
+
+describe("POST /queue/<id>", () => {
+  test("steer -> queue -> steer in place; bad requests 400; a message gone 409", async () => {
+    const id = await newSession();
+    await send(id, "STUB_LONG:300");
+    await until(id, streaming, "the run streams");
+    const a = await send(id, "first", "steer");
+    const b = await send(id, "second", "followUp");
+    expect((await move(id, a, "followUp")).j).toEqual({ moved: true });
+    expect(queued(await state(id))).toEqual(["first:followUp", "second:followUp"]);
+    expect((await move(id, b, "steer")).status).toBe(200);
+    expect((await move(id, a, "steer")).status).toBe(200);
+    expect(queued(await state(id))).toEqual(["first:steer", "second:steer"]);
+    const bad = await Promise.all([move(id, a, "now"), move(id, a, undefined), c.post(`/api/sessions/${id}/queue/0`, { mode: "steer" }), c.post(`/api/sessions/${id}/queue`, { mode: "steer" })]);
+    expect(bad.map((r) => [r.status, r.j.code])).toEqual([[400, "bad_queue_move"], [400, "bad_queue_move"], [400, "bad_queue_move"], [400, "bad_queue_move"]]);
+    expect((await c.call(`/api/sessions/${id}/queue/${a}`, { method: "DELETE", headers: { origin: s.base, "content-type": "application/json" } })).j).toEqual({ withdrawn: 1 });
+    const gone = await move(id, a, "interrupt");
+    expect([gone.status, gone.j.code]).toEqual([409, "queue_already_sent"]);
+    expect((await move(id, "99999", "followUp")).j.code).toBe("queue_already_sent");
+    expect(queued(await state(id))).toEqual(["second:steer"]); // nothing else changed
+    await c.post(`/api/sessions/${id}/abort`, {});
+  }, 30_000);
+
+  test("Interrupt from the queue: the run stops, the message goes first, the others follow in order with their modes", async () => {
+    const id = await newSession();
+    await send(id, "STUB_LONG:300");
+    await until(id, streaming, "the run streams");
+    await send(id, "q1", "steer");
+    const q2 = await send(id, "q2", "followUp");
+    await send(id, "q3", "followUp");
+    const started = Date.now();
+    expect((await move(id, q2, "interrupt")).j).toEqual({ moved: true });
+    const st = await until(id, (x) => !x.busy && placed(x).includes("q3"), "q2, q1 and q3 placed and answered", 10_000);
+    expect(Date.now() - started).toBeLessThan(8000); // (the long answer would take 15 s)
+    // q2 first; q1 steers (pi-durable places it with q3 at the end of q2's answer, which runs no tool), q3 after it
+    expect(placed(st)).toEqual(["STUB_LONG:300", "q2", "q1", "q3"]);
+    expect([answers(st)[0], answers(st).at(-1)]).toEqual(["stub reply: q2", "stub reply: q3"]);
+    expect(queued(st)).toEqual([]);
+    expect(notes(st)).toEqual(["aborted"]); // "Stopped." under the stopped answer, as after Stop
+    expect(s.log()).toContain(`session ${id} queued message ${q2} sent as an Interrupt`);
+  }, 30_000);
+});
+
+describe("the interrupt task (in-process)", () => {
+  test("its rerun (what a restart does) sends each message once and stops a later run no more", async () => {
+    process.env.PIAYN_STUB_TPS = "20";
+    const { openAgent, createSession, sendMessage, summarize, stoppedTasks, context, SessionMeta } = await import("../src/agent.ts");
+    const { InboxDoc } = await import("@earendil-works/pi-durable");
+    const dir = join(tmp, "inproc");
+    mkdirSync(dir, { recursive: true });
+    const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    delete process.env.PIAYN_STUB_TPS;
+    const h: any = agent.harness;
+    h.resume();
+    const view = async (conv: any) => { const v = await conv.viewState(context); const r = summarize(v.value, { stopped: await stoppedTasks(agent, conv) }); v.dispose?.(); return r; };
+    try {
+      const conv: any = await createSession(agent, dir);
+      await sendMessage(conv, "STUB_LONG:300", "a-0");
+      for (let i = 0; i < 200 && !(await view(conv)).items.some((x: any) => x.type === "assistant" && x.live); i++) await Bun.sleep(20);
+      await sendMessage(conv, "x1", "a-1", undefined, "followUp");
+      const x2 = await sendMessage(conv, "x2", "a-2", undefined, "steer");
+      // the MCP unattended gate waits for x1 (as if a team had sent it): after the move it waits for its new request id
+      await conv.commit(async (tx: any) => { (await tx.doc(SessionMeta, conv.id)).mcpGate = { source: "team", at: 1, pending: ["a-1"] }; }, context);
+      expect(await agent.moveQueued(conv, Number(x2.id), "interrupt")).toBe("moved");
+      expect((await h.snapshot(SessionMeta, conv.id, context)).mcpGate.pending).toEqual([`a-1~${x2.id}`]);
+      // the commit took both out of the queue and made the task
+      expect(((await h.snapshot(InboxDoc, conv.id, context))?.items ?? []).length).toBeLessThanOrEqual(1);
+      const users = async () => (await view(conv)).items.filter((i: any) => i.type === "user" && !i.queued).map((i: any) => i.text);
+      for (let i = 0; i < 300 && !(await users()).includes("x1"); i++) await Bun.sleep(20);
+      await conv.waitForIdle(context);
+      let st = await view(conv);
+      expect(st.items.filter((i: any) => i.type === "user").map((i: any) => i.text)).toEqual(["STUB_LONG:300", "x2", "x1"]);
+      // the request ids it went out with: the first ones, then ~<moved id>
+      const rec = async (rid: string) => conv.commit((tx: any) => tx.submissionByRequest(conv.id, rid), context);
+      expect([(await rec(`a-2~${x2.id}`))?.status, (await rec(`a-1~${x2.id}`))?.status]).toEqual(["done", "done"]);
+      const stopped = [...(await stoppedTasks(agent, conv))];
+      expect(stopped.length).toBe(1);
+      // a later run, then the same task again (a restart reruns its phase from the start): nothing is sent twice, and
+      // the later run is not the one it was made for, so it is not stopped
+      await sendMessage(conv, "STUB_LONG:40", "a-3");
+      const input = { content: "x2", requestId: `a-2~${x2.id}`, run: stopped[0], others: [{ content: "x1", mode: "followUp", requestId: `a-1~${x2.id}` }] };
+      // and one made for the same old run whose message was never sent: it goes, into the later run, which goes on
+      const fresh = { content: "x9", requestId: "a-9", run: stopped[0], others: [] };
+      for (const inp of [input, fresh]) {
+        const t = await conv.commit((tx: any) => tx.createTask(agent.queueInterruptTask, inp, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id }), context);
+        for (let i = 0; i < 300 && (await h.getTask(t, context))?.state?.status !== "terminal"; i++) await Bun.sleep(20);
+        expect((await h.getTask(t, context))?.state?.outcome?.status).toBe("completed");
+      }
+      for (let i = 0; i < 300 && !(await view(conv)).items.some((x: any) => x.type === "assistant" && /w40/.test(x.text ?? "")); i++) await Bun.sleep(20);
+      await conv.waitForIdle(context);
+      st = await view(conv);
+      expect(st.items.filter((i: any) => i.type === "user").map((i: any) => i.text)).toEqual(["STUB_LONG:300", "x2", "x1", "STUB_LONG:40", "x9"]);
+      expect(st.items.some((i: any) => i.type === "assistant" && / w40$/.test(i.text ?? ""))).toBe(true); // the later run answered in full
+      expect(st.items.filter((i: any) => i.type === "note").map((i: any) => i.code)).toEqual(["aborted"]);
+    } finally { await h.close(context).catch(() => {}); }
+  }, 30_000);
+});

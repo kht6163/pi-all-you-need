@@ -240,6 +240,17 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .q-withdraw:hover{ background:var(--surface-2); color:var(--fg); }
 .q-withdraw:disabled{ opacity:.4; cursor:default; }
 .q-withdraw .i{ width:14px; height:14px; }
+/* a queued message's actions (Stage 3.8c): "…" opens a row of buttons under it; Interrupt armed ("Interrupt?") in red */
+.q-more{ display:inline-grid; place-items:center; width:28px; height:28px; border-radius:var(--r-full); color:var(--fg-muted); }
+.q-more:hover, .q-more[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
+.q-more .i{ width:14px; height:14px; }
+.q-more:focus-visible, .q-act:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+.q-actions{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.q-act{ min-height:28px; padding:4px 12px; border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg); font-size:12px; }
+.q-act:hover{ background:var(--surface-2); }
+.q-act[aria-disabled=true]{ opacity:.5; cursor:default; }
+.q-act[data-armed]{ border-color:var(--danger); color:var(--danger); background:var(--danger-soft); }
+@media (hover: none), (pointer: coarse){ .q-more{ width:44px; height:44px; } .q-act{ min-height:44px; padding:6px 16px; } }
 
 /* markdown */
 .msg-assistant{ margin:var(--s-2) 0; }

@@ -192,6 +192,17 @@
     "queue.withdraw": "보내기 취소",
     "queue.alreadySent": "이미 에이전트에 전달된 메시지라 취소할 수 없어요",
     "queue.withdrawFailed": "취소 실패: {error}",
+    "queue.actions": "옮기기 또는 지금 보내기",
+    "queue.toSteer": "지금 끼워 넣기", // SHORT
+    "queue.toFollowUp": "대기열로", // SHORT
+    "queue.interruptConfirm": "중단할까요?", // SHORT
+    "queue.interruptQueuedTitle": "지금 작업을 바로 멈추고(실행 중인 도구도) 이 메시지를 보내요. 다른 대기 메시지는 그대로 기다려요",
+    "queue.interruptConfirmTitle": "한 번 더 누르면 작업을 멈추고 지금 보내요. 다른 대기 메시지는 그대로 기다려요",
+    "queue.moveFailed": "옮기지 못했어요: {error}",
+    "queue.moveGone": "이미 에이전트에 전달된 메시지예요",
+    "queue.moveChanging": "대기열이 계속 바뀌고 있어요. 다시 해 보세요",
+    "queue.moveNotMovable": "보고는 중단으로 보낼 수 없어요",
+    "queue.moveBad": "이 메시지는 그렇게 옮길 수 없어요",
     "code.copy": "복사", // SHORT
     "code.copyLabel": "코드 복사",
     "code.copied": "복사됨", // SHORT

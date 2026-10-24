@@ -170,6 +170,17 @@
     "queue.withdraw": "送信を取り消す",
     "queue.alreadySent": "すでにエージェントに渡されたため取り消せません",
     "queue.withdrawFailed": "取り消しに失敗: {error}",
+    "queue.actions": "移動、または今すぐ送信",
+    "queue.toSteer": "今すぐ差し込む", // SHORT
+    "queue.toFollowUp": "キューへ", // SHORT
+    "queue.interruptConfirm": "中断しますか?", // SHORT
+    "queue.interruptQueuedTitle": "現在の作業をすぐに止め(実行中のツールも)、このメッセージを送ります。ほかの待機中のメッセージはそのまま待ちます",
+    "queue.interruptConfirmTitle": "もう一度押すと作業を止めて今すぐ送ります。ほかの待機中のメッセージはそのまま待ちます",
+    "queue.moveFailed": "移動できませんでした: {error}",
+    "queue.moveGone": "すでにエージェントに渡されています",
+    "queue.moveChanging": "キューが変わり続けています。もう一度お試しください",
+    "queue.moveNotMovable": "報告は中断として送れません",
+    "queue.moveBad": "このメッセージはその方法では移動できません",
     "code.copy": "コピー", // SHORT
     "code.copyLabel": "コードをコピー",
     "code.copied": "コピー済み", // SHORT

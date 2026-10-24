@@ -170,6 +170,17 @@
     "queue.withdraw": "Cancel sending",
     "queue.alreadySent": "Already delivered to the agent, so it cannot be canceled",
     "queue.withdrawFailed": "Could not cancel: {error}",
+    "queue.actions": "Move or send now",
+    "queue.toSteer": "Steer now", // SHORT
+    "queue.toFollowUp": "Move to queue", // SHORT
+    "queue.interruptConfirm": "Interrupt?", // SHORT
+    "queue.interruptQueuedTitle": "Stops the current task right away (its tool run too), then sends this one. The other queued messages stay queued",
+    "queue.interruptConfirmTitle": "Tap again to stop the task and send this now. The other queued messages stay queued",
+    "queue.moveFailed": "Could not move it: {error}",
+    "queue.moveGone": "Already delivered to the agent",
+    "queue.moveChanging": "The queue keeps changing; try again",
+    "queue.moveNotMovable": "Reports cannot be sent as an Interrupt",
+    "queue.moveBad": "This message cannot be moved that way",
     "code.copy": "Copy", // SHORT
     "code.copyLabel": "Copy code",
     "code.copied": "Copied", // SHORT

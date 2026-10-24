@@ -1721,6 +1721,8 @@
     not_forkable: "err.not_forkable", no_such_entry: "err.no_such_entry", bad_entry: "err.bad_entry",
     // send a message again (POST /api/sessions/:id/resend)
     not_resendable: "err.not_resendable", text_masked: "err.text_masked", bad_request_id: "err.bad_request_id",
+    // move a queued message (POST /api/sessions/:id/queue/<id>, Stage 3.8c)
+    queue_already_sent: "queue.moveGone", queue_changing: "queue.moveChanging", queue_not_movable: "queue.moveNotMovable", bad_queue_move: "queue.moveBad",
   };
   /** Adds a feature's request error codes next to its own code (Stage 3.0e; a section below this one). */
   const registerErrors = (codes) => Object.assign(REQUEST_ERRORS, codes);
