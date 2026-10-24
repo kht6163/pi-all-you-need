@@ -1,0 +1,144 @@
+// The subagents board in the UI (Stage 3.8i, D152): lib.d/subagents-board.js — the server's answer read safely, the
+// rows (sessions that need you first, then the most at work, then the most recent; squares by state, newest first),
+// the counts with the older finished ones, Needs you, the filter and the search, the sub-tiles (6, 3 on a phone, the
+// selected one, Show N more), the arrow moves, the bar's steps, Alt+B — and app.d/subagents-board.js's registrations
+// (orders ending in 5, the overlay's occasions, the SSE handlers, the launcher and session-menu entries, the shortcut),
+// the sb.* texts in every language, CSS and CSP. Browser-less (tests/e2e.d/subagents-board.ts opens it in Chrome).
+// Run: bun test tests/ui-subagents-board.test.ts
+import { describe, expect, test } from "bun:test";
+import { appSource, cssSource, fnBody, hooks, loadLib, menuEntry, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
+
+for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+const UI = loadLib();
+const app = appSource();
+const frag = publicSource("app.d/subagents-board.js");
+
+const ag = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ name: `n${id}`, id, state, ...extra });
+const answer = {
+  now: 5000,
+  sessions: [
+    { id: "1", title: "Quiet", archived: false, agents: [ag("10", "done", { answeredAt: 4000 }), ag("11", "stopped", { answeredAt: 3000 })], older: { done: 30 } },
+    { id: "2", title: "Busy", archived: true, agents: [ag("20", "working", { askedAt: 100, now: { tool: "bash", arg: "sleep 9" } }), ag("21", "working", { askedAt: 200, now: { text: "Writing the tests" } }), ag("22", "done", { answeredAt: 300 })], older: {} },
+    { id: "3", title: "Broken", archived: false, agents: [ag("30", "failed", { answeredAt: 50, error: "model said no", dismissed: false }), ag("31", "failed", { answeredAt: 60, error: "old", dismissed: true }), ag("32", "working", { askedAt: 10, asked: "Find the TODOs", now: { thinking: true } })], older: { failed: 2 } },
+    { id: "x", agents: [ag("9", "done")] }, { id: "4", agents: [] }, null,
+  ],
+};
+
+describe("lib.d/subagents-board.js", () => {
+  test("boardView: only well-formed sessions and subagents; error, dismissed and now only where they mean something", () => {
+    const v = UI.boardView({ now: 7, sessions: [{ id: "5", title: 3, agents: [ag("6", "working", { now: { tool: "read", arg: "a.ts", x: 1 }, error: "e", dismissed: true }), ag("7", "weird"), { id: "8", state: "done" }, ag("x9", "done"), ag("10", "done", { now: { tool: "bash" }, askedAt: -1 }), ag("11", "failed", { error: "boom", dismissed: true })], older: { done: 2.5, stopped: 3 } }] });
+    expect(v).toEqual({ now: 7, sessions: [{ id: "5", title: "", archived: false, older: { done: 0, stopped: 3, failed: 0 }, agents: [
+      { name: "n6", id: "6", sid: "5", state: "working", asked: "", askedAt: 0, answeredAt: 0, error: "", dismissed: false, now: { tool: "read", arg: "a.ts" } },
+      { name: "n10", id: "10", sid: "5", state: "done", asked: "", askedAt: 0, answeredAt: 0, error: "", dismissed: false },
+      { name: "n11", id: "11", sid: "5", state: "failed", asked: "", askedAt: 0, answeredAt: 0, error: "boom", dismissed: true },
+    ] }] });
+    expect([UI.boardView(null), UI.boardView({ sessions: "x" })]).toEqual([{ sessions: [], now: 0 }, { sessions: [], now: 0 }]);
+    expect([{ thinking: true }, { compacting: true }, { text: "t" }, { tool: "" }, {}].map((n) => UI.boardView({ sessions: [{ id: "1", agents: [ag("2", "working", { now: n })] }] }).sessions[0].agents[0].now))
+      .toEqual([{ thinking: true }, { compacting: true }, { text: "t" }, undefined, undefined]);
+  });
+
+  test("boardRows: needs first, then the most at work, then the most recent; squares by state, the newest first; counts with the older ones", () => {
+    const rows = UI.boardRows(UI.boardView(answer));
+    expect(rows.map((r: any) => r.id)).toEqual(["3", "2", "1"]);
+    expect(rows.map((r: any) => r.agents.map((a: any) => a.id))).toEqual([["31", "30", "32"], ["21", "20", "22"], ["11", "10"]]);
+    expect(rows.map((r: any) => [r.needs, r.older, r.counts])).toEqual([
+      [true, 2, { failed: 4, working: 1, stopped: 0, done: 0 }],
+      [false, 0, { failed: 0, working: 2, stopped: 0, done: 1 }],
+      [false, 30, { failed: 0, working: 0, stopped: 1, done: 31 }],
+    ]);
+    expect(UI.boardCounts(rows)).toEqual({ failed: 4, working: 3, stopped: 1, done: 32, total: 40 });
+    // Needs you: a failure nobody dismissed (a dismissed one is quiet)
+    expect(UI.boardNeedsList(rows).map((a: any) => a.id)).toEqual(["30"]);
+    expect([UI.boardNeeds({ state: "failed" }), UI.boardNeeds({ state: "failed", dismissed: true }), UI.boardNeeds({ state: "working" }), UI.boardNeeds(null)]).toEqual([true, false, false, false]);
+    // the most recent breaks a tie
+    const tie = UI.boardRows(UI.boardView({ sessions: [{ id: "1", agents: [ag("2", "done", { answeredAt: 5 })] }, { id: "3", agents: [ag("4", "done", { answeredAt: 9 })] }] }));
+    expect(tie.map((r: any) => r.id)).toEqual(["3", "1"]);
+  });
+
+  test("the filter and the search: name, task, what it does now, error", () => {
+    const all = UI.boardRows(UI.boardView(answer)).flatMap((r: any) => r.agents);
+    const hits = (f: string, q: string) => all.filter((a: any) => UI.boardMatches(a, f, q)).map((a: any) => a.id);
+    expect(hits("all", "")).toHaveLength(8);
+    expect(hits("working", "")).toEqual(["32", "21", "20"]);
+    expect([hits("all", "SLEEP"), hits("all", "writing the"), hits("all", "todos"), hits("all", "said no"), hits("all", "n11"), hits("failed", "todo"), hits("all", "  ")]).toEqual([["20"], ["21"], ["32"], ["30"], ["11"], [], all.map((a: any) => a.id)]);
+    expect([UI.boardNowText({ now: { tool: "bash", arg: "ls" } }), UI.boardNowText({ now: { tool: "read" } }), UI.boardNowText({ now: { text: "w" } }), UI.boardNowText({ now: { thinking: true } }), UI.boardNowText({})]).toEqual(["bash ls", "read", "w", "", ""]);
+  });
+
+  test("the sub-tiles: the working ones that match, 6 (3 on a phone) and the selected one, all when unfolded or one more", () => {
+    const row = { agents: Array.from({ length: 10 }, (_, i) => ag(String(i + 1), i === 9 ? "done" : "working", { asked: i === 2 ? "special" : "" })) };
+    const ids = (r: any) => [r.tiles.map((a: any) => a.id), r.more, r.all, r.folds];
+    expect(ids(UI.boardTiles(row, {}))).toEqual([["1", "2", "3", "4", "5", "6"], 3, false, true]);
+    expect(ids(UI.boardTiles(row, { phone: true, selected: "8" }))).toEqual([["1", "2", "3", "8"], 5, false, true]);
+    expect(ids(UI.boardTiles(row, { unfolded: true }))).toEqual([["1", "2", "3", "4", "5", "6", "7", "8", "9"], 0, true, true]);
+    expect(ids(UI.boardTiles(row, { query: "special" }))).toEqual([["3"], 0, true, false]);
+    expect(ids(UI.boardTiles(row, { filter: "done" }))).toEqual([[], 0, true, false]);
+    // one more than the cap: all of them (a button for one would take its place)
+    expect(ids(UI.boardTiles({ agents: row.agents.slice(0, 7) }, {}))).toEqual([["1", "2", "3", "4", "5", "6", "7"], 0, true, false]);
+  });
+
+  test("the arrows: along a row and wrapping, up and down to the same column (or the row's last), the first when none", () => {
+    const grid = UI.boardGrid([{ agents: [{ id: "a" }, { id: "b" }, { id: "c" }] }, { agents: [] }, { agents: [{ id: "d" }] }, { agents: [{ id: "e" }, { id: "f" }] }]);
+    expect(grid).toEqual([["a", "b", "c"], ["d"], ["e", "f"]]);
+    const mv = (s: string | null, k: string) => UI.boardMove(grid, s, k);
+    expect([mv("a", "ArrowRight"), mv("c", "ArrowRight"), mv("f", "ArrowRight"), mv("d", "ArrowLeft"), mv("a", "ArrowLeft")]).toEqual(["b", "d", "f", "c", "a"]);
+    expect([mv("c", "ArrowDown"), mv("d", "ArrowDown"), mv("f", "ArrowUp"), mv("b", "ArrowUp"), mv("e", "ArrowDown")]).toEqual(["d", "e", "d", "b", "e"]);
+    expect([mv(null, "ArrowDown"), mv("gone", "ArrowLeft"), mv("a", "Enter"), UI.boardMove([], "a", "ArrowDown")]).toEqual(["a", "a", null, null]);
+  });
+
+  test("the bar's steps (5 %, at least one), Alt+B", () => {
+    expect(UI.boardBar({ failed: 1, working: 0, stopped: 0, done: 99, total: 100 })).toEqual([{ state: "failed", count: 1, w: 5 }, { state: "done", count: 99, w: 100 }]);
+    expect(UI.boardBar({ failed: 0, working: 1, stopped: 1, done: 2, total: 4 }).map((s: any) => s.w)).toEqual([25, 25, 50]);
+    expect(UI.boardBar({ total: 0 })).toEqual([]);
+    const k = (e: any, env = {}) => UI.boardShortcut({ code: "KeyB", altKey: true, ...e }, env);
+    expect([k({}), k({ shiftKey: true }), k({ ctrlKey: true }), k({ repeat: true }), k({ isComposing: true }), k({}, { altGraph: true }), k({}, { mac: true, typing: true }), k({}, { mac: true }), k({ code: "KeyN" }), k({ altKey: false })])
+      .toEqual([true, false, false, false, false, false, false, true, false, false]);
+    expect(UI.SHORTCUTS.find(([s]: any) => s === "keys.general")[1]).toContainEqual(["Alt B", "sb.keys"]);
+  });
+});
+
+describe("app.d/subagents-board.js", () => {
+  test("registrations: orders ending in 5 (track 3.8i), the overlay's occasions, both streams' sessions and open events", () => {
+    for (const hook of ["relocalize", "launcher", "sessionMenu"]) {
+      const h = hooks(frag, hook);
+      expect([hook, h.length, h.every((x) => x.order % 10 === 5)]).toEqual([hook, 1, true]);
+    }
+    expect(hooks(frag, "relocalize")[0].order).toBe(295);
+    expect(hooks(frag, "launcher")[0]).toMatchObject({ order: 85 });
+    expect(hooks(frag, "launcher")[0].fn).toContain('keys: "Alt B"');
+    expect(menuEntry(app, "sessionMenu", "subagents-board")).toContain("hidden: s.id !== current || !(window.PiaynLib.subagentList(lastState).length || window.PiaynLib.subagentParent(lastState))");
+    const ov = overlayRegs(app).find((o) => o.name === "subagents-board");
+    expect(ov).toMatchObject({ close: "() => closeBoard()", closeOn: { login: 85, hashchange: 45, "open:overlay": 45, "open:launcher": 55, "open:settings": 65, settings: 55 } });
+    expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["sessions", "onBoardActivity", "both", 135], ["open", "onBoardActivity", "both", 145]]);
+    const open = fnBody(app, "openBoard");
+    for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("subagents-board", () => closeBoard(true));', '$("app").inert = true;', "loadBoard();"]) expect([s, open.includes(s)]).toEqual([s, true]);
+    const close = fnBody(app, "closeBoard");
+    for (const s of ['backStack.close("subagents-board");', '$("app").inert = false;', "syncInert();", "clearTimeout(sb.timer);", "clearInterval(sb.tick);"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    // the subagents list links to it, from the pill's place
+    expect(publicSource("app.d/subagents.js")).toContain("all.onclick = () => { closeSubagents(true); openBoard(); };");
+  });
+
+  test("the fetch: one at a time, the timer 3 s while one works else 15 s; an event refetches soon; text only, no inline styles", () => {
+    const load = fnBody(app, "loadBoard");
+    expect(load).toContain('await api("/api/subagents/board")');
+    expect(load).toContain("if (sb.loading) { sb.again = true; return; }");
+    expect(load).toContain("sb.timer = setTimeout(loadBoard, working ? 3000 : 15000);");
+    expect(fnBody(app, "boardSoon")).toContain("sb.timer = setTimeout(loadBoard, 400);");
+    expect(fnBody(app, "boardDismiss")).toContain('api("/api/subagents/dismiss", { method: "POST", body: JSON.stringify({ parent: a.sid, name: a.name, at: a.answeredAt }) })');
+    expect(fnBody(app, "boardStop")).toContain("api(`/api/sessions/${a.id}/abort`, { method: \"POST\" })");
+    expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML|insertAdjacentHTML|fillMarkdown/);
+  });
+
+  test("the sb.* texts in every language (the same keys), CSS: state colors by data-*, the bar's 20 steps, one column on a phone, 44 px on touch", () => {
+    const keys = (loc: string) => Object.keys((globalThis as any).PiaynLocales[loc] ?? {}).filter((k) => k.startsWith("sb.") || k === "err.no_such_subagent" || k === "err.subagent_not_failed").sort();
+    const en = keys("en");
+    expect(en.length).toBeGreaterThan(40);
+    for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
+    for (const k of ["sb.title", "sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.failed", "sb.state.working", "sb.state.stopped", "sb.state.done", "sb.count.done", "sb.listLink"]) expect([k, en.includes(k)]).toEqual([k, true]);
+    const css = cssSource();
+    for (const w of [5, 50, 100]) expect(css).toContain(`.sb-seg[data-w="${w}"]{ flex-grow:${w}; }`);
+    expect(css).toContain('.sb-cell[data-state="failed"], .sb-mark[data-state="failed"], .sb-seg[data-state="failed"]{ background:var(--danger); }');
+    expect(css).toMatch(/@media \(max-width: 699px\)\{[^]*\.sb-body\{ display:flex; flex-direction:column;/);
+    expect(css).toMatch(/@media \(pointer: coarse\)\{\n  \.sb-cell\{ width:44px; height:44px; \}/);
+  });
+});

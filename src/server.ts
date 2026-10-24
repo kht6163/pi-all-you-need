@@ -57,6 +57,7 @@ import { registerShellRoutes } from "./features/shell.ts";
 import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
+import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
@@ -978,6 +979,7 @@ export async function serve(opts: ServeOptions) {
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
+  registerSubagentBoardRoutes({ route, json, log, agent }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;

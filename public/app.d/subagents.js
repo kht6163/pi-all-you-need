@@ -263,7 +263,13 @@ function buildSubagents() {
   head.append(title, close);
   const list = el("ul", "ln-list sa-rows");
   list.id = "sa-rows";
-  panel.append(head, list);
+  // (Stage 3.8i) every session's subagents: the board (public/app.d/subagents-board.js), from the pill's place
+  const all = el("button", "chip-btn sa-board-link");
+  all.id = "sa-board-link";
+  all.type = "button";
+  all.append(icon("sparkle"), el("span", "sa-board-text"));
+  all.onclick = () => { closeSubagents(true); openBoard(); };
+  panel.append(head, list, all);
   box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closeSubagents(true);
@@ -293,6 +299,7 @@ function labelSubagents() {
   $("sa-rows").setAttribute("aria-label", t(saTitleKey() === "sa.list" ? "sa.listLabel" : "team.listLabel"));
   $("sa-close").setAttribute("aria-label", t("sa.close"));
   $("sa-close").title = t("sa.close");
+  document.querySelector("#sa-board-link .sa-board-text").textContent = t("sb.listLink");
 }
 labelSubagents();
 function renderSubagents() {

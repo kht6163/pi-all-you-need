@@ -1,0 +1,133 @@
+"use strict";
+// The subagents board (Stage 3.8i, D152; after pi-pocket (MIT) web/subagents-board.js): the server's answer
+// (GET /api/subagents/board, src/features/subagents-board.ts) read safely, and the board's rows, counts, filter,
+// search, sub-tiles and arrow moves, without the DOM. The board itself: public/app.d/subagents-board.js.
+(function (root) {
+  const api = root.PiaynLib;
+  /** The states, most urgent first: the order of the bar, the pills, a row's squares and its summary. */
+  const BOARD_STATES = ["failed", "working", "stopped", "done"];
+  /** A row's sub-tiles before "Show N more": two rows of three on a wide screen, three in a phone's column. */
+  const BOARD_TILES = 6;
+  const BOARD_TILES_PHONE = 3;
+  const ID = /^\d{1,15}$/;
+  const str = (v) => (typeof v === "string" ? v : "");
+  const num = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+  function nowOf(n) {
+    if (!n || typeof n !== "object") return null;
+    if (typeof n.tool === "string" && n.tool) return { tool: n.tool, ...(typeof n.arg === "string" && n.arg ? { arg: n.arg } : {}) };
+    if (typeof n.text === "string" && n.text) return { text: n.text };
+    if (n.compacting === true) return { compacting: true };
+    if (n.thinking === true) return { thinking: true };
+    return null;
+  }
+  /**
+   * The server's answer, read safely: {sessions: [{id, title, archived, agents: [{name, id, state, asked, askedAt,
+   * answeredAt, error, dismissed, now}], older: {done, stopped, failed}}], now}. Anything malformed is left out.
+   */
+  function boardView(data) {
+    const sessions = [];
+    for (const s of data && Array.isArray(data.sessions) ? data.sessions : []) {
+      if (!s || !ID.test(String(s.id))) continue;
+      const agents = [];
+      for (const a of Array.isArray(s.agents) ? s.agents : []) {
+        if (!a || !ID.test(String(a.id)) || typeof a.name !== "string" || !BOARD_STATES.includes(a.state)) continue;
+        const now = a.state === "working" ? nowOf(a.now) : null;
+        agents.push({
+          name: a.name, id: String(a.id), sid: String(s.id), state: a.state, asked: str(a.asked), askedAt: num(a.askedAt), answeredAt: num(a.answeredAt),
+          error: a.state === "failed" ? str(a.error) : "", dismissed: a.state === "failed" && a.dismissed === true, ...(now ? { now } : {}),
+        });
+      }
+      const o = s.older || {};
+      sessions.push({ id: String(s.id), title: str(s.title), archived: s.archived === true, agents, older: { done: num(o.done), stopped: num(o.stopped), failed: num(o.failed) } });
+    }
+    return { sessions, now: num(data && data.now) };
+  }
+  /** Whether a subagent needs you: it failed and nobody dismissed it (piayn has no approvals, D152). */
+  function boardNeeds(a) { return !!a && a.state === "failed" && !a.dismissed; }
+  /** What it does now in plain words for the search and a line: the call and its argument, or the words it writes. */
+  function boardNowText(a) {
+    const n = a && a.now;
+    if (!n) return "";
+    if (n.tool) return n.arg ? `${n.tool} ${n.arg}` : n.tool;
+    return n.text || "";
+  }
+  /** Whether a subagent passes the filter ("all" or a state) and the search (its name, task, what it does now, error). */
+  function boardMatches(a, filter, query) {
+    if (filter && filter !== "all" && a.state !== filter) return false;
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return true;
+    return `${a.name}\n${a.asked}\n${boardNowText(a)}\n${a.error}`.toLowerCase().includes(q);
+  }
+  const lastAt = (a) => Math.max(a.answeredAt || 0, a.askedAt || 0);
+  /**
+   * One row per session: those with a subagent that needs you first, then the most at work, then the most recent; in
+   * a row the squares by state (most urgent first), the newest first within a state. Each row: {id, title, archived,
+   * agents, counts (per state, the older finished ones the server left out included), older (their total), needs}.
+   */
+  function boardRows(view) {
+    const rows = (view && view.sessions ? view.sessions : []).filter((s) => s.agents.length).map((s) => {
+      const agents = [...s.agents].sort((a, b) => BOARD_STATES.indexOf(a.state) - BOARD_STATES.indexOf(b.state) || lastAt(b) - lastAt(a) || Number(b.id) - Number(a.id));
+      const counts = Object.fromEntries(BOARD_STATES.map((k) => [k, agents.filter((a) => a.state === k).length + (s.older[k] || 0)]));
+      const older = (s.older.done || 0) + (s.older.stopped || 0) + (s.older.failed || 0);
+      return { id: s.id, title: s.title, archived: s.archived, agents, counts, older, needs: agents.some(boardNeeds), recent: Math.max(0, ...agents.map(lastAt)) };
+    });
+    return rows.sort((a, b) => Number(b.needs) - Number(a.needs) || b.counts.working - a.counts.working || b.recent - a.recent || Number(b.id) - Number(a.id));
+  }
+  /** Every state's count over the rows, and the total. */
+  function boardCounts(rows) {
+    const c = Object.fromEntries(BOARD_STATES.map((k) => [k, 0]));
+    for (const r of rows || []) for (const k of BOARD_STATES) c[k] += r.counts[k] || 0;
+    return { ...c, total: BOARD_STATES.reduce((n, k) => n + c[k], 0) };
+  }
+  /** What needs you, in the rows' order. */
+  function boardNeedsList(rows) { return (rows || []).flatMap((r) => r.agents.filter(boardNeeds)); }
+  /**
+   * A row's sub-tiles: its working subagents that pass the filter and search, the first `cap` (BOARD_TILES or, on a
+   * phone, BOARD_TILES_PHONE) and the selected one wherever it is, or all of them when unfolded or when only one more
+   * would be left out. {tiles, more: how many are left out, all: whether every one shows (the button then folds)}.
+   */
+  function boardTiles(row, opts = {}) {
+    const cap = opts.phone ? BOARD_TILES_PHONE : BOARD_TILES;
+    const active = row.agents.filter((a) => a.state === "working" && boardMatches(a, opts.filter, opts.query));
+    const all = !!opts.unfolded || active.length <= cap + 1;
+    const tiles = all ? active : active.filter((a, i) => i < cap || a.id === opts.selected);
+    return { tiles, more: active.length - tiles.length, all, folds: active.length > cap + 1 };
+  }
+  /** The squares' ids, row by row (the arrows move on this grid). */
+  function boardGrid(rows) { return (rows || []).map((r) => r.agents.map((a) => a.id)).filter((ids) => ids.length); }
+  /**
+   * The square an arrow key moves to from `selected` on the grid: left/right along a row, wrapping to the row before or
+   * after; up/down to the same column of the row above or below (or its last square). The first square when nothing is
+   * selected (or the selected one is gone); null for another key or an empty grid.
+   */
+  function boardMove(grid, selected, key) {
+    if (!grid || !grid.length || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) return null;
+    let row = grid.findIndex((ids) => ids.includes(selected));
+    if (row < 0) return grid[0][0];
+    let col = grid[row].indexOf(selected);
+    if (key === "ArrowRight") { if (col < grid[row].length - 1) col++; else if (row < grid.length - 1) { row++; col = 0; } }
+    else if (key === "ArrowLeft") { if (col > 0) col--; else if (row > 0) { row--; col = grid[row].length - 1; } }
+    else if (key === "ArrowDown") { if (row < grid.length - 1) { row++; col = Math.min(col, grid[row].length - 1); } }
+    else if (row > 0) { row--; col = Math.min(col, grid[row].length - 1); }
+    return grid[row][col];
+  }
+  /** The state bar's segments: each state with a count, its width in 5 % steps (at least one step), for data-w. */
+  function boardBar(counts) {
+    const total = counts.total || 0;
+    if (!total) return [];
+    return BOARD_STATES.filter((k) => counts[k] > 0).map((k) => ({ state: k, count: counts[k], w: Math.max(5, Math.round((counts[k] / total) * 20) * 5) }));
+  }
+  /**
+   * Is this keydown Alt+B (the board)? By e.code, so the layout and the Alt/Option character do not matter; not with
+   * AltGr, Ctrl, ⌘ or Shift, not on auto-repeat or during IME composition, and on a Mac not while typing (Option+B types
+   * a character there). env: { mac, typing, altGraph } as for shortcutAction (lib.d/files.js filesShortcut's rule).
+   */
+  function boardShortcut(e, env = {}) {
+    if (!e || e.repeat || e.isComposing || e.keyCode === 229) return false;
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || env.altGraph || (env.mac && env.typing)) return false;
+    return String(e.code || "") === "KeyB";
+  }
+  api.registerShortcut("keys.general", "Alt B", "sb.keys");
+  api.registerErrors({ no_such_subagent: "err.no_such_subagent", subagent_not_failed: "err.subagent_not_failed" });
+  Object.assign(api, { BOARD_STATES, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
+})(typeof window !== "undefined" ? window : globalThis);

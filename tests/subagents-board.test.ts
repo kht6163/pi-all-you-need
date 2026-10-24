@@ -1,0 +1,176 @@
+// The subagents board's server side (Stage 3.8i, D152, src/features/subagents-board.ts): one answer with every
+// session's subagents — several parents, the states (working from the activity, failed, stopped, done), the finished cap
+// (24 newest, older counted), the archived rule (only while one works there), a team member and a deleted child left
+// out, masking and cuts; the parent scan and a session that starts working after it; what a working child does now
+// (boardNow over pi.live shapes, and a real pi.live doc); a dismissed failure (durable in the parent's record, a newer
+// failure needs someone again, refusals). In-process agent; links and records are written into the docs directly
+// (src/subagents.ts makes them through the tool, tests/subagents.test.ts). Run:
+//   bun test tests/subagents-board.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { LiveDoc } from "@earendil-works/pi-durable";
+import { argLine, BOARD_FINISHED, boardNow, dismissFailure, registerSubagentBoardRoutes, subagentsBoard } from "../src/features/subagents-board.ts";
+import { SubagentsDoc } from "../src/subagents.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-board-");
+const SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+
+describe("boardNow and argLine (pi.live shapes)", () => {
+  const none = async () => undefined;
+  test("a nested call first, then the round's running (or first pending) call with its arguments, a streamed answer, a compaction, thinking, idle", async () => {
+    expect([argLine({ command: "ls -la" }), argLine({ path: "/a/b.ts", content: "x" }), argLine({ x: 1, y: "first" }), argLine(null), argLine(["a"]), argLine({ n: 2 })]).toEqual(["ls -la", "/a/b.ts", "first", "", "", ""]);
+    expect(await boardNow(undefined, none)).toBeUndefined();
+    expect(await boardNow({}, none)).toBeUndefined(); // not running
+    const asked: string[] = [];
+    const find = async (id: string) => { asked.push(id); return id === "c2" ? { command: `echo ${SECRET}` } : undefined; };
+    expect(await boardNow({ run: { taskId: 1 }, tools: [{ callId: "c1", name: "read", status: "done" }, { callId: "c2", name: "bash", status: "running" }] }, find)).toEqual({ tool: "bash", arg: "echo [REDACTED]" });
+    expect(asked).toEqual(["c2"]);
+    expect(await boardNow({ run: { taskId: 1 }, tools: [{ callId: "c3", name: "edit", status: "pending" }] }, find)).toEqual({ tool: "edit" });
+    expect(await boardNow({ run: { taskId: 1 }, tools: [{ callId: "c1", name: "codemode", status: "running" }], nestedTools: [{ name: "read", status: "done", arguments: { path: "a" } }, { name: "grep", status: "running", arguments: { pattern: "TODO" } }] }, find)).toEqual({ tool: "grep", arg: "TODO" });
+    // a failing lookup: the call without its argument
+    expect(await boardNow({ run: { taskId: 1 }, tools: [{ callId: "c9", name: "bash", status: "running" }] }, async () => { throw new Error("x"); })).toEqual({ tool: "bash" });
+    const long = `${"word ".repeat(60)}key ${SECRET} end`;
+    const text = await boardNow({ run: { taskId: 1 }, generation: { attempt: 0, message: { content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: long }] } } }, none) as { text: string };
+    expect([text.text.startsWith("…"), text.text.endsWith("key [REDACTED] end"), text.text.length <= 121, text.text.includes("ghp_")]).toEqual([true, true, true, false]);
+    expect(await boardNow({ run: { taskId: 1 }, generation: { attempt: 0, message: { content: [{ type: "text", text: "short\n answer" }] } } }, none)).toEqual({ text: "short answer" });
+    expect(await boardNow({ run: { taskId: 1 }, generation: { attempt: 0, message: { content: [{ type: "toolCall", name: "write", arguments: { path: "out.md" } }] } } }, none)).toEqual({ tool: "write", arg: "out.md" });
+    expect(await boardNow({ run: { taskId: 1 }, generation: { attempt: 0, message: { content: [{ type: "thinking", thinking: "x" }] } } }, none)).toEqual({ thinking: true });
+    expect(await boardNow({ run: { taskId: 1 } }, none)).toEqual({ thinking: true });
+    expect(await boardNow({ compactions: [{ taskId: 4 }] }, none)).toEqual({ compacting: true });
+  });
+});
+
+describe("the board over several parents (in-process agent)", () => {
+  let A: typeof import("../src/agent.ts"), agent: any;
+  const dir = join(tmp, "ws");
+  const ids: Record<string, string> = {};
+  const busy = new Set<string>();
+  const isBusy = (id: string) => busy.has(id);
+  /** A child of `parent` named `name` with its record (status, times): its meta links it, the parent's doc keeps it. */
+  async function child(parent: any, name: string, rec: Record<string, unknown>, kind = "subagent") {
+    const c: any = await A.createSession(agent, dir);
+    await c.commit(async (tx: any) => { const m = await tx.doc(A.SessionMeta, c.id); m.parent = { sessionId: String(parent.id), kind, name }; m.title = name; }, A.context);
+    if (kind === "subagent") await parent.commit(async (tx: any) => { (await tx.doc(SubagentsDoc, parent.id)).agents[name] = { sessionId: String(c.id), reported: [], spawnedAt: Date.now(), ...rec }; }, A.context);
+    ids[name] = String(c.id);
+    return c;
+  }
+  beforeAll(async () => {
+    mkdirSync(dir, { recursive: true });
+    A = await import("../src/agent.ts");
+    agent = await A.openAgent({ stub: true, dbPath: join(tmp, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {}, subagents: true });
+    const mk = async (key: string, title: string) => { const s: any = await A.createSession(agent, dir); await A.renameSession(s, title); ids[key] = String(s.id); return s; };
+    const p1 = await mk("p1", "First parent"), p2 = await mk("p2", "Many done"), p3 = await mk("p3", "Archived idle"), p4 = await mk("p4", "Archived working");
+    await mk("lone", "No subagents");
+    const p6 = await mk("p6", "Quiet");
+    await child(p6, "quiet-one", { askedAt: 5000, answeredAt: 5001, status: "answered" });
+    // p1: one of each state, a deleted child, a team member (not a subagent), masked texts
+    await child(p1, "worker", { asked: `do it ${SECRET}`, askedAt: 1000 });
+    await child(p1, "broke", { asked: "x", askedAt: 900, answeredAt: 950, status: "failed", error: `token ${SECRET} refused` });
+    await child(p1, "halted", { askedAt: 800, answeredAt: 850, status: "stopped" });
+    await child(p1, "fine", { asked: "y".repeat(500), askedAt: 700, answeredAt: 750, status: "answered" });
+    await child(p1, "gone", { askedAt: 600, answeredAt: 650, status: "answered", deletedAt: 660 });
+    await child(p1, "mate", {}, "team");
+    busy.add(ids.worker);
+    // p2: 30 answered, 1 failed nobody dismissed, older than all of them
+    for (let i = 0; i < 30; i++) await child(p2, `done-${i}`, { askedAt: 2000 + i, answeredAt: 2100 + i, status: "answered" });
+    await child(p2, "old-fail", { askedAt: 10, answeredAt: 20, status: "failed", error: "e" });
+    await child(p3, "idle-one", { askedAt: 5, answeredAt: 6, status: "answered" });
+    await child(p4, "busy-one", { askedAt: 7 });
+    busy.add(ids["busy-one"]);
+    await A.archiveSession(p3, true); await A.archiveSession(p4, true);
+  });
+  afterAll(async () => { await agent?.harness.close(A.context).catch(() => {}); });
+
+  const board = (parents = ["p1", "p2", "p3", "p4", "lone"].map((k) => ids[k])) => subagentsBoard(agent, parents, isBusy, () => 42);
+  const session = (b: any, key: string) => b.sessions.find((s: any) => s.id === ids[key]);
+
+  test("parents with their children's states; deleted children, team members, sessions without subagents and an idle archived parent left out", async () => {
+    const b = await board();
+    expect([b.finishedCap, b.now]).toEqual([BOARD_FINISHED, 42]);
+    expect(b.sessions.map((s: any) => s.id).sort()).toEqual([ids.p1, ids.p2, ids.p4].sort());
+    const s1 = session(b, "p1");
+    expect([s1.title, s1.archived, s1.older]).toEqual(["First parent", false, { done: 0, stopped: 0, failed: 0 }]);
+    expect(s1.agents.map((a: any) => [a.name, a.id, a.state])).toEqual([["worker", ids.worker, "working"], ["broke", ids.broke, "failed"], ["halted", ids.halted, "stopped"], ["fine", ids.fine, "done"]]);
+    const by = Object.fromEntries(s1.agents.map((a: any) => [a.name, a]));
+    // masked, then cut; error only for a failure; times kept
+    expect([by.worker.asked, by.broke.error, by.fine.asked.length, by.broke.answeredAt, by.halted.error]).toEqual(["do it [REDACTED]", "token [REDACTED] refused", 200, 950, undefined]);
+    expect(JSON.stringify(b)).not.toContain("ghp_");
+    // the archived parent shows while its child works, with it marked archived
+    expect([session(b, "p4").archived, session(b, "p4").agents.map((a: any) => a.state)]).toEqual([true, ["working"]]);
+    // all three are urgent (work, or p2's failure nobody dismissed): the most recent first
+    expect(b.sessions.map((s: any) => s.id)).toEqual([ids.p2, ids.p1, ids.p4]);
+  });
+
+  test("a session keeps its 24 newest finished children, the older ones counted; a failure nobody dismissed always shows", async () => {
+    const s2 = session(await board(), "p2");
+    const names = s2.agents.map((a: any) => a.name);
+    expect([names.length, s2.older, names.includes("old-fail"), names.includes("done-29"), names.includes("done-5"), names.includes("done-6")]).toEqual([25, { done: 6, stopped: 0, failed: 0 }, true, true, false, true]);
+    // stopping the work: the archived parent leaves the board
+    busy.delete(ids["busy-one"]);
+    try { expect(session(await board(), "p4")).toBeUndefined(); } finally { busy.add(ids["busy-one"]); }
+    // an urgent session (p4: work, long ago) before a quiet one (p6: one answer, the newest of all)
+    expect((await board([ids.p6, ids.p4])).sessions.map((s: any) => s.id)).toEqual([ids.p4, ids.p6]);
+  });
+
+  test("a dismissed failure: durable in the parent's record, finished (capped) from then on; a newer failure needs someone again; refusals", async () => {
+    expect(await dismissFailure(agent, ids.p1, "broke", 949)).toBe("newer"); // not the failure shown
+    expect(await dismissFailure(agent, ids.p1, "fine", 750)).toBe("not_failed");
+    expect([await dismissFailure(agent, ids.p1, "nobody", 1), await dismissFailure(agent, ids.p1, "gone", 650), await dismissFailure(agent, "999999", "broke", 950)]).toEqual(["missing", "missing", "missing"]);
+    expect(await dismissFailure(agent, ids.p1, "broke", 950)).toBe("ok");
+    const doc: any = await agent.harness.snapshot(SubagentsDoc, Number(ids.p1), A.context);
+    expect(doc.agents.broke.dismissed).toBe(950);
+    let a = session(await board(), "p1").agents.find((x: any) => x.name === "broke");
+    expect([a.state, a.dismissed]).toEqual(["failed", true]);
+    // it failed again (another answeredAt): needs someone again
+    const p1 = await agent.harness.conversation(Number(ids.p1), A.context);
+    await p1.commit(async (tx: any) => { (await tx.doc(SubagentsDoc, p1.id)).agents.broke.answeredAt = 990; }, A.context);
+    a = session(await board(), "p1").agents.find((x: any) => x.name === "broke");
+    expect([a.state, a.dismissed]).toEqual(["failed", undefined]);
+    expect(await dismissFailure(agent, ids.p1, "broke", 950)).toBe("newer");
+  });
+
+  test("what a working child does now: from its pi.live doc (the call and its argument from the entries)", async () => {
+    const w = await agent.harness.conversation(Number(ids.worker), A.context);
+    await w.commit(async (tx: any) => { const l = await tx.doc(LiveDoc, w.id); l.run = { taskId: 77, inputs: [] }; l.generation = { attempt: 0, message: { role: "assistant", content: [{ type: "text", text: "Writing the summary now" }] } }; }, A.context);
+    try {
+      expect(session(await board(), "p1").agents[0].now).toEqual({ text: "Writing the summary now" });
+    } finally {
+      await w.commit(async (tx: any) => { const l = await tx.doc(LiveDoc, w.id); delete l.run; delete l.generation; }, A.context);
+    }
+    // no run: nothing said (it may just have finished)
+    expect(session(await board(), "p1").agents[0].now).toBeUndefined();
+  });
+
+  test("the routes: the scan finds the parents; a session that starts working after it is looked at; dismiss refusals", async () => {
+    const routes = new Map<string, (c: any) => Promise<Response>>();
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+    const logs: string[] = [];
+    registerSubagentBoardRoutes({ route: (p: any, _o: any, h: any) => { routes.set(String(p), h); }, json, log: (...a: unknown[]) => logs.push(a.join(" ")), agent } as any);
+    const get = async () => (await (await routes.get("/api/subagents/board")!({ req: new Request("http://x/api/subagents/board") })).json()) as any;
+    // the activity: the server's own (agent.activity), driven by a made-up task graph
+    agent.activity.update({ tasks: { 1: { conversationId: Number(ids["busy-one"]) } } });
+    const b = await get();
+    expect(b.sessions.map((s: any) => s.id).sort()).toEqual([ids.p1, ids.p2, ids.p4, ids.p6].sort());
+    // a new parent after the scan: its child starts working, the parent shows on the next answer
+    const p5: any = await A.createSession(agent, dir);
+    await child(p5, "late", { askedAt: 3 });
+    agent.activity.update({ tasks: { 1: { conversationId: Number(ids["busy-one"]) }, 2: { conversationId: Number(ids.late) } } });
+    // (the activity's push is coalesced, PUSH_DELAY_MS 100, and the new session is read then: polled)
+    let seen: any;
+    for (let i = 0; i < 100 && !seen; i++) { seen = (await get()).sessions.find((s: any) => s.id === String(p5.id)); if (!seen) await new Promise((r) => setTimeout(r, 20)); }
+    expect(seen.agents.map((a: any) => [a.name, a.state])).toEqual([["late", "working"]]);
+    const post = (body: unknown) => routes.get("/api/subagents/dismiss")!({ req: new Request("http://x/api/subagents/dismiss", { method: "POST" }), smallJson: async () => ({ body }) });
+    expect((await post({ parent: "x", name: "broke", at: 1 })).status).toBe(400);
+    expect((await post({ parent: ids.p1, name: "Bad Name", at: 1 })).status).toBe(400);
+    expect((await post({ parent: ids.p1, name: "nobody", at: 1 })).status).toBe(404);
+    expect((await post({ parent: ids.p1, name: "fine", at: 750 })).status).toBe(409);
+    expect(await (await post({ parent: ids.p1, name: "broke", at: 950 })).json()).toEqual({ dismissed: false, newer: true });
+    expect(await (await post({ parent: ids.p1, name: "broke", at: 990 })).json()).toEqual({ dismissed: true });
+    expect(logs.some((l) => l.includes("broke's failure dismissed"))).toBe(true);
+    expect((await routes.get("/api/subagents/board")!({ req: new Request("http://x/api/subagents/board", { method: "POST" }) })).status).toBe(405);
+    agent.activity.update({ tasks: {} });
+  });
+});

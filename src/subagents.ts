@@ -66,12 +66,14 @@ export type PendingReport = { name: string; sessionId: string; status: ReportSta
  * One child as its parent keeps it. `reported`: the child's answer entries already reported (a rerun reports none twice).
  * `model` (Stage 3.4s): the "provider/modelId" the spawn chose when it was not the parent's own (absent: started on the
  * parent's model), which `message` checks against the owner's list again. `toolset` (Stage 3.4v): "read-only" when the
- * spawn made it so (the child's meta holds the rule; this is for the list action).
+ * spawn made it so (the child's meta holds the rule; this is for the list action). `dismissed` (Stage 3.8i, D152): the
+ * answeredAt of the failure someone dismissed on the subagents board (src/features/subagents-board.ts); a newer failure
+ * has another answeredAt, so it needs someone again.
  */
 export type ChildRecord = {
   sessionId: string; reported: number[]; spawnedAt: number;
   asked?: string; askedAt?: number; answeredAt?: number; status?: ReportStatus; error?: string; deletedAt?: number;
-  model?: string; toolset?: "read-only";
+  model?: string; toolset?: "read-only"; dismissed?: number;
 };
 /** The parent's subagents: its children by name, the reports that wait, the batch on its way, the courier. */
 export type SubagentsState = {
