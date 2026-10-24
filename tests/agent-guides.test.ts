@@ -5,7 +5,7 @@
 // tests/subagents*.test.ts. Run: bun test tests/agent-guides.test.ts
 import { describe, expect, test } from "bun:test";
 import { createSubagents, MAX_CHILDREN, SPAWNED, SUBAGENT_GUIDE } from "../src/subagents.ts";
-import { createTeams, MAX_MEMBERS, MAX_RELAYED, TEAM_GUIDE } from "../src/teams.ts";
+import { createTeams, MAX_RELAYED, TEAM_GUIDE } from "../src/teams.ts";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 const base: any = { meta: {}, projectOf: () => "", log: () => {}, levels: LEVELS, clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true, removeTools: () => [] };
@@ -62,12 +62,14 @@ describe("agent guides (D148)", () => {
       "do not poll and do not acknowledge",
       "A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.",
       "start (lead only: name, message; model optional, only one the user allows; thinking optional, never higher than the lead's; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one))",
-      `At most ${MAX_MEMBERS} members; after ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
+      `After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
       "If a call fails, do not work around it: tell the user.",
       // (Stage 3.8f, D149: a member may start in another folder of the lead's checkout)
       "A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript",
     ]) expect(TEAM_GUIDE).toContain(s);
     expect(TEAM_GUIDE).not.toContain("same project and folder as the lead's");
+    // (Stage 3.8g, D150: no cap on members; the relay count stays)
+    expect(TEAM_GUIDE).not.toContain("At most");
     expect(TEAM_GUIDE).not.toContain("first listed");
     expect(createTeams(base).tool.description).toBe(TEAM_GUIDE);
   });

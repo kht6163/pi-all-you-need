@@ -43,9 +43,11 @@ registerExtension(TEAMS_EXTENSION, { order: 42, default: false });
 
 /** The tool's name. */
 export const TEAM_TOOL = "team";
-/** Live (not deleted) members a lead may have at once. */
-export const MAX_MEMBERS = 8;
-/** Messages (and starts) a team sends without a person writing in one of its sessions, before it is paused. */
+/**
+ * Messages (and starts) a team sends without a person writing in one of its sessions, before it is paused. There is no
+ * cap on members (Stage 3.8g, D150, after pi-pocket f36d9af): this count is what bounds a team that runs on its own (at
+ * most this many starts, and messages, between two words of the user).
+ */
 export const MAX_RELAYED = 20;
 /** Longest team message (characters). */
 export const MAX_TEAM_MESSAGE = 20_000;
@@ -141,7 +143,7 @@ export function memberFolder(o: { asked: unknown; leadCwd: string | undefined; w
 }
 
 // (Stage 3.8e, D148, after pi-pocket e806009: when to start a member, when not, the first message)
-export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer; for a short helper whose report you want back, use a subagent if you have that tool. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, and what to send back to whom: answer first, then evidence. Nothing comes back by itself: a member, or the lead, answers only by sending a message with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, never higher than the lead's; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list. At most ${MAX_MEMBERS} members; after ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer; for a short helper whose report you want back, use a subagent if you have that tool. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, and what to send back to whom: answer first, then evidence. Nothing comes back by itself: a member, or the lead, answers only by sending a message with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, never higher than the lead's; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list. After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 
 export type TeamDeps = {
   /** agent.ts SessionMeta (the doc token). */
@@ -241,11 +243,16 @@ export function createTeams(deps: TeamDeps) {
       if (action === "list") {
         const lines: string[] = [];
         if (link) lines.push(`${LEAD} (session ${leadId}): ${(await busy(leadId)) ? "working" : "idle"}`);
+        // the live members one line each; the deleted ones (no cap on members since Stage 3.8g: a long-lived team keeps
+        // many records) only counted, so the answer stays as long as the team that is there
+        let gone = 0;
         for (const [name, rec] of Object.entries(doc.members)) {
           const live = await isLive(rec);
-          lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: !live, busy: live && await busy(rec.sessionId) })}${rec.sessionId === callerId ? " (you)" : ""}`);
+          if (!live) { gone++; continue; }
+          lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: false, busy: await busy(rec.sessionId) })}${rec.sessionId === callerId ? " (you)" : ""}`);
         }
-        if (!lines.length) return reply("No team yet: start a member.");
+        if (!lines.length && !gone) return reply("No team yet: start a member.");
+        if (gone) lines.push(`Deleted members: ${gone} (their names can be used again).`);
         lines.push(`Messages without the user: ${Math.min(doc.relay?.sent ?? 0, MAX_RELAYED)} of ${MAX_RELAYED}.`);
         return reply(lines.join("\n"));
       }
@@ -305,17 +312,11 @@ export function createTeams(deps: TeamDeps) {
       const leadOwn = typeof lead?.instructions === "string" && lead.instructions.trim() ? lead.instructions : "";
       const now = Date.now();
       const made: { id?: string; why?: string } = await api.commit(async (tx: any) => {
-        // reads first: the record, and the members' meta for the cap (another call may have started one meanwhile)
+        // reads first: the record, and the meta of a member of that name (another call may have started one meanwhile).
+        // No count of members (Stage 3.8g, D150): the relay count below bounds starts without the user
         const state: TeamState = await tx.doc(TeamDoc, api.conversationId);
-        let n = 0, taken = false;
-        for (const [k, r] of Object.entries(state.members)) {
-          const m = await tx.doc(deps.meta, Number(r.sessionId));
-          const live = alive(m) && !r.deletedAt;
-          if (live) n++;
-          if (k === name && live) taken = true;
-        }
-        if (taken) return { why: `${name} is in the team already; send to it.` };
-        if (n >= MAX_MEMBERS) return { why: `The team has ${MAX_MEMBERS} members already, the most at once.` };
+        const prev = own(state.members, name) as TeamMember | undefined;
+        if (prev && !prev.deletedAt && alive(await tx.doc(deps.meta, Number(prev.sessionId)))) return { why: `${name} is in the team already; send to it.` };
         if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { why: paused };
         const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
         const cid = String(created.id);

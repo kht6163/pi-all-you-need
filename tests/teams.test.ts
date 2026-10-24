@@ -4,7 +4,7 @@
 //   worktree, its instructions = the member's then the lead's), the card in the lead, the state of both sides, the first
 //   message (a team message: its own entry kind, fenced, followUp) sent from the lead's tool call itself.
 // - send: lead -> member, member -> lead, member -> member; steer; nothing comes back by itself; one message per call.
-// - refusals: a member's start, a subagent's call, names (lead, taken, bad), the cap of 8, to itself, unknown members.
+// - refusals: a member's start, a subagent's call, names (lead, taken, bad), to itself, unknown members.
 // - relay: 20 messages without a person pause the team (one STUB_CALLS answer of 21 sends); a person's message to any team
 //   session and POST /team {action: "resume"} set it back; a webhook's post into a team session (a server-made message,
 //   as a scheduled one) does not; nor does a message PiP sends into a team session (D102: PiP is an agent, not the person).
@@ -30,7 +30,7 @@ import { bwrapAvailable } from "../src/sandbox.ts";
 import { join } from "node:path";
 import { clipItems, MAX_TOOL_OUTPUT, searchText } from "../src/agent.ts";
 import { transcriptMarkdown } from "../src/export.ts";
-import { createTeams, LEAD, MAX_MEMBERS, MAX_RELAYED, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, TeamDoc, teamMessageBody, teamMessageText } from "../src/teams.ts";
+import { createTeams, LEAD, MAX_RELAYED, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, TeamDoc, teamMessageBody, teamMessageText } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -118,7 +118,7 @@ describe("the pure parts", () => {
     expect(teamMessageText({ from: LEAD, fromId: "3", message: "m" })).toStartWith("Message from the lead of your agent team (session 3),");
     expect(teamMessageBody("plain")).toBe("plain");
     expect(memberInstructions("rev")).toStartWith(`You are "rev", a member of an agent team led by another session ("lead").`);
-    expect([MAX_MEMBERS, MAX_RELAYED]).toEqual([8, 20]);
+    expect(MAX_RELAYED).toBe(20);
     // the tool's own checks before anything is read or sent (a direct call with a fake api): the message cap, a subagent
     const tool = createTeams({ meta: "META", projectOf: () => "p", log() {}, levels: ["off"], clampThinking: (_r, l) => l, send: async () => { throw new Error("not sent"); }, enabled: () => true }).tool;
     const api = (meta: any) => ({ conversationId: 3, taskId: 1, snapshot: async (doc: unknown) => (doc === "META" ? meta : undefined) });
@@ -316,22 +316,29 @@ describe("over HTTP (stub server)", () => {
     expect((await state(lead)).team.relay.sent).toBe(0);
   }, 60_000);
 
-  test("the cap of 8 live members; a deleted member frees its place and its name", async () => {
+  test("no cap on members (Stage 3.8g, D150): 12 in one answer; the list counts the deleted; a name is used again; the relay count still bounds starts", async () => {
     const lead = await newSession();
-    const starts = Array.from({ length: 9 }, (_, i) => ["team", { action: "start", name: `cap-${i}`, message: "hi" }]);
+    const starts = Array.from({ length: 12 }, (_, i) => ["team", { action: "start", name: `many-${i}`, message: "hi" }]);
     const before = tools(await state(lead)).length;
     await send(lead, `STUB_CALLS:${JSON.stringify(starts)}`);
-    const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 9 && t.every(done) && t; }, 30_000);
-    expect(all.slice(0, 8).every((x: any) => String(x.output).startsWith("Started cap-"))).toBe(true);
-    expect(all[8].output).toBe("The team has 8 members already, the most at once.");
+    const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 12 && t.every(done) && t; }, 30_000);
+    expect(all.map((x: any) => [String(x.output).startsWith("Started many-"), failed(x)])).toEqual(Array(12).fill([true, false]));
+    expect((await until(lead, (s) => s.team?.members?.length === 12 && s)).team.relay.sent).toBe(12);
     const first = sidOf(all[0]);
     expect((await c.post(`/api/sessions/${first}/delete`, {})).status).toBe(200);
-    const st = await until(lead, (s) => s.team?.members?.find((m: any) => m.name === "cap-0")?.status === "deleted" && s);
-    expect(st.team.members.length).toBe(8);
-    await start(lead, "cap-0", "again");
-    await start(lead, "cap-9", "and one more").catch(() => undefined); // (refused: 8 live again)
-    const t = tools(await state(lead)).at(-1);
-    expect(t.output).toBe("The team has 8 members already, the most at once.");
+    await until(lead, (s) => s.team?.members?.find((m: any) => m.name === "many-0")?.status === "deleted");
+    // the list: the live members one line each, the deleted one only counted (a person's message: the count is 0)
+    const l = String((await call(lead, { action: "list" })).output).split("\n");
+    expect([l.length, l.filter((x) => x.startsWith("many-")).length, l.some((x) => x.startsWith("many-0 ")), l.at(-2), l.at(-1)]).toEqual([13, 11, false, "Deleted members: 1 (their names can be used again).", "Messages without the user: 0 of 20."]);
+    // its name again; then, in one answer (the count back to 0 first), 20 sends spread over the members and a start: the
+    // start is paused
+    await start(lead, "many-0", "again");
+    const more = [...Array.from({ length: 20 }, (_, i) => ["team", { action: "send", to: `many-${1 + (i % 11)}`, message: `m${i}` }]), ["team", { action: "start", name: "many-x", message: "hi" }]];
+    const at = tools(await state(lead)).length;
+    await send(lead, `STUB_CALLS:${JSON.stringify(more)}`);
+    const t = await until(lead, (s) => { const x = tools(s).slice(at); return !s.busy && x.length === 21 && x.every(done) && x; }, 30_000);
+    expect([t.slice(0, 20).every((x: any) => !failed(x)), t[20].output, failed(t[20])]).toEqual([true, "The team sent 20 messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue). Do not work around it: tell the user.", true]);
+    expect((await state(lead)).team.members.filter((m: any) => m.status !== "deleted").length).toBe(12);
   }, 60_000);
 
   test("tools: a member has team and no subagent; a subagent has neither; a subagent's own call is refused", async () => {
