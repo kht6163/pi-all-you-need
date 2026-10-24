@@ -1767,6 +1767,36 @@
     "note.schedule_failed": "定时消息未能发送。",
     "note.schedule_queue_full": "定时消息未能发送：队列已满。",
 
+    // ---- session-tags
+    // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter
+    "ext.session-tags.title": "会话标签",
+    "ext.session-tags.desc": "会话上的标签:在列表的行上显示为标签块,搜索框旁的筛选只显示带有所有所选标签的会话,搜索和启动器也能按标签找到会话。在会话的 ⋯ 菜单或启动器中编辑。关闭后不显示任何内容(标签仍保存着)。",
+    "tags.menu": "编辑标签",
+    "tags.launcher": "编辑此会话的标签",
+    "tags.title": "“{title}”的标签",
+    "tags.lead": "标签是用来查找和筛选会话的标记:小写,每个最多 {chars} 个字符(字母、数字和 - _ . / + :),每个会话最多 {max} 个。移除的标签在保存时去掉。",
+    "tags.label": "添加标签",
+    "tags.placeholder": "例如 bug ui(用空格或逗号分隔)",
+    "tags.save": "保存",
+    "tags.empty": "还没有标签。",
+    "tags.remove": "移除",
+    "tags.removeOne": "移除标签 {tag}",
+    "tags.bad": "“{name}”不能作为标签:只能是以字母或数字开头、最多 {chars} 个的字母、数字或 - _ . / + :。",
+    "tags.many": "每个会话最多 {max} 个标签。",
+    "tags.filter": "按标签筛选",
+    "tags.filterOn": "按标签筛选:已选 {count} 个",
+    "tags.filterGroup": "只显示带有所有所选标签的会话",
+    "tags.none": "还没有标签:在会话的 ⋯ 菜单中用“编辑标签”添加。",
+    "tags.clear": "清除",
+    "tags.chipOn": "只显示带有标签 {tag} 的会话",
+    "tags.chipOff": "停止按 {tag} 筛选",
+    "tags.noMatch": "没有会话带有所有所选标签。",
+    "tags.newFailed": "新会话没能加上筛选的标签:{error}",
+    "err.session_tags_off": "会话标签已在 设置 > 扩展 中关闭。",
+    "err.bad_tags": "每个标签最多 32 个字母、数字或 - _ . / + :(以字母或数字开头),每个会话最多 10 个。",
+    "err.tag_secret": "标签中不能包含机密值。",
+    "err.tags_not_here": "此对话不能加标签。",
+
     // ---- session-tree
     // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
     "tree.collapse": "折叠“{title}”的成员",

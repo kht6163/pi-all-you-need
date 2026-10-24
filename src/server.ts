@@ -51,6 +51,7 @@ import { registerProviderRoutes } from "./features/providers.ts";
 import { registerPushRoutes } from "./features/push.ts";
 import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
+import { registerSessionTagRoutes } from "./features/session-tags.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes } from "./features/shell.ts";
 import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
@@ -1595,6 +1596,7 @@ export async function serve(opts: ServeOptions) {
   registerPrCommentRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, dataDir: paths.data, registerState: sessionState.register, refreshState }); // PR comment (Stage 3.5b)
   registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners, paths: { root: paths.root, data: paths.data, run: paths.run } }); // push a session's branch to GitHub (Stage 3.5e, D116)
   registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
+  registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
   const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, registerState: sessionState.register, refreshState, refreshStateAll, stopRun }); // spend ledger (Stage 3.4g) and token limits (3.4i): /api/spend, /api/spend/settings, /api/sessions/:id/spend

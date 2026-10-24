@@ -1788,6 +1788,36 @@
     "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
     "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
 
+    // ---- session-tags
+    // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter
+    "ext.session-tags.title": "세션 태그",
+    "ext.session-tags.desc": "세션에 붙이는 라벨입니다. 목록의 행에 칩으로 보이고, 검색창 옆 필터로 고른 태그를 모두 가진 세션만 보며, 검색과 런처가 태그로도 세션을 찾습니다. 세션의 ⋯ 메뉴나 런처에서 편집합니다. 끄면 아무것도 보이지 않습니다(태그는 저장된 채 남음).",
+    "tags.menu": "태그 편집",
+    "tags.launcher": "이 세션의 태그 편집",
+    "tags.title": "“{title}”의 태그",
+    "tags.lead": "태그는 세션을 찾고 거르는 라벨입니다. 소문자, 하나에 {chars}자까지(글자, 숫자, - _ . / + :), 세션 하나에 {max}개까지. 지운 태그는 저장할 때 빠집니다.",
+    "tags.label": "태그 추가",
+    "tags.placeholder": "예: bug ui (띄어쓰기나 쉼표로 구분)",
+    "tags.save": "저장",
+    "tags.empty": "아직 태그가 없습니다.",
+    "tags.remove": "지우기",
+    "tags.removeOne": "태그 {tag} 지우기",
+    "tags.bad": "“{name}”은(는) 태그가 될 수 없습니다: 글자나 숫자로 시작하는 {chars}자 이하의 글자, 숫자, - _ . / + :만 됩니다.",
+    "tags.many": "세션 하나에 태그는 {max}개까지입니다.",
+    "tags.filter": "태그로 거르기",
+    "tags.filterOn": "태그로 거르기: {count}개 선택",
+    "tags.filterGroup": "고른 태그를 모두 가진 세션만 보기",
+    "tags.none": "아직 태그가 없습니다. 세션의 ⋯ 메뉴에서 태그 편집으로 추가하세요.",
+    "tags.clear": "지우기",
+    "tags.chipOn": "{tag} 태그가 있는 세션만 보기",
+    "tags.chipOff": "{tag}로 거르지 않기",
+    "tags.noMatch": "고른 태그를 모두 가진 세션이 없습니다.",
+    "tags.newFailed": "새 세션에 필터의 태그를 붙이지 못했습니다: {error}",
+    "err.session_tags_off": "세션 태그가 설정 > 확장에서 꺼져 있습니다.",
+    "err.bad_tags": "태그는 하나에 글자, 숫자, - _ . / + : 32자까지(글자나 숫자로 시작), 세션 하나에 10개까지입니다.",
+    "err.tag_secret": "태그에 비밀 값을 넣을 수 없습니다.",
+    "err.tags_not_here": "이 대화에는 태그를 붙일 수 없습니다.",
+
     // ---- session-tree
     // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
     "tree.collapse": "“{title}” 팀원 접기",

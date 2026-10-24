@@ -26,6 +26,7 @@ function takeExtensions(body, event) {
   extList = extServer = extensionRows(body);
   if (!event && typeof spendFromExtList === "function") spendFromExtList(body); // the "spend" switch (Stage 3.5n; events reach spend.js itself)
   if (!event && typeof pushFromExtList === "function") pushFromExtList(body); // the "push" switch (Stage 3.7w; events reach push.js itself)
+  if (!event && typeof tagsFromExtList === "function") tagsFromExtList(body); // the "session-tags" switch (Stage 3.8h; events reach session-tags.js itself)
   return true;
 }
 function setExtMsg(fn, kind) {

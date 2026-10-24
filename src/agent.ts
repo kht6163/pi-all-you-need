@@ -42,6 +42,7 @@ import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note
 import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
+import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
 import type { Gh } from "./github.ts";
 import type { GhWrite } from "./github-write.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
@@ -116,6 +117,10 @@ export const context = BACKGROUND_CONTEXT;
 //   admitted, before its turn; never in a session with meta.parent, whose parent's raw messages could carry the prefix): the pip_relay section
 //   says what "[via PiP] " means while the "pip" switch is on. Never cleared; a fork or a resend that keeps history
 //   copies it (branchSession: the copied transcript may hold such messages). Absent: no PiP message yet (no section, the prompt bytes stay).
+// - tags: the session's tags (Stage 3.8h, D151; src/session-tags.ts normalizeTags: lower case, sorted, at most 10), set
+//   by POST /api/sessions/:id/tags (setSessionTags); list rows carry them only while the "session-tags" switch is on
+//   (Agent.rowTags). Kept while the switch is off. A fork or a resend copies them (branchSession: the same work's
+//   branch stays in a filtered list); a subagent or a team member starts without. Absent: no tags.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 /**
  * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
@@ -123,7 +128,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[] }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -1099,6 +1104,8 @@ export async function openAgent(opts: AgentOptions) {
     pip,
     /** The MCP tools (Stage 3.7f; AgentOptions.mcp): the project extensions, the section; undefined without opts.mcp. */
     mcp: mcpTools,
+    /** A list row's tags from its meta, only while the "session-tags" switch is on (Stage 3.8h, D151; rowOf through statusOf). */
+    rowTags: (m: any): { tags?: string[] } => (ext.isEnabled(SESSION_TAGS_EXTENSION) ? tagsField(m) : {}),
   };
 }
 /** The goal hook's memos in the generation task (pi-pocket's CHECK_MEMO / STARTED_MEMO): a restart never runs it twice. */
@@ -1279,9 +1286,13 @@ export function normalizeTitle(raw: unknown): string {
 // `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
 // `status` adds busy / endedAt (Stage 2.5c, Agent.activity): only while it works, once a run ended in this process.
 type ProjectOfFn = (m: any) => string;
-type StatusFn = (id: string) => RowStatus;
-const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...linkField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...status?.(id) });
-const statusOf = (agent?: Partial<Pick<Agent, "activity">>): StatusFn | undefined => { const a = agent?.activity; return a ? (id) => a.field(id) : undefined; };
+// `status` also adds the row's tags while the switch is on (Stage 3.8h, Agent.rowTags: it reads the meta).
+type StatusFn = (id: string, m?: any) => RowStatus & { tags?: string[] };
+const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...linkField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...status?.(id, m) });
+const statusOf = (agent?: Partial<Pick<Agent, "activity" | "rowTags">>): StatusFn | undefined => {
+  const a = agent?.activity, tg = agent?.rowTags;
+  return a || tg ? (id, m) => ({ ...a?.field(id), ...tg?.(m) }) : undefined;
+};
 /** The session's list row (as GET /api/sessions shows it). */
 export async function sessionRow(agent: Agent, conv: any) {
   return rowOf(agent.projectOf, String(conv.id), await agent.harness.snapshot(SessionMeta, conv.id, context), statusOf(agent));
@@ -1749,10 +1760,24 @@ async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn =
  * summarize: a cut must never split a secret so that it no longer matches) and marked user-set. updatedAt is not
  * touched: renaming must not reorder the list.
  */
-export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>) {
+export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity" | "rowTags">>) {
   const t = normalizeTitle(raw);
   return changeMeta(conv, (m) => { m.title = maskAll(t).slice(0, TITLE_MAX); m.titleSet = true; }, agent?.projectOf, statusOf(agent));
 }
+
+/**
+ * Set the session's tags (Stage 3.8h, D151): `tags` already normalized (src/session-tags.ts normalizeTags); [] removes
+ * them. Replaces the whole list in one commit under the session's lock; updatedAt is not touched (the list keeps its
+ * order). PiP's own conversation has none (TagsRefused). Returns the row after it.
+ */
+export async function setSessionTags(conv: any, tags: readonly string[], agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity" | "rowTags">>) {
+  return changeMeta(conv, (m) => {
+    if (m.pip) throw new TagsRefused("PiP's conversation has no tags");
+    if (tags.length) m.tags = [...tags]; else delete m.tags;
+  }, agent?.projectOf, statusOf(agent));
+}
+/** setSessionTags on a session that cannot have tags (PiP's): 409 tags_not_here. */
+export class TagsRefused extends Error { readonly code = "tags_not_here"; }
 
 /**
  * The id of the submission admitted with `requestId` in this session, or undefined (an approval sent again with the
@@ -2329,6 +2354,7 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
         : { ...(meta.modelSet ? { modelSet: true } : {}), ...(meta.ownModel ? { ownModel: structuredClone(meta.ownModel) } : {}) }),
       ...(at !== undefined && Array.isArray(meta.stoppedTasks) && meta.stoppedTasks.length ? { stoppedTasks: [...meta.stoppedTasks] } : {}),
       ...(at !== undefined && meta.pipRelayed === true ? { pipRelayed: true } : {}), // (its history may hold PiP's messages, Stage 3.7v)
+      ...(Array.isArray(meta.tags) && meta.tags.length ? { tags: meta.tags.filter((x: unknown) => typeof x === "string") } : {}), // (Stage 3.8h: the same work's branch stays in a filtered list)
     });
     if (o.requestId !== undefined) {
       const sm = await tx.doc(SessionMeta, src.id);

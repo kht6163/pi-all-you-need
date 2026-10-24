@@ -1766,6 +1766,36 @@
     "note.schedule_failed": "A scheduled message could not be sent.",
     "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
 
+    // ---- session-tags
+    // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter
+    "ext.session-tags.title": "Session tags",
+    "ext.session-tags.desc": "Labels on sessions: chips on their rows in the list, a filter by the search that shows only the sessions with every chosen tag, and the search and the launcher find sessions by them. Edit them from a session's ⋯ menu or the launcher. Off: none of it shows (the tags stay stored).",
+    "tags.menu": "Edit tags",
+    "tags.launcher": "Edit this session's tags",
+    "tags.title": "Tags of “{title}”",
+    "tags.lead": "Tags are labels to find and filter sessions by: lowercase, up to {chars} characters each (letters, digits and - _ . / + :), {max} on a session at most. Removed ones go when you save.",
+    "tags.label": "Add tags",
+    "tags.placeholder": "e.g. bug ui (spaces or commas between them)",
+    "tags.save": "Save",
+    "tags.empty": "No tags yet.",
+    "tags.remove": "Remove",
+    "tags.removeOne": "Remove the tag {tag}",
+    "tags.bad": "“{name}” cannot be a tag: up to {chars} letters, digits or - _ . / + :, starting with a letter or a digit.",
+    "tags.many": "A session has {max} tags at most.",
+    "tags.filter": "Filter by tag",
+    "tags.filterOn": "Filter by tag: {count} chosen",
+    "tags.filterGroup": "Show only the sessions with every chosen tag",
+    "tags.none": "No tags yet: add them with Edit tags in a session's ⋯ menu.",
+    "tags.clear": "Clear",
+    "tags.chipOn": "Show only the sessions tagged {tag}",
+    "tags.chipOff": "Stop filtering by {tag}",
+    "tags.noMatch": "No session has every chosen tag.",
+    "tags.newFailed": "The new session did not get the filter's tags: {error}",
+    "err.session_tags_off": "Session tags are off in Settings > Extensions.",
+    "err.bad_tags": "Tags are up to 32 letters, digits or - _ . / + : each (starting with a letter or a digit), 10 on a session at most.",
+    "err.tag_secret": "A tag cannot hold a secret.",
+    "err.tags_not_here": "This conversation cannot have tags.",
+
     // ---- session-tree
     // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
     "tree.collapse": "Collapse the members of “{title}”",

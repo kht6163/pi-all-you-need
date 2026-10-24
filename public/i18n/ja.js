@@ -1766,6 +1766,36 @@
     "note.schedule_failed": "予約メッセージを送れませんでした。",
     "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
 
+    // ---- session-tags
+    // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter
+    "ext.session-tags.title": "セッションタグ",
+    "ext.session-tags.desc": "セッションに付けるラベルです。一覧の行にチップで表示され、検索欄の横のフィルターで選んだタグをすべて持つセッションだけを表示し、検索とランチャーがタグでもセッションを見つけます。セッションの ⋯ メニューかランチャーで編集します。オフにすると何も表示されません(タグは保存されたまま残ります)。",
+    "tags.menu": "タグを編集",
+    "tags.launcher": "このセッションのタグを編集",
+    "tags.title": "「{title}」のタグ",
+    "tags.lead": "タグはセッションを探して絞り込むためのラベルです。小文字、1つ {chars} 文字まで(文字、数字、- _ . / + :)、1セッションに {max} 個まで。削除したタグは保存時に外れます。",
+    "tags.label": "タグを追加",
+    "tags.placeholder": "例: bug ui(スペースかカンマで区切る)",
+    "tags.save": "保存",
+    "tags.empty": "まだタグはありません。",
+    "tags.remove": "削除",
+    "tags.removeOne": "タグ {tag} を削除",
+    "tags.bad": "「{name}」はタグにできません: 文字か数字で始まる {chars} 文字以下の文字、数字、- _ . / + : だけです。",
+    "tags.many": "1つのセッションのタグは {max} 個までです。",
+    "tags.filter": "タグで絞り込む",
+    "tags.filterOn": "タグで絞り込む: {count} 個選択",
+    "tags.filterGroup": "選んだタグをすべて持つセッションだけを表示",
+    "tags.none": "まだタグはありません。セッションの ⋯ メニューの「タグを編集」で追加します。",
+    "tags.clear": "クリア",
+    "tags.chipOn": "タグ {tag} のセッションだけを表示",
+    "tags.chipOff": "{tag} での絞り込みをやめる",
+    "tags.noMatch": "選んだタグをすべて持つセッションはありません。",
+    "tags.newFailed": "新しいセッションにフィルターのタグを付けられませんでした: {error}",
+    "err.session_tags_off": "セッションタグは 設定 > 拡張 でオフになっています。",
+    "err.bad_tags": "タグは1つ32文字まで(文字か数字で始まる文字、数字、- _ . / + :)、1セッションに10個までです。",
+    "err.tag_secret": "タグに秘密の値は入れられません。",
+    "err.tags_not_here": "この会話にはタグを付けられません。",
+
     // ---- session-tree
     // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
     "tree.collapse": "「{title}」のメンバーを折りたたむ",

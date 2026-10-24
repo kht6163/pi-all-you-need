@@ -1306,19 +1306,32 @@
     return t(days <= 0 ? "group.today" : days === 1 ? "group.yesterday" : days < 7 ? "group.week" : "group.older");
   }
   /**
-   * Sessions whose title (plus, with `projectOf`, its project's name and path) contains every whitespace-separated word
-   * of the query (case-insensitive); "" keeps all. projectOf(session) returns the session's project row or undefined.
+   * (Stage 3.8h, D151) Words a feature adds to a session for the list's search and the launcher (session tags: its
+   * tags): registerSessionWords(fn), fn(session) -> a string (or nothing). sessionWords(session) joins what they give,
+   * each after a newline ("" when none); a function that throws adds nothing.
+   */
+  const SESSION_WORDS = [];
+  const registerSessionWords = (fn) => { if (typeof fn === "function") SESSION_WORDS.push(fn); };
+  function sessionWords(s) {
+    let out = "";
+    for (const fn of SESSION_WORDS) { try { const w = fn(s); if (typeof w === "string" && w) out += `\n${w}`; } catch {} }
+    return out;
+  }
+  /**
+   * Sessions whose title (plus, with `projectOf`, its project's name and path; and the words features add, sessionWords)
+   * contains every whitespace-separated word of the query (case-insensitive); "" keeps all. projectOf(session) returns
+   * the session's project row or undefined.
    */
   function filterSessions(sessions, query, projectOf) {
     const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return sessions;
     return sessions.filter((s) => {
       const p = projectOf ? projectOf(s) : undefined;
-      const hay = (sessionTitle(s.title) + (p ? `\n${projectLabel(p)}\n${p.path || ""}\n${p.display || ""}` : "")).toLowerCase();
+      const hay = (sessionTitle(s.title) + (p ? `\n${projectLabel(p)}\n${p.path || ""}\n${p.display || ""}` : "") + sessionWords(s)).toLowerCase();
       return words.every((w) => hay.includes(w));
     });
   }
-  Object.assign(api, { rawTitle, sessionTitle, relTime, fullTime, msgTime, dayGroup, filterSessions });
+  Object.assign(api, { rawTitle, sessionTitle, relTime, fullTime, msgTime, dayGroup, filterSessions, registerSessionWords, sessionWords });
 
   // ---- projects (GET /api/projects rows: {id, name, defaultName, path, display, color, colorAuto, available, reason?,
   // lastUsed, createdAt}). There is no default project: every session is created in a project the user added. ---------

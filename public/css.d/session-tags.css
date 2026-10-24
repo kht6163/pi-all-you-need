@@ -1,0 +1,31 @@
+/* ---- session tags (Stage 3.8h, D151): a row's chips (a line of their own under the title: the row's line wraps only
+   when it has them, the chips last), the filter button beside the search and its strip of tags, the editor's list */
+.s-line:has(> .s-tags){ flex-wrap:wrap; row-gap:3px; }
+.s-line:has(> .s-tags) .s-title{ flex:1 1 0; }
+.s-tags{ order:9; flex:0 0 100%; display:flex; flex-wrap:wrap; gap:4px; min-width:0; padding-left:18px; }
+.s-tag{ display:inline-block; max-width:100%; padding:0 6px; border-radius:var(--r-full); background:var(--surface-2); color:var(--fg-muted); font-size:11px; line-height:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.s-tags .s-tag{ cursor:pointer; }
+.s-tags .s-tag:hover{ color:var(--fg); background:var(--surface-3); }
+.s-tag.on{ background:var(--accent-soft); color:var(--fg); }
+.tag-filter-btn{ flex:none; position:relative; display:inline-flex; align-items:center; justify-content:center; gap:2px; height:36px; min-width:36px; padding:0 var(--s-2); border-radius:var(--r-md); color:var(--fg-muted); }
+.tag-filter-btn:hover, .tag-filter-btn[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
+.tag-filter-btn:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }
+.tag-filter-btn[data-state=on]{ color:var(--accent); }
+.tag-filter-count{ font-size:12px; font-weight:600; }
+.tag-filter{ display:flex; flex-wrap:wrap; gap:4px; padding:var(--s-1) 0; max-height:30vh; overflow-y:auto; }
+.tag-filter[hidden]{ display:none; }
+.tag-pick, .tag-clear{ display:inline-flex; align-items:center; height:26px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--fg-muted); font-size:12px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tag-pick:hover, .tag-clear:hover{ background:var(--surface-2); color:var(--fg); }
+.tag-pick[aria-pressed=true]{ background:var(--accent-soft); border-color:var(--accent); color:var(--fg); font-weight:600; }
+.tag-pick:focus-visible, .tag-clear:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+.tag-clear{ border-style:dashed; }
+.tag-filter-none{ font-size:12px; color:var(--fg-muted); padding:2px 0; }
+.cx-list li.tags-row{ align-items:center; }
+.cx-list li.tags-row .s-tag{ flex:1; min-width:0; font-size:13px; line-height:22px; justify-self:start; max-width:max-content; }
+.cx-list li.tags-row .tags-remove{ margin-left:auto; }
+.cx-list li.tags-empty{ color:var(--fg-muted); font-size:13px; }
+@media (hover: none), (pointer: coarse){
+  .tag-filter-btn{ min-width:44px; height:44px; }
+  .tag-pick, .tag-clear{ min-height:44px; }
+  .cx-list li.tags-row .tags-remove{ min-height:44px; }
+}

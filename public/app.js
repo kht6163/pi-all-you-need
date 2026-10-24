@@ -57,6 +57,12 @@ addEventListener("popstate", () => backStack.onPop());
 //   ctx { searching, grouped }. None (or a throw): the list as it is
 // Stage 3.6i (D130): - "modelChip" (c, m): renderChip, at its end: c the chip's chipRef(), m the model's row (or
 //   undefined): a feature beside the model chip follows it (app.d/think-chip.js)
+// Stage 3.8h (D151): the sidebar's filter and a new session:
+// - "sessionFilter" (): renderSessions, through App.first: a handler that returns a function keeps only the sessions it
+//   returns true for (session tags' filter), in every view and while searching; a Projects view group it leaves empty is
+//   not drawn. None (or a throw, or no function): every session, as before
+// - "sessionCreated" (id): newSession / ensureSession, right after this tab made a session (before its list refresh):
+//   a feature gives it something of its own (session tags: the filter's tags)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -74,7 +80,9 @@ const App = window.PiaynLib.hookRegistry([
   "sessionRow",
   "sessionTree",
   "deleteConfirm",
-  "modelChip"
+  "modelChip",
+  "sessionFilter",
+  "sessionCreated"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -547,13 +555,20 @@ function renderSessions() {
   const nav = $("sessions"), now = Date.now(), archived = sideView === "archived", q = $("search").value.trim();
   const base = archived ? archivedList : sessionList;
   const out = [];
+  // (Stage 3.8h) a feature's filter (hook "sessionFilter": session tags), or null
+  let keep = null;
+  try { keep = App.first("sessionFilter"); } catch {}
+  if (typeof keep !== "function") keep = null;
   if (sideView === "projects" && !q) nav.dataset.grouped = "1"; else delete nav.dataset.grouped; // (Stage 3.6g) rows hang under their project
   if (sideView === "projects" && !q) {
     // one group per project (projects without sessions too); a folded group shows only its header. While the global
     // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
     const full = sessionListFull(sessionList);
-    const rows = full ? mergeSessionLists(sessionList, Object.values(projLists).map((e) => e.rows)) : sessionList;
+    const all = full ? mergeSessionLists(sessionList, Object.values(projLists).map((e) => e.rows)) : sessionList;
+    const rows = keep ? all.filter(keep) : all;
     for (const g of groupByProject(rows, projects)) {
+      // (a filter: only the groups with sessions it keeps; a full list still loads an expanded group's own sessions)
+      if (keep && !g.sessions.length) { if (full && projectById(g.project.id) && !closedProjects.has(g.project.id)) ensureProjectList(g.project.id); continue; }
       out.push(projectHead(g));
       if (closedProjects.has(g.project.id)) continue;
       if (full && projectById(g.project.id)) ensureProjectList(g.project.id);
@@ -564,9 +579,10 @@ function renderSessions() {
       else if (empty === "failed") out.push(el("p", "s-empty proj-empty", t("project.sessionsFailed", { error: e.error })));
       for (const { s, depth, tree } of listRows(g.sessions, q, true)) out.push(sessionRow(s, now, depth, tree));
     }
+    if (keep && !out.length) out.push(el("p", "s-empty", t("tags.noMatch"))); // (Stage 3.8h) the filter keeps none
   } else {
     // Recent: day groups (also while searching); Archived and a search in the Projects view: one flat list
-    const shown = filterSessions(base, q, projectOfSession);
+    const found = filterSessions(base, q, projectOfSession), shown = keep ? found.filter(keep) : found;
     let group = "";
     if (archived && shown.length) out.push(el("div", "group", t("group.archived"))); // one group, no day groups
     for (const { s, depth, tree } of listRows(shown, q)) {
@@ -574,7 +590,8 @@ function renderSessions() {
       if (sideView === "recent" && !depth && g !== group) { out.push(el("div", "group", g)); group = g; } // (a nested row: under its lead's heading)
       out.push(sessionRow(s, now, depth, tree));
     }
-    if (!out.length && base.length) out.push(el("p", "s-empty", t("sessions.noMatch")));
+    if (!out.length && keep && found.length) out.push(el("p", "s-empty", t("tags.noMatch"))); // (Stage 3.8h) the filter keeps none
+    else if (!out.length && base.length) out.push(el("p", "s-empty", t("sessions.noMatch")));
     else if (!out.length && archived) out.push(el("p", "s-empty", t("sessions.noArchived")));
   }
   nav.replaceChildren(...out);
@@ -972,6 +989,7 @@ async function newSession(projectId) {
   }
   sessionProjects[r.id] = r.projectId || pid;
   if (r.worktree) sessionWorktrees[r.id] = r.worktree;
+  App.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
   setDrawer(false);
   openSession(r.id, t("session.new"));
   if (Array.isArray(r.skipped) && r.skipped.length) notice(() => t("worktree.skipped", { count: r.skipped.length }), "info");
@@ -3684,6 +3702,7 @@ function ensureSession(title, ask) {
     const { id, projectId, worktree } = await postSession(pid);
     sessionProjects[id] = projectId || pid;
     if (worktree) sessionWorktrees[id] = worktree;
+    App.emit("sessionCreated", String(id)); // (Stage 3.8h) e.g. the tag filter's tags
     openSession(id, title || t("session.new"));
     refreshSessions().catch(() => {});
     return String(id);
@@ -6985,7 +7004,7 @@ function launcherSessions(L) {
     if (!s || ids.has(s.id)) return;
     ids.add(s.id);
     const p = projectOfSession(s), label = sessionTitle(s.title);
-    L.add({ kind: "session", icon: "message", label, detail: [p ? projectLabel(p) : "", archived ? t("launcher.archived") : "", `#${s.id}`].filter(Boolean).join(" · "), keywords: p ? p.path : "", run: () => { leaveSettings(); openSession(s.id, label); setDrawer(false); } });
+    L.add({ kind: "session", icon: "message", label, detail: [p ? projectLabel(p) : "", archived ? t("launcher.archived") : "", `#${s.id}`].filter(Boolean).join(" · "), keywords: (p ? p.path : "") + window.PiaynLib.sessionWords(s), run: () => { leaveSettings(); openSession(s.id, label); setDrawer(false); } }); // (sessionWords: a feature's words, Stage 3.8h: its tags)
   };
   for (const s of sessionList) sessionItem(s, false);
   for (const e of Object.values(projLists)) if (Array.isArray(e.rows)) for (const s of e.rows) sessionItem(s, false);

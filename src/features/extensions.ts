@@ -22,6 +22,7 @@
  *   pr-comment 38 (src/pr-comment.ts, Stage 3.5b; default off).
  *   subagents 40 (src/subagents.ts, Stage 3.2h).
  *   teams 42 (src/teams.ts, Stage 3.3g; off by default).
+ *   session-tags 43 (src/session-tags.ts, Stage 3.8h; default off).
  *   pip 44 (src/pip.ts, Stage 3.3h; on by default).
  *   spend 45 (src/spend.ts, Stage 3.4g; on by default).
  *   mcp 47 (src/mcp/manager.ts, Stage 3.7b; default off).
