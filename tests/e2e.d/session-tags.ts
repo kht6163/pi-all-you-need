@@ -124,9 +124,10 @@ export default [
       const { page } = ctx;
       await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
       try {
-        await page.until(`innerWidth === 390`, "390 px");
-        await page.eval(`setDrawer(true)`);
-        await page.until(`document.body.classList.contains("drawer-open")`, "the drawer");
+        // (the phone media query too: its change handler closes the drawer, and under load it can land after
+        // innerWidth already reads 390 — so the wait opens the drawer again until it stays open)
+        await page.until(`innerWidth === 390 && matchMedia("(max-width: 899px)").matches`, "390 px");
+        await page.until(`(document.body.classList.contains("drawer-open") || (setDrawer(true), false))`, "the drawer");
         // (still open from the step before, where Clear left it open: the button closes it, then opens it again)
         expect(await page.eval<string | null>(`document.getElementById("tag-filter-btn").getAttribute("aria-expanded")`)).toBe("true");
         await page.eval(`document.getElementById("tag-filter-btn").click()`);
