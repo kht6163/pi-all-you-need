@@ -1,0 +1,11 @@
+/* The archify tool's card (Stage 3.8q, public/app.d/archify.js): the outcome, the gates as small marks, Preview. */
+.arc-call{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); background:var(--surface-2); min-width:0; }
+.arc-call[data-state="pass"]{ border-left:3px solid var(--success); }
+.arc-call[data-state="fail"]{ border-left:3px solid var(--danger); }
+.arc-status{ margin:0; font-weight:600; overflow-wrap:anywhere; }
+.arc-note{ margin:0; font-size:13px; color:var(--fg-muted); }
+.arc-gates{ list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:var(--s-1); }
+.arc-gate{ padding:2px 8px; border-radius:var(--r-sm); border:1px solid var(--border); font:12px/1.4 var(--font-mono); }
+.arc-gate[data-result="pass"]{ color:var(--success); }
+.arc-gate[data-result="fail"]{ color:var(--danger); }
+.arc-gate[data-result="skipped"]{ color:var(--fg-muted); }

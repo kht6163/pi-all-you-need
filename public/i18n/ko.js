@@ -42,6 +42,14 @@
     "appearance.densityComfortable": "여유 있게", // SHORT
     "appearance.densityCompact": "촘촘하게", // SHORT
 
+    // ---- archify
+    "archify.card.ready": "{type} 다이어그램 완성",
+    "archify.card.failed": "{gate} 검사를 통과하지 못했어요",
+    "archify.card.notDone": "끝나지 않았어요 ({status})",
+    "archify.card.gates": "검사 단계",
+    "archify.card.noBrowser": "브라우저 검사는 건너뛰었어요(Chrome 없음)",
+    "archify.card.preview": "미리보기", // SHORT
+
     // ---- attachments
     "att.label": "파일 첨부",
     "att.title": "파일 첨부 (붙여넣기·끌어다 놓기도 돼요)",

@@ -12,5 +12,6 @@ Settings > Extensions > Archify). Changes from upstream:
 - the update awareness section, its mentions and references/update-awareness.md removed (the sandbox sets
   `ARCHIFY_UPDATE_CHECK_DISABLED=1`: the version is piayn's);
 - the explainer opt-in line goes to the project's AGENTS.md;
+- finalize runs through piayn's `archify` tool (the bash command is its fallback);
 - artifacts go to the session's Archify folder (the `archify_output` prompt section: `<root>/.piayn/archify/<session>`,
   deleted with the session) instead of `.archify/` in the working directory.

@@ -8,6 +8,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
+import { ARCHIFY_TOOL, archifyCall, createArchifyTool } from "./archify-tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
@@ -977,6 +978,11 @@ export async function openAgent(opts: AgentOptions) {
   const syncPrCommentTool = () => { if (!prComment) return; if (ext.isEnabled(PR_COMMENT_EXTENSION)) registry.install(prComment.toolExtension); else registry.uninstall(prComment.toolExtension); };
   syncPrCommentTool();
   ext.onChange?.((v) => { if (v.id === PR_COMMENT_EXTENSION) syncPrCommentTool(); });
+  /** The archify tool (Stage 3.8q, src/archify-tool.ts: finalize in the session's Archify folder) follows the archify switch the same way. */
+  const archifyExt = opts.archifyFolder ? defineExtension({ name: "piayn-archify", tools: [createArchifyTool({ folder: opts.archifyFolder }) as any] }) : undefined;
+  const syncArchifyTool = () => { if (!archifyExt) return; if (ext.isEnabled(ARCHIFY_ID)) registry.install(archifyExt); else registry.uninstall(archifyExt); };
+  syncArchifyTool();
+  ext.onChange?.((v) => { if (v.id === ARCHIFY_ID) syncArchifyTool(); });
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   const syncTeamTool = () => { if (opts.teams && ext.isEnabled(TEAMS_EXTENSION)) registry.install(teams.toolExtension); else registry.uninstall(teams.toolExtension); };
   syncTeamTool();
@@ -992,6 +998,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(prComment ? [prComment.toolExtension] : []),
     ...(prWatch ? [prWatch.toolExtension] : []),
     ...(opts.teams ? [teams.toolExtension] : []),
+    ...(archifyExt ? [archifyExt] : []),
     ...(opts.extraExtensions ?? []),
   ];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
@@ -3123,7 +3130,10 @@ entryViews.register("pi.tool-result", {
     const prc = tool?.name === PR_COMMENT_TOOL && !message.isError ? prCommentCall(message.details) : undefined;
     // mcp (Stage 3.7i): an MCP call's server, transport, scope and tool name from its details (src/mcp/tools.ts mcpCardOf;
     // the card's badge, public/app.d/mcp.js)
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    // archify (Stage 3.8q): a finalize call's outcome ({status, type, artifact?, gates, diagnostics}; its card's preview:
+    // public/app.d/archify.js)
+    const arc = tool?.name === ARCHIFY_TOOL ? archifyCall(message.details) : undefined;
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

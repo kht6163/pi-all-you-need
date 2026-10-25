@@ -31,6 +31,8 @@ describe("vendor/archify", () => {
     // artifacts: the session's folder named by the archify_output section (Stage 3.8p), not .archify/ in the project
     expect(skill).toContain("Run commands from this session's Archify folder: the absolute path in the system prompt's `archify_output` section");
     expect(skill).not.toContain(".archify/");
+    // finalize through piayn's archify tool, the bash command its fallback (Stage 3.8q)
+    expect(skill).toContain("In piayn, call the `archify` tool");
     expect(existsSync(join(pkg, "references", "update-awareness.md"))).toBe(false);
     expect(existsSync(join(pkg, "examples", "agent-tool-call.workflow.json"))).toBe(true);
     expect(existsSync(join(pkg, "examples", "workflow-agent-tool-call-rendered.html"))).toBe(false);

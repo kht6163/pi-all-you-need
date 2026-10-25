@@ -67,6 +67,12 @@ patch("SKILL.md",
   "Run commands from your working directory. Unless the user names another location, give each new artifact request its own folder `.archify/<type>-<slug>-<YYYYMMDD-HHMMSS>/` there",
   "Run commands from this session's Archify folder: the absolute path in the system prompt's `archify_output` section (`cd` there first; piayn made it, and deletes it with the session). Unless the user names another location, give each new artifact request its own folder `<type>-<slug>-<YYYYMMDD-HHMMSS>/` there");
 
+// 4c. finalize through piayn's `archify` tool (Stage 3.8q, D157: src/archify-tool.ts; the card shows the outcome and a
+// preview), the bash command as its fallback.
+patch("SKILL.md",
+  "4. Once the complete first candidate is written, run `finalize` directly.",
+  "4. Once the complete first candidate is written, run `finalize` directly. In piayn, call the `archify` tool (type, candidate, output, quality, and repoRoot / outDir when the commands below pass `--repo-root` / `--out-dir`): it runs this command in the session's Archify folder and shows the user the result with a preview; use the bash command only when the tool is not offered.");
+
 // 4. The explainer opt-in line: piayn's context file.
 patch("SKILL.md",
   "to the global rules file of the current agent (such as `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.config/devin/AGENTS.md`) and name the file",
@@ -86,6 +92,7 @@ Settings > Extensions > Archify). Changes from upstream:
 - the update awareness section, its mentions and references/update-awareness.md removed (the sandbox sets
   \`ARCHIFY_UPDATE_CHECK_DISABLED=1\`: the version is piayn's);
 - the explainer opt-in line goes to the project's AGENTS.md;
+- finalize runs through piayn's \`archify\` tool (the bash command is its fallback);
 - artifacts go to the session's Archify folder (the \`archify_output\` prompt section: \`<root>/.piayn/archify/<session>\`,
   deleted with the session) instead of \`.archify/\` in the working directory.
 `);

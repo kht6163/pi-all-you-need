@@ -20,6 +20,14 @@
     "appearance.densityComfortable": "Comfortable", // SHORT
     "appearance.densityCompact": "Compact", // SHORT
 
+    // ---- archify
+    "archify.card.ready": "{type} diagram ready",
+    "archify.card.failed": "The {gate} check did not pass",
+    "archify.card.notDone": "Not finished ({status})",
+    "archify.card.gates": "Check stages",
+    "archify.card.noBrowser": "The browser check was skipped (no Chrome)",
+    "archify.card.preview": "Preview", // SHORT
+
     // ---- attachments
     "att.label": "Attach files",
     "att.title": "Attach files (pasting and drag-and-drop work too)",

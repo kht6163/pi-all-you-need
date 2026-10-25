@@ -21,6 +21,14 @@
     "appearance.densityComfortable": "宽松", // SHORT
     "appearance.densityCompact": "紧凑", // SHORT
 
+    // ---- archify
+    "archify.card.ready": "{type} 图表已完成",
+    "archify.card.failed": "{gate} 检查未通过",
+    "archify.card.notDone": "未完成 ({status})",
+    "archify.card.gates": "检查阶段",
+    "archify.card.noBrowser": "已跳过浏览器检查(没有 Chrome)",
+    "archify.card.preview": "预览", // SHORT
+
     // ---- attachments
     "att.label": "附加文件",
     "att.title": "附加文件（也可粘贴或拖放）",

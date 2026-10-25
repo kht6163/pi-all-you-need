@@ -33,6 +33,9 @@ export default [
       await page.eval(`[...document.querySelectorAll("#ln-list .ln-opt")].find((li) => li.querySelector(".ln-label").textContent === ${JSON.stringify(label)}).click()`);
       const row = `document.querySelector('#sb-main .sb-row[data-sid="${parent}"]')`;
       await page.until(`${shown} && document.getElementById("launcher").hidden && ${layers(1)} && ${row} && ${cell(sleeper)} && ${cell(done)}`, "the board with the session's row");
+      // (Stage 3.8q) the done child's card turns idle from the parent's record a moment before its own run's busy flag
+      // clears (agent.activity): a board fetched in between shows it working until the next refetch (the sessions event)
+      await page.until(`${cell(done)}.dataset.state === "done"`, "the answered child done on the board");
       expect(await page.eval(`[${cell(sleeper)}.dataset.state, ${cell(done)}.dataset.state, [...${row}.querySelectorAll(".sb-cell")].map((c) => c.dataset.id)]`)).toEqual(["working", "done", [sleeper, done]]);
       // the working one's sub-tile: what it runs now (the board refetches while one works)
       const tile = `document.querySelector('#sb-main .sb-tile[data-id="${sleeper}"]')`;
