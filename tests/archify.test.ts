@@ -28,6 +28,9 @@ describe("vendor/archify", () => {
       expect(read(f)).not.toContain("Update awareness");
     }
     expect(skill).toContain("to the project's `AGENTS.md`");
+    // artifacts: the session's folder named by the archify_output section (Stage 3.8p), not .archify/ in the project
+    expect(skill).toContain("Run commands from this session's Archify folder: the absolute path in the system prompt's `archify_output` section");
+    expect(skill).not.toContain(".archify/");
     expect(existsSync(join(pkg, "references", "update-awareness.md"))).toBe(false);
     expect(existsSync(join(pkg, "examples", "agent-tool-call.workflow.json"))).toBe(true);
     expect(existsSync(join(pkg, "examples", "workflow-agent-tool-call-rendered.html"))).toBe(false);

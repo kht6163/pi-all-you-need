@@ -9,7 +9,8 @@
 //    mounted read-only at ARCHIFY_MOUNT (src/archify.ts), so every `node bin/...`-style command in the .md files names it;
 //  - no update awareness: piayn pins the version (the sandbox sets ARCHIFY_UPDATE_CHECK_DISABLED=1), so the section, the
 //    sentences that point at it and references/update-awareness.md go;
-//  - the explainer opt-in line goes to the project's AGENTS.md (piayn's context file), not another agent's rules file.
+//  - the explainer opt-in line goes to the project's AGENTS.md (piayn's context file), not another agent's rules file;
+//  - artifacts go to the session's Archify folder (Stage 3.8p: the archify_output prompt section), not .archify/.
 // Every patch must match (an upstream change that moves the text fails here, to be adapted by hand), and PIAYN.md
 // records the source commit and these changes. Run it again to take a newer upstream version.
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -60,6 +61,12 @@ patch("SKILL.md", " Keep the required update notice under Update awareness.", ""
 rmSync(join(dst, "references", "update-awareness.md"));
 for (const f of mdFiles(dst)) if (/update-awareness\.md|Update awareness/.test(readFileSync(join(dst, f), "utf8"))) throw new Error(`${f} still points at update awareness`);
 
+// 4b. Where artifacts go (Stage 3.8p, D156): the session's Archify folder (src/features/archify.ts), named by the
+// archify_output prompt section and deleted with the session, not .archify/ in the project.
+patch("SKILL.md",
+  "Run commands from your working directory. Unless the user names another location, give each new artifact request its own folder `.archify/<type>-<slug>-<YYYYMMDD-HHMMSS>/` there",
+  "Run commands from this session's Archify folder: the absolute path in the system prompt's `archify_output` section (`cd` there first; piayn made it, and deletes it with the session). Unless the user names another location, give each new artifact request its own folder `<type>-<slug>-<YYYYMMDD-HHMMSS>/` there");
+
 // 4. The explainer opt-in line: piayn's context file.
 patch("SKILL.md",
   "to the global rules file of the current agent (such as `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.config/devin/AGENTS.md`) and name the file",
@@ -78,6 +85,8 @@ Settings > Extensions > Archify). Changes from upstream:
 - commands in the .md files run \`bun ${MOUNT}/...\` instead of \`node bin/...\` (${commands} commands);
 - the update awareness section, its mentions and references/update-awareness.md removed (the sandbox sets
   \`ARCHIFY_UPDATE_CHECK_DISABLED=1\`: the version is piayn's);
-- the explainer opt-in line goes to the project's AGENTS.md.
+- the explainer opt-in line goes to the project's AGENTS.md;
+- artifacts go to the session's Archify folder (the \`archify_output\` prompt section: \`<root>/.piayn/archify/<session>\`,
+  deleted with the session) instead of \`.archify/\` in the working directory.
 `);
 console.log(`vendor/archify: Archify ${version} (${commit.slice(0, 12)}), ${commands} commands rewritten`);

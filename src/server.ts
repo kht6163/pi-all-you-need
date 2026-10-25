@@ -35,6 +35,7 @@ import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, ty
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { registerAboutRoutes } from "./features/about.ts";
+import { archifyFolders } from "./features/archify.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
 import { registerDebugRoutes } from "./features/debug.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
@@ -400,6 +401,7 @@ export async function serve(opts: ServeOptions) {
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
+  const archify = archifyFolders({ projects, sandboxes, log }); // each session's Archify folder, removed with it (Stage 3.8p)
   const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
   const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
@@ -484,6 +486,7 @@ export async function serve(opts: ServeOptions) {
   const ghRunners = githubRunners({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() });
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
+    archifyFolder: (id, root) => archify.ensure(id, root), // the session's Archify folder (Stage 3.8p, src/features/archify.ts)
     commands,
     credentials,
     dbPath,

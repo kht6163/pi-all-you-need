@@ -567,7 +567,9 @@ export function createStubProviders(): Provider[] {
   // extra: more models of the provider (stub-key also has a text-only one, for the per-session vision flag)
   const make = (id: string, name: string, auth: Provider["auth"], extra: any[] = []) => {
     const core = createFauxCore({ provider: id, api: `${id}-api`, models: [{ id: `${id}-model`, name: `${name} model`, reasoning: true, input: ["text", "image"] }, ...extra], tokensPerSecond: 2000 });
-    const reply = (ctx: any) => fauxAssistantMessage(`${id} reply: ${textOf((ctx.messages ?? []).at(-1))}`);
+    // the input: the last message that is not a system-section patch (a per-session section, e.g. archify_output since
+    // Stage 3.8p, is patched after the user's message in a fork)
+    const reply = (ctx: any) => fauxAssistantMessage(`${id} reply: ${textOf([...(ctx.messages ?? [])].reverse().find((m: any) => m?.role !== "system"))}`);
     const streams = {
       stream: (m: any, c: any, o: any) => { core.appendResponses([reply]); return core.stream(m, c, o); },
       streamSimple: (m: any, c: any, o: any) => { core.appendResponses([reply]); return core.streamSimple(m, c, o); },

@@ -7,6 +7,7 @@ import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/p
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { ARCHIFY_ID } from "./archify.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
@@ -241,6 +242,11 @@ export type AgentOptions = {
   /** Prompt templates and skills (prompts.ts, Stage 2.5e): the project's skills go into the skills section. Absent: none. */
   commands?: CommandSources;
   /**
+   * The session's Archify folder in the project at `root`, made (Stage 3.8p, src/features/archify.ts ensure), for the
+   * archify_output section while the archify switch is on; undefined: no section. Absent (tests): none.
+   */
+  archifyFolder?: (conversationId: string, root: string) => Promise<string | undefined>;
+  /**
    * Runs a session's goal check (Stage 2.5j, goals.ts; the server: project-sandbox.ts run() in the session's project and
    * folder): `output` is stdout and stderr together, RAW (the hook exec-masks it), at most its end; `code` null when it
    * was killed (timeout, `signal`). Absent: goals are never checked (a goal can still be set).
@@ -420,6 +426,18 @@ export async function openAgent(opts: AgentOptions) {
         opts.log(`skills for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
         return undefined;
       }
+    },
+  });
+  // Where Archify keeps this session's artifacts (Stage 3.8p, D156: <root>/.piayn/archify/<id>, removed with the
+  // session; src/features/archify.ts), while the built-in skill is offered (src/archify.ts switch). The vendored
+  // SKILL.md names this section.
+  prompt.register("archify_output", {
+    order: 78,
+    render: async (input: any) => {
+      const root = input?.env?.piaynRoot;
+      if (!opts.archifyFolder || typeof root !== "string" || !ext.isEnabled(ARCHIFY_ID, String(input?.conversationId))) return undefined;
+      const dir = await opts.archifyFolder(String(input?.conversationId), root).catch(() => undefined);
+      return dir ? `${dir}\nThis session's Archify folder (made for you; deleted with the session): run Archify's commands from it (cd there first) and keep every Archify artifact in it, unless the user names another place.` : undefined;
     },
   });
   // the folder the tools actually run in (the env built for this request: the session's project), not the stored

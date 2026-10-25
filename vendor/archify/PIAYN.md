@@ -11,4 +11,6 @@ Settings > Extensions > Archify). Changes from upstream:
 - commands in the .md files run `bun /run/piayn/archify/...` instead of `node bin/...` (36 commands);
 - the update awareness section, its mentions and references/update-awareness.md removed (the sandbox sets
   `ARCHIFY_UPDATE_CHECK_DISABLED=1`: the version is piayn's);
-- the explainer opt-in line goes to the project's AGENTS.md.
+- the explainer opt-in line goes to the project's AGENTS.md;
+- artifacts go to the session's Archify folder (the `archify_output` prompt section: `<root>/.piayn/archify/<session>`,
+  deleted with the session) instead of `.archify/` in the working directory.
