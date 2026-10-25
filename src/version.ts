@@ -1,4 +1,5 @@
-// Version metadata (Stage 2.5v): package.json's version and the git commit of this checkout, for `piayn --version`,
+// Version metadata (Stage 2.5v): package.json's version (Stage 3.9k: a date version, YYYY.M.D, raised when main is pushed;
+// a second push the same day is YYYY.M.D-2, -3, ...; the push carries a tag vYYYY.M.D — AGENTS.md §1, the version rule) and the git commit of this checkout, for `piayn --version`,
 // GET /api/version and Settings > General > About. Read once per process (the server does not change under itself;
 // a restart reads them again). Only these three values: no paths, no environment. Idea from pi-pocket's
 // src/server/versions.ts (MIT); no code copied.
@@ -41,7 +42,7 @@ export function versionInfo(): VersionInfo {
   return cached;
 }
 
-/** The one line `piayn --version` prints: "piayn 0.2.0 (abc1234, bun 1.4.3)". */
+/** The one line `piayn --version` prints: "piayn 2026.10.26 (abc1234, bun 1.4.3)". */
 export function versionLine(v: VersionInfo = versionInfo()): string {
   return `piayn ${v.version} (${v.commit ? `${v.commit}, ` : ""}bun ${v.bun})`;
 }

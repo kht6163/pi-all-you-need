@@ -105,13 +105,16 @@ describe("Stage 2.5v: --help", () => {
 describe("Stage 2.5v: version metadata", () => {
   test("pkgVersion / gitSha / versionLine", () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
+    // Stage 3.9k: a date version YYYY.M.D (no leading zeros), -N for a later push the same day
+    expect(pkg.version).toMatch(/^20\d\d\.(?:[1-9]|1[0-2])\.(?:[1-9]|[12]\d|3[01])(?:-[2-9]|-[1-9]\d+)?$/);
     expect(pkgVersion()).toBe(pkg.version);
     const odd = join(tmp, "odd-pkg");
     mkdirSync(odd, { recursive: true });
     expect(pkgVersion(odd)).toBe("0.0.0"); // no package.json
     writeFileSync(join(odd, "package.json"), JSON.stringify({ version: "1.2.3\n<script>" }));
     expect(pkgVersion(odd)).toBe("0.0.0");
+    writeFileSync(join(odd, "package.json"), JSON.stringify({ version: "2026.10.26-2" }));
+    expect(pkgVersion(odd)).toBe("2026.10.26-2"); // a second push the same day
     writeFileSync(join(odd, "package.json"), "{bad");
     expect(pkgVersion(odd)).toBe("0.0.0");
     expect(gitSha(odd)).toBeUndefined(); // not a checkout (tmpdir is outside any repo)
