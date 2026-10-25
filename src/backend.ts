@@ -7,6 +7,7 @@
 import { ProjectError, type Project } from "./projects.ts";
 import type { ProjectSandboxes, RunOptions, RunResult } from "./project-sandbox.ts";
 import type { SandboxFs } from "./sandbox.ts";
+import type { PathFlavor } from "./path-flavor.ts";
 
 /** What is at a path (lstat: a symbolic link is "link", whatever it points to, unless followed; "missing": nothing there). */
 export type PathKind = "file" | "dir" | "link" | "other" | "missing";
@@ -46,6 +47,8 @@ export interface ProjectBackend {
    * the helper's methods for the server's small bash scripts (worktrees, changes: a Windows host may have no bash).
    */
   readonly remote?: { hostId: string; name: string };
+  /** How the server splits and joins the project's path strings (Stage 3.9e2, src/path-flavor.ts; none: posix, every local project's). */
+  readonly path?: PathFlavor;
   shell?(command: string): string[];
   batch?: RemoteBatch;
 }

@@ -1,0 +1,202 @@
+// SSH remote projects, without a host (Stage 3.9e2, D165; the wiki's SSH remote projects design §7.5, §7.6, §7.8): the
+// win32 path flavor of a Windows host's project (src/path-flavor.ts) through the modules that split and join a
+// project's paths — the viewer, the Files tile, @ files, worktrees (worktreeRootOf, the free folder, git's "/" answers),
+// uploads — driven by a fake backend whose root is a Windows path; the posix flavor is node:path's as always. The
+// ssh_host section's bytes (src/ssh/remote-files.ts sshHostSection) and the remote prompt files' rules over a fake fs:
+// only a changed file read again, the caps and the masking of context-files.ts, the last text kept while the host
+// cannot be read, nothing before a first read.
+// Run:
+//   bun test tests/ssh-remote-paths.test.ts
+import { describe, expect, test } from "bun:test";
+import { win32 } from "node:path";
+import type { Located, PathKind, ProjectBackend } from "../src/backend.ts";
+import { listFiles } from "../src/files.ts";
+import { POSIX_PATHS, WIN32_PATHS } from "../src/path-flavor.ts";
+import { createRemoteFiles, sshHostSection } from "../src/ssh/remote-files.ts";
+import type { SshPlatform } from "../src/ssh/types.ts";
+import { listTree } from "../src/tree.ts";
+import { Uploads } from "../src/upload.ts";
+import { viewFile } from "../src/view.ts";
+import { checkWorktreeSupport, createWorktree, worktreeRootOf } from "../src/worktrees.ts";
+
+const ROOT = "C:\\Users\\u\\proj";
+
+/** A Windows host's backend: files and folders by Windows path (case-insensitive), the helper's calls answered here. */
+function winBackend(o: { files?: Record<string, string>; dirs?: string[]; run?: (argv: readonly string[]) => { code: number; stdout: string } } = {}) {
+  const key = (p: string) => win32.normalize(p).toLowerCase();
+  const files = new Map(Object.entries(o.files ?? {}).map(([k, v]) => [key(k), { path: k, text: v }]));
+  const dirs = new Map([ROOT, ...(o.dirs ?? [])].map((d) => [key(d), d]));
+  const calls: { m: string; a: unknown[] }[] = [];
+  const kids = (p: string) => [...[...files.values()].map((f) => ({ path: f.path, dir: false })), ...[...dirs.values()].map((d) => ({ path: d, dir: true }))]
+    .filter((x) => key(win32.dirname(x.path)) === key(p) && key(x.path) !== key(p));
+  const b: ProjectBackend = {
+    kind: "ssh", envId: "ssh:hwindowsaaa", root: ROOT, path: WIN32_PATHS, remote: { hostId: "hwindowsaaa", name: "winbox" },
+    fs: {
+      call: async (m: string, a: unknown[]) => {
+        calls.push({ m, a });
+        const p = String(a[0]);
+        if (m === "fileInfo") return files.has(key(p)) ? { ok: true, value: { kind: "file", size: files.get(key(p))!.text.length } } : dirs.has(key(p)) ? { ok: true, value: { kind: "directory", size: 0 } } : { ok: false, error: { code: "not_found" } };
+        if (m === "listDir") return { ok: true, value: kids(p).map((x) => ({ name: win32.basename(x.path), kind: x.dir ? "directory" : "file" })) };
+        if (m === "readBinaryFile") return files.has(key(p)) ? { ok: true, value: { __b64: Buffer.from(files.get(key(p))!.text).toString("base64") } } : { ok: false, error: { code: "not_found" } };
+        if (m === "createDir" || m === "createNewFile") return { ok: true, value: null };
+        return { ok: false, error: { code: "not_supported" } };
+      },
+      openReader: async () => ({ ok: false, error: { code: "not_supported" } }),
+    } as any,
+    run: async (argv) => { const r = o.run?.(argv) ?? { code: 1, stdout: "" }; return { ...r, stderr: "", truncated: false, timedOut: false }; },
+    locate: async (lo = {}): Promise<Located> => {
+      const cwdReal = lo.cwd && dirs.has(key(lo.cwd)) ? dirs.get(key(lo.cwd))! : ROOT;
+      return {
+        rootReal: ROOT, cwdReal,
+        // the helper's answer: the stored case of an existing path (Windows' realpath), inside the root
+        safe: async (p: string) => {
+          if (p.startsWith("~")) throw new Error(`path outside the project: ${p}`);
+          const abs = win32.resolve(cwdReal, p);
+          if (!WIN32_PATHS.within(abs, ROOT)) throw new Error(`path outside the project: ${p}`);
+          return files.get(key(abs))?.path ?? dirs.get(key(abs)) ?? abs;
+        },
+      };
+    },
+    pathKind: async (p): Promise<PathKind> => (files.has(key(p)) ? "file" : dirs.has(key(p)) ? "dir" : "missing"),
+    repoAbove: async () => false,
+    realpath: async (p) => dirs.get(key(p)) ?? files.get(key(p))?.path,
+  };
+  return { b, calls };
+}
+
+describe("the win32 path flavor", () => {
+  test("within / same / rel without case; posix is node:path's and fs-browse's within as always", () => {
+    expect([WIN32_PATHS.within("c:\\users\\U\\PROJ\\a", ROOT), WIN32_PATHS.within("C:\\Users\\u\\projx", ROOT), WIN32_PATHS.within(ROOT, `${ROOT}\\`), WIN32_PATHS.within("D:\\x", "D:\\")]).toEqual([true, false, true, true]);
+    expect([WIN32_PATHS.same("C:/Users/u/proj", ROOT), WIN32_PATHS.same("C:\\Users\\u\\proj\\..\\proj", ROOT), WIN32_PATHS.same("C:\\Users\\u\\pro", ROOT)]).toEqual([true, true, false]);
+    expect([WIN32_PATHS.rel(ROOT, `${ROOT}\\sub\\a.txt`), WIN32_PATHS.join(ROOT, ".piayn/worktrees", "7")]).toEqual(["sub/a.txt", `${ROOT}\\.piayn\\worktrees\\7`]);
+    expect([POSIX_PATHS.within("/a/b", "/a"), POSIX_PATHS.within("/ab", "/a"), POSIX_PATHS.within("/a", "/a/"), POSIX_PATHS.same("/a/", "/a")]).toEqual([true, false, false, false]);
+  });
+
+  test("worktreeRootOf: a Windows session folder's worktree top; the posix rule unchanged", () => {
+    expect(worktreeRootOf(ROOT, `${ROOT}\\.piayn\\worktrees\\42\\src`, WIN32_PATHS)).toBe(`${ROOT}\\.piayn\\worktrees\\42`);
+    expect(worktreeRootOf(ROOT, `c:\\users\\u\\proj\\.PIAYN\\worktrees\\42`, WIN32_PATHS)).toBe(`${ROOT}\\.piayn\\worktrees\\42`);
+    expect([worktreeRootOf(ROOT, `${ROOT}\\src`, WIN32_PATHS), worktreeRootOf(ROOT, `${ROOT}\\.piayn\\worktrees`, WIN32_PATHS)]).toEqual([undefined, undefined]);
+    // a Windows path given the posix rule is no worktree (the default stays posix)
+    expect(worktreeRootOf(ROOT, `${ROOT}\\.piayn\\worktrees\\42`)).toBeUndefined();
+    expect(worktreeRootOf("/p", "/p/.piayn/worktrees/42/x")).toBe("/p/.piayn/worktrees/42");
+  });
+
+  test("the viewer, the Files tile and @ files on a Windows root: paths joined and shown the Windows way, \"/\" for the browser", async () => {
+    const { b, calls } = winBackend({ files: { [`${ROOT}\\Sub\\A.txt`]: "on windows\n", [`${ROOT}\\top.md`]: "# t\n" }, dirs: [`${ROOT}\\Sub`] });
+    const v = await viewFile({ sb: b, root: ROOT }, "sub\\a.txt");
+    expect(v).toMatchObject({ kind: "text", path: `${ROOT}\\Sub\\A.txt`, display: "Sub/A.txt", lang: "txt", text: "on windows\n" });
+    const d = await viewFile({ sb: b, root: ROOT }, "Sub");
+    expect(d).toMatchObject({ kind: "dir", display: "Sub", parent: ROOT, entries: [{ name: "A.txt", dir: false }] });
+    await expect(viewFile({ sb: b, root: ROOT }, "C:\\Windows\\win.ini")).rejects.toMatchObject({ status: 403, code: "outside_project" });
+    const t = await listTree({ sb: b, root: ROOT }, "Sub");
+    expect([t.path, t.entries.map((e: any) => e.name)]).toEqual(["Sub", ["A.txt"]]);
+    const files = await listFiles({ sb: b, root: ROOT });
+    expect([files.source, files.files]).toEqual(["walk", ["top.md", "Sub/A.txt"]]); // (nearest folders first)
+    expect(calls.every((c) => typeof c.a[0] !== "string" || /^C:\\/i.test(c.a[0] as string))).toBe(true);
+  });
+
+  test("worktrees on a Windows root: git's \"/\" answers compared the Windows way, the folder joined with \\", async () => {
+    const runs: string[] = [];
+    const { b } = winBackend({
+      dirs: [`${ROOT}\\.git`],
+      run: (argv) => {
+        const a = argv.join(" ");
+        runs.push(a);
+        if (a.includes("--show-toplevel")) return { code: 0, stdout: "C:/Users/u/proj\n" };
+        if (a.includes("--git-common-dir")) return { code: 0, stdout: "C:/Users/u/proj/.git\n" };
+        if (a.includes("show-ref")) return { code: 1, stdout: "" };
+        return { code: 0, stdout: "" };
+      },
+    });
+    await checkWorktreeSupport(b, ROOT);
+    b.batch = { appendExclude: async () => {}, copyNew: async () => ({ skipped: [] }), countNew: async () => [] };
+    const made = await createWorktree(b, ROOT, "42");
+    expect(made.worktree.path).toBe(`${ROOT}\\.piayn\\worktrees\\42`);
+    expect(runs.some((r) => r.includes(`worktree add -q -b piayn/42 ${ROOT}\\.piayn\\worktrees\\42 HEAD`))).toBe(true);
+  });
+
+  test("uploads on a Windows root: the session's folder checked the Windows way", async () => {
+    const { b, calls } = winBackend({ dirs: [`${ROOT}\\.piayn`, `${ROOT}\\.piayn\\uploads`, `${ROOT}\\.piayn\\uploads\\7`] });
+    const loc = await b.locate({ tilde: false });
+    const up = new Uploads({ fs: b.fs as any, workspace: ROOT, prefix: ".piayn/uploads", images: async () => { throw new Error("no images"); }, confiner: { rootReal: ROOT, safe: loc.safe }, exists: async (p) => (await b.pathKind(p)) !== "missing", path: WIN32_PATHS });
+    const r = await up.save("7", "note.txt", new TextEncoder().encode("hi"));
+    expect(r.name).toBe("note.txt");
+    expect(calls.find((c) => c.m === "createNewFile")!.a[0]).toBe(`${ROOT}\\.piayn\\uploads\\7\\note.txt`);
+  });
+});
+
+describe("the ssh_host section (§7.6)", () => {
+  const linux: SshPlatform = { os: "linux", arch: "x86_64", flavor: "posix", home: "/home/u", family: "posix", shell: "bash", runtime: { kind: "node", path: "/usr/bin/node", version: "24.1.0" } };
+  const base = "as its user account, without a sandbox — the sandbox notes in the tool descriptions do not apply here. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.";
+  test("its bytes: the host's name, its stored OS and arch; Windows adds the shell; before a probe neither", () => {
+    expect(sshHostSection("devbox", linux)).toBe(`Remote project: this session's tools run on the SSH host "devbox" (Linux x86_64) ${base}`);
+    expect(sshHostSection("mac", { ...linux, os: "darwin", arch: "arm64" })).toBe(`Remote project: this session's tools run on the SSH host "mac" (macOS arm64) ${base}`);
+    expect(sshHostSection("win", { ...linux, os: "windows", arch: "AMD64", flavor: "win32", family: "cmd", shell: "pwsh" }))
+      .toBe(`Remote project: this session's tools run on the SSH host "win" (Windows AMD64) ${base} On this host the bash tool and ! commands run in pwsh (bash or PowerShell); paths are Windows paths.`);
+    expect(sshHostSection("new", undefined)).toBe(`Remote project: this session's tools run on the SSH host "new" ${base}`);
+  });
+});
+
+describe("the remote prompt files (§7.5)", () => {
+  /** A host's helper for scanContext / readCapped / scanCommands over an in-memory tree; `down` fails every call. */
+  function fakeHost() {
+    const files = new Map<string, { text: string; mtimeMs: number }>();
+    const state = { down: false, reads: 0 };
+    const ans = (value: unknown) => ({ ok: true, value });
+    const fs = {
+      call: async (m: string, a: any[]) => {
+        if (state.down) return { ok: false, error: { code: "ssh_unreachable", message: "ssh_unreachable: the SSH host cannot be used now (unreachable)" } };
+        const o = a[0] ?? {};
+        const found = (p: string) => ({ path: p, real: p, size: Buffer.byteLength(files.get(p)!.text), mtimeMs: files.get(p)!.mtimeMs });
+        if (m === "scanContext") return ans([`${o.root}/AGENTS.md`, `${o.root}/sub/AGENTS.md`].filter((p) => files.has(p) && (p === `${o.root}/AGENTS.md` || o.cwd.startsWith(`${o.root}/sub`))).map(found));
+        if (m === "scanCommands") return ans({ prompts: [...files.keys()].filter((p) => p.includes("/.pi/prompts/")).map(found), skills: [...files.keys()].filter((p) => p.endsWith("/SKILL.md")).map(found) });
+        if (m === "readCapped") {
+          state.reads++;
+          const f = files.get(o.path)!;
+          const all = Buffer.from(f.text);
+          return ans({ bytes: { __b64: all.subarray(0, o.max).toString("base64") }, size: all.length, mtimeMs: f.mtimeMs, truncated: all.length > o.max });
+        }
+        return { ok: false, error: { code: "not_supported", message: m } };
+      },
+      openReader: async () => ({ ok: false, error: { code: "not_supported" } }),
+    } as any;
+    const logs: string[] = [];
+    const rf = createRemoteFiles({ fs: () => fs, flavor: () => "posix", global: () => ({ templates: [], skills: [] }), log: (l) => logs.push(l), hostName: () => "devbox" });
+    return { files, state, rf, logs };
+  }
+
+  test("project_context: the host's files, re-read only when changed, capped like the local ones; the last text while the host is down", async () => {
+    const h = fakeHost();
+    h.files.set("/r/AGENTS.md", { text: "root rules\n", mtimeMs: 1 });
+    h.files.set("/r/sub/AGENTS.md", { text: `${"x".repeat(70 * 1024)}\n`, mtimeMs: 1 });
+    const t1 = (await h.rf.context("/r/sub", "/r"))!;
+    expect(t1).toContain('<file path="/r/AGENTS.md">\nroot rules\n</file>');
+    expect(t1).toContain("[... cut at 64 KB (the per-file limit); read the file for the rest]");
+    const reads = h.state.reads;
+    expect(await h.rf.context("/r/sub", "/r")).toBe(t1);
+    expect(h.state.reads).toBe(reads); // nothing changed: no file read again
+    h.files.set("/r/AGENTS.md", { text: "new root rules\n", mtimeMs: 2 });
+    expect(await h.rf.context("/r/sub", "/r")).toContain("new root rules");
+    expect(h.state.reads).toBe(reads + 1); // only the changed one
+    const t2 = await h.rf.context("/r/sub", "/r");
+    h.state.down = true;
+    expect(await h.rf.context("/r/sub", "/r")).toBe(t2);
+    expect(await h.rf.context("/r/sub", "/r")).toBe(t2);
+    expect(h.logs.length).toBe(1); // one line for the failing streak
+    // never read: no section
+    expect(await h.rf.context("/other", "/other")).toBeUndefined();
+  });
+
+  test("the commands: templates and skills from the host's files (front matter, masking), the last set while down", async () => {
+    const h = fakeHost();
+    h.files.set("/r/.pi/prompts/greet.md", { text: "---\ndescription: say hello\n---\nHello $1\n", mtimeMs: 1 });
+    h.files.set("/r/.pi/skills/s1/SKILL.md", { text: "---\nname: s1\ndescription: the first skill\n---\nDo it.\n", mtimeMs: 1 });
+    h.files.set("/r/.pi/skills/nodesc/SKILL.md", { text: "no front matter\n", mtimeMs: 1 });
+    const set = await h.rf.commands("/r", "/r");
+    expect(set.templates.map((x) => [x.name, x.description, x.content, x.source])).toEqual([["greet", "say hello", "Hello $1", "project"]]);
+    expect(set.skills.map((x) => [x.name, x.description, x.baseDir, x.body])).toEqual([["s1", "the first skill", "/r/.pi/skills/s1", "Do it."]]);
+    expect(await h.rf.skillsSection("/r", "/r")).toContain("<location>/r/.pi/skills/s1/SKILL.md</location>");
+    h.state.down = true;
+    expect((await h.rf.commands("/r", "/r")).skills.map((x) => x.name)).toEqual(["s1"]);
+  });
+});

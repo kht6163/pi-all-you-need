@@ -104,22 +104,31 @@ export function readCapped(real: string, rootReal: string, max: number): { text:
     const st = fstatSync(fd);
     if (!st.isFile()) return undefined;
     if (!inside(realpathSync(`/proc/self/fd/${fd}`), rootReal)) return undefined; // swapped since find()'s check
-    const want = Math.min(st.size, max + Math.max(MASK_MARGIN, longestKnownSecret() * 4) + 4);
+    const want = Math.min(st.size, readBytesFor(max));
     const buf = Buffer.alloc(want);
     let got = 0;
     while (got < want) { const n = readSync(fd, buf, got, want - got, got); if (n <= 0) break; got += n; }
-    const all = buf.subarray(0, got);
-    if (all.length <= max && st.size <= max) {
-      const text = maskAll(all.toString("utf8").replace(/^\uFEFF/, ""));
-      return { text, truncated: false, used: all.length };
-    }
-    // mask the margin-extended text first (a secret across the cut is whole there), then cut the masked text at
-    // `max` bytes; a tail that may start a token or a known secret cut off past the margin is masked too
-    const masked = Buffer.from(maskAll(all.toString("utf8").replace(/^\uFEFF/, "")));
-    let cut = Math.min(max, masked.length);
-    while (cut > 0 && cut < masked.length && (masked[cut]! & 0xc0) === 0x80) cut--; // not inside a UTF-8 sequence
-    return { text: maskCutTail(masked.subarray(0, cut).toString("utf8")), truncated: true, used: max }; // a cut file uses its whole limit
+    return cappedText(buf.subarray(0, got), st.size, max);
   } finally { closeSync(fd); }
+}
+/** The bytes readCapped reads of a file for a limit of `max` (the limit plus the masking margin). */
+export const readBytesFor = (max: number): number => max + Math.max(MASK_MARGIN, longestKnownSecret() * 4) + 4;
+/**
+ * The masked text of a file's first bytes (`all`: at most readBytesFor(max) of them; `size`: the whole file's), cut at
+ * `max` bytes: readCapped's own step, also for the bytes an SSH host's helper read (Stage 3.9e2, src/ssh/remote-files.ts).
+ */
+export function cappedText(all: Uint8Array, size: number, max: number): { text: string; truncated: boolean; used: number } {
+  const bytes = Buffer.from(all.buffer, all.byteOffset, all.byteLength);
+  if (bytes.length <= max && size <= max) {
+    const text = maskAll(bytes.toString("utf8").replace(/^\uFEFF/, ""));
+    return { text, truncated: false, used: bytes.length };
+  }
+  // mask the margin-extended text first (a secret across the cut is whole there), then cut the masked text at
+  // `max` bytes; a tail that may start a token or a known secret cut off past the margin is masked too
+  const masked = Buffer.from(maskAll(bytes.toString("utf8").replace(/^\uFEFF/, "")));
+  let cut = Math.min(max, masked.length);
+  while (cut > 0 && cut < masked.length && (masked[cut]! & 0xc0) === 0x80) cut--; // not inside a UTF-8 sequence
+  return { text: maskCutTail(masked.subarray(0, cut).toString("utf8")), truncated: true, used: max }; // a cut file uses its whole limit
 }
 
 /**

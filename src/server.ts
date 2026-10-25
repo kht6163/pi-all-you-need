@@ -11,6 +11,7 @@ import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
 import { Backends, shellArgv, type ProjectBackend } from "./backend.ts";
 import { SshError } from "./ssh/errors.ts";
+import type { SshRemote } from "./ssh/remote.ts";
 import { SSH_PATHS } from "./ssh/types.ts";
 import type { FolderIo } from "./teams.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
@@ -409,6 +410,9 @@ export async function serve(opts: ServeOptions) {
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
   // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its sandbox
   const backends = new Backends(sandboxes);
+  let sshRemote: SshRemote | undefined; // the SSH feature's remote projects (Stage 3.9e; set where its routes are registered)
+  /** An SSH remote project's path flavor (sessionFolder's `remote`), false for a local project (Stage 3.9e2). */
+  const remotePaths = (p: Project) => (p.host ? (backends.get(p).path ?? true) : false);
   /** A team start's cwd check in a project's folder (src/teams.ts memberFolder): its backend; none answers "no folder". */
   const folderIo = (id: string): FolderIo | undefined => {
     const p = projects.get(id);
@@ -434,7 +438,7 @@ export async function serve(opts: ServeOptions) {
     // host instead), so the sections never render without it and never read this machine's folder of the same path
     const found = projects.lookupFor(t);
     if (found.host) {
-      const contextRoot = t.cwd !== undefined ? worktreeRootOf(found.path, t.cwd) : undefined;
+      const contextRoot = t.cwd !== undefined ? worktreeRootOf(found.path, t.cwd, backends.get(found).path) : undefined;
       return backends.remoteEnv(found, { ...(t.cwd !== undefined ? { cwd: t.cwd } : {}), ...(contextRoot ? { contextRoot } : {}), session: String(t.conversationId) });
     }
     const p = projects.resolveFor(t); // throws ProjectError project_unavailable: the tool call ends with a clean error
@@ -537,7 +541,7 @@ export async function serve(opts: ServeOptions) {
     projectIo: (id) => folderIo(id), // a team start's cwd checked in the project's folder (Stage 3.9b3: its backend)
     projectModel: (id) => projects.get(id)?.defaultModel,
     projectPath: (id) => projects.get(id)?.path, // a team member's cwd stays inside it (Stage 3.8f)
-    projectRemote: (id) => { const h = projects.get(id)?.host; return h ? { hostId: h } : undefined; }, // an SSH remote project's prompt side (Stage 3.9e)
+    projectRemote: (id) => { const p = projects.get(id); return p?.host ? { ...(sshRemote?.prompt(p) ?? { hostId: p.host }), root: p.path } : undefined; }, // an SSH remote project's prompt side: ssh_host, its host's files (Stage 3.9e)
     provider,
     prWatch: prWatchOptions({ gh: ghRunners.gh }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts; 3.4z: refused while a project holds what gh depends on; 3.5a: the server's one runner)
     ready,
@@ -585,6 +589,7 @@ export async function serve(opts: ServeOptions) {
         fs: b.fs, workspace: p.path, prefix: ".piayn/uploads", log: (l) => log(l), images: agent.images,
         confiner: { rootReal: p.path, safe: async (x) => (await b.locate({ tilde: false })).safe(x) },
         exists: async (abs) => (await b.pathKind(abs, { follow: true })) !== "missing",
+        ...(b.path ? { path: b.path } : {}),
       });
       uploadsCache.set(p.id, { fs: b.fs, up });
       return up;
@@ -620,7 +625,11 @@ export async function serve(opts: ServeOptions) {
    */
   const sessionCommands = async (conv: any) => {
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-    if (p.host) return commands.findGlobal(); // an SSH remote project: never this machine's folder of the same path (Stage 3.9e1)
+    if (p.host) {
+      // an SSH remote project (Stage 3.9e2): its host's templates and skills, never this machine's folder of the same path
+      const rcwd = (await sessionFolder(agent, conv, p.path, remotePaths(p))) ?? p.path;
+      return sshRemote ? sshRemote.prompt(p).commands(rcwd, p.path, worktreeRootOf(p.path, rcwd, backends.get(p).path)) : commands.findGlobal();
+    }
     const cwd = (await sessionFolder(agent, conv, p.path)) ?? p.path;
     return commands.find(cwd, p.path, worktreeRootOf(p.path, cwd));
   };
@@ -1028,7 +1037,8 @@ export async function serve(opts: ServeOptions) {
   registerSubagentBoardRoutes({ route, json, log, agent }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
-  const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
+  const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, globalCommands: () => commands.findGlobal(), auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
+  sshRemote = ssh.remote; // (the agent's prompt side of remote projects, Stage 3.9e2)
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
   registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
@@ -1079,7 +1089,9 @@ export async function serve(opts: ServeOptions) {
     if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site export request" });
     const p = projects.get(await sessionProject(agent, conv));
     let title: string, markdown: string;
-    try { ({ title, markdown } = await exportSession(agent, conv, p ? (await sessionFolder(agent, conv, p.path, !!p.host)) ?? p.path : (await sessionWorktree(agent, conv))?.path)); } catch (e) {
+    // (an SSH remote project's folder named "<host>:<path>", Stage 3.9e2)
+    const folder = p ? (await sessionFolder(agent, conv, p.path, remotePaths(p))) ?? p.path : (await sessionWorktree(agent, conv))?.path;
+    try { ({ title, markdown } = await exportSession(agent, conv, p?.host && folder !== undefined ? `${sshRemote?.hostName(p.host) ?? p.host}:${folder}` : folder)); } catch (e) {
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1100,7 +1112,7 @@ export async function serve(opts: ServeOptions) {
     }
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, !!p.host) };
+      const target = { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) };
       const path = url.searchParams.get("path") ?? "";
       if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
       if (verb === "html") {
@@ -1127,7 +1139,7 @@ export async function serve(opts: ServeOptions) {
     if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const cwd = await sessionFolder(agent, conv, p.path, !!p.host);
+      const cwd = await sessionFolder(agent, conv, p.path, remotePaths(p));
       const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: backends.get(p), root: p.path, cwd });
       if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
       return json(200, maskDeep(filterFiles(list, q)));

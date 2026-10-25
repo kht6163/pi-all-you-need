@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 
 cleanEnv();
@@ -134,18 +134,37 @@ describe("a remote project", () => {
     await waitFor(() => !existsSync(wt), 15_000, "the worktree removed");
   }, 60_000);
 
-  test("the prompt never holds this machine's files at the remote path (review I1): no project_context, no skills from here", async () => {
-    writeFileSync(join(root, "AGENTS.md"), `local-marker-${TAG}\n`);
+  test("the prompt: the host's AGENTS.md and skills (read through the helper), the ssh_host section, the same system prompt for two sessions", async () => {
+    writeFileSync(join(root, "AGENTS.md"), `agents-v1-${TAG}\n`);
     mkdirSync(join(root, ".pi", "skills", "s1"), { recursive: true });
-    writeFileSync(join(root, ".pi", "skills", "s1", "SKILL.md"), `---\nname: s1\ndescription: skill-${TAG}\n---\nbody\n`);
-    const s2 = String((await c.post("/api/sessions", { projectId: pid })).j.id);
-    expect((await c.post(`/api/sessions/${s2}/messages`, { text: "STUB_CONTEXT" })).status).toBe(202);
-    expect((await waitReply(c, s2, "context=")).text).toBe("context=(none)");
-    expect((await c.post(`/api/sessions/${s2}/messages`, { text: "STUB_SKILLS" })).status).toBe(202);
-    expect((await waitReply(c, s2, "skills=")).text).toBe("skills=(none)");
-    expect(JSON.stringify((await c.get(`/api/sessions/${s2}/commands`)).j)).not.toContain(`skill-${TAG}`);
-    expect(JSON.stringify((await c.get(`/api/projects/${pid}/commands`)).j)).not.toContain(`skill-${TAG}`);
-  }, 30_000);
+    writeFileSync(join(root, ".pi", "skills", "s1", "SKILL.md"), `---\nname: s1\ndescription: skill-${TAG}\n---\nbody-${TAG}\n`);
+    mkdirSync(join(root, ".pi", "prompts"), { recursive: true });
+    writeFileSync(join(root, ".pi", "prompts", "greet.md"), "Say hello to $1\n");
+    // the archify switch on: its built-in skill is offered to local projects, never to a remote one (§8)
+    expect((await c.post("/api/extensions", { id: "archify", on: true })).status).toBe(200);
+    const ask = async (s: string, text: string, want: string) => { expect((await c.post(`/api/sessions/${s}/messages`, { text })).status).toBe(202); return (await waitReply(c, s, want)).text; };
+    const a = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const b = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect(await ask(a, "STUB_CONTEXT", "context=")).toContain(`<file path="${join(root, "AGENTS.md")}">\nagents-v1-${TAG}\n</file>`);
+    const skills = await ask(a, "STUB_SKILLS", "skills=");
+    expect(skills).toContain(`<description>skill-${TAG}</description>`);
+    expect(skills).toContain(`<location>${join(root, ".pi", "skills", "s1", "SKILL.md")}</location>`);
+    expect(skills).not.toContain("archify");
+    expect(await ask(a, "STUB_SECTION:ssh_host", "ssh_host=")).toBe(`ssh_host=Remote project: this session's tools run on the SSH host "devbox" (Linux ${process.arch === "x64" ? "x86_64" : spawnSync("uname", ["-m"], { encoding: "utf8" }).stdout.trim()}) as its user account, without a sandbox — the sandbox notes in the tool descriptions do not apply here. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.`);
+    // a local project's session: no ssh_host section, its own system prompt
+    const local = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    expect(await ask(local, "STUB_SECTION:ssh_host", "ssh_host=")).toBe("ssh_host=(none)");
+    expect(await ask(local, "STUB_SYSTEM", "system=")).not.toBe(await ask(a, "STUB_SYSTEM", "system="));
+    // the same system prompt for both sessions of the project (D158: one prompt-cache prefix)
+    expect(await ask(a, "STUB_SYSTEM", "system=")).toBe(await ask(b, "STUB_SYSTEM", "system="));
+    // the slash commands: the host's template and skill, no built-in one
+    const cmds = (await c.get(`/api/sessions/${a}/commands`)).j.commands.map((x: any) => x.name);
+    expect(cmds).toEqual(expect.arrayContaining(["greet", "skill:s1"]));
+    expect(cmds).not.toContain("skill:archify");
+    expect((await c.get(`/api/projects/${pid}/commands`)).j.commands.map((x: any) => x.name)).toEqual(expect.arrayContaining(["greet", "skill:s1"]));
+    expect(await ask(a, "/skill:s1 go", "stub reply")).toContain(`body-${TAG}`);
+    expect((await c.post("/api/extensions", { id: "archify", on: false })).status).toBe(200);
+  }, 60_000);
 
   test("push and Archify answer remote_unsupported", async () => {
     expect((await c.post("/api/extensions", { id: "push", on: true })).status).toBe(200);
@@ -160,8 +179,23 @@ describe("a remote project", () => {
   }, 30_000);
 
   test("the host down: tool calls fail with the host's code, the row follows the host's state; back up: it works again", async () => {
+    // a second remote project whose files were never read: while the host is down its prompt has no project_context
+    mkdirSync(join(rhome, "projb"), { recursive: true });
+    writeFileSync(join(rhome, "projb", "AGENTS.md"), `projb-${TAG}\n`);
+    const pb = (await c.post("/api/projects", { host: hostId, path: "~/projb" })).j.id;
+    const sb2 = String((await c.post("/api/sessions", { projectId: pb })).j.id);
     f.fail("unreachable");
     expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+    // the review I1 regression: the folder at the remote path (here the same folder: the fake's host is this machine)
+    // changes while the host is down; the remote sessions' prompt keeps the last text read on the host, never this
+    // machine's file
+    writeFileSync(join(root, "AGENTS.md"), `agents-v2-${TAG}\n`);
+    const s3 = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect((await c.post(`/api/sessions/${s3}/messages`, { text: "STUB_CONTEXT" })).status).toBe(202);
+    const ctx3 = (await waitReply(c, s3, "context=", 30_000)).text;
+    expect([ctx3.includes(`agents-v1-${TAG}`), ctx3.includes(`agents-v2-${TAG}`)]).toEqual([true, false]);
+    expect((await c.post(`/api/sessions/${sb2}/messages`, { text: "STUB_CONTEXT" })).status).toBe(202);
+    expect((await waitReply(c, sb2, "context=", 30_000)).text).toBe("context=(none)");
     const [b] = await runTools(c, sid, "STUB_BASH:echo never", 30_000);
     expect([b.status, b.output]).toEqual(["error", expect.stringContaining("ssh_unreachable")]);
     const [r] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "a.txt" })}`, 30_000);

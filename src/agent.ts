@@ -19,6 +19,7 @@ import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/p
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
+import type { PathFlavor } from "./path-flavor.ts";
 import { within } from "./projects.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
@@ -139,8 +140,17 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
   initial: () => ({ title: "", createdAt: 0, updatedAt: 0 }),
 });
 
-/** An SSH remote project's prompt side (AgentOptions.projectRemote): its host. */
-export type RemotePrompt = { hostId: string };
+/**
+ * An SSH remote project's prompt side (AgentOptions.projectRemote; src/ssh/remote.ts prompt): its host, the ssh_host
+ * section's text, and its project_context / skills sections read on the host (the last text read while it is down).
+ */
+export type RemotePrompt = {
+  hostId: string;
+  root?: string;
+  section?: () => string | undefined;
+  context?: (cwd: string, root: string, top?: string) => Promise<string | undefined>;
+  skills?: (cwd: string, root: string, top?: string) => Promise<string | undefined>;
+};
 /** What the env factory knows about a conversation (meta.projectId is read here; projects.ts resolveFor picks the project). */
 /** projectId: a piayn session's project (null: it belongs to none; refused); absent: no piayn meta (a subagent). */
 export type EnvTarget = { conversationId: unknown; cwd?: string; projectId?: string | null };
@@ -387,12 +397,37 @@ export async function openAgent(opts: AgentOptions) {
     const e = input?.env?.piaynRemote;
     return e && typeof e.hostId === "string" ? { hostId: e.hostId } : undefined;
   };
+  /** Where a remote session's prompt files are looked for: its env's folders (the remote env), else its project's root. */
+  const remoteWhere = (input: any, r: RemotePrompt): { cwd: string; root: string; top?: string } | undefined => {
+    const env = input?.env;
+    if (env?.piaynRemote && typeof env.cwd === "string" && typeof env.piaynRoot === "string") {
+      const top = env.piaynContextRoot;
+      return { cwd: env.cwd, root: env.piaynRoot, ...(typeof top === "string" && top !== env.piaynRoot ? { top } : {}) };
+    }
+    if (!r.root) return undefined;
+    const cwd = typeof input?.agent?.cwd === "string" ? input.agent.cwd : r.root;
+    return { cwd, root: r.root };
+  };
+  // An SSH remote project's host (Stage 3.9e2, §7.6, order 79): where its tools run (the host's name and stored
+  // platform only: the same text for every session of the project, D158); a local project has none
+  prompt.register("ssh_host", { order: 79, render: async (input: any) => (await remoteOf(input))?.section?.() });
   prompt.register("preamble", {
     order: 0,
     tag: false,
-    render: (input: any) => {
+    render: async (input: any) => {
       const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
       const only = cm && (input?.agent?.tools ?? []).every((t: any) => t?.name === CODEMODE_TOOL_NAME);
+      // an SSH remote project (Stage 3.9e2, §7.3): its own words (no sandbox there; the ssh_host section says where);
+      // a local project's bytes are the ones below, unchanged
+      if (await remoteOf(input)) {
+        return [
+          "You are piayn, a concise coding agent. Work in the project directory (the cwd section) on the SSH host the ssh_host section names.",
+          "bash runs on that host as its user account. Never rerun a command that was interrupted unless asked.",
+          ...(cm ? [
+            `${only ? "All tool use goes through codemode. " : ""}Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on that host. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+          ] : []),
+        ].join("\n");
+      }
       return [
         "You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.",
         "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
@@ -411,7 +446,9 @@ export async function openAgent(opts: AgentOptions) {
     render: async (input: any) => {
       // Settings > Extensions (Stage 3.1a): switched off, the section is left out (a prompt patch removes it)
       if (!ext.isEnabled(CONTEXT_FILES_EXTENSION, String(input?.conversationId ?? ""))) return undefined;
-      if (await remoteOf(input)) return undefined; // an SSH remote project: never this machine's files (3.9e2 reads the host's)
+      // an SSH remote project (Stage 3.9e2, §7.5): its host's files, never this machine's folder of the same path
+      const remote = await remoteOf(input);
+      if (remote) { const w = remoteWhere(input, remote); return w && remote.context ? remote.context(w.cwd, w.root, w.top) : undefined; }
       const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
       if (!cwd) return undefined;
       // piaynContextRoot: a worktree session's top folder (the walk stops there; the root's file fills in for it)
@@ -446,7 +483,9 @@ export async function openAgent(opts: AgentOptions) {
     render: async (input: any) => {
       const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
       if (!cwd || !opts.commands) return undefined;
-      if (await remoteOf(input)) return undefined; // an SSH remote project: never this machine's files (3.9e2 reads the host's)
+      // an SSH remote project (Stage 3.9e2, §7.5): its host's skills and the global ones, no built-in one (Archify is off there, §8)
+      const remote = await remoteOf(input);
+      if (remote) { const w = remoteWhere(input, remote); return w && remote.skills ? remote.skills(w.cwd, w.root, w.top) : undefined; }
       const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
       try { return opts.commands.skillsSection(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
         opts.log(`skills for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
@@ -2047,11 +2086,14 @@ export async function worktreeSharers(agent: Agent, ownerId: string, path: strin
  * viewer's relative paths, the templates and skills and the export's folder follow it; the Files tree, Changes and the
  * branch stay on the checkout (git's unit; their paths are absolute or the checkout's). `remote`: the project is on an SSH host.
  */
-export async function sessionFolder(agent: Agent, conv: any, root: string, remote = false): Promise<string | undefined> {
+export async function sessionFolder(agent: Agent, conv: any, root: string, remote: boolean | PathFlavor = false): Promise<string | undefined> {
   const wt = (await sessionWorktree(agent, conv))?.path;
   const own = (await conv.agent(context).catch(() => undefined))?.cwd;
   const top = wt ?? root;
-  if (typeof own !== "string" || own === top || !within(own, top) || (!wt && within(own, join(root, ".piayn")))) return wt;
+  // (an SSH remote project's path flavor: Windows paths on a Windows host, Stage 3.9e2; a local project's: posix as always)
+  const P = typeof remote === "object" && remote.flavor === "win32" ? remote : undefined;
+  const inside = P ? (p: string, d: string) => P.within(p, d) : within, joined = P ? P.join(root, ".piayn") : join(root, ".piayn");
+  if (typeof own !== "string" || own === top || !inside(own, top) || (!wt && inside(own, joined))) return wt;
   // an SSH remote project (Stage 3.9e1): the folder is on its host, never this machine's of the same path; a gone one
   // falls back there (the helper takes the first existing folder of [cwd, worktree top, root], §6.4)
   if (remote) return own;

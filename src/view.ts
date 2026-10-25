@@ -11,6 +11,7 @@
 // whose name holds a known secret is listed masked and marked `masked` (its path cannot be sent back: not openable).
 import { join, relative } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
+import { POSIX_PATHS } from "./path-flavor.ts";
 import { containsKnownSecret, maskAll } from "./mask.ts";
 import { b64Bytes, IMAGE_EXTS, isText, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
 
@@ -60,9 +61,9 @@ export class ViewError extends Error {
  * sb: the project's backend (its helper pool and its root's checks, src/backend.ts); root: the project's path; cwd:
  * the session's folder (its worktree), if not the root.
  */
-export type ViewTarget = { sb: Pick<ProjectBackend, "fs" | "locate">; root: string; cwd?: string };
+export type ViewTarget = { sb: Pick<ProjectBackend, "fs" | "locate"> & Partial<Pick<ProjectBackend, "path">>; root: string; cwd?: string };
 
-const extOf = (p: string) => { const b = p.slice(p.lastIndexOf("/") + 1), i = b.lastIndexOf("."); return i > 0 ? b.slice(i + 1).toLowerCase() : ""; };
+const extOf = (p: string) => { const b = p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1), i = b.lastIndexOf("."); return i > 0 ? b.slice(i + 1).toLowerCase() : ""; };
 
 /** The real path of `path` for this session, confined to the project root. Throws ViewError (400 / 403 / 404). */
 async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; rootReal: string; cwdReal: string; shown: (real: string) => string }> {
@@ -76,7 +77,9 @@ async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; roo
     throw new ViewError(404, "no_such_file", "no such file or folder");
   }
   // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
-  const shown = (r: string) => { const rel = relative(rootReal, r); return rel ? join(o.root, rel) : o.root; };
+  // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
+  const P = o.sb.path ?? POSIX_PATHS;
+  const shown = P === POSIX_PATHS ? (r: string) => { const rel = relative(rootReal, r); return rel ? join(o.root, rel) : o.root; } : (r: string) => { const rel = P.relative(rootReal, r); return rel ? P.join(o.root, rel) : o.root; };
   return { real, rootReal, cwdReal, shown };
 }
 async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: number } | undefined> {
@@ -89,7 +92,8 @@ async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: 
 /** What the viewer shows of `path` (see FileView). Raw text: the route masks the whole answer. */
 export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> {
   const { real, rootReal, cwdReal, shown } = await locate(o, path);
-  const display = relative(cwdReal, real) || ".";
+  const P = o.sb.path ?? POSIX_PATHS;
+  const display = (P === POSIX_PATHS ? relative(cwdReal, real) : P.rel(cwdReal, real)) || ".";
   const st = await info(o, real);
   if (!st) throw new ViewError(404, "no_such_file", "no such file or folder");
   const base = { path: shown(real), display, size: st.size, lang: extOf(real) };
@@ -101,7 +105,7 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
     // masked here, not only by the route's maskDeep: the browser must know the name it got is not the real one
     for (const e of all) { const m = maskAll(e.name); if (m !== e.name) { e.name = m; e.masked = true; } }
     // the parent while it is still inside the project root (null at the root)
-    const parent = real === rootReal ? null : shown(real.slice(0, real.lastIndexOf("/")) || "/");
+    const parent = real === rootReal ? null : shown(P === POSIX_PATHS ? real.slice(0, real.lastIndexOf("/")) || "/" : P.dirname(real));
     return { ...base, kind: "dir", size: all.length, lang: "", entries: all.slice(0, VIEW_ENTRIES), truncated: all.length > VIEW_ENTRIES, parent };
   }
   if (st.kind !== "file") return { ...base, kind: "binary" };

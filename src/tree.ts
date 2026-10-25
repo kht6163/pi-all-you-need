@@ -16,6 +16,7 @@
 import { join, relative } from "node:path";
 import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
+import { POSIX_PATHS } from "./path-flavor.ts";
 import { git } from "./project-sandbox.ts";
 import { WALK_SKIP } from "./files.ts";
 
@@ -83,9 +84,11 @@ export async function listTree(o: TreeTarget, path: unknown, all = false): Promi
     throw new TreeError(404, "no_such_file", "no such folder");
   }
   // the session's folder or below it: a link (or a worktree's own "..") into the rest of the project is refused too
-  if (real !== cwdReal && !real.startsWith(cwdReal + "/")) throw new TreeError(403, "outside_project", "path outside the session folder");
+  // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
+  const P = o.sb.path ?? POSIX_PATHS;
+  if (P === POSIX_PATHS ? real !== cwdReal && !real.startsWith(cwdReal + "/") : !P.within(real, cwdReal)) throw new TreeError(403, "outside_project", "path outside the session folder");
   // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
-  const at = (r: string) => { const x = relative(rootReal, r); return x ? join(o.root, x) : o.root; };
+  const at = P === POSIX_PATHS ? (r: string) => { const x = relative(rootReal, r); return x ? join(o.root, x) : o.root; } : (r: string) => { const x = P.relative(rootReal, r); return x ? P.join(o.root, x) : o.root; };
   const st = await o.sb.fs.call("fileInfo", [at(real)]);
   if (!st?.ok) throw new TreeError(404, "no_such_file", "no such folder");
   if (st.value?.kind !== "directory") throw new TreeError(400, "not_a_folder", "not a folder");
@@ -111,7 +114,7 @@ export async function listTree(o: TreeTarget, path: unknown, all = false): Promi
     out.push(e);
   }
   if (out.length > TREE_ENTRIES) { out.length = TREE_ENTRIES; truncated = true; }
-  return { path: relative(cwdReal, real), entries: out, truncated, hidden, git: gitRules };
+  return { path: P === POSIX_PATHS ? relative(cwdReal, real) : P.rel(cwdReal, real), entries: out, truncated, hidden, git: gitRules };
 }
 
 /** The most changed paths sent with marks (Stage 3.2d; the rest: `more`), and the most folders marked as holding a change. */

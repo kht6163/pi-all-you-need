@@ -14,11 +14,14 @@
 // ssh_busy, ssh_off): an SshError for run() and the routes, an fs answer {ok: false, error: {code}} for the file calls.
 import { readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { pathsOf } from "../path-flavor.ts";
 import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
 import { ProjectError, type Project } from "../projects.ts";
 import type { RunOptions, RunResult } from "../project-sandbox.ts";
 import { HelperStartError, type SandboxFs } from "../sandbox.ts";
 import { createRemoteEnv, type RemoteExec } from "./env.ts";
+import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-files.ts";
+import type { CommandSet } from "../prompts.ts";
 import { reasonError, SshError } from "./errors.ts";
 import {
   authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily,
@@ -53,11 +56,21 @@ export type SshRemoteOptions = {
   spillDir: string;
   /** the server's environment (the tests' self switch) */
   env?: Record<string, string | undefined>;
+  /** this server's own templates and skills ($PIAYN_HOME's; prompts.ts findGlobal): a remote project's slash commands add them */
+  globalCommands?: () => CommandSet;
   /** tests: this machine's machine-id (default /etc/machine-id) */
   machineId?: string;
 };
 
 export type RemoteBackend = ProjectBackend & { kind: "ssh"; remote: { hostId: string; name: string } };
+/** What agent.ts needs of a remote project for the system prompt (Stage 3.9e2). */
+export type RemotePromptSide = {
+  hostId: string;
+  section: () => string;
+  context: RemoteFiles["context"];
+  skills: RemoteFiles["skillsSection"];
+  commands: RemoteFiles["commands"];
+};
 
 export type SshRemote = RemoteBackends & {
   /** ProjectStore.setRemote's checks: a row's availability from its host's state, the host's name, the row's display. */
@@ -72,6 +85,11 @@ export type SshRemote = RemoteBackends & {
   forgetHost(hostId: string): void;
   /** What the last probe of a host found (tests, the ssh_host section). */
   info(hostId: string): HostInfo | undefined;
+  /**
+   * A remote project's prompt side (agent.ts AgentOptions.projectRemote, Stage 3.9e2): the ssh_host section, the
+   * project_context and skills sections and the slash commands, read on the host (src/ssh/remote-files.ts).
+   */
+  prompt(p: Project): RemotePromptSide;
   stop(): void;
 };
 
@@ -277,6 +295,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     };
     const b: RemoteBackend = {
       kind: "ssh", envId: `ssh:${hostId}`, root, remote: { hostId, name: nameOf(hostId) },
+      // the host's path flavor (Windows: win32), from its stored platform (§4.1: a flavor change latches config_changed)
+      get path() { return pathsOf(o.hosts.get(hostId)?.platform?.flavor); },
       fs,
       run,
       locate: async (lo = {}): Promise<Located> => {
@@ -315,6 +335,23 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     if (same(path, home)) return "~";
     const rel = P.relative(home, path);
     return rel && !rel.startsWith("..") && !P.isAbsolute(rel) ? `~/${rel.split(P.sep).join("/")}` : path;
+  };
+
+  /** one RemoteFiles per host (its read cache and last texts); the project's file calls never wait for a login answer */
+  const filesOf = new Map<string, RemoteFiles>();
+  const hostFiles = (hostId: string): RemoteFiles => {
+    let x = filesOf.get(hostId);
+    if (!x) {
+      x = createRemoteFiles({
+        fs: (root) => { const p = o.projects.listAll().find((q) => q.host === hostId && q.path === root); return p ? backend(p, false).fs : { call: async () => ({ ok: false, error: { code: "invalid", message: "no such remote project" } }), openReader: async () => ({ ok: false, error: { code: "invalid", message: "no such remote project" } }) } as any; },
+        flavor: () => (o.hosts.get(hostId)?.platform?.flavor ?? "posix") as "posix" | "win32",
+        global: () => o.globalCommands?.() ?? { templates: [], skills: [] },
+        log: (l) => o.log(l),
+        hostName: () => nameOf(hostId),
+      });
+      filesOf.set(hostId, x);
+    }
+    return x;
   };
 
   const remote: SshRemote = {
@@ -369,10 +406,22 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     },
     forgetHost: (hostId) => {
       infos.delete(hostId);
+      filesOf.delete(hostId);
       for (const [id, e] of [...pools]) if (e.hostId === hostId) { e.pool.stop(); pools.delete(id); }
       for (const [k, v] of [...backends]) if (v.at.startsWith(`${hostId}\0`)) backends.delete(k);
     },
     info: (hostId) => infos.get(hostId),
+    prompt: (p) => {
+      const hostId = p.host!;
+      const f = hostFiles(hostId);
+      return {
+        hostId,
+        section: () => sshHostSection(nameOf(hostId), o.hosts.get(hostId)?.platform),
+        context: (cwd, root, top) => f.context(cwd, root, top),
+        skills: (cwd, root, top) => f.skillsSection(cwd, root, top),
+        commands: (cwd, root, top) => f.commands(cwd, root, top),
+      };
+    },
     stop: () => { for (const e of pools.values()) e.pool.stop(); pools.clear(); backends.clear(); },
   };
   return remote;

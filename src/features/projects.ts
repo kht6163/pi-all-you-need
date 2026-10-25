@@ -24,7 +24,7 @@ export type ProjectRouteDeps = {
   sandboxes: { release(id: string): unknown };
   /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */
   backends?: { release(id: string): unknown };
-  ssh?: () => Pick<SshRemote, "browse"> | undefined;
+  ssh?: () => Pick<SshRemote, "browse" | "prompt"> | undefined;
 };
 
 const str = (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !v.includes("\0");
@@ -96,8 +96,9 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (!PROJECT_ID.test(cmds[1])) return json(404, { error: "no such project", code: "no_such_project" });
       if (method !== "GET") return json(405, { error: "method not allowed" });
       const proj = projects.resolveChecked(cmds[1]);
-      // (an SSH remote project: never this machine's folder of the same path; Stage 3.9e1: the global ones)
-      return json(200, maskDeep({ commands: commandRows(proj.host ? commands.findGlobal() : commands.find(proj.path, proj.path)) }));
+      // (an SSH remote project: its host's and the global ones, never this machine's folder of the same path; Stage 3.9e)
+      const r = proj.host ? ssh?.() : undefined;
+      return json(200, maskDeep({ commands: commandRows(proj.host ? (r ? await r.prompt(proj).commands(proj.path, proj.path) : commands.findGlobal()) : commands.find(proj.path, proj.path)) }));
     }
     const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
     if (act) {

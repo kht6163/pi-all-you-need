@@ -12,6 +12,7 @@
 // The branch stays when the worktree is removed (Remove worktree, session delete): its commits are the session's work.
 import { join } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
+import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./project-sandbox.ts";
 import { maskAll } from "./mask.ts";
 
@@ -52,16 +53,17 @@ const why = (r: { stderr: string; stdout: string; code: number | null; timedOut:
  */
 export async function checkWorktreeSupport(sb: ProjectBackend, root: string): Promise<void> {
   const refuse = (reason: string, message: string) => { throw new WorktreeError(400, "worktree_unavailable", message, { reason }); };
-  const dotGit = await sb.pathKind(join(root, ".git"));
+  const P = sb.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths; git there answers "/" ones, Stage 3.9e2)
+  const dotGit = await sb.pathKind(P.join(root, ".git"));
   if (dotGit !== "missing" && dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
   const top = await git(sb, undefined, ["rev-parse", "--show-toplevel"]);
   // (the sandbox sees only the root: a repository above it shows as none there; told apart by the backend)
   if (top.code !== 0 && await sb.repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
   if (top.code !== 0) refuse("not_git", "the project folder is not a git repository");
-  if (top.stdout.trim() !== root) refuse("not_toplevel", "the project folder is not the top of its git repository");
+  if (P === POSIX_PATHS ? top.stdout.trim() !== root : !P.same(top.stdout.trim(), root)) refuse("not_toplevel", "the project folder is not the top of its git repository");
   if (dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
   const common = await git(sb, undefined, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  if (common.code !== 0 || common.stdout.trim() !== join(root, ".git")) refuse("not_main", "the project's git folder is elsewhere");
+  if (common.code !== 0 || (P === POSIX_PATHS ? common.stdout.trim() !== join(root, ".git") : !P.same(common.stdout.trim(), P.join(root, ".git")))) refuse("not_main", "the project's git folder is elsewhere");
   const head = await git(sb, undefined, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (head.code !== 0) refuse("no_commits", "the repository has no commits yet: commit once, then try again");
 }
@@ -114,7 +116,7 @@ async function freeBranch(sb: ProjectBackend, root: string, sessionId: string): 
 /** A free folder: <root>/.piayn/worktrees/<sessionId>, then <sessionId>-2... (a folder left by another home). */
 async function freeFolder(sb: ProjectBackend, root: string, sessionId: string): Promise<string> {
   for (let n = 1; n < 100; n++) {
-    const p = join(root, WORKTREES_DIR, `${sessionId}${n === 1 ? "" : `-${n}`}`);
+    const p = (sb.path ?? POSIX_PATHS).join(root, WORKTREES_DIR, `${sessionId}${n === 1 ? "" : `-${n}`}`);
     if (await sb.pathKind(p) === "missing") return p;
   }
   throw new Error("no free worktree folder");
@@ -179,7 +181,14 @@ export async function discardWorktree(sb: ProjectBackend, root: string, wt: Work
 }
 
 /** Whether `cwd` is a session worktree folder of the project at `root` (or inside one): its top folder, else undefined. */
-export function worktreeRootOf(root: string, cwd: string): string | undefined {
+export function worktreeRootOf(root: string, cwd: string, P: PathFlavor = POSIX_PATHS): string | undefined {
+  if (P !== POSIX_PATHS) {
+    // (an SSH remote project's Windows paths, Stage 3.9e2: the same rule, without case)
+    const b = P.join(root, WORKTREES_DIR);
+    if (!P.within(cwd, b) || P.same(cwd, b)) return undefined;
+    const n = P.relative(b, cwd).split(/[\\/]/)[0];
+    return n ? P.join(b, n) : undefined;
+  }
   const base = join(root, WORKTREES_DIR) + "/";
   if (!cwd.startsWith(base)) return undefined;
   const name = cwd.slice(base.length).split("/")[0];

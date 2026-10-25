@@ -197,7 +197,39 @@ export function formatSkills(skills: readonly Skill[]): string | undefined {
 }
 
 // ---- discovery
-type Parsed = { frontmatter: Record<string, unknown>; body: string } | undefined;
+/** A file read and parsed (parseFrontmatter), or undefined when it is not one piayn reads. */
+export type Parsed = { frontmatter: Record<string, unknown>; body: string } | undefined;
+/** A template named `name` from its parsed file (undefined: no body); also an SSH host's files (Stage 3.9e2). */
+export function templateOf(name: string, path: string, p: Parsed, source: Source): PromptTemplate | undefined {
+  if (!p || !p.body.trim()) return undefined;
+  let description = typeof p.frontmatter.description === "string" ? p.frontmatter.description.trim() : "";
+  if (!description) {
+    const first = p.body.split("\n").find((l) => l.trim()) ?? "";
+    description = first.length > DESCRIPTION_LENGTH ? `${first.slice(0, DESCRIPTION_LENGTH)}...` : first;
+  }
+  const hint = p.frontmatter["argument-hint"];
+  return { name, description, ...(typeof hint === "string" && hint.trim() ? { argumentHint: hint.trim() } : {}), content: p.body, path, source };
+}
+/**
+ * A skill from its parsed file: the front matter's name or its folder's, its description (none: not loaded, as pi);
+ * `P`: the path flavor of where it lives (an SSH host's may be Windows', Stage 3.9e2).
+ */
+export function skillFrom(path: string, p: Parsed, source: Source, P: { dirname(p: string): string; basename(p: string): string } = { dirname, basename }): Skill | undefined {
+  const description = typeof p?.frontmatter.description === "string" ? p.frontmatter.description.trim() : "";
+  if (!p || !description) return undefined; // pi: a skill without a description is not loaded
+  const dir = P.dirname(path);
+  const fmName = typeof p.frontmatter.name === "string" ? p.frontmatter.name.trim() : "";
+  const name = fmName || P.basename(dir);
+  if (!NAME_RE.test(name)) return undefined;
+  return { name, description, path, baseDir: dir, body: p.body, source, ...(p.frontmatter["disable-model-invocation"] === true ? { hidden: true as const } : {}) };
+}
+/** The first of each name, at most COMMANDS_MAX (the search order decides which wins). */
+export const firstOfName = <T extends { name: string }>(list: T[]): T[] => {
+  const seen = new Set<string>();
+  return list.filter((x) => !seen.has(x.name) && !!seen.add(x.name)).slice(0, COMMANDS_MAX);
+};
+/** A template's name from its file name (NAME_RE), or undefined. */
+export const templateName = (file: string): string | undefined => { const n = file.endsWith(".md") ? file.slice(0, -3) : ""; return NAME_RE.test(n) ? n : undefined; };
 /** A folder's entries (links resolved to file / folder), sorted; [] for a missing or unreadable one. */
 function entries(dir: string): { name: string; path: string; file: boolean; dir: boolean }[] {
   let names: string[];
@@ -257,28 +289,12 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
   const templatesIn = (dir: string, rootReal: string, source: Source): PromptTemplate[] => entries(dir).flatMap((e) => {
     if (!e.file || !e.name.endsWith(".md")) return [];
     const name = e.name.slice(0, -3);
-    const p = NAME_RE.test(name) ? read(e.path, rootReal) : undefined;
-    if (!p || !p.body.trim()) return [];
-    let description = typeof p.frontmatter.description === "string" ? p.frontmatter.description.trim() : "";
-    if (!description) {
-      const first = p.body.split("\n").find((l) => l.trim()) ?? "";
-      description = first.length > DESCRIPTION_LENGTH ? `${first.slice(0, DESCRIPTION_LENGTH)}...` : first;
-    }
-    const hint = p.frontmatter["argument-hint"];
-    return [{ name, description, ...(typeof hint === "string" && hint.trim() ? { argumentHint: hint.trim() } : {}), content: p.body, path: e.path, source }];
+    const t = templateOf(name, e.path, NAME_RE.test(name) ? read(e.path, rootReal) : undefined, source);
+    return t ? [t] : [];
   });
 
   /** A skill file: SKILL.md (or, at a skills folder's top, any .md with a description); its name from the front matter or its folder. */
-  const skillOf = (path: string, rootReal: string, source: Source): Skill | undefined => {
-    const p = read(path, rootReal);
-    const description = typeof p?.frontmatter.description === "string" ? p.frontmatter.description.trim() : "";
-    if (!p || !description) return undefined; // pi: a skill without a description is not loaded
-    const dir = dirname(path);
-    const fmName = typeof p.frontmatter.name === "string" ? p.frontmatter.name.trim() : "";
-    const name = fmName || basename(dir);
-    if (!NAME_RE.test(name)) return undefined;
-    return { name, description, path, baseDir: dir, body: p.body, source, ...(p.frontmatter["disable-model-invocation"] === true ? { hidden: true as const } : {}) };
-  };
+  const skillOf = (path: string, rootReal: string, source: Source): Skill | undefined => skillFrom(path, read(path, rootReal), source);
   /**
    * The skills of a skills folder, pi's rules (skills.js loadSkillsFromDir): a folder with SKILL.md is a skill (nothing
    * below it is searched); otherwise its subfolders are (not dot folders or node_modules), and at the top also its .md
@@ -297,10 +313,6 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
       if (e.dir) skillsIn(e.path, rootReal, source, out, depth + 1);
       else if (e.file && depth === 0 && e.name.endsWith(".md")) { const s = skillOf(e.path, rootReal, source); if (s) out.push(s); }
     }
-  };
-  const firstOfName = <T extends { name: string }>(list: T[]): T[] => {
-    const seen = new Set<string>();
-    return list.filter((x) => !seen.has(x.name) && !!seen.add(x.name)).slice(0, COMMANDS_MAX);
   };
 
   const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };

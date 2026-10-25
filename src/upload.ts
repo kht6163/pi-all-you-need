@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { checkSecrets, containsKnownSecret, maskAll } from "./mask.ts";
 import { workspaceConfiner } from "./sandbox.ts";
+import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 
 /** == fs-helper MAX_FILE_BYTES (the read/edit cap): the agent's read tool can read every upload. */
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
@@ -154,14 +155,22 @@ export type UploadsOptions = {
    */
   confiner?: { rootReal: string; safe: (p: string) => Promise<string> };
   exists?: (abs: string) => Promise<boolean>;
+  /** The root's path flavor (Stage 3.9e2, src/path-flavor.ts: an SSH remote project on Windows has Windows paths); default posix. */
+  path?: PathFlavor;
 };
 
 export class Uploads {
   private conf: { rootReal: string; safe: (p: string) => Promise<string> };
   private chains = new Map<string, Promise<unknown>>();
   readonly prefix: string;
+  /** The root's path flavor: posix (node:path's join, === as always) unless the backend says otherwise. */
+  private join: (...p: string[]) => string;
+  private same: (a: string, b: string) => boolean;
   constructor(private o: UploadsOptions) {
     this.conf = o.confiner ?? workspaceConfiner(o.workspace);
+    const P = o.path ?? POSIX_PATHS;
+    this.join = P === POSIX_PATHS ? join : (...p) => P.join(...p);
+    this.same = P === POSIX_PATHS ? (a, b) => a === b : (a, b) => P.same(a, b);
     this.prefix = o.prefix ?? "uploads";
     for (const x of [this.prefix, ...(o.legacyPrefix !== undefined ? [o.legacyPrefix] : [])]) {
       if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(x) || x.split("/").some((c) => c === "." || c === "..")) throw new Error(`bad uploads prefix ${x}`);
@@ -183,10 +192,10 @@ export class Uploads {
    * swap after this check can only point inside the sandbox's view, i.e. the project, as for the file tools.)
    */
   private async dir(id: string): Promise<string> {
-    const want = join(this.conf.rootReal, this.prefix, id);
+    const want = this.join(this.conf.rootReal, this.prefix, id);
     let abs: string;
     try { abs = await this.conf.safe(`${this.prefix}/${id}`); } catch { throw new UploadError(409, "not_plain", "uploads directory is not a plain directory"); }
-    if (abs !== want) throw new UploadError(409, "not_plain", "uploads directory is not a plain directory");
+    if (!this.same(abs, want)) throw new UploadError(409, "not_plain", "uploads directory is not a plain directory");
     return abs;
   }
   /** The stored file's absolute path, or undefined unless it is exactly <prefix>/<id>/<name> (no symlink anywhere). */
@@ -195,9 +204,9 @@ export class Uploads {
     // the project's own place first; the legacy place only for a file that exists there and not in the own place
     let first: string | undefined;
     for (const prefix of [this.prefix, ...(this.o.legacyPrefix !== undefined ? [this.o.legacyPrefix] : [])]) {
-      const want = join(this.conf.rootReal, prefix, id, name);
+      const want = this.join(this.conf.rootReal, prefix, id, name);
       let ok = false;
-      try { ok = (await this.conf.safe(`${prefix}/${id}/${name}`)) === want; } catch {}
+      try { ok = this.same(await this.conf.safe(`${prefix}/${id}/${name}`), want); } catch {}
       if (!ok) continue;
       if (await this.exists(want)) return want;
       first ??= want;
@@ -208,7 +217,7 @@ export class Uploads {
   private async inLegacy(id: string, name: string): Promise<boolean> {
     const lp = this.o.legacyPrefix;
     if (lp === undefined) return false;
-    const want = join(this.conf.rootReal, lp, id, name);
+    const want = this.join(this.conf.rootReal, lp, id, name);
     let abs: string | undefined;
     try { abs = await this.conf.safe(`${lp}/${id}/${name}`); } catch { return this.exists(want); } // a symlink there: still taken
     return abs !== want || this.exists(want);
@@ -252,7 +261,7 @@ export class Uploads {
         const name = candidateName(slug, i);
         if (unsafeName(name)) continue; // "stem-N" could complete a registered value ending in "-N"
         if (await this.inLegacy(id, name)) continue; // file() would still serve the old one under this name: keep names unique
-        const r = await this.o.fs.call("createNewFile", [join(absDir, name), bytes]);
+        const r = await this.o.fs.call("createNewFile", [this.join(absDir, name), bytes]);
         if (r?.ok) {
           return { name, display, path: `${this.prefix}/${id}/${name}`, size: bytes.length, mime: mime ?? (isText(bytes) ? "text/plain" : "application/octet-stream"), image: !!mime };
         }
@@ -271,7 +280,7 @@ export class Uploads {
       .sort((a, b) => (Number(a.mtimeMs) || 0) - (Number(b.mtimeMs) || 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of old) {
       if (count < keep) break;
-      const r = await this.o.fs.call("remove", [join(absDir, e.name), { force: true }]);
+      const r = await this.o.fs.call("remove", [this.join(absDir, e.name), { force: true }]);
       if (r?.ok) count--;
     }
     return count;
@@ -327,7 +336,7 @@ export class Uploads {
       const info = abs && await this.o.fs.call("fileInfo", [abs]);
       if (!abs || !info?.ok || info.value?.kind !== "file") throw new UploadError(400, "not_found", `attachment not found: ${a.name}`);
       const display = safeDisplay(typeof a.display === "string" ? a.display : a.name, a.name);
-      const path = abs.slice(this.conf.rootReal.length + (this.conf.rootReal.endsWith("/") ? 0 : 1)); // <prefix>/<id>/<name>, either prefix
+      const path = abs.slice(this.conf.rootReal.length + (this.conf.rootReal.endsWith("/") || this.conf.rootReal.endsWith("\\") ? 0 : 1)); // <prefix>/<id>/<name>, either prefix
       const ref: AttachmentRef = { name: a.name, display, path, size: Number(info.value.size) || 0, mime: "", image: false, sent: false };
       const ext = a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase();
       let why = "";

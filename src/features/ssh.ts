@@ -60,6 +60,8 @@ export type SshRouteDeps = {
   backends?: Pick<Backends, "setRemote">;
   /** the server's spill folder (a remote env's spill and temp files; default data/run/spill under home) */
   spillDir?: string;
+  /** this server's own templates and skills (prompts.ts findGlobal): a remote project's slash commands add them */
+  globalCommands?: () => import("../prompts.ts").CommandSet;
   /** the server's auth mode (GET /api/ssh says it: the confirm dialog warns in auth off) */
   auth?: "off" | "token";
   /** Sends `data` as `event: <ev>` on every open SSE stream (src/server.ts streams). */
@@ -91,7 +93,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
 
   // (Stage 3.9e1) the remote projects: the transport's probe / reclaim / key installer, a backend per remote project, the
   // rows' checks; the store and the backends get them (without this a remote project is unavailable ssh_off)
-  const remote = createSshRemote({ transport, hosts, projects: d.projects, enabled, log: (l) => log(l), spillDir: d.spillDir ?? join(d.home, "data", "run", "spill"), env });
+  const remote = createSshRemote({ transport, hosts, projects: d.projects, enabled, log: (l) => log(l), spillDir: d.spillDir ?? join(d.home, "data", "run", "spill"), env, ...(d.globalCommands ? { globalCommands: d.globalCommands } : {}) });
   d.projects.setRemote?.({ check: (p) => remote.check(p), hostName: (id) => remote.hostName(id), display: (p) => remote.display(p) });
   d.backends?.setRemote(remote);
 
