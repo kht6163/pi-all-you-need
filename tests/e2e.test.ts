@@ -17,7 +17,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { findChrome, launchBrowser, type Browser, type Page } from "./helpers/browser.ts";
-import { E2E_STEP_MS, e2eServerEnv, headMenu, layers, listed, loadE2ESteps, menuActs, shown, submit, type E2ECtx } from "./helpers/e2e.ts";
+import { E2E_STEP_MS, e2eServerEnv, headMenu, layers, listed, loadE2ESteps, menuActs, runStep, shown, submit, type E2ECtx } from "./helpers/e2e.ts";
 
 cleanEnv();
 const CHROME = findChrome();
@@ -598,8 +598,9 @@ if (!CHROME) {
   }, T);
 
   // the feature steps (tests/e2e.d/<feature>.ts, Stage 3.3b): every module's steps, modules in byte order of their file
-  // names, after the steps above and before the console check; each module starts in a fresh session
-  for (const m of modules) for (const s of m.steps) test(`${m.file.replace(/\.ts$/, "")}: ${s.name}`, () => s.run(ctx), s.timeout ?? T);
+  // names, after the steps above and before the console check; each module starts in a fresh session (a failing step
+  // prints the page's and the servers' state: runStep, Stage 3.8r)
+  for (const m of modules) for (const s of m.steps) { const name = `${m.file.replace(/\.ts$/, "")}: ${s.name}`; test(name, () => runStep(ctx, name, s.run), s.timeout ?? T); }
 
   test("no console errors", () => {
     expect(page.errors).toEqual([]);

@@ -84,6 +84,23 @@ export async function freshSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Prom
   return await page.eval<string>(`location.hash.slice(1)`);
 }
 
+/**
+ * Runs one module step; when it fails, prints what the shared page and the servers look like then (Stage 3.8r: a full
+ * run once failed 28 steps in a row and left no clue): whether Chrome still answers, the page's URL and readyState, the
+ * open layers, page.errors so far, and each server's /api/me status. The step's error is rethrown as it was.
+ */
+export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => Promise<void>): Promise<void> {
+  try { await run(ctx); } catch (e) {
+    const within = <T>(p: Promise<T>, ms = 2000) => Promise.race([p, Bun.sleep(ms).then(() => { throw new Error(`no answer in ${ms} ms`); })]);
+    const said = async (f: () => Promise<unknown>) => { try { return JSON.stringify(await within(f())); } catch (x: any) { return `failed: ${String(x?.message ?? x).slice(0, 200)}`; } };
+    const page = await said(() => ctx.page.eval(`[location.href, document.readyState, (history.state && history.state.piaynLayers) || 0]`));
+    const srv = await said(async () => (await fetch(`${ctx.srv.base}/api/me`)).status);
+    const frag = await said(async () => (await fetch(`${ctx.fragSrv.base}/api/me`)).status);
+    console.error(`[e2e] step failed: ${name}\n[e2e]   page: ${page}\n[e2e]   errors so far (${ctx.page.errors.length}): ${JSON.stringify(ctx.page.errors.slice(-5)).slice(0, 1500)}\n[e2e]   /api/me main ${srv}, fragment ${frag}`);
+    throw e;
+  }
+}
+
 // ---- the loader
 /** A module's file name: lowercase letters, digits and dashes, .ts (README.md and anything else in the folder is ignored). */
 export const E2E_MODULE_NAME = /^[a-z0-9][a-z0-9-]*\.ts$/;

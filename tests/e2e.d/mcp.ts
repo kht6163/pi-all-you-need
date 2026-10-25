@@ -179,8 +179,10 @@ export default [
         }
         // the ResizeObserver (no tab chosen): the bar scrolled away from the chosen tab, then resized (a page opened
         // straight from the URL, a turned phone): the chosen tab comes back into view
-        await page.eval(`document.getElementById("st-tabs").scrollTo({ left: 0, behavior: "instant" })`);
-        await page.until(`document.getElementById("st-tab-general").getBoundingClientRect().right > document.getElementById("st-tabs").getBoundingClientRect().right`, "the chosen tab out of the bar's view");
+        // (scrolled again on every poll, Stage 3.8r: under load the app's own late scroll — the ResizeObserver of the
+        // widths set above, or the general click's — could land after a single scrollTo and bring the tab back for good;
+        // seen once in four full runs)
+        await page.until(`(() => { const t = document.getElementById("st-tabs"); t.scrollTo({ left: 0, behavior: "instant" }); return document.getElementById("st-tab-general").getBoundingClientRect().right > t.getBoundingClientRect().right; })()`, "the chosen tab out of the bar's view");
         await page.send("Emulation.setDeviceMetricsOverride", { width: 330, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 330 && (${tabBar("general")})[1]`, "the chosen tab in view after a resize");
         // a bar wider than its tabs (560 px): the chosen tab fills it, no gap after the last tab
