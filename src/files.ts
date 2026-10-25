@@ -10,11 +10,10 @@
 // A path whose text holds a known secret is left out (its masked text could not name the file); the route maskDeeps the
 // answer too. Lists are kept briefly per folder and made at most once at a time.
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { maskAll } from "./mask.ts";
-import { git, type ProjectSandbox } from "./project-sandbox.ts";
-import { cwdInside } from "./sandbox.ts";
+import type { ProjectBackend } from "./backend.ts";
+import { git } from "./project-sandbox.ts";
 
 /** The most files a list holds. Past it, the files nearest the folder's top are kept. */
 export const MAX_FILES = 50_000;
@@ -49,13 +48,13 @@ export type FileList = {
   source: "git" | "walk";
 };
 /** sb: the project's sandbox; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
-export type FilesTarget = { sb: ProjectSandbox; root: string; cwd?: string };
+export type FilesTarget = { sb: ProjectBackend; root: string; cwd?: string };
 
 /** Paths worth listing: not empty, not under .piayn/, no known secret in them. */
 const keep = (p: string) => p !== "" && !p.startsWith(DATA_DIR) && maskAll(p) === p;
 
 /** The files git lists in `cwd` (a real path), or undefined when it is not a repository there (or git failed). */
-async function gitFiles(sb: ProjectSandbox, cwd: string): Promise<{ files: string[]; truncated: boolean } | undefined> {
+async function gitFiles(sb: ProjectBackend, cwd: string): Promise<{ files: string[]; truncated: boolean } | undefined> {
   let r;
   try { r = await git(sb, cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { timeoutMs: GIT_MS, maxBytes: GIT_BYTES }); } catch { return undefined; }
   if (r.code !== 0) return undefined;
@@ -69,7 +68,7 @@ async function gitFiles(sb: ProjectSandbox, cwd: string): Promise<{ files: strin
 }
 
 /** The files under `cwd` (a real path), nearest folders first: at most `max`, found within `ms`. */
-async function walkFiles(fs: ProjectSandbox["fs"], at: (real: string) => string, cwd: string, max: number, ms: number): Promise<{ files: string[]; truncated: boolean }> {
+async function walkFiles(fs: ProjectBackend["fs"], at: (real: string) => string, cwd: string, max: number, ms: number): Promise<{ files: string[]; truncated: boolean }> {
   const deadline = Date.now() + ms;
   const files: string[] = [];
   const queue = [""];
@@ -105,9 +104,8 @@ function nearest(files: string[], max: number): { files: string[]; truncated: bo
 
 /** The files of the session's folder, as FileList says. */
 export async function listFiles(o: FilesTarget, max = MAX_FILES): Promise<FileList> {
-  let rootReal: string;
-  try { rootReal = realpathSync(o.root); } catch { throw new Error("the project folder is gone"); }
-  const cwd = cwdInside(rootReal, o.cwd);
+  let rootReal: string, cwd: string;
+  try { ({ rootReal, cwdReal: cwd } = await o.sb.locate({ cwd: o.cwd, tilde: false })); } catch { throw new Error("the project folder is gone"); }
   // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
   const at = (real: string) => { const rel = relative(rootReal, real); return rel ? join(o.root, rel) : o.root; };
   const listed = await gitFiles(o.sb, at(cwd));

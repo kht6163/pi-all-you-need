@@ -14,7 +14,8 @@
 // folder (.piayn/: uploads, worktrees) is never listed. Output is RAW: the routes mask it (maskDeep / maskAll).
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { maskAll } from "./mask.ts";
-import { git, GIT_SAFE_ARGS, GIT_SAFE_ENV, run, type ProjectSandbox, type RunResult } from "./project-sandbox.ts";
+import type { ProjectBackend } from "./backend.ts";
+import { git, GIT_SAFE_ARGS, GIT_SAFE_ENV, type RunResult } from "./project-sandbox.ts";
 
 /** How git sees a change: M modified, A added (in the index, not in HEAD), D deleted, R renamed / copied, ?? untracked. */
 export type ChangeStatus = "M" | "A" | "D" | "R" | "??";
@@ -50,8 +51,8 @@ export type Changes = {
 };
 /** An edit the agent made (agent.ts sessionEdits): the path as the tool got it, and the answer's entry. */
 export type Edit = { path: string; entryId: number };
-/** sb: the project's sandbox; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
-export type ChangesTarget = { sb: ProjectSandbox; root: string; cwd?: string };
+/** sb: the project's backend (its sandbox, src/backend.ts); root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+export type ChangesTarget = { sb: ProjectBackend; root: string; cwd?: string };
 
 /** A refused or failed request: 400 bad_path, 404 no_such_change, 409 not_revertible {reason}, 500 git_failed. */
 export class ChangesError extends Error {
@@ -167,7 +168,7 @@ async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, 
     `for f; do s=$(stat -c %s -- "$f" 2>/dev/null) || continue; [ "$s" -le ${MAX_COUNTED_BYTES} ] || continue; ` +
     'git "${a[@]}" diff --no-index --numstat -z ' + DIFF_FLAGS.join(" ") + ' -- /dev/null "$f"; done; exit 0';
   try {
-    const r = await run(o.sb, ["/bin/bash", "-c", script, "piayn-count", ...GIT_SAFE_ARGS, "--", ...paths],
+    const r = await o.sb.run(["/bin/bash", "-c", script, "piayn-count", ...GIT_SAFE_ARGS, "--", ...paths],
       { cwd: o.cwd ?? o.root, env: { ...GIT_SAFE_ENV, ...ceiling(o) }, timeoutMs: GIT_MS, maxBytes: LIST_BYTES });
     return parseNumstat(records(r));
   } catch { return new Map(); }
@@ -265,7 +266,7 @@ export async function revertFile(o: ChangesTarget, pathIn: unknown): Promise<Rev
   const clean = async () => {
     await step("clean", ["clean", "-f", "-x", "-q", "--", path]);
     const up = dirname(path);
-    if (up !== ".") await run(o.sb, ["rmdir", "-p", "--", up], { cwd: o.cwd ?? o.root, timeoutMs: GIT_MS, maxBytes: 64 * 1024 }).catch(() => {});
+    if (up !== ".") await o.sb.run(["rmdir", "-p", "--", up], { cwd: o.cwd ?? o.root, timeoutMs: GIT_MS, maxBytes: 64 * 1024 }).catch(() => {});
   };
   if (change.code === "??") { await clean(); return "deleted"; }
   const inHead = repo.head && (await gitIn(o, ["cat-file", "-e", `HEAD:${path}`], 4096)).code === 0;

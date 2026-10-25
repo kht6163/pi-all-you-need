@@ -5,7 +5,7 @@
  */
 import { SessionGone, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
 import { maskAll, maskDeep } from "../mask.ts";
-import type { ProjectSandboxes } from "../project-sandbox.ts";
+import type { Backends } from "../backend.ts";
 import type { ProjectStore } from "../projects.ts";
 import { changedPaths, ChangesError } from "../changes.ts";
 import { listTree, TreeError, treeMarks } from "../tree.ts";
@@ -13,10 +13,10 @@ import type { CodedError, Json, SessionRouteFn } from "./route.ts";
 
 export type FilesTreeRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; codedError: CodedError; agent: Agent;
-  projects: ProjectStore; sandboxes: ProjectSandboxes;
+  projects: ProjectStore; backends: Pick<Backends, "get">;
 };
 
-export function registerFilesTreeRoutes({ sessionRoute, json, codedError, agent, projects, sandboxes }: FilesTreeRouteDeps): void {
+export function registerFilesTreeRoutes({ sessionRoute, json, codedError, agent, projects, backends }: FilesTreeRouteDeps): void {
   // One folder of the session's folder (its worktree if any) for the Files tree: GET /tree?path= (relative; "" or none
   // for the top) [&all=1: the hidden entries too, marked ignored] -> {path, entries: [{name, dir, link, ignored?,
   // masked?}], truncated, hidden, git} (masked). 400 bad_path (absolute, too long) / not_a_folder, 403 outside_project
@@ -30,7 +30,7 @@ export function registerFilesTreeRoutes({ sessionRoute, json, codedError, agent,
     if (req.method !== "GET") return;
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { sb: sandboxes.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      const target = { sb: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
       if (sub === "status") {
         const c = await changedPaths(target);
         return json(200, maskDeep(treeMarks(c.git, c.changes)));

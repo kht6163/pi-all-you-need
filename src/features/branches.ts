@@ -27,12 +27,12 @@
 import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSharers, type Agent } from "../agent.ts";
 import { BranchError, headLabel, listBranches, switchBranch } from "../branches.ts";
 import { maskAll } from "../mask.ts";
-import type { ProjectSandbox } from "../project-sandbox.ts";
+import type { ProjectBackend } from "../backend.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 
 /** A session's folder: its project (id, sandbox, root) and where it works (its worktree, else the root). */
 export type BranchFolder = {
-  pid: string; sb: ProjectSandbox; root: string; cwd: string; worktree: boolean;
+  pid: string; sb: ProjectBackend; root: string; cwd: string; worktree: boolean;
   /** A worktree the session shares (a subagent in its parent's, Stage 3.2h): the session that owns it. */
   owner?: string;
 };

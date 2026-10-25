@@ -9,10 +9,9 @@
 // No path is refused for its name (no deny rules); the text shown is display-masked (maskAll, and the route maskDeeps
 // the whole answer); image bytes, which are never masked, are refused when they hold a known secret. A folder entry
 // whose name holds a known secret is listed masked and marked `masked` (its path cannot be sent back: not openable).
-import { realpathSync } from "node:fs";
 import { join, relative } from "node:path";
+import type { ProjectBackend } from "./backend.ts";
 import { containsKnownSecret, maskAll } from "./mask.ts";
-import { cwdInside, workspaceConfiner } from "./sandbox.ts";
 import { b64Bytes, IMAGE_EXTS, isText, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
 
 /** The most of a file the viewer shows as text; a bigger one is `too_large` (bash can show parts of it). */
@@ -57,20 +56,20 @@ export type FileView =
 export class ViewError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
-type FsCall = { call(m: string, a: unknown[]): Promise<any> };
-/** fs: the project's helper pool; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
-export type ViewTarget = { fs: FsCall; root: string; cwd?: string };
+/**
+ * sb: the project's backend (its helper pool and its root's checks, src/backend.ts); root: the project's path; cwd:
+ * the session's folder (its worktree), if not the root.
+ */
+export type ViewTarget = { sb: Pick<ProjectBackend, "fs" | "locate">; root: string; cwd?: string };
 
 const extOf = (p: string) => { const b = p.slice(p.lastIndexOf("/") + 1), i = b.lastIndexOf("."); return i > 0 ? b.slice(i + 1).toLowerCase() : ""; };
 
 /** The real path of `path` for this session, confined to the project root. Throws ViewError (400 / 403 / 404). */
 async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; rootReal: string; cwdReal: string; shown: (real: string) => string }> {
   if (typeof path !== "string" || path.length > VIEW_PATH_MAX || path.includes("\0")) throw new ViewError(400, "bad_path", "invalid path");
-  let rootReal: string;
-  try { rootReal = realpathSync(o.root); } catch { throw new ViewError(404, "no_such_file", "the project folder is gone"); }
-  const cwdReal = cwdInside(rootReal, o.cwd);
+  let rootReal: string, cwdReal: string, safe: (p: string) => Promise<string>;
   // "~" is refused (tilde: false): a project's HOME is a scratch folder the file tools cannot see either
-  const { safe } = workspaceConfiner(o.root, { tilde: false, cwd: cwdReal });
+  try { ({ rootReal, cwdReal, safe } = await o.sb.locate({ cwd: o.cwd, tilde: false })); } catch { throw new ViewError(404, "no_such_file", "the project folder is gone"); }
   let real: string;
   try { real = await safe(path === "" ? "." : path); } catch (e: any) {
     if (String(e?.message ?? "").startsWith("path outside")) throw new ViewError(403, "outside_project", "path outside the project");
@@ -81,7 +80,7 @@ async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; roo
   return { real, rootReal, cwdReal, shown };
 }
 async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: number } | undefined> {
-  const r = await o.fs.call("fileInfo", [real]);
+  const r = await o.sb.fs.call("fileInfo", [real]);
   if (r?.ok) return { kind: String(r.value?.kind ?? ""), size: Number(r.value?.size) || 0 };
   if (r?.error?.code === "invalid") return { kind: "other", size: 0 }; // a FIFO, socket or device: never opened
   return undefined;
@@ -95,7 +94,7 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
   if (!st) throw new ViewError(404, "no_such_file", "no such file or folder");
   const base = { path: shown(real), display, size: st.size, lang: extOf(real) };
   if (st.kind === "directory") {
-    const r = await o.fs.call("listDir", [real]);
+    const r = await o.sb.fs.call("listDir", [real]);
     if (!r?.ok || !Array.isArray(r.value)) throw new ViewError(404, "no_such_file", "cannot list the folder");
     const all: FileEntry[] = r.value.map((e: any) => ({ name: String(e?.name ?? ""), dir: e?.kind === "directory", link: e?.kind === "symlink" })).filter((e: FileEntry) => e.name && e.name !== "." && e.name !== "..");
     all.sort((a, b) => Number(b.dir) - Number(a.dir) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -110,7 +109,7 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
   if (IMAGE_EXTS.has(base.lang)) return { ...base, kind: st.size > RAW_MAX_BYTES ? "too_large" : "image" };
   const preview = HTML_EXTS.has(base.lang) && st.size <= RAW_MAX_BYTES ? { preview: true as const } : {};
   if (st.size > VIEW_BYTES) return { ...base, ...preview, kind: "too_large" };
-  const r = await o.fs.call("readBinaryFile", [real]); // the helper refuses FIFOs and devices (checked on its descriptor)
+  const r = await o.sb.fs.call("readBinaryFile", [real]); // the helper refuses FIFOs and devices (checked on its descriptor)
   const bytes = r?.ok ? b64Bytes(r.value) : undefined;
   if (!bytes) throw new ViewError(404, "no_such_file", "cannot read the file");
   if (bytes.length > VIEW_BYTES) return { ...base, ...preview, size: bytes.length, kind: "too_large" }; // grew since fileInfo
@@ -127,7 +126,7 @@ export async function rawHtml(o: ViewTarget, path: unknown): Promise<string | un
   if (!HTML_EXTS.has(extOf(real))) return undefined;
   const st = await info(o, real);
   if (!st || st.kind !== "file" || st.size > RAW_MAX_BYTES) return undefined;
-  const r = await o.fs.call("readBinaryFile", [real]);
+  const r = await o.sb.fs.call("readBinaryFile", [real]);
   const bytes = r?.ok ? b64Bytes(r.value) : undefined;
   if (!bytes || bytes.length > RAW_MAX_BYTES || !isText(bytes)) return undefined;
   return maskAll(new TextDecoder().decode(bytes));
@@ -138,7 +137,7 @@ export async function rawImage(o: ViewTarget, path: unknown, log?: (l: string) =
   const { real } = await locate(o, path);
   const st = await info(o, real);
   if (!st || st.kind !== "file" || st.size > RAW_MAX_BYTES) return undefined;
-  const r = await o.fs.call("readBinaryFile", [real]);
+  const r = await o.sb.fs.call("readBinaryFile", [real]);
   const bytes = r?.ok ? b64Bytes(r.value) : undefined;
   const mime = bytes && sniffImage(bytes);
   if (!bytes || !mime) return undefined;

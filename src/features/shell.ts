@@ -22,8 +22,7 @@
  */
 import { getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionFolder, sessionProject, sessionWorking, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
 import { maskAll, maskDeep, maskExec } from "../mask.ts";
-import type { ProjectSandboxes } from "../project-sandbox.ts";
-import { run as sandboxRun } from "../project-sandbox.ts";
+import type { Backends } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import { SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, shellOutput, type ShellData, type ShellStatus } from "../shell.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
@@ -31,7 +30,7 @@ import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
 export type ShellRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
-  projects: Pick<ProjectStore, "resolveFor">; sandboxes: Pick<ProjectSandboxes, "get">;
+  projects: Pick<ProjectStore, "resolveFor">; backends: Pick<Backends, "get">;
   registerState: RegisterStateFn; refreshState: RefreshStateFn;
 };
 
@@ -42,7 +41,7 @@ type Running = {
   done: Promise<void>; ended: () => void;
 };
 
-export function registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState, refreshState }: ShellRouteDeps): void {
+export function registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState, refreshState }: ShellRouteDeps): void {
   const timeoutMs = Number(process.env.PIAYN_SHELL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_SHELL_TIMEOUT_MS) : SHELL_TIMEOUT_MS;
   /** By the conversation's numeric id ("07" and "7" are one session). */
   const running = new Map<string, Running>();
@@ -83,7 +82,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       const pid = await sessionProject(agent, conv);
       const p = projects.resolveFor({ conversationId: conv.id, projectId: pid || null });
       const cwd = await sessionFolder(agent, conv, p.path); // (its worktree, or a team member's own folder: Stage 3.8f)
-      const res = await sandboxRun(sandboxes.get(p), ["/bin/bash", "-c", `exec 2>&1\n${r.command}`], { cwd, net: true, timeoutMs, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal });
+      const res = await backends.get(p).run(["/bin/bash", "-c", `exec 2>&1\n${r.command}`], { cwd, net: true, timeoutMs, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal });
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
       return { ...base, status, code: res.code, ms: Date.now() - t0, output: shellOutput(res.stdout + res.stderr, res.truncated), ...(res.truncated ? { truncated: true } : {}), at: r.at };
     } catch (e: any) {

@@ -10,9 +10,9 @@
 // is: its HEAD, its uncommitted changes to tracked files (stash create + stash apply) and its new files (untracked, not
 // ignored; copied inside the sandbox, at most MAX_COPIED_BYTES together). Ignored files (node_modules) are not copied.
 // The branch stays when the worktree is removed (Remove worktree, session delete): its commits are the session's work.
-import { existsSync, lstatSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { git, run, GIT_SAFE_ARGS, GIT_SAFE_ENV, type ProjectSandbox } from "./project-sandbox.ts";
+import { join } from "node:path";
+import type { ProjectBackend } from "./backend.ts";
+import { git, GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./project-sandbox.ts";
 import { maskAll } from "./mask.ts";
 
 export type Worktree = {
@@ -45,30 +45,21 @@ export class WorktreeError extends Error {
 const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean }) =>
   r.timedOut ? "timed out" : maskAll((r.stderr || r.stdout || `exit ${r.code}`).trim().replace(/\s+/g, " ")).slice(0, 300);
 
-/** Whether a folder above `root` has a .git (stat only, on the host). */
-function repositoryAbove(root: string): boolean {
-  for (let d = dirname(root); ; d = dirname(d)) {
-    if (existsSync(join(d, ".git"))) return true;
-    if (dirname(d) === d) return false;
-  }
-}
-
 /**
- * Can the project at `root` (a real path, the sandbox's root) have worktrees? Its .git is a folder (checked on the host,
- * lstat: a link is refused too), git's top level is the root, and HEAD exists. Throws WorktreeError 400
+ * Can the project at `root` (a real path, the sandbox's root) have worktrees? Its .git is a folder (checked by the
+ * backend, lstat: a link is refused too), git's top level is the root, and HEAD exists. Throws WorktreeError 400
  * worktree_unavailable {reason} otherwise.
  */
-export async function checkWorktreeSupport(sb: ProjectSandbox, root: string): Promise<void> {
+export async function checkWorktreeSupport(sb: ProjectBackend, root: string): Promise<void> {
   const refuse = (reason: string, message: string) => { throw new WorktreeError(400, "worktree_unavailable", message, { reason }); };
-  let dotGit;
-  try { dotGit = lstatSync(join(root, ".git")); } catch { dotGit = undefined; }
-  if (dotGit && !dotGit.isDirectory()) refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
+  const dotGit = await sb.pathKind(join(root, ".git"));
+  if (dotGit !== "missing" && dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
   const top = await git(sb, undefined, ["rev-parse", "--show-toplevel"]);
-  // (the sandbox sees only the root: a repository above it shows as none there; told apart on the host)
-  if (top.code !== 0 && repositoryAbove(root)) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
+  // (the sandbox sees only the root: a repository above it shows as none there; told apart by the backend)
+  if (top.code !== 0 && await sb.repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
   if (top.code !== 0) refuse("not_git", "the project folder is not a git repository");
   if (top.stdout.trim() !== root) refuse("not_toplevel", "the project folder is not the top of its git repository");
-  if (!dotGit?.isDirectory()) refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
+  if (dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
   const common = await git(sb, undefined, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (common.code !== 0 || common.stdout.trim() !== join(root, ".git")) refuse("not_main", "the project's git folder is elsewhere");
   const head = await git(sb, undefined, ["rev-parse", "--verify", "--quiet", "HEAD"]);
@@ -80,10 +71,10 @@ export async function checkWorktreeSupport(sb: ProjectSandbox, root: string): Pr
  * does not list the worktrees (or the uploads folder), and `ls-files --others` never copies them into a new worktree.
  * Written inside the sandbox (the agent may have made info/exclude a link: there it can only point inside the root).
  */
-async function excludeDataFolder(sb: ProjectSandbox, root: string): Promise<void> {
+async function excludeDataFolder(sb: ProjectBackend, root: string): Promise<void> {
   const script = 'f=$1; mkdir -p -- "${f%/*}" || exit 1; [ -f "$f" ] && grep -qxF "/.piayn/" -- "$f" && exit 0; ' +
     '{ [ -s "$f" ] && [ -n "$(tail -c1 -- "$f")" ] && echo; echo "/.piayn/"; } >> "$f"';
-  const r = await run(sb, ["/bin/bash", "-c", script, "piayn-exclude", join(root, ".git", "info", "exclude")]);
+  const r = await sb.run(["/bin/bash", "-c", script, "piayn-exclude", join(root, ".git", "info", "exclude")]);
   if (r.code !== 0) throw new Error(`could not update .git/info/exclude: ${why(r)}`);
 }
 
@@ -92,19 +83,19 @@ async function excludeDataFolder(sb: ProjectSandbox, root: string): Promise<void
  * files only (no links, no devices), parent folders created, mode and times kept, at most `max` bytes together. The file
  * list goes from git straight into the loop (no output cap can cut it). Returns the paths left out for size.
  */
-async function copyNewFiles(sb: ProjectSandbox, from: string, into: string, max = MAX_COPIED_BYTES): Promise<string[]> {
+async function copyNewFiles(sb: ProjectBackend, from: string, into: string, max = MAX_COPIED_BYTES): Promise<string[]> {
   const script = 'set -o pipefail; dst=$1; max=$2; shift 2; total=0; ' +
     'git "$@" ls-files --others --exclude-standard -z | while IFS= read -r -d "" f; do ' +
     '[ -f "$f" ] && [ ! -L "$f" ] || continue; size=$(stat -c %s -- "$f") || continue; ' +
     'if [ $((total + size)) -gt "$max" ]; then printf "%s\\0" "$f"; continue; fi; ' +
     'case "$f" in */*) mkdir -p -- "$dst/${f%/*}" || exit 1;; esac; cp -p -- "$f" "$dst/$f" || exit 1; total=$((total + size)); done';
-  const r = await run(sb, ["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: GIT_SAFE_ENV, timeoutMs: SLOW_MS });
+  const r = await sb.run(["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: GIT_SAFE_ENV, timeoutMs: SLOW_MS });
   if (r.code !== 0) throw new Error(`could not copy the new files: ${why(r)}`);
   return r.stdout.split("\0").filter(Boolean);
 }
 
 /** A free branch name: piayn/<sessionId>, then piayn/<sessionId>-2, -3... (a branch kept from an earlier home). */
-async function freeBranch(sb: ProjectSandbox, root: string, sessionId: string): Promise<string> {
+async function freeBranch(sb: ProjectBackend, root: string, sessionId: string): Promise<string> {
   for (let n = 1; n < 100; n++) {
     const name = `piayn/${sessionId}${n === 1 ? "" : `-${n}`}`;
     const r = await git(sb, root, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`]);
@@ -114,10 +105,10 @@ async function freeBranch(sb: ProjectSandbox, root: string, sessionId: string): 
 }
 
 /** A free folder: <root>/.piayn/worktrees/<sessionId>, then <sessionId>-2... (a folder left by another home). */
-function freeFolder(root: string, sessionId: string): string {
+async function freeFolder(sb: ProjectBackend, root: string, sessionId: string): Promise<string> {
   for (let n = 1; n < 100; n++) {
     const p = join(root, WORKTREES_DIR, `${sessionId}${n === 1 ? "" : `-${n}`}`);
-    try { lstatSync(p); } catch { return p; }
+    if (await sb.pathKind(p) === "missing") return p;
   }
   throw new Error("no free worktree folder");
 }
@@ -129,7 +120,7 @@ function freeFolder(root: string, sessionId: string): string {
  * made (folder, branch) and throws WorktreeError 500 worktree_failed. Returns the worktree and the new files left out
  * for size (repository-controlled paths: mask before showing them).
  */
-export async function createWorktree(sb: ProjectSandbox, root: string, sessionId: string, fromCwd: string = root): Promise<{ worktree: Worktree; skipped: string[] }> {
+export async function createWorktree(sb: ProjectBackend, root: string, sessionId: string, fromCwd: string = root): Promise<{ worktree: Worktree; skipped: string[] }> {
   if (!/^\d{1,15}$/.test(sessionId)) throw new Error(`bad session id ${sessionId}`);
   await checkWorktreeSupport(sb, root);
   // the source: a folder inside the project; its own top level (the root, or a worktree of it)
@@ -139,7 +130,7 @@ export async function createWorktree(sb: ProjectSandbox, root: string, sessionId
   try { await excludeDataFolder(sb, root); } catch (e: any) { throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e)); }
   await git(sb, root, ["worktree", "prune"]); // a folder deleted behind git's back (crash, rm -rf) frees its name
   const branch = await freeBranch(sb, root, sessionId);
-  const path = freeFolder(root, sessionId);
+  const path = await freeFolder(sb, root, sessionId);
   const add = await git(sb, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: SLOW_MS });
   if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
   const worktree: Worktree = { path, branch, source };
@@ -165,10 +156,8 @@ export async function createWorktree(sb: ProjectSandbox, root: string, sessionId
  * stays, with whatever was committed on it. A folder already gone is only pruned. Throws on a failure (git's message,
  * masked).
  */
-export async function removeWorktree(sb: ProjectSandbox, root: string, wt: Pick<Worktree, "path">): Promise<void> {
-  let exists = false;
-  try { exists = statSync(wt.path).isDirectory(); } catch {}
-  if (exists) {
+export async function removeWorktree(sb: ProjectBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
+  if (await sb.pathKind(wt.path, { follow: true }) === "dir") {
     const r = await git(sb, root, ["worktree", "remove", "--force", "--force", wt.path], { timeoutMs: SLOW_MS });
     if (r.code !== 0) throw new Error(`git worktree remove failed: ${why(r)}`);
   }
@@ -177,7 +166,7 @@ export async function removeWorktree(sb: ProjectSandbox, root: string, wt: Pick<
 }
 
 /** Undoes a worktree a session never got: its folder and its branch. */
-export async function discardWorktree(sb: ProjectSandbox, root: string, wt: Worktree): Promise<void> {
+export async function discardWorktree(sb: ProjectBackend, root: string, wt: Worktree): Promise<void> {
   await removeWorktree(sb, root, wt).catch(() => undefined);
   await git(sb, root, ["branch", "-D", "-q", wt.branch]);
 }

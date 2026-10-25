@@ -6,14 +6,53 @@
 // the reaper and the proxy socket are the same for every project.
 // run() / git() (below) run one argv-based command in a project's sandbox for the server itself (git status, branch,
 // file lists): infrastructure for worktrees, the branch display and @ mentions.
-import { chmodSync, closeSync, fchmodSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { chmodSync, closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import type { Subprocess } from "bun";
-import { bwrapPath, commandBwrapArgs, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { BackendError, type Located, type PathKind, type ProjectBackend } from "./backend.ts";
+import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
 export type SandboxProject = { id: string; path: string };
-/** `running`: the kill functions of the run() commands in flight (killed when the project's sandbox goes). */
-export type ProjectSandbox = { layout: SandboxLayout; shellPath: string; fs: SandboxFs; homePath: string; running: Set<() => void> };
+/**
+ * A local project's sandbox, which is also its ProjectBackend (src/backend.ts, Stage 3.9b2): run() in it, its helper
+ * pool, the host's realpath checks of its root (localLocate, localPathKind, localRepoAbove — what the server did
+ * before the seam). `running`: the kill functions of the run() commands in flight (killed when the sandbox goes).
+ */
+export type ProjectSandbox = ProjectBackend & { kind: "local"; layout: SandboxLayout; shellPath: string; fs: SandboxFs; homePath: string; running: Set<() => void> };
+
+/** A local project's root, its session folder and its confiner (the host realpath walk; src/sandbox.ts workspaceConfiner). */
+export async function localLocate(root: string, o: { cwd?: string; tilde?: boolean } = {}): Promise<Located> {
+  let rootReal: string;
+  try { rootReal = realpathSync(root); } catch { throw new BackendError("root_missing", "the project folder is gone"); }
+  const cwdReal = cwdInside(rootReal, o.cwd);
+  const { safe } = workspaceConfiner(root, { ...(o.tilde === false ? { tilde: false } : {}), cwd: cwdReal });
+  return { rootReal, cwdReal, safe };
+}
+/** What is at a host path (lstat, or stat with `follow`). */
+export async function localPathKind(path: string, o: { follow?: boolean } = {}): Promise<PathKind> {
+  try {
+    const st = o.follow ? statSync(path) : lstatSync(path);
+    return st.isSymbolicLink() ? "link" : st.isDirectory() ? "dir" : st.isFile() ? "file" : "other";
+  } catch { return "missing"; }
+}
+/** Whether a folder above `root` has a .git (stat only, on the host). */
+export async function localRepoAbove(root: string): Promise<boolean> {
+  for (let d = dirname(root); ; d = dirname(d)) {
+    if (existsSync(join(d, ".git"))) return true;
+    if (dirname(d) === d) return false;
+  }
+}
+/** The sandbox object of a project, with its backend methods. */
+function localSandbox(root: string, parts: Pick<ProjectSandbox, "layout" | "shellPath" | "fs" | "homePath" | "running">): ProjectSandbox {
+  const sb: ProjectSandbox = {
+    kind: "local", envId: "node:local", root, ...parts,
+    run: (argv, opts) => run(sb, argv, opts),
+    locate: (o) => localLocate(root, o),
+    pathKind: localPathKind,
+    repoAbove: () => localRepoAbove(root),
+  };
+  return sb;
+}
 
 export type ProjectSandboxesOptions = {
   runDir: string; pgids: string; helperJs: string; net: SandboxNet; proxySocket?: string;
@@ -59,7 +98,7 @@ export class ProjectSandboxes {
       const layout: SandboxLayout = { workspace: p.path, net: this.o.net, proxySocket: this.o.net !== "off" ? this.o.proxySocket : undefined, runDir: this.o.runDir, home };
       const fs = new SandboxFs(this.o.helperJs, layout, (l) => this.o.log?.(`[${p.id}] ${l}`), this.o.timeoutMs ?? FS_CALL_TIMEOUT_MS,
         { max: this.o.poolMax ?? 4, maxIdle: this.o.poolIdle ?? 1, budget: this.budget });
-      e = { path: p.path, sb: { layout, shellPath: join(this.o.runDir, "sh", p.id), fs, homePath: SCRATCH_HOME, running: new Set() }, script: "" };
+      e = { path: p.path, sb: localSandbox(p.path, { layout, shellPath: join(this.o.runDir, "sh", p.id), fs, homePath: SCRATCH_HOME, running: new Set() }), script: "" };
       this.entries.set(p.id, e);
     }
     // (re)written when its content changes (e.g. the bwrap binary moved); compared with the file on disk, so a
@@ -396,7 +435,7 @@ export const GIT_SAFE_ARGS: readonly string[] = [
 ];
 export const GIT_SAFE_ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1" };
 
-/** git <GIT_SAFE_ARGS> <args> in the project's sandbox, in cwd (inside the project; default the root). */
-export function git(sb: ProjectSandbox, cwd: string | undefined, args: readonly string[], opts: Omit<RunOptions, "cwd"> = {}): Promise<RunResult> {
-  return run(sb, ["git", ...GIT_SAFE_ARGS, ...args], { ...opts, cwd, env: { ...GIT_SAFE_ENV, ...(opts.env ?? {}) } });
+/** git <GIT_SAFE_ARGS> <args> in the project's folder (its backend's run()), in cwd (inside the project; default the root). */
+export function git(b: Pick<ProjectBackend, "run">, cwd: string | undefined, args: readonly string[], opts: Omit<RunOptions, "cwd"> = {}): Promise<RunResult> {
+  return b.run(["git", ...GIT_SAFE_ARGS, ...args], { ...opts, cwd, env: { ...GIT_SAFE_ENV, ...(opts.env ?? {}) } });
 }

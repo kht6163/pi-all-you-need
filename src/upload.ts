@@ -147,14 +147,21 @@ export type UploadsOptions = {
    * session's directory are removed until fewer than this many are left (no dead end at `perSession`).
    */
   imagesOnly?: boolean; noPaths?: boolean; maxAttachments?: number; keep?: number;
+  /**
+   * The root's checks (Stage 3.9b2): the root's real path and the confiner of paths in it, and whether a path exists
+   * (followed). Default: the host's (workspaceConfiner(workspace), existsSync) — a local project's; a project whose
+   * folder is elsewhere (an SSH host, 3.9e) gives its backend's.
+   */
+  confiner?: { rootReal: string; safe: (p: string) => Promise<string> };
+  exists?: (abs: string) => Promise<boolean>;
 };
 
 export class Uploads {
-  private conf: ReturnType<typeof workspaceConfiner>;
+  private conf: { rootReal: string; safe: (p: string) => Promise<string> };
   private chains = new Map<string, Promise<unknown>>();
   readonly prefix: string;
   constructor(private o: UploadsOptions) {
-    this.conf = workspaceConfiner(o.workspace);
+    this.conf = o.confiner ?? workspaceConfiner(o.workspace);
     this.prefix = o.prefix ?? "uploads";
     for (const x of [this.prefix, ...(o.legacyPrefix !== undefined ? [o.legacyPrefix] : [])]) {
       if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(x) || x.split("/").some((c) => c === "." || c === "..")) throw new Error(`bad uploads prefix ${x}`);
@@ -192,7 +199,7 @@ export class Uploads {
       let ok = false;
       try { ok = (await this.conf.safe(`${prefix}/${id}/${name}`)) === want; } catch {}
       if (!ok) continue;
-      if (existsSync(want)) return want;
+      if (await this.exists(want)) return want;
       first ??= want;
     }
     return first;
@@ -203,9 +210,10 @@ export class Uploads {
     if (lp === undefined) return false;
     const want = join(this.conf.rootReal, lp, id, name);
     let abs: string | undefined;
-    try { abs = await this.conf.safe(`${lp}/${id}/${name}`); } catch { return existsSync(want); } // a symlink there: still taken
-    return abs !== want || existsSync(want);
+    try { abs = await this.conf.safe(`${lp}/${id}/${name}`); } catch { return this.exists(want); } // a symlink there: still taken
+    return abs !== want || this.exists(want);
   }
+  private exists(abs: string): Promise<boolean> { return this.o.exists ? this.o.exists(abs) : Promise.resolve(existsSync(abs)); }
   private async readBytes(abs: string): Promise<Uint8Array | undefined> {
     const r = await this.o.fs.call("readBinaryFile", [abs]); // the helper refuses FIFOs, devices and files over 10 MiB
     return r?.ok ? b64Bytes(r.value) : undefined;

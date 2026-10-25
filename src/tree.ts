@@ -13,11 +13,10 @@
 // WALK_SKIP), so the tree hides what the @ list leaves out. piayn's data folder (.piayn/ at the project root) is hidden
 // too. Errors carry fixed texts (never a path). Entry names holding a known secret are masked and marked `masked`, as
 // the viewer's are (no path to open them by); the route maskDeeps the whole answer too.
-import { realpathSync } from "node:fs";
 import { join, relative } from "node:path";
 import { maskAll } from "./mask.ts";
-import { git, type ProjectSandbox } from "./project-sandbox.ts";
-import { cwdInside, workspaceConfiner } from "./sandbox.ts";
+import type { ProjectBackend } from "./backend.ts";
+import { git } from "./project-sandbox.ts";
 import { WALK_SKIP } from "./files.ts";
 
 /** The most entries of one folder sent (after hiding); the rest: truncated. */
@@ -41,7 +40,7 @@ export class TreeError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
 /** sb: the project's sandbox; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
-export type TreeTarget = { sb: ProjectSandbox; root: string; cwd?: string };
+export type TreeTarget = { sb: ProjectBackend; root: string; cwd?: string };
 
 /** The relative folder path the browser sent, made plain ("a/b"; "" for the session's folder). Throws TreeError 400 / 403. */
 export function treePath(path: unknown): string {
@@ -55,7 +54,7 @@ export function treePath(path: unknown): string {
 }
 
 /** Which of `names` (entries of the folder `dirAt`, folders with a trailing "/") git ignores; undefined outside git. */
-async function ignoredNames(sb: ProjectSandbox, dirAt: string, names: string[]): Promise<Set<string> | undefined> {
+async function ignoredNames(sb: ProjectBackend, dirAt: string, names: string[]): Promise<Set<string> | undefined> {
   let r;
   try {
     // check-ignore refuses the literal-pathspec mode git() sets ("pathspec magic not supported"): off for this read,
@@ -76,10 +75,8 @@ async function ignoredNames(sb: ProjectSandbox, dirAt: string, names: string[]):
 /** One folder of the session's folder, as TreeFolder says. `all`: list the hidden entries too (marked `ignored`). */
 export async function listTree(o: TreeTarget, path: unknown, all = false): Promise<TreeFolder> {
   const rel = treePath(path);
-  let rootReal: string;
-  try { rootReal = realpathSync(o.root); } catch { throw new TreeError(404, "no_such_file", "the project folder is gone"); }
-  const cwdReal = cwdInside(rootReal, o.cwd);
-  const { safe } = workspaceConfiner(o.root, { tilde: false, cwd: cwdReal });
+  let rootReal: string, cwdReal: string, safe: (p: string) => Promise<string>;
+  try { ({ rootReal, cwdReal, safe } = await o.sb.locate({ cwd: o.cwd, tilde: false })); } catch { throw new TreeError(404, "no_such_file", "the project folder is gone"); }
   let real: string;
   try { real = await safe(rel === "" ? "." : rel); } catch (e: any) {
     if (String(e?.message ?? "").startsWith("path outside")) throw new TreeError(403, "outside_project", "path outside the session folder");

@@ -1,0 +1,187 @@
+// The project backend seam (Stage 3.9b2, D164; the wiki's SSH remote projects design §7.1): src/backend.ts. A local
+// project's backend is its ProjectSandbox (kind local, run() in the bwrap sandbox, the host's realpath checks of its root:
+// locate / pathKind / repoAbove — what the server did before), and the modules that work on a project's files
+// (worktrees, viewer, Files tile, @ files, changes, branches, uploads) go through the backend only: driven by a fake
+// backend whose root does not exist on this machine, they still answer from what the backend says — the line an SSH
+// remote project (3.9e) takes. A source check keeps host file-system calls out of those modules.
+// Run: bun test tests/backend.test.ts
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { BackendError, Backends, type Located, type PathKind, type ProjectBackend } from "../src/backend.ts";
+import { listFiles } from "../src/files.ts";
+import { localLocate, localPathKind, localRepoAbove, ProjectSandboxes, type RunOptions, type RunResult } from "../src/project-sandbox.ts";
+import { buildFsHelper, bwrapAvailable } from "../src/sandbox.ts";
+import { listTree } from "../src/tree.ts";
+import { Uploads } from "../src/upload.ts";
+import { viewFile } from "../src/view.ts";
+import { checkWorktreeSupport, createWorktree, WorktreeError } from "../src/worktrees.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-backend-");
+
+describe("the local backend's host checks (localLocate, localPathKind, localRepoAbove)", () => {
+  const P = join(tmp, "proj");
+  mkdirSync(join(P, "sub", "deep"), { recursive: true });
+  writeFileSync(join(P, "a.txt"), "a");
+  symlinkSync(join(P, "a.txt"), join(P, "to-a"));
+  symlinkSync(tmp, join(P, "out"));
+  symlinkSync(join(P, "sub"), join(P, "to-sub"));
+
+  test("locate: the root's real path, the session folder (a missing one falls back to the root), a confiner that keeps to the root", async () => {
+    const l = await localLocate(P, { cwd: join(P, "sub") });
+    expect([l.rootReal, l.cwdReal]).toEqual([P, join(P, "sub")]);
+    expect(await l.safe("deep")).toBe(join(P, "sub", "deep"));
+    expect(await l.safe("../a.txt")).toBe(join(P, "a.txt"));
+    await expect(l.safe("../out/x")).rejects.toThrow(/path outside the project/);
+    await expect(l.safe("/etc/passwd")).rejects.toThrow(/path outside the project/);
+    expect((await localLocate(P, { cwd: join(P, "gone") })).cwdReal).toBe(P);
+    expect((await localLocate(P, { cwd: tmp })).cwdReal).toBe(P); // a folder outside the root is not the session's
+    await expect((await localLocate(P, { tilde: false })).safe("~/x")).rejects.toThrow(/path outside the project/);
+    expect(await (await localLocate(P)).safe("~/a.txt")).toBe(join(P, "a.txt")); // the bare layout's "~" is the root (uploads' default)
+    const gone = await localLocate(join(tmp, "nowhere")).catch((e) => e);
+    expect([gone instanceof BackendError, gone.code]).toEqual([true, "root_missing"]);
+  });
+
+  test("pathKind (lstat; follow: stat) and repoAbove", async () => {
+    const k = (p: string, follow = false) => localPathKind(join(P, p), { follow });
+    expect([await k("a.txt"), await k("sub"), await k("to-a"), await k("to-sub"), await k("nope")]).toEqual<PathKind[]>(["file", "dir", "link", "link", "missing"]);
+    expect([await k("to-a", true), await k("to-sub", true)]).toEqual<PathKind[]>(["file", "dir"]);
+    Bun.spawnSync(["mkfifo", join(P, "fifo")]);
+    expect(await k("fifo")).toBe("other");
+    expect(await localRepoAbove(join(P, "sub", "deep"))).toBe(false);
+    mkdirSync(join(P, ".git"));
+    expect(await localRepoAbove(join(P, "sub", "deep"))).toBe(true);
+  });
+});
+
+describe.skipIf(!bwrapAvailable())("a local project's sandbox is its backend", async () => {
+  const runDir = join(tmp, "run");
+  mkdirSync(join(runDir, "pgids"), { recursive: true });
+  const helperJs = join(runDir, "fs-helper.js");
+  await buildFsHelper(helperJs, true);
+  const sbs = new ProjectSandboxes({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
+  afterAll(() => sbs.stop());
+  const P = join(tmp, "sbproj");
+  mkdirSync(P, { recursive: true });
+  const proj = { id: "pbackendaaa", path: P };
+
+  test("Backends.get gives the sandbox itself: kind local, node:local, run() in the sandbox, the helper pool", async () => {
+    const b = new Backends(sbs).get(proj);
+    expect(b).toBe(sbs.get(proj));
+    expect([b.kind, b.envId, b.root]).toEqual(["local", "node:local", P]);
+    expect((await b.run(["pwd"])).stdout).toBe(`${P}\n`);
+    expect(await b.fs.call("writeFile", [join(P, "w.txt"), "via the helper"])).toMatchObject({ ok: true });
+    expect(readFileSync(join(P, "w.txt"), "utf8")).toBe("via the helper");
+    expect((await b.locate()).rootReal).toBe(P);
+  }, 30000);
+});
+
+// ---- the modules through a fake backend (a root that does not exist on this machine) ---------------------------------
+
+const FAKE_ROOT = "/nonexistent/piayn-backend-remote/proj";
+type Call = { m: string; a: unknown[] };
+/** A backend that answers from tables: the modules must never look at the host for FAKE_ROOT. */
+function fakeBackend(o: { files?: Record<string, string>; dirs?: string[]; kinds?: Record<string, PathKind>; run?: (argv: readonly string[], opts?: RunOptions) => RunResult } = {}) {
+  const calls: Call[] = [];
+  const runs: { argv: readonly string[]; opts?: RunOptions }[] = [];
+  const files = o.files ?? {}, dirs = new Set([FAKE_ROOT, ...(o.dirs ?? [])]);
+  const inside = (p: string) => p === FAKE_ROOT || p.startsWith(`${FAKE_ROOT}/`);
+  const b: ProjectBackend = {
+    kind: "ssh", envId: "ssh:htestaaaaaa", root: FAKE_ROOT,
+    fs: {
+      call: async (m: string, a: unknown[]) => {
+        calls.push({ m, a });
+        const p = String(a[0]);
+        if (m === "fileInfo") return p in files ? { ok: true, value: { kind: "file", size: files[p]!.length } } : dirs.has(p) ? { ok: true, value: { kind: "directory", size: 0 } } : { ok: false, error: { code: "not_found" } };
+        if (m === "listDir") return { ok: true, value: [...Object.keys(files), ...dirs].filter((x) => x !== p && x.startsWith(`${p}/`) && !x.slice(p.length + 1).includes("/")).map((x) => ({ name: x.slice(p.length + 1), kind: dirs.has(x) ? "directory" : "file" })) };
+        if (m === "readBinaryFile") return p in files ? { ok: true, value: { __b64: Buffer.from(files[p]!).toString("base64") } } : { ok: false, error: { code: "not_found" } };
+        if (m === "createDir" || m === "createNewFile") return { ok: true, value: null };
+        return { ok: false, error: { code: "not_supported" } };
+      },
+      openReader: async () => ({ ok: false, error: { code: "not_supported" } }),
+    } as any,
+    run: async (argv, opts) => { runs.push({ argv, opts }); return o.run?.(argv, opts) ?? { code: 1, stdout: "", stderr: "fake: no git here", truncated: false, timedOut: false }; },
+    locate: async (lo = {}): Promise<Located> => ({
+      rootReal: FAKE_ROOT, cwdReal: lo.cwd && dirs.has(lo.cwd) ? lo.cwd : FAKE_ROOT,
+      safe: async (p: string) => {
+        if (lo.tilde === false && p.startsWith("~")) throw new Error(`path outside the project: ${p}`);
+        const abs = p.startsWith("/") ? p : join(lo.cwd && dirs.has(lo.cwd) ? lo.cwd : FAKE_ROOT, p);
+        if (!inside(abs)) throw new Error(`path outside the project: ${p}`);
+        return abs;
+      },
+    }),
+    pathKind: async (p) => o.kinds?.[p] ?? (p in files ? "file" : dirs.has(p) ? "dir" : "missing"),
+    repoAbove: async () => false,
+  };
+  return { b, calls, runs };
+}
+
+describe("the modules go through the backend only (a fake one whose root is not on this machine)", () => {
+  test("the viewer and the Files tile read what the backend's helper says, confined by its locate", async () => {
+    const { b, calls } = fakeBackend({ files: { [`${FAKE_ROOT}/README.md`]: "# remote\n", [`${FAKE_ROOT}/src/a.ts`]: "x" }, dirs: [`${FAKE_ROOT}/src`] });
+    const v = await viewFile({ sb: b, root: FAKE_ROOT }, "README.md");
+    expect(v).toMatchObject({ kind: "text", path: `${FAKE_ROOT}/README.md`, display: "README.md", text: "# remote\n" });
+    const d = await viewFile({ sb: b, root: FAKE_ROOT }, "src");
+    expect(d).toMatchObject({ kind: "dir", entries: [{ name: "a.ts", dir: false }], parent: FAKE_ROOT });
+    await expect(viewFile({ sb: b, root: FAKE_ROOT }, "/etc/passwd")).rejects.toMatchObject({ status: 403, code: "outside_project" });
+    await expect(viewFile({ sb: b, root: FAKE_ROOT }, "~/x")).rejects.toMatchObject({ status: 403 });
+    const t = await listTree({ sb: b, root: FAKE_ROOT }, "");
+    expect(t.entries.map((e: any) => e.name).sort()).toEqual(["README.md", "src"]);
+    expect(calls.every((c) => String(c.a[0]).startsWith(FAKE_ROOT))).toBe(true);
+  });
+
+  test("@ files: git through the backend's run, else the helper walk", async () => {
+    const { b, runs } = fakeBackend({ files: { [`${FAKE_ROOT}/x.txt`]: "x" }, run: (argv) => ({ code: argv.includes("ls-files") ? 0 : 1, stdout: argv.includes("ls-files") ? "x.txt\0y/z.ts\0" : "", stderr: "", truncated: false, timedOut: false }) });
+    const l = await listFiles({ sb: b, root: FAKE_ROOT });
+    expect([l.source, l.files]).toEqual(["git", ["x.txt", "y/z.ts"]]);
+    expect(runs[0]!.argv[0]).toBe("git");
+    const w = await listFiles({ sb: fakeBackend({ files: { [`${FAKE_ROOT}/only.txt`]: "o" } }).b, root: FAKE_ROOT });
+    expect([w.source, w.files]).toEqual(["walk", ["only.txt"]]);
+  });
+
+  test("worktrees: the .git check by pathKind, the top-level check by repoAbove, the folder by pathKind", async () => {
+    const link = fakeBackend({ kinds: { [`${FAKE_ROOT}/.git`]: "link" } });
+    await expect(checkWorktreeSupport(link.b, FAKE_ROOT)).rejects.toMatchObject({ code: "worktree_unavailable", params: { reason: "not_main" } });
+    expect(link.runs.length).toBe(0); // refused before any git
+    const none = fakeBackend();
+    const e = await checkWorktreeSupport(none.b, FAKE_ROOT).catch((x) => x);
+    expect([e instanceof WorktreeError, e.params]).toEqual([true, { reason: "not_git" }]);
+    const above = fakeBackend();
+    above.b.repoAbove = async () => true;
+    expect((await checkWorktreeSupport(above.b, FAKE_ROOT).catch((x) => x)).params).toEqual({ reason: "not_toplevel" });
+    // a repository the fake's git answers for: the worktree add goes to the first folder the backend says is free
+    const taken = `${FAKE_ROOT}/.piayn/worktrees/42`;
+    const git = fakeBackend({
+      dirs: [`${FAKE_ROOT}/.git`, taken],
+      run: (argv) => {
+        const a = argv.join(" ");
+        const ok = (stdout = "") => ({ code: 0, stdout, stderr: "", truncated: false, timedOut: false });
+        if (a.includes("--show-toplevel")) return ok(`${FAKE_ROOT}\n`);
+        if (a.includes("--git-common-dir")) return ok(`${FAKE_ROOT}/.git\n`);
+        if (a.includes("show-ref")) return { ...ok(), code: 1 };
+        return ok();
+      },
+    });
+    const made = await createWorktree(git.b, FAKE_ROOT, "42");
+    expect(made.worktree).toEqual({ path: `${FAKE_ROOT}/.piayn/worktrees/42-2`, branch: "piayn/42", source: FAKE_ROOT });
+    expect(git.runs.some((r) => r.argv.join(" ").includes(`worktree add -q -b piayn/42 ${FAKE_ROOT}/.piayn/worktrees/42-2 HEAD`))).toBe(true);
+  });
+
+  test("uploads take the backend's confiner and existence check (the host's only by default)", async () => {
+    const { b, calls } = fakeBackend({ dirs: [`${FAKE_ROOT}/.piayn`, `${FAKE_ROOT}/.piayn/uploads`] });
+    const l = await b.locate();
+    const up = new Uploads({ fs: b.fs, workspace: FAKE_ROOT, prefix: ".piayn/uploads", images: async () => { throw new Error("no images"); }, confiner: l, exists: async (p) => (await b.pathKind(p, { follow: true })) !== "missing" });
+    const ref = await up.save("7", "notes.txt", new TextEncoder().encode("hello"));
+    expect(ref).toMatchObject({ path: ".piayn/uploads/7/notes.txt", size: 5, image: false });
+    expect(calls.find((c) => c.m === "createNewFile")!.a[0]).toBe(`${FAKE_ROOT}/.piayn/uploads/7/notes.txt`);
+  });
+
+  test("no host file-system call left in the modules that work on a project's files (they take a ProjectBackend)", () => {
+    for (const f of ["worktrees", "view", "tree", "files", "changes", "branches", "branch"]) {
+      const src = readFileSync(join(ROOT, "src", `${f}.ts`), "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+      expect([f, /from "node:fs(?:\/promises)?"/.test(src), /\b(?:workspaceConfiner|cwdInside|confinePath)\b/.test(src), /\bProjectSandbox\b/.test(src)]).toEqual([f, false, false, false]);
+    }
+  });
+});

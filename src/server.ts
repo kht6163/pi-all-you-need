@@ -8,7 +8,8 @@ import type { CodeMode } from "./codemode.ts";
 import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
-import { ProjectSandboxes, run as sandboxRun } from "./project-sandbox.ts";
+import { ProjectSandboxes } from "./project-sandbox.ts";
+import { Backends } from "./backend.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, worktreeRootOf, WorktreeError } from "./worktrees.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
@@ -401,6 +402,8 @@ export async function serve(opts: ServeOptions) {
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
+  // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its sandbox
+  const backends = new Backends(sandboxes);
   const archify = archifyFolders({ projects, sandboxes, log }); // each session's Archify folder, removed with it (Stage 3.8p)
   const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
@@ -432,7 +435,7 @@ export async function serve(opts: ServeOptions) {
     if (left) { log(`session ${sid}: its worktree ${maskAll(wt.path)} kept: ${left} linked session(s) still work in it`); return; }
     try {
       const p = projects.resolveFor({ conversationId: sid, projectId: pid || null });
-      await removeWorktree(sandboxes.get(p), p.path, wt);
+      await removeWorktree(backends.get(p), p.path, wt);
       log(`session ${sid}: removed its worktree (branch ${maskAll(wt.branch)} kept)`);
     } catch (e: any) { log(`session ${sid}: its worktree ${maskAll(wt.path)} was not removed: ${maskAll(String(e?.message ?? e))}`); }
   };
@@ -457,7 +460,7 @@ export async function serve(opts: ServeOptions) {
    */
   const runGoalCheck = async (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => {
     const p = projects.resolveFor({ conversationId: t.conversationId, projectId: t.projectId ?? null });
-    const r = await sandboxRun(sandboxes.get(p), ["/bin/bash", "-c", `exec 2>&1\n${command}`], { cwd: t.cwd, net: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
+    const r = await backends.get(p).run(["/bin/bash", "-c", `exec 2>&1\n${command}`], { cwd: t.cwd, net: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
     return { code: r.code, output: r.stdout + r.stderr, timedOut: r.timedOut };
   };
   // the goal hook changed a session's goal: its open streams get it (set once the hubs exist, below)
@@ -572,7 +575,7 @@ export async function serve(opts: ServeOptions) {
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
       const cwd = (await sessionWorktree(agent, conv))?.path;
-      return await heads.get(`${p.id}\0${cwd ?? ""}`, { fs: sandboxes.get(p).fs, root: p.path, cwd });
+      return await heads.get(`${p.id}\0${cwd ?? ""}`, { fs: backends.get(p).fs, root: p.path, cwd });
     } catch { return undefined; }
   };
   /**
@@ -916,7 +919,7 @@ export async function serve(opts: ServeOptions) {
   const newSession = async (pid: string, o: { worktree?: boolean } = {}): Promise<{ conv: any; made?: Made }> => {
     if (o.worktree) {
       const p = projects.resolveChecked(pid);
-      await checkWorktreeSupport(sandboxes.get(p), p.path);
+      await checkWorktreeSupport(backends.get(p), p.path);
     }
     // With a worktree, the session's lock is taken the moment it exists (withSessionLock queues synchronously)
     // and held until it has moved into its worktree: a message sent to the new id meanwhile (another tab, the
@@ -929,12 +932,12 @@ export async function serve(opts: ServeOptions) {
       const attached = !o.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
         let made: Made | undefined;
         try {
-          made = await createWorktree(sandboxes.get(p), p.path, sid);
+          made = await createWorktree(backends.get(p), p.path, sid);
           await attachWorktree(c, made.worktree, made.skipped.length);
           return made;
         } catch (e: any) {
           // (a session deleted meanwhile never had it: folder and branch go)
-          if (made) await discardWorktree(sandboxes.get(p), p.path, made.worktree).catch(() => {});
+          if (made) await discardWorktree(backends.get(p), p.path, made.worktree).catch(() => {});
           await deleteSessionLocked(c).catch(() => {});
           log(`session ${sid}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
           if (e instanceof WorktreeError) throw e;
@@ -1058,7 +1061,7 @@ export async function serve(opts: ServeOptions) {
     }
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { fs: sandboxes.get(p).fs, root: p.path, cwd: await sessionFolder(agent, conv, p.path) };
+      const target = { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path) };
       const path = url.searchParams.get("path") ?? "";
       if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
       if (verb === "html") {
@@ -1086,7 +1089,7 @@ export async function serve(opts: ServeOptions) {
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
       const cwd = await sessionFolder(agent, conv, p.path);
-      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: sandboxes.get(p), root: p.path, cwd });
+      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: backends.get(p), root: p.path, cwd });
       if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
       return json(200, maskDeep(filterFiles(list, q)));
     } catch (e) {
@@ -1095,7 +1098,7 @@ export async function serve(opts: ServeOptions) {
     }
   });
   // The Files tile's folder listing (Stage 3.1d): src/features/files-tree.ts.
-  registerFilesTreeRoutes({ sessionRoute, json, codedError, agent, projects, sandboxes });
+  registerFilesTreeRoutes({ sessionRoute, json, codedError, agent, projects, backends });
   // Prompt templates and skills of the session's folder and $PIAYN_HOME (Stage 2.5e, src/prompts.ts), for the composer's
   // slash popup: GET /commands -> {commands: [{name, kind: template | skill, description, argumentHint?, source:
   // project | global}]} (a skill's name is "skill:<name>"; display-masked). Sending "/name args" or
@@ -1121,7 +1124,7 @@ export async function serve(opts: ServeOptions) {
   const folderOf = async (conv: any): Promise<BranchFolder> => {
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
     const wt = await sessionWorktree(agent, conv);
-    return { pid: p.id, sb: sandboxes.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(wt?.owner ? { owner: wt.owner } : {}) };
+    return { pid: p.id, sb: backends.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(wt?.owner ? { owner: wt.owner } : {}) };
   };
   const folderSessions = folderSharing(agent, sharedProjects);
   // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git in the project's
@@ -1141,7 +1144,7 @@ export async function serve(opts: ServeOptions) {
     if (!((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) return;
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { sb: sandboxes.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      const target = { sb: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
       if (sub === undefined) {
         let look = changesLooks.get(id);
         if (!look) {
@@ -1421,7 +1424,7 @@ export async function serve(opts: ServeOptions) {
         const kids = (await worktreeSharers(agent, String(conv.id), wt.path)).length;
         if (kids) throw new WorktreeError(409, "subagents_in_worktree", "linked sessions of this session work in its worktree: delete them first", { count: kids });
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-        try { await removeWorktree(sandboxes.get(p), p.path, wt); } catch (e: any) {
+        try { await removeWorktree(backends.get(p), p.path, wt); } catch (e: any) {
           log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
           throw new WorktreeError(500, "worktree_remove_failed", String(e?.message ?? e));
         }
@@ -1452,7 +1455,7 @@ export async function serve(opts: ServeOptions) {
     if (worktree) {
       srv.timeout(req, 0); // as POST /api/sessions: git and the copy may take minutes
       const p = projects.resolveChecked(pid);
-      await checkWorktreeSupport(sandboxes.get(p), p.path);
+      await checkWorktreeSupport(backends.get(p), p.path);
     }
     const { forked, attached } = await projects.exclusive(async () => {
       const p = projects.resolveChecked(pid);
@@ -1462,11 +1465,11 @@ export async function serve(opts: ServeOptions) {
       const attached = !worktree ? undefined : withSessionLock(fid, async (): Promise<Made> => {
         let made: Made | undefined;
         try {
-          made = await createWorktree(sandboxes.get(p), p.path, fid, fromCwd(p));
+          made = await createWorktree(backends.get(p), p.path, fid, fromCwd(p));
           await attachWorktree(c, made.worktree, made.skipped.length);
           return made;
         } catch (e: any) {
-          if (made) await discardWorktree(sandboxes.get(p), p.path, made.worktree).catch(() => {});
+          if (made) await discardWorktree(backends.get(p), p.path, made.worktree).catch(() => {});
           await deleteSessionLocked(c).catch(() => {});
           log(`session ${fid} (fork of ${id}): no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
           if (e instanceof WorktreeError) throw e;
@@ -1483,7 +1486,7 @@ export async function serve(opts: ServeOptions) {
     await deleteSession(c).catch(() => {});
     closeStreamsOf(String(c.id));
     if (made) {
-      try { const p = projects.resolveChecked(pid); await discardWorktree(sandboxes.get(p), p.path, made.worktree); }
+      try { const p = projects.resolveChecked(pid); await discardWorktree(backends.get(p), p.path, made.worktree); }
       catch (e: any) { log(`session ${c.id}: its worktree ${maskAll(made.worktree.path)} was not removed: ${maskAll(String(e?.message ?? e))}`); }
     }
     log(`session ${c.id} (resend of ${id}): the send failed; the session was deleted`);
@@ -1609,7 +1612,7 @@ export async function serve(opts: ServeOptions) {
   registerPrWatchRoutes({ sessionRoute, json, log, agent, extensions, folderOf, registerState: sessionState.register, refreshState }); // PR watch (Stage 3.3j)
   registerPrCommentRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, dataDir: paths.data, registerState: sessionState.register, refreshState }); // PR comment (Stage 3.5b)
   registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners, paths: { root: paths.root, data: paths.data, run: paths.run } }); // push a session's branch to GitHub (Stage 3.5e, D116)
-  registerShellRoutes({ sessionRoute, json, log, agent, projects, sandboxes, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
+  registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
