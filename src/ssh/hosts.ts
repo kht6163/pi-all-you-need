@@ -1,0 +1,214 @@
+/**
+ * The SSH hosts (Stage 3.9c, D161; the wiki's SSH remote projects design §4.1, §4.3): data/ssh/hosts.json (600 in a
+ * 700 folder, written atomically) holding {v: 1, serverId, hosts: SshHost[]}. Changes run one at a time (exclusive, the
+ * ProjectStore way: no check-then-act race between two adds of the same destination). A file that cannot be read or
+ * does not have that shape makes the store unreadable: it lists no host, every change answers 503 ssh_unreadable, and
+ * the file is never written over (the owner fixes or removes it).
+ *
+ * The checks of every field (SSH_ERRORS codes): checkDest (the destination rule; with the user field, no "user@" in it
+ * too), checkUser, checkPort, checkName, checkRuntime, checkChannels, checkIdle, checkShell. A destination cannot be
+ * changed (a new destination is a new host: the confirm dialog's summary is another one).
+ */
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { writeFileAtomic } from "../home.ts";
+import { destOk } from "./argv.ts";
+import { SshError } from "./errors.ts";
+import {
+  SSH_HOST_ID, SSH_HOST_NAME_MAX, SSH_LIMITS, SSH_OSES, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, SSH_SHELL_CHOICES, SSH_USER,
+  type SshHost, type SshHostsDoc, type SshShellChoice,
+} from "./types.ts";
+
+// ---- the field checks -------------------------------------------------------------------------------------------------
+
+export function checkDest(d: unknown): string {
+  if (!destOk(d)) throw new SshError("bad_dest", "not a destination ssh takes here (letters, digits and . _ @ : + -, at most one @, not starting with -)");
+  return d;
+}
+export function checkUser(u: unknown, dest?: string): string | undefined {
+  if (u === undefined || u === null || u === "") return undefined;
+  if (typeof u !== "string" || !SSH_USER.test(u)) throw new SshError("bad_user", "not a login name ssh takes here");
+  if (dest?.includes("@")) throw new SshError("bad_user", "the destination already names a user");
+  return u;
+}
+export function checkPort(p: unknown): number | undefined {
+  if (p === undefined || p === null || p === "") return undefined;
+  if (!Number.isInteger(p) || (p as number) < 1 || (p as number) > 65535) throw new SshError("bad_port", "a port is 1-65535");
+  return p as number;
+}
+export function checkName(n: unknown, dest: string): string {
+  if (n === undefined || n === null || n === "") return dest.slice(dest.indexOf("@") + 1).slice(0, SSH_HOST_NAME_MAX);
+  if (typeof n !== "string" || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(n) || !n.trim() || [...n].length > SSH_HOST_NAME_MAX) {
+    throw new SshError("bad_host_name", `a name is 1-${SSH_HOST_NAME_MAX} characters without control characters`, { max: SSH_HOST_NAME_MAX });
+  }
+  return n.trim();
+}
+export function checkRuntime(r: unknown): string | undefined {
+  if (r === undefined || r === null || r === "") return undefined;
+  if (typeof r !== "string" || !(SSH_RUNTIME_POSIX.test(r) || SSH_RUNTIME_WIN32.test(r)) || r.split(/[\\/]/).includes("..")) throw new SshError("bad_runtime", "not an absolute runtime path of plain characters");
+  return r;
+}
+const range = (v: unknown, code: "bad_channels" | "bad_idle", lim: { min: number; max: number }): number | undefined => {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (!Number.isInteger(v) || (v as number) < lim.min || (v as number) > lim.max) throw new SshError(code, `${lim.min}-${lim.max}`, { min: lim.min, max: lim.max });
+  return v as number;
+};
+export const checkChannels = (v: unknown) => range(v, "bad_channels", SSH_LIMITS.channels);
+export const checkIdle = (v: unknown) => range(v, "bad_idle", SSH_LIMITS.idleMin);
+export function checkShell(s: unknown): SshShellChoice | undefined {
+  if (s === undefined || s === null || s === "") return undefined;
+  if (!(SSH_SHELL_CHOICES as readonly unknown[]).includes(s)) throw new SshError("bad_host_shell", "auto, bash, pwsh or powershell");
+  return s as SshShellChoice;
+}
+
+/** What a request may set on a host (the add takes them all with dest; the edit the ones after dest). */
+export type HostInput = { dest?: unknown; user?: unknown; port?: unknown; name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown };
+export type HostEdit = { name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown };
+
+/** A stored host read back: every field checked again (a hand-edited file); undefined: the row is not one. */
+function rowOf(x: any): SshHost | undefined {
+  try {
+    if (!x || typeof x !== "object" || !SSH_HOST_ID.test(x.id) || typeof x.approved !== "string" || !/^[0-9a-f]{64}$/.test(x.approved)) return undefined;
+    const dest = checkDest(x.dest);
+    const h: SshHost = { id: x.id, name: checkName(x.name, dest), dest, approved: x.approved, createdAt: Number.isFinite(x.createdAt) ? x.createdAt : 0, addedBy: typeof x.addedBy === "string" ? x.addedBy.slice(0, 64) : "" };
+    const user = checkUser(x.user, dest), port = checkPort(x.port), runtime = checkRuntime(x.runtime), channels = checkChannels(x.channels), idleMin = checkIdle(x.idleMin), shell = checkShell(x.shell);
+    if (user !== undefined) h.user = user;
+    if (port !== undefined) h.port = port;
+    if (runtime !== undefined) h.runtime = runtime;
+    if (channels !== undefined) h.channels = channels;
+    if (idleMin !== undefined) h.idleMin = idleMin;
+    if (shell !== undefined) h.shell = shell;
+    const p = x.platform;
+    if (p && typeof p === "object" && (SSH_OSES as readonly unknown[]).includes(p.os)) h.platform = p;
+    return h;
+  } catch { return undefined; }
+}
+/** What makes two hosts the same one: the destination with its login name and port (-l / -p). */
+const sameTarget = (a: { dest: string; user?: string; port?: number }, b: { dest: string; user?: string; port?: number }) =>
+  a.dest === b.dest && (a.user ?? "") === (b.user ?? "") && (a.port ?? 0) === (b.port ?? 0);
+const SSH_FILE = "data/ssh/hosts.json";
+const copy = (h: SshHost): SshHost => JSON.parse(JSON.stringify(h));
+const newId = () => {
+  const abc = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const b = randomBytes(10);
+  return `h${[...b].map((x) => abc[x % abc.length]).join("")}`;
+};
+
+export class SshHosts {
+  private hosts: SshHost[] = [];
+  private serverId = "";
+  /** true: the file is there but cannot be used (nothing listed, nothing written) */
+  unreadable = false;
+  private chain: Promise<unknown> = Promise.resolve();
+  constructor(private o: { file: string; log?: (line: string) => void }) {}
+
+  load(): void {
+    this.hosts = [];
+    this.unreadable = false;
+    if (!existsSync(this.o.file)) { this.serverId = ""; return; }
+    try {
+      const doc = JSON.parse(readFileSync(this.o.file, "utf8"));
+      if (!doc || doc.v !== 1 || !Array.isArray(doc.hosts) || typeof doc.serverId !== "string" || !/^[0-9a-f]{16}$/.test(doc.serverId)) throw new Error("not a hosts file");
+      this.serverId = doc.serverId;
+      for (const x of doc.hosts) {
+        const h = rowOf(x);
+        if (!h || this.hosts.some((y) => y.id === h.id || sameTarget(y, h))) { this.o.log?.(`ssh: a row of ${SSH_FILE} was skipped (not a host, or its id or destination taken)`); continue; }
+        this.hosts.push(h);
+      }
+    } catch {
+      this.unreadable = true;
+      this.o.log?.(`ssh: ${SSH_FILE} cannot be read: no host is listed and the file is not written until it is fixed or removed`);
+    }
+  }
+  list(): SshHost[] { return this.hosts.map(copy); }
+  get(id: string): SshHost | undefined { const h = this.hosts.find((x) => x.id === id); return h && copy(h); }
+  /** The remote helper's cache folder name on every host (T11): made with the first host. */
+  server(): string { return this.serverId; }
+
+  /** Runs fn after every earlier change (one at a time). */
+  exclusive<T>(fn: () => Promise<T> | T): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  private save(next: SshHost[]): void {
+    if (this.unreadable) throw new SshError("ssh_unreadable", `${SSH_FILE} cannot be read; fix or remove it`);
+    if (!this.serverId) this.serverId = randomBytes(8).toString("hex");
+    const dir = dirname(this.o.file);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const doc: SshHostsDoc = { v: 1, serverId: this.serverId, hosts: next };
+    writeFileAtomic(this.o.file, `${JSON.stringify(doc, null, 2)}\n`);
+    this.hosts = next;
+  }
+  private writable(): void { if (this.unreadable) throw new SshError("ssh_unreadable", `${SSH_FILE} cannot be read; fix or remove it`); }
+
+  /** The checked fields of an add (throws the field's code); the destination's resolve comes after this. */
+  static input(i: HostInput): Omit<SshHost, "id" | "approved" | "createdAt" | "addedBy" | "platform"> {
+    const dest = checkDest(i.dest);
+    const h: any = { dest, name: checkName(i.name, dest) };
+    for (const [k, v] of Object.entries({ user: checkUser(i.user, dest), port: checkPort(i.port), runtime: checkRuntime(i.runtime), channels: checkChannels(i.channels), idleMin: checkIdle(i.idleMin), shell: checkShell(i.shell) })) if (v !== undefined) h[k] = v;
+    return h;
+  }
+
+  /** Adds a host whose resolve hash the owner approved: 409 host_exists for a destination taken, too_many_hosts past the cap. */
+  add(i: HostInput, o: { approved: string; addedBy: string; now?: number }): Promise<SshHost> {
+    return this.exclusive(() => {
+      this.writable();
+      const f = SshHosts.input(i);
+      const same = this.hosts.find((h) => sameTarget(h, f));
+      if (same) throw new SshError("host_exists", "this destination is a host already", { id: same.id, name: same.name });
+      if (this.hosts.length >= SSH_LIMITS.hosts) throw new SshError("too_many_hosts", `at most ${SSH_LIMITS.hosts} hosts`, { max: SSH_LIMITS.hosts });
+      let id = newId();
+      while (this.hosts.some((h) => h.id === id)) id = newId();
+      const h: SshHost = { id, ...f, approved: o.approved, createdAt: o.now ?? Date.now(), addedBy: o.addedBy.slice(0, 64) };
+      this.save([...this.hosts, h]);
+      return copy(h);
+    });
+  }
+  /** Edits what may change (name, runtime, channels, idle minutes, shell); null clears an optional field. */
+  edit(id: string, e: HostEdit): Promise<SshHost> {
+    return this.exclusive(() => {
+      this.writable();
+      const h = this.hosts.find((x) => x.id === id);
+      if (!h) throw new SshError("no_such_host", "no such host");
+      const n: any = { ...copy(h) };
+      if ("name" in e) n.name = checkName(e.name, h.dest);
+      const set = (k: string, v: unknown, f: (v: unknown) => unknown) => { if (!(k in e)) return; const c = f(v); if (c === undefined) delete n[k]; else n[k] = c; };
+      set("runtime", e.runtime, checkRuntime);
+      set("channels", e.channels, checkChannels);
+      set("idleMin", e.idleMin, checkIdle);
+      set("shell", e.shell, checkShell);
+      this.save(this.hosts.map((x) => (x.id === id ? n : x)));
+      return copy(n);
+    });
+  }
+  /** The owner approved a new resolve summary (after config_changed). */
+  approve(id: string, hash: string): Promise<SshHost> { return this.patch(id, { approved: hash }); }
+  /** The last probe (display only; 3.9e). */
+  setPlatform(id: string, platform: SshHost["platform"]): Promise<SshHost> { return this.patch(id, { platform }); }
+  private patch(id: string, p: Partial<SshHost>): Promise<SshHost> {
+    return this.exclusive(() => {
+      this.writable();
+      const h = this.hosts.find((x) => x.id === id);
+      if (!h) throw new SshError("no_such_host", "no such host");
+      const n = { ...copy(h), ...p };
+      this.save(this.hosts.map((x) => (x.id === id ? n : x)));
+      return copy(n);
+    });
+  }
+  /** Removes a host: 409 host_in_use {count} while remote projects use it (`count` runs inside the exclusive section). */
+  remove(id: string, count: () => number): Promise<SshHost> {
+    return this.exclusive(() => {
+      this.writable();
+      const h = this.hosts.find((x) => x.id === id);
+      if (!h) throw new SshError("no_such_host", "no such host");
+      const n = count();
+      if (n > 0) throw new SshError("host_in_use", "remote projects use this host: remove them first", { count: n });
+      this.save(this.hosts.filter((x) => x.id !== id));
+      return copy(h);
+    });
+  }
+}

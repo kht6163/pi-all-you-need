@@ -1,0 +1,375 @@
+// The SSH transport (Stage 3.9c, D161, D162; the wiki's SSH remote projects design §5.1-§5.5): in process, with the
+// fake ssh — a master up (its argv, the made env, its own group, the pidfile), channels that run remote commands
+// (no config, no fallback), the channel budget (short slots, a session's long runs, a reclaim, ssh_busy for that
+// request only), a refusal lowering the limit, every failure classified and failed (backoff on a fake clock) or
+// latched, config_changed on a changed config, the guard's latch and its end, socket_path_long, remote_is_server,
+// the client missing or too old, the ProxyJump chain rebuilt, a dropped master, the probe hook, the idle exit, the
+// switch off, the startup reap. With the private sshd (skipped without one): a real master and channel through
+// -F /dev/null, a ProxyJump chain through two sshds rebuilt by piayn, sshd's MaxSessions refusal.
+// Run:
+//   bun test tests/ssh-transport.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { procStat } from "../src/mcp/procs.ts";
+import { SshHosts } from "../src/ssh/hosts.ts";
+import { pidFile } from "../src/ssh/master.ts";
+import { backoffMs } from "../src/ssh/state.ts";
+import { createSshTransport, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
+import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { fakeSsh, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
+import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-ssh-transport-");
+const rigs: SshTransport[] = [];
+afterAll(async () => { for (const t of rigs) await t.close().catch(() => {}); });
+
+const waitFor = async <V>(f: () => V | Promise<V>, ms = 10_000, what = "condition"): Promise<NonNullable<V>> => {
+  const until = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v as NonNullable<V>;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(15);
+  }
+};
+const text = (s: ReadableStream<Uint8Array>) => new Response(s).text();
+const enc = (s: string) => new TextEncoder().encode(s);
+let n = 0;
+
+type Rig = { f: FakeSsh; home: string; run: string; hosts: SshHosts; t: SshTransport; logs: string[]; clock: { now: number }; projects: { path: string; name: string }[]; on: { v: boolean }; add: (dest: string, extra?: Record<string, unknown>) => Promise<string> };
+/** A transport over a fake ssh in a fresh home (a fake clock only when asked: the backoff tests). */
+function rig(fo: FakeSshOptions = {}, o: Partial<SshTransportOptions> & { clock?: boolean; env?: Record<string, string | undefined>; f?: FakeSsh } = {}): Rig {
+  const f = o.f ?? fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.5\n", ...fo });
+  const home = o.home ?? join(tmp, `home-${++n}`);
+  const hosts = new SshHosts({ file: join(home, SSH_PATHS.hosts) });
+  hosts.load();
+  const logs: string[] = [];
+  const clock = { now: Date.now() };
+  const projects: { path: string; name: string }[] = [];
+  const on = { v: true };
+  const t = createSshTransport({
+    home, appDir: join(tmp, "app"), hosts, projects: () => projects, enabled: () => on.v, log: (l) => logs.push(l), env: o.env ?? sshEnv(f),
+    readyMs: 10_000, ...(o.clock ? { now: () => clock.now } : {}), ...o,
+  });
+  rigs.push(t);
+  const add = async (dest: string, extra: Record<string, unknown> = {}) => {
+    const r = await t.resolve({ dest, ...(extra.user ? { user: extra.user as string } : {}), ...(extra.port ? { port: extra.port as number } : {}) });
+    return (await hosts.add({ dest, ...extra }, { approved: r.hash, addedBy: "test" })).id;
+  };
+  return { f, home, run: join(home, SSH_PATHS.run), hosts, t, logs, clock, projects, on, add };
+}
+const refusedCode = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e?.code ?? String(e); } };
+
+describe("with the fake ssh", () => {
+  let r: Rig;
+  let id: string;
+  beforeAll(async () => {
+    r = rig();
+    id = await r.add("devbox");
+  });
+
+  test("a master: the fixed argv with -F, the made env (no PIAYN_*, no FAKE_*), the run folder as cwd, its own process group, the pidfile; ready", async () => {
+    const st = await r.t.connect(id);
+    expect(st.state).toBe("ready");
+    const m = r.f.calls().find((c) => c.mode === "master")!;
+    expect([m.argv.slice(0, 2), m.argv.at(-2), m.argv.at(-1), m.argv.includes("SessionType=none"), m.argv.includes("-N")]).toEqual([["-F", r.f.config], "--", "devbox", true, false]);
+    expect(m.argv).toContain(`ControlPath=${join(r.run, `${id}.sock`)}`);
+    expect(m.argv.find((a) => a.startsWith("UserKnownHostsFile="))).toBe(`UserKnownHostsFile=~/.ssh/known_hosts ~/.ssh/known_hosts2 ${join(r.home, SSH_PATHS.knownHosts)}`);
+    for (const c of r.f.calls()) {
+      expect([c.mode, c.env.filter((k) => !["HOME", "USER", "LOGNAME", "PATH", "LANG", "PWD", "SHLVL", "_"].includes(k))]).toEqual([c.mode, []]);
+      expect([c.mode, c.cwd, c.path]).toEqual([c.mode, r.run, "/usr/bin:/bin"]);
+    }
+    const [pid, pgid] = readFileSync(pidFile(r.run, id), "utf8").trim().split(" ").map(Number);
+    expect(pid).toBe(pgid!);
+    expect(procStat(pid!)?.pgid).toBe(pid);
+    expect(r.logs).toContain("[ssh devbox] connected");
+  });
+
+  test("channels run remote commands in the remote home (stdin, stdout, exit code), read no config, never fall back to a connection of their own", async () => {
+    const ch = await r.t.channels.open(id, { command: 'printf "%s|" "$HOME"; cat; exit 4', kind: "short" });
+    await ch.write(enc("piped"));
+    ch.end();
+    expect([await text(ch.stdout), await ch.exited]).toEqual([`${r.f.remoteHome("192.0.2.5")}|piped`, { code: 4, signal: null }]);
+    const c = r.f.calls().filter((x) => x.mode === "channel").at(-1)!;
+    expect([c.argv.slice(0, 2), c.dest, c.argv.includes("ProxyCommand=/bin/false")]).toEqual([["-F", "/dev/null"], "piayn", true]);
+    expect(r.f.calls().some((x) => x.mode === "fallback" || x.mode === "direct")).toBe(false);
+  });
+
+  test("the budget: two slots kept for short work, a session's long runs capped, a reclaim, ssh_busy for that request only (the host stays ready)", async () => {
+    const b = rig({}, { channelWaitMs: 150, f: r.f });
+    const hid = await b.add("devbox", { channels: 5 });
+    const held: SshChannel[] = [];
+    const hold = async (kind: "short" | "long", session?: string) => { const ch = await b.t.channels.open(hid, { command: "cat", kind, ...(session ? { session } : {}) }); held.push(ch); return ch; };
+    // long: 5 - 2 = 3 at most; one session: 3 at most too (here the same)
+    await hold("long", "s1"); await hold("long", "s1"); await hold("long", "s2");
+    expect(await refusedCode(b.t.channels.open(hid, { command: "cat", kind: "long", session: "s3" }))).toBe("ssh_busy");
+    expect(b.t.state(hid)!.state).toBe("ready");
+    // the short slots are still there
+    await hold("short"); await hold("short");
+    expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_busy");
+    // a waiter gets the slot a closed channel gives back
+    const waiting = b.t.channels.open(hid, { command: "echo late", kind: "short" });
+    held.pop()!.end();
+    const late = await waiting;
+    expect(await text(late.stdout)).toBe("late\n");
+    await late.exited;
+    await hold("short"); // full again
+    // a reclaim (an idle fs helper, 3.9e) frees a slot instead of waiting
+    let asked = 0;
+    b.t.setReclaim(async (h) => { asked++; expect(h).toBe(hid); const c = held.pop()!; c.end(); await c.exited; return true; });
+    const got = await b.t.channels.open(hid, { command: "echo reclaimed", kind: "short" });
+    expect([await text(got.stdout), asked]).toEqual(["reclaimed\n", 1]);
+    b.t.setReclaim(undefined);
+    for (const c of held) c.end();
+  });
+
+  test("a session's long runs: at most 3 at a time; another session's go on", async () => {
+    const b = rig({}, { channelWaitMs: 150, f: r.f });
+    const hid = await b.add("devbox", { channels: 12 });
+    const held = await Promise.all([1, 2, 3].map(() => b.t.channels.open(hid, { command: "cat", kind: "long", session: "s1" })));
+    expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "long", session: "s1" }))).toBe("ssh_busy");
+    const other = await b.t.channels.open(hid, { command: "echo other", kind: "long", session: "s2" });
+    expect(await text(other.stdout)).toBe("other\n");
+    for (const c of held) c.end();
+  });
+
+  test("a refused session (MaxSessions) lowers the working limit by one, logged, and the open is tried once more", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.6\n", fail: "refuse_after=1" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox", { channels: 4 });
+    const hold = await b.t.channels.open(hid, { command: "cat", kind: "short" });
+    await waitFor(() => f.calls().filter((c) => c.mode === "channel" && c.command === "cat").length === 1, 5000, "the first channel");
+    const second = await b.t.channels.open(hid, { command: "echo second", kind: "short" });
+    const [out, ex] = await Promise.all([text(second.stdout), second.exited]);
+    expect([out, ex.code, b.logs.filter((l) => l.includes("channel refused, limit now 3"))]).toEqual(["", 255, ["[ssh devbox] channel refused, limit now 3"]]);
+    expect(await text(second.stderr)).toContain("Session open refused by peer");
+    expect(f.calls().filter((c) => c.command === "echo second").length).toBe(0); // (the fake logs a channel only once it runs)
+    hold.end();
+    const third = await b.t.channels.open(hid, { command: "echo third", kind: "short" });
+    expect(await text(third.stdout)).toBe("third\n");
+  });
+
+  test("a dropped master: failed (unreachable) with a retryAt; the next request after it reconnects", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.7\n" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox");
+    f.fail("drop_after=150");
+    await b.t.connect(hid);
+    await waitFor(() => b.t.state(hid)!.state === "failed", 5000, "the drop");
+    const s = b.t.state(hid)!;
+    expect([s.reason, s.retryAt! - s.since]).toEqual(["unreachable", 2000]);
+    f.fail("");
+    expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_unreachable");
+    expect((await b.t.connect(hid)).state).toBe("ready"); // [test] clears the backoff
+  });
+
+  test("the probe hook (3.9d / 3.9e): its reason latches or fails the host; a throw is helper_failed; without one a short channel's echo", async () => {
+    const b = rig({}, { f: r.f });
+    const hid = await b.add("devbox");
+    b.t.setProbe(async () => ({ reason: "runtime_missing" }));
+    expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "runtime_missing" });
+    let opened = "";
+    b.t.setProbe(async ({ open }) => { const c = await open({ command: "echo probed", kind: "short" }); opened = await text(c.stdout); });
+    expect((await b.t.connect(hid)).state).toBe("ready");
+    expect(opened).toBe("probed\n");
+    await b.t.disconnect(hid);
+    b.t.setProbe(async () => { throw new Error("boom"); });
+    expect(await b.t.connect(hid)).toMatchObject({ state: "failed", reason: "helper_failed" });
+    expect(r.f.calls().some((c) => c.command === "echo piayn-ready")).toBe(true); // (the default probe ran for the rig's own host)
+  });
+
+  test("idle: a ready master without channels for the host's idle time exits (-O exit), the state is idle; a channel keeps it up", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.8\n" });
+    const b = rig({}, { f, idleMs: () => 150 });
+    const hid = await b.add("devbox");
+    await b.t.connect(hid);
+    const ch = await b.t.channels.open(hid, { command: "cat", kind: "long" });
+    await Bun.sleep(300);
+    expect(b.t.state(hid)!.state).toBe("ready");
+    ch.end();
+    await ch.exited;
+    await waitFor(() => b.t.state(hid)!.state === "idle", 5000, "the idle exit");
+    expect(f.calls().filter((c) => c.mode === "control").map((c) => c.op)).toContain("exit");
+    expect([existsSync(pidFile(b.run, hid)), b.logs.includes("[ssh devbox] idle: disconnected")]).toEqual([false, true]);
+  });
+
+  test("the switch off: every master stopped, every state off, a request ssh_off; on again: idle, and it connects", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.9\n" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox");
+    await b.t.connect(hid);
+    const pid = Number(readFileSync(pidFile(b.run, hid), "utf8").split(" ")[0]);
+    b.on.v = false;
+    await b.t.setEnabled(false);
+    expect(b.t.state(hid)!.state).toBe("off");
+    await waitFor(() => !procStat(pid), 5000, "the master's end");
+    expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_off");
+    b.on.v = true;
+    await b.t.setEnabled(true);
+    expect(b.t.state(hid)!.state).toBe("idle");
+    expect((await b.t.channels.open(hid, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
+  });
+});
+
+describe("failures (§5.5): classified from ssh's own words; failed ones back off, latched ones wait for the owner", () => {
+  test("dns / unreachable / timeout / closed: failed with a retryAt that doubles (fake clock); no new master before it", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.10\n" });
+    const b = rig({}, { f, clock: true });
+    const hid = await b.add("devbox");
+    for (const [kind, reason] of [["dns", "dns"], ["unreachable", "unreachable"], ["timeout", "timeout"], ["closed", "unreachable"]] as const) {
+      f.fail(kind);
+      const s = await b.t.connect(hid);
+      expect([kind, s.state, s.reason, s.retryAt! - s.since]).toEqual([kind, "failed", reason, backoffMs(1)]);
+      const masters = f.calls().filter((c) => c.mode === "master").length;
+      expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe(`ssh_${reason}`);
+      expect(f.calls().filter((c) => c.mode === "master").length).toBe(masters);
+      b.clock.now += backoffMs(1) + 1;
+      expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe(`ssh_${reason}`);
+      expect(f.calls().filter((c) => c.mode === "master").length).toBe(masters + 1); // tried again, failed again: 4 s now
+      expect(b.t.state(hid)!.retryAt! - b.t.state(hid)!.since).toBe(backoffMs(2));
+    }
+    expect([backoffMs(1), backoffMs(2), backoffMs(6), backoffMs(7), backoffMs(30)]).toEqual([2000, 4000, 60_000, 60_000, 60_000]);
+    expect(b.logs.some((l) => l.startsWith("[ssh devbox] failed: dns (ssh: Could not resolve hostname 192.0.2.10"))).toBe(true);
+  });
+
+  test("auth / unknown key / changed key / a bad config: latched (no retry until the owner acts: [test] clears it)", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.11\n" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox");
+    for (const [kind, reason] of [["auth", "auth_failed"], ["hostkey_unknown", "host_key_unknown"], ["hostkey_changed", "host_key_changed"], ["badconfig", "config_error"]] as const) {
+      f.fail(kind);
+      expect([kind, await b.t.connect(hid)]).toMatchObject([kind, { state: "latched", reason }]);
+      const masters = f.calls().filter((c) => c.mode === "master").length;
+      expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe(`ssh_${reason}`);
+      expect(f.calls().filter((c) => c.mode === "master").length).toBe(masters);
+    }
+    f.fail("");
+    expect((await b.t.connect(hid)).state).toBe("ready");
+  });
+
+  test("config_changed: the config says something else than the approved summary; the new hash approved, it connects", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.12\n" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox");
+    writeFileSync(f.config, readFileSync(f.config, "utf8") + "  User someone-else\n");
+    expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "config_changed" });
+    expect(f.calls().filter((c) => c.mode === "master").length).toBe(0);
+    const r2 = await b.t.resolve({ dest: "devbox" });
+    expect(r2.summary.user).toBe("someone-else");
+    await b.hosts.approve(hid, r2.hash);
+    b.t.edited(hid);
+    expect((await b.t.connect(hid)).state).toBe("ready");
+  });
+
+  test("the guard: a local project holding $PIAYN_HOME latches every host unsafe_project {project, what} before any -G; gone, the next request connects", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.13\nHost other\n  HostName 192.0.2.14\n" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox"), oid = await b.add("other");
+    await b.t.connect(oid);
+    const before = f.calls().length;
+    b.projects.push({ path: b.home, name: "Home" });
+    expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "unsafe_project" });
+    expect(b.t.state(oid)).toMatchObject({ state: "latched", reason: "unsafe_project" });
+    expect(f.calls().slice(before).filter((c) => c.mode === "resolve" || c.mode === "master")).toEqual([]);
+    try { await b.t.channels.open(hid, { command: "true", kind: "short" }); } catch (e: any) { expect([e.code, e.params]).toEqual(["ssh_unsafe_project", { project: "Home", what: "PIAYN_HOME" }]); }
+    expect(b.logs.some((l) => l.includes('project "Home" holds PIAYN_HOME'))).toBe(true);
+    b.projects.pop();
+    expect((await b.t.channels.open(hid, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
+    expect(await refusedCode(b.t.resolve({ dest: "devbox" }))).toBe("ok");
+  });
+
+  test("socket_path_long, remote_is_server (without the tests' self switch), client_missing, client_too_old", async () => {
+    const deep = rig({}, { home: join(tmp, "d".repeat(80), `deep-${TAG}`) });
+    const did = await deep.add("devbox");
+    expect(await deep.t.connect(did)).toMatchObject({ state: "latched", reason: "socket_path_long" });
+    const f = fakeSsh(tmp, { config: "Host self\n  HostName 127.0.0.1\nHost devbox\n  HostName 192.0.2.15\n" });
+    const env = { ...sshEnv(f) } as Record<string, string | undefined>;
+    delete env[SSH_ENV.self];
+    const me = rig({}, { f, env });
+    const sid = await me.add("self");
+    expect(await me.t.connect(sid)).toMatchObject({ state: "latched", reason: "remote_is_server" });
+    expect((await me.t.connect(await me.add("devbox"))).state).toBe("ready");
+    const missing = rig({}, { f, env: { ...sshEnv(f), [SSH_ENV.bin]: "/nonexistent/ssh" } });
+    expect(await missing.t.client()).toEqual({ ok: false, reason: "client_missing" });
+    expect(await refusedCode(missing.t.resolve({ dest: "devbox" }))).toBe("ssh_client_missing");
+    const old = rig({ version: "8.6p1" });
+    expect(await old.t.client()).toEqual({ ok: false, reason: "client_too_old", params: { version: "8.6", min: "8.7" } });
+  });
+
+  test("a ProxyJump chain rebuilt as ProxyCommands (every hop with the fixed options); a failing hop fails the master; more than 4 hops: config_error", async () => {
+    const f = fakeSsh(tmp, { config: "Host target\n  HostName 192.0.2.30\n  ProxyJump j1,j2\nHost j1\n  HostName 192.0.2.31\nHost j2\n  HostName 192.0.2.32\nHost far\n  ProxyJump a,b,c,d,e\n" });
+    const b = rig({}, { f });
+    const r1 = await b.t.resolve({ dest: "target" });
+    expect([r1.summary.proxyJump, r1.hops]).toEqual([["j1", "j2"], [{ dest: "j1" }, { dest: "j2" }]]);
+    const hid = (await b.hosts.add({ dest: "target" }, { approved: r1.hash, addedBy: "t" })).id;
+    expect((await b.t.connect(hid)).state).toBe("ready");
+    const m = f.calls().find((c) => c.mode === "master")!;
+    expect([m.argv.includes("ProxyJump=none"), m.argv.some((a) => a.startsWith("ProxyCommand=") && a.includes("-W '[%h]:%p' -- j2"))]).toEqual([true, true]);
+    const hops = f.calls().filter((c) => c.mode === "hop");
+    expect(hops.map((c) => [c.dest, c.forward])).toEqual([["j2", "[192.0.2.30]:22"], ["j1", "[192.0.2.32]:22"]]);
+    for (const h of hops) for (const o of ["BatchMode=yes", "StrictHostKeyChecking=yes", "ForwardAgent=no", "UpdateHostKeys=no", "ControlPath=none"]) expect([h.dest, o, h.argv.includes(o)]).toEqual([h.dest, o, true]);
+    expect((await b.t.channels.open(hid, { command: "echo through", kind: "short" }).then((c) => text(c.stdout)))).toBe("through\n");
+    await b.t.disconnect(hid);
+    f.fail("dns@192.0.2.31");
+    expect(await b.t.connect(hid)).toMatchObject({ state: "failed", reason: "dns" });
+    expect(await refusedCode(b.t.resolve({ dest: "far" }))).toBe("ssh_config_error");
+  });
+
+  test("startup reap: a master a previous run left (its pidfile) is killed, its files removed", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.40\n" });
+    const home = join(tmp, `reap-${TAG}`);
+    const run = join(home, SSH_PATHS.run);
+    mkdirSync(run, { recursive: true });
+    const sock = join(run, "hreapreapre.sock");
+    const p = Bun.spawn([f.bin, "-F", f.config, "-o", "SessionType=none", "-o", `ControlPath=${sock}`, "-M", "-o", "ControlMaster=yes", "--", "devbox"], { cwd: tmp, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    await waitFor(() => existsSync(sock), 5000, "the leftover master");
+    writeFileSync(join(run, "hreapreapre.pid"), `${p.pid} ${p.pid} ${procStat(p.pid)!.start}\n`);
+    writeFileSync(join(run, "hzzzzzzzzzz.pid"), `999999 999999 123\n`); // a pid not there: only its file goes
+    const b = rig({}, { f, home });
+    expect(await p.exited).not.toBe(0);
+    expect([existsSync(join(run, "hreapreapre.pid")), existsSync(join(run, "hzzzzzzzzzz.pid")), existsSync(sock)]).toEqual([false, false, false]);
+    expect(b.logs.some((l) => /startup reaped 1 leftover master/.test(l))).toBe(true);
+  });
+});
+
+describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => {
+  let hop: PrivateSshd, target: PrivateSshd, small: PrivateSshd;
+  beforeAll(async () => {
+    hop = await privateSshd(tmp);
+    target = await privateSshd(tmp, { via: hop });
+    small = await privateSshd(tmp, { maxSessions: 2 });
+  }, 30_000);
+  afterAll(async () => { for (const s of [hop, target, small]) await s?.stop(); });
+
+  test("a real master and channel (-F /dev/null, the dummy destination), through a ProxyJump chain rebuilt by piayn", async () => {
+    const b = rig({}, { env: sshEnv(target) });
+    const hid = await b.add(target.alias);
+    expect(b.t.state(hid)!.state).toBe("idle");
+    expect((await b.t.connect(hid)).state).toBe("ready");
+    expect(b.logs).toContain(`[ssh ${target.alias}] connected (through 1 hop)`);
+    const ch = await b.t.channels.open(hid, { command: 'cat; echo " $HOME"', kind: "short" });
+    await ch.write(enc("over the chain"));
+    ch.end();
+    expect([await text(ch.stdout), (await ch.exited).code]).toEqual([`over the chain ${target.home}\n`, 0]);
+    expect(hop.log()).toContain("Accepted publickey");
+    await b.t.disconnect(hid);
+    expect(b.t.state(hid)!.state).toBe("idle");
+  }, 30_000);
+
+  test("sshd's MaxSessions: a refused session lowers the limit (logged) and is tried once more", async () => {
+    const b = rig({}, { env: sshEnv(small) });
+    const hid = await b.add(small.alias);
+    await b.t.connect(hid);
+    const held = [await b.t.channels.open(hid, { command: "cat", kind: "short" }), await b.t.channels.open(hid, { command: "cat", kind: "short" })];
+    await Bun.sleep(200);
+    const third = await b.t.channels.open(hid, { command: "echo third", kind: "short" });
+    const [out, ex] = await Promise.all([text(third.stdout), third.exited]);
+    expect([out, ex.code, b.logs.filter((l) => l.includes("channel refused, limit now 7"))]).toEqual(["", 255, [`[ssh ${small.alias}] channel refused, limit now 7`]]);
+    expect(await text(third.stderr)).toMatch(/open failed|refused/);
+    for (const h of held) h.end();
+    expect(await text((await b.t.channels.open(hid, { command: "echo again", kind: "short" })).stdout)).toBe("again\n");
+  }, 30_000);
+});

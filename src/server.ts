@@ -60,6 +60,7 @@ import { registerSessionTagRoutes } from "./features/session-tags.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes } from "./features/shell.ts";
 import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
+import { registerSshRoutes } from "./features/ssh.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
 import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
@@ -1002,6 +1003,7 @@ export async function serve(opts: ServeOptions) {
   registerSubagentBoardRoutes({ route, json, log, agent }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
+  const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
   registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
@@ -1676,6 +1678,7 @@ export async function serve(opts: ServeOptions) {
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     sandboxes.stop();
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
+    await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
     proxy?.close();
     prices.close();
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
@@ -1781,7 +1784,7 @@ export async function serve(opts: ServeOptions) {
       }
       // The global routes (routeTable, registered above Bun.serve: src/features/{about,debug,providers,projects,settings,...}.ts).
       const global = findRoute(url.pathname);
-      if (global) return global({ req, url, smallJson });
+      if (global) return global({ req, url, smallJson, peer: ip });
       // ?archived=1: archived sessions only; anything else: active only. ?project=<id>: that project's only. Deleted
       // sessions are never listed. Every row carries projectId (the legacy project for sessions of the old default project; "" when
       // a session belongs to no project). busy: true while a session works, endedAt: when its last run ended (this

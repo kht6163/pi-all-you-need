@@ -45,7 +45,11 @@ export const ID_SUB = /^\d{1,15}$/;
  * the security preflight, the 413 / 415 / auth checks and the login / logout routes), so the order of the checks ahead
  * of a route is unchanged. Only what the handlers use: add a field when a first handler needs it.
  */
-export type RouteContext = { req: Request; url: URL; smallJson: SmallJson };
+export type RouteContext = {
+  req: Request; url: URL; smallJson: SmallJson;
+  /** The socket peer's address (logged by a route that changes what the server may reach: Stage 3.9c's SSH hosts). */
+  peer?: string;
+};
 /** Answers every request its paths get (its own 404 / 405 included); errors it throws are 500 (fetch's error()). */
 export type RouteHandler = (c: RouteContext) => Promise<Response>;
 /**

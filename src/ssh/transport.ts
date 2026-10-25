@@ -1,0 +1,418 @@
+/**
+ * The SSH transport (Stage 3.9c, D161, D162; the wiki's SSH remote projects design §5): one master per registered host,
+ * the host states, and the channels the remote helper client (3.9d) and the remote backends (3.9e) open. Made once by
+ * src/features/ssh.ts; what 3.9e builds on is the SshTransport object below.
+ *
+ * A request on a host (channels.open, the [test] button) goes through ensureReady:
+ * - the switch on (else ssh_off), the host there (no_such_host);
+ * - latched: the reason's refusal (unsafe_project is checked again first: the project list may have changed);
+ *   failed before its retryAt: the reason's refusal; connecting: waits for that start; ready: goes on;
+ * - else a start: the client (client_missing / client_too_old), the socket path (socket_path_long), the guard before
+ *   the config-reading -G (unsafe_project / config_error: every host is latched and every master stopped), the resolve
+ *   and its hash against the approved one (config_changed), the resolved name against this machine (remote_is_server;
+ *   the tests' self switch lets the fake and the private sshd through), the guard again, the master (src/ssh/master.ts)
+ *   with the rebuilt ProxyJump chain, its readiness (failed / latched by what its stderr says), then the probe (a hook:
+ *   3.9d / 3.9e give the helper's; by default a short channel's echo), then ready.
+ * A ready master without channels for idleMin minutes is stopped (idle). A master that ends on its own is failed
+ * (unreachable; retried after the backoff at the next request). The switch off stops every master (state off); the
+ * teardown too (close).
+ */
+import { chmodSync, mkdirSync } from "node:fs";
+import { userInfo } from "node:os";
+import { join } from "node:path";
+import { hopProxyCommand, masterArgs, type Target } from "./argv.ts";
+import { checkClient, setprivPath, type ClientState } from "./binary.ts";
+import { classify, stderrLine } from "./classify.ts";
+import { ChannelBudget, openChannel } from "./channels.ts";
+import { scanSshConfig } from "./config-scan.ts";
+import { reasonError, SshError } from "./errors.ts";
+import { createSshGuard, type GuardAnswer, type SshGuard } from "./guard.ts";
+import type { SshHosts } from "./hosts.ts";
+import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";
+import { isThisMachine, ResolveFailed, resolveTarget, type Resolved } from "./resolve.ts";
+import type { SshRunContext } from "./run.ts";
+import { HostStates, isFailedReason } from "./state.ts";
+import {
+  SSH_ENV, SSH_LIMITS, SSH_PATHS, SSH_REASONS, type SshChannel, type SshChannelRequest, type SshChannels, type SshEvent, type SshHost,
+  type SshHostStatus, type SshReason,
+} from "./types.ts";
+import type { GuardedProject } from "../github.ts";
+
+/** A channel request with what 3.9e knows about the turn: `interactive` — a person waits for it (the auth relay, 3.9c2). */
+export type SshOpenRequest = SshChannelRequest & { interactive?: boolean };
+/**
+ * The probe after a master is up (3.9d / 3.9e plug in the helper's: platform, runtime, install, env, reap). It opens
+ * channels with `open` (the host is not ready yet, so these skip ensureReady). Its answer: nothing (ready) or the reason
+ * the host gets (helper_failed, runtime_missing, os_unsupported …); a throw is helper_failed.
+ */
+export type SshProbe = (p: { hostId: string; host: SshHost; open: (req: SshChannelRequest) => Promise<SshChannel> }) => Promise<void | { reason: SshReason; params?: Record<string, unknown> }>;
+/** Frees a slot on a host by closing an idle fs helper (3.9e, HelperBudget.reclaim's shape): true when one went. */
+export type SshReclaim = (hostId: string) => Promise<boolean>;
+
+export type SshTransportOptions = {
+  /** $PIAYN_HOME */
+  home: string;
+  /** the piayn checkout the server runs from (the guard's app folder) */
+  appDir: string;
+  hosts: SshHosts;
+  /** the local projects (ProjectStore.list), read at each guard check */
+  projects: () => readonly GuardedProject[];
+  /** the switch */
+  enabled: () => boolean;
+  log: (line: string) => void;
+  /** the server's environment (the variables of SSH_ENV, SSH_AUTH_SOCK, the guard's folders); process.env by default */
+  env?: Record<string, string | undefined>;
+  now?: () => number;
+  /** tests: the master's readiness time (SSH_LIMITS.readyMs) and a host's idle time (its idleMin minutes) */
+  readyMs?: number;
+  idleMs?: (h: SshHost) => number;
+  /** tests: the wait for a channel slot (SSH_LIMITS.channelWaitMs) */
+  channelWaitMs?: number;
+  /** tests: setpriv's path, or null for none (default: /usr/bin/setpriv when there) */
+  setpriv?: string | null;
+};
+
+export type SshTransport = {
+  /** The channel interface of src/ssh/types.ts (3.9d's helper client); `interactive` on the request is optional. */
+  readonly channels: SshChannels;
+  /** A host's state (undefined: no such host). */
+  state(hostId: string): SshHostStatus | undefined;
+  /** Every listed host's state: the SSE `event: ssh` payload. */
+  event(): SshEvent;
+  /** Called on every state change; returns the unsubscribe. */
+  onState(cb: (s: SshHostStatus) => void): () => void;
+  host(id: string): SshHost | undefined;
+  readonly hosts: SshHosts;
+  /** [test] / a new host: clears the latch and the backoff, then starts (waits for the answer). */
+  connect(hostId: string, o?: { interactive?: boolean }): Promise<SshHostStatus>;
+  /** Stops a host's master (idle; a latch stays). */
+  disconnect(hostId: string): Promise<void>;
+  /** A removed host: its master stopped, its state gone. */
+  forget(hostId: string): Promise<void>;
+  /** A host's settings changed (an edit): its budget follows, a latch clears. */
+  edited(hostId: string): void;
+  /** The route's resolve (the client and guard first; no connection). */
+  resolve(t: Target): Promise<Resolved>;
+  /** The full guard now (the route's resolve and the scan go through it). */
+  guard(): GuardAnswer;
+  /** The switch changed. */
+  setEnabled(on: boolean): Promise<void>;
+  setProbe(p: SshProbe | undefined): void;
+  setReclaim(r: SshReclaim | undefined): void;
+  /** The client found at start (awaits its check). */
+  client(): Promise<ClientState>;
+  /** The run context (pinned ssh, cwd, env) once the client is usable; 3.9c2 / 3.9d's sftp. */
+  context(): Promise<SshRunContext | undefined>;
+  controlPath(hostId: string): string;
+  close(): Promise<void>;
+};
+
+type Conn = {
+  id: string;
+  master?: MasterProc;
+  starting?: Promise<void>;
+  /** bumped by a stop: a start that sees another generation gives up */
+  gen: number;
+  budget: ChannelBudget;
+  idle?: ReturnType<typeof setTimeout>;
+};
+
+export function createSshTransport(o: SshTransportOptions): SshTransport {
+  const env = o.env ?? process.env;
+  const now = o.now ?? Date.now;
+  const run = join(o.home, SSH_PATHS.run);
+  const knownHosts = join(o.home, SSH_PATHS.knownHosts);
+  const config = env[SSH_ENV.config] && env[SSH_ENV.config]!.startsWith("/") ? env[SSH_ENV.config] : undefined;
+  const allowSelf = env[SSH_ENV.self] === "allow";
+  const setpriv = o.setpriv === null ? undefined : (o.setpriv ?? setprivPath());
+  const u = userInfo();
+  const states = new HostStates(now);
+  const conns = new Map<string, Conn>();
+  let closed = false;
+  let probe: SshProbe | undefined;
+  let reclaim: SshReclaim | undefined;
+
+  // the run folder (700): every ssh's cwd, the sockets, the pidfiles; made before the client check runs ssh -V there
+  mkdirSync(run, { recursive: true, mode: 0o700 });
+  chmodSync(run, 0o700);
+  const reaped = reapMasters(run);
+  if (reaped.killed.length || reaped.removed) o.log(`ssh: startup reaped ${reaped.killed.length} leftover master(s), removed ${reaped.removed} file(s)`);
+  const clientP = checkClient({ from: env, cwd: run }).catch((): ClientState => ({ ok: false, reason: "client_missing" }));
+  const ctxOf = async (): Promise<SshRunContext | undefined> => { const c = await clientP; return c.ok ? { ssh: c.ssh, cwd: run, from: env } : undefined; };
+  void clientP.then((c) => {
+    if (!c.ok) o.log(`ssh: ${c.reason === "client_missing" ? "no ssh client found" : `the ssh client is too old (${c.params.version}, at least ${c.params.min})`}: every SSH host is ${c.reason}`);
+    if (c.ok && !setpriv) o.log(`ssh: ${"/usr/bin/setpriv"} is missing: a master is not killed with the server (the next start reaps it)`);
+  });
+  /** the client once checked (the guard's binary folders) */
+  let clientCache: ClientState | undefined;
+  void clientP.then((c) => { clientCache = c; });
+  const guard: SshGuard = createSshGuard({
+    home: o.home, appDir: o.appDir, projects: o.projects, env, userHome: u.homedir, user: u.username, config, uid: process.getuid?.(),
+    binaries: () => (clientCache?.ok ? [clientCache.ssh.path, clientCache.ssh.real, clientCache.sftp?.path, clientCache.sftp?.real] : []),
+  });
+
+  const nameOf = (id: string) => o.hosts.get(id)?.name ?? id;
+  const say = (id: string, text: string) => o.log(`[ssh ${nameOf(id)}] ${text}`);
+  const limitOf = (h: SshHost) => h.channels ?? SSH_LIMITS.channels.default;
+  const conn = (id: string): Conn => {
+    let c = conns.get(id);
+    if (!c) {
+      const h = o.hosts.get(id);
+      c = { id, gen: 0, budget: new ChannelBudget(h ? limitOf(h) : SSH_LIMITS.channels.default, (n) => counted(id, n)) };
+      conns.set(id, c);
+    }
+    return c;
+  };
+  const stateOf = (id: string) => states.get(id) ?? states.ensure(id, o.enabled() ? "idle" : "off");
+
+  // ---- idle -------------------------------------------------------------------------------------------------------
+  const idleMs = (id: string) => { const h = o.hosts.get(id); return h ? (o.idleMs?.(h) ?? (h.idleMin ?? SSH_LIMITS.idleMin.default) * 60_000) : 60_000; };
+  const counted = (id: string, n: number) => {
+    const c = conns.get(id);
+    if (!c) return;
+    if (c.idle) { clearTimeout(c.idle); c.idle = undefined; }
+    if (n === 0 && c.master && stateOf(id).state === "ready") armIdle(c);
+  };
+  const armIdle = (c: Conn) => {
+    if (c.idle) clearTimeout(c.idle);
+    c.idle = setTimeout(() => {
+      c.idle = undefined;
+      if (c.budget.count || !c.master || stateOf(c.id).state !== "ready") return;
+      say(c.id, "idle: disconnected");
+      void stop(c, "idle");
+    }, idleMs(c.id));
+  };
+
+  // ---- stop -------------------------------------------------------------------------------------------------------
+  /** Stops a host's master (if any); `then`: the state after (idle, off, or none to keep the current one). */
+  const stop = async (c: Conn, then: "idle" | "off" | "keep", e?: Error) => {
+    c.gen++;
+    if (c.idle) { clearTimeout(c.idle); c.idle = undefined; }
+    if (e) c.budget.failAll(e);
+    const m = c.master;
+    c.master = undefined;
+    const ctx = await ctxOf();
+    if (m && ctx) await stopMaster(ctx, m, { hostId: c.id, sock: socketPath(run, c.id), graceMs: closed ? 500 : 2_000 }).catch(() => killMaster(m));
+    else if (m) killMaster(m);
+    if (then !== "keep" && states.get(c.id)) {
+      const s = stateOf(c.id);
+      if (then === "off") states.set(c.id, "off");
+      else if (s.state === "ready" || s.state === "connecting" || s.state === "auth") states.set(c.id, "idle");
+    }
+  };
+
+  // ---- the guard's latch ------------------------------------------------------------------------------------------
+  const latchAll = (a: Exclude<GuardAnswer, { ok: true }>) => {
+    const params = a.reason === "unsafe_project" ? { ...a.params } : undefined;
+    if (a.reason === "unsafe_project") o.log(`ssh: not run while project "${a.params.project}" holds ${a.params.what} (remove that project; every SSH host waits)`);
+    else o.log(`ssh: the ssh config cannot be checked (${a.detail.slice(0, 300)}): every SSH host waits until it is fixed`);
+    for (const h of o.hosts.list()) {
+      const c = conn(h.id);
+      if (stateOf(h.id).state === "off") continue;
+      void stop(c, "keep");
+      states.set(h.id, "latched", a.reason, params);
+    }
+  };
+
+  // ---- a start ----------------------------------------------------------------------------------------------------
+  const fail = (id: string, reason: SshReason, params?: Record<string, unknown>, line?: string) => {
+    states.set(id, isFailedReason(reason) ? "failed" : "latched", reason, params);
+    say(id, `failed: ${reason}${line ? ` (${line})` : ""}`);
+  };
+  const start = async (c: Conn, opts: { interactive?: boolean }): Promise<void> => {
+    const gen = c.gen;
+    const id = c.id;
+    const h = o.hosts.get(id);
+    if (!h) return;
+    states.set(id, "connecting");
+    const gone = () => c.gen !== gen || closed;
+    const cl = await clientP;
+    if (gone()) return;
+    if (!cl.ok) return fail(id, cl.reason, cl.reason === "client_too_old" ? cl.params : undefined);
+    const ctx: SshRunContext = { ssh: cl.ssh, cwd: run, from: env };
+    const sock = socketPath(run, id);
+    if (!socketPathOk(sock) || !socketPathOk(knownHosts.replace(/\/[^/]*$/, "/x"))) return fail(id, "socket_path_long");
+    const g = guard.check();
+    if (!g.ok) { latchAll(g); return; }
+    const target: Target = { ...(config ? { config } : {}), dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) };
+    let r: Resolved;
+    try { r = await resolveTarget(ctx, target, { home: u.homedir, matchExec: false }); } catch (e) {
+      if (e instanceof ResolveFailed) return fail(id, e.reason, undefined, e.line);
+      return fail(id, "config_error", undefined, stderrLine(String((e as Error)?.message ?? e)));
+    }
+    if (gone()) return;
+    if (r.hash !== h.approved) return fail(id, "config_changed");
+    if (!allowSelf && isThisMachine(r.summary.hostname)) return fail(id, "remote_is_server");
+    const g2 = guard.check();
+    if (!g2.ok) { latchAll(g2); return; }
+    const files = [...r.knownHosts, knownHosts];
+    let argv: string[];
+    try {
+      const proxy = r.hops.length ? hopProxyCommand({ ssh: ctx.ssh.real, ...(config ? { config } : {}), knownHosts: files, hops: r.hops }) : undefined;
+      argv = masterArgs({ ...target, knownHosts: files, controlPath: sock, ...(proxy ? { proxy } : {}) });
+    } catch (e) { return fail(id, "config_error", undefined, stderrLine(String((e as Error).message))); }
+    let m: MasterProc;
+    try { m = spawnMaster(ctx, { hostId: id, argv, setpriv }); } catch (e) { return fail(id, "unreachable", undefined, stderrLine(String((e as Error).message))); }
+    c.master = m;
+    void m.exited.then(() => {
+      if (c.master !== m) return; // stopped by piayn, or a newer one
+      c.master = undefined;
+      c.budget.failAll(reasonError("unreachable"));
+      if (!m.stopping && stateOf(id).state === "ready") fail(id, "unreachable", undefined, stderrLine(m.stderr()) || "the master ended");
+    });
+    const w = await waitReady(ctx, m, sock, o.readyMs ?? SSH_LIMITS.readyMs, gone);
+    if (w === "cancelled") return;
+    if (w !== "ready") {
+      if (w === "timeout") killMaster(m);
+      await m.exited;
+      if (c.master === m) c.master = undefined;
+      if (gone()) return;
+      const err = m.stderr();
+      return fail(id, w === "timeout" ? "timeout" : classify(err), undefined, stderrLine(err) || (w === "timeout" ? "no answer in time" : "the master ended"));
+    }
+    // the probe: the helper's (3.9d / 3.9e), else a short channel's echo
+    const open = (req: SshChannelRequest) => openOn(c, req);
+    let answer: void | { reason: SshReason; params?: Record<string, unknown> };
+    try { answer = probe ? await probe({ hostId: id, host: h, open }) : await echoProbe(open); } catch (e) {
+      const r = e instanceof SshError ? e.code.slice(4) : "";
+      answer = { reason: (SSH_REASONS as readonly string[]).includes(r) ? (r as SshReason) : "helper_failed" };
+    }
+    if (gone()) return;
+    if (answer) {
+      await stop(c, "keep");
+      if (!closed && stateOf(id).state === "connecting") fail(id, answer.reason, answer.params);
+      return;
+    }
+    states.set(id, "ready");
+    say(id, `connected${r.hops.length ? ` (through ${r.hops.length} hop${r.hops.length > 1 ? "s" : ""})` : ""}`);
+    if (!c.budget.count) armIdle(c);
+  };
+  const echoProbe = async (open: (req: SshChannelRequest) => Promise<SshChannel>) => {
+    const ch = await open({ command: "echo piayn-ready", kind: "short" });
+    ch.end();
+    const t = setTimeout(() => ch.kill(), 10_000);
+    const [out, done] = await Promise.all([new Response(ch.stdout).text(), ch.exited]);
+    clearTimeout(t);
+    return done.code === 0 && out.split(/\r?\n/).includes("piayn-ready") ? undefined : { reason: "helper_failed" as SshReason };
+  };
+
+  /** A channel on a host whose master is up (no ready check: the probe uses it too). */
+  const openOn = async (c: Conn, req: SshChannelRequest): Promise<SshChannel> => {
+    const ctx = await ctxOf();
+    if (!ctx) throw reasonError("client_missing");
+    return openChannel({
+      ctx, sock: socketPath(run, c.id), setpriv, budget: c.budget, waitMs: o.channelWaitMs, reclaim: reclaim ? () => reclaim!(c.id) : undefined,
+      check: () => {
+        const a = guard.homeCheck();
+        if (!a.ok) { latchAll(a); throw reasonError(a.reason, a.reason === "unsafe_project" ? { ...a.params } : undefined); }
+      },
+      refused: (limit) => say(c.id, `channel refused, limit now ${limit}`),
+    }, req);
+  };
+
+  /** The host ready for a request (see the module comment); throws the refusal. */
+  const ensureReady = async (id: string, opts: { interactive?: boolean } = {}): Promise<Conn> => {
+    if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
+    if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
+    const c = conn(id);
+    for (let round = 0; round < 3; round++) {
+      const s = stateOf(id);
+      if (s.state === "off") states.set(id, "idle");
+      if (s.state === "latched" && s.reason === "unsafe_project") {
+        const g = guard.check();
+        if (g.ok) { say(id, "the unsafe project is gone: the host may connect again"); states.set(id, "idle"); }
+      }
+      const cur = stateOf(id);
+      if (cur.state === "latched") throw reasonError(cur.reason!, cur.params);
+      if (cur.state === "failed" && now() < (cur.retryAt ?? 0)) throw reasonError(cur.reason!, cur.params);
+      if (cur.state === "ready" && c.master && !c.master.done()) return c;
+      if (!c.starting) c.starting = start(c, opts).catch((e) => fail(id, "unreachable", undefined, stderrLine(String(e?.message ?? e)))).finally(() => { c.starting = undefined; });
+      await c.starting;
+      const after = stateOf(id);
+      if (after.state === "ready" && c.master) return c;
+      if (after.state === "latched" || after.state === "failed") throw reasonError(after.reason!, after.params);
+      if (after.state === "off") throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
+    }
+    throw reasonError("unreachable");
+  };
+
+  const channels: SshChannels = {
+    open: async (hostId, req) => {
+      const c = await ensureReady(hostId, { interactive: (req as SshOpenRequest).interactive });
+      return openOn(c, req);
+    },
+  };
+
+  const transport: SshTransport = {
+    channels,
+    state: (id) => {
+      if (!o.hosts.get(id)) return undefined;
+      stateOf(id);
+      return states.view(id);
+    },
+    event: () => { const ids = o.hosts.list().map((h) => h.id); for (const id of ids) stateOf(id); return states.event(ids); },
+    onState: (cb) => states.on(cb),
+    host: (id) => o.hosts.get(id),
+    hosts: o.hosts,
+    connect: async (id, opts = {}) => {
+      if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
+      if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
+      const s = stateOf(id);
+      if (s.state === "latched" || s.state === "failed" || s.state === "off") { states.resetFailures(id); states.set(id, "idle"); }
+      try { await ensureReady(id, opts); } catch (e) { if (!(e instanceof SshError)) throw e; }
+      return transport.state(id)!;
+    },
+    disconnect: async (id) => {
+      const c = conns.get(id);
+      if (!c) return;
+      if (c.master) say(id, "disconnected");
+      await stop(c, "idle", reasonError("unreachable"));
+    },
+    forget: async (id) => {
+      const c = conns.get(id);
+      if (c) await stop(c, "keep", new SshError("no_such_host", "the host was removed"));
+      conns.delete(id);
+      states.delete(id);
+    },
+    edited: (id) => {
+      const h = o.hosts.get(id);
+      const c = conns.get(id);
+      if (h && c) c.budget.setLimit(limitOf(h));
+      const s = states.get(id);
+      if (s?.state === "latched" && o.enabled()) { states.resetFailures(id); states.set(id, "idle"); }
+    },
+    resolve: async (t) => {
+      const cl = await clientP;
+      if (!cl.ok) throw reasonError(cl.reason, cl.reason === "client_too_old" ? cl.params : undefined);
+      const g = guard.check();
+      if (!g.ok) throw reasonError(g.reason, g.reason === "unsafe_project" ? { ...g.params } : undefined);
+      const scan = scanSshConfig({ file: config, home: u.homedir, user: u.username, env, cwd: run });
+      try {
+        return await resolveTarget({ ssh: cl.ssh, cwd: run, from: env }, { ...(config ? { config } : {}), ...t }, { home: u.homedir, matchExec: scan.matchExec });
+      } catch (e) {
+        if (e instanceof ResolveFailed) { o.log(`ssh: resolve failed (${e.reason}): ${e.line}`); throw reasonError(e.reason); }
+        throw e;
+      }
+    },
+    guard: () => guard.check(),
+    setEnabled: async (on) => {
+      const ids = o.hosts.list().map((h) => h.id);
+      if (!on) {
+        await Promise.all(ids.map((id) => stop(conn(id), "off", new SshError("ssh_off", "SSH was turned off"))));
+        for (const id of ids) states.set(id, "off");
+        return;
+      }
+      for (const id of ids) { states.resetFailures(id); states.set(id, "idle"); }
+    },
+    setProbe: (p) => { probe = p; },
+    setReclaim: (r) => { reclaim = r; },
+    client: () => clientP,
+    context: ctxOf,
+    controlPath: (id) => socketPath(run, id),
+    close: async () => {
+      closed = true;
+      await Promise.all([...conns.values()].map((c) => stop(c, "keep", new SshError("ssh_off", "the server is stopping"))));
+    },
+  };
+  return transport;
+}
