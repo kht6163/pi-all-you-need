@@ -42,6 +42,7 @@ import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes 
 import { registerAboutRoutes } from "./features/about.ts";
 import { archifyFolders } from "./features/archify.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
+import { registerContextUsageRoutes } from "./features/context-usage.ts";
 import { registerDebugRoutes } from "./features/debug.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
@@ -1667,6 +1668,7 @@ export async function serve(opts: ServeOptions) {
   registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners, paths: { root: paths.root, data: paths.data, run: paths.run } }); // push a session's branch to GitHub (Stage 3.5e, D116)
   registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
+  registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
   const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, registerState: sessionState.register, refreshState, refreshStateAll, stopRun }); // spend ledger (Stage 3.4g) and token limits (3.4i): /api/spend, /api/spend/settings, /api/sessions/:id/spend

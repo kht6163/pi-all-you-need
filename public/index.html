@@ -175,8 +175,8 @@
       <button id="goal-chip" class="pill goal-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-target"/></svg><span id="goal-chip-text" class="goal-chip-text"></span></button>
       <!-- the session's scheduled messages (Stage 2.5k): how many wait; opens their list (#ctx-dialog) -->
       <button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-clock"/></svg><span id="sched-chip-text" class="sched-chip-text"></span></button>
-      <!-- the usage meter is a button: a click offers a manual compaction (#ctx-dialog) -->
-      <button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></button>
+      <!-- the usage meter is a button: a click opens what fills the context (app.d/context-panel.js, Stage 3.9i) -->
+      <button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></button>
       <!-- the open session's Changes (Stage 2.5a): its count of changed files as a badge; opens #changes -->
       <button id="changes-btn" class="icon-btn changes-btn" type="button" aria-haspopup="dialog" data-i18n-title="changes.open" hidden><svg class="i"><use href="#i-file-diff"/></svg><span id="changes-count" class="changes-count" hidden></span></button>
       <span class="status-pill"><span id="status-dot" class="dot"></span><span id="status" class="hide-mobile"></span></span>

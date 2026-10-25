@@ -2319,7 +2319,7 @@ function renderMeter(usage) {
   $("meter-ctx").hidden = v.pct === null;
   if (v.pct !== null) { $("meter-fill").style.width = `${v.pct}%`; $("meter-pct").textContent = v.pctText; }
   m.dataset.level = v.level;
-  m.title = `${v.title}\n${t("meter.clickCompact")}`;
+  m.title = `${v.title}\n${t("meter.clickDetail")}`;
 }
 App.on("state", (state) => renderMeter(state.usage), 120);
 App.on("sessionOpen", () => { $("meter").hidden = true; }, 160); // until the new session's state arrives
@@ -6726,7 +6726,8 @@ App.on("sessionMenu", (menu) => menu.item({ act: "schedules", icon: "clock", lab
 $("sched-chip").onclick = () => { if (current) editSchedules(current); };
 
 // ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
-// instructions | compact | reset). Opened from the session ⋯ menu, the usage meter (compact) and the instructions chip.
+// instructions | compact | reset). Opened from the session ⋯ menu, the usage meter's context panel (app.d/context-panel.js,
+// Stage 3.9i) and the instructions chip.
 // #ctx-dialog is a modal like #confirm with a text field: Esc / the backdrop / Cancel close it, Tab stays inside, the
 // form's submit runs o.submit(text, checked), which returns an error text function to show (the dialog stays open) or
 // nothing. o.option {label, hint?, checked}: a checkbox under the text (its state is submit's `checked`).
@@ -6929,7 +6930,6 @@ async function runReset(id, text) {
   catch (err) { return cxFailed(err); }
   notice(() => t("ctx.resetDone"), "info");
 }
-$("meter").onclick = () => { if (current) compactDialog(current); };
 $("instr-chip").onclick = () => { if (current) editInstructions(current); };
 
 // ---- the confirmation of a destructive action (#confirm): a modal over everything (#app inert behind it, like the

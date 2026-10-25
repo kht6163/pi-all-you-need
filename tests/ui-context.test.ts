@@ -25,7 +25,7 @@ describe("the session's context in the UI", () => {
     expect(missingFrom(acts, ["-", "instructions", "compact", "reset", "-", "delete"])).toEqual([]);
     expect(menuEntry(app, "sessionMenu", "compact")).toContain('icon: "shrink", label: "menu.compact"');
     expect(html).toContain('<symbol id="i-shrink"');
-    expect(html).toMatch(/<button id="meter" class="meter" type="button" aria-haspopup="dialog" hidden>/);
+    expect(html).toMatch(/<button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden>/);
     for (const id of ["meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(html).toContain(`id="${id}"`);
     expect(html).toMatch(/<button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden>/);
     const d = html.slice(html.indexOf('<div id="ctx-dialog"'));
@@ -39,9 +39,10 @@ describe("the session's context in the UI", () => {
     expect(css).toContain(".cx-panel{");
   });
 
-  test("app.js: menu clicks, meter and chip open the dialogs; the dialog traps focus, closes on Esc / login, re-renders on a language switch", () => {
+  test("app.js: menu clicks, the meter's panel (Stage 3.9i) and chip open the dialogs; the dialog traps focus, closes on Esc / login, re-renders on a language switch", () => {
     for (const [act, run] of [["instructions", "editInstructions(s.id)"], ["compact", "compactDialog(s.id)"], ["reset", "resetDialog(s.id)"]]) expect(menuEntry(app, "sessionMenu", act!)).toContain(`run: (s) => ${run} })`);
-    expect(app).toContain('$("meter").onclick = () => { if (current) compactDialog(current); };');
+    // (Stage 3.9i: the meter opens the context panel, app.d/context-panel.js, whose buttons open these dialogs)
+    expect(app).toContain('$("meter").onclick = () => { if (current) openCtxPanel(current); };');
     expect(app).toContain('$("instr-chip").onclick = () => { if (current) editInstructions(current); };');
     const open = fnBody(app, "openCtxDialog");
     for (const s of ["closeCtxDialog();\n  App.closeOverlays(\"open:ctx-dialog\");", '$("app").inert = true', '$("cx-text").focus()']) expect(open).toContain(s);
@@ -114,7 +115,7 @@ describe("the session's context in the UI", () => {
       expect(UI.requestErrorText("model_unavailable", "")).toBe(I18N.t("err.model_unavailable"));
     });
     const L = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(L.ko).filter((k) => /^(ctx\.|menu\.(instructions|compact|reset)$|pill\.instructions$|status\.compacting$|note\.reset_handoff$|meter\.clickCompact$|err\.(text_too_long|bad_text|compacting|instructions_masked)$)/.test(k));
+    const keys = Object.keys(L.ko).filter((k) => /^(ctx\.|menu\.(instructions|compact|reset)$|pill\.instructions$|status\.compacting$|note\.reset_handoff$|meter\.clickDetail$|err\.(text_too_long|bad_text|compacting|instructions_masked)$)/.test(k));
     expect(keys.length).toBeGreaterThanOrEqual(43); // (43 as of Stage 3.0k; a later ctx.* key is checked by the loop below too)
     for (const k of keys) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { title: "T", count: 1, max: 2, error: "E" })));
