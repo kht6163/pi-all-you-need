@@ -32,7 +32,7 @@
  * Logs name hosts and peers, never ssh's output beyond its first masked line (src/ssh/classify.ts stderrLine).
  * Nothing here imports src/server.ts or src/agent.ts.
  */
-import { resolve as resolvePath, join } from "node:path";
+import { join } from "node:path";
 import { userInfo } from "node:os";
 import { maskDeep } from "../mask.ts";
 import type { Backends } from "../backend.ts";
@@ -41,6 +41,7 @@ import { destOk } from "../ssh/argv.ts";
 import { configAliases, readAliasesFile } from "../ssh/config-scan.ts";
 import { SshError } from "../ssh/errors.ts";
 import { SshHosts, type StoredHost } from "../ssh/hosts.ts";
+import { remoteHelperBundle } from "../ssh/helper-client.ts";
 import { createSshRemote, type SshRemote } from "../ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../ssh/transport.ts";
 import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ssh/types.ts";
@@ -73,19 +74,20 @@ export type SshRouteDeps = {
 };
 export type SshFeature = { transport: SshTransport; hosts: SshHosts; remote: SshRemote; close: () => Promise<void> };
 
-/** The piayn checkout this server runs from (the guard's app folder: the remote helper bundle's source). */
-const APP_DIR = resolvePath(import.meta.dir, "..", "..");
-
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 
 export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   const { route, json, log, extensions } = d;
   const env = d.env ?? process.env;
+  // (Stage 3.9j, D172) the remote helper bundle, built now from the sources the server started with and pinned, whatever
+  // the switch: the SSH guard no longer refuses a project at the piayn checkout (piayn developed in piayn), since what a
+  // host runs cannot change before a restart
+  remoteHelperBundle().catch((e) => log(`ssh: cannot bundle the remote helper (SSH installs fail until a restart): ${e instanceof Error ? e.message : String(e)}`));
   const enabled = () => extensions.isEnabled(SSH_EXTENSION);
   const hosts = new SshHosts({ file: join(d.home, SSH_PATHS.hosts), log: (l) => log(l) });
   hosts.load();
   const transport = createSshTransport({
-    home: d.home, appDir: APP_DIR, hosts, enabled, env, log: (l) => log(l),
+    home: d.home, hosts, enabled, env, log: (l) => log(l),
     // the guard's projects: the local ones only (a remote project's path is not this machine's, §5.6)
     projects: () => d.projects.list().map((p) => ({ path: p.path, name: p.name })),
     ...d.transport,

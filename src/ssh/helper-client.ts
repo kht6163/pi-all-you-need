@@ -61,11 +61,13 @@ export async function buildRemoteHelper(test = false): Promise<HelperBundle> {
 let pinned: Promise<HelperBundle> | undefined;
 /**
  * The server's bundle: built on the first call and pinned for the life of the process (every later call answers the
- * same bytes and hash, whatever happens to the sources meanwhile). The SSH feature calls it when it starts.
+ * same bytes and hash, whatever happens to the sources meanwhile). The SSH feature calls it when the server starts
+ * (src/features/ssh.ts, Stage 3.9j, D172), so the bytes are the sources' at the start: a project at the piayn checkout
+ * cannot change what a host runs before a restart. A failed build is not tried again (a later try would read the
+ * sources as they are then): every install fails with it until the server restarts.
  */
 export function remoteHelperBundle(): Promise<HelperBundle> {
   pinned ??= buildRemoteHelper(false);
-  pinned.catch(() => { pinned = undefined; }); // a failed build is tried again
   return pinned;
 }
 

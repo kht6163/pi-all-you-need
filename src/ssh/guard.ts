@@ -8,9 +8,13 @@
  * The machinery is src/github.ts's (sensitiveHostPaths' folders: $PIAYN_HOME, XDG_RUNTIME_DIR, D-Bus, tmux; every
  * match by unsafeProjects, the 3.7x rule that a latch is decided from all of them; projectInside), with the SSH list:
  * the static config scan's folders (src/ssh/config-scan.ts), the agent socket's folder, the ssh and sftp binaries'
- * folders (and their targets'), the piayn app folder (the remote helper bundle's source, review S13), and the SSH data
- * and run folders (a project inside data/ssh or data/run/ssh is refused too). A config the scan cannot check is a
+ * folders (and their targets'), and the SSH data and run folders (a project inside data/ssh or data/run/ssh is refused too). A config the scan cannot check is a
  * config_error. Local projects only (ProjectStore.list(): a remote project's path is not this machine's).
+ *
+ * Not the piayn app folder (Stage 3.9j, D172; it was, review S13): the remote helper bundle that goes to a host is built
+ * from it once when the server starts (src/features/ssh.ts, helper-client.ts remoteHelperBundle pins it), so a project
+ * at the checkout (piayn developed in piayn) changes no byte a host runs before the owner restarts the server — the
+ * same as for every other source file of the server.
  *
  * Channels and -O read no config: before them only $PIAYN_HOME is checked again (homeCheck: the control sockets).
  * Nothing is cached: the project list, the links and the config are read at each check.
@@ -23,8 +27,6 @@ import { SSH_PATHS } from "./types.ts";
 export type SshGuardOptions = {
   /** $PIAYN_HOME */
   home: string;
-  /** the piayn checkout the server runs from */
-  appDir: string;
   /** the local projects, read at each check (ProjectStore.list) */
   projects: () => readonly GuardedProject[];
   /** the server's environment (the agent socket, XDG_RUNTIME_DIR, D-Bus, tmux, ${VAR} of the config) */
@@ -58,7 +60,7 @@ export function createSshGuard(o: SshGuardOptions): SshGuard {
   const own: HostPath[] = [{ path: data, what: "piayn's SSH folder" }, { path: run, what: "piayn's SSH run folder" }];
   const folders = () => {
     const scan = scanSshConfig({ file: o.config, home: o.userHome, user: o.user, env: o.env, cwd: run });
-    const extra: HostPath[] = [...scan.folders, { path: o.appDir, what: "the piayn app folder" }, ...own];
+    const extra: HostPath[] = [...scan.folders, ...own];
     const sock = o.env.SSH_AUTH_SOCK;
     if (sock && sock.startsWith("/")) extra.push({ path: join(sock, ".."), what: "the ssh agent socket's folder" });
     for (const b of o.binaries()) if (b && b.startsWith("/")) extra.push({ path: join(b, ".."), what: "the ssh client's folder" });

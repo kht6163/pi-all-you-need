@@ -123,7 +123,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   type Entry = { hostId: string; root: string; pool: SandboxFs; flavor: "posix" | "win32" };
   const pools = new Map<string, Entry>();
   let bundleP: Promise<HelperBundle> | undefined;
-  const bundle = () => (bundleP ??= remoteHelperBundle().catch((e) => { bundleP = undefined; throw e; }));
+  const bundle = () => (bundleP ??= remoteHelperBundle());
   const nameOf = (hostId: string) => o.hosts.get(hostId)?.name ?? hostId;
 
   // ---- the probe on a master that just came up (§5.3, §6.2): platform -> install -> env -> reap -------------------

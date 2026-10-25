@@ -44,7 +44,7 @@ function rig(target: SshTarget, o: { authMs?: number } = {}) {
   hosts.load();
   const logs: string[] = [];
   const events: SshAuthEvent[] = [];
-  const t = createSshTransport({ home, appDir: join(tmp, "app"), hosts, projects: () => [], enabled: () => true, log: (l) => logs.push(l), env: sshEnv(target), ...o });
+  const t = createSshTransport({ home, hosts, projects: () => [], enabled: () => true, log: (l) => logs.push(l), env: sshEnv(target), ...o });
   t.onAuth((e) => events.push(e));
   rigs.push(t);
   const add = async (dest: string) => { const r = await t.resolve({ dest }); return (await hosts.add({ dest }, { approved: r.hash, addedBy: "t" })).id; };

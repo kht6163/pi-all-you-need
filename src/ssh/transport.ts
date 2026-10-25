@@ -66,8 +66,6 @@ export type SshPublicKey = { type: string; sha256: string; file: string; line: s
 export type SshTransportOptions = {
   /** $PIAYN_HOME */
   home: string;
-  /** the piayn checkout the server runs from (the guard's app folder) */
-  appDir: string;
   hosts: SshHosts;
   /** the local projects (ProjectStore.list), read at each guard check */
   projects: () => readonly GuardedProject[];
@@ -213,7 +211,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   let clientCache: ClientState | undefined;
   void clientP.then((c) => { clientCache = c; });
   const guard: SshGuard = createSshGuard({
-    home: o.home, appDir: o.appDir, projects: o.projects, env, userHome: u.homedir, user: u.username, config, uid: process.getuid?.(),
+    home: o.home, projects: o.projects, env, userHome: u.homedir, user: u.username, config, uid: process.getuid?.(),
     binaries: () => (clientCache?.ok ? [clientCache.ssh.path, clientCache.ssh.real, clientCache.sftp?.path, clientCache.sftp?.real] : []),
   });
 

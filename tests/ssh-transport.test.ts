@@ -51,7 +51,7 @@ function rig(fo: FakeSshOptions = {}, o: Partial<SshTransportOptions> & { clock?
   const projects: { path: string; name: string }[] = [];
   const on = { v: true };
   const t = createSshTransport({
-    home, appDir: join(tmp, "app"), hosts, projects: () => projects, enabled: () => on.v, log: (l) => logs.push(l), env: o.env ?? sshEnv(f),
+    home, hosts, projects: () => projects, enabled: () => on.v, log: (l) => logs.push(l), env: o.env ?? sshEnv(f),
     readyMs: 10_000, ...(o.clock ? { now: () => clock.now } : {}), ...o,
   });
   rigs.push(t);
