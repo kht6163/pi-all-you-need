@@ -6,6 +6,7 @@ import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, m
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { calculateCost, createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { TITLE_PROMPT } from "./titles.ts";
@@ -568,6 +569,8 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //   "STUB_INSTRUCTIONS" -> "instructions=<the system prompt's instructions section, or (none)>" (per-session instructions)
 //   "STUB_PLAN"        -> "plan=<the plan_mode section in effect, or (none)>" (plan mode, plan.ts PLANNING)
 //   "STUB_SECTION:<key>" -> "<key>=<the tagged section <key> in effect, or (none)>" (like STUB_PLAN, for any section)
+//   "STUB_SYSTEM"      -> "system=<sha256 of the whole system prompt in effect, 16 hex>" (Stage 3.8r: two sessions of a
+//                         project share it, the provider's prompt-cache prefix)
 //   "STUB_BIG:<text>"  -> "big <n>" (n = the message's length): a large message with a short answer (compaction tests)
 //   a compaction's summarization request (pi-durable's summarizer system prompt) -> "stub summary: focus=<the
 //   "Additional focus" of a manual compaction, or none>"
@@ -675,6 +678,10 @@ function stubReply(context: any, options?: any) {
       else { const f = /<plan_mode>\n([\s\S]*?)\n<\/plan_mode>/.exec(textOfMsg(m)); if (f) plan = f[1]; }
     }
     return fauxAssistantMessage(`plan=${plan ?? "(none)"}`);
+  }
+  if (input.trim() === "STUB_SYSTEM") { // the system prompt as a provider without mid-conversation system messages gets it
+    const text = `${String(context.systemPrompt ?? "")}\n${getCurrentSystemPrompt(all as any)}`;
+    return fauxAssistantMessage(`system=${new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, 16)}`);
   }
   const sec = /^STUB_SECTION:([a-z_]{1,40})$/.exec(input.trim());
   if (sec) { // any tagged section in effect, as STUB_PLAN: the last patch wins (null: it was removed)

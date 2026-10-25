@@ -244,7 +244,7 @@ export type AgentOptions = {
   commands?: CommandSources;
   /**
    * The session's Archify folder in the project at `root`, made (Stage 3.8p, src/features/archify.ts ensure), for the
-   * archify_output section while the archify switch is on; undefined: no section. Absent (tests): none.
+   * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
    */
   archifyFolder?: (conversationId: string, root: string) => Promise<string | undefined>;
   /**
@@ -427,18 +427,6 @@ export async function openAgent(opts: AgentOptions) {
         opts.log(`skills for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
         return undefined;
       }
-    },
-  });
-  // Where Archify keeps this session's artifacts (Stage 3.8p, D156: <root>/.piayn/archify/<id>, removed with the
-  // session; src/features/archify.ts), while the built-in skill is offered (src/archify.ts switch). The vendored
-  // SKILL.md names this section.
-  prompt.register("archify_output", {
-    order: 78,
-    render: async (input: any) => {
-      const root = input?.env?.piaynRoot;
-      if (!opts.archifyFolder || typeof root !== "string" || !ext.isEnabled(ARCHIFY_ID, String(input?.conversationId))) return undefined;
-      const dir = await opts.archifyFolder(String(input?.conversationId), root).catch(() => undefined);
-      return dir ? `${dir}\nThis session's Archify folder (made for you; deleted with the session): run Archify's commands from it (cd there first) and keep every Archify artifact in it, unless the user names another place.` : undefined;
     },
   });
   // the folder the tools actually run in (the env built for this request: the session's project), not the stored

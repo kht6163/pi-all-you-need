@@ -1,7 +1,8 @@
-// The archify tool (Stage 3.8q, D157, src/archify-tool.ts): offered while the archify switch is on; a call runs Archify's
-// finalize in the session's Archify folder through the project sandbox and its item carries the card's outcome
-// (status, type, artifact, gates); a failing candidate comes back as an error with its receipt; bad arguments are refused
-// before anything runs; archifyCall keeps only what the card may show. Stub server, real sandbox (and Chrome when present).
+// The archify tool (Stage 3.8q, D157; Stage 3.8r, D158; src/archify-tool.ts): offered while the archify switch is on; a
+// call writes the candidate it is given to <name>/candidate.json in the session's Archify folder and runs Archify's
+// finalize there through the project sandbox, its item carrying the card's outcome (status, type, artifact, gates); a
+// failing candidate comes back as an error naming the file to edit, and the same name without a candidate finalizes the
+// edited file; bad arguments are refused before anything runs or is written; archifyCall keeps only what the card may show. Stub server, real sandbox (and Chrome when present).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,34 +48,49 @@ describe("the archify tool over HTTP", () => {
     expect(await tools()).toContain("archify");
   }, 30000);
 
-  test(`a good candidate: finalize passes in the session's folder; the item's archify holds the card${CHROME ? " (browser check included)" : ""}`, async () => {
-    mkdirSync(join(folder, "workflow-demo"), { recursive: true }); // (the folder exists: the tools call above showed the section)
-    writeFileSync(join(folder, "workflow-demo", "candidate.json"), readFileSync(EXAMPLE));
-    const t = await call({ type: "workflow", candidate: "workflow-demo/candidate.json", output: "workflow-demo/demo.html" });
+  test(`a candidate passed in the call: written to <name>/candidate.json, finalize passes, the item's archify holds the card${CHROME ? " (browser check included)" : ""}`, async () => {
+    const t = await call({ type: "workflow", name: "workflow-demo-20261025-120000", candidate: readFileSync(EXAMPLE, "utf8") });
     expect(t.status).toBe("done");
-    const artifact = join(folder, "workflow-demo", "demo.html");
+    const dir = join(folder, "workflow-demo-20261025-120000"), artifact = join(dir, "workflow-demo-20261025-120000.html");
     expect(t.archify).toEqual({ status: "pass", type: "workflow", artifact, gates: { validate: "pass", deliver: "pass", check: "pass", "browser-check": CHROME ? "pass" : "skipped" }, diagnostics: 0 });
-    expect(t.output).toStartWith(`finalize workflow: pass (validate pass, deliver pass, check pass, browser-check ${CHROME ? "pass" : "skipped"}). Artifact: ${artifact}.`);
+    expect(t.output).toStartWith(`finalize workflow: pass (validate pass, deliver pass, check pass, browser-check ${CHROME ? "pass" : "skipped"}). Candidate: ${join(dir, "candidate.json")}. Artifact: ${artifact}.`);
     expect(t.output).toContain("Receipt:\n{");
+    expect(readFileSync(join(dir, "candidate.json"), "utf8")).toBe(readFileSync(EXAMPLE, "utf8"));
     expect(readFileSync(artifact, "utf8")).toContain("<html");
   }, 130000);
 
-  test("a broken candidate: an error with the failed gate and its receipt; bad arguments: refused before running", async () => {
-    writeFileSync(join(folder, "bad.json"), '{"meta":{}}');
-    const t = await call({ type: "workflow", candidate: "bad.json", output: "bad.html" });
+  test("a broken candidate: an error naming the file to edit; edited, the same name without a candidate passes; candidatePath", async () => {
+    const t = await call({ type: "workflow", name: "fix-me", candidate: '{"meta":{}}' });
     expect(t.status).toBe("error");
-    expect(t.archify?.status).not.toBe("pass");
     expect(t.archify?.gates?.validate).not.toBe("pass");
-    expect(t.output).toContain("Repair the candidate and call again.");
+    expect(t.output).toContain(`Candidate: ${join(folder, "fix-me", "candidate.json")}.`);
+    expect(t.output).toContain('Repair: edit the candidate file and call again with name "fix-me"');
+    writeFileSync(join(folder, "fix-me", "candidate.json"), readFileSync(EXAMPLE)); // (the model's edit)
+    const again = await call({ type: "workflow", name: "fix-me" });
+    expect([again.status, again.archify?.status, again.archify?.artifact]).toEqual(["done", "pass", join(folder, "fix-me", "fix-me.html")]);
+    mkdirSync(join(P, "docs"), { recursive: true });
+    writeFileSync(join(P, "docs", "flow.json"), readFileSync(EXAMPLE));
+    const other = await call({ type: "workflow", name: "from-docs", candidatePath: join(P, "docs", "flow.json") });
+    expect([other.status, other.archify?.artifact]).toEqual(["done", join(folder, "from-docs", "from-docs.html")]);
+  }, 200000);
+
+  test("bad arguments: refused before anything runs or is written", async () => {
     for (const [args, want] of [
-      [{ type: "pie", candidate: "a.json", output: "a.html" }, ""], // (the harness's schema check refuses it first)
-      [{ type: "workflow", candidate: "--help", output: "a.html" }, "Not run: candidate and output"],
-      [{ type: "workflow", candidate: "a.json", output: "a.html", repoRoot: "-x" }, "Not run: repoRoot is a path"],
+      [{ type: "pie", name: "a" }, ""], // (the harness's schema check refuses it first)
+      [{ type: "workflow", name: "../up", candidate: "{}" }, "Not run: name is a folder name"],
+      [{ type: "workflow", name: "Upper", candidate: "{}" }, "Not run: name is a folder name"],
+      [{ type: "workflow", name: "a", candidate: "   " }, "Not run: candidate is the candidate's text"],
+      [{ type: "workflow", name: "a", candidate: "{}", candidatePath: "x.json" }, "Not run: pass candidate or candidatePath, not both."],
+      [{ type: "workflow", name: "a", candidatePath: "--help" }, "Not run: candidatePath is a path"],
+      [{ type: "workflow", name: "a", candidate: "{}", repoRoot: "-x" }, "Not run: repoRoot is a path"],
+      [{ type: "workflow", name: "a", candidate: "{}", outDir: "../x" }, "Not run: outDir is a folder name"],
     ] as const) {
       const r = await call(args);
       expect([r.status, String(r.output).slice(0, want.length)]).toEqual(["error", want]);
       if (!want) expect(String(r.output)).toContain("Valid");
       expect(r.archify).toBeUndefined();
     }
+    expect(existsSync(join(folder, "a"))).toBe(false);
+    expect(existsSync(join(folder, "..", "up"))).toBe(false);
   }, 130000);
 });

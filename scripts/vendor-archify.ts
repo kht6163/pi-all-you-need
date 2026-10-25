@@ -10,7 +10,7 @@
 //  - no update awareness: piayn pins the version (the sandbox sets ARCHIFY_UPDATE_CHECK_DISABLED=1), so the section, the
 //    sentences that point at it and references/update-awareness.md go;
 //  - the explainer opt-in line goes to the project's AGENTS.md (piayn's context file), not another agent's rules file;
-//  - artifacts go to the session's Archify folder (Stage 3.8p: the archify_output prompt section), not .archify/.
+//  - artifacts go to the session's Archify folder through the archify tool (Stage 3.8p, 3.8r), not .archify/.
 // Every patch must match (an upstream change that moves the text fails here, to be adapted by hand), and PIAYN.md
 // records the source commit and these changes. Run it again to take a newer upstream version.
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -61,17 +61,18 @@ patch("SKILL.md", " Keep the required update notice under Update awareness.", ""
 rmSync(join(dst, "references", "update-awareness.md"));
 for (const f of mdFiles(dst)) if (/update-awareness\.md|Update awareness/.test(readFileSync(join(dst, f), "utf8"))) throw new Error(`${f} still points at update awareness`);
 
-// 4b. Where artifacts go (Stage 3.8p, D156): the session's Archify folder (src/features/archify.ts), named by the
-// archify_output prompt section and deleted with the session, not .archify/ in the project.
+// 4b. Where artifacts go (Stage 3.8p, D156; Stage 3.8r, D158): the archify tool keeps them in the session's Archify
+// folder (src/features/archify.ts, deleted with the session), whose path is in no prompt section (D158): the model names
+// each request (`name`) and passes the candidate; without the tool, a folder under .piayn/archify/manual/ (kept).
 patch("SKILL.md",
   "Run commands from your working directory. Unless the user names another location, give each new artifact request its own folder `.archify/<type>-<slug>-<YYYYMMDD-HHMMSS>/` there",
-  "Run commands from this session's Archify folder: the absolute path in the system prompt's `archify_output` section (`cd` there first; piayn made it, and deletes it with the session). Unless the user names another location, give each new artifact request its own folder `<type>-<slug>-<YYYYMMDD-HHMMSS>/` there");
+  "In piayn, the `archify` tool keeps every artifact in this session's Archify folder, which piayn deletes with the session: give each new artifact request its own `name` (`<type>-<slug>-<YYYYMMDD-HHMMSS>`, lower case) and pass the complete candidate; the tool writes it to `<name>/candidate.json` (`candidate.archify.md` for an explainer), delivers `<name>/<name>.html` and answers both absolute paths. Only when the tool is not offered, run the commands below from the project root and, unless the user names another location, give each new artifact request its own folder `.piayn/archify/manual/<type>-<slug>-<YYYYMMDD-HHMMSS>/`");
 
 // 4c. finalize through piayn's `archify` tool (Stage 3.8q, D157: src/archify-tool.ts; the card shows the outcome and a
 // preview), the bash command as its fallback.
 patch("SKILL.md",
   "4. Once the complete first candidate is written, run `finalize` directly.",
-  "4. Once the complete first candidate is written, run `finalize` directly. In piayn, call the `archify` tool (type, candidate, output, quality, and repoRoot / outDir when the commands below pass `--repo-root` / `--out-dir`): it runs this command in the session's Archify folder and shows the user the result with a preview; use the bash command only when the tool is not offered.");
+  "4. Once the complete first candidate is written, run `finalize` directly. In piayn, call the `archify` tool instead (type, name, the complete candidate as `candidate`, quality, and repoRoot / outDir when the commands below pass `--repo-root` / `--out-dir`): it runs this command in the session's Archify folder and shows the user the result with a preview. For a repair, edit the candidate file the tool named and call it again with the same type and name and no candidate. Use the bash command only when the tool is not offered.");
 
 // 4. The explainer opt-in line: piayn's context file.
 patch("SKILL.md",
@@ -93,7 +94,7 @@ Settings > Extensions > Archify). Changes from upstream:
   \`ARCHIFY_UPDATE_CHECK_DISABLED=1\`: the version is piayn's);
 - the explainer opt-in line goes to the project's AGENTS.md;
 - finalize runs through piayn's \`archify\` tool (the bash command is its fallback);
-- artifacts go to the session's Archify folder (the \`archify_output\` prompt section: \`<root>/.piayn/archify/<session>\`,
-  deleted with the session) instead of \`.archify/\` in the working directory.
+- artifacts go to the session's Archify folder (\`<root>/.piayn/archify/<session>\`, deleted with the session) through the
+  \`archify\` tool, or \`.piayn/archify/manual/\` without it, instead of \`.archify/\` in the working directory.
 `);
 console.log(`vendor/archify: Archify ${version} (${commit.slice(0, 12)}), ${commands} commands rewritten`);

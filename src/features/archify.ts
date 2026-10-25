@@ -3,11 +3,13 @@
  * (src/archify.ts, the built-in skill) keeps each session's diagrams in <project root>/.piayn/archify/<session id>/, and
  * the folder goes when the session is deleted, so no orphan files are left.
  *
- *  - `ensure(conversationId, root)` (agent.ts AgentOptions.archifyFolder, the archify_output prompt section) makes the
- *    folder in the project's sandbox (mkdir; never on the host: the agent may have made a link of .piayn) together with
- *    .piayn/archify/.gitignore holding "*" (git status lists none of it, in a repository with or without .piayn
- *    excluded), and answers its path; once per session and root (a folder removed by hand is made again only after a
- *    restart, or by Archify itself: its commands make their output folders). undefined when the root is no project's.
+ *  - `ensure(conversationId, root)` (agent.ts AgentOptions.archifyFolder, used by the archify tool, src/archify-tool.ts:
+ *    Stage 3.8r, D158 — the tool alone knows the path; no prompt section names it, so the system prompt stays the same
+ *    for every session of a project) makes the folder in the project's sandbox (mkdir; never on the host: the agent
+ *    may have made a link of .piayn) together with .piayn/archify/.gitignore holding "*" (git status lists none of it,
+ *    in a repository with or without .piayn excluded), and answers its path; once per session and root (a folder
+ *    removed by hand is made again only after a restart, or by the tool's own writes). undefined when the root is no
+ *    project's.
  *  - a deleted session's folder is removed in every project that has one (`rm -rf` in that project's sandbox: a link
  *    planted inside points nowhere outside it); archiving keeps it. The session's uploads are kept on purpose (agent.ts):
  *    those are the user's files, these are Archify's working copies.
