@@ -300,8 +300,38 @@ const FS_HELPER_READY_MS = 10_000;
 /** A binary reader that is never closed gives its helper back after this long (the helper is killed). */
 const FS_READER_IDLE_MS = 60_000; // an open binary reader unused this long is reclaimed
 
-type Helper = { proc: ReturnType<typeof Bun.spawn>; ready: Promise<void>; cb?: (r: any) => void; dead: boolean; leased: boolean; budgeted?: boolean };
-export type PoolOptions = { max?: number; maxIdle?: number; readyMs?: number; readerMs?: number; budget?: HelperBudget };
+/**
+ * A running helper as the pool drives it (Stage 3.9b1): a Bun subprocess (the local bwrap helper) or anything with the
+ * same four parts (the SSH remote helper's channel, 3.9e). stdin takes one JSON line per request; stdout answers lines.
+ */
+export type HelperProc = {
+  readonly pid?: number;
+  readonly stdin: { write(s: string): unknown; flush?(): unknown; end?(): unknown };
+  readonly stdout: ReadableStream<Uint8Array>;
+  readonly exited: Promise<number | null>;
+  kill(signal?: number | NodeJS.Signals): void;
+};
+/** Starts one helper. It may wait (an SSH channel waits for its host and a slot): the ready timer starts after it resolves. */
+export type HelperSpawn = () => Promise<HelperProc>;
+/** A helper that could not start for a reason of its own (e.g. ssh_busy): call() answers with this code instead of "unknown". */
+export class HelperStartError extends Error {
+  constructor(readonly code: string, message: string) { super(message); }
+}
+
+type Helper = { proc: HelperProc; ready: Promise<void>; cb?: (r: any) => void; pending?: number; dead: boolean; leased: boolean; budgeted?: boolean; ping?: ReturnType<typeof setInterval> };
+/**
+ * spawn: how a helper starts (default: the bwrap helper over helperJs and layout). The rest is for a helper the pool
+ * cannot trust like its own sandboxed one (the SSH remote helper, 3.9e; off by default, the local protocol is unchanged):
+ * - strict: an answer's id must be the pending request's (a late or extra line kills the helper instead of answering
+ *   the next request), and `check(m, r)` must accept the answer's shape;
+ * - lineMax: a longer stdout line kills the helper (the client's own cap, whatever the helper promised);
+ * - pingMs: a {"m":"ping"} line this often on every live helper (the remote helper exits after a while without input).
+ * A helper that says {"ready": false, "reason"} fails its start at once, in every mode.
+ */
+export type PoolOptions = {
+  max?: number; maxIdle?: number; readyMs?: number; readerMs?: number; budget?: HelperBudget;
+  spawn?: HelperSpawn; strict?: boolean; check?: (m: string, r: any) => boolean; lineMax?: number; pingMs?: number;
+};
 
 /**
  * One cap on file helpers across every project's pool (ProjectSandboxes): a pool starts a helper only when both its own
@@ -408,15 +438,26 @@ export class SandboxFs {
   private readyMs: number;
   readonly readerMs: number;
   private budget: HelperBudget | undefined;
+  private startHelper: HelperSpawn;
+  private strict: boolean;
+  private check: ((m: string, r: any) => boolean) | undefined;
+  private lineMax: number;
+  private pingMs: number;
   restarts = 0;
   /** Last acquire (ms); ProjectSandboxes stops pools unused for a while. */
   lastUsed = Date.now();
-  constructor(private helperJs: string, private layout: SandboxLayout, readonly log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS, pool: PoolOptions = {}) {
+  /** helperJs / layout: the local bwrap helper (unused when pool.spawn is given). */
+  constructor(private helperJs: string, private layout: SandboxLayout | undefined, readonly log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS, pool: PoolOptions = {}) {
     this.max = pool.max ?? FS_HELPER_MAX;
     this.maxIdle = pool.maxIdle ?? FS_HELPER_MAX_IDLE;
     this.readyMs = pool.readyMs ?? FS_HELPER_READY_MS;
     this.readerMs = pool.readerMs ?? FS_READER_IDLE_MS;
     this.budget = pool.budget;
+    this.startHelper = pool.spawn ?? (async () => this.spawnBwrap());
+    this.strict = pool.strict ?? false;
+    this.check = pool.check;
+    this.lineMax = pool.lineMax ?? Infinity;
+    this.pingMs = pool.pingMs ?? 0;
     this.budget?.pools.add(this);
   }
   /** Helpers serving a call or leased to a reader (not idle). */
@@ -440,7 +481,7 @@ export class SandboxFs {
   /** Helpers alive plus slots reserved for helpers being started (never above `max`). */
   get slots() { return this.all.size + this.reserved; }
   /** Process ids of the live helpers' outer processes (tests). */
-  get helperPids() { return [...this.all].map((h) => h.proc.pid); }
+  get helperPids() { return [...this.all].map((h) => h.proc.pid).filter((p): p is number => typeof p === "number"); }
 
   /** Internal (ReaderLease). Kills a helper; abnormal deaths count once toward the backoff. */
   _kill(h: Helper, why: string, abnormal = true) {
@@ -449,6 +490,7 @@ export class SandboxFs {
     this.all.delete(h);
     this.idle = this.idle.filter((x) => x !== h);
     if (abnormal) { this.log(`fs helper killed: ${why}`); this.restarts++; this.recentFailures.push(Date.now()); }
+    clearInterval(h.ping);
     const cb = h.cb; h.cb = undefined;
     cb?.({ ok: false, error: { code: "unknown", message: `file helper restarted (${why})` } });
     try { h.proc.kill(9); } catch {}
@@ -456,14 +498,22 @@ export class SandboxFs {
     if (h.budgeted) { h.budgeted = false; this.budget?.give(); }
   }
 
-  private spawn(): Helper {
+  /** The local helper: bun in a bwrap sandbox that binds only this project's root (no network). */
+  private spawnBwrap(): HelperProc {
+    if (!this.layout) throw new Error("file helper: no sandbox layout");
     const args = bwrapArgs({ ...this.layout, net: "off" }, { ...toolEnv(this.layout.workspace), HOME: "/tmp" },
       ["--ro-bind", this.helperJs, "/run/piayn/fs-helper.js"]);
-    const proc = Bun.spawn(["/usr/bin/env", "-i", bwrapPath(), ...args, process.execPath, "/run/piayn/fs-helper.js", this.layout.workspace], {
+    return Bun.spawn(["/usr/bin/env", "-i", bwrapPath(), ...args, process.execPath, "/run/piayn/fs-helper.js", this.layout.workspace], {
       stdin: "pipe", stdout: "pipe", stderr: "ignore",
-    });
+    }) as unknown as HelperProc;
+  }
+
+  /** Starts a helper (the spawn may wait: an SSH channel); its ready timer starts once the process is there. */
+  private async spawn(): Promise<Helper> {
+    const proc = await this.startHelper();
     let resolveReady!: () => void;
-    const readyP = new Promise<void>((r) => (resolveReady = r));
+    let rejectReady!: (e: Error) => void;
+    const readyP = new Promise<void>((r, j) => { resolveReady = r; rejectReady = j; });
     const h: Helper = { proc, ready: readyP, dead: false, leased: false };
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
     h.ready = Promise.race([
@@ -473,21 +523,33 @@ export class SandboxFs {
     ]).finally(() => clearTimeout(readyTimer));
     h.ready.catch(() => {});
     this.all.add(h);
+    if (this.pingMs > 0) {
+      h.ping = setInterval(() => { try { proc.stdin.write(`${JSON.stringify({ m: "ping" })}\n`); proc.stdin.flush?.(); } catch {} }, this.pingMs);
+      (h.ping as any).unref?.();
+    }
     (async () => {
       const dec = new TextDecoder();
       let buf = "";
-      for await (const chunk of proc.stdout as ReadableStream<Uint8Array>) {
+      for await (const chunk of proc.stdout) {
         buf += dec.decode(chunk, { stream: true });
         let i: number;
         while ((i = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, i);
           buf = buf.slice(i + 1);
+          if (line.length > this.lineMax) { this._kill(h, "response line too long"); return; }
           let msg: any;
           try { msg = JSON.parse(line); } catch { this._kill(h, "unparsable response"); return; }
-          if (msg?.ready) { resolveReady(); continue; }
-          const cb = h.cb; h.cb = undefined;
+          if (msg?.ready === true) { resolveReady(); continue; }
+          if (msg?.ready === false) {
+            const reason = typeof msg.reason === "string" && /^[a-z_]{1,40}$/.test(msg.reason) ? msg.reason : "helper_failed";
+            rejectReady(new HelperStartError(reason, `file helper refused to start (${reason})`));
+            continue;
+          }
+          if (this.strict && (h.pending === undefined || msg?.id !== h.pending)) { this._kill(h, "unexpected response id"); return; }
+          const cb = h.cb; h.cb = undefined; h.pending = undefined;
           cb?.(msg?.r);
         }
+        if (buf.length > this.lineMax) { this._kill(h, "response line too long"); return; }
       }
     })().catch(() => this._kill(h, "stdout error"));
     proc.exited.then((code) => { if (!h.dead) this._kill(h, `exited (${code})`); });
@@ -515,7 +577,9 @@ export class SandboxFs {
             });
           }
           if (this.stopped) throw new Error("file helper stopped");
-          n = this.spawn();
+          n = await this.spawn();
+          // stopped while the spawn waited: drop it (its budget slot goes back in the finally, as for a failed spawn)
+          if (this.stopped) { this._kill(n, "stop", false); n = undefined; throw new Error("file helper stopped"); }
           if (b) n.budgeted = true;
         } finally {
           this.reserved--;
@@ -537,8 +601,12 @@ export class SandboxFs {
     else this._kill(h, "surplus", false);
   }
 
-  /** Internal. One request on one helper with the per-call deadline; on timeout the helper is killed. */
-  _send(h: Helper, m: string, a: unknown[]): Promise<any> {
+  /**
+   * Internal. One request on one helper with the per-call deadline; on timeout the helper is killed. `c`: the call's
+   * cwd candidates (the remote helper's confinement, §6.4; absent from the line when not given, as the local helper has
+   * always been sent).
+   */
+  _send(h: Helper, m: string, a: unknown[], c?: readonly string[]): Promise<any> {
     const id = this.next++;
     const enc = (v: unknown) => (v instanceof Uint8Array ? { __b64: Buffer.from(v).toString("base64") } : v);
     return new Promise((res) => {
@@ -548,35 +616,44 @@ export class SandboxFs {
         res({ ok: false, error: { code: "timeout", message: `file operation ${m} timed out after ${this.timeoutMs / 1000}s` } });
         this._kill(h, `${m} timed out`);
       }, this.timeoutMs);
-      h.cb = (r) => { clearTimeout(timer); res(r); };
+      h.pending = id;
+      h.cb = (r) => {
+        clearTimeout(timer);
+        if (this.check && !this.check(m, r)) {
+          res({ ok: false, error: { code: "unknown", message: `file helper answered ${m} in a wrong shape` } });
+          this._kill(h, `${m}: wrong answer shape`);
+          return;
+        }
+        res(r);
+      };
       try {
-        (h.proc.stdin as any).write(`${JSON.stringify({ id, m, a: a.map(enc) })}\n`);
-        (h.proc.stdin as any).flush?.();
+        h.proc.stdin.write(`${JSON.stringify(c === undefined ? { id, m, a: a.map(enc) } : { id, m, a: a.map(enc), c })}\n`);
+        h.proc.stdin.flush?.();
       } catch {
         this._kill(h, "stdin closed");
       }
     });
   }
 
-  async call(m: string, a: unknown[]): Promise<any> {
+  async call(m: string, a: unknown[], c?: readonly string[]): Promise<any> {
     if (m.startsWith("r.") || m === "openBinaryReader") return { ok: false, error: { code: "invalid", message: `${m}: use openReader()` } };
     let h: Helper;
     try { h = await this.acquire(); } catch (e: any) {
-      return { ok: false, error: { code: "unknown", message: String(e?.message ?? e) } };
+      return { ok: false, error: { code: startCode(e), message: String(e?.message ?? e) } };
     }
-    const r = await this._send(h, m, a);
+    const r = await this._send(h, m, a, c);
     this._release(h);
     return r;
   }
 
   /** Open a binary reader on a helper it owns exclusively until close(); errors give the helper back at once. */
-  async openReader(path: string, options: unknown): Promise<{ ok: true; lease: ReaderLease } | { ok: false; error: any }> {
+  async openReader(path: string, options: unknown, c?: readonly string[]): Promise<{ ok: true; lease: ReaderLease } | { ok: false; error: any }> {
     let h: Helper;
     try { h = await this.acquire(); } catch (e: any) {
-      return { ok: false, error: { code: "unknown", message: String(e?.message ?? e) } };
+      return { ok: false, error: { code: startCode(e), message: String(e?.message ?? e) } };
     }
     h.leased = true;
-    const r = await this._send(h, "openBinaryReader", [path, options ?? null]);
+    const r = await this._send(h, "openBinaryReader", [path, options ?? null], c);
     if (!r?.ok) { h.leased = false; this._release(h); return { ok: false, error: r?.error }; }
     return { ok: true, lease: new ReaderLease(this, h, r.value.handle) };
   }
@@ -590,6 +667,9 @@ export class SandboxFs {
     this.budget?.notify();
   }
 }
+
+/** The code of a helper that could not be acquired: its own (HelperStartError), else "unknown" (as always). */
+const startCode = (e: unknown) => (e instanceof HelperStartError ? e.code : "unknown");
 
 const decodeValue = (v: any): any => {
   if (v && typeof v === "object") {
