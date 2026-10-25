@@ -6110,6 +6110,16 @@ function fileViewBody(v) {
     img.onerror = () => img.replaceWith(el("p", "fv-note", t("viewer.badImage")));
     return [img];
   }
+  // an HTML file (Stage 3.8o: an Archify diagram): a sandboxed frame of the html route (an opaque origin, no network;
+  // view.ts HTML_PREVIEW_HEADERS) until "Source"; also when too large to show as text
+  if (v.preview && !fv.source) {
+    const frame = el("iframe", "fv-frame");
+    frame.setAttribute("sandbox", "allow-scripts allow-downloads");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.title = v.display;
+    frame.src = viewUrl(fv.sid, v.path, "html");
+    return [frame];
+  }
   if (v.kind === "binary") return [el("p", "fv-note", t("viewer.binary", { size: formatBytes(v.size) }))];
   if (v.kind === "too_large") return [el("p", "fv-note", t("viewer.tooLarge", { size: formatBytes(v.size) }))];
   const text = String(v.text ?? "");
@@ -6133,8 +6143,9 @@ function renderFileViewer() {
   $("fv-title").textContent = v ? v.display : fv.path;
   $("fv-title").title = v ? v.path : fv.path;
   $("fv-up").hidden = !v || (v.kind === "dir" && !v.parent);
-  const md = !!v && v.kind === "text" && isMarkdown(v.lang) && !!v.text;
+  const md = !!v && ((v.kind === "text" && isMarkdown(v.lang) && !!v.text) || !!v.preview);
   $("fv-mode").hidden = !md;
+  $("fv-body").classList.toggle("framed", !!v && !!v.preview && !fv.source);
   if (md) $("fv-mode").textContent = t(fv.source ? "viewer.rendered" : "viewer.source");
   $("fv-copy").hidden = !v;
   $("fv-meta").textContent = fv.error ? "" : !v ? t("viewer.loading") : v.kind === "dir" ? t("viewer.items", { count: v.size }) : formatBytes(v.size);

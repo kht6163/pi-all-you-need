@@ -29,7 +29,7 @@ import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, 
 import { exportFileName } from "./export.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
-import { rawImage, viewFile, ViewError } from "./view.ts";
+import { HTML_PREVIEW_HEADERS, rawHtml, rawImage, viewFile, ViewError } from "./view.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
@@ -1044,10 +1044,12 @@ export async function serve(opts: ServeOptions) {
   // The file viewer (Stage 2.4a, src/view.ts): GET /view?path= -> a FileView of the session's file or folder (a
   // relative path from the session's folder, its worktree if any; confined to the project root by realpath; text
   // display-masked); GET /raw?path= -> an image's bytes (sniffed png/jpeg/gif/webp, never SVG), which an <img> loads:
-  // like an upload's thumbnail, a request another site starts (Sec-Fetch-Site) is refused.
-  sessionRoute(["view", "raw"], {}, async ({ req, url, conv, id, verb, gone }) => {
+  // like an upload's thumbnail, a request another site starts (Sec-Fetch-Site) is refused. GET /html?path= (Stage
+  // 3.8o) -> an .html/.htm file's display-masked text for the viewer's preview <iframe>, as a sandboxed document with
+  // an opaque origin and no network (view.ts HTML_PREVIEW_HEADERS); same-site only, like /raw.
+  sessionRoute(["view", "raw", "html"], {}, async ({ req, url, conv, id, verb, gone }) => {
     if (req.method !== "GET") return;
-    if (verb === "raw") {
+    if (verb === "raw" || verb === "html") {
       const sfs = req.headers.get("sec-fetch-site");
       if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
     }
@@ -1056,6 +1058,11 @@ export async function serve(opts: ServeOptions) {
       const target = { fs: sandboxes.get(p).fs, root: p.path, cwd: await sessionFolder(agent, conv, p.path) };
       const path = url.searchParams.get("path") ?? "";
       if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
+      if (verb === "html") {
+        const page = await rawHtml(target, path);
+        if (page === undefined) return json(404, { error: "no such page", code: "no_such_file" });
+        return new Response(page, { status: 200, headers: HTML_PREVIEW_HEADERS });
+      }
       const img = await rawImage(target, path, (l) => log(`session ${id}: ${l}`));
       if (!img) return json(404, { error: "no such image", code: "no_such_file" });
       return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });

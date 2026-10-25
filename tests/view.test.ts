@@ -1,6 +1,7 @@
 // The file viewer over HTTP (Stage 2.4a, src/view.ts): GET /api/sessions/:id/view?path= (kinds text / image / dir /
 // binary / too_large, masking, confinement to the project root by realpath: "..", absolute paths, symlinks out, "~"),
-// GET /api/sessions/:id/raw?path= (sniffed images only, never SVG; cross-site refused; known secrets refused), and a
+// GET /api/sessions/:id/raw?path= (sniffed images only, never SVG; cross-site refused; known secrets refused), GET /html
+// (Stage 3.8o: an HTML file as a sandboxed document; the preview flag), and a
 // worktree session resolving relative paths in its worktree. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port)
 // with a temp PIAYN_HOME and HOME; reads go through the real sandbox file helper. Run:
 //   bun test tests/view.test.ts
@@ -127,6 +128,39 @@ describe("GET /view and /raw", () => {
     expect((await raw("pic.png", { "sec-fetch-site": "cross-site" })).status).toBe(403);
     expect((await raw("pic.png", { "sec-fetch-site": "same-origin" })).status).toBe(200);
     expect(s.log()).toContain("viewer image refused: contains a known secret");
+  });
+
+  test("html (Stage 3.8o): an .html/.htm file's masked text as a sandboxed, network-less document; preview flag in /view; others refused", async () => {
+    // made here, after the folder listings above are checked
+    mkdirSync(join(P, "web"), { recursive: true });
+    writeFileSync(join(P, "web", "page.html"), `<!doctype html><p>key=${SECRET}</p><script>1</script>`);
+    writeFileSync(join(P, "web", "old.HTM"), "<p>old</p>");
+    writeFileSync(join(P, "web", "big.html"), `<p>${"x".repeat(512 * 1024)}</p>`);
+    writeFileSync(join(P, "web", "bin.html"), Buffer.from([60, 0, 1, 2]));
+    writeFileSync(join(P, "web", "note.txt"), "<p>not html</p>");
+    const html = (path: string, headers: Record<string, string> = {}) => fetch(`${s.base}/api/sessions/${sid}/html?path=${encodeURIComponent(path)}`, { headers });
+    const r = await html("web/page.html");
+    expect(r.status).toBe(200);
+    expect(await r.text()).toBe("<!doctype html><p>key=[REDACTED]</p><script>1</script>");
+    const csp = r.headers.get("content-security-policy") ?? "";
+    expect(csp).toStartWith("sandbox allow-scripts allow-downloads; default-src 'none';");
+    for (const d of ["connect-src 'none'", "frame-ancestors 'self'", "form-action 'none'", "base-uri 'none'"]) expect(csp).toContain(d);
+    expect(csp).not.toContain("allow-same-origin");
+    expect([r.headers.get("content-type"), r.headers.get("x-content-type-options"), r.headers.get("x-frame-options"), r.headers.get("cache-control")])
+      .toEqual(["text/html; charset=utf-8", "nosniff", null, "private, no-store"]);
+    expect((await html("web/old.HTM")).status).toBe(200);
+    const big = await html("web/big.html"); // over the text view's cap, under the raw cap
+    expect([big.status, (await big.text()).length]).toEqual([200, 512 * 1024 + 7]);
+    for (const p of ["web/bin.html", "web/note.txt", "web", "web/nope.html", "pic.png"]) expect([p, (await html(p)).status]).toEqual([p, 404]);
+    expect((await html("link-out")).status).toBe(403);
+    expect((await html("web/page.html", { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await html("web/page.html", { "sec-fetch-site": "none" })).status).toBe(200);
+    // /view: the preview flag on HTML files (text or too large to show), not on others
+    expect((await view("web/page.html")).j).toMatchObject({ kind: "text", lang: "html", preview: true });
+    expect((await view("web/big.html")).j).toMatchObject({ kind: "too_large", preview: true });
+    expect((await view("web/old.HTM")).j).toMatchObject({ lang: "htm", preview: true });
+    expect((await view("web/bin.html")).j.preview).toBeUndefined();
+    expect((await view("web/note.txt")).j.preview).toBeUndefined();
     expect(s.log()).not.toContain(SECRET);
   });
 

@@ -1,6 +1,7 @@
 // The file viewer (Stage 2.4a; adapted from pi-pocket (MIT) src/server/files.ts viewFile): what a session's file or
 // folder looks like in the browser. GET /api/sessions/:id/view?path= answers with one FileView, GET
-// /api/sessions/:id/raw?path= serves an image's bytes (png/jpeg/gif/webp only, sniffed; never SVG).
+// /api/sessions/:id/raw?path= serves an image's bytes (png/jpeg/gif/webp only, sniffed; never SVG), GET
+// /api/sessions/:id/html?path= an HTML file for the viewer's sandboxed preview (Stage 3.8o, HTML_PREVIEW_HEADERS).
 // A relative path resolves against the session's folder (its worktree when it has one, Stage 2.3b, else the project
 // root); every path, relative or absolute, is confined to the PROJECT ROOT by realpath (symlinks followed), the same
 // check the file tools make (workspaceConfiner). The reads themselves go through the project's sandbox file helper
@@ -22,6 +23,22 @@ export const VIEW_ENTRIES = 1000;
 export const VIEW_PATH_MAX = 4096;
 /** Images served by the raw route: the helper's whole-file read cap (fs-helper MAX_FILE_BYTES). */
 export const RAW_MAX_BYTES = UPLOAD_MAX_BYTES;
+/** Pages the html route serves for the viewer's preview (Stage 3.8o: an Archify diagram is about 0.8 MB), up to RAW_MAX_BYTES. */
+export const HTML_EXTS = new Set(["html", "htm"]);
+/**
+ * The html route's headers (Stage 3.8o, D155): the page runs as a sandboxed document with an opaque origin (CSP
+ * sandbox without allow-same-origin: no cookies, storage or same-origin reads of the app), scripts and downloads only
+ * (no popups, forms or top navigation), nothing fetched from anywhere (connect-src and every other source 'none';
+ * inline and data:/blob: only), framed only by the app itself.
+ */
+export const HTML_PREVIEW_HEADERS = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "private, no-store",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "cross-origin-resource-policy": "same-origin",
+  "content-security-policy": "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+};
 
 /**
  * `path`: the absolute path as the sandbox sees it (the project root's own path + the part inside it), which the viewer
@@ -29,11 +46,12 @@ export const RAW_MAX_BYTES = UPLOAD_MAX_BYTES;
  * `display`: relative to the session's folder ("." for it; "../.." up from a worktree to the root's files), as the
  * agent's tools name it.
  * `lang`: the file's extension (lower case, "" without one): the browser picks the highlighter.
+ * `preview`: an HTML file the html route serves (HTML_EXTS, at most RAW_MAX_BYTES; Stage 3.8o), also when too large to show as text.
  */
 export type FileEntry = { name: string; dir: boolean; link: boolean; masked?: true };
 export type FileView =
-  | { kind: "text"; path: string; display: string; size: number; lang: string; text: string }
-  | { kind: "image" | "binary" | "too_large"; path: string; display: string; size: number; lang: string }
+  | { kind: "text"; path: string; display: string; size: number; lang: string; text: string; preview?: true }
+  | { kind: "image" | "binary" | "too_large"; path: string; display: string; size: number; lang: string; preview?: true }
   | { kind: "dir"; path: string; display: string; size: number; lang: string; entries: FileEntry[]; truncated: boolean; parent: string | null };
 
 export class ViewError extends Error {
@@ -90,13 +108,29 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
   if (st.kind !== "file") return { ...base, kind: "binary" };
   // an image by its name; the raw route sniffs the bytes on every request (a .png that is not one shows as broken)
   if (IMAGE_EXTS.has(base.lang)) return { ...base, kind: st.size > RAW_MAX_BYTES ? "too_large" : "image" };
-  if (st.size > VIEW_BYTES) return { ...base, kind: "too_large" };
+  const preview = HTML_EXTS.has(base.lang) && st.size <= RAW_MAX_BYTES ? { preview: true as const } : {};
+  if (st.size > VIEW_BYTES) return { ...base, ...preview, kind: "too_large" };
   const r = await o.fs.call("readBinaryFile", [real]); // the helper refuses FIFOs and devices (checked on its descriptor)
   const bytes = r?.ok ? b64Bytes(r.value) : undefined;
   if (!bytes) throw new ViewError(404, "no_such_file", "cannot read the file");
-  if (bytes.length > VIEW_BYTES) return { ...base, size: bytes.length, kind: "too_large" }; // grew since fileInfo
+  if (bytes.length > VIEW_BYTES) return { ...base, ...preview, size: bytes.length, kind: "too_large" }; // grew since fileInfo
   if (!isText(bytes)) return { ...base, size: bytes.length, kind: "binary" };
-  return { ...base, size: bytes.length, kind: "text", text: maskAll(new TextDecoder().decode(bytes)) };
+  return { ...base, ...preview, size: bytes.length, kind: "text", text: maskAll(new TextDecoder().decode(bytes)) };
+}
+
+/**
+ * An HTML file's text for the html route (Stage 3.8o): an .html / .htm regular file of at most RAW_MAX_BYTES that is
+ * text, display-masked like the viewer's text (served with HTML_PREVIEW_HEADERS); undefined for anything else.
+ */
+export async function rawHtml(o: ViewTarget, path: unknown): Promise<string | undefined> {
+  const { real } = await locate(o, path);
+  if (!HTML_EXTS.has(extOf(real))) return undefined;
+  const st = await info(o, real);
+  if (!st || st.kind !== "file" || st.size > RAW_MAX_BYTES) return undefined;
+  const r = await o.fs.call("readBinaryFile", [real]);
+  const bytes = r?.ok ? b64Bytes(r.value) : undefined;
+  if (!bytes || bytes.length > RAW_MAX_BYTES || !isText(bytes)) return undefined;
+  return maskAll(new TextDecoder().decode(bytes));
 }
 
 /** An image's bytes for the raw route: png/jpeg/gif/webp by their magic number, never SVG; no known secret inside. */

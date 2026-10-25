@@ -40,6 +40,7 @@ describe("file paths and the viewer (lib.js)", () => {
     expect([UI.isMarkdown("md"), UI.isMarkdown("mdx"), UI.isMarkdown("txt")]).toEqual([true, true, false]);
     expect(UI.viewUrl("7", "src/a b&c.ts")).toBe("/api/sessions/7/view?path=src%2Fa%20b%26c.ts");
     expect(UI.viewUrl("7", "/p/x.png", true)).toBe("/api/sessions/7/raw?path=%2Fp%2Fx.png");
+    expect(UI.viewUrl("7", "/p/d.html", "html")).toBe("/api/sessions/7/html?path=%2Fp%2Fd.html"); // Stage 3.8o preview frame
   });
   test("highlightFile: a viewed file past a chat block's caps is highlighted; past the viewer's budget, its first lines", () => {
     const line = "const a = 1; // c\n";

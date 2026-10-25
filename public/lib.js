@@ -900,11 +900,13 @@
           const end = parenAt = ahead(parenAt, ")", close + 2);
           const raw = end > 0 ? text.slice(close + 2, end).trim().replace(/\s+"[^"]*"$/, "") : "";
           const href = end > 0 ? safeHref(raw.replace(/^<|>$/g, "")) : undefined;
+          // [title](/abs/page.html) (Stage 3.8o; Archify answers so): a local path opens the viewer, as a path chip
+          const local = end > 0 && !href ? localLinkPath(raw.replace(/^<|>$/g, "")) : undefined;
           const open = openAt = ahead(openAt, "[", i + 1); // a "[" inside the label: not a link (checked without slicing)
-          const label = href && close > i + 1 && (open < 0 || open >= close) ? text.slice(i + 1, close) : "";
-          if (href && label) {
+          const label = (href || local) && close > i + 1 && (open < 0 || open >= close) ? text.slice(i + 1, close) : "";
+          if ((href || local) && label) {
             flush();
-            out.push(link(doc, href, inline(doc, label, depth + 1)));
+            out.push(href ? link(doc, href, inline(doc, label, depth + 1)) : pathChip(doc, label, local));
             i = end + 1; continue;
           }
         }
@@ -965,6 +967,14 @@
     try { v = decodeURIComponent(v); } catch { /* keep it as written */ }
     if (!v || v.length > 1024 || v.startsWith("~") || /[\x00-\x1f\x7f]/.test(v) || !/[^/]/.test(v)) return undefined;
     return v;
+  }
+  /**
+   * A link target that names a local file (Stage 3.8o): as localImagePath, and absolute, ./ or ../, path-like, or a
+   * folder path with an extension (spaces allowed: [t](<.archify/a b/d.html>)).
+   */
+  function localLinkPath(src) {
+    const v = localImagePath(src);
+    return v && (/^(\/|\.\.?\/)/.test(v) || looksLikePath(v) || /^[^/]+(\/[^/]+)+\.[A-Za-z0-9]{1,10}$/.test(v)) ? v : undefined;
   }
   let mdImageUrl; // renderMarkdown's opts.image while it renders (synchronous)
   /** One ![alt](src): <img data-path> (a click opens the viewer), a path chip if it cannot load, else a link / text. */
@@ -2324,7 +2334,8 @@
   /** Whether the viewer renders the file as Markdown. */
   const isMarkdown = (lang) => lang === "md" || lang === "markdown" || lang === "mdx";
   /** The viewer's GET /view and /raw URLs for a path. */
-  const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
+  // raw: true -> an image's bytes (/raw); "html" -> an HTML file for the sandboxed preview frame (/html, Stage 3.8o)
+  const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw === "html" ? "html" : raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
   // the file viewer (GET /api/sessions/:id/view; bad_path is the projects')
   registerErrors({ outside_project: "err.outside_project", no_such_file: "err.no_such_file" });
   Object.assign(api, { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl });

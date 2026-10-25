@@ -107,9 +107,10 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     const open = UI.renderMarkdown(fakeDoc, "```\nabc");
     const closed = UI.renderMarkdown(fakeDoc, "```\nabc\n```");
     expect([open.length, open[0].textContent.endsWith("abc"), open[0].__src === closed[0].__src]).toEqual([1, true, false]);
-    // links: http/https only, target=_blank, rel=noopener noreferrer; anything else stays literal text
+    // links: http/https only, target=_blank, rel=noopener noreferrer; other schemes stay literal text (a local path is a
+    // path chip that opens the viewer since Stage 3.8o: tests/images.test.ts)
     expect(md("[docs](https://example.com/a?b=1)")).toBe('<p><a href="https://example.com/a?b=1" target="_blank" rel="noopener noreferrer">docs</a></p>');
-    expect(md("[x](javascript:alert(1)) [y](data:text/html,hi) [z](/relative)")).toBe("<p>[x](javascript:alert(1)) [y](data:text/html,hi) [z](/relative)</p>");
+    expect(md("[x](javascript:alert(1)) [y](data:text/html,hi)")).toBe("<p>[x](javascript:alert(1)) [y](data:text/html,hi)</p>");
     expect(md("see https://example.com/path_(x)). and <http://a.example/>")).toBe('<p>see <a href="https://example.com/path_(x)" target="_blank" rel="noopener noreferrer">https://example.com/path_(x)</a>). and <a href="http://a.example/" target="_blank" rel="noopener noreferrer">http://a.example/</a></p>');
     expect(UI.safeHref("https://ok.example/x")).toBe("https://ok.example/x");
     expect([UI.safeHref("javascript:alert(1)"), UI.safeHref("https://a b"), UI.safeHref("ftp://x")]).toEqual([undefined, undefined, undefined]);

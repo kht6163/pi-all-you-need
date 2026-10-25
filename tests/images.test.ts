@@ -138,6 +138,20 @@ describe("lib.js: images in Markdown", () => {
     expect([find(b, "A").length, find(b, "IMG").length]).toEqual([1, 1]);
   });
 
+  test("[title](local path) (Stage 3.8o: Archify's answer link): a path chip with the title that opens the viewer; not for a bare word or a scheme", () => {
+    for (const [s, path] of [["Created [Checkout timing](/abs/x/checkout.html).", "/abs/x/checkout.html"], ["[page](<.archify/a b/d.html>)", ".archify/a b/d.html"], ["[src](src/app.ts)", "src/app.ts"], ["[up](../r.md)", "../r.md"], ["[f](file:///p/d.html)", "/p/d.html"]]) {
+      const b = md(s, {});
+      const [chip] = find(b, "CODE");
+      expect([s, find(b, "A").length, chip?.attrs["data-path"], chip?.attrs.role]).toEqual([s, 0, path, "button"]);
+    }
+    expect(find(md("Created [Checkout timing](/abs/x/checkout.html).", {}), "CODE")[0].textContent).toBe("Checkout timing");
+    for (const s of ["[a](word)", "[a](~/x.html)", "[a](javascript:alert(1))", "[a](mailto:x@y.z)", "[](/p/x.html)"]) {
+      const b = md(s, {});
+      expect([s, find(b, "CODE").length, find(b, "A").length]).toEqual([s, 0, 0]);
+    }
+    expect(find(md("[site](https://e.com/x.html)", {}), "A")).toHaveLength(1); // a web link stays a link
+  });
+
   test("opts.image is only in effect for its own call; many '![' stay linear", () => {
     md("![a](a.png)");
     expect(find(UI.renderMarkdown(doc, "![a](a.png)"), "IMG")).toHaveLength(0);
