@@ -1,0 +1,334 @@
+// The remote helper's fs mode (Stage 3.9d, D163; the wiki's SSH remote projects design §6.3, §6.4): the JSON line
+// protocol of src/fs-helper.ts ({"ready": true}, {id, m, a, c?} -> {id, r}, bytes as {"__b64"}) over src/fs-ops.ts, so
+// SandboxFs drives it like the local helper, plus what a remote host needs because there is no mount namespace there:
+// - the start line {root, nonce}: the root must be its own real path and a folder ({"ready": false, "reason":
+//   "project_missing" | "project_replaced"} otherwise; the server caches it as the project's state, §5.5);
+// - every path argument confined to the root inside the helper (src/ssh/confine.ts, the port of sandbox.ts
+//   confinePath), relative ones against the first existing folder of the request's `c`;
+// - the batch methods that save round trips over SSH (scanContext, readCapped, scanCommands, walk, kind, head,
+//   repoAbove, confine), each the walk its local counterpart does (named at each);
+// - {"m": "ping"} lines keep it alive; it exits after SSH_LIMITS.helperIdleMs without input, at its stdin's end, or on a
+//   line over SSH_LIMITS.lineBytes. An answer longer than that line cap is replaced by an error answer.
+// Answers carry RAW file text: the server masks what it shows or puts in a prompt.
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { createFsOps, MAX_FILE_BYTES } from "../fs-ops.ts";
+import { confineWith, folderOf, POSIX, type ConfineFlavor, type ConfineIo } from "./confine.ts";
+import { NONCE, syncLine } from "./frames.ts";
+import { SSH_LIMITS } from "./types.ts";
+
+declare const PIAYN_TEST_BUILD: boolean;
+const testBuild = typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD;
+
+const IO: ConfineIo & { stat(p: string): Promise<{ isDirectory(): boolean }> } = { realpath, lstat, stat };
+
+/** The methods whose first argument is a path (sandbox.ts PATH_METHODS, the reader's open, an upload's create). */
+const ONE_PATH = new Set(["absolutePath", "readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile",
+  "flushFile", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove", "openBinaryReader", "createNewFile"]);
+const READER = new Set(["r.info", "r.read", "r.scanLines", "r.close"]);
+const TEST_ONLY = new Set(["__sleep", "__fds"]);
+
+/** What the start line's root is: ok, or the reason the helper refuses to start. */
+export function rootState(root: unknown): "ok" | "project_missing" | "project_replaced" {
+  if (typeof root !== "string" || !root.startsWith("/") || root.includes("\0")) return "project_missing";
+  let real: string;
+  try { real = realpathSync(root); } catch { return "project_missing"; }
+  if (real !== root) return "project_replaced"; // a link swapped in, or a folder moved: not the project that was added
+  try { return statSync(real).isDirectory() ? "ok" : "project_replaced"; } catch { return "project_missing"; }
+}
+
+const fail = (code: string, message: string, path?: string) => ({ ok: false, error: { code, message, ...(path === undefined ? {} : { path }) } });
+const denied = (p: unknown, e: any) => fail("permission_denied", String(e?.message ?? e), typeof p === "string" ? p : undefined);
+const b64 = (u: Uint8Array) => ({ __b64: Buffer.from(u).toString("base64") });
+
+/** One fs-mode helper over `root` (already checked by rootState). */
+export function createRemoteFs(root: string, flavor: ConfineFlavor = POSIX) {
+  const ops = createFsOps(new NodeExecutionEnv({ cwd: root }));
+  const P = flavor.path;
+  const confine = async (p: unknown, c: unknown) => confineWith(IO, flavor, root, await folderOf(IO, flavor, root, c), p as string, null);
+  const insideRoot = (p: string) => flavor.inside(p, root);
+
+  async function call(m: string, a: any[], c: unknown): Promise<unknown> {
+    if (ONE_PATH.has(m)) {
+      let s: string;
+      try { s = await confine(a[0], c); } catch (e) { return denied(a[0], e); }
+      return ops.call(m, [s, ...a.slice(1)]);
+    }
+    if (m === "renameFile") {
+      let x: string, y: string;
+      try { x = await confine(a[0], c); y = await confine(a[1], c); } catch (e) { return denied(`${a[0]} -> ${a[1]}`, e); }
+      return ops.call(m, [x, y]);
+    }
+    if (READER.has(m) || (testBuild && TEST_ONLY.has(m))) return ops.call(m, a);
+    const batch = BATCH[m];
+    if (batch) {
+      try { return { ok: true, value: await batch(a[0] ?? {}, c) } as const; }
+      catch (e: any) { return e?.message?.startsWith("path outside") ? denied(a[0]?.path, e) : fail(fsCode(e), String(e?.message ?? e)); }
+    }
+    return fail("not_supported", `unsupported ${m}`);
+  }
+
+  /** The session folder of a batch call: its own cwd (when an existing folder inside the root), else the request's c. */
+  const folder = (o: any, c: unknown) => folderOf(IO, flavor, root, [...(typeof o?.cwd === "string" ? [o.cwd] : []), ...(Array.isArray(c) ? c : [])]);
+
+  const BATCH: Record<string, (o: any, c: unknown) => Promise<unknown>> = {
+    /** The confined real path of a path (ProjectBackend.locate's safe(), one round trip). */
+    confine: async (o, c) => confine(o?.path, c),
+    /** lstat (or stat with follow) of an absolute path, inside the root or not (worktrees look at the root's .git): its kind only. */
+    kind: async (o) => {
+      const p = String(o?.path ?? "");
+      if (!P.isAbsolute(p) || p.includes("\0")) return "missing";
+      try {
+        const st = o?.follow ? statSync(p) : (await lstat(p));
+        return st.isSymbolicLink() ? "link" : st.isDirectory() ? "dir" : st.isFile() ? "file" : "other";
+      } catch { return "missing"; }
+    },
+    /** Whether a folder above the root has a .git (worktrees.ts repositoryAbove; existence only, review I10). */
+    repoAbove: async () => {
+      for (let d = P.dirname(root); ; d = P.dirname(d)) {
+        if (existsSync(P.join(d, ".git"))) return true;
+        if (P.dirname(d) === d) return false;
+      }
+    },
+    /**
+     * At most `max` bytes (<= MAX_FILE_BYTES) of a regular file inside the root, opened without following a final link
+     * and without blocking, checked on the descriptor (context-files.ts readCapped, minus the masking: the server masks).
+     */
+    readCapped: async (o, c) => {
+      const max = Math.floor(Number(o?.max));
+      if (!(max >= 0 && max <= MAX_FILE_BYTES)) throw Object.assign(new Error("max out of range"), { code: "invalid" });
+      const real = await confine(o?.path, c);
+      const fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const st = fstatSync(fd);
+        if (!st.isFile()) throw Object.assign(new Error(`not a regular file: ${o?.path}`), { code: "invalid" });
+        let viaFd: string | undefined;
+        try { viaFd = realpathSync(`/proc/self/fd/${fd}`); } catch { /* no /proc (macOS): the confined path stands */ }
+        if (viaFd !== undefined && !insideRoot(viaFd)) throw new Error(`path outside the project: ${o?.path}`);
+        const want = Math.min(st.size, max);
+        const buf = Buffer.alloc(want);
+        let got = 0;
+        while (got < want) { const n = readSync(fd, buf, got, want - got, got); if (n <= 0) break; got += n; }
+        return { bytes: b64(buf.subarray(0, got)), size: st.size, mtimeMs: st.mtimeMs, truncated: st.size > max };
+      } finally { closeSync(fd); }
+    },
+    /** context-files.ts find(): each folder's first context file from the root (or the worktree top) down to the cwd. */
+    scanContext: async (o) => scanContext(String(o?.cwd ?? root), o?.top === undefined ? undefined : String(o.top), names(o?.names)),
+    /** prompts.ts find()'s project half: the candidate files (the server reads and parses the changed ones). */
+    scanCommands: async (o) => scanCommands(String(o?.cwd ?? root), o?.top === undefined ? undefined : String(o.top)),
+    /** files.ts walkFiles: the files under the session folder, nearest folders first, bounded in files and time. */
+    walk: async (o, c) => walk(await folder(o, c), clamp(o?.max, 1, 50_000, 20_000), clamp(o?.ms, 1, 10_000, 3_000)),
+    /** branch.ts headOf: the session folder's HEAD text in one round trip (review I17), or null. */
+    head: async (o, c) => ({ text: (await head(await folder(o, c))) ?? null }),
+  };
+
+  // ---- the batch walks ----------------------------------------------------------------------------------------
+  const lexInside = (p: string, d: string) => flavor.inside(P.resolve(p), P.resolve(d));
+  /** The folders from cwd up to `to`, `to` first (cwd outside: `to` alone). */
+  function chain(cwd: string, to: string): string[] {
+    let d = P.resolve(cwd);
+    const r = P.resolve(to);
+    if (!lexInside(d, r)) return [r];
+    const out: string[] = [];
+    for (;;) {
+      out.unshift(d);
+      if (d === r) return out;
+      const up = P.dirname(d);
+      if (up === d) return out;
+      d = up;
+    }
+  }
+  type Found = { path: string; real: string; size: number; mtimeMs: number };
+  /** A regular file whose real path is inside the root (links followed only to there), or undefined. */
+  function fileIn(path: string, maxSize = Infinity): Found | undefined {
+    try {
+      const st = statSync(path);
+      if (!st.isFile() || st.size > maxSize) return undefined;
+      const real = realpathSync(path);
+      return insideRoot(real) ? { path, real, size: st.size, mtimeMs: st.mtimeMs } : undefined;
+    } catch { return undefined; }
+  }
+  function scanContext(cwd: string, top: string | undefined, list: string[]): Found[] {
+    const r = root;
+    const w = top !== undefined && lexInside(top, r) && P.resolve(top) !== r && lexInside(cwd, top) ? P.resolve(top) : undefined;
+    const fileOf = (dir: string) => { for (const n of list) { const f = fileIn(P.join(dir, n)); if (f) return f; } return undefined; };
+    const out: Found[] = [];
+    const seen = new Set<string>();
+    const add = (f: Found | undefined) => { if (f && !seen.has(f.real)) { seen.add(f.real); out.push(f); } };
+    if (w !== undefined && !fileOf(w)) add(fileOf(r));
+    for (const d of chain(cwd, w ?? r)) add(fileOf(d));
+    return out;
+  }
+  const COMMAND_FILE_MAX = 64 * 1024, DIR_ENTRIES_MAX = 1000, SKILL_DEPTH = 4, CANDIDATES_MAX = 1000;
+  const NAME_RE = /^[A-Za-z0-9_][\w.-]{0,63}$/;
+  function entries(dir: string) {
+    let list: string[];
+    try { list = readdirSync(dir).sort().slice(0, DIR_ENTRIES_MAX); } catch { return []; }
+    return list.flatMap((name) => {
+      const path = P.join(dir, name);
+      try { const st = statSync(path); return [{ name, path, file: st.isFile(), dir: st.isDirectory() }]; } catch { return []; }
+    });
+  }
+  function scanCommands(cwd: string, top: string | undefined) {
+    // prompts.ts folders(): nearest first, up to the root (or the worktree top holding the cwd)
+    let to = root;
+    if (top !== undefined && lexInside(top, root) && lexInside(cwd, top)) to = P.resolve(top);
+    const dirs = lexInside(cwd, root) ? chain(cwd, to).reverse() : [root];
+    const walkedRoot = dirs[dirs.length - 1] === root;
+    const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+    const kind = (...sub: string[]) => {
+      const l = dirs.map((d) => P.join(d, ...sub));
+      if (!walkedRoot && !l.some(isDir)) l.push(P.join(root, ...sub));
+      return l;
+    };
+    const prompts: Found[] = [];
+    for (const d of kind(".pi", "prompts")) {
+      for (const e of entries(d)) {
+        if (prompts.length >= CANDIDATES_MAX) break;
+        if (e.file && e.name.endsWith(".md") && NAME_RE.test(e.name.slice(0, -3))) { const f = fileIn(e.path, COMMAND_FILE_MAX); if (f) prompts.push(f); }
+      }
+    }
+    const skills: (Found & { top: boolean })[] = [];
+    const skillsIn = (dir: string, depth: number) => {
+      if (depth > SKILL_DEPTH || skills.length >= CANDIDATES_MAX) return;
+      let real: string;
+      try { real = realpathSync(dir); } catch { return; }
+      if (!insideRoot(real)) return;
+      const list = entries(dir);
+      const own = list.find((e) => e.name === "SKILL.md" && e.file);
+      if (own) { const f = fileIn(own.path, COMMAND_FILE_MAX); if (f) skills.push({ ...f, top: false }); return; }
+      for (const e of list) {
+        if (skills.length >= CANDIDATES_MAX) return;
+        if (e.name.startsWith(".") || e.name === "node_modules") continue;
+        if (e.dir) skillsIn(e.path, depth + 1);
+        else if (e.file && depth === 0 && e.name.endsWith(".md")) { const f = fileIn(e.path, COMMAND_FILE_MAX); if (f) skills.push({ ...f, top: true }); }
+      }
+    };
+    for (const d of kind(".pi", "skills")) skillsIn(d, 0);
+    for (const d of kind(".agents", "skills")) skillsIn(d, 0);
+    return { prompts, skills };
+  }
+  const SKIP = new Set(["node_modules", "__pycache__", "bower_components", "venv", "site-packages", "target", "dist-newstyle"]);
+  function walk(cwd: string, max: number, ms: number) {
+    const deadline = Date.now() + ms;
+    const files: string[] = [];
+    const queue = [""];
+    for (let i = 0; i < queue.length; i++) {
+      if (files.length >= max || Date.now() > deadline) return { files, truncated: true };
+      const dir = queue[i]!;
+      let ents: import("node:fs").Dirent[];
+      try { ents = readdirSync(dir === "" ? cwd : P.join(cwd, dir), { withFileTypes: true }); } catch { continue; }
+      const sorted = ents.filter((e) => e.name && !e.name.includes("/")).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const e of sorted) {
+        const path = dir === "" ? e.name : `${dir}/${e.name}`;
+        if (e.isDirectory()) { if (!e.name.startsWith(".") && !SKIP.has(e.name) && queue.length - i <= max) queue.push(path); }
+        else if (files.length < max) files.push(path);
+        else return { files, truncated: true };
+      }
+    }
+    return { files, truncated: false };
+  }
+  const HEAD_MAX = 4096;
+  async function readSmall(path: string): Promise<string | undefined> {
+    let real: string;
+    try { real = await confineWith(IO, flavor, root, root, path, null); } catch { return undefined; }
+    try {
+      const st = statSync(real);
+      if (!st.isFile() || st.size > HEAD_MAX) return undefined;
+      const fd = openSync(real, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        const buf = Buffer.alloc(HEAD_MAX + 1);
+        const n = readSync(fd, buf, 0, buf.length, 0);
+        return n > HEAD_MAX ? undefined : buf.subarray(0, n).toString("utf8");
+      } finally { closeSync(fd); }
+    } catch { return undefined; }
+  }
+  async function head(folderReal: string): Promise<string | undefined> {
+    const dotGit = P.join(folderReal, ".git");
+    const direct = await readSmall(P.join(dotGit, "HEAD"));
+    if (direct !== undefined) return direct;
+    const pointer = await readSmall(dotGit);
+    const m = pointer === undefined ? null : /^gitdir: (.+)$/m.exec(pointer);
+    const gitDir = m?.[1]!.trim();
+    if (!gitDir) return undefined;
+    return readSmall(P.join(P.resolve(folderReal, gitDir), "HEAD"));
+  }
+
+  return { call, readers: () => ops.readers };
+}
+
+/** A node error as the env's FileError codes (pi-durable env FileErrorCode). */
+export function fsCode(e: any): string {
+  switch (e?.code) {
+    case "ENOENT": return "not_found";
+    case "EACCES": case "EPERM": return "permission_denied";
+    case "ENOTDIR": return "not_directory";
+    case "EISDIR": return "is_directory";
+    case "invalid": case "ELOOP": return "invalid";
+    default: return "unknown";
+  }
+}
+
+const clamp = (v: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+const NAME = /^[A-Za-z0-9._-]{1,64}$/;
+/** The context file names asked for (plain names only, at most 16; context-files.ts CONTEXT_FILE_NAMES). */
+function names(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((x): x is string => typeof x === "string" && NAME.test(x) && x !== "." && x !== "..").slice(0, 16);
+}
+
+/** The line reader of the fs mode: whole lines of at most `max` bytes (a longer one ends the helper). */
+function lineReader(onLine: (line: string) => void, onEnd: () => void, max: number) {
+  const dec = new TextDecoder();
+  let buf = "";
+  process.stdin.on("data", (chunk: Uint8Array) => {
+    buf += dec.decode(chunk, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      onLine(line);
+    }
+    if (buf.length > max) { process.exit(3); }
+  });
+  process.stdin.on("end", onEnd);
+}
+
+/** The fs mode's process: the start line, the sync line, ready, then requests until stdin ends or the helper idles out. */
+export function fsMode(): void {
+  let ops: ReturnType<typeof createRemoteFs> | undefined;
+  let idleMs: number = SSH_LIMITS.helperIdleMs;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const touch = () => { clearTimeout(idle); idle = setTimeout(() => process.exit(0), idleMs); };
+  const write = (v: unknown) => {
+    let line = JSON.stringify(v);
+    if (line.length > SSH_LIMITS.lineBytes) line = JSON.stringify({ id: (v as any)?.id, r: fail("file_too_large", "the answer is over the helper's line limit") });
+    process.stdout.write(`${line}\n`);
+  };
+  touch();
+  lineReader((line) => {
+    touch();
+    if (!line) return;
+    let msg: any;
+    try { msg = JSON.parse(line); } catch { process.exit(3); }
+    if (!ops) {
+      // the start line: {root, nonce} (a test build may shorten the idle time)
+      if (!msg || typeof msg.nonce !== "string" || !NONCE.test(msg.nonce)) process.exit(2);
+      if (testBuild && Number.isFinite(msg.__idleMs)) { idleMs = Number(msg.__idleMs); touch(); }
+      process.stdout.write(syncLine(msg.nonce));
+      const state = rootState(msg.root);
+      if (state !== "ok") { process.stdout.write(`${JSON.stringify({ ready: false, reason: state })}\n`, () => process.exit(0)); return; }
+      ops = createRemoteFs(msg.root);
+      write({ ready: true });
+      return;
+    }
+    if (msg?.m === "ping" && msg.id === undefined) return; // keep-alive (SandboxFs pingMs): no answer
+    const { id, m, a, c } = msg ?? {};
+    if (typeof m !== "string" || !Array.isArray(a ?? [])) { write({ id, r: fail("invalid", "bad request") }); return; }
+    ops.call(m, a ?? [], c).then(
+      (r) => write({ id, r }),
+      (e) => write({ id, r: fail("unknown", String(e?.message ?? e)) }),
+    );
+  }, () => process.exit(0), SSH_LIMITS.lineBytes);
+}

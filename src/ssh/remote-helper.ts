@@ -1,0 +1,232 @@
+// The SSH remote helper (Stage 3.9d, D163; the wiki's SSH remote projects design §6): the one program piayn runs on a
+// remote host, bundled by the server (src/ssh/helper-client.ts buildRemoteHelper: Bun.build target node, ESM, one
+// file named by its content hash) and run by node >= 20 or bun >= 1.1 as `<runtime> .cache/piayn/helper/<sha12>.mjs
+// <mode>` from the account's home. The mode is argv[2] (SSH_HELPER_MODES); every input after it comes on stdin, so the
+// remote command string holds nothing but the fixed template's hex token, mode name and checked runtime path (§6.2).
+// Every mode first writes the sync line `piayn-sync <nonce>` (the nonce comes in its first input): the client drops
+// what the login shell printed before it.
+// - fs: the file helper (src/ssh/remote-fs.ts), JSON lines.
+// - run: one command (src/ssh/remote-run.ts), binary frames.
+// - browse: the folder picker on this host (src/fs-browse.ts, "~" the account's home), an `r` frame with the answer.
+// - env: the login environment (§6.8) — the login shell re-runs this helper as env-dump, which prints the sync line and
+//   process.env as JSON; only what follows that line is read (a profile's output before it is ignored).
+// - reap: kills the command groups of pidfiles whose helper died (§6.6).
+// - hash: the bundle's own sha256 (the install check).
+// It runs with the remote account's full rights: what it is sent is checked here too (paths confined to the project
+// root, argv as run() checks it), and what it answers is checked again by the server, which trusts none of it.
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { spawn } from "node:child_process";
+import { browseDirs, makeDir, normalizeInputPath, ProjectError } from "../fs-browse.ts";
+import { encodeFrame, FrameDecoder, frameJson, NONCE, SyncStripper, syncLine, TO_HELPER } from "./frames.ts";
+import { fsMode } from "./remote-fs.ts";
+import { hostAdapter, type OsAdapter } from "./remote-os.ts";
+import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.ts";
+import { SSH_FRAME, SSH_HELPER_MODES, SSH_LIMITS, SSH_RUNTIME_POSIX } from "./types.ts";
+
+declare const PIAYN_TEST_BUILD: boolean;
+const testBuild = typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD;
+
+const home = () => process.env.HOME || homedir();
+
+// ---- frame I/O ------------------------------------------------------------------------------------------------------
+
+/** The frame modes' stdin and stdout: the params frame first, then the rest to whoever subscribes. */
+function frameIo(): { params: Promise<any>; io: RunIo } {
+  const dec = new FrameDecoder(TO_HELPER);
+  let resolveParams!: (v: any) => void;
+  const params = new Promise<any>((r) => { resolveParams = r; });
+  let got = false;
+  let sub: ((type: string, payload: Uint8Array) => void) | undefined;
+  let onEnd: (() => void) | undefined;
+  const early: { type: string; payload: Uint8Array }[] = [];
+  let endedEarly = false;
+  process.stdin.on("data", (chunk: Uint8Array) => {
+    let frames;
+    try { frames = dec.push(chunk); } catch { process.exit(3); } // a protocol violation: the server kills the channel too
+    for (const f of frames) {
+      if (!got) {
+        if (f.type !== SSH_FRAME.params) process.exit(3);
+        got = true;
+        try { resolveParams(frameJson(f)); } catch { process.exit(3); }
+        continue;
+      }
+      if (sub) sub(f.type, f.payload); else early.push(f);
+    }
+  });
+  process.stdin.on("end", () => { if (!got) process.exit(2); if (onEnd) onEnd(); else endedEarly = true; });
+  process.stdout.on("error", () => process.exit(4)); // the channel is gone
+  const io: RunIo = {
+    send: (type, payload) => process.stdout.write(encodeFrame(type, payload)),
+    drain: (cb) => process.stdout.once("drain", cb),
+    finish: (type, payload) => {
+      const t = setTimeout(() => process.exit(0), 2000); // a stdout that never drains must not keep the helper
+      process.stdout.write(encodeFrame(type, payload), () => { clearTimeout(t); process.exit(0); });
+    },
+    frames: (f, end) => {
+      sub = f;
+      onEnd = end;
+      for (const x of early.splice(0)) f(x.type, x.payload);
+      if (endedEarly) end();
+    },
+  };
+  return { params, io };
+}
+
+/** The params frame of a frame mode with its nonce checked; the sync line written. */
+async function boot(): Promise<{ p: any; io: RunIo }> {
+  const { params, io } = frameIo();
+  const p = await params;
+  if (!p || typeof p.nonce !== "string" || !NONCE.test(p.nonce)) process.exit(2);
+  process.stdout.write(syncLine(p.nonce));
+  return { p, io };
+}
+
+const answer = (io: RunIo, v: unknown) => io.finish(SSH_FRAME.ready, JSON.stringify({ ok: true, value: v }));
+const refuse = (io: RunIo, code: string, message: string, extra: Record<string, unknown> = {}) =>
+  io.finish(SSH_FRAME.ready, JSON.stringify({ ok: false, error: { code, message, ...extra } }));
+
+// ---- modes ----------------------------------------------------------------------------------------------------------
+
+async function run(os: OsAdapter) {
+  const { p, io } = await boot();
+  const v = checkRunParams(p);
+  if (!v.ok) return refuse(io, "invalid", v.message);
+  await runCommand(v.value, io, os, home(), { idleMs: testBuild && Number.isFinite(p.__idleMs) ? Number(p.__idleMs) : undefined });
+}
+
+async function browse() {
+  const { p, io } = await boot();
+  const o = { home: home() };
+  try {
+    if (p.op === "list") return answer(io, browseDirs(p.path ?? undefined, p.hidden === true, new Map(), o));
+    if (p.op === "mkdir") return answer(io, makeDir(p.path, new Map(), o));
+    if (p.op === "normalize") return answer(io, { path: normalizeInputPath(p.path, o) });
+    return refuse(io, "invalid", "unknown browse op");
+  } catch (e: any) {
+    if (e instanceof ProjectError) return refuse(io, e.code, e.message, { status: e.status, ...(e.params ? { params: e.params } : {}) });
+    return refuse(io, "unknown", String(e?.message ?? e));
+  }
+}
+
+/** What the login environment loses and gets (§6.8): no SSH_* or shell state, a dumb terminal, no pager, a UTF-8 locale. */
+export function cleanEnv(env: Record<string, unknown>): Record<string, string> {
+  const DROP = new Set(["PWD", "OLDPWD", "SHLVL", "_", "PS1", "PROMPT_COMMAND"]);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || v.includes("\0")) continue; // BASH_FUNC_x%%, odd names
+    if (k.startsWith("SSH_") || DROP.has(k)) continue;
+    out[k] = v;
+  }
+  out.TERM = "dumb"; out.PAGER = "cat"; out.GIT_PAGER = "cat";
+  if (!out.LANG) out.LANG = "C.UTF-8";
+  return out;
+}
+
+/** The posix login shell's environment: `$SHELL -lc 'exec <runtime> <this bundle> env-dump <nonce>'`. */
+function loginEnv(nonce: string): Promise<Record<string, unknown> | undefined> {
+  const shell = process.env.SHELL;
+  const rt = process.execPath, me = process.argv[1] ?? "";
+  // the shell parses this one string: only plain characters, single-quoted (posix and fish quote alike)
+  if (!shell || !isAbsolute(shell) || !SSH_RUNTIME_POSIX.test(rt) || !/^\/[A-Za-z0-9/._+-]{1,1024}$/.test(me)) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn(shell, ["-lc", `exec '${rt}' '${me}' env-dump ${nonce}`], { cwd: home(), stdio: ["ignore", "pipe", "ignore"], detached: true }); }
+    catch { return resolve(undefined); }
+    const strip = new SyncStripper(nonce, SSH_LIMITS.envBytes);
+    const parts: Uint8Array[] = [];
+    let size = 0, finished = false;
+    const end = (v: Record<string, unknown> | undefined) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(t);
+      try { process.kill(-child.pid!, "SIGKILL"); } catch {}
+      resolve(v);
+    };
+    const t = setTimeout(() => end(undefined), SSH_LIMITS.envMs);
+    child.on("error", () => end(undefined));
+    child.stdout!.on("data", (chunk: Uint8Array) => {
+      let rest: Uint8Array | undefined;
+      try { rest = strip.push(chunk); } catch { return end(undefined); }
+      if (!rest) return;
+      parts.push(rest);
+      size += rest.length;
+      if (size > SSH_LIMITS.envBytes) end(undefined);
+    });
+    child.stdout!.on("end", () => {
+      if (!strip.synced) return end(undefined);
+      try {
+        const v = JSON.parse(Buffer.concat(parts).toString("utf8"));
+        end(v && typeof v === "object" && !Array.isArray(v) ? v : undefined);
+      } catch { end(undefined); }
+    });
+  });
+}
+
+async function env(os: OsAdapter) {
+  const { p, io } = await boot();
+  const login = os.envSource === "login" ? await loginEnv(p.nonce) : undefined;
+  if (login) return answer(io, { env: cleanEnv(login), source: "login" });
+  // the login shell could not be read (or Windows: sshd gives the user's environment): the helper's own
+  const own = cleanEnv(process.env);
+  return answer(io, { env: os.envSource === "login" ? { HOME: own.HOME ?? home(), PATH: own.PATH ?? "/usr/bin:/bin", LANG: own.LANG! } : own, source: os.envSource === "login" ? "fallback" : "process" });
+}
+
+function envDump() {
+  const nonce = process.argv[3] ?? "";
+  if (!NONCE.test(nonce)) process.exit(2);
+  process.stdout.write(`${syncLine(nonce)}${JSON.stringify(process.env)}\n`, () => process.exit(0));
+}
+
+/** pidfiles of runs whose helper is gone: the group is killed when its leader is the recorded process (same start). */
+export function reapDir(dir: string, os: OsAdapter): { killed: number; removed: number } {
+  let killed = 0, removed = 0;
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return { killed, removed }; }
+  for (const name of names) {
+    if (!/^[0-9a-f]{16,64}\.json$/.test(name)) continue;
+    const file = join(dir, name);
+    try {
+      const r = JSON.parse(readFileSync(file, "utf8"));
+      const pid = Number(r?.pid);
+      if (Number.isInteger(pid) && pid > 1 && r.pgid === pid && typeof r.start === "string" && os.startTime(pid) === r.start && os.groupOf(pid) === pid) {
+        os.killTree(pid);
+        killed++;
+      }
+    } catch { /* unreadable: removed */ }
+    rmSync(file, { force: true });
+    removed++;
+  }
+  return { killed, removed };
+}
+
+async function reap(os: OsAdapter) {
+  const { p, io } = await boot();
+  if (typeof p.serverId !== "string" || !SERVER_ID.test(p.serverId)) return refuse(io, "invalid", "invalid serverId");
+  answer(io, reapDir(join(home(), ".cache", "piayn", p.serverId, "run"), os));
+}
+
+async function hash() {
+  const { io } = await boot();
+  let sha256 = "";
+  try { sha256 = createHash("sha256").update(readFileSync(process.argv[1] ?? "")).digest("hex"); } catch {}
+  answer(io, { sha256, runtime: process.execPath, version: process.version, bun: (process.versions as any).bun ?? null });
+}
+
+// ---- entry ----------------------------------------------------------------------------------------------------------
+
+/** The helper process: the mode of argv[2] (the bundle's entry, src/ssh/remote-main.ts, calls it). */
+export async function main() {
+  const mode = process.argv[2];
+  if (!(SSH_HELPER_MODES as readonly (string | undefined)[]).includes(mode)) process.exit(64);
+  if (mode === "env-dump") return envDump();
+  if (mode === "fs") return fsMode();
+  if (mode === "browse") return browse();
+  if (mode === "hash") return hash();
+  const os = hostAdapter();
+  if (mode === "run") return run(os);
+  if (mode === "env") return env(os);
+  if (mode === "reap") return reap(os);
+}

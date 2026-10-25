@@ -1,0 +1,612 @@
+// The SSH remote helper and its client (Stage 3.9d, D163; the wiki's SSH remote projects design §6, §10): the bundle
+// (src/ssh/remote-main.ts built for node) run directly by node (when this machine has one) and bun over test channels
+// (tests/helpers/ssh-helper.ts: the command string in a fake remote home, a login shell's junk before the sync line),
+// and once over the fake ssh's master and channels:
+// - the frame codec and the sync line (caps refused at the header, junk dropped, at most syncBytes of it);
+// - the remote command templates and the probe (the only variable parts: a hex token, a mode, a checked runtime), the
+//   probe's parser, the runtime choice and its reasons, the install and its hash check;
+// - fs mode: the operations, root confinement inside the helper (relative paths against the request's c), the batch
+//   methods, {"ready": false} for a missing or replaced root, the idle exit and the pings that prevent it;
+// - run mode: RunResult as run() gives it, the caps and keepTail, stdin and its end, timeout, a missing command, the
+//   bash tool's window (the exact tail, every skipped byte counted), the exit grace killing a `cmd &`, the watchdog
+//   (the client gone, the heartbeat lost), the pidfile and the reaper;
+// - browse with the remote home, env (the login shell's environment after its own junk, what it drops and sets);
+// - a hostile helper (junk without a sync line, unknown frame types, a frame over the cap, ignored caps, misplaced or
+//   malformed frames, wrong ids / extra lines / bytes or paths where they do not belong in fs mode) is cut off.
+// Run: bun test tests/ssh-helper.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { SandboxFs } from "../src/sandbox.ts";
+import { encodeFrame, FrameDecoder, FrameError, FROM_HELPER, SyncStripper, TO_HELPER } from "../src/ssh/frames.ts";
+import {
+  browseRemote, buildRemoteHelper, captureEnv, checkRuntime, ensureHelper, FAMILY_PROBE, frameCall, fsAnswerCheck, fsHelperSpawn, helperCommand, HelperError,
+  installCommand, installedHash, newNonce, parseFamily, parseProbe, platformOf, probeCommand, readChannel, reapRemote, remoteFsPool, remoteFsSpawn,
+  remoteHelperBundle, remoteRun, runParams, runRemote, runStream, type HelperBundle, type HelperHost, type HelperOpen,
+} from "../src/ssh/helper-client.ts";
+import { cleanEnv as dumpClean } from "../src/ssh/remote-helper.ts";
+import { windowCut } from "../src/ssh/remote-run.ts";
+import { SSH_LIMITS, type SshChannel } from "../src/ssh/types.ts";
+import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
+import { fakeSsh, sshCallEnv } from "./helpers/ssh.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-ssh-helper-");
+const BUN = "/usr/local/bin/bun";
+const NODE = Bun.which("node") ?? undefined;
+const RUNTIMES = [BUN, ...(NODE && /^\/[A-Za-z0-9/._+-]+$/.test(NODE) ? [NODE] : [])];
+const HOSTILE = join(ROOT, "tests", "fixtures", "hostile-helper.ts");
+const chans: LocalChannels[] = [];
+const extra: { kill: (s?: number) => void }[] = [];
+afterAll(() => {
+  for (const c of chans) for (const p of c.procs) try { p.kill(9); } catch {}
+  for (const p of extra) try { p.kill(9); } catch {}
+  for (const pid of pidsOf(`sleep 7[0-9]\\.${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {}
+});
+
+const waitFor = async <V>(f: () => V | Promise<V>, ms = 10_000, what = "condition"): Promise<NonNullable<V>> => {
+  const until = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v as NonNullable<V>;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(20);
+  }
+};
+const pidsOf = (pattern: string) => Bun.spawnSync(["pgrep", "-xf", pattern]).stdout.toString().split("\n").filter(Boolean).map(Number);
+const enc = (s: string) => new TextEncoder().encode(s);
+const rejection = async (p: Promise<unknown>): Promise<any> => { try { await p; } catch (e) { return e; } throw new Error("expected a rejection"); };
+
+/** A fake remote home with its own channels (motd: a login shell's junk before every command). */
+function host(name: string, o: Parameters<typeof localChannels>[1] = {}) {
+  const home = join(tmp, name);
+  mkdirSync(home, { recursive: true });
+  const c = localChannels(home, { motd: "Welcome to the fake host!\nLast login: never\n", ...o });
+  chans.push(c);
+  return { home, c };
+}
+const hostOf = (open: HelperOpen, runtime: string, bundle: HelperBundle): HelperHost => ({ open, family: "posix", runtime, bundle, serverId: "srv-test" });
+
+let bundle: HelperBundle;
+let main: { home: string; c: LocalChannels };
+beforeAll(async () => {
+  bundle = await buildRemoteHelper(true);
+  main = host("remote");
+  expect(await ensureHelper(hostOf(main.c.open, BUN, bundle))).toBe("installed");
+});
+
+// ---- the codec ------------------------------------------------------------------------------------------------------
+
+describe("frames (src/ssh/frames.ts)", () => {
+  test("round trip across any split; the type set of each direction; the cap refused at the header", () => {
+    const bytes = new Uint8Array([...encodeFrame("p", '{"a":1}'), ...encodeFrame("i", new Uint8Array([0, 1, 2])), ...encodeFrame("I")]);
+    for (let step = 1; step <= bytes.length; step++) {
+      const d = new FrameDecoder(TO_HELPER);
+      const got = [];
+      for (let o = 0; o < bytes.length; o += step) got.push(...d.push(bytes.subarray(o, o + step)));
+      expect(got.map((f) => [f.type, [...f.payload]])).toEqual([["p", [...enc('{"a":1}')]], ["i", [0, 1, 2]], ["I", []]]);
+      expect(d.buffered).toBe(0);
+    }
+    expect(() => new FrameDecoder(FROM_HELPER).push(encodeFrame("p", "{}"))).toThrow(FrameError); // a server frame from the helper
+    expect(() => new FrameDecoder(TO_HELPER).push(encodeFrame("o", "x"))).toThrow(FrameError);
+    // a length over the cap fails on the 5 header bytes alone: nothing of the payload is ever buffered
+    const head = new Uint8Array(5); head[0] = "o".charCodeAt(0); new DataView(head.buffer).setUint32(1, SSH_LIMITS.frameBytes + 1);
+    let err: any;
+    try { new FrameDecoder(FROM_HELPER).push(head); } catch (e) { err = e; }
+    expect([err?.code, SSH_LIMITS.frameBytes]).toEqual(["too_large", 16 * 1024 * 1024]);
+    expect(() => encodeFrame("o", new Uint8Array(11), 10)).toThrow(/over the 10 cap/);
+    expect(new FrameDecoder(FROM_HELPER, 10).push(encodeFrame("o", new Uint8Array(10))).length).toBe(1);
+  });
+
+  test("the sync line: what comes before it is dropped (at most syncBytes), it must start a line", () => {
+    const n = "0123456789abcdef0123456789abcdef";
+    const s = new SyncStripper(n);
+    expect(s.push(enc("motd line\nlast login"))).toBeUndefined();
+    expect(new TextDecoder().decode(s.push(enc(`\npiayn-sync ${n}\nafter`))!)).toBe("after");
+    expect(new TextDecoder().decode(s.push(enc("more"))!)).toBe("more");
+    expect(new SyncStripper(n).push(enc(`xpiayn-sync ${n}\n`))).toBeUndefined(); // not at a line's start
+    expect(new SyncStripper(n).push(enc(`piayn-sync ${"f".repeat(32)}\n`))).toBeUndefined(); // another nonce
+    expect(() => new SyncStripper(n).push(new Uint8Array(SSH_LIMITS.syncBytes + 64).fill(120))).toThrow(/no sync line/);
+    expect(() => new SyncStripper(n, 10).push(enc(`${"j".repeat(20)}\npiayn-sync ${n}\n`))).toThrow(/before the sync line/);
+  });
+});
+
+// ---- templates, probe, install --------------------------------------------------------------------------------------
+
+describe("remote command strings and the probe (§6.2)", () => {
+  test("the helper's command per shell family: a checked runtime, the hex token, a mode; nothing else", () => {
+    expect(helperCommand("posix", BUN, "0123456789ab", "fs")).toBe(`/bin/sh -c 'exec "${BUN}" .cache/piayn/helper/0123456789ab.mjs fs'`);
+    expect(helperCommand("cmd", "C:\\Program Files\\nodejs\\node.exe", "0123456789ab", "run")).toBe('"C:\\Program Files\\nodejs\\node.exe" .cache/piayn/helper/0123456789ab.mjs run');
+    expect(helperCommand("powershell", "C:\\bun\\bun.exe", "0123456789ab", "env")).toBe("& 'C:\\bun\\bun.exe' .cache/piayn/helper/0123456789ab.mjs env");
+    for (const rt of ["/a b/node", "/a'b/node", "/a$(x)/node", "node", "C:\\node.exe"]) expect(() => helperCommand("posix", rt, "0123456789ab", "fs")).toThrow();
+    for (const rt of ["C:\\a&b.exe", "C:\\a%x%.exe", "C:\\a'b.exe", "/usr/bin/node"]) expect([rt, checkRuntime("cmd", rt)]).toEqual([rt, false]);
+    expect(() => helperCommand("posix", BUN, "0123456789aB", "fs")).toThrow();
+    expect(() => helperCommand("posix", BUN, "0123456789ab", "env-dump" as any)).toThrow();
+    expect(() => helperCommand("posix", BUN, "0123456789ab", "shell" as any)).toThrow();
+    expect(installCommand("0123456789ab", "deadbeef")).toBe("/bin/sh -c 'umask 077; mkdir -p .cache/piayn/helper && cat > .cache/piayn/helper/.deadbeef.tmp && mv -f .cache/piayn/helper/.deadbeef.tmp .cache/piayn/helper/0123456789ab.mjs'");
+    expect(() => installCommand("0123456789ab", "../x")).toThrow();
+  });
+
+  test("the family probe's answers (sh, cmd, PowerShell, csh's error)", () => {
+    expect(FAMILY_PROBE).toBe('echo piayn-probe "$SHELL" "%COMSPEC%" "$PSVersionTable"');
+    expect(parseFamily("motd\npiayn-probe /bin/bash %COMSPEC% \n")).toBe("posix");
+    expect(parseFamily('piayn-probe "$SHELL" "C:\\Windows\\system32\\cmd.exe" "$PSVersionTable"\r\n')).toBe("cmd");
+    expect(parseFamily("piayn-probe\r\n\r\n%COMSPEC%\r\nSystem.Management.Automation.PSVersionHashTable\r\n")).toBe("powershell");
+    expect(parseFamily("PSVersionTable: Undefined variable.\n")).toBe("posix");
+  });
+
+  test("the probe script: one single-quoted sh -c, the nonce and a named runtime only; refuses anything else", () => {
+    const n = newNonce();
+    for (const cmd of [probeCommand(n), probeCommand(n, BUN)]) {
+      expect(cmd.startsWith("/bin/sh -c '") && cmd.endsWith("'")).toBe(true);
+      expect(cmd.slice(12, -1).includes("'")).toBe(false);
+      expect(cmd).toContain(`echo piayn-sync ${n}`);
+    }
+    expect(probeCommand(n, BUN)).toContain(`for c in ${BUN}; do`);
+    expect(probeCommand(n, BUN)).not.toContain("command -v node");
+    expect(() => probeCommand(n, "/x;rm -rf ~")).toThrow();
+    expect(() => probeCommand("not hex")).toThrow();
+  });
+
+  test("the probe's parser and the platform: OS, home, the runtime by version (SSH_MIN_VERSIONS), the reasons", () => {
+    const n = "00112233445566778899aabbccddeeff";
+    const out = (lines: string[]) => `motd\nrt=/evil/bun 9.9.9\npiayn-sync ${n}\n${lines.join("\n")}\n`;
+    const base = ["os=Linux", "arch=x86_64", "machine=abc123", "home=/home/u", "shell=/bin/zsh", "bash=/usr/bin/bash", "git=/usr/bin/git"];
+    const info = parseProbe(out([...base, "rt=/usr/bin/node v18.19.0", "rt=/home/u/.bun/bin/bun 1.4.3", "rt=/home/u/.bun/bin/bun 1.4.3", "rt=/a b/node v24.0.0", "rt=/usr/bin/python3 3.12", "rt=/opt/node junk"]), n);
+    expect(info).toEqual({ os: "Linux", arch: "x86_64", home: "/home/u", loginShell: "/bin/zsh", machineId: "abc123", bash: "/usr/bin/bash", git: "/usr/bin/git",
+      runtimes: [{ kind: "node", path: "/usr/bin/node", version: "18.19.0" }, { kind: "bun", path: "/home/u/.bun/bin/bun", version: "1.4.3" }] });
+    expect(platformOf(info, "posix")).toEqual({ ok: true, platform: { os: "linux", arch: "x86_64", flavor: "posix", home: "/home/u", family: "posix", shell: "bash", runtime: { kind: "bun", path: "/home/u/.bun/bin/bun", version: "1.4.3" } } });
+    expect(platformOf(info, "posix", "/usr/bin/node")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "node 18.19.0", min: "node 20.0" } });
+    expect(platformOf(info, "posix", "/opt/missing/node")).toEqual({ ok: false, reason: "runtime_missing" });
+    const mac = parseProbe(out(["os=Darwin", "arch=arm64", "home=/Users/u", "rt=/opt/homebrew/bin/node v22.1.0"]), n);
+    expect(platformOf(mac, "posix")).toMatchObject({ ok: true, platform: { os: "darwin", shell: "sh", runtime: { kind: "node", version: "22.1.0" } } });
+    expect(platformOf(parseProbe(out(["os=FreeBSD", "home=/home/u", "rt=/usr/local/bin/node v22.0.0"]), n), "posix")).toEqual({ ok: false, reason: "os_unsupported", params: { os: "FreeBSD" } });
+    expect(platformOf(parseProbe(out(["os=Linux", "home=/home/u", "rt=/usr/bin/bun 1.0.30"]), n), "posix")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "bun 1.0.30", min: "bun 1.1" } });
+    expect(platformOf(parseProbe(out(["os=Linux", "home=/home/u"]), n), "posix")).toEqual({ ok: false, reason: "runtime_missing" });
+    expect(() => parseProbe("os=Linux\n", n)).toThrow(HelperError);
+    expect(() => parseProbe(new Uint8Array(SSH_LIMITS.probeBytes + 1), n)).toThrow(/over its cap/);
+  });
+
+  test("the probe on a host (after its login junk): this machine as Linux with the remote home and a runtime", async () => {
+    const n = newNonce();
+    for (const named of [undefined, BUN]) {
+      const ch = await main.c.open({ command: probeCommand(n, named), kind: "short" });
+      const { bytes, code } = await readChannel(ch, SSH_LIMITS.probeBytes, 20_000);
+      expect(code).toBe(0);
+      const info = parseProbe(bytes, n);
+      expect([info.os, info.home, info.loginShell, info.runtimes.some((r) => r.path === BUN)]).toEqual(["Linux", main.home, "/bin/sh", true]);
+      const p = platformOf(info, "posix", named);
+      expect(p.ok && p.platform.os === "linux" && p.platform.runtime.version >= "1.1").toBe(true);
+    }
+  });
+
+  test("the bundle is one node ESM file named by its hash; the server's is pinned (one build per process); install, then present, then a damaged file is replaced", async () => {
+    expect(bundle.sha12).toBe(bundle.sha256.slice(0, 12));
+    expect(bundle.path).toBe(`.cache/piayn/helper/${bundle.sha12}.mjs`);
+    expect(new Bun.CryptoHasher("sha256").update(bundle.bytes).digest("hex")).toBe(bundle.sha256);
+    const [a, b] = await Promise.all([remoteHelperBundle(), remoteHelperBundle()]);
+    expect(a).toBe(b);
+    expect(a.sha256).not.toBe(bundle.sha256); // the test build keeps its hooks; the production one drops them
+    const h = hostOf(main.c.open, BUN, bundle);
+    expect(await ensureHelper(h)).toBe("present");
+    const file = join(main.home, bundle.path);
+    expect([statSync(file).mode & 0o777, statSync(join(main.home, ".cache/piayn/helper")).mode & 0o777]).toEqual([0o600, 0o700]);
+    const other = host("install");
+    const h2 = hostOf(other.c.open, BUN, bundle);
+    expect(await installedHash(h2)).toBeUndefined();
+    expect(await ensureHelper(h2)).toBe("installed");
+    writeFileSync(join(other.home, bundle.path), "garbage");
+    expect(await installedHash(h2)).toBeUndefined();
+    expect(await ensureHelper(h2)).toBe("installed");
+    expect(readFileSync(join(other.home, bundle.path)).equals(Buffer.from(bundle.bytes))).toBe(true);
+  });
+});
+
+// ---- fs mode --------------------------------------------------------------------------------------------------------
+
+describe("fs mode (§6.3, §6.4)", () => {
+  const ws = () => join(main.home, "work", "proj");
+  beforeAll(() => {
+    const r = ws();
+    mkdirSync(join(r, "sub", "deep"), { recursive: true });
+    mkdirSync(join(main.home, "work", ".git"), { recursive: true }); // a repository ABOVE the root
+    mkdirSync(join(main.home, "outside"), { recursive: true });
+    writeFileSync(join(main.home, "outside", "secret.txt"), "secret");
+    writeFileSync(join(r, "a.txt"), "hello");
+    writeFileSync(join(r, "AGENTS.md"), "root rules");
+    writeFileSync(join(r, "sub", "CLAUDE.md"), "sub rules");
+    symlinkSync(join(main.home, "outside"), join(r, "link-out"));
+    symlinkSync(join(r, "nowhere"), join(r, "dangling"));
+    Bun.spawnSync(["mkfifo", join(r, "fifo")]);
+    mkdirSync(join(r, ".pi", "prompts"), { recursive: true });
+    writeFileSync(join(r, ".pi", "prompts", "hello.md"), "---\ndescription: hi\n---\nbody");
+    writeFileSync(join(r, ".pi", "prompts", "bad name.md"), "x");
+    mkdirSync(join(r, ".pi", "skills", "s1"), { recursive: true });
+    writeFileSync(join(r, ".pi", "skills", "s1", "SKILL.md"), "---\ndescription: d\n---\n");
+    mkdirSync(join(r, ".agents", "skills"), { recursive: true });
+    writeFileSync(join(r, ".agents", "skills", "top.md"), "---\ndescription: t\n---\n");
+    mkdirSync(join(r, "node_modules", "x"), { recursive: true });
+    writeFileSync(join(r, "node_modules", "x", "i.js"), "");
+    mkdirSync(join(r, ".git", "worktrees", "w1"), { recursive: true });
+    writeFileSync(join(r, ".git", "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(join(r, ".git", "worktrees", "w1", "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+    mkdirSync(join(r, ".piayn", "worktrees", "w1"), { recursive: true });
+    writeFileSync(join(r, ".piayn", "worktrees", "w1", ".git"), "gitdir: ../../../.git/worktrees/w1\n");
+    mkdirSync(join(r, ".piayn", "worktrees", "w2"), { recursive: true });
+    writeFileSync(join(r, ".piayn", "worktrees", "w2", ".git"), `gitdir: ${join(main.home, "outside")}\n`);
+    writeFileSync(join(main.home, "outside", "HEAD"), "ref: refs/heads/leak\n");
+  });
+
+  for (const rt of RUNTIMES) {
+    test(`operations, confinement inside the helper, relative paths against c (${rt.includes("bun") ? "bun" : "node"})`, async () => {
+      const r = ws();
+      const h = hostOf(main.c.open, rt, bundle);
+      for (const f of ["new.txt", "moved.txt"]) rmSync(join(r, "sub", f), { force: true }); // (each runtime's test starts clean)
+      const fs = remoteFsPool(remoteFsSpawn(h, r), r);
+      try {
+        expect(await fs.call("writeFile", ["new.txt", "made"], [join(r, "sub")])).toEqual({ ok: true });
+        expect(await fs.call("readTextFile", [join(r, "sub", "new.txt")])).toEqual({ ok: true, value: "made" });
+        expect(await fs.call("readTextFile", ["new.txt"], [join(r, "gone"), "sub", r])).toEqual({ ok: true, value: "made" }); // the first existing folder of c
+        expect(await fs.call("readBinaryFile", ["a.txt"])).toEqual({ ok: true, value: { __b64: Buffer.from("hello").toString("base64") } });
+        expect(await fs.call("exists", ["a.txt"])).toEqual({ ok: true, value: true });
+        expect((await fs.call("listDir", ["sub"])).value.map((e: any) => e.name).sort()).toEqual(["CLAUDE.md", "deep", "new.txt"]);
+        expect(await fs.call("renameFile", ["sub/new.txt", "sub/moved.txt"])).toEqual({ ok: true });
+        expect(await fs.call("createNewFile", ["sub/moved.txt", new Uint8Array([1])])).toMatchObject({ ok: false, error: { code: "already_exists" } });
+        expect(await fs.call("canonicalPath", ["sub/../a.txt"])).toEqual({ ok: true, value: join(r, "a.txt") });
+        for (const p of ["../../outside/secret.txt", join(main.home, "outside", "secret.txt"), "link-out/secret.txt", "dangling", "~/x", "/etc/passwd"]) {
+          const got = await fs.call("readTextFile", [p]);
+          expect([p, got.ok, got.error?.code, String(got.error?.message).startsWith("path outside the project")]).toEqual([p, false, "permission_denied", true]);
+        }
+        expect(await fs.call("renameFile", ["a.txt", "link-out/stolen.txt"])).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+        expect(existsSync(join(main.home, "outside", "stolen.txt"))).toBe(false);
+        expect(await fs.call("readTextFile", ["fifo"])).toMatchObject({ ok: false, error: { code: "invalid" } }); // fs-ops' guard, as locally
+        const lease = await fs.openReader("a.txt", null);
+        expect(lease.ok).toBe(true);
+        if (lease.ok) {
+          expect(await lease.lease.call("r.read", [lease.lease.handle, 1, 3])).toEqual({ ok: true, value: { __b64: Buffer.from("ell").toString("base64") } });
+          await lease.lease.close();
+        }
+        expect(await fs.call("nope", [])).toEqual({ ok: false, error: { code: "not_supported", message: "unsupported nope" } });
+        expect(await fs.call("__sleep", [1])).toMatchObject({ ok: false, error: { code: "unknown" } }); // the strict check knows no test hook
+      } finally { fs.stop(); }
+    });
+  }
+
+  test("the batch methods: confine, kind, repoAbove, readCapped, scanContext, scanCommands, walk, head", async () => {
+    const r = ws();
+    const fs = remoteFsPool(remoteFsSpawn(hostOf(main.c.open, BUN, bundle), r), r);
+    try {
+      expect(await fs.call("confine", [{ path: "deep" }], [join(r, "sub")])).toEqual({ ok: true, value: join(r, "sub", "deep") });
+      expect(await fs.call("confine", [{ path: "link-out/x" }])).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+      const kinds = await Promise.all(["a.txt", "sub", "link-out", "missing"].map((p) => fs.call("kind", [{ path: join(r, p) }])));
+      expect(kinds.map((k) => k.value)).toEqual(["file", "dir", "link", "missing"]);
+      expect((await fs.call("kind", [{ path: join(r, "link-out"), follow: true }])).value).toBe("dir");
+      expect((await fs.call("kind", [{ path: "relative" }])).value).toBe("missing");
+      expect(await fs.call("repoAbove", [{}])).toEqual({ ok: true, value: true });
+      const cap = await fs.call("readCapped", [{ path: "a.txt", max: 3 }]);
+      expect([cap.value.bytes, cap.value.size, cap.value.truncated]).toEqual([{ __b64: Buffer.from("hel").toString("base64") }, 5, true]);
+      expect(await fs.call("readCapped", [{ path: "link-out/secret.txt", max: 10 }])).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+      expect(await fs.call("readCapped", [{ path: "fifo", max: 10 }])).toMatchObject({ ok: false, error: { code: "invalid" } });
+      expect(await fs.call("readCapped", [{ path: "a.txt", max: 11 * 1024 * 1024 }])).toMatchObject({ ok: false, error: { code: "invalid" } });
+      const ctx = await fs.call("scanContext", [{ cwd: join(r, "sub", "deep"), names: ["AGENTS.md", "CLAUDE.md", "../x"] }]);
+      expect(ctx.value.map((f: any) => f.path)).toEqual([join(r, "AGENTS.md"), join(r, "sub", "CLAUDE.md")]);
+      const cmds = await fs.call("scanCommands", [{ cwd: join(r, "sub") }]);
+      expect([cmds.value.prompts.map((f: any) => f.path), cmds.value.skills.map((f: any) => [f.path, f.top])]).toEqual([
+        [join(r, ".pi", "prompts", "hello.md")],
+        [[join(r, ".pi", "skills", "s1", "SKILL.md"), false], [join(r, ".agents", "skills", "top.md"), true]],
+      ]);
+      const walked = await fs.call("walk", [{ max: 100 }]);
+      expect(walked.value.files).toEqual(expect.arrayContaining(["a.txt", "AGENTS.md", "sub/CLAUDE.md", "fifo", "link-out", "dangling"]));
+      expect(walked.value.files.some((f: string) => f.startsWith("node_modules/") || f.startsWith(".pi/") || f.startsWith(".git/"))).toBe(false);
+      expect((await fs.call("walk", [{ max: 2 }])).value).toMatchObject({ truncated: true });
+      expect(await fs.call("head", [{}])).toEqual({ ok: true, value: { text: "ref: refs/heads/main\n" } });
+      expect(await fs.call("head", [{}], [join(r, ".piayn", "worktrees", "w1")])).toEqual({ ok: true, value: { text: "0123456789abcdef0123456789abcdef01234567\n" } });
+      expect(await fs.call("head", [{}], [join(r, ".piayn", "worktrees", "w2")])).toEqual({ ok: true, value: { text: null } }); // its gitdir points outside
+    } finally { fs.stop(); }
+  });
+
+  test("a root that is gone or not its own real path: {ready: false} fails the start at once with its reason", async () => {
+    const h = hostOf(main.c.open, BUN, bundle);
+    symlinkSync(ws(), join(main.home, "work", "proj-link"));
+    for (const [root, reason] of [[join(main.home, "work", "gone"), "project_missing"], [join(main.home, "work", "proj-link"), "project_replaced"], [join(ws(), "a.txt"), "project_replaced"]] as const) {
+      const fs = remoteFsPool(remoteFsSpawn(h, root), root);
+      const t0 = Date.now();
+      expect([root, (await fs.call("exists", ["x"])).error?.code]).toEqual([root, reason]);
+      expect(Date.now() - t0).toBeLessThan(SSH_LIMITS.fsHelpers.readyMs / 2);
+      fs.stop();
+    }
+  });
+
+  test("the idle exit without input, and the pings that prevent it", async () => {
+    const spawn = fsHelperSpawn(main.c.open, helperCommand("posix", BUN, bundle.sha12, "fs"), ws(), { idleMs: 300 });
+    const quiet = await spawn();
+    const pinged = await spawn();
+    const ping = setInterval(() => pinged.stdin.write(`${JSON.stringify({ m: "ping" })}\n`), 50);
+    try {
+      const t0 = Date.now();
+      await quiet.exited;
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(250);
+      await Bun.sleep(400);
+      let done = false;
+      pinged.exited.then(() => { done = true; });
+      await Bun.sleep(10);
+      expect(done).toBe(false);
+    } finally { clearInterval(ping); pinged.kill(); }
+  });
+});
+
+// ---- run mode -------------------------------------------------------------------------------------------------------
+
+describe("run mode (§6.5)", () => {
+  const root = () => join(main.home, "work", "proj");
+  const run = (argv: string[], opts: Parameters<typeof remoteRun>[3] = {}, rt = BUN) => remoteRun(hostOf(main.c.open, rt, bundle), root(), argv, opts);
+
+  for (const rt of RUNTIMES) {
+    test(`RunResult as run() gives it: code, output, cwd, stdin and its end, a missing command (${rt.includes("bun") ? "bun" : "node"})`, async () => {
+      expect(await run(["sh", "-c", "pwd; echo err >&2; exit 3"], { cwd: "sub" }, rt)).toEqual({ code: 3, stdout: `${join(root(), "sub")}\n`, stderr: "err\n", truncated: false, timedOut: false });
+      expect((await run(["pwd"], { cwds: [join(root(), "gone"), join(root(), "sub", "deep"), root()] }, rt)).stdout).toBe(`${join(root(), "sub", "deep")}\n`);
+      expect((await run(["pwd"], {}, rt)).stdout).toBe(`${root()}\n`);
+      // the I frame is the command's EOF (git check-ignore --stdin needs it, review I7)
+      expect(await run(["wc", "-c"], { stdin: "twelve bytes" }, rt)).toMatchObject({ code: 0, stdout: "12\n" });
+      expect((await run(["sh", "-c", 'printf "%s" "$FOO"'], { env: { FOO: "bar" } }, rt)).stdout).toBe("bar");
+      expect(await run(["no-such-command-piayn"], {}, rt)).toEqual({ code: 127, stdout: "", stderr: "piayn: no-such-command-piayn: command not found\n", truncated: false, timedOut: false });
+    expect(await run(["no-such-command-piayn"], { maxBytes: 5 }, rt)).toEqual({ code: 127, stdout: "", stderr: "piayn", truncated: true, timedOut: false }); // its message within the caps too
+      const bad = await rejection(run(["pwd"], { cwd: "link-out" }, rt));
+      expect([bad.code, bad.message]).toEqual(["bad_cwd", "not a folder in the project: link-out"]);
+    });
+  }
+
+  test("refusals before anything runs: argv as run() checks it, stdoutTo, a project root that is gone", async () => {
+    for (const argv of [[], [""], ["-c"], ["a\0b"]]) expect(String((await rejection(run(argv)))?.message)).toBe("invalid argv");
+    expect(String((await rejection(run(["true"], { env: { "A-B": "x" } })))?.message)).toBe("invalid environment variable: A-B");
+    expect((await rejection(run(["true"], { stdoutTo: join(tmp, "x") })))?.code).toBe("remote_unsupported");
+    const gone = await rejection(remoteRun(hostOf(main.c.open, BUN, bundle), join(main.home, "work", "gone"), ["true"]));
+    expect(gone.code).toBe("project_missing");
+  });
+
+  test("caps: the first maxBytes of each stream (truncated), keepTail's last maxBytes; the timeout kills with code null", async () => {
+    const r = await run(["sh", "-c", "yes | head -c 300000; yes e | head -c 300000 >&2"], { maxBytes: 7 });
+    expect(r).toEqual({ code: 0, stdout: "y\ny\ny\ny", stderr: "e\ne\ne\ne", truncated: true, timedOut: false });
+    const t = await run(["sh", "-c", "seq 1 100000; echo tail-end"], { maxBytes: 9, keepTail: true });
+    expect([t.stdout, t.truncated]).toEqual(["tail-end\n", true]);
+    expect(await run(["sh", "-c", "echo small"], { maxBytes: 100, keepTail: true })).toMatchObject({ stdout: "small\n", truncated: false });
+    const t0 = Date.now();
+    expect(await run(["sleep", "5"], { timeoutMs: 300 })).toEqual({ code: null, stdout: "", stderr: "", truncated: false, timedOut: true });
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
+  test("the window (the bash tool's): only the tail crosses, every skipped byte and line counted, the exact tail kept", async () => {
+    const h = hostOf(main.c.open, BUN, bundle);
+    const lines = 2000;
+    const window = { maxBytes: 200, maxLines: 5, minIntervalMs: 0 };
+    let bytes = 0, newlines = 0, frames = 0, skips = 0, tail = "";
+    const params = runParams(root(), ["sh", "-c", `seq 0 ${lines - 1} | sed 's/^/line-/'`], { timeoutMs: 20_000 }, { serverId: "srv-test", window });
+    const ch = await h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
+    const exit = await runStream(ch, params, {
+      onOutput: (_s, b, skipped) => {
+        frames++;
+        const text = new TextDecoder().decode(b);
+        if (skipped) {
+          skips++;
+          bytes += skipped.bytes; newlines += skipped.newlines;
+          expect(b.length > window.maxBytes || text.split("\n").length - 1 > window.maxLines).toBe(true); // more than the window follows a skip
+          tail = "";
+        }
+        bytes += b.length; newlines += text.split("\n").length - 1; tail += text;
+      },
+    });
+    const expected = Array.from({ length: lines }, (_, i) => `line-${i}\n`);
+    expect([exit.code, bytes, newlines, tail.endsWith(expected.slice(-window.maxLines).join(""))]).toEqual([0, expected.join("").length, lines, true]);
+    expect(skips).toBeGreaterThan(0);
+    // windowCut: the shortest suffix still more than the window, on a character
+    expect(windowCut("abcdef", 3, 100)).toBe(2);
+    expect(windowCut("a\nb\nc\nd\n", 100, 2)).toBe(3);
+    expect(windowCut("ab", 3, 100)).toBe(0);
+    expect(windowCut("x한글", 4, 100)).toBe(1); // "한글" is 6 bytes: cut before 한, not inside it
+    expect(windowCut("x😀😀", 5, 100)).toBe(1);
+  });
+
+  test("the end: after the command exits, what it left in its group (`cmd &`) is killed within the exit grace", async () => {
+    const t0 = Date.now();
+    const r = await run(["sh", "-c", `sleep 71.${TAG} & sleep 72.${TAG} >/dev/null 2>&1 & echo started`], { timeoutMs: 20_000 });
+    expect([r.code, r.stdout]).toEqual([0, "started\n"]);
+    expect(Date.now() - t0).toBeLessThan(5000); // not the 20 s timeout: the backgrounded sleep held stdout
+    await waitFor(() => pidsOf(`sleep 7[12]\\.${TAG}`).length === 0, 5000, "the group's end");
+  });
+
+  test("the watchdog: a client gone (its stdin ends) or a heartbeat lost kills the command; heartbeats keep it", async () => {
+    const h = hostOf(main.c.open, BUN, bundle);
+    const open = () => h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
+    const ch = await open();
+    const running = runStream(ch, runParams(root(), ["sleep", `73.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }));
+    await waitFor(() => pidsOf(`sleep 73\\.${TAG}`).length === 1, 5000, "the command");
+    ch.kill();
+    expect((await rejection(running)).code).toBe("ssh_helper_failed");
+    await waitFor(() => pidsOf(`sleep 73\\.${TAG}`).length === 0, 5000, "the watchdog");
+    // no frame for the helper's idle time (a test build shortens it): the heartbeat is lost
+    const lost = await runStream(await open(), { ...runParams(root(), ["sleep", `74.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }), __idleMs: 300 } as any);
+    expect([lost.code, lost.signal, lost.timedOut]).toEqual([null, "SIGKILL", false]);
+    expect(pidsOf(`sleep 74\\.${TAG}`).length).toBe(0);
+    const kept = await runStream(await open(), { ...runParams(root(), ["sleep", "0.8"], { timeoutMs: 60_000 }, { serverId: "srv-test" }), __idleMs: 300 } as any, { heartbeatMs: 100 });
+    expect([kept.code, kept.signal]).toEqual([0, null]);
+    // an abort sends k
+    const ac = new AbortController();
+    const aborted = remoteRun(h, root(), ["sleep", `75.${TAG}`], { timeoutMs: 60_000, signal: ac.signal });
+    await waitFor(() => pidsOf(`sleep 75\\.${TAG}`).length === 1, 5000, "the command");
+    ac.abort();
+    expect(await aborted).toMatchObject({ code: null, timedOut: false });
+    expect(pidsOf(`sleep 75\\.${TAG}`).length).toBe(0);
+  });
+
+  test("the pidfile while a run lives; the reaper kills the group of a helper that died, by pid and start time only", async () => {
+    const h = hostOf(main.c.open, BUN, bundle);
+    const dir = join(main.home, ".cache", "piayn", "srv-test", "run");
+    const params = runParams(root(), ["sleep", `76.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" });
+    const ch = await h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
+    const running = runStream(ch, params);
+    const file = join(dir, `${params.nonce}.json`);
+    await waitFor(() => existsSync(file), 5000, "the pidfile");
+    const rec = JSON.parse(readFileSync(file, "utf8"));
+    const stat = readFileSync(`/proc/${rec.pid}/stat`, "utf8");
+    expect([rec.pgid, rec.start, statSync(dir).mode & 0o777, statSync(file).mode & 0o777]).toEqual([rec.pid, stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19], 0o700, 0o600]);
+    // the helper dies without its cleanup (SIGKILL): the command and its pidfile stay
+    const helper = pidsOf(`${BUN} .cache/piayn/helper/${bundle.sha12}.mjs run`);
+    expect(helper.length).toBe(1);
+    process.kill(helper[0]!, "SIGKILL");
+    expect((await rejection(running)).code).toBe("ssh_helper_failed");
+    expect([pidsOf(`sleep 76\\.${TAG}`).length, existsSync(file)]).toEqual([1, true]);
+    // a live group leader recorded with another start time (a reused pid) is not touched; garbage is removed
+    const other = Bun.spawn(["setsid", "sleep", `77.${TAG}`], { stdio: ["ignore", "ignore", "ignore"] });
+    extra.push(other);
+    await waitFor(() => pidsOf(`sleep 77\\.${TAG}`).length === 1, 5000, "the other process");
+    writeFileSync(join(dir, `${"a".repeat(32)}.json`), JSON.stringify({ pid: other.pid, pgid: other.pid, start: "1" }));
+    writeFileSync(join(dir, `${"b".repeat(32)}.json`), "not json");
+    expect(await reapRemote(h)).toEqual({ killed: 1, removed: 3 });
+    await waitFor(() => pidsOf(`sleep 76\\.${TAG}`).length === 0, 5000, "the reaped group");
+    expect(pidsOf(`sleep 77\\.${TAG}`).length).toBe(1);
+    expect(existsSync(file)).toBe(false);
+    other.kill(9);
+  });
+});
+
+// ---- browse and env -------------------------------------------------------------------------------------------------
+
+describe("browse and env (§6.7, §6.8)", () => {
+  test("browse: the picker on the host, ~ the remote home; a refusal keeps the picker's code and status", async () => {
+    const b = host("browse");
+    mkdirSync(join(b.home, "code", "app"), { recursive: true });
+    mkdirSync(join(b.home, ".hidden"));
+    const h = hostOf(b.c.open, BUN, bundle);
+    await ensureHelper(h);
+    const list = await browseRemote(h, "list", "~");
+    expect([list.path, list.home, list.display, list.dirs.map((d: any) => d.name)]).toEqual([b.home, b.home, "~", ["code"]]);
+    expect((await browseRemote(h, "list", "~", true)).dirs.map((d: any) => d.name).filter((n: string) => n !== ".bun")).toEqual([".cache", ".hidden", "code"]); // (bun may make its own ~/.bun)
+    expect(await browseRemote(h, "normalize", "~/code/app")).toEqual({ path: join(b.home, "code", "app") });
+    expect((await browseRemote(h, "mkdir", "~/code/new/deeper")).path).toBe(join(b.home, "code", "new", "deeper"));
+    const e = await rejection(browseRemote(h, "list", "~/missing"));
+    expect([e instanceof HelperError, e.code, e.params?.status]).toEqual([true, "path_missing", 404]);
+    expect((await rejection(browseRemote(h, "rm" as any, "~"))).code).toBe("invalid");
+  });
+
+  test("env: the login shell's environment after its own output, SSH_* and shell state dropped, the pager and terminal set", async () => {
+    const e = host("env", { env: { SSH_AUTH_SOCK: "/tmp/agent.sock" } });
+    writeFileSync(join(e.home, ".profile"), 'echo "profile junk before the marker"\nexport FOO=from-profile\nexport PAGER=less\nexport PS1="$ "\n');
+    const h = hostOf(e.c.open, BUN, bundle);
+    await ensureHelper(h);
+    const got = await captureEnv(h);
+    expect(got.source).toBe("login");
+    expect([got.env.FOO, got.env.PAGER, got.env.GIT_PAGER, got.env.TERM, got.env.HOME]).toEqual(["from-profile", "cat", "cat", "dumb", e.home]);
+    expect(typeof got.env.LANG).toBe("string");
+    for (const k of ["SSH_CONNECTION", "SSH_AUTH_SOCK", "PWD", "OLDPWD", "SHLVL", "_", "PS1"]) expect([k, k in got.env]).toEqual([k, false]);
+    // no login shell to ask: the minimal environment
+    const n = host("env-none", { shell: "" });
+    const h2 = hostOf(n.c.open, BUN, bundle);
+    await ensureHelper(h2);
+    const min = await captureEnv(h2);
+    expect([min.source, Object.keys(min.env).sort()]).toEqual(["fallback", ["HOME", "LANG", "PATH"]]);
+    expect(dumpClean({ A: "1", "BASH_FUNC_x%%": "() {}", SSH_TTY: "x", LANG: "ko_KR.UTF-8", N: 3 as any })).toEqual({ A: "1", LANG: "ko_KR.UTF-8", TERM: "dumb", PAGER: "cat", GIT_PAGER: "cat" });
+  });
+});
+
+// ---- a hostile helper -----------------------------------------------------------------------------------------------
+
+describe("a hostile helper is cut off, never trusted (§6.3, review S8)", () => {
+  const hostile = (mode: string): HelperOpen => (req) => main.c.open({ ...req, command: `exec ${BUN} ${HOSTILE} ${mode}` });
+  const params = (o: Partial<Parameters<typeof runParams>[3]> = {}, opts: Parameters<typeof runParams>[2] = {}) => runParams("/nonexistent", ["true"], { timeoutMs: 1000, maxBytes: 64, ...opts }, { serverId: "s", ...o });
+
+  test("run mode: junk without a sync line, unknown types, a frame over the cap, ignored caps, misplaced or malformed frames, no exit", async () => {
+    for (const mode of ["junk", "type", "huge", "caps", "skip", "exit", "early", "noexit"]) {
+      const ch = await hostile(mode)({ command: "", kind: "short" });
+      const t0 = Date.now();
+      const e = await rejection(runStream(ch, params()));
+      expect([mode, e?.code]).toEqual([mode, "ssh_helper_failed"]);
+      expect([mode, Date.now() - t0 < 2000]).toEqual([mode, true]); // at once: not after a timeout
+      expect([mode, await Promise.race([ch.exited.then(() => "closed"), Bun.sleep(1000).then(() => "open")])]).toEqual([mode, "closed"]);
+    }
+    const w = await hostile("window")({ command: "", kind: "short" });
+    expect((await rejection(runStream(w, params({ window: { maxBytes: 100, maxLines: 10, minIntervalMs: 0 } })))).code).toBe("ssh_helper_failed");
+    // a helper that goes silent and ignores k: cut off graceMs after its timeout, reported as a killed command
+    const s = await hostile("silent")({ command: "", kind: "short" });
+    expect(await runStream(s, params({}, { timeoutMs: 200 }), { graceMs: 200 })).toEqual({ code: null, signal: null, truncated: false, timedOut: true });
+  });
+
+  test("frame modes (browse...): a frame that is not the answer, junk", async () => {
+    for (const mode of ["early", "junk"]) {
+      const ch = await hostile(mode)({ command: "", kind: "short" });
+      expect([mode, (await rejection(frameCall(ch, { nonce: newNonce() }, 3000))).code]).toEqual([mode, "ssh_helper_failed"]);
+    }
+  });
+
+  test("fs mode: another id, an extra line, bytes where text is due, a path outside the root, a long line, no sync line", async () => {
+    const root = join(main.home, "work", "proj");
+    const cases: [string, string, unknown[], Partial<ConstructorParameters<typeof SandboxFs>[4]>?][] = [
+      ["fs-id", "readTextFile", ["a.txt"]], ["fs-b64", "readTextFile", ["a.txt"]], ["fs-outside", "absolutePath", ["a.txt"]],
+      ["fs-long", "readTextFile", ["a.txt"], { lineMax: 1000 }], ["fs-junk", "readTextFile", ["a.txt"], { readyMs: 3000 }],
+    ];
+    for (const [mode, m, a, over] of cases) {
+      const fs = remoteFsPool(fsHelperSpawn(hostile(mode), "unused", root), root, () => {}, over ?? {});
+      const r = await fs.call(m, a);
+      expect([mode, r.ok, fs.restarts > 0 || mode === "fs-junk"]).toEqual([mode, false, true]);
+      fs.stop();
+    }
+    // an extra line after a good answer kills the helper instead of answering the next call
+    const fs = remoteFsPool(fsHelperSpawn(hostile("fs-extra"), "unused", root), root, () => {});
+    expect(await fs.call("readTextFile", ["a.txt"])).toEqual({ ok: true, value: "x" });
+    await waitFor(() => fs.restarts === 1, 3000, "the kill");
+    fs.stop();
+    // the shape check itself
+    const check = fsAnswerCheck("/r");
+    expect([check("readTextFile", { ok: true, value: "t" }), check("readTextFile", { ok: true, value: { __b64: "eA==" } }), check("readBinaryFile", { ok: true, value: "t" })]).toEqual([true, false, false]);
+    expect([check("absolutePath", { ok: true, value: "/r/x" }), check("absolutePath", { ok: true, value: "/rx" }), check("canonicalPath", { ok: true, value: "/etc" })]).toEqual([true, false, false]);
+    expect([check("listDir", { ok: true, value: [{ name: "x", path: "/r/x", kind: "file", size: 1, mtimeMs: 1 }] }), check("listDir", { ok: true, value: [{ name: { __b64: "" }, path: "/r/x", kind: "file", size: 1, mtimeMs: 1 }] })]).toEqual([true, false]);
+    expect([check("x", { ok: false, error: { code: "not_found", message: "m" } }), check("x", { ok: false, error: { code: "BAD", message: "m" } }), check("x", { ok: false, error: { code: "a", message: "m", extra: {} } })]).toEqual([true, false, false]);
+    expect([check("writeFile", { ok: true }), check("writeFile", { ok: true, value: "x" }), check("unknownMethod", { ok: true, value: 1 }), check("readTextFile", "x")]).toEqual([true, false, false, false]);
+  });
+});
+
+// ---- over the fake ssh ----------------------------------------------------------------------------------------------
+
+describe("over a master and its channels (the fake ssh)", () => {
+  test("install, run, fs and the watchdog through mux channels with no config and a dummy destination", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 10.0.0.9\n", fail: "motd" });
+    const ctl = join(f.dir, "m.sock");
+    const fixed = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "SessionType=none", "-o", `ControlPath=${ctl}`, "-M", "-o", "ControlMaster=yes", "-o", "ControlPersist=no"];
+    const m = Bun.spawn([f.bin, "-F", f.config, ...fixed, "--", "devbox"], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    extra.push(m);
+    await waitFor(() => existsSync(`${ctl}.fake`), 10_000, "the master");
+    const open: HelperOpen = async (req) => {
+      const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", "BatchMode=yes", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/bin/false",
+        "-o", "RequestTTY=no", "-o", "EscapeChar=none", "-o", "LogLevel=ERROR", "-T", "--", "piayn", req.command], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      extra.push(p);
+      const sink = p.stdin as import("bun").FileSink;
+      const ch: SshChannel = {
+        stdout: p.stdout as ReadableStream<Uint8Array>, stderr: p.stderr as ReadableStream<Uint8Array>,
+        write: async (b) => { sink.write(b); await sink.flush(); }, end: () => { try { sink.end(); } catch {} }, kill: () => p.kill("SIGKILL"),
+        exited: p.exited.then((code) => ({ code, signal: p.signalCode ?? null })),
+      };
+      return ch;
+    };
+    const home = f.remoteHome("10.0.0.9");
+    const h = hostOf(open, BUN, bundle);
+    expect(await ensureHelper(h)).toBe("installed");
+    expect(existsSync(join(home, bundle.path))).toBe(true);
+    const root = join(home, "proj");
+    mkdirSync(root);
+    writeFileSync(join(root, "a.txt"), "over ssh");
+    expect(await remoteRun(h, root, ["sh", "-c", "pwd; cat a.txt"])).toEqual({ code: 0, stdout: `${root}\nover ssh`, stderr: "", truncated: false, timedOut: false });
+    const fs = remoteFsPool(remoteFsSpawn(h, root), root);
+    expect(await fs.call("readTextFile", ["a.txt"])).toEqual({ ok: true, value: "over ssh" });
+    fs.stop();
+    // the client killed: the fake's channel command keeps running with its stdin closed; the helper's watchdog ends it
+    const ch = await open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
+    const running = runRemote(ch, runParams(root, ["sleep", `78.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }));
+    await waitFor(() => pidsOf(`sleep 78\\.${TAG}`).length === 1, 10_000, "the remote command");
+    ch.kill();
+    expect((await rejection(running)).code).toBe("ssh_helper_failed");
+    await waitFor(() => pidsOf(`sleep 78\\.${TAG}`).length === 0, 5000, "the watchdog");
+    expect(f.calls().filter((c) => c.mode === "fallback")).toEqual([]);
+    m.kill("SIGTERM");
+  });
+});
+
