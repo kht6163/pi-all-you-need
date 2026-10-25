@@ -35,11 +35,13 @@
 import { resolve as resolvePath, join } from "node:path";
 import { userInfo } from "node:os";
 import { maskDeep } from "../mask.ts";
+import type { Backends } from "../backend.ts";
 import type { ProjectStore } from "../projects.ts";
 import { destOk } from "../ssh/argv.ts";
 import { configAliases, readAliasesFile } from "../ssh/config-scan.ts";
 import { SshError } from "../ssh/errors.ts";
 import { SshHosts, type StoredHost } from "../ssh/hosts.ts";
+import { createSshRemote, type SshRemote } from "../ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../ssh/transport.ts";
 import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ssh/types.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
@@ -53,7 +55,11 @@ export type SshRouteDeps = {
   /** $PIAYN_HOME */
   home: string;
   extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">;
-  projects: Pick<ProjectStore, "list" | "listAll">;
+  projects: Pick<ProjectStore, "list" | "listAll" | "get"> & Partial<Pick<ProjectStore, "setRemote">>;
+  /** (Stage 3.9e1) the server's backends: a remote project's backend comes from here (absent: none, tests) */
+  backends?: Pick<Backends, "setRemote">;
+  /** the server's spill folder (a remote env's spill and temp files; default data/run/spill under home) */
+  spillDir?: string;
   /** the server's auth mode (GET /api/ssh says it: the confirm dialog warns in auth off) */
   auth?: "off" | "token";
   /** Sends `data` as `event: <ev>` on every open SSE stream (src/server.ts streams). */
@@ -63,7 +69,7 @@ export type SshRouteDeps = {
   /** tests (in-process): the transport's options */
   transport?: { readyMs?: number; idleMs?: (h: SshHost) => number; channelWaitMs?: number; authMs?: number; setpriv?: string | null; now?: () => number };
 };
-export type SshFeature = { transport: SshTransport; hosts: SshHosts; close: () => Promise<void> };
+export type SshFeature = { transport: SshTransport; hosts: SshHosts; remote: SshRemote; close: () => Promise<void> };
 
 /** The piayn checkout this server runs from (the guard's app folder: the remote helper bundle's source). */
 const APP_DIR = resolvePath(import.meta.dir, "..", "..");
@@ -82,6 +88,12 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
     projects: () => d.projects.list().map((p) => ({ path: p.path, name: p.name })),
     ...d.transport,
   });
+
+  // (Stage 3.9e1) the remote projects: the transport's probe / reclaim / key installer, a backend per remote project, the
+  // rows' checks; the store and the backends get them (without this a remote project is unavailable ssh_off)
+  const remote = createSshRemote({ transport, hosts, projects: d.projects, enabled, log: (l) => log(l), spillDir: d.spillDir ?? join(d.home, "data", "run", "spill"), env });
+  d.projects.setRemote?.({ check: (p) => remote.check(p), hostName: (id) => remote.hostName(id), display: (p) => remote.display(p) });
+  d.backends?.setRemote(remote);
 
   // event: ssh {hosts, rev, boot}: one per tick however many states changed in it
   // (also after a change of the list: its rev moved, so a tab reloads it)
@@ -238,6 +250,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (verb === "remove") {
         const h = await hosts.remove(id, () => remoteCount(id));
         await transport.forget(id);
+        remote.forgetHost(id);
         push();
         log(`ssh: host "${h.name}" (${id}) removed by ${peer ?? "?"}`);
         return json(200, { ok: true });
@@ -249,5 +262,5 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
     }
   });
 
-  return { transport, hosts, close: () => transport.close() };
+  return { transport, hosts, remote, close: async () => { remote.stop(); await transport.close(); } };
 }

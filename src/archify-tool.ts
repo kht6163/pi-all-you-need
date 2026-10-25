@@ -101,6 +101,8 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       if (args?.outDir && !outDir) return fail("Not run: outDir is a folder name inside the request's (e.g. review-2).");
       if (outDir) extra.push("--out-dir", `${name}/${outDir}`);
       const env = api?.env, root = env?.piaynRoot;
+      // an SSH remote project (Stage 3.9e, §8): Archify runs in this machine's sandbox only; its root is another machine's path
+      if (env?.piaynRemote) return fail("Not run: Archify is not available for a project on an SSH host (remote_unsupported).");
       if (!env?.exec || typeof root !== "string") return fail("Not run: this session has no project sandbox.");
       const folder = await deps.folder(String(api.conversationId), root).catch(() => undefined);
       if (!folder) return fail("Not run: the session's Archify folder could not be made (is the archify switch on?).");

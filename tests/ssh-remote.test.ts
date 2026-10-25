@@ -1,0 +1,189 @@
+// SSH remote projects end to end (Stage 3.9e1, D165, D168; the wiki's SSH remote projects design §7, §10): a test server
+// with the fake ssh (sshEnv) and the switch on — a host added (resolve + its hash), a remote project added on it
+// (POST /api/projects {host, path}: normalized on the host), the folder picker on the host, a session there whose stub
+// model's tools run in the fake remote home (read / write / edit / bash), "!cmd", the viewer, the Files tile, @ files,
+// the Changes view, a worktree session, uploads; the project row's reason following the host's state; the host down:
+// clean ssh_<reason> tool errors; and the fail-safe: this machine's folder of the remote path is never touched.
+// Run:
+//   bun test tests/ssh-remote.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
+import { SSH_PATHS } from "../src/ssh/types.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-ssh-remote-");
+const home = join(tmp, "home");
+let srv: Srv, c: Client, f: FakeSsh;
+let hostId = "", pid = "", rhome = "", root = "";
+
+const waitFor = async <V>(fn: () => V | Promise<V>, ms = 15_000, what = "condition") => {
+  const until = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(20);
+  }
+};
+const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
+const row = async () => (await c.get("/api/projects")).j.projects.find((p: any) => p.id === pid);
+const hostState = async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId)?.state;
+
+beforeAll(async () => {
+  f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.90\n  IdentityFile ${join(tmp, "no-such-key")}\n  UserKnownHostsFile ${join(tmp, "no-such-kh")}\n` });
+  rhome = f.remoteHome("192.0.2.90");
+  mkdirSync(rhome, { recursive: true });
+  root = join(rhome, "proj");
+  mkdirSync(join(root, "sub"), { recursive: true });
+  writeFileSync(join(root, "a.txt"), "remote file\n");
+  git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "first");
+  // a remote project whose host is not in hosts.json (removed by hand): listed, unavailable ssh_no_host
+  mkdirSync(join(home, "data", "ssh"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
+  srv = await startServer({ home, env: sshEnv(f), seedProject: true });
+  c = client(srv.base);
+  expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
+  const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
+  expect(r.status).toBe(200);
+  const add = await c.post("/api/ssh/hosts", { dest: "devbox", expect: r.j.hash });
+  expect(add.status).toBe(201);
+  hostId = add.j.id;
+  await waitFor(async () => (await hostState()) === "ready", 30_000, "the host ready");
+}, 60_000);
+afterAll(async () => { await srv?.stop(); });
+
+describe("a remote project", () => {
+  test("the picker browses the host; the project is added there (normalized, duplicate refused); its row", async () => {
+    const b = await c.get(`/api/fs?host=${hostId}&path=${encodeURIComponent("~")}`);
+    expect(b.status).toBe(200);
+    expect([b.j.path, b.j.host, b.j.dirs.map((d: any) => d.name)]).toEqual([rhome, hostId, expect.arrayContaining(["proj"])]);
+    const add = await c.post("/api/projects", { host: hostId, path: "~/proj" });
+    expect(add.status).toBe(201);
+    pid = add.j.id;
+    expect([add.j.path, add.j.host, add.j.display, add.j.available]).toEqual([root, { id: hostId, name: "devbox" }, "devbox:~/proj", true]);
+    expect((await c.post("/api/projects", { host: hostId, path: root })).j).toMatchObject({ code: "project_exists", params: { id: pid } });
+    expect((await c.get(`/api/fs?host=${hostId}&path=${encodeURIComponent(rhome)}`)).j.dirs.find((d: any) => d.name === "proj").projectId).toBe(pid);
+    const mk = await c.post("/api/fs/mkdir", { host: hostId, path: "~/made" });
+    expect([mk.status, mk.j.path, existsSync(join(rhome, "made"))]).toEqual([201, join(rhome, "made"), true]);
+    expect((await c.get("/api/projects")).j.projects.find((p: any) => p.id === "pnohost0001")).toMatchObject({ available: false, reason: "ssh_no_host" });
+    // the local projects file holds no remote path (3.9b3)
+    expect(readFileSync(join(home, "data", "projects.json"), "utf8")).not.toContain(root);
+  }, 30_000);
+
+  let sid = "";
+  test("the stub model's tools run on the host: write, read, edit, bash (the host's login environment, no sandbox)", async () => {
+    sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const [w] = await runTools(c, sid, `STUB_TOOL:write ${JSON.stringify({ path: "w.txt", content: "written\n" })}`);
+    expect(w.status).toBe("done");
+    expect(readFileSync(join(root, "w.txt"), "utf8")).toBe("written\n");
+    const [r] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "a.txt" })}`);
+    expect([r.status, r.output]).toEqual(["done", expect.stringContaining("remote file")]);
+    const [e] = await runTools(c, sid, `STUB_TOOL:edit ${JSON.stringify({ path: "w.txt", edits: [{ oldText: "written", newText: "edited" }] })}`);
+    expect(e.status).toBe("done");
+    expect(readFileSync(join(root, "w.txt"), "utf8")).toBe("edited\n");
+    // the bash tool: the project folder, the account's HOME (not the sandbox's scratch one), the captured PATH
+    const [b] = await runTools(c, sid, "STUB_BASH:pwd; echo $HOME; echo $PATH; cat w.txt");
+    // (the login shell's profile may add to the fake's PATH)
+    expect([b.status, b.output]).toEqual(["done", expect.stringMatching(new RegExp(`^${root}\\n${rhome}\\n/usr/local/bin:/usr/bin:/bin(:[^\\n]*)?\\nedited\\n$`))]);
+    // outside the project: the path tools are confined by the helper
+    const [o] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: join(rhome, "..", "..", "..", "..", "etc", "hostname") })}`);
+    expect([o.status, o.output]).toEqual(["error", expect.stringContaining("outside the project")]);
+    // no local sandbox was ever made for the remote project (fail-safe, 3.9b3)
+    expect((await c.get("/api/debug/sandboxes")).j.pools).toBe(0);
+    // every remote command went over the master (no fallback connection)
+    expect(f.calls().filter((x) => x.mode === "fallback")).toEqual([]);
+  }, 60_000);
+
+  test("!cmd, the viewer, the Files tile, @ files, the Changes view and uploads on the host", async () => {
+    const sh = await c.post(`/api/sessions/${sid}/shell`, { command: "echo bang-$((6*7)); pwd" });
+    expect(sh.status).toBe(202);
+    const done = await waitFor(async () => { const st = (await c.get(`/api/sessions/${sid}/state`)).j; return (st.items ?? []).find((x: any) => x.type === "shell" && x.status !== "running"); }, 15_000, "the ! command");
+    expect([done.status, done.output]).toEqual(["done", `bang-42\n${root}\n`]);
+    const v = await c.get(`/api/sessions/${sid}/view?path=a.txt`);
+    expect([v.status, v.j.text]).toEqual([200, "remote file\n"]);
+    const tr = await c.get(`/api/sessions/${sid}/tree?path=`);
+    expect([tr.status, tr.j.entries?.map((x: any) => x.name)]).toEqual([200, expect.arrayContaining(["a.txt", "sub", "w.txt"])]);
+    const fl = await c.get(`/api/sessions/${sid}/files?q=a.t`);
+    expect([fl.status, fl.j.files]).toEqual([200, expect.arrayContaining(["a.txt"])]);
+    const ch = await c.get(`/api/sessions/${sid}/changes`);
+    expect([ch.status, ch.j.git, ch.j.files.map((x: any) => [x.path, x.status, x.added])]).toEqual([200, true, [["w.txt", "??", 1]]]);
+    const up = await c.post(`/api/sessions/${sid}/uploads`, { name: "note.txt", data: Buffer.from("uploaded").toString("base64") });
+    expect(up.status).toBe(201);
+    expect(readFileSync(join(root, ".piayn", "uploads", sid, "note.txt"), "utf8")).toBe("uploaded");
+  }, 60_000);
+
+  test("a worktree session: made on the host by its git and the helper's copy, its tools work there", async () => {
+    writeFileSync(join(root, "new.txt"), "untracked\n");
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
+    expect(r.status).toBe(201);
+    const wsid = String(r.j.id);
+    const wt = join(root, ".piayn", "worktrees", wsid);
+    expect([existsSync(join(wt, "a.txt")), readFileSync(join(wt, "new.txt"), "utf8")]).toEqual([true, "untracked\n"]);
+    expect(readFileSync(join(root, ".git", "info", "exclude"), "utf8")).toContain("/.piayn/");
+    const [b] = await runTools(c, wsid, "STUB_BASH:pwd; git branch --show-current");
+    expect([b.status, b.output]).toEqual(["done", `${wt}\npiayn/${wsid}\n`]);
+    expect((await c.post(`/api/sessions/${wsid}/delete`, {})).status).toBe(200);
+    await waitFor(() => !existsSync(wt), 15_000, "the worktree removed");
+  }, 60_000);
+
+  test("the prompt never holds this machine's files at the remote path (review I1): no project_context, no skills from here", async () => {
+    writeFileSync(join(root, "AGENTS.md"), `local-marker-${TAG}\n`);
+    mkdirSync(join(root, ".pi", "skills", "s1"), { recursive: true });
+    writeFileSync(join(root, ".pi", "skills", "s1", "SKILL.md"), `---\nname: s1\ndescription: skill-${TAG}\n---\nbody\n`);
+    const s2 = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect((await c.post(`/api/sessions/${s2}/messages`, { text: "STUB_CONTEXT" })).status).toBe(202);
+    expect((await waitReply(c, s2, "context=")).text).toBe("context=(none)");
+    expect((await c.post(`/api/sessions/${s2}/messages`, { text: "STUB_SKILLS" })).status).toBe(202);
+    expect((await waitReply(c, s2, "skills=")).text).toBe("skills=(none)");
+    expect(JSON.stringify((await c.get(`/api/sessions/${s2}/commands`)).j)).not.toContain(`skill-${TAG}`);
+    expect(JSON.stringify((await c.get(`/api/projects/${pid}/commands`)).j)).not.toContain(`skill-${TAG}`);
+  }, 30_000);
+
+  test("push and Archify answer remote_unsupported", async () => {
+    expect((await c.post("/api/extensions", { id: "push", on: true })).status).toBe(200);
+    const p = await c.post(`/api/sessions/${sid}/push`, { action: "preview" });
+    expect([p.status, p.j.code, p.j.params]).toEqual([409, "remote_unsupported", { feature: "push" }]);
+    expect((await c.post("/api/extensions", { id: "push", on: false })).status).toBe(200);
+    expect((await c.post("/api/extensions", { id: "archify", on: true })).status).toBe(200);
+    const [a] = await runTools(c, sid, `STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "flow-1", candidate: "{}" })}`);
+    expect(a.output).toContain("remote_unsupported");
+    expect(existsSync(join(root, ".piayn", "archify"))).toBe(false);
+    expect((await c.post("/api/extensions", { id: "archify", on: false })).status).toBe(200);
+  }, 30_000);
+
+  test("the host down: tool calls fail with the host's code, the row follows the host's state; back up: it works again", async () => {
+    f.fail("unreachable");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+    const [b] = await runTools(c, sid, "STUB_BASH:echo never", 30_000);
+    expect([b.status, b.output]).toEqual(["error", expect.stringContaining("ssh_unreachable")]);
+    const [r] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "a.txt" })}`, 30_000);
+    expect([r.status, r.output]).toEqual(["error", expect.stringMatching(/ssh_unreachable/)]);
+    expect(await row()).toMatchObject({ available: false, reason: "ssh_unreachable" });
+    // a route on the project: its clean refusal
+    const v = await c.get(`/api/sessions/${sid}/view?path=a.txt`);
+    expect([v.status, v.j.code, v.j.params]).toEqual([409, "project_unavailable", { reason: "ssh_unreachable" }]);
+    f.fail("");
+    expect((await c.post(`/api/ssh/hosts/${hostId}/test`, {})).j.status.state).toBe("ready");
+    expect(await row()).toMatchObject({ available: true });
+    const [ok] = await runTools(c, sid, "STUB_BASH:echo again");
+    expect([ok.status, ok.output]).toEqual(["done", "again\n"]);
+  }, 90_000);
+
+  test("the switch off: the row is unavailable ssh_off, the picker on the host 409 ssh_off", async () => {
+    expect((await c.post("/api/extensions", { id: "ssh", on: false })).status).toBe(200);
+    expect(await row()).toMatchObject({ available: false, reason: "ssh_off" });
+    expect((await c.get(`/api/fs?host=${hostId}&path=~`)).j.code).toBe("ssh_off");
+    expect((await c.post("/api/projects", { host: hostId, path: "~/made" })).j.code).toBe("ssh_off");
+    expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
+    expect(await row()).toMatchObject({ available: true });
+  }, 30_000);
+});
+

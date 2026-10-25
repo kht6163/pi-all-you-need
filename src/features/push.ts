@@ -30,6 +30,7 @@ import type { Gh, GhChecks } from "../github.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { createPush, type Push } from "../push.ts";
 import type { ProjectStore } from "../projects.ts";
+import { SshError } from "../ssh/errors.ts";
 import type { BranchFolder } from "./branches.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
@@ -85,7 +86,12 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
       const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context);
       return { sub: !!meta?.parent, occupied: () => sessionOccupied(conv), conv };
     },
-    folderOf: async (sid) => { const f = await folderOf(await conversation(sid)); return { pid: f.pid, sb: f.sb, cwd: f.cwd }; },
+    folderOf: async (sid) => {
+      const f = await folderOf(await conversation(sid));
+      // an SSH remote project (Stage 3.9e, §8, Q6): push is off (its bundle would be written by the host's run)
+      if (f.sb.remote) throw new SshError("remote_unsupported", "push is not available for a project on an SSH host", { feature: "push" });
+      return { pid: f.pid, sb: f.sb, cwd: f.cwd };
+    },
   });
   // at start: data/push/tmp and data/push/home emptied, mirrors of projects that are gone removed (never when the
   // project list could not be read: src/push.ts sweep); a removed project's mirrors and record go with it
@@ -114,6 +120,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
     } catch (e) {
       if (e instanceof SessionGone) return gone();
       if (e instanceof PushError) return refusal(e);
+      if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
       if (req.signal.aborted) return json(409, { error: "cancelled", code: "push_expired" }); // (nobody reads it)
       log(`session ${id}: push failed: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`);
       return json(502, { error: "push failed (see the server log)", code: "push_failed" });

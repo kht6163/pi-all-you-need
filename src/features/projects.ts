@@ -8,6 +8,8 @@ import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, type Pro
 import { commandRows, type createCommandSources } from "../prompts.ts";
 import { ProviderError } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
+import { SshError } from "../ssh/errors.ts";
+import type { SshRemote } from "../ssh/remote.ts";
 import type { CodedError, Json, Log, RouteContext, RouteFn } from "./route.ts";
 
 export type ProjectRouteDeps = {
@@ -20,9 +22,36 @@ export type ProjectRouteDeps = {
   /** The removed project's cached Uploads and its sandbox helpers (src/server.ts uploadsCache, sandboxes). */
   uploadsCache: { delete(id: string): unknown };
   sandboxes: { release(id: string): unknown };
+  /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */
+  backends?: { release(id: string): unknown };
+  ssh?: () => Pick<SshRemote, "browse"> | undefined;
 };
 
-export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes }: ProjectRouteDeps): void {
+const str = (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !v.includes("\0");
+/**
+ * The folder picker's answer from a host's helper, rebuilt field by field (nothing it sends is trusted, §6.3), with the
+ * folders that already are projects on that host marked (byPath: the stored paths of the host's projects).
+ */
+export function remoteBrowseResult(v: any, byPath: ReadonlyMap<string, string>, host: string) {
+  if (!v || typeof v !== "object" || !str(v.path) || !str(v.display) || !str(v.home) || !(v.parent === null || str(v.parent)) || !Array.isArray(v.dirs)) {
+    throw new SshError("ssh_helper_failed", "remote helper: a browse answer of the wrong shape");
+  }
+  const dirs = v.dirs.slice(0, 1000).filter((d: any) => d && str(d.name) && str(d.path)).map((d: any) => {
+    const pid = byPath.get(d.path);
+    return { name: d.name, path: d.path, ...(d.link === true ? { link: true as const } : {}), writable: d.writable === true, ...(pid ? { projectId: pid } : {}) };
+  });
+  const pid = byPath.get(v.path);
+  return { path: v.path, display: v.display, parent: v.parent, home: v.home, writable: v.writable === true, ...(pid ? { projectId: pid } : {}), dirs, ...(v.truncated === true ? { truncated: true as const } : {}), host };
+}
+
+export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh }: ProjectRouteDeps): void {
+  /** The SSH feature's remote side for a request naming a host (none: SSH is off). */
+  const remoteFor = (host: unknown) => {
+    if (typeof host !== "string" || !/^h[a-z0-9]{10}$/.test(host)) throw new SshError("no_such_host", "no such host");
+    const r = ssh?.();
+    if (!r) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
+    return r;
+  };
   /** Session counts per project (one scan); undefined when the scan hit its cap (remove then refuses). */
   const sessionCounts = async () => { const r = await countByProject(agent); return r; };
   /**
@@ -47,6 +76,15 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (method !== "POST") return json(405, { error: "method not allowed" });
       const { body: b, error } = await body(8192);
       if (error) return error;
+      if (b.host !== undefined) {
+        // a folder on an SSH host (Stage 3.9e1, §4.4): normalized there (its real path, "~" its account's home), then stored
+        const r = remoteFor(b.host);
+        const n = await r.browse(b.host, "normalize", b.path);
+        if (!n || !str(n.path)) throw new SshError("ssh_helper_failed", "remote helper: a normalize answer of the wrong shape");
+        const added = await projects.addRemote({ host: b.host, path: n.path, name: b.name, color: b.color });
+        log(`project ${added.id} added: ${b.host}:${added.path}`);
+        return json(201, maskDeep(projects.row(added)));
+      }
       const added = await projects.add({ path: b.path, name: b.name, color: b.color });
       log(`project ${added.id} added: ${added.path}`);
       return json(201, maskDeep(projects.row(added)));
@@ -58,7 +96,8 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (!PROJECT_ID.test(cmds[1])) return json(404, { error: "no such project", code: "no_such_project" });
       if (method !== "GET") return json(405, { error: "method not allowed" });
       const proj = projects.resolveChecked(cmds[1]);
-      return json(200, maskDeep({ commands: commandRows(commands.find(proj.path, proj.path)) }));
+      // (an SSH remote project: never this machine's folder of the same path; Stage 3.9e1: the global ones)
+      return json(200, maskDeep({ commands: commandRows(proj.host ? commands.findGlobal() : commands.find(proj.path, proj.path)) }));
     }
     const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
     if (act) {
@@ -105,6 +144,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         b.sessions === "delete" ? (pid) => purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived }) : undefined);
       uploadsCache.delete(id);
       sandboxes.release(id);
+      backends?.release(id);
       log(`project ${id} removed from the list${deleted?.length ? ` with ${deleted.length} session(s)` : ""} (its folder is kept)`);
       return json(200, { ok: true, deleted: deleted ?? [] });
     }
@@ -112,12 +152,23 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
     if (p === "/api/fs") {
       if (method !== "GET") return json(405, { error: "method not allowed" });
       const path = url.searchParams.get("path");
+      const host = url.searchParams.get("host");
+      if (host !== null) {
+        const v = await remoteFor(host).browse(host, "list", path ?? undefined, url.searchParams.get("hidden") === "1");
+        return json(200, maskDeep(remoteBrowseResult(v, projects.byPath(host), host)));
+      }
       return json(200, maskDeep(browseDirs(path ?? undefined, url.searchParams.get("hidden") === "1", projects.byPath())));
     }
     if (p === "/api/fs/mkdir") {
       if (method !== "POST") return json(405, { error: "method not allowed" });
       const { body: b, error } = await body(8192);
       if (error) return error;
+      if (b.host !== undefined) {
+        const v = await remoteFor(b.host).browse(b.host, "mkdir", b.path);
+        const out = remoteBrowseResult(v, projects.byPath(b.host), b.host);
+        log(`folder created: ${b.host}:${out.path}`);
+        return json(201, maskDeep(out));
+      }
       const r = makeDir(b.path, projects.byPath());
       log(`folder created: ${r.path}`);
       return json(201, maskDeep(r));

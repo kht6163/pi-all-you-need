@@ -2130,6 +2130,8 @@
     // SSH remote projects (Stage 3.9a, D159; the wiki's SSH remote projects design, §4.6): every error code of src/ssh/types.ts
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
+    "ext.ssh.title": "SSH リモートプロジェクト",
+    "ext.ssh.desc": "SSH で接続するホスト（設定 > SSH）のフォルダもプロジェクトにできます。ツール・! コマンド・git はそのホストでそのアカウントとして、piayn のサンドボックスなしで動きます（piayn が ~/.cache/piayn に小さなヘルパーを入れます）。リモートプロジェクトでは push・Archify・プロジェクトの MCP サーバーは使えません。オフ: SSH 接続は行わず、リモートプロジェクトは使えません。",
     "err.ssh_unreachable": "SSH ホストに接続できません。",
     "err.ssh_timeout": "SSH 接続がタイムアウトしました。",
     "err.ssh_dns": "SSH ホスト名を解決できません。",

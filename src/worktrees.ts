@@ -72,6 +72,7 @@ export async function checkWorktreeSupport(sb: ProjectBackend, root: string): Pr
  * Written inside the sandbox (the agent may have made info/exclude a link: there it can only point inside the root).
  */
 async function excludeDataFolder(sb: ProjectBackend, root: string): Promise<void> {
+  if (sb.batch) return sb.batch.appendExclude(); // an SSH remote project: the host's helper (Stage 3.9e1; it may have no bash)
   const script = 'f=$1; mkdir -p -- "${f%/*}" || exit 1; [ -f "$f" ] && grep -qxF "/.piayn/" -- "$f" && exit 0; ' +
     '{ [ -s "$f" ] && [ -n "$(tail -c1 -- "$f")" ] && echo; echo "/.piayn/"; } >> "$f"';
   const r = await sb.run(["/bin/bash", "-c", script, "piayn-exclude", join(root, ".git", "info", "exclude")]);
@@ -84,6 +85,12 @@ async function excludeDataFolder(sb: ProjectBackend, root: string): Promise<void
  * list goes from git straight into the loop (no output cap can cut it). Returns the paths left out for size.
  */
 async function copyNewFiles(sb: ProjectBackend, from: string, into: string, max = MAX_COPIED_BYTES): Promise<string[]> {
+  if (sb.batch) {
+    // an SSH remote project (Stage 3.9e1): git lists the new files, the host's helper copies them (it may have no bash)
+    const l = await git(sb, from, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: SLOW_MS, maxBytes: 64 * 1024 * 1024 });
+    if (l.code !== 0 || l.truncated) throw new Error(`could not list the new files: ${why(l)}`);
+    return (await sb.batch.copyNew({ from, into, files: l.stdout.split("\0").filter(Boolean), max })).skipped;
+  }
   const script = 'set -o pipefail; dst=$1; max=$2; shift 2; total=0; ' +
     'git "$@" ls-files --others --exclude-standard -z | while IFS= read -r -d "" f; do ' +
     '[ -f "$f" ] && [ ! -L "$f" ] || continue; size=$(stat -c %s -- "$f") || continue; ' +

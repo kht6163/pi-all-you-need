@@ -164,6 +164,14 @@ async function statusList(o: ChangesTarget) {
  */
 async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, { added?: number; removed?: number }>> {
   if (!paths.length) return new Map();
+  if (o.sb.batch) {
+    // an SSH remote project (Stage 3.9e1): the host's helper counts (lines of a new file, binary ones without counts)
+    try {
+      const out = new Map<string, { added?: number; removed?: number }>();
+      for (const x of await o.sb.batch.countNew(o.cwd ?? o.root, paths)) out.set(x.path, "binary" in x ? {} : { added: x.added, removed: x.removed });
+      return out;
+    } catch { return new Map(); }
+  }
   const script = 'a=(); while [ "$1" != "--" ]; do a+=("$1"); shift; done; shift; ' +
     `for f; do s=$(stat -c %s -- "$f" 2>/dev/null) || continue; [ "$s" -le ${MAX_COUNTED_BYTES} ] || continue; ` +
     'git "${a[@]}" diff --no-index --numstat -z ' + DIFF_FLAGS.join(" ") + ' -- /dev/null "$f"; done; exit 0';

@@ -1,0 +1,379 @@
+// SSH remote projects wired into the server (Stage 3.9e1, D165, D168; the wiki's SSH remote projects design §7): the
+// transport's hooks (the probe run on a master that just came up, the reclaim of idle fs helpers, the key installer),
+// what the server knows about each host after its probe (its shell family, runtime, platform, captured login
+// environment), and a ProjectBackend per remote project — the same seam src/project-sandbox.ts is for a local one, so
+// every module that works on a project's files goes through the same lines (src/backend.ts).
+//
+// Nothing here ever touches this machine's folder of a remote project's path: the paths go to the host's helper only
+// (the fail-safes of 3.9b3: ProjectStore.list() is local only, ProjectSandboxes.get refuses a remote project).
+//
+// A host's state decides a remote project's row (check: available while its host is idle / connecting / auth / ready
+// or failed past its retryAt; else unavailable ssh_<reason>; the switch off ssh_off; its host gone ssh_no_host), plus
+// the project's own project_missing / project_replaced the helper answered (cleared by the next call that works or by
+// the host's next connection). Every operation that cannot reach the host fails with that host's code (ssh_<reason>,
+// ssh_busy, ssh_off): an SshError for run() and the routes, an fs answer {ok: false, error: {code}} for the file calls.
+import { readFileSync } from "node:fs";
+import { posix, win32 } from "node:path";
+import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
+import { ProjectError, type Project } from "../projects.ts";
+import type { RunOptions, RunResult } from "../project-sandbox.ts";
+import { HelperStartError, type SandboxFs } from "../sandbox.ts";
+import { createRemoteEnv, type RemoteExec } from "./env.ts";
+import { reasonError, SshError } from "./errors.ts";
+import {
+  authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily,
+  parseProbe, platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool, remoteHelperBundle, runKind, runParams, runRemote,
+  runStream, windowsShellArgv, type HelperBundle, type HelperHost,
+} from "./helper-client.ts";
+import type { SshHosts } from "./hosts.ts";
+import type { SshTransport } from "./transport.ts";
+import {
+  SSH_ENV, SSH_LIMITS, SSH_REASONS, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, type SshChannelRequest, type SshPlatform, type SshReason, type SshShellFamily,
+} from "./types.ts";
+
+/** What the server knows about a host after its probe (memory only; the platform is also stored with the host). */
+export type HostInfo = {
+  family: SshShellFamily;
+  runtime: string;
+  platform: SshPlatform;
+  /** posix: bash's path when the host has one; Windows: the bash tool's shell (windowsShell) */
+  shellPath?: string;
+  /** the captured login environment (§6.8), every run's base */
+  env: Record<string, string>;
+  envSource: "login" | "fallback" | "process";
+};
+
+export type SshRemoteOptions = {
+  transport: SshTransport;
+  hosts: SshHosts;
+  projects: { get(id: string): Project | undefined; listAll(): Project[] };
+  enabled: () => boolean;
+  log: (line: string) => void;
+  /** the server's spill folder (the remote env's spill and temp files) */
+  spillDir: string;
+  /** the server's environment (the tests' self switch) */
+  env?: Record<string, string | undefined>;
+  /** tests: this machine's machine-id (default /etc/machine-id) */
+  machineId?: string;
+};
+
+export type RemoteBackend = ProjectBackend & { kind: "ssh"; remote: { hostId: string; name: string } };
+
+export type SshRemote = RemoteBackends & {
+  /** ProjectStore.setRemote's checks: a row's availability from its host's state, the host's name, the row's display. */
+  check(p: Project): { available: true } | { available: false; reason: string };
+  hostName(hostId: string): string;
+  display(p: Project): string;
+  /** A remote project's backend; interactive: a person waits for it (a login question waits for an answer). */
+  backend(p: Project, interactive: boolean): RemoteBackend;
+  /** The folder picker on a host (§6.7): list / mkdir / normalize. */
+  browse(hostId: string, op: "list" | "mkdir" | "normalize", path: unknown, hidden?: boolean): Promise<any>;
+  /** A removed host: its info and its projects' pools go. */
+  forgetHost(hostId: string): void;
+  /** What the last probe of a host found (tests, the ssh_host section). */
+  info(hostId: string): HostInfo | undefined;
+  stop(): void;
+};
+
+/** This machine's machine-id (T15: the remote is this server). */
+const localMachineId = (): string => { try { return readFileSync("/etc/machine-id", "utf8").trim(); } catch { return ""; } };
+const codeOf = (e: any): string => (typeof e?.code === "string" && /^[a-z_]{1,40}$/.test(e.code) ? e.code : "ssh_helper_failed");
+
+/** A helper error as the server's refusals: SSH codes as SshError, a browse refusal as the picker's ProjectError. */
+function toServerError(e: unknown): Error {
+  if (e instanceof SshError || e instanceof ProjectError) return e;
+  if (e instanceof HelperError) {
+    const status = Number((e.params as any)?.status);
+    if (e.code === "ssh_helper_failed" || e.code === "ssh_sftp_unavailable") return new SshError(e.code, e.message);
+    if (e.code === "remote_unsupported") return new SshError("remote_unsupported", e.message, (e.params as any)?.params ?? e.params);
+    if (e.code === "project_missing" || e.code === "project_replaced") return new ProjectError(409, "project_unavailable", `the project folder cannot be used (${e.code})`, { reason: e.code });
+    if (e.code === "bad_cwd") return new Error(e.message);
+    if (Number.isInteger(status) && status >= 400 && status < 600) return new ProjectError(status, e.code, e.message, (e.params as any)?.params);
+    return new SshError("ssh_helper_failed", `remote helper: ${e.code}: ${e.message}`);
+  }
+  return e instanceof Error ? e : new Error(String(e));
+}
+
+export function createSshRemote(o: SshRemoteOptions): SshRemote {
+  const t = o.transport;
+  const env = o.env ?? process.env;
+  const allowSelf = env[SSH_ENV.self] === "allow";
+  const self = o.machineId ?? localMachineId();
+  const infos = new Map<string, HostInfo>();
+  /** project_missing / project_replaced the helper answered for a project (its row's reason until a call works) */
+  const missing = new Map<string, string>();
+  type Entry = { hostId: string; root: string; pool: SandboxFs; flavor: "posix" | "win32" };
+  const pools = new Map<string, Entry>();
+  let bundleP: Promise<HelperBundle> | undefined;
+  const bundle = () => (bundleP ??= remoteHelperBundle().catch((e) => { bundleP = undefined; throw e; }));
+  const nameOf = (hostId: string) => o.hosts.get(hostId)?.name ?? hostId;
+
+  // ---- the probe on a master that just came up (§5.3, §6.2): platform -> install -> env -> reap -------------------
+  t.setProbe(async ({ hostId, host, open }) => {
+    const read = async (command: string) => {
+      const ch = await open({ command, kind: "short" });
+      return (await readChannel(ch, SSH_LIMITS.probeBytes, 20_000)).bytes;
+    };
+    const family = parseFamily(new TextDecoder().decode(await read(FAMILY_PROBE)));
+    const nonce = newNonce();
+    const named = host.runtime && (family === "posix" ? SSH_RUNTIME_POSIX : SSH_RUNTIME_WIN32).test(host.runtime) ? host.runtime : undefined;
+    const flavor = family === "posix" ? "posix" : "win32";
+    let info;
+    try { info = parseProbe(await read(family === "posix" ? probeCommand(nonce, named) : probeCommandWindows(family, nonce, named)), nonce, flavor); }
+    catch { return { reason: "helper_failed" }; }
+    const pa = platformOf(info, family, named, host.shell);
+    if (!pa.ok) return { reason: pa.reason, ...(pa.params ? { params: pa.params } : {}) };
+    // T15: the host is this server (a name check cannot see every alias; the machine-id can)
+    if (!allowSelf && pa.platform.os === "linux" && info.machineId && self && info.machineId === self) return { reason: "remote_is_server" };
+    // the same alias now names another kind of machine (§4.1): the server's path strings would be read the wrong way
+    const before = host.platform?.flavor;
+    if (before && before !== pa.platform.flavor && o.projects.listAll().some((p) => p.host === hostId)) return { reason: "config_changed" };
+    const h: HelperHost = {
+      open, family, runtime: pa.platform.runtime.path, bundle: await bundle(), serverId: o.hosts.server(),
+      sftp: { tmpDir: t.runDir, run: (b) => t.sftp(hostId, b) },
+    };
+    try { await ensureHelper(h); } catch (e) {
+      const c = codeOf(e);
+      o.log(`[ssh ${nameOf(hostId)}] the helper could not be installed: ${String((e as any)?.message ?? e).slice(0, 200)}`);
+      return { reason: c === "ssh_sftp_unavailable" ? "sftp_unavailable" : "helper_failed" };
+    }
+    let captured: { env: Record<string, string>; source: HostInfo["envSource"] };
+    try { captured = await captureEnv(h); } catch {
+      o.log(`[ssh ${nameOf(hostId)}] the login environment could not be read: a minimal one is used`);
+      captured = { env: { HOME: pa.platform.home, LANG: "C.UTF-8" }, source: "fallback" };
+    }
+    try {
+      const r = await reapRemote(h);
+      if (r.killed) o.log(`[ssh ${nameOf(hostId)}] reaped ${r.killed} command(s) a previous connection left`);
+    } catch { /* a reap that fails leaves the pidfiles for the next one */ }
+    const shellPath = pa.platform.os === "windows" ? pa.shellPath : (info.bash && SSH_RUNTIME_POSIX.test(info.bash) ? info.bash : undefined);
+    infos.set(hostId, { family, runtime: pa.platform.runtime.path, platform: pa.platform, ...(shellPath ? { shellPath } : {}), env: captured.env, envSource: captured.source });
+    for (const p of o.projects.listAll()) if (p.host === hostId) missing.delete(p.id);
+    if (JSON.stringify(host.platform) !== JSON.stringify(pa.platform)) await o.hosts.setPlatform(hostId, pa.platform).catch(() => undefined);
+    o.log(`[ssh ${nameOf(hostId)}] helper ready (${pa.platform.os} ${pa.platform.arch}, ${pa.platform.runtime.kind} ${pa.platform.runtime.version}${captured.source === "login" ? "" : ", no login environment"})`);
+  });
+
+  // ---- an idle fs helper of another project of the host gives its channel back (§5.4) ----------------------------
+  t.setReclaim(async (hostId) => {
+    for (const e of pools.values()) if (e.hostId === hostId && e.pool._dropIdle()) return true;
+    return false;
+  });
+
+  // ---- the server user's public key into the host's authorized_keys (§6.10) ---------------------------------------
+  t.setKeyInstaller(async ({ hostId, open, line }) => {
+    const i = infos.get(hostId);
+    if (!i) throw new SshError("key_install_failed", "the host's helper is not ready");
+    try { await authorizeRemote({ open, family: i.family, runtime: i.runtime, bundle: await bundle(), serverId: o.hosts.server() }, line); }
+    catch (e) {
+      if (e instanceof HelperError && e.code === "admin_authorized_keys") throw new SshError("admin_authorized_keys", e.message);
+      throw new SshError("key_install_failed", String((e as any)?.message ?? e).slice(0, 300));
+    }
+  });
+
+  /** The host ready (its master up and probed) and what its probe found; throws the host's refusal. */
+  const ready = async (hostId: string, interactive: boolean): Promise<HostInfo> => {
+    await t.ready(hostId, { interactive });
+    const i = infos.get(hostId);
+    if (!i) throw reasonError("helper_failed");
+    return i;
+  };
+  const helperHost = async (hostId: string, interactive: boolean): Promise<{ h: HelperHost; i: HostInfo }> => {
+    const i = await ready(hostId, interactive);
+    const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive } as SshChannelRequest);
+    return { h: { open, family: i.family, runtime: i.runtime, bundle: await bundle(), serverId: o.hosts.server() }, i };
+  };
+
+  /** A project's fs pool: created on first use, its helpers started over non-interactive channels (the caller waited first). */
+  const poolOf = (p: Project): Entry => {
+    let e = pools.get(p.id);
+    if (e && e.root === p.path && e.hostId === p.host && !e.pool.isStopped) return e;
+    e?.pool.stop();
+    const hostId = p.host!;
+    const flavor = (o.hosts.get(hostId)?.platform?.flavor ?? "posix") as "posix" | "win32";
+    const spawn = async () => {
+      let i: HostInfo;
+      try { i = await ready(hostId, false); } catch (x) { throw new HelperStartError(codeOf(x), String((x as any)?.message ?? x)); }
+      const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive: false } as SshChannelRequest);
+      return fsHelperSpawn(open, helperCommand(i.family, i.runtime, (await bundle()).sha12, "fs"), p.path)();
+    };
+    const pool = remoteFsPool(spawn, p.path, (l) => o.log(`[${p.id}] ${l}`), {}, flavor);
+    e = { hostId, root: p.path, pool, flavor };
+    pools.set(p.id, e);
+    return e;
+  };
+
+  /** The file calls of a project: the host made ready first (a person's request may answer a login question). */
+  const fsOf = (p: Project, interactive: boolean): FsCalls => {
+    const note = (r: any) => {
+      const c = r?.ok === false ? r.error?.code : undefined;
+      if (c === "project_missing" || c === "project_replaced") missing.set(p.id, c);
+      else if (r?.ok === true) missing.delete(p.id);
+      return r;
+    };
+    const pre = async (): Promise<any | undefined> => {
+      try { await ready(p.host!, interactive); return undefined; } catch (e: any) {
+        return { ok: false, error: { code: codeOf(e), message: `${codeOf(e)}: ${String(e?.message ?? e)}` } };
+      }
+    };
+    return {
+      call: (async (m: string, a: unknown[], c?: readonly string[]) => (await pre()) ?? note(await poolOf(p).pool.call(m, a, c))) as any,
+      openReader: (async (path: string, options: unknown, c?: readonly string[]) => (await pre()) ?? note(await poolOf(p).pool.openReader(path, options, c))) as any,
+    };
+  };
+  /** A batch method's value, or its failure thrown (an SSH code as SshError). */
+  const value = async (fs: FsCalls, m: string, arg: unknown, c?: readonly string[]): Promise<any> => {
+    const r = await fs.call(m, [arg], c as any);
+    if (r?.ok) return r.value;
+    const code = String(r?.error?.code ?? "unknown");
+    const msg = String(r?.error?.message ?? "remote file helper error");
+    if ((SSH_REASONS as readonly string[]).some((x) => `ssh_${x}` === code) || code === "ssh_busy" || code === "ssh_off" || code === "no_such_host") throw new SshError(code as any, msg);
+    if (code === "project_missing" || code === "project_replaced") throw new BackendError("root_missing", "the project folder is gone");
+    throw Object.assign(new Error(msg), { code });
+  };
+
+  const backends = new Map<string, { b: RemoteBackend; at: string }>();
+  const backend = (p: Project, interactive: boolean): RemoteBackend => {
+    const hostId = p.host!;
+    const key = `${p.id}\0${interactive ? 1 : 0}`;
+    const hit = backends.get(key);
+    if (hit && hit.at === `${hostId}\0${p.path}`) return hit.b;
+    const root = p.path;
+    const fs = fsOf(p, interactive);
+    /** one command on the host: the run mode over a channel (short or long by its timeout; a session's long runs counted) */
+    const stream = async (argv: readonly string[], opts: RunOptions & { cwds?: readonly string[]; session?: string; window?: any; onOutput?: any }, extraEnv?: Record<string, string>) => {
+      const { h, i } = await helperHost(hostId, interactive);
+      const params = runParams(root, argv, opts, { serverId: h.serverId, env: { ...i.env, ...(extraEnv ?? {}) }, ...(opts.window ? { window: opts.window } : {}) });
+      if (opts.signal?.aborted) throw new Error("aborted");
+      const ch = await h.open({ command: helperCommand(h.family, h.runtime, h.bundle.sha12, "run"), kind: runKind(params), ...(opts.session ? { session: opts.session } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
+      return { ch, params };
+    };
+    const run = async (argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> => {
+      // git with net: false (§6.5): the network cannot be taken away on the host, so git is asked not to use it
+      let a = argv, extra: Record<string, string> | undefined;
+      if (!opts.net && argv[0] === "git") { a = ["git", "-c", "protocol.allow=never", ...argv.slice(1)]; extra = { GIT_NO_LAZY_FETCH: "1" }; }
+      try {
+        const { ch, params } = await stream(a, opts, extra);
+        return await runRemote(ch, params, { stdin: opts.stdin, signal: opts.signal });
+      } catch (e) {
+        const x = toServerError(e);
+        if (x instanceof ProjectError && (x.params as any)?.reason) missing.set(p.id, String((x.params as any).reason));
+        throw x;
+      }
+    };
+    const exec: RemoteExec = async (argv, eo) => {
+      try {
+        const { ch, params } = await stream(argv, { cwds: eo.cwds, timeoutMs: eo.timeoutMs, maxBytes: eo.maxBytes, signal: eo.signal, ...(eo.window ? { window: eo.window } : {}) }, eo.env);
+        return await runStream(ch, params, { signal: eo.signal, onOutput: eo.onOutput });
+      } catch (e) { throw toServerError(e); }
+    };
+    const shell = (command: string): string[] => {
+      const i = infos.get(hostId), plat = i?.platform ?? o.hosts.get(hostId)?.platform;
+      if (plat?.os === "windows") {
+        const sh = plat.shell === "bash" || plat.shell === "pwsh" || plat.shell === "powershell" ? plat.shell : "powershell";
+        if (!i?.shellPath) throw new SshError("ssh_helper_failed", "the host's shell is not known yet");
+        return windowsShellArgv(sh, i.shellPath, sh === "bash" ? `exec 2>&1\n${command}` : command);
+      }
+      return [i?.shellPath ?? (plat?.shell === "sh" ? "/bin/sh" : "/bin/bash"), "-c", `exec 2>&1\n${command}`];
+    };
+    const b: RemoteBackend = {
+      kind: "ssh", envId: `ssh:${hostId}`, root, remote: { hostId, name: nameOf(hostId) },
+      fs,
+      run,
+      locate: async (lo = {}): Promise<Located> => {
+        const c = [...new Set([...(lo.cwd !== undefined ? [lo.cwd] : []), root])];
+        let cwdReal = root;
+        try {
+          if (lo.cwd !== undefined && lo.cwd !== root) {
+            const [real, kind] = await Promise.all([value(fs, "confine", { path: lo.cwd }, [root]), value(fs, "kind", { path: lo.cwd, follow: true })]);
+            if (kind === "dir" && typeof real === "string") cwdReal = real;
+          } else await value(fs, "kind", { path: root });
+        } catch (e) {
+          if (e instanceof BackendError || e instanceof SshError) throw e;
+          // (a cwd outside the root: the root, as cwdInside answers)
+        }
+        return { rootReal: root, cwdReal, safe: async (path: string) => value(fs, "confine", { path }, [cwdReal, ...c]) };
+      },
+      pathKind: async (path, ko = {}): Promise<PathKind> => value(fs, "kind", { path, ...(ko.follow ? { follow: true } : {}) }),
+      repoAbove: async () => value(fs, "repoAbove", {}),
+      realpath: async (path) => { const r = await fs.call("canonicalPath", [path]); return r?.ok && typeof r.value === "string" ? r.value : undefined; },
+      shell,
+      batch: {
+        copyNew: async (co) => value(fs, "copyNew", co),
+        appendExclude: async () => { await value(fs, "appendExclude", {}); },
+        countNew: async (cwd, paths) => value(fs, "countNew", { cwd, paths }, [cwd]),
+      },
+    };
+    (b as any).exec = exec;
+    backends.set(key, { b, at: `${hostId}\0${p.path}` });
+    return b;
+  };
+
+  const tilde = (path: string, home: string | undefined, flavor: "posix" | "win32") => {
+    if (!home) return path;
+    const P = flavor === "win32" ? win32 : posix;
+    const same = (a: string, b2: string) => (flavor === "win32" ? a.toLowerCase() === b2.toLowerCase() : a === b2);
+    if (same(path, home)) return "~";
+    const rel = P.relative(home, path);
+    return rel && !rel.startsWith("..") && !P.isAbsolute(rel) ? `~/${rel.split(P.sep).join("/")}` : path;
+  };
+
+  const remote: SshRemote = {
+    get: (p) => backend(p, true),
+    backend,
+    env: (p, eo) => {
+      const hostId = p.host!;
+      const b = backend(p, false);
+      const plat = o.hosts.get(hostId)?.platform;
+      const flavor = (plat?.flavor ?? "posix") as "posix" | "win32";
+      return createRemoteEnv({
+        hostId, name: nameOf(hostId), root: p.path, ...(eo.cwd !== undefined ? { cwd: eo.cwd } : {}), ...(eo.contextRoot !== undefined ? { contextRoot: eo.contextRoot } : {}),
+        flavor, home: infos.get(hostId)?.platform.home ?? plat?.home ?? p.path, fs: b.fs, spillDir: o.spillDir,
+        exec: (argv, xo) => (b as any).exec(argv, xo),
+        shellArgv: (script) => {
+          const i = infos.get(hostId), pl = i?.platform ?? plat;
+          if (pl?.os === "windows") {
+            const sh = pl.shell === "bash" || pl.shell === "pwsh" || pl.shell === "powershell" ? pl.shell : "powershell";
+            if (!i?.shellPath) throw new Error("the host's shell is not known yet");
+            return windowsShellArgv(sh, i.shellPath, script);
+          }
+          return [i?.shellPath ?? (pl?.shell === "sh" ? "/bin/sh" : "/bin/bash"), "-c", script];
+        },
+      });
+    },
+    release: (id) => {
+      const e = pools.get(id);
+      if (e) { e.pool.stop(); pools.delete(id); }
+      missing.delete(id);
+      for (const k of [...backends.keys()]) if (k.startsWith(`${id}\0`)) backends.delete(k);
+    },
+    check: (p) => {
+      const hostId = p.host!;
+      if (!o.enabled()) return { available: false, reason: "ssh_off" };
+      if (!o.hosts.get(hostId)) return { available: false, reason: "ssh_no_host" };
+      const s = t.state(hostId);
+      if (!s) return { available: false, reason: "ssh_no_host" };
+      if (s.state === "off") return { available: false, reason: "ssh_off" };
+      if (s.state === "latched" || (s.state === "failed" && Date.now() < (s.retryAt ?? 0))) return { available: false, reason: `ssh_${s.reason as SshReason}` };
+      const m = missing.get(p.id);
+      return m ? { available: false, reason: m } : { available: true };
+    },
+    hostName: nameOf,
+    display: (p) => {
+      const h = o.hosts.get(p.host!);
+      const flavor = (h?.platform?.flavor ?? "posix") as "posix" | "win32";
+      return `${h?.name ?? p.host}:${tilde(p.path, h?.platform?.home, flavor)}`;
+    },
+    browse: async (hostId, op, path, hidden = false) => {
+      const { h } = await helperHost(hostId, true);
+      try { return await browseRemote(h, op, path, hidden); } catch (e) { throw toServerError(e); }
+    },
+    forgetHost: (hostId) => {
+      infos.delete(hostId);
+      for (const [id, e] of [...pools]) if (e.hostId === hostId) { e.pool.stop(); pools.delete(id); }
+      for (const [k, v] of [...backends]) if (v.at.startsWith(`${hostId}\0`)) backends.delete(k);
+    },
+    info: (hostId) => infos.get(hostId),
+    stop: () => { for (const e of pools.values()) e.pool.stop(); pools.clear(); backends.clear(); },
+  };
+  return remote;
+}

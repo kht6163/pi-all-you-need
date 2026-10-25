@@ -2131,6 +2131,8 @@
     // SSH remote projects (Stage 3.9a, D159; the wiki's SSH remote projects design, §4.6): every error code of src/ssh/types.ts
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
+    "ext.ssh.title": "SSH 远程项目",
+    "ext.ssh.desc": "项目也可以位于通过 SSH 连接的主机上（设置 > SSH）：其工具、! 命令和 git 在那台主机上以该账户运行，没有 piayn 的沙箱（piayn 会在 ~/.cache/piayn 安装一个小助手）。远程项目不能使用 push、Archify 和项目 MCP 服务器。关闭：不建立 SSH 连接，远程项目不可用。",
     "err.ssh_unreachable": "无法连接 SSH 主机。",
     "err.ssh_timeout": "SSH 连接超时。",
     "err.ssh_dns": "无法解析 SSH 主机名。",

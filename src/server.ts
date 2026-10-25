@@ -9,7 +9,8 @@ import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSe
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
-import { Backends, type ProjectBackend } from "./backend.ts";
+import { Backends, shellArgv, type ProjectBackend } from "./backend.ts";
+import { SshError } from "./ssh/errors.ts";
 import { SSH_PATHS } from "./ssh/types.ts";
 import type { FolderIo } from "./teams.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
@@ -28,7 +29,7 @@ import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
-import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, reapProcessGroups, type SandboxFs, type SandboxNet } from "./sandbox.ts";
+import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, reapProcessGroups, type SandboxNet } from "./sandbox.ts";
 import { exportFileName } from "./export.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
@@ -429,6 +430,13 @@ export async function serve(opts: ServeOptions) {
   // (a cwd outside the root, or gone, falls back to the root), the context files' walk stops at the worktree's top.
   const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
   const envFor = (t: { conversationId: unknown; cwd?: string; projectId?: string }) => {
+    // an SSH remote project (Stage 3.9e1, §7.4): its env is built whatever its host's state (each operation fails on the
+    // host instead), so the sections never render without it and never read this machine's folder of the same path
+    const found = projects.lookupFor(t);
+    if (found.host) {
+      const contextRoot = t.cwd !== undefined ? worktreeRootOf(found.path, t.cwd) : undefined;
+      return backends.remoteEnv(found, { ...(t.cwd !== undefined ? { cwd: t.cwd } : {}), ...(contextRoot ? { contextRoot } : {}), session: String(t.conversationId) });
+    }
     const p = projects.resolveFor(t); // throws ProjectError project_unavailable: the tool call ends with a clean error
     const sb = sandboxes.get(p);
     const contextRoot = t.cwd !== undefined ? worktreeRootOf(p.path, t.cwd) : undefined;
@@ -472,7 +480,8 @@ export async function serve(opts: ServeOptions) {
    */
   const runGoalCheck = async (t: { conversationId: string; projectId?: string | null; cwd?: string }, command: string, o: { signal: AbortSignal; timeoutMs: number }) => {
     const p = projects.resolveFor({ conversationId: t.conversationId, projectId: t.projectId ?? null });
-    const r = await backends.get(p).run(["/bin/bash", "-c", `exec 2>&1\n${command}`], { cwd: t.cwd, net: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
+    const b = backends.get(p);
+    const r = await b.run(shellArgv(b, command), { cwd: t.cwd, net: true, timeoutMs: o.timeoutMs, maxBytes: CHECK_MAX_BYTES, keepTail: true, signal: o.signal });
     return { code: r.code, output: r.stdout + r.stderr, timedOut: r.timedOut };
   };
   // the goal hook changed a session's goal: its open streams get it (set once the hubs exist, below)
@@ -528,6 +537,7 @@ export async function serve(opts: ServeOptions) {
     projectIo: (id) => folderIo(id), // a team start's cwd checked in the project's folder (Stage 3.9b3: its backend)
     projectModel: (id) => projects.get(id)?.defaultModel,
     projectPath: (id) => projects.get(id)?.path, // a team member's cwd stays inside it (Stage 3.8f)
+    projectRemote: (id) => { const h = projects.get(id)?.host; return h ? { hostId: h } : undefined; }, // an SSH remote project's prompt side (Stage 3.9e)
     provider,
     prWatch: prWatchOptions({ gh: ghRunners.gh }), // PR watch (Stage 3.3j): the host's read-only gh (src/github.ts; 3.4z: refused while a project holds what gh depends on; 3.5a: the server's one runner)
     ready,
@@ -564,8 +574,21 @@ export async function serve(opts: ServeOptions) {
   });
   // Uploads per project: <root>/.piayn/uploads/<id> (the legacy project also reads its old uploads/<id>). Cached
   // per project while its helper pool lives (a pool stopped for idleness gets a new Uploads with the new pool).
-  const uploadsCache = new Map<string, { fs: SandboxFs; up: Uploads }>();
+  const uploadsCache = new Map<string, { fs: unknown; up: Uploads }>();
   const uploadsOf = (p: Project): Uploads => {
+    if (p.host) {
+      // an SSH remote project (Stage 3.9e1): the host's helper confines and checks (never this machine's folder)
+      const b = backends.get(p);
+      const hit = uploadsCache.get(p.id);
+      if (hit && hit.fs === b.fs) return hit.up;
+      const up = new Uploads({
+        fs: b.fs, workspace: p.path, prefix: ".piayn/uploads", log: (l) => log(l), images: agent.images,
+        confiner: { rootReal: p.path, safe: async (x) => (await b.locate({ tilde: false })).safe(x) },
+        exists: async (abs) => (await b.pathKind(abs, { follow: true })) !== "missing",
+      });
+      uploadsCache.set(p.id, { fs: b.fs, up });
+      return up;
+    }
     const sb = sandboxes.get(p);
     const hit = uploadsCache.get(p.id);
     if (hit && hit.fs === sb.fs) return hit.up;
@@ -597,6 +620,7 @@ export async function serve(opts: ServeOptions) {
    */
   const sessionCommands = async (conv: any) => {
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+    if (p.host) return commands.findGlobal(); // an SSH remote project: never this machine's folder of the same path (Stage 3.9e1)
     const cwd = (await sessionFolder(agent, conv, p.path)) ?? p.path;
     return commands.find(cwd, p.path, worktreeRootOf(p.path, cwd));
   };
@@ -863,6 +887,7 @@ export async function serve(opts: ServeOptions) {
     if (e instanceof ProjectError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
     if (e instanceof ProviderError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
     if (e instanceof WorktreeError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+    if (e instanceof SshError) return json(e.status, maskDeep(e.body())); // an SSH remote project's host refused (Stage 3.9e1)
     const le = e instanceof LoginError ? e : e instanceof ModelsError && (e as any).cause instanceof LoginError ? (e as any).cause as LoginError : undefined;
     if (le) return json(LOGIN_STATUS[le.code] ?? 400, { error: maskAll(le.message || le.code), code: le.code });
     throw e;
@@ -997,13 +1022,13 @@ export async function serve(opts: ServeOptions) {
   registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE) }); // /api/version, /api/me, /api/restart (Stage 3.4d)
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
-  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes });
+  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote });
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
   registerSubagentBoardRoutes({ route, json, log, agent }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
-  const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
+  const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
   registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
@@ -1054,7 +1079,7 @@ export async function serve(opts: ServeOptions) {
     if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site export request" });
     const p = projects.get(await sessionProject(agent, conv));
     let title: string, markdown: string;
-    try { ({ title, markdown } = await exportSession(agent, conv, p ? (await sessionFolder(agent, conv, p.path)) ?? p.path : (await sessionWorktree(agent, conv))?.path)); } catch (e) {
+    try { ({ title, markdown } = await exportSession(agent, conv, p ? (await sessionFolder(agent, conv, p.path, !!p.host)) ?? p.path : (await sessionWorktree(agent, conv))?.path)); } catch (e) {
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1075,7 +1100,7 @@ export async function serve(opts: ServeOptions) {
     }
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path) };
+      const target = { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, !!p.host) };
       const path = url.searchParams.get("path") ?? "";
       if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
       if (verb === "html") {
@@ -1102,7 +1127,7 @@ export async function serve(opts: ServeOptions) {
     if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const cwd = await sessionFolder(agent, conv, p.path);
+      const cwd = await sessionFolder(agent, conv, p.path, !!p.host);
       const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: backends.get(p), root: p.path, cwd });
       if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
       return json(200, maskDeep(filterFiles(list, q)));

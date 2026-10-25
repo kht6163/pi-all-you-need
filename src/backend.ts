@@ -40,15 +40,38 @@ export interface ProjectBackend {
   repoAbove(): Promise<boolean>;
   /** The real path of an absolute path (links followed), undefined when it does not resolve (a team start's cwd check). */
   realpath(path: string): Promise<string | undefined>;
+  /**
+   * SSH remote projects only (Stage 3.9e1): the host ({hostId, name}); the argv of a shell command with its stderr in
+   * its stdout ("!cmd", the goal check; locally `/bin/bash -c "exec 2>&1\n<cmd>"`, kept where the backend has none);
+   * the helper's methods for the server's small bash scripts (worktrees, changes: a Windows host may have no bash).
+   */
+  readonly remote?: { hostId: string; name: string };
+  shell?(command: string): string[];
+  batch?: RemoteBatch;
 }
+/** What replaces the server's bash scripts on a remote project's host (src/ssh/remote-fs.ts copyNew / appendExclude / countNew). */
+export type RemoteBatch = {
+  copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
+  appendExclude(): Promise<void>;
+  countNew(cwd: string, paths: string[]): Promise<({ path: string; added: number; removed: 0 } | { path: string; binary: true })[]>;
+};
+/** The argv of a shell command with stderr into stdout: the backend's, else the local sandbox's bash. */
+export const shellArgv = (b: Pick<ProjectBackend, "shell">, command: string): string[] => b.shell ? b.shell(command) : ["/bin/bash", "-c", `exec 2>&1\n${command}`];
 
 /** An Error with a code (locate's root_missing). */
 export class BackendError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
 }
 
-/** An SSH remote project's backend (3.9e); without one a remote project is unavailable. */
-export type RemoteBackends = { get(p: Project): ProjectBackend };
+/**
+ * An SSH remote project's backend (3.9e); without one a remote project is unavailable. `env`: the tools' environment
+ * (src/ssh/env.ts createRemoteEnv), built without any remote work and never throwing for the host's state.
+ */
+export type RemoteBackends = {
+  get(p: Project): ProjectBackend;
+  env(p: Project, o: { cwd?: string; contextRoot?: string; session?: string }): unknown;
+  release(id: string): void;
+};
 
 /**
  * The one place a project gets its backend. Every local project's is its sandbox (created on first use); a remote
@@ -64,4 +87,12 @@ export class Backends {
     if (!this.remote) throw new ProjectError(409, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { reason: "ssh_off" });
     return this.remote.get(p as Project);
   }
+  /** A remote project's tools' environment (envFor); refused like get() without the SSH feature. */
+  remoteEnv(p: Project, o: { cwd?: string; contextRoot?: string; session?: string }): unknown {
+    if (!p.host) throw new Error("remoteEnv: a local project");
+    if (!this.remote) throw new ProjectError(409, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { reason: "ssh_off" });
+    return this.remote.env(p, o);
+  }
+  /** A removed project: its remote pool goes (a local one goes with ProjectSandboxes.release). */
+  release(id: string): void { this.remote?.release(id); }
 }

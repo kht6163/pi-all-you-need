@@ -139,6 +139,8 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
   initial: () => ({ title: "", createdAt: 0, updatedAt: 0 }),
 });
 
+/** An SSH remote project's prompt side (AgentOptions.projectRemote): its host. */
+export type RemotePrompt = { hostId: string };
 /** What the env factory knows about a conversation (meta.projectId is read here; projects.ts resolveFor picks the project). */
 /** projectId: a piayn session's project (null: it belongs to none; refused); absent: no piayn meta (a subagent). */
 export type EnvTarget = { conversationId: unknown; cwd?: string; projectId?: string | null };
@@ -208,6 +210,12 @@ export type AgentOptions = {
   projectPath?: (projectId: string) => string | undefined;
   /** How a team start's cwd is checked in a project's folder (Stage 3.9b3, src/teams.ts FolderIo: the project's backend). */
   projectIo?: (projectId: string) => import("./teams.ts").FolderIo | undefined;
+  /**
+   * An SSH remote project's prompt side (Stage 3.9e, D165; undefined: a local project). Whether a session is remote is
+   * decided from its project, never from its env (review I1): the project_context and skills sections of a remote
+   * project never read this machine's folder of the same path.
+   */
+  projectRemote?: (projectId: string) => RemotePrompt | undefined;
   /** The env factory waits for it before building any environment (the server: the startup migration, legacy.ts). */
   ready?: Promise<unknown>;
   dbPath: string; shellPath?: string; log: (...a: unknown[]) => void;
@@ -366,6 +374,19 @@ export async function openAgent(opts: AgentOptions) {
   const toolGuards = toolGuardTable();
   /** The session's meta for a section (pi-durable's section input; a subagent without piayn meta: undefined). */
   const sectionMeta = (input: any): Promise<any> => input?.read?.snapshot?.(SessionMeta, input.conversationId, context).catch(() => undefined);
+  /**
+   * The session's SSH remote project, or undefined (Stage 3.9e): from its project (meta.projectId), never only from the
+   * env (review I1: an env that could not be built must not turn a remote session into a read of this machine's folder
+   * of the same path); an env that says it is remote counts too.
+   */
+  const remoteOf = async (input: any): Promise<RemotePrompt | undefined> => {
+    const m: any = opts.projectRemote ? await sectionMeta(input) : undefined;
+    const pid = m?.createdAt ? projectOf(m, opts.legacyProject?.()) : "";
+    const r = pid ? opts.projectRemote?.(pid) : undefined;
+    if (r) return r;
+    const e = input?.env?.piaynRemote;
+    return e && typeof e.hostId === "string" ? { hostId: e.hostId } : undefined;
+  };
   prompt.register("preamble", {
     order: 0,
     tag: false,
@@ -387,9 +408,10 @@ export async function openAgent(opts: AgentOptions) {
   // Its switch: "context-files" in Settings > Extensions (registered in context-files.ts, default on).
   prompt.register("project_context", {
     order: 10,
-    render: (input: any) => {
+    render: async (input: any) => {
       // Settings > Extensions (Stage 3.1a): switched off, the section is left out (a prompt patch removes it)
       if (!ext.isEnabled(CONTEXT_FILES_EXTENSION, String(input?.conversationId ?? ""))) return undefined;
+      if (await remoteOf(input)) return undefined; // an SSH remote project: never this machine's files (3.9e2 reads the host's)
       const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
       if (!cwd) return undefined;
       // piaynContextRoot: a worktree session's top folder (the walk stops there; the root's file fills in for it)
@@ -421,9 +443,10 @@ export async function openAgent(opts: AgentOptions) {
   // are outside the tools' reach: /skill:name only.
   prompt.register("skills", {
     order: 90,
-    render: (input: any) => {
+    render: async (input: any) => {
       const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
       if (!cwd || !opts.commands) return undefined;
+      if (await remoteOf(input)) return undefined; // an SSH remote project: never this machine's files (3.9e2 reads the host's)
       const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
       try { return opts.commands.skillsSection(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
         opts.log(`skills for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
@@ -2022,13 +2045,16 @@ export async function worktreeSharers(agent: Agent, ownerId: string, path: strin
  * it shares), or undefined for the project root `root`, unless its own folder is an existing folder below that one (a
  * team member started in a cwd, src/teams.ts memberFolder), which it is then. The "!" commands, the @-mention list, the
  * viewer's relative paths, the templates and skills and the export's folder follow it; the Files tree, Changes and the
- * branch stay on the checkout (git's unit; their paths are absolute or the checkout's).
+ * branch stay on the checkout (git's unit; their paths are absolute or the checkout's). `remote`: the project is on an SSH host.
  */
-export async function sessionFolder(agent: Agent, conv: any, root: string): Promise<string | undefined> {
+export async function sessionFolder(agent: Agent, conv: any, root: string, remote = false): Promise<string | undefined> {
   const wt = (await sessionWorktree(agent, conv))?.path;
   const own = (await conv.agent(context).catch(() => undefined))?.cwd;
   const top = wt ?? root;
   if (typeof own !== "string" || own === top || !within(own, top) || (!wt && within(own, join(root, ".piayn")))) return wt;
+  // an SSH remote project (Stage 3.9e1): the folder is on its host, never this machine's of the same path; a gone one
+  // falls back there (the helper takes the first existing folder of [cwd, worktree top, root], §6.4)
+  if (remote) return own;
   try { return statSync(own).isDirectory() ? own : wt; } catch { return wt; }
 }
 /**

@@ -2152,6 +2152,8 @@
     // SSH remote projects (Stage 3.9a, D159; the wiki's SSH remote projects design, §4.6): every error code of src/ssh/types.ts
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
+    "ext.ssh.title": "SSH 원격 프로젝트",
+    "ext.ssh.desc": "SSH로 접속하는 호스트(설정 > SSH)에 있는 폴더도 프로젝트가 될 수 있어요. 도구·! 명령·git은 그 호스트에서 그 계정으로, piayn 샌드박스 없이 돌아요(piayn이 ~/.cache/piayn에 작은 helper를 설치). 원격 프로젝트에서는 push·Archify·프로젝트 MCP 서버가 꺼져요. 끄면 SSH 연결을 만들지 않고 원격 프로젝트를 쓸 수 없어요.",
     "err.ssh_unreachable": "SSH 호스트에 연결할 수 없어요.",
     "err.ssh_timeout": "SSH 연결 시간이 초과됐어요.",
     "err.ssh_dns": "SSH 호스트 이름을 찾을 수 없어요.",

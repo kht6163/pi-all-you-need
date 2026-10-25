@@ -91,6 +91,11 @@ export type SshTransportOptions = {
 export type SshTransport = {
   /** The channel interface of src/ssh/types.ts (3.9d's helper client); `interactive` on the request is optional. */
   readonly channels: SshChannels;
+  /**
+   * The host ready for a request, as channels.open waits for it (3.9e: the remote layer needs the probe's platform
+   * before it can name a helper command); throws the same refusals (ssh_off, no_such_host, ssh_<reason>).
+   */
+  ready(hostId: string, o?: { interactive?: boolean }): Promise<void>;
   /** A host's state (undefined: no such host). */
   state(hostId: string): SshHostStatus | undefined;
   /** Every listed host's state: the SSE `event: ssh` payload (rev: the host list's, SshHosts.rev). */
@@ -440,6 +445,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
 
   const transport: SshTransport = {
     channels,
+    ready: async (id, ro = {}) => { await ensureReady(id, ro); },
     state: (id) => {
       if (!o.hosts.get(id)) return undefined;
       stateOf(id);

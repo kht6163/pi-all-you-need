@@ -80,6 +80,8 @@ export type RemoteProjects = {
   check(p: Project): { available: true } | { available: false; reason: string };
   /** the host's name for a row (default: its id) */
   hostName?(hostId: string): string;
+  /** a row's display (Stage 3.9e1: "<host name>:<path with ~ for the account's home>"; default the path) */
+  display?(p: Project): string;
 };
 
 export type ProjectStoreOptions = {
@@ -273,6 +275,18 @@ export class ProjectStore {
    * Checked on every call; throws ProjectError project_unavailable with the reason.
    */
   resolveFor(t: { conversationId: unknown; projectId?: string | null; cwd?: string }): ResolvedProject {
+    const p = this.lookupFor(t);
+    const c = this.check(p);
+    if (!c.available) throw new ProjectError(409, "project_unavailable", `the project folder ${p.path} cannot be used (${c.reason})`, { reason: c.reason });
+    return p;
+  }
+  /**
+   * resolveFor without the check: the conversation's project, or ProjectError project_unavailable {reason:
+   * project_removed}. The tools' env of an SSH remote project is built from this (Stage 3.9e1, §5.5: never refused for
+   * its host's state — each operation fails on the host instead, and the prompt sections never fall back to a read of
+   * this machine's folder of the same path).
+   */
+  lookupFor(t: { conversationId: unknown; projectId?: string | null; cwd?: string }): ResolvedProject {
     let p: Project | undefined;
     if (t.projectId !== undefined) {
       p = t.projectId ? this.get(t.projectId) : undefined;
@@ -293,8 +307,6 @@ export class ProjectStore {
       }
       throw new ProjectError(409, "project_unavailable", "the conversation belongs to no project (project_removed)", { reason: "project_removed" });
     }
-    const c = this.check(p);
-    if (!c.available) throw new ProjectError(409, "project_unavailable", `the project folder ${p.path} cannot be used (${c.reason})`, { reason: c.reason });
     return p;
   }
 
@@ -302,7 +314,7 @@ export class ProjectStore {
   row(p: Project, sessions?: { active: number; archived: number }): ProjectRow {
     const c = this.check(p);
     return {
-      id: p.id, name: maskAll(p.name), defaultName: basename(p.path) || p.path, path: p.path, display: p.host ? p.path : displayPath(p.path),
+      id: p.id, name: maskAll(p.name), defaultName: basename(p.path) || p.path, path: p.path, display: p.host ? (this.remote?.display?.(p) ?? p.path) : displayPath(p.path),
       color: p.color ?? autoColor(p.path), colorAuto: p.color === null, createdAt: p.createdAt, lastUsed: p.lastUsed,
       available: c.available, ...(c.available ? {} : { reason: c.reason }), defaultModel: p.defaultModel ? { ...p.defaultModel } : null,
       ...(sessions ? { sessions } : {}),
@@ -327,6 +339,32 @@ export class ProjectStore {
       this.stored.push(p);
       try { this.save(); } catch (e) { this.stored.pop(); throw e; }
       return { ...p };
+    });
+  }
+
+  /**
+   * Adds a folder on an SSH host (Stage 3.9e1): `path` is what the host's helper normalized (its real path); the
+   * duplicate check is by (host, path) (409 project_exists {id}), the cap counts every project. Nothing here reads a
+   * path: it is another machine's.
+   */
+  addRemote(input: { host: string; path: string; name?: unknown; color?: unknown }): Promise<Project> {
+    return this.exclusive(async () => {
+      this.writable();
+      if (!this.o.remoteFile || this.remoteUnreadable) throw new ProjectError(503, "projects_unreadable", "the remote projects' file cannot be used; fix or remove it");
+      const name = input.name === undefined ? "" : normalizeProjectName(input.name);
+      const color = input.color === undefined ? null : normalizeColor(input.color);
+      const path = input.path;
+      if (!HOST_ID.test(input.host) || typeof path !== "string" || !(path.startsWith("/") || /^[A-Za-z]:\\/.test(path)) || CONTROL.test(path) || path.length > 4096) throw new ProjectError(400, "bad_path", "the path is not valid");
+      const dup = this.stored.find((p) => p.host === input.host && p.path === path);
+      if (dup) throw new ProjectError(409, "project_exists", "that folder is already a project", { id: dup.id });
+      if (this.stored.length >= MAX_PROJECTS) throw new ProjectError(409, "too_many_projects", `too many projects (max ${MAX_PROJECTS})`, { max: MAX_PROJECTS });
+      let id = newId();
+      while (this.get(id) || this.skipped.has(id)) id = newId();
+      const now = this.now();
+      const p: Project = { id, path, name, color, createdAt: now, lastUsed: now, defaultModel: null, host: input.host };
+      this.stored.push(p);
+      try { this.save(); } catch (e) { this.stored.pop(); throw e; }
+      return copy(p);
     });
   }
 

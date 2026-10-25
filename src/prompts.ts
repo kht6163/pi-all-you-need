@@ -339,8 +339,21 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
     if (gsReal) skillsIn(globalSkills!, gsReal, "global", skills);
     return { templates: firstOfName(templates), skills: firstOfName(skills) };
   };
+  /**
+   * The global templates and skills only ($PIAYN_HOME's): an SSH remote project's own come from its host (Stage 3.9e,
+   * src/ssh/remote-files.ts), never from this machine's folder of the same path; no built-in skill (Archify is off for a
+   * remote project, §8).
+   */
+  const findGlobal = (): CommandSet => {
+    const globalPrompts = home ? join(home, "prompts") : undefined, globalSkills = home ? join(home, "skills") : undefined;
+    const gpReal = globalPrompts && realOf(globalPrompts), gsReal = globalSkills && realOf(globalSkills);
+    const skills: Skill[] = [];
+    if (gsReal) skillsIn(globalSkills!, gsReal, "global", skills);
+    return { templates: firstOfName(gpReal ? templatesIn(globalPrompts!, gpReal, "global") : []), skills: firstOfName(skills) };
+  };
   return {
     find,
+    findGlobal,
     /** The system prompt's skills section for a session in `cwd` of the project at `root` (formatSkills; `top`: find's). */
     skillsSection: (cwd: string, root: string, top?: string): string | undefined => formatSkills(find(cwd, root, top).skills),
   };

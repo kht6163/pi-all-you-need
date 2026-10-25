@@ -18,6 +18,8 @@ export function createSafeBashTool(opts: SafeBashOptions) {
   const base = createBashTool({
     // cwd stays pi-durable's (the env's cwd: the project root); HOME is the sandbox's (createConfinedEnv piaynHome)
     prepare: (execution, api: any) => {
+      // an SSH remote project's env (Stage 3.9e1, src/ssh/env.ts): the host's captured login environment stays (review I5)
+      if (api?.env?.piaynRemote) return;
       execution.inheritEnv = false;
       execution.env = toolEnv(String(api?.env?.piaynHome ?? api?.env?.cwd ?? "/"));
     },
