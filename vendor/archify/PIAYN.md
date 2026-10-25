@@ -13,5 +13,6 @@ Settings > Extensions > Archify). Changes from upstream:
   `ARCHIFY_UPDATE_CHECK_DISABLED=1`: the version is piayn's);
 - the explainer opt-in line goes to the project's AGENTS.md;
 - finalize runs through piayn's `archify` tool (the bash command is its fallback);
+- `disable-model-invocation: true`: only the user's `/skill:archify` starts it (not in the system prompt's skill list);
 - artifacts go to the session's Archify folder (`<root>/.piayn/archify/<session>`, deleted with the session) through the
   `archify` tool, or `.piayn/archify/manual/` without it, instead of `.archify/` in the working directory.

@@ -14,6 +14,11 @@
 // folder. Its answer to the model names the candidate's and the artifact's absolute paths, then the receipt
 // (exec-masked, cut); details.archify (archifyCall) is what the card shows. Installed while the archify switch is on
 // (agent.ts, as memory's tool).
+//
+// Explicit only (Stage 3.9h, D170): the skill is a /skill:archify command (not in the system prompt's list, vendor's
+// disable-model-invocation), and the tool, always installed while the switch is on (the tool list, and with it every
+// session's prompt-cache prefix, stays the same), runs only in a session the user has sent /skill:archify
+// (meta.archify, set by sendMessage; deps.invoked); elsewhere it refuses before anything is written or run.
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-durable";
 import { join, resolve } from "node:path";
@@ -40,7 +45,10 @@ const GUIDE = [
   "validate, deliver the standalone HTML, strict check and a real-browser check. The card shows the user the result with",
   "a preview. Use it instead of running finalize with bash. A failed gate comes back with its receipt: edit the candidate",
   "file it names (or pass a corrected candidate) and call again with the same name.",
+  "Only for a request the user started with /skill:archify: otherwise do not call it (answer in text, e.g. a Mermaid code block).",
 ].join(" ");
+/** The refusal in a session that never sent /skill:archify. */
+export const NOT_INVOKED = "Not run: Archify runs only after the user sends /skill:archify in this session. Answer without it (for a diagram, e.g. a Mermaid code block), or tell the user to type /skill:archify <request>.";
 
 /** What the card shows of a call (from details.archify; anything else left out). */
 export type ArchifyCall = { status: string; type: string; artifact?: string; gates: Record<string, string>; diagnostics: number };
@@ -64,6 +72,8 @@ const pathArg = (v: unknown) => typeof v === "string" && v.length > 0 && v.lengt
 export type ArchifyToolDeps = {
   /** The session's Archify folder in the project at `root`, made (src/features/archify.ts ensure). */
   folder: (conversationId: string, root: string) => Promise<string | undefined>;
+  /** Whether the user has sent /skill:archify in the call's session (agent.ts: meta.archify). */
+  invoked: (api: any) => Promise<boolean>;
 };
 
 export function createArchifyTool(deps: ArchifyToolDeps) {
@@ -103,6 +113,8 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       const env = api?.env, root = env?.piaynRoot;
       // an SSH remote project (Stage 3.9e, §8): Archify runs in this machine's sandbox only; its root is another machine's path
       if (env?.piaynRemote) return fail("Not run: Archify is not available for a project on an SSH host (remote_unsupported).");
+      // explicit only (Stage 3.9h, D170): before anything is made, written or run
+      if (!(await deps.invoked(api).catch(() => false))) return fail(NOT_INVOKED);
       if (!env?.exec || typeof root !== "string") return fail("Not run: this session has no project sandbox.");
       const folder = await deps.folder(String(api.conversationId), root).catch(() => undefined);
       if (!folder) return fail("Not run: the session's Archify folder could not be made (is the archify switch on?).");

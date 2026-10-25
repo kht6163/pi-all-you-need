@@ -1,6 +1,7 @@
 // The built-in Archify skill (Stage 3.8n, src/archify.ts): the vendored package as adapted for piayn, the skill in the
 // command finder (switch, mount paths, order), the read-only mount and its environment in a real sandbox, the file tools
-// reading it, and one real `finalize` (with Chrome's browser-check when the host has Chrome).
+// reading it, and one real `finalize` (with Chrome's browser-check when the host has Chrome). Explicit only (Stage 3.9h,
+// D170): the skill is a /skill:archify command, never in the system prompt's skill list.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,7 +21,7 @@ const CHROME = existsSync("/opt/google/chrome/chrome");
 describe("vendor/archify", () => {
   test("the skill package, adapted: bun at the mount, no update awareness, no rendered examples; PIAYN.md says so", () => {
     const skill = read("SKILL.md");
-    expect(skill).toStartWith("---\nname: archify\n");
+    expect(skill).toStartWith("---\nname: archify\ndisable-model-invocation: true\n"); // (Stage 3.9h: /skill:archify only)
     expect(skill).toContain(`bun ${ARCHIFY_MOUNT}/bin/archify.mjs finalize <type>`);
     expect(skill).toContain(`the package is at \`${ARCHIFY_MOUNT}\` (read-only)`);
     for (const f of ["SKILL.md", "references/delivery-contract.md", "references/explainer-authoring.md", "references/brand-marks.md"]) {
@@ -47,7 +48,7 @@ describe("the skill in the command finder", () => {
   mkdirSync(root, { recursive: true });
   const on = (yes: boolean) => () => archifySkills((id) => id === ARCHIFY_ID && yes);
 
-  test("switch archify registered on by default; on: listed after the project's skills, before the global ones, named at the mount", () => {
+  test("switch archify registered on by default; on: listed after the project's skills, before the global ones, named at the mount; a command only", () => {
     expect(extensions.get(ARCHIFY_ID)).toEqual({ id: ARCHIFY_ID, order: 48, default: true });
     const home = join(tmp, "home1");
     mkdirSync(join(home, "skills", "g"), { recursive: true });
@@ -59,9 +60,12 @@ describe("the skill in the command finder", () => {
     const a = set.skills[1];
     expect(a.path).toBe(`${ARCHIFY_MOUNT}/SKILL.md`);
     expect(a.baseDir).toBe(ARCHIFY_MOUNT);
+    expect(a.hidden).toBe(true);
+    // not in the system prompt's skill list (Stage 3.9h, D170): the model never picks it by itself
     const section = formatSkills(set.skills)!;
-    expect(section).toContain(`<name>archify</name>`);
-    expect(section).toContain(`<location>${ARCHIFY_MOUNT}/SKILL.md</location>`);
+    expect(section).toContain(`<name>p</name>`);
+    expect(section).not.toContain("<name>archify</name>");
+    expect(section).not.toContain(ARCHIFY_MOUNT);
     const x = expandCommand("/skill:archify draw the login flow", set)!;
     expect(x.text).toStartWith(`<skill name="archify" location="${ARCHIFY_MOUNT}/SKILL.md">\nReferences are relative to ${ARCHIFY_MOUNT}.\n\n# Archify`);
     expect(x.text).toEndWith("</skill>\n\ndraw the login flow");
@@ -85,8 +89,8 @@ describe("in the sandbox", async () => {
     expect(binds.slice(0, 3)).toEqual(["--ro-bind", pkg, ARCHIFY_MOUNT]);
     expect(binds.includes("/opt/google/chrome")).toBe(CHROME);
     expect(archifyEnv()).toEqual({ ARCHIFY_UPDATE_CHECK_DISABLED: "1", ...(CHROME ? { ARCHIFY_CHROME: "/opt/google/chrome/chrome", ARCHIFY_CHROME_NO_SANDBOX: "1" } : {}) });
-    const r = sandbox(`head -2 ${ARCHIFY_MOUNT}/SKILL.md; echo $ARCHIFY_UPDATE_CHECK_DISABLED; touch ${ARCHIFY_MOUNT}/x 2>/dev/null && echo WRITABLE; echo done`);
-    expect(r.out).toBe("---\nname: archify\n1\ndone\n");
+    const r = sandbox(`head -3 ${ARCHIFY_MOUNT}/SKILL.md; echo $ARCHIFY_UPDATE_CHECK_DISABLED; touch ${ARCHIFY_MOUNT}/x 2>/dev/null && echo WRITABLE; echo done`);
+    expect(r.out).toBe("---\nname: archify\ndisable-model-invocation: true\n1\ndone\n");
   });
 
   test("the file tools read the package at the mount (paths named there), never write it; other paths stay confined", async () => {

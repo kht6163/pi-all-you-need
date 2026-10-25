@@ -124,6 +124,10 @@ export const context = BACKGROUND_CONTEXT;
 //   by POST /api/sessions/:id/tags (setSessionTags); list rows carry them only while the "session-tags" switch is on
 //   (Agent.rowTags). Kept while the switch is off. A fork or a resend copies them (branchSession: the same work's
 //   branch stays in a filtered list); a subagent or a team member starts without. Absent: no tags.
+// - archify: the user has sent /skill:archify in the session (Stage 3.9h, D170; sendMessage's meta commit, a typed
+//   skill command named archify, before its turn): the archify tool runs only then (src/archify-tool.ts). Never
+//   cleared; a fork or a resend that keeps history copies it (branchSession, as pipRelayed); a subagent or a team
+//   member starts without. Absent: the tool refuses.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 /**
  * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
@@ -131,7 +135,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[] }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -1031,7 +1035,7 @@ export async function openAgent(opts: AgentOptions) {
   syncPrCommentTool();
   ext.onChange?.((v) => { if (v.id === PR_COMMENT_EXTENSION) syncPrCommentTool(); });
   /** The archify tool (Stage 3.8q, src/archify-tool.ts: finalize in the session's Archify folder) follows the archify switch the same way. */
-  const archifyExt = opts.archifyFolder ? defineExtension({ name: "piayn-archify", tools: [createArchifyTool({ folder: opts.archifyFolder }) as any] }) : undefined;
+  const archifyExt = opts.archifyFolder ? defineExtension({ name: "piayn-archify", tools: [createArchifyTool({ folder: opts.archifyFolder, invoked: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.archify === true }) as any] }) : undefined;
   const syncArchifyTool = () => { if (!archifyExt) return; if (ext.isEnabled(ARCHIFY_ID)) registry.install(archifyExt); else registry.uninstall(archifyExt); };
   syncArchifyTool();
   ext.onChange?.((v) => { if (v.id === ARCHIFY_ID) syncArchifyTool(); });
@@ -1679,6 +1683,8 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
       // Not in a linked session (meta.parent): its parent's raw messages could carry the prefix, and a fork, which
       // drops the link but copies the flag, would read them as the owner's
       if (!m.parent && isPipRelay(text, scheduled, input)) m.pipRelayed = true;
+      // the user's /skill:archify (Stage 3.9h, D170): the archify tool runs in this session from this turn on
+      if (command?.kind === "skill" && command.name === ARCHIFY_ID) m.archify = true;
       return false;
     }, context);
     if (full) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
@@ -2437,6 +2443,7 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
         : { ...(meta.modelSet ? { modelSet: true } : {}), ...(meta.ownModel ? { ownModel: structuredClone(meta.ownModel) } : {}) }),
       ...(at !== undefined && Array.isArray(meta.stoppedTasks) && meta.stoppedTasks.length ? { stoppedTasks: [...meta.stoppedTasks] } : {}),
       ...(at !== undefined && meta.pipRelayed === true ? { pipRelayed: true } : {}), // (its history may hold PiP's messages, Stage 3.7v)
+      ...(at !== undefined && meta.archify === true ? { archify: true } : {}), // (its history may hold the /skill:archify request, Stage 3.9h)
       ...(Array.isArray(meta.tags) && meta.tags.length ? { tags: meta.tags.filter((x: unknown) => typeof x === "string") } : {}), // (Stage 3.8h: the same work's branch stays in a filtered list)
     });
     if (o.requestId !== undefined) {

@@ -1,7 +1,7 @@
 // Stage 3.8q (3.8r: the candidate goes in the call): an archify tool call's card in the chat (public/app.d/archify.js):
 // the outcome line, the gate marks and Preview, which opens the delivered diagram in the file viewer's sandboxed preview.
 // The stub model calls the tool with a real candidate (the vendored example); the tool writes it into the new session's
-// Archify folder. Runs on the fragment server. The folder goes with the session (the next module loads afresh).
+// Archify folder, in the user's /skill:archify message (Stage 3.9h, D170: the tool runs only then). Runs on the fragment server. The folder goes with the session (the next module loads afresh).
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ export default [
     async run(ctx) {
       const sid = await freshSession(ctx);
       const { page } = ctx;
-      await submit(page, `STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "workflow-e2e", candidate: readFileSync(EXAMPLE, "utf8") })}`);
+      await submit(page, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "workflow-e2e", candidate: readFileSync(EXAMPLE, "utf8") })}`);
       await page.until(`document.querySelector("#col details.tool .arc-call")`, "the archify card", 60000);
       const want = await tr(page, "archify.card.ready", { type: "workflow" });
       expect(await page.eval(`(() => { const b = document.querySelector("#col details.tool .arc-call"); return [b.dataset.state, b.querySelector(".arc-status").textContent, [...b.querySelectorAll(".arc-gate")].map((g) => g.textContent + ":" + g.dataset.result).slice(0, 3)]; })()`))

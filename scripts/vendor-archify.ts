@@ -10,7 +10,9 @@
 //  - no update awareness: piayn pins the version (the sandbox sets ARCHIFY_UPDATE_CHECK_DISABLED=1), so the section, the
 //    sentences that point at it and references/update-awareness.md go;
 //  - the explainer opt-in line goes to the project's AGENTS.md (piayn's context file), not another agent's rules file;
-//  - artifacts go to the session's Archify folder through the archify tool (Stage 3.8p, 3.8r), not .archify/.
+//  - artifacts go to the session's Archify folder through the archify tool (Stage 3.8p, 3.8r), not .archify/;
+//  - the skill is a /skill:archify command only (Stage 3.9h, D170: `disable-model-invocation: true`, so the system
+//    prompt's skill list leaves it out and the model never picks it by itself).
 // Every patch must match (an upstream change that moves the text fails here, to be adapted by hand), and PIAYN.md
 // records the source commit and these changes. Run it again to take a newer upstream version.
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -48,6 +50,10 @@ for (const f of mdFiles(dst)) {
   if (n) { writeFileSync(join(dst, f), t.replace(CMD, `bun ${MOUNT}/$1/`)); commands += n; }
 }
 if (commands < 20) throw new Error(`only ${commands} commands rewritten: the instructions changed`);
+
+// 1b. Explicit only (Stage 3.9h, D170): not in the system prompt's skill list (prompts.ts skillFrom: hidden), only
+// /skill:archify; the archify tool refuses in a session that never sent it (src/archify-tool.ts).
+patch("SKILL.md", "---\nname: archify\n", "---\nname: archify\ndisable-model-invocation: true\n");
 
 // 2. Where the package is.
 patch("SKILL.md",
@@ -94,6 +100,7 @@ Settings > Extensions > Archify). Changes from upstream:
   \`ARCHIFY_UPDATE_CHECK_DISABLED=1\`: the version is piayn's);
 - the explainer opt-in line goes to the project's AGENTS.md;
 - finalize runs through piayn's \`archify\` tool (the bash command is its fallback);
+- \`disable-model-invocation: true\`: only the user's \`/skill:archify\` starts it (not in the system prompt's skill list);
 - artifacts go to the session's Archify folder (\`<root>/.piayn/archify/<session>\`, deleted with the session) through the
   \`archify\` tool, or \`.piayn/archify/manual/\` without it, instead of \`.archify/\` in the working directory.
 `);

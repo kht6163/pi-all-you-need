@@ -2,11 +2,13 @@
 // call writes the candidate it is given to <name>/candidate.json in the session's Archify folder and runs Archify's
 // finalize there through the project sandbox, its item carrying the card's outcome (status, type, artifact, gates); a
 // failing candidate comes back as an error naming the file to edit, and the same name without a candidate finalizes the
-// edited file; bad arguments are refused before anything runs or is written; archifyCall keeps only what the card may show. Stub server, real sandbox (and Chrome when present).
+// edited file; bad arguments are refused before anything runs or is written; archifyCall keeps only what the card may show.
+// Explicit only (Stage 3.9h, D170): the tool refuses in a session whose user has not sent /skill:archify (a fork that
+// keeps the history keeps it). Stub server, real sandbox (and Chrome when present).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { archifyCall } from "../src/archify-tool.ts";
+import { archifyCall, NOT_INVOKED } from "../src/archify-tool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, stubTools, waitReply } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -27,13 +29,14 @@ describe("archifyCall", () => {
 });
 
 describe("the archify tool over HTTP", () => {
-  let s: Srv, c: ReturnType<typeof client>, sid = "", folder = "";
+  let s: Srv, c: ReturnType<typeof client>, sid = "", folder = "", pid = "";
   beforeAll(async () => {
     mkdirSync(P, { recursive: true });
     s = await startServer({ home: join(tmp, "home"), env: { HOME: join(tmp, "fake-home") } });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
-    sid = String((await c.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id })).j.id);
+    pid = p.j.project?.id ?? p.j.id;
+    sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     folder = join(P, ".piayn", "archify", sid);
   });
   afterAll(() => s?.stop());
@@ -47,6 +50,26 @@ describe("the archify tool over HTTP", () => {
     expect((await c.post("/api/extensions", { id: "archify", on: null })).status).toBe(200);
     expect(await tools()).toContain("archify");
   }, 30000);
+
+  test("explicit only: refused until the user sends /skill:archify; a fork keeps it, another session has not got it", async () => {
+    const early = { type: "workflow", name: "early", candidate: "{}" };
+    const refused = await call(early);
+    expect([refused.status, refused.output, refused.archify]).toEqual(["error", NOT_INVOKED, undefined]);
+    expect(existsSync(folder)).toBe(false); // (nothing made or written)
+    const [t] = await runTools(c, sid, `/skill:archify STUB_TOOL:archify ${JSON.stringify(early)}`, 120_000);
+    expect([t.status, String(t.output).split(" (")[0], existsSync(join(folder, "early", "candidate.json"))]).toEqual(["error", "finalize workflow: fail", true]);
+    const other = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect((await runTools(c, other, `STUB_TOOL:archify ${JSON.stringify(early)}`))[0].output).toBe(NOT_INVOKED);
+    // a fork at a later message (Resend): its history holds the /skill:archify request
+    await tools();
+    const st = (await c.get(`/api/sessions/${sid}/state`)).j;
+    const entryId = [...st.items].reverse().find((x: any) => x.type === "user" && x.text === "STUB_TOOLS").entryId;
+    const f = await c.post(`/api/sessions/${sid}/resend`, { entryId });
+    expect(f.status).toBe(201);
+    await waitReply(c, String(f.j.id), "tools=");
+    const [ft] = await runTools(c, String(f.j.id), `STUB_TOOL:archify ${JSON.stringify(early)}`, 120_000);
+    expect(String(ft.output).split(" (")[0]).toBe("finalize workflow: fail");
+  }, 200000);
 
   test(`a candidate passed in the call: written to <name>/candidate.json, finalize passes, the item's archify holds the card${CHROME ? " (browser check included)" : ""}`, async () => {
     const t = await call({ type: "workflow", name: "workflow-demo-20261025-120000", candidate: readFileSync(EXAMPLE, "utf8") });

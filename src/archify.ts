@@ -9,8 +9,10 @@
 //    chrome-sandbox cannot work in a user namespace) and turns Archify's update check off;
 //  - the file tools read (never write) the package under ARCHIFY_MOUNT from the host copy (sandbox.ts
 //    createConfinedEnv: readOnlyMount), so the skill's own instructions name paths the model can read;
-//  - the skill is listed with the project's in the system prompt and as /skill:archify (prompts.ts, source
-//    "builtin", after the project's skills: a project skill named archify wins), while the switch is on.
+//  - the skill is /skill:archify (prompts.ts, source "builtin", after the project's skills: a project skill named
+//    archify wins), while the switch is on. Explicit only (Stage 3.9h, D170): its SKILL.md says
+//    disable-model-invocation, so the system prompt's skill list leaves it out, and the archify tool runs only in a
+//    session that has sent /skill:archify (src/archify-tool.ts).
 //
 // The binds and the environment are always there (read-only piayn files; a switch change needs no sandbox restart);
 // the switch only decides whether sessions are offered the skill. Switch: archify, order 48, on by default.

@@ -36,8 +36,11 @@ describe("the session's Archify folder", () => {
   afterAll(() => s?.stop());
   const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
   const ask = async (id: string, text: string, want: string) => { await c.post(`/api/sessions/${id}/messages`, { text }); return (await waitReply(c, id, want)).text; };
-  /** A call that makes the folder (its candidate is not a diagram: finalize fails, the folder and the file stay). */
-  const touch = async (id: string) => (await runTools(c, id, `STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "probe", candidate: "{}" })}`, 60_000))[0];
+  /**
+   * A call that makes the folder (its candidate is not a diagram: finalize fails, the folder and the file stay), in the
+   * user's /skill:archify message (Stage 3.9h, D170: the tool runs only then; the system prompt stays the same).
+   */
+  const touch = async (id: string) => (await runTools(c, id, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "probe", candidate: "{}" })}`, 60_000))[0];
 
   test("no prompt section names it: two sessions (and a fork) of a project get the same system prompt", async () => {
     const a = await newSession(), b = await newSession();

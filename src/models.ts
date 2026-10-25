@@ -584,6 +584,8 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //                         "Stub w1 w2 w3"); a message holding STUB_TITLE_PROSE -> a long sentence (no title),
 //                         STUB_TITLE_SECRET -> a title with $PIAYN_STUB_SECRET in it, STUB_TITLE_CUT -> cut off at the
 //                         token limit (stopReason "length")
+//   a typed skill's message ("/skill:<name> STUB_...": prompts.ts skillMessage's <skill> block, then the request) whose
+//                         request starts with STUB_ -> as that request alone (Stage 3.9h: "/skill:archify STUB_TOOL:archify {…}")
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
@@ -631,7 +633,9 @@ function stubReply(context: any, options?: any) {
     return fauxAssistantMessage([thinking, fauxToolCall("bash", { command: "echo think-ok", timeout: 30 })], { stopReason: "toolUse" });
   }
   if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${(textOfMsg(last) || JSON.stringify(last.content ?? "")).slice(0, 2000)}`);
-  const input = textOfMsg(last);
+  const typed = textOfMsg(last);
+  const skillReq = typed.startsWith("<skill ") ? /^<skill [^>]*>[\s\S]*?\n<\/skill>\n\n(STUB_[\s\S]*)$/.exec(typed) : null;
+  const input = skillReq ? skillReq[1] : typed;
   const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim());
   if (bash) return fauxAssistantMessage(fauxToolCall("bash", { command: bash[1], timeout: 60 }), { stopReason: "toolUse" });
   const stool = /^STUB_SECRET_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
