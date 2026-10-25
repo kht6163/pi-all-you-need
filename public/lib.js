@@ -1375,6 +1375,17 @@
     if (n) return n;
     return String(project.defaultName || baseName(project.path) || project.id || t("project.none"));
   }
+  /**
+   * Where a project's folder is, as a row shows it (Stage 3.9f): an SSH remote project's (row.host {id, name}, Stage
+   * 3.9b3) is "devbox:~/proj" — its host's name before the server's display, never taken for a folder on this machine —
+   * else the display ("~/proj") or the path.
+   */
+  function projectPlace(project) {
+    if (!project) return "";
+    const disp = String(project.display || project.path || "");
+    const host = project.host && typeof project.host.name === "string" ? project.host.name : "";
+    return !host || disp.startsWith(`${host}:`) ? disp : `${host}:${disp}`;
+  }
   /** The session's project id ("" for a session that belongs to no project). */
   const sessionProject = (s) => (s && typeof s.projectId === "string" ? s.projectId : "");
   /**
@@ -1479,7 +1490,7 @@
   }
   /** The sidebar view remembered in localStorage: "recent" or "projects" (Archived is never remembered). */
   const sideViewChoice = (stored) => (stored === "projects" ? "projects" : "recent");
-  Object.assign(api, { PROJECT_COLORS, projectColor, displayPath, projectLabel, sessionProject, groupByProject, SESSION_LIST_MAX, sessionListFull,
+  Object.assign(api, { PROJECT_COLORS, projectColor, displayPath, projectLabel, projectPlace, sessionProject, groupByProject, SESSION_LIST_MAX, sessionListFull,
     mergeSessionLists, projectEmptyState, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice });
 
   /**

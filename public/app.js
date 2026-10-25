@@ -63,6 +63,9 @@ addEventListener("popstate", () => backStack.onPop());
 //   not drawn. None (or a throw, or no function): every session, as before
 // - "sessionCreated" (id): newSession / ensureSession, right after this tab made a session (before its list refresh):
 //   a feature gives it something of its own (session tags: the filter's tags)
+// Stage 3.9f (D166): the folder picker's places:
+// - "pickerPlaces" (add): renderPlaces, after the projects: add(title, buttons) adds a group of places of a feature's
+//   own (SSH's remote hosts: placeBtn with a host); none is shown when the buttons are empty
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -82,7 +85,8 @@ const App = window.PiaynLib.hookRegistry([
   "deleteConfirm",
   "modelChip",
   "sessionFilter",
-  "sessionCreated"
+  "sessionCreated",
+  "pickerPlaces"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -427,7 +431,7 @@ const knownSessions = () => [...sessionList, ...archivedList, ...Object.values(p
 // projectId); there is no default project: with no usable project, "New session" asks for one (askForProject). The
 // sidebar has three views: "recent" (day groups), "projects" (one group per project, foldable: piayn.closedProjects) and
 // "archived"; recent / projects is remembered (piayn.sideView).
-const { projectColor, projectLabel, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice, displayPath, sessionListFull, mergeSessionLists, projectEmptyState } = window.PiaynLib;
+const { projectColor, projectLabel, projectPlace, sessionProject, groupByProject, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice, displayPath, sessionListFull, mergeSessionLists, projectEmptyState } = window.PiaynLib;
 let projects = [], projectsLoaded = false, projectsUnreadable = false, projectsLoading = null;
 let sideView = "recent", closedProjects = new Set();
 try { sideView = sideViewChoice(localStorage.getItem("piayn.sideView")); } catch {}
@@ -657,7 +661,8 @@ function projectHead(g) {
   const folder = icon("folder", "proj-folder"); // (Stage 3.6g) the project's color; its sessions hang below it
   folder.dataset.color = projectColor(p);
   lab.append(folder, el("span", "proj-name", name));
-  if (p.display || p.path) lab.append(el("span", "proj-path", p.display || p.path));
+  if (p.host) lab.append(icon("remote", "proj-remote")); // (Stage 3.9f) an SSH remote project: its folder is on that host
+  if (p.display || p.path) lab.append(el("span", "proj-path", projectPlace(p)));
   if (down) lab.append(icon("triangle-alert", "proj-warn"));
   lab.title = `${p.path || name}${down ? ` · ${projectReasonText(p)}` : ""}`;
   lab.onclick = () => toggleProject(p.id);
@@ -5385,6 +5390,10 @@ $("sg-restart").addEventListener("click", async () => {
 // subfolders (GET /api/fs; a click selects, a double click, a tap or Enter opens, Space selects), a new folder (POST
 // /api/fs/mkdir). Open adds the selected (else the shown) folder as a project (POST /api/projects; an existing one is
 // used as is) and starts a session in it; opened from settings ("add" mode) it only adds the project.
+// Stage 3.9f (D166): a place may be on an SSH host (the "pickerPlaces" hook: app.d/ssh.js's remote group): pk.host is
+// that host's id while the picker shows its folders (GET /api/fs?host=, POST /api/fs/mkdir {host}, POST /api/projects
+// {host, path}), its name before the path bar and the chosen folder ("devbox:/home/u/…"); its folders never join the
+// recent list (a path on another machine), and the local places go back to this machine.
 const PK_RECENT = "piayn.pickerRecent", PK_HIDDEN = "piayn.pickerHidden";
 let pk = null; // { mode, opener, listing, sel, asked, busy, msg: {fn, kind, create?}, pending?: {files, pasted} }
 let pkTyped = null; // the folder list's type-ahead state (typeAhead; pickerTypeAhead)
@@ -5397,7 +5406,7 @@ try { $("pk-hidden").checked = localStorage.getItem(PK_HIDDEN) === "1"; } catch 
 function openPicker(mode, opts = {}) {
   App.closeOverlays("open:picker");
   const a = document.activeElement;
-  pk = { mode, opener: a && a !== document.body ? a : null, listing: null, sel: null, asked: 0, busy: false, msg: null };
+  pk = { mode, opener: a && a !== document.body ? a : null, listing: null, sel: null, asked: 0, busy: false, msg: null, host: null, hostName: "", home: "" };
   // a layer (a history entry of its own): Back / the phone's back gesture closes only the picker
   backStack.open("picker", () => closePicker());
   $("picker").hidden = false;
@@ -5461,6 +5470,7 @@ async function pickerGo(path, opts = {}) {
   if (!p) return;
   const my = ++p.asked;
   const q = new URLSearchParams();
+  if (p.host) q.set("host", p.host);
   if (path) q.set("path", path);
   if ($("pk-hidden").checked) q.set("hidden", "1");
   $("pk-list").setAttribute("aria-busy", "true");
@@ -5484,7 +5494,8 @@ function showListing(r, opts = {}) {
   p.sel = null;
   pkTyped = null; // a new folder: type-ahead starts over
   setPkMsg(null);
-  try { localStorage.setItem(PK_RECENT, JSON.stringify(pushRecent(pkRecent(), r.path))); } catch {}
+  if (!p.host) p.home = r.home || p.home; // (this machine's home: the Home place while a host's folders show)
+  if (!p.host) { try { localStorage.setItem(PK_RECENT, JSON.stringify(pushRecent(pkRecent(), r.path))); } catch {} }
   if (opts.typed) { $("pk-path-form").hidden = true; $("pk-type").setAttribute("aria-expanded", "false"); }
   renderPlaces();
   renderPicker();
@@ -5494,23 +5505,38 @@ function focusPickerList() {
   const items = [...$("pk-list").querySelectorAll(".pk-item")];
   (items.find((b) => b.tabIndex === 0) || items[0] || $("pk-up")).focus();
 }
-function placeBtn(label, path, iconName, p) {
+/** A place: a folder on this machine, or (`host`: {id, name}) on an SSH host (Stage 3.9f). */
+function placeBtn(label, path, iconName, p, host) {
   const b = el("button", "pk-place");
   b.type = "button";
   b.dataset.path = path;
   if (p) b.append(projSq(p)); else b.append(icon(iconName));
   b.append(el("span", "pk-place-name", label));
-  b.title = path;
-  if (pk && pk.listing && pk.listing.path === path) b.setAttribute("aria-current", "location");
-  b.onclick = () => pickerGo(path);
+  b.title = host ? `${host.name}:${path}` : path;
+  if (pk && pk.listing && pk.listing.path === path && (pk.host || null) === (host ? host.id : null)) b.setAttribute("aria-current", "location");
+  b.onclick = () => pickerAt(host || null, path);
   return b;
+}
+/** Show `path` on this machine (`host` null) or on an SSH host: another machine starts with no listing and no selection. */
+function pickerAt(host, path) {
+  if (!pk) return;
+  if ((pk.host || null) !== (host ? host.id : null)) {
+    pk.host = host ? host.id : null;
+    pk.hostName = host ? host.name : "";
+    pk.listing = null;
+    pk.sel = null;
+    $("pk-crumbs").replaceChildren();
+  }
+  pickerGo(path);
 }
 function renderPlaces() {
   if (!pk) return;
-  const home = (pk.listing && pk.listing.home) || "~", kids = [];
-  const sect = (titleKey, btns) => { if (!btns.length) return; const g = el("div", "pk-places-g"); g.append(el("div", "pk-places-h", t(titleKey)), ...btns); kids.push(g); };
+  const home = (!pk.host && pk.listing && pk.listing.home) || pk.home || "~", kids = [];
+  const group = (title, btns) => { if (!btns.length) return; const g = el("div", "pk-places-g"); g.append(el("div", "pk-places-h", title), ...btns); kids.push(g); };
+  const sect = (titleKey, btns) => group(t(titleKey), btns);
   sect("picker.places", [placeBtn(t("picker.home"), home, "home"), placeBtn(t("picker.computer"), "/", "hard-drive")]);
-  sect("picker.projects", projects.filter((p) => p.available !== false && p.path).map((p) => placeBtn(projectLabel(p), p.path, "", p)));
+  sect("picker.projects", projects.filter((p) => p.available !== false && p.path).map((p) => placeBtn(projectLabel(p), p.path, "", p, p.host || null)));
+  App.emit("pickerPlaces", group); // (Stage 3.9f) a feature's places: SSH's remote hosts
   // recent folders by name (the full path in the tooltip); home and / are places of their own
   const base = (x) => x.slice(x.lastIndexOf("/") + 1) || x;
   sect("picker.recent", pkRecent().filter((x) => x !== "/" && x !== home).map((x) => placeBtn(base(x), x, "clock")));
@@ -5533,6 +5559,8 @@ function renderPicker() {
     return b;
   });
   const parts = [];
+  if (p.host) parts.push(el("span", "pk-crumb-host", `${p.hostName}:`)); // (Stage 3.9f) the host's folders
+  if (p.host && !crumbs.length) parts.push(el("span", "pk-crumb", L.path)); // (a Windows host's path: no crumbs)
   crumbs.forEach((b, i) => { if (i > 0) parts.push(el("span", "pk-crumb-sep", "/")); parts.push(b); });
   $("pk-crumbs").replaceChildren(...parts);
   const last = $("pk-crumbs").lastElementChild;
@@ -5568,8 +5596,9 @@ function syncPickerFoot() {
   const p = pk, tg = pickerTarget(), home = p && p.listing ? p.listing.home : "";
   const proj = tg && tg.projectId ? projectById(tg.projectId) : null;
   // shown right-to-left so a long path is cut at its start, never at the folder's own name; LRMs keep the slashes in place
-  $("pk-sel-path").textContent = tg ? `\u200e${displayPath(tg.path, home)}\u200e` : "";
-  $("pk-sel-path").title = tg ? tg.path : "";
+  const on = p && p.host ? `${p.hostName}:` : ""; // (Stage 3.9f) a folder on an SSH host: "devbox:~/proj"
+  $("pk-sel-path").textContent = tg ? `\u200e${on}${displayPath(tg.path, home)}\u200e` : "";
+  $("pk-sel-path").title = tg ? `${on}${tg.path}` : "";
   const sq = $("pk-sel-sq");
   sq.hidden = !proj;
   if (proj) sq.dataset.color = projectColor(proj);
@@ -5631,7 +5660,7 @@ async function pickerMkdir(path) {
   p.busy = true;
   syncPickerFoot();
   try {
-    const r = await api("/api/fs/mkdir", { method: "POST", body: JSON.stringify({ path }) });
+    const r = await api("/api/fs/mkdir", { method: "POST", body: JSON.stringify(p.host ? { host: p.host, path } : { path }) });
     if (pk !== p) return;
     p.asked++; // an earlier browse must not replace the new folder
     $("pk-new-form").hidden = true;
@@ -5646,7 +5675,8 @@ $("pk-new-form").onsubmit = (e) => {
   e.preventDefault();
   const name = $("pk-new").value.trim(), L = pk && pk.listing;
   if (!name || !L) return;
-  pickerMkdir(`${L.path === "/" ? "" : L.path}/${name}`);
+  const win = /^[A-Za-z]:\\/.test(L.path); // (Stage 3.9f) a Windows host's folder
+  pickerMkdir(win ? `${L.path.replace(/\\$/, "")}\\${name}` : `${L.path === "/" ? "" : L.path}/${name}`);
 };
 $("pk-hidden").onchange = () => {
   try { localStorage.setItem(PK_HIDDEN, $("pk-hidden").checked ? "1" : "0"); } catch {}
@@ -5659,7 +5689,7 @@ $("pk-open").onclick = async () => {
   syncPickerFoot();
   let id = tg.projectId, row = null;
   try {
-    if (!id) { row = await api("/api/projects", { method: "POST", body: JSON.stringify({ path: tg.path }) }); id = row.id; }
+    if (!id) { row = await api("/api/projects", { method: "POST", body: JSON.stringify(p.host ? { host: p.host, path: tg.path } : { path: tg.path }) }); id = row.id; }
   } catch (err) {
     if (err.code === "project_exists" && err.params && typeof err.params.id === "string") id = err.params.id; // already one: use it
     else {
@@ -5775,8 +5805,9 @@ function spRow(p) {
   nameBtn.type = "button";
   nameBtn.dataset.act = "rename";
   nameBtn.title = t("settings.projects.rename");
-  const path = el("span", "sp-path", p.path);
-  path.title = p.path;
+  const path = el("span", "sp-path", p.host ? projectPlace(p) : p.path); // (Stage 3.9f) a remote one: "devbox:~/proj"
+  path.title = p.host ? projectPlace(p) : p.path;
+  if (p.host) path.prepend(icon("remote", "sp-remote"));
   const c = p.sessions;
   const counts = c ? t("settings.projects.sessions", { active: Number(c.active) || 0, archived: Number(c.archived) || 0 }) : spComplete ? "" : t("settings.projects.countsUnknown");
   const status = el("span", down ? "sp-status bad" : "sp-status ok", down ? projectReasonText(p) : t("settings.projects.available"));

@@ -2195,6 +2195,142 @@
     "deny.ssh_sftp_unavailable": "No SFTP on the host",
     "deny.ssh_off": "SSH is off",
     "deny.ssh_no_host": "SSH host removed",
+    // Settings > SSH (Stage 3.9f, D166): the tab, the host cards, the add form, the confirm dialogs (the resolve summary,
+    // the host keys, the public key), the login question, the session chip and the picker's remote group (public/app.d/ssh.js)
+    "settings.ssh": "SSH", // SHORT
+    "ssh.title": "SSH hosts",
+    "ssh.lede": "The computers remote projects live on. piayn connects with this server's ssh, and on a host it runs commands with that account's rights, with no sandbox.",
+    "ssh.add": "Add host", // SHORT
+    "ssh.addTitle": "Add an SSH host",
+    "ssh.added": "Added {name}. Testing the connection.",
+    "ssh.advanced": "Advanced", // SHORT
+    "ssh.aliases": "Aliases in ~/.ssh/config",
+    "ssh.answer": "Answer", // SHORT
+    "ssh.approve": "Approve new settings", // SHORT
+    "ssh.approveOk": "Approve", // SHORT
+    "ssh.approved": "Approved the new settings of {name}.",
+    "ssh.ask.title": "SSH login question",
+    "ssh.ask.host": "{name} ({dest})",
+    "ssh.ask.noPrompt": "(the host sent no question text)",
+    "ssh.ask.answer": "Answer",
+    "ssh.ask.send": "Send", // SHORT
+    "ssh.ask.left": "{sec} s left",
+    "ssh.ask.expired": "The login question expired. Press [Connect] on the host's card again.",
+    "ssh.ask.tooLong": "The answer is too long (at most 1 KiB).",
+    "ssh.cancel": "Cancel", // SHORT
+    "ssh.check": "Check…", // SHORT
+    "ssh.cf.titleAdd": "Add {dest}",
+    "ssh.cf.titleApprove": "Changed SSH settings of {name}",
+    "ssh.cf.add": "Add and connect", // SHORT
+    "ssh.cf.changedLede": "This host's SSH settings (~/.ssh/config) changed since you approved them. The changed lines are marked.",
+    "ssh.cf.noSandbox": "No sandbox: the agent and its tools run commands on that host with all of this account's rights.",
+    "ssh.cf.authOff": "This server runs without sign-in (auth off): anyone who can reach this server can run commands on this host. Auth on is recommended.",
+    "ssh.cf.ownerProxy": "A ProxyCommand is set: piayn cannot enforce the options inside it.",
+    "ssh.cf.runsPrograms": "These settings run a program on every connection (KnownHostsCommand, PKCS11, Match exec).",
+    "ssh.cf.keyNext": "A host key not seen before is checked by its fingerprint in the next window.",
+    "ssh.cf.hostname": "HostName",
+    "ssh.cf.user": "User",
+    "ssh.cf.port": "Port",
+    "ssh.cf.proxyJump": "ProxyJump",
+    "ssh.cf.proxyCommand": "ProxyCommand",
+    "ssh.cf.knownHostsCommand": "KnownHostsCommand",
+    "ssh.cf.pkcs11": "PKCS11",
+    "ssh.cf.matchExec": "Match exec",
+    "ssh.cf.identityFile": "IdentityFile",
+    "ssh.cf.knownHostsFile": "known_hosts",
+    "ssh.cf.hash": "Summary hash",
+    "ssh.cf.yes": "yes", // SHORT
+    "ssh.cf.no": "no", // SHORT
+    "ssh.cf.none": "none", // SHORT
+    "ssh.chip.title": "{name}: {state} — open the SSH host",
+    "ssh.chip.titlePlain": "{name} — open the SSH host",
+    "ssh.connect": "Connect", // SHORT
+    "ssh.connected": "Connected to {name}.",
+    "ssh.disconnect": "Disconnect", // SHORT
+    "ssh.disconnected": "Disconnected {name}.",
+    "ssh.edit": "Edit", // SHORT
+    "ssh.editTitle": "Edit {name}",
+    "ssh.failed": "The request failed.",
+    "ssh.f.dest": "Destination",
+    "ssh.f.destPh": "devbox or user@host:22",
+    "ssh.f.destHint": "An alias of ~/.ssh/config, or user@host:port. An IPv6 address goes in a config's HostName.",
+    "ssh.f.destFixed": "The destination cannot change: add another destination as a new host.",
+    "ssh.f.name": "Name",
+    "ssh.f.namePh": "same as the destination",
+    "ssh.f.nameHint": "The name the project list shows (at most 40 characters).",
+    "ssh.f.runtime": "Runtime",
+    "ssh.f.runtimePh": "automatic (bun, node 20 or later)",
+    "ssh.f.runtimeHint": "An absolute path of bun or node on the host; blank: piayn looks for one.",
+    "ssh.f.channels": "Channels",
+    "ssh.f.channelsHint": "SSH sessions open at once (1–64, default 8: below sshd's MaxSessions).",
+    "ssh.f.idle": "Idle minutes",
+    "ssh.f.idleHint": "How long an unused connection stays up (1–480 minutes, default 10).",
+    "ssh.f.shell": "Windows shell",
+    "ssh.f.shellHint": "The shell of the bash tool and !commands on a Windows host. Automatic: Git bash, else pwsh, else Windows PowerShell.",
+    "ssh.shell.auto": "Automatic", // SHORT
+    "ssh.hostKey": "Check host key", // SHORT
+    "ssh.ik.title": "Install the public key on {name}",
+    "ssh.ik.lede": "This server user's public key is added to the authorized_keys of {name}. From then on it connects without a password.",
+    "ssh.ik.key": "Public key",
+    "ssh.ik.file": "File on the host",
+    "ssh.ik.windowsAdmin": "For an administrator account Windows reads only C:\\ProgramData\\ssh\\administrators_authorized_keys: add the key there yourself.",
+    "ssh.ik.hint": "Install your public key and it connects without a password from then on.",
+    "ssh.ik.done": "Installed the public key on {name}.",
+    "ssh.installKey": "Install public key…", // SHORT
+    "ssh.installKeyOk": "Install", // SHORT
+    "ssh.key.title": "Check the host key of {name}",
+    "ssh.key.lede": "First connection to {name}. Trust these fingerprints only when they match the ones the host's admin gave you.",
+    "ssh.key.same": "{host}: a key already trusted.",
+    "ssh.key.changed": "Warning: the key of {host} changed. Someone may be intercepting the connection. Replace it only if you know the host was reinstalled.",
+    "ssh.key.previous": "Previous fingerprint",
+    "ssh.key.ownerFile": "This key is in the server user's ~/.ssh/known_hosts: check and fix it in the server's terminal.",
+    "ssh.key.ownerFix": "The host key of {name} differs from the server user's ~/.ssh/known_hosts. Check it in the server's terminal, then fix known_hosts.",
+    "ssh.key.none": "The host sent no key.",
+    "ssh.key.only": "piayn uses only the keys trusted here and keeps them in its own known_hosts.",
+    "ssh.key.trust": "Trust", // SHORT
+    "ssh.key.replace": "Trust the new key", // SHORT
+    "ssh.key.trusted": "Trusted the host key of {name}.",
+    "ssh.loading": "Loading…",
+    "ssh.loadFailed": "Could not load the SSH hosts.",
+    "ssh.login.password": "connected with a password",
+    "ssh.login.key": "connected with a key",
+    "ssh.none": "No SSH host yet.",
+    "ssh.noSandbox": "No sandbox — reaches this whole account",
+    "ssh.off": "SSH is off: the hosts and remote projects stay, but nothing connects.",
+    "ssh.offGo": "Open Extensions", // SHORT
+    "ssh.os.linux": "Linux",
+    "ssh.os.darwin": "macOS",
+    "ssh.os.windows": "Windows",
+    "ssh.picker.group": "Remote", // SHORT
+    "ssh.projects": "{count, plural, one {# remote project} other {# remote projects}}",
+    "ssh.projNote": "{count, plural, one {Remote projects are added from the folder picker's Remote group (# SSH host).} other {Remote projects are added from the folder picker's Remote group (# SSH hosts).}}",
+    "ssh.projNoteGo": "SSH hosts", // SHORT
+    "ssh.remove": "Remove", // SHORT
+    "ssh.removeTitle": "Remove {name}",
+    "ssh.removeBody": "This removes the host and the host keys piayn trusted for it. Nothing on the host changes.",
+    "ssh.removeInUse": "{count, plural, one {# remote project uses this host: remove it first.} other {# remote projects use this host: remove them first.}}",
+    "ssh.removed": "Removed {name}.",
+    "ssh.retry": "Retry", // SHORT
+    "ssh.save": "Save", // SHORT
+    "ssh.saved": "Saved {name}.",
+    "ssh.stale": "The settings changed meanwhile: check the new ones.",
+    "ssh.st.off": "Off", // SHORT
+    "ssh.st.idle": "Not connected", // SHORT
+    "ssh.st.connecting": "Connecting…", // SHORT
+    "ssh.st.auth": "Waiting for a login answer",
+    "ssh.st.ready": "Connected", // SHORT
+    "ssh.st.failed": "Failed", // SHORT
+    "ssh.st.latched": "Blocked", // SHORT
+    "ssh.st.retryAt": "retries at {time}",
+    "ssh.fix.host_key_unknown": "Check its fingerprint with [Check host key], or connect once with ssh {dest} in the server's terminal.",
+    "ssh.fix.host_key_changed": "The host key changed: check it in the server's terminal, then fix known_hosts.",
+    "ssh.fix.auth_failed": "The key (ssh-agent included) or the password did not work: check the key, or [Retry] and type the password again.",
+    "ssh.fix.runtime_missing": "Install bun or node 20 or later on the host, or give the runtime's path in [Edit].",
+    "ssh.fix.remote_is_server": "This is this server itself: open the folder as a local project.",
+    "ssh.fix.config_changed": "~/.ssh/config changed: review the new summary with [Approve new settings].",
+    "ssh.fix.auth_needed": "Sign-in needed: press [Connect] and answer the question.",
+    "ssh.fix.config_error": "Check the settings with ssh -G {dest} in the server's terminal.",
+    "ssh.fix.sftp_unavailable": "Turn on the SFTP subsystem in the host's sshd.",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

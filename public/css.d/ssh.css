@@ -1,0 +1,103 @@
+/* Settings > SSH (Stage 3.9f, D166; public/app.d/ssh.js, the SSH remote projects design §9): the head (title, Add), the
+   banner, the add card, the host cards (state colours from data-tone: no inline style, CSP), the red "no sandbox" line,
+   the resolve summary's and the host keys' two-column rows inside #confirm, the login question's dialog (over every
+   other dialog), the session header's host chip, the picker's remote group and the remote mark of project rows. Server
+   and host strings wrap and are bidi-isolated; at 390px everything is one column with 44px touch targets. */
+.ssh-col{ gap:var(--s-4); }
+.ssh-head{ display:flex; align-items:flex-start; gap:var(--s-3); flex-wrap:wrap; }
+.ssh-head-text{ flex:1 1 280px; display:flex; flex-direction:column; gap:var(--s-1); min-width:0; }
+.ssh-title{ font-size:16px; }
+.ssh-lede{ overflow-wrap:anywhere; }
+.ssh-add-btn{ flex:none; }
+.ssh-spacer{ flex:1; }
+.ssh-mono{ font-family:var(--font-mono); font-size:12.5px; overflow-wrap:anywhere; word-break:break-all; unicode-bidi:isolate; }
+#ssh-off{ align-items:center; flex-wrap:wrap; }
+
+/* the list and the cards */
+.ssh-list{ display:flex; flex-direction:column; gap:var(--s-4); min-width:0; }
+.ssh-card{ gap:10px; min-width:0; }
+.ssh-card[data-tone=danger]{ border-color:var(--danger); }
+.ssh-card[data-tone=warn]{ border-color:var(--warning); }
+.ssh-card-head{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; min-width:0; }
+.ssh-name{ overflow-wrap:anywhere; unicode-bidi:isolate; }
+.ssh-dest{ font:500 12px var(--font-mono); overflow-wrap:anywhere; word-break:break-all; unicode-bidi:isolate; max-width:100%; }
+.ssh-os{ display:inline-flex; align-items:center; gap:4px; overflow-wrap:anywhere; }
+.ssh-os .i{ width:13px; height:13px; }
+.ssh-status{ display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-muted); min-width:0; }
+.ssh-status-text{ overflow-wrap:anywhere; }
+.ssh-dot{ flex:none; width:8px; height:8px; border-radius:50%; background:var(--fg-subtle); }
+/* (the tone on the dot's parent: a status, the chip; or on the dot itself: a picker place) */
+[data-tone=ok] > .ssh-dot, .ssh-dot[data-tone=ok]{ background:var(--success); }
+[data-tone=warn] > .ssh-dot, .ssh-dot[data-tone=warn]{ background:var(--warning); }
+[data-tone=danger] > .ssh-dot, .ssh-dot[data-tone=danger]{ background:var(--danger); }
+[data-tone=busy] > .ssh-dot, .ssh-dot[data-tone=busy]{ background:var(--accent); animation:ssh-pulse 1.2s ease-in-out infinite; }
+@keyframes ssh-pulse{ 50%{ opacity:.35; } }
+@media (prefers-reduced-motion: reduce){ [data-tone=busy] > .ssh-dot, .ssh-dot[data-tone=busy]{ animation:none; } }
+.ssh-status[data-tone=ok]{ color:var(--fg); }
+.ssh-status[data-tone=warn]{ color:var(--warning); }
+.ssh-status[data-tone=danger]{ color:var(--danger); }
+.ssh-nosandbox{ display:flex; align-items:flex-start; gap:6px; margin:0; font-size:12.5px; font-weight:600; color:var(--danger); overflow-wrap:anywhere; }
+.ssh-nosandbox .i{ flex:none; width:14px; height:14px; margin-top:2px; }
+.ssh-meta{ display:flex; gap:6px 12px; flex-wrap:wrap; align-items:center; margin:0; min-width:0; }
+.ssh-meta-k{ font-weight:600; }
+.ssh-fix, .ssh-ik-hint{ margin:0; overflow-wrap:anywhere; }
+.ssh-fix{ color:var(--fg); }
+.ssh-actions{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; }
+.ssh-remove{ color:var(--danger); }
+.ssh-remove:hover{ color:var(--danger); }
+.ssh-empty{ margin:0; }
+
+/* forms: the add card and the edit card */
+.ssh-add{ gap:14px; }
+.ssh-editing{ border-left:3px solid var(--accent); }
+.ssh-field{ min-width:0; }
+.ssh-field > .ui-seg{ align-self:flex-start; flex-wrap:wrap; }
+.ssh-hint-error{ color:var(--danger); overflow-wrap:anywhere; }
+.ssh-grid{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px 20px; }
+.ssh-grid > .ssh-field:first-child{ grid-column:1 / -1; }
+.ssh-adv{ align-self:flex-start; }
+.ssh-aliases{ display:flex; flex-wrap:wrap; gap:6px; margin-top:-6px; }
+.ssh-aliases[hidden]{ display:none; }
+.ssh-alias{ font:500 12px var(--font-mono); overflow-wrap:anywhere; }
+
+/* the dialogs in #confirm (confirmDanger): the resolve summary and the host keys as label / value rows in two columns */
+.confirm:has(.ssh-cf-k) .cf-panel{ width:min(600px, 100%); }
+.cf-body:has(> .ssh-cf-k){ display:grid; grid-template-columns:minmax(80px, max-content) minmax(0, 1fr); gap:var(--s-2) var(--s-4); font-size:13px; }
+.cf-body .ssh-cf-k{ color:var(--fg-muted); overflow-wrap:anywhere; }
+.cf-body .ssh-cf-v{ overflow-wrap:anywhere; word-break:break-word; unicode-bidi:isolate; }
+.cf-body .ssh-cf-w{ grid-column:1 / -1; overflow-wrap:anywhere; }
+.cf-body .ssh-cf-changed{ font-weight:600; color:var(--warning); }
+.cf-body .ssh-cf-gone{ text-decoration:line-through; }
+
+/* the login question: a dialog over every other one (#confirm is 80) */
+.confirm.ssh-ask{ z-index:90; }
+.ssh-ask-panel{ width:min(440px, 100%); }
+.ssh-ask-host{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; unicode-bidi:isolate; }
+.ssh-ask-prompt{ margin:0; font:500 14px/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; unicode-bidi:isolate; }
+.ssh-ask-left{ margin:0; }
+.ssh-ask-err{ margin:0; overflow-wrap:anywhere; }
+
+/* elsewhere: the session header's host chip, the picker's remote group and path, a remote project row's mark */
+.ssh-chip{ display:inline-flex; align-items:center; gap:6px; max-width:200px; }
+.ssh-chip-text{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
+.pk-place .ssh-dot{ margin-left:auto; }
+.pk-crumb-host{ flex:none; padding:3px 0 3px 6px; font:600 13px/1.4 var(--font-mono); color:var(--accent); max-width:160px; overflow:hidden; text-overflow:ellipsis; }
+.proj-remote, .sp-remote{ flex:none; width:13px; height:13px; color:var(--fg-muted); }
+.sp-remote{ margin-right:4px; vertical-align:-2px; }
+.ssh-proj-note{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:0; }
+.ssh-proj-note[hidden]{ display:none; }
+.ssh-proj-note .i{ width:14px; height:14px; flex:none; }
+
+/* phones (390px): one column, the buttons wrap under the text, 44px touch targets */
+@media (max-width: 720px){
+  .ssh-grid{ grid-template-columns:minmax(0, 1fr); }
+  .ssh-add-btn{ height:44px; }
+  .ssh-card-head .ssh-spacer{ display:none; }
+  .ssh-status{ flex-basis:100%; }
+  .ssh-chip{ max-width:140px; }
+}
+@media (hover: none), (pointer: coarse){
+  .ssh-card .btn-sm, .ssh-add .btn-sm, .ssh-actions .btn-sm{ height:44px; }
+  .ssh-alias{ min-height:44px; }
+  #ssh-off .link-btn, .ssh-proj-note .link-btn{ min-height:44px; display:inline-flex; align-items:center; }
+}

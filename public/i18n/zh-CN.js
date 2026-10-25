@@ -2195,6 +2195,142 @@
     "deny.ssh_sftp_unavailable": "主机上没有 SFTP",
     "deny.ssh_off": "SSH 已关闭",
     "deny.ssh_no_host": "SSH 主机已删除",
+    // Settings > SSH (Stage 3.9f, D166): the tab, the host cards, the add form, the confirm dialogs (the resolve summary,
+    // the host keys, the public key), the login question, the session chip and the picker's remote group (public/app.d/ssh.js)
+    "settings.ssh": "SSH", // SHORT
+    "ssh.title": "SSH 主机",
+    "ssh.lede": "远程项目所在的计算机。piayn 通过本服务器的 ssh 连接，并在主机上以该账户的权限运行命令，没有沙箱。",
+    "ssh.add": "添加主机", // SHORT
+    "ssh.addTitle": "添加 SSH 主机",
+    "ssh.added": "已添加 {name}，正在测试连接。",
+    "ssh.advanced": "高级", // SHORT
+    "ssh.aliases": "~/.ssh/config 中的别名",
+    "ssh.answer": "回答", // SHORT
+    "ssh.approve": "批准新设置", // SHORT
+    "ssh.approveOk": "批准", // SHORT
+    "ssh.approved": "已批准 {name} 的新设置。",
+    "ssh.ask.title": "SSH 登录问题",
+    "ssh.ask.host": "{name}（{dest}）",
+    "ssh.ask.noPrompt": "（主机没有发送问题文字）",
+    "ssh.ask.answer": "回答",
+    "ssh.ask.send": "发送", // SHORT
+    "ssh.ask.left": "剩余 {sec} 秒",
+    "ssh.ask.expired": "登录问题已过期。请在主机卡片上再次点击 [连接]。",
+    "ssh.ask.tooLong": "回答太长（最多 1 KiB）。",
+    "ssh.cancel": "取消", // SHORT
+    "ssh.check": "检查…", // SHORT
+    "ssh.cf.titleAdd": "添加 {dest}",
+    "ssh.cf.titleApprove": "{name} 已更改的 SSH 设置",
+    "ssh.cf.add": "添加并连接", // SHORT
+    "ssh.cf.changedLede": "此主机的 SSH 设置（~/.ssh/config）在你批准后已更改。已更改的行已标出。",
+    "ssh.cf.noSandbox": "没有沙箱：代理及其工具会以该账户的全部权限在那台主机上运行命令。",
+    "ssh.cf.authOff": "此服务器在无登录（auth off）模式下运行：能访问此服务器的任何人都可以在该主机上运行命令。建议开启 auth。",
+    "ssh.cf.ownerProxy": "已设置 ProxyCommand：piayn 无法强制其中的选项。",
+    "ssh.cf.runsPrograms": "这些设置在每次连接时都会运行程序（KnownHostsCommand、PKCS11、Match exec）。",
+    "ssh.cf.keyNext": "首次见到的主机密钥会在下一个窗口中核对指纹。",
+    "ssh.cf.hostname": "HostName",
+    "ssh.cf.user": "User",
+    "ssh.cf.port": "Port",
+    "ssh.cf.proxyJump": "ProxyJump",
+    "ssh.cf.proxyCommand": "ProxyCommand",
+    "ssh.cf.knownHostsCommand": "KnownHostsCommand",
+    "ssh.cf.pkcs11": "PKCS11",
+    "ssh.cf.matchExec": "Match exec",
+    "ssh.cf.identityFile": "IdentityFile",
+    "ssh.cf.knownHostsFile": "known_hosts",
+    "ssh.cf.hash": "摘要哈希",
+    "ssh.cf.yes": "有", // SHORT
+    "ssh.cf.no": "无", // SHORT
+    "ssh.cf.none": "无", // SHORT
+    "ssh.chip.title": "{name}：{state} — 打开 SSH 主机",
+    "ssh.chip.titlePlain": "{name} — 打开 SSH 主机",
+    "ssh.connect": "连接", // SHORT
+    "ssh.connected": "已连接到 {name}。",
+    "ssh.disconnect": "断开", // SHORT
+    "ssh.disconnected": "已断开 {name}。",
+    "ssh.edit": "编辑", // SHORT
+    "ssh.editTitle": "编辑 {name}",
+    "ssh.failed": "请求失败。",
+    "ssh.f.dest": "目标",
+    "ssh.f.destPh": "devbox 或 user@host:22",
+    "ssh.f.destHint": "~/.ssh/config 中的别名，或 user@host:port。IPv6 地址请写在 config 的 HostName 中。",
+    "ssh.f.destFixed": "目标无法更改：其他目标请作为新主机添加。",
+    "ssh.f.name": "名称",
+    "ssh.f.namePh": "与目标相同",
+    "ssh.f.nameHint": "项目列表中显示的名称（最多 40 个字符）。",
+    "ssh.f.runtime": "运行时",
+    "ssh.f.runtimePh": "自动（bun、node 20 或更高）",
+    "ssh.f.runtimeHint": "主机上 bun 或 node 的绝对路径；留空则自动查找。",
+    "ssh.f.channels": "通道数",
+    "ssh.f.channelsHint": "同时打开的 SSH 会话数（1–64，默认 8：小于 sshd 的 MaxSessions）。",
+    "ssh.f.idle": "空闲分钟数",
+    "ssh.f.idleHint": "未使用的连接保持多久（1–480 分钟，默认 10）。",
+    "ssh.f.shell": "Windows shell",
+    "ssh.f.shellHint": "Windows 主机上 bash 工具和 !命令使用的 shell。自动：Git bash，否则 pwsh，否则 Windows PowerShell。",
+    "ssh.shell.auto": "自动", // SHORT
+    "ssh.hostKey": "检查主机密钥", // SHORT
+    "ssh.ik.title": "在 {name} 上安装公钥",
+    "ssh.ik.lede": "将此服务器用户的公钥添加到 {name} 的 authorized_keys。之后连接无需密码。",
+    "ssh.ik.key": "公钥",
+    "ssh.ik.file": "主机上的文件",
+    "ssh.ik.windowsAdmin": "对于管理员账户，Windows 只读取 C:\\ProgramData\\ssh\\administrators_authorized_keys：请自行添加到那里。",
+    "ssh.ik.hint": "安装公钥后，之后连接无需密码。",
+    "ssh.ik.done": "已在 {name} 上安装公钥。",
+    "ssh.installKey": "安装公钥…", // SHORT
+    "ssh.installKeyOk": "安装", // SHORT
+    "ssh.key.title": "检查 {name} 的主机密钥",
+    "ssh.key.lede": "首次连接到 {name}。只有当以下指纹与主机管理员提供的一致时才信任。",
+    "ssh.key.same": "{host}：已信任的密钥。",
+    "ssh.key.changed": "警告：{host} 的密钥已更改。可能有人在拦截连接。只有在确认主机已重装时才替换。",
+    "ssh.key.previous": "之前的指纹",
+    "ssh.key.ownerFile": "此密钥在服务器用户的 ~/.ssh/known_hosts 中：请在服务器终端中检查并修复。",
+    "ssh.key.ownerFix": "{name} 的主机密钥与服务器用户的 ~/.ssh/known_hosts 不同。请在服务器终端中检查，然后修复 known_hosts。",
+    "ssh.key.none": "主机没有发送密钥。",
+    "ssh.key.only": "piayn 只使用在这里信任的密钥，并将其保存在自己的 known_hosts 中。",
+    "ssh.key.trust": "信任", // SHORT
+    "ssh.key.replace": "信任新密钥", // SHORT
+    "ssh.key.trusted": "已信任 {name} 的主机密钥。",
+    "ssh.loading": "正在加载…",
+    "ssh.loadFailed": "无法加载 SSH 主机。",
+    "ssh.login.password": "使用密码连接",
+    "ssh.login.key": "使用密钥连接",
+    "ssh.none": "还没有 SSH 主机。",
+    "ssh.noSandbox": "没有沙箱 — 可访问整个账户",
+    "ssh.off": "SSH 已关闭：主机和远程项目仍在，但不会连接。",
+    "ssh.offGo": "打开扩展", // SHORT
+    "ssh.os.linux": "Linux",
+    "ssh.os.darwin": "macOS",
+    "ssh.os.windows": "Windows",
+    "ssh.picker.group": "远程", // SHORT
+    "ssh.projects": "{count, plural, other {# 个远程项目}}",
+    "ssh.projNote": "{count, plural, other {远程项目从文件夹选择器的“远程”组中添加（# 台 SSH 主机）。}}",
+    "ssh.projNoteGo": "SSH 主机", // SHORT
+    "ssh.remove": "删除", // SHORT
+    "ssh.removeTitle": "删除 {name}",
+    "ssh.removeBody": "这会删除此主机以及 piayn 为其信任的主机密钥。主机上的文件不变。",
+    "ssh.removeInUse": "{count, plural, other {有 # 个远程项目使用此主机：请先删除它们。}}",
+    "ssh.removed": "已删除 {name}。",
+    "ssh.retry": "重试", // SHORT
+    "ssh.save": "保存", // SHORT
+    "ssh.saved": "已保存 {name}。",
+    "ssh.stale": "设置在此期间已更改：请检查新的设置。",
+    "ssh.st.off": "已关闭", // SHORT
+    "ssh.st.idle": "未连接", // SHORT
+    "ssh.st.connecting": "正在连接…", // SHORT
+    "ssh.st.auth": "正在等待登录回答",
+    "ssh.st.ready": "已连接", // SHORT
+    "ssh.st.failed": "失败", // SHORT
+    "ssh.st.latched": "已阻止", // SHORT
+    "ssh.st.retryAt": "{time} 重试",
+    "ssh.fix.host_key_unknown": "用 [检查主机密钥] 核对指纹，或在服务器终端中用 ssh {dest} 连接一次。",
+    "ssh.fix.host_key_changed": "主机密钥已更改：请在服务器终端中检查，然后修复 known_hosts。",
+    "ssh.fix.auth_failed": "密钥（包括 ssh-agent）或密码无效：请检查密钥，或点 [重试] 重新输入密码。",
+    "ssh.fix.runtime_missing": "在主机上安装 bun 或 node 20 或更高版本，或在 [编辑] 中指定运行时路径。",
+    "ssh.fix.remote_is_server": "这就是本服务器：请把文件夹作为本地项目打开。",
+    "ssh.fix.config_changed": "~/.ssh/config 已更改：请用 [批准新设置] 查看新的摘要。",
+    "ssh.fix.auth_needed": "需要登录：点击 [连接] 并回答问题。",
+    "ssh.fix.config_error": "在服务器终端中用 ssh -G {dest} 检查设置。",
+    "ssh.fix.sftp_unavailable": "请在主机的 sshd 中开启 SFTP 子系统。",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

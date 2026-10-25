@@ -185,9 +185,9 @@ export default [
         await page.until(`(() => { const t = document.getElementById("st-tabs"); t.scrollTo({ left: 0, behavior: "instant" }); return document.getElementById("st-tab-general").getBoundingClientRect().right > t.getBoundingClientRect().right; })()`, "the chosen tab out of the bar's view");
         await page.send("Emulation.setDeviceMetricsOverride", { width: 330, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 330 && (${tabBar("general")})[1]`, "the chosen tab in view after a resize");
-        // a bar wider than its tabs (560 px): the chosen tab fills it, no gap after the last tab
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 560, height: 844, deviceScaleFactor: 1, mobile: true });
-        await page.until(`innerWidth === 560`, "560 px");
+        // a bar wider than its tabs (590 px; Stage 3.9f's twelfth tab, SSH, filled 560): the chosen tab fills it, no gap after the last tab
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 590, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.until(`innerWidth === 590`, "590 px");
         await page.eval(`document.getElementById("st-tab-mcp").click()`);
         expect(await page.eval(`(() => { const t = document.getElementById("st-tabs"), tr = t.getBoundingClientRect(), tabs = t.querySelectorAll(".st-tab");
           return [t.scrollWidth <= t.clientWidth, Math.abs(tr.right - tabs[tabs.length - 1].getBoundingClientRect().right) <= 4]; })()`)).toEqual([true, true]);

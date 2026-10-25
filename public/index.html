@@ -90,6 +90,7 @@
     <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
     <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
+    <symbol id="i-remote" viewBox="0 0 24 24"><path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8M12 17v4M17 8l5-5M17 3h5v5"/></symbol>
     <!-- users (Stage 3.8k: the Subagents & team tab; app.d/teams.js adds the same symbol only when it is missing) -->
     <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
   </defs>
@@ -294,6 +295,7 @@
           <button id="st-tab-mcp" class="st-tab" type="button" role="tab" data-tab="mcp" aria-controls="st-mcp" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-server"/></svg><span data-i18n="settings.mcp"></span></button>
           <button id="st-tab-memory" class="st-tab" type="button" role="tab" data-tab="memory" aria-controls="st-memory" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-lightbulb"/></svg><span data-i18n="settings.memory"></span></button>
           <button id="st-tab-spend" class="st-tab" type="button" role="tab" data-tab="spend" aria-controls="st-spend" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-gauge"/></svg><span data-i18n="settings.spend"></span></button>
+          <button id="st-tab-ssh" class="st-tab" type="button" role="tab" data-tab="ssh" aria-controls="st-ssh" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-remote"/></svg><span data-i18n="settings.ssh"></span></button>
           <button id="st-tab-webhooks" class="st-tab" type="button" role="tab" data-tab="webhooks" aria-controls="st-webhooks" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-link"/></svg><span data-i18n="settings.webhooks"></span></button>
           <button id="st-tab-general" class="st-tab" type="button" role="tab" data-tab="general" aria-controls="st-general" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-settings"/></svg><span data-i18n="settings.general"></span></button>
         </div>
@@ -489,6 +491,26 @@
             <p class="pv-lede" data-i18n="settings.spend.lede"></p>
             <div id="ssp-body" class="ssp-body"></div>
             <p id="ssp-msg" class="pv-meta" role="status" hidden></p>
+          </div>
+        </section>
+        <!-- SSH (Stage 3.9f, D166; the SSH remote projects design §9): the SSH hosts (GET / POST /api/ssh[/hosts[/<id>[/<verb>]]],
+             src/features/ssh.ts): the switch-off banner, the add card (#ssh-add: a destination, then the #confirm dialog
+             with what ssh -G resolved), one card per host (state, why it is blocked and how to fix it, its buttons). The
+             host-key check and the install-key offer go through #confirm; a login question is the ssh-auth dialog (built
+             by app.d/ssh.js over everything). Every string a server or a host sends is drawn as text. Built by app.d/ssh.js -->
+        <section id="st-ssh" class="st-pane" role="tabpanel" aria-labelledby="st-tab-ssh" tabindex="-1" hidden>
+          <div class="pv-col ssh-col">
+            <div class="ssh-head">
+              <div class="ssh-head-text">
+                <h3 id="ssh-title" class="card-title ssh-title"></h3>
+                <p id="ssh-lede" class="field-hint ssh-lede"></p>
+              </div>
+              <button id="ssh-add-btn" type="button" class="btn btn-primary ssh-add-btn" aria-controls="ssh-add"><svg class="i"><use href="#i-plus"/></svg><span id="ssh-add-label"></span></button>
+            </div>
+            <p id="ssh-off" class="pv-banner" hidden></p>
+            <p id="ssh-msg" class="pv-meta" role="status" hidden></p>
+            <section id="ssh-add" class="card st-card ssh-add" hidden></section>
+            <div id="ssh-list" class="ssh-list"></div>
           </div>
         </section>
         <!-- Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session (GET / POST / DELETE

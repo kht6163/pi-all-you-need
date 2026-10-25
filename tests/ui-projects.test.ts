@@ -417,7 +417,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(msg).toContain('t("picker.createIt", { path: create })');
     expect(msg).toContain("b.onclick = () => pickerMkdir(create);");
     const mk = fnBody(app, "pickerMkdir");
-    expect(mk).toContain('api("/api/fs/mkdir", { method: "POST", body: JSON.stringify({ path }) })');
+    expect(mk).toContain('api("/api/fs/mkdir", { method: "POST", body: JSON.stringify(p.host ? { host: p.host, path } : { path }) })'); // (Stage 3.9f: on an SSH host, its id too)
     expect(mk).toContain("p.asked++;"); // an earlier browse must not replace the new folder
     expect(mk).toContain("showListing(r, { typed: true });");
     expect(mk).toContain('setPkMsg(() => pkErr(err), "error");'); // a refusal: the error, no second Create button

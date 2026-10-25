@@ -2216,6 +2216,142 @@
     "deny.ssh_sftp_unavailable": "호스트에 SFTP가 없어요",
     "deny.ssh_off": "SSH가 꺼져 있어요",
     "deny.ssh_no_host": "SSH 호스트가 지워졌어요",
+    // Settings > SSH (Stage 3.9f, D166): the tab, the host cards, the add form, the confirm dialogs (the resolve summary,
+    // the host keys, the public key), the login question, the session chip and the picker's remote group (public/app.d/ssh.js)
+    "settings.ssh": "SSH", // SHORT
+    "ssh.title": "SSH 호스트",
+    "ssh.lede": "원격 프로젝트가 사는 컴퓨터예요. piayn은 이 서버의 ssh로 접속하고, 그 호스트에서는 샌드박스 없이 그 계정의 권한으로 명령을 실행해요.",
+    "ssh.add": "호스트 추가", // SHORT
+    "ssh.addTitle": "SSH 호스트 추가",
+    "ssh.added": "{name}을(를) 추가했어요. 연결을 시험하는 중이에요.",
+    "ssh.advanced": "고급", // SHORT
+    "ssh.aliases": "~/.ssh/config의 별칭",
+    "ssh.answer": "답하기", // SHORT
+    "ssh.approve": "새 설정 승인", // SHORT
+    "ssh.approveOk": "승인", // SHORT
+    "ssh.approved": "{name}의 새 설정을 승인했어요.",
+    "ssh.ask.title": "SSH 로그인 질문",
+    "ssh.ask.host": "{name} ({dest})",
+    "ssh.ask.noPrompt": "(호스트가 질문 문구를 보내지 않았어요)",
+    "ssh.ask.answer": "답",
+    "ssh.ask.send": "보내기", // SHORT
+    "ssh.ask.left": "{sec}초 남음",
+    "ssh.ask.expired": "로그인 질문의 시간이 지났어요. 호스트 카드에서 [연결]을 다시 누르세요.",
+    "ssh.ask.tooLong": "답이 너무 길어요(최대 1 KiB).",
+    "ssh.cancel": "취소", // SHORT
+    "ssh.check": "확인…", // SHORT
+    "ssh.cf.titleAdd": "{dest} 추가",
+    "ssh.cf.titleApprove": "{name}의 바뀐 SSH 설정",
+    "ssh.cf.add": "추가하고 연결", // SHORT
+    "ssh.cf.changedLede": "이 호스트의 SSH 설정(~/.ssh/config)이 승인한 뒤 바뀌었어요. 바뀐 줄이 표시돼 있어요.",
+    "ssh.cf.noSandbox": "샌드박스 없음: 에이전트와 도구가 그 호스트에서 이 계정의 모든 권한으로 명령을 실행해요.",
+    "ssh.cf.authOff": "이 서버는 인증 없이(auth off) 돌고 있어요. 이 서버에 닿을 수 있는 누구나 이 호스트에서 명령을 실행할 수 있어요. auth on을 권해요.",
+    "ssh.cf.ownerProxy": "ProxyCommand가 설정돼 있어요. piayn은 그 명령 안의 옵션을 강제할 수 없어요.",
+    "ssh.cf.runsPrograms": "이 설정은 연결할 때마다 프로그램을 실행해요(KnownHostsCommand·PKCS11·Match exec).",
+    "ssh.cf.keyNext": "처음 보는 호스트 키는 다음 창에서 지문을 확인해요.",
+    "ssh.cf.hostname": "HostName",
+    "ssh.cf.user": "User",
+    "ssh.cf.port": "Port",
+    "ssh.cf.proxyJump": "ProxyJump",
+    "ssh.cf.proxyCommand": "ProxyCommand",
+    "ssh.cf.knownHostsCommand": "KnownHostsCommand",
+    "ssh.cf.pkcs11": "PKCS11",
+    "ssh.cf.matchExec": "Match exec",
+    "ssh.cf.identityFile": "IdentityFile",
+    "ssh.cf.knownHostsFile": "known_hosts",
+    "ssh.cf.hash": "요약 해시",
+    "ssh.cf.yes": "있음", // SHORT
+    "ssh.cf.no": "없음", // SHORT
+    "ssh.cf.none": "없음", // SHORT
+    "ssh.chip.title": "{name}: {state} — SSH 호스트 열기",
+    "ssh.chip.titlePlain": "{name} — SSH 호스트 열기",
+    "ssh.connect": "연결", // SHORT
+    "ssh.connected": "{name}에 연결했어요.",
+    "ssh.disconnect": "연결 끊기", // SHORT
+    "ssh.disconnected": "{name}의 연결을 끊었어요.",
+    "ssh.edit": "편집", // SHORT
+    "ssh.editTitle": "{name} 편집",
+    "ssh.failed": "요청이 실패했어요.",
+    "ssh.f.dest": "목적지",
+    "ssh.f.destPh": "devbox 또는 user@host:22",
+    "ssh.f.destHint": "~/.ssh/config의 별칭, 또는 user@host:port. IPv6 주소는 config의 HostName으로 적어 주세요.",
+    "ssh.f.destFixed": "목적지는 바꿀 수 없어요. 다른 목적지는 새 호스트로 추가하세요.",
+    "ssh.f.name": "이름",
+    "ssh.f.namePh": "목적지와 같게",
+    "ssh.f.nameHint": "프로젝트 목록에 보이는 이름(최대 40자).",
+    "ssh.f.runtime": "런타임",
+    "ssh.f.runtimePh": "자동 (bun, node 20 이상)",
+    "ssh.f.runtimeHint": "원격의 bun 또는 node 실행 파일 절대 경로. 비우면 찾아요.",
+    "ssh.f.channels": "채널 수",
+    "ssh.f.channelsHint": "동시에 여는 SSH 세션 수(1–64, 기본 8: sshd의 MaxSessions보다 작게).",
+    "ssh.f.idle": "유휴 시간(분)",
+    "ssh.f.idleHint": "쓰지 않는 연결을 닫기까지(1–480분, 기본 10).",
+    "ssh.f.shell": "Windows 셸",
+    "ssh.f.shellHint": "Windows 호스트에서 bash 도구와 !명령이 쓰는 셸. 자동: Git bash, 없으면 pwsh, 없으면 Windows PowerShell.",
+    "ssh.shell.auto": "자동", // SHORT
+    "ssh.hostKey": "호스트 키 확인", // SHORT
+    "ssh.ik.title": "{name}에 공개키 등록",
+    "ssh.ik.lede": "이 서버 사용자의 공개키를 {name}의 authorized_keys에 더해요. 그다음부터는 비밀번호 없이 연결돼요.",
+    "ssh.ik.key": "공개키",
+    "ssh.ik.file": "원격 파일",
+    "ssh.ik.windowsAdmin": "관리자 계정이면 Windows는 C:\\ProgramData\\ssh\\administrators_authorized_keys만 읽어요. 그때는 직접 추가해 주세요.",
+    "ssh.ik.hint": "공개키를 등록하면 다음부터 비밀번호 없이 연결돼요.",
+    "ssh.ik.done": "{name}에 공개키를 등록했어요.",
+    "ssh.installKey": "공개키 등록…", // SHORT
+    "ssh.installKeyOk": "등록", // SHORT
+    "ssh.key.title": "{name}의 호스트 키 확인",
+    "ssh.key.lede": "{name}에 처음 연결해요. 아래 지문이 호스트 관리자에게 받은 지문과 같을 때만 믿으세요.",
+    "ssh.key.same": "{host}: 이미 믿은 키예요.",
+    "ssh.key.changed": "경고: {host}의 키가 바뀌었어요. 누군가 연결을 가로채고 있을 수 있어요. 호스트를 다시 설치했다는 것을 확인한 경우에만 바꾸세요.",
+    "ssh.key.previous": "이전 지문",
+    "ssh.key.ownerFile": "이 키는 서버 사용자의 ~/.ssh/known_hosts에 있어요. 서버 터미널에서 확인하고 고쳐 주세요.",
+    "ssh.key.ownerFix": "{name}의 호스트 키가 서버 사용자의 ~/.ssh/known_hosts와 달라요. 서버 터미널에서 확인한 뒤 known_hosts를 고쳐 주세요.",
+    "ssh.key.none": "호스트가 키를 보내지 않았어요.",
+    "ssh.key.only": "piayn은 여기서 믿은 키만 쓰고, 그 키는 piayn 전용 known_hosts에 저장해요.",
+    "ssh.key.trust": "믿기", // SHORT
+    "ssh.key.replace": "바뀐 키 믿기", // SHORT
+    "ssh.key.trusted": "{name}의 호스트 키를 믿었어요.",
+    "ssh.loading": "불러오는 중…",
+    "ssh.loadFailed": "SSH 호스트 목록을 불러오지 못했어요.",
+    "ssh.login.password": "비밀번호로 연결됨",
+    "ssh.login.key": "키로 연결됨",
+    "ssh.none": "아직 SSH 호스트가 없어요.",
+    "ssh.noSandbox": "샌드박스 없음 — 이 계정 전체에 닿아요",
+    "ssh.off": "SSH가 꺼져 있어요. 호스트와 원격 프로젝트는 남아 있지만 연결하지 않아요.",
+    "ssh.offGo": "확장 탭 열기", // SHORT
+    "ssh.os.linux": "Linux",
+    "ssh.os.darwin": "macOS",
+    "ssh.os.windows": "Windows",
+    "ssh.picker.group": "원격", // SHORT
+    "ssh.projects": "{count, plural, other {원격 프로젝트 #개}}",
+    "ssh.projNote": "{count, plural, other {원격 프로젝트는 폴더 선택 창의 \"원격\" 묶음에서 추가해요(SSH 호스트 #개).}}",
+    "ssh.projNoteGo": "SSH 호스트", // SHORT
+    "ssh.remove": "삭제", // SHORT
+    "ssh.removeTitle": "{name} 삭제",
+    "ssh.removeBody": "이 호스트와 piayn이 믿은 그 호스트 키를 지워요. 호스트의 파일은 그대로예요.",
+    "ssh.removeInUse": "{count, plural, other {이 호스트를 쓰는 원격 프로젝트가 #개 있어요. 먼저 그 프로젝트를 지워야 해요.}}",
+    "ssh.removed": "{name}을(를) 지웠어요.",
+    "ssh.retry": "다시 시도", // SHORT
+    "ssh.save": "저장", // SHORT
+    "ssh.saved": "{name}을(를) 저장했어요.",
+    "ssh.stale": "확인하는 사이 설정이 바뀌었어요. 새 내용으로 다시 확인해 주세요.",
+    "ssh.st.off": "꺼짐", // SHORT
+    "ssh.st.idle": "연결 안 됨", // SHORT
+    "ssh.st.connecting": "연결 중…", // SHORT
+    "ssh.st.auth": "로그인 답을 기다리는 중",
+    "ssh.st.ready": "연결됨", // SHORT
+    "ssh.st.failed": "실패", // SHORT
+    "ssh.st.latched": "막힘", // SHORT
+    "ssh.st.retryAt": "{time}에 다시 시도",
+    "ssh.fix.host_key_unknown": "[호스트 키 확인]으로 지문을 확인하세요. 또는 서버 터미널에서 ssh {dest}로 한 번 접속해 키를 확인하세요.",
+    "ssh.fix.host_key_changed": "호스트 키가 바뀌었어요. 서버 터미널에서 확인한 뒤 known_hosts를 고치세요.",
+    "ssh.fix.auth_failed": "키(ssh-agent 포함)나 비밀번호가 맞지 않아요. 키를 확인하거나 [다시 시도]로 비밀번호를 다시 입력하세요.",
+    "ssh.fix.runtime_missing": "호스트에 bun이나 node 20 이상을 설치하거나, [편집]에서 런타임 경로를 지정하세요.",
+    "ssh.fix.remote_is_server": "이 서버 자신이에요. 폴더를 로컬 프로젝트로 여세요.",
+    "ssh.fix.config_changed": "~/.ssh/config가 바뀌었어요. [새 설정 승인]으로 새 요약을 확인하세요.",
+    "ssh.fix.auth_needed": "인증이 필요해요. [연결]을 눌러 질문에 답하세요.",
+    "ssh.fix.config_error": "서버 터미널에서 ssh -G {dest}로 설정을 확인하세요.",
+    "ssh.fix.sftp_unavailable": "호스트의 sshd에서 SFTP 서브시스템을 켜 주세요.",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

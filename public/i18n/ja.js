@@ -2194,6 +2194,142 @@
     "deny.ssh_sftp_unavailable": "ホストに SFTP がありません",
     "deny.ssh_off": "SSH はオフです",
     "deny.ssh_no_host": "SSH ホストは削除されました",
+    // Settings > SSH (Stage 3.9f, D166): the tab, the host cards, the add form, the confirm dialogs (the resolve summary,
+    // the host keys, the public key), the login question, the session chip and the picker's remote group (public/app.d/ssh.js)
+    "settings.ssh": "SSH", // SHORT
+    "ssh.title": "SSH ホスト",
+    "ssh.lede": "リモートプロジェクトがあるコンピューターです。piayn はこのサーバーの ssh で接続し、ホストではサンドボックスなしでそのアカウントの権限でコマンドを実行します。",
+    "ssh.add": "ホストを追加", // SHORT
+    "ssh.addTitle": "SSH ホストを追加",
+    "ssh.added": "{name} を追加しました。接続をテストしています。",
+    "ssh.advanced": "詳細", // SHORT
+    "ssh.aliases": "~/.ssh/config のエイリアス",
+    "ssh.answer": "答える", // SHORT
+    "ssh.approve": "新しい設定を承認", // SHORT
+    "ssh.approveOk": "承認", // SHORT
+    "ssh.approved": "{name} の新しい設定を承認しました。",
+    "ssh.ask.title": "SSH ログインの質問",
+    "ssh.ask.host": "{name} ({dest})",
+    "ssh.ask.noPrompt": "(ホストが質問文を送りませんでした)",
+    "ssh.ask.answer": "答え",
+    "ssh.ask.send": "送信", // SHORT
+    "ssh.ask.left": "残り {sec} 秒",
+    "ssh.ask.expired": "ログインの質問は期限切れです。ホストのカードで [接続] をもう一度押してください。",
+    "ssh.ask.tooLong": "答えが長すぎます(最大 1 KiB)。",
+    "ssh.cancel": "キャンセル", // SHORT
+    "ssh.check": "確認…", // SHORT
+    "ssh.cf.titleAdd": "{dest} を追加",
+    "ssh.cf.titleApprove": "{name} の変更された SSH 設定",
+    "ssh.cf.add": "追加して接続", // SHORT
+    "ssh.cf.changedLede": "このホストの SSH 設定(~/.ssh/config)は承認後に変わりました。変わった行に印があります。",
+    "ssh.cf.noSandbox": "サンドボックスなし: エージェントとツールはそのホストでこのアカウントのすべての権限でコマンドを実行します。",
+    "ssh.cf.authOff": "このサーバーは認証なし(auth off)で動いています。このサーバーに届く誰でもこのホストでコマンドを実行できます。auth on をお勧めします。",
+    "ssh.cf.ownerProxy": "ProxyCommand が設定されています。piayn はその中のオプションを強制できません。",
+    "ssh.cf.runsPrograms": "この設定は接続のたびにプログラムを実行します(KnownHostsCommand・PKCS11・Match exec)。",
+    "ssh.cf.keyNext": "初めてのホスト鍵は次の画面で指紋を確認します。",
+    "ssh.cf.hostname": "HostName",
+    "ssh.cf.user": "User",
+    "ssh.cf.port": "Port",
+    "ssh.cf.proxyJump": "ProxyJump",
+    "ssh.cf.proxyCommand": "ProxyCommand",
+    "ssh.cf.knownHostsCommand": "KnownHostsCommand",
+    "ssh.cf.pkcs11": "PKCS11",
+    "ssh.cf.matchExec": "Match exec",
+    "ssh.cf.identityFile": "IdentityFile",
+    "ssh.cf.knownHostsFile": "known_hosts",
+    "ssh.cf.hash": "要約ハッシュ",
+    "ssh.cf.yes": "あり", // SHORT
+    "ssh.cf.no": "なし", // SHORT
+    "ssh.cf.none": "なし", // SHORT
+    "ssh.chip.title": "{name}: {state} — SSH ホストを開く",
+    "ssh.chip.titlePlain": "{name} — SSH ホストを開く",
+    "ssh.connect": "接続", // SHORT
+    "ssh.connected": "{name} に接続しました。",
+    "ssh.disconnect": "切断", // SHORT
+    "ssh.disconnected": "{name} を切断しました。",
+    "ssh.edit": "編集", // SHORT
+    "ssh.editTitle": "{name} を編集",
+    "ssh.failed": "リクエストに失敗しました。",
+    "ssh.f.dest": "接続先",
+    "ssh.f.destPh": "devbox または user@host:22",
+    "ssh.f.destHint": "~/.ssh/config のエイリアス、または user@host:port。IPv6 アドレスは config の HostName に書いてください。",
+    "ssh.f.destFixed": "接続先は変更できません。別の接続先は新しいホストとして追加してください。",
+    "ssh.f.name": "名前",
+    "ssh.f.namePh": "接続先と同じ",
+    "ssh.f.nameHint": "プロジェクト一覧に表示される名前(最大 40 文字)。",
+    "ssh.f.runtime": "ランタイム",
+    "ssh.f.runtimePh": "自動 (bun、node 20 以上)",
+    "ssh.f.runtimeHint": "ホスト上の bun または node の絶対パス。空なら探します。",
+    "ssh.f.channels": "チャネル数",
+    "ssh.f.channelsHint": "同時に開く SSH セッション数(1–64、デフォルト 8: sshd の MaxSessions より少なく)。",
+    "ssh.f.idle": "アイドル時間(分)",
+    "ssh.f.idleHint": "使っていない接続を閉じるまで(1–480 分、デフォルト 10)。",
+    "ssh.f.shell": "Windows シェル",
+    "ssh.f.shellHint": "Windows ホストで bash ツールと !コマンドが使うシェル。自動: Git bash、なければ pwsh、なければ Windows PowerShell。",
+    "ssh.shell.auto": "自動", // SHORT
+    "ssh.hostKey": "ホスト鍵を確認", // SHORT
+    "ssh.ik.title": "{name} に公開鍵を登録",
+    "ssh.ik.lede": "このサーバーユーザーの公開鍵を {name} の authorized_keys に追加します。以後はパスワードなしで接続します。",
+    "ssh.ik.key": "公開鍵",
+    "ssh.ik.file": "ホスト上のファイル",
+    "ssh.ik.windowsAdmin": "管理者アカウントの場合、Windows は C:\\ProgramData\\ssh\\administrators_authorized_keys だけを読みます。その場合は手動で追加してください。",
+    "ssh.ik.hint": "公開鍵を登録すると、次からパスワードなしで接続します。",
+    "ssh.ik.done": "{name} に公開鍵を登録しました。",
+    "ssh.installKey": "公開鍵を登録…", // SHORT
+    "ssh.installKeyOk": "登録", // SHORT
+    "ssh.key.title": "{name} のホスト鍵を確認",
+    "ssh.key.lede": "{name} への最初の接続です。下の指紋がホスト管理者から受け取ったものと同じときだけ信頼してください。",
+    "ssh.key.same": "{host}: すでに信頼した鍵です。",
+    "ssh.key.changed": "警告: {host} の鍵が変わりました。誰かが接続を乗っ取っている可能性があります。ホストを再インストールしたと確認できた場合だけ置き換えてください。",
+    "ssh.key.previous": "以前の指紋",
+    "ssh.key.ownerFile": "この鍵はサーバーユーザーの ~/.ssh/known_hosts にあります。サーバーのターミナルで確認して直してください。",
+    "ssh.key.ownerFix": "{name} のホスト鍵がサーバーユーザーの ~/.ssh/known_hosts と違います。サーバーのターミナルで確認してから known_hosts を直してください。",
+    "ssh.key.none": "ホストは鍵を送りませんでした。",
+    "ssh.key.only": "piayn はここで信頼した鍵だけを使い、piayn 専用の known_hosts に保存します。",
+    "ssh.key.trust": "信頼", // SHORT
+    "ssh.key.replace": "新しい鍵を信頼", // SHORT
+    "ssh.key.trusted": "{name} のホスト鍵を信頼しました。",
+    "ssh.loading": "読み込み中…",
+    "ssh.loadFailed": "SSH ホストの一覧を読み込めませんでした。",
+    "ssh.login.password": "パスワードで接続",
+    "ssh.login.key": "鍵で接続",
+    "ssh.none": "SSH ホストはまだありません。",
+    "ssh.noSandbox": "サンドボックスなし — このアカウント全体に届きます",
+    "ssh.off": "SSH はオフです。ホストとリモートプロジェクトは残りますが、接続しません。",
+    "ssh.offGo": "拡張タブを開く", // SHORT
+    "ssh.os.linux": "Linux",
+    "ssh.os.darwin": "macOS",
+    "ssh.os.windows": "Windows",
+    "ssh.picker.group": "リモート", // SHORT
+    "ssh.projects": "{count, plural, other {リモートプロジェクト # 個}}",
+    "ssh.projNote": "{count, plural, other {リモートプロジェクトはフォルダー選択の「リモート」から追加します(SSH ホスト # 台)。}}",
+    "ssh.projNoteGo": "SSH ホスト", // SHORT
+    "ssh.remove": "削除", // SHORT
+    "ssh.removeTitle": "{name} を削除",
+    "ssh.removeBody": "このホストと piayn が信頼したホスト鍵を削除します。ホスト上のファイルはそのままです。",
+    "ssh.removeInUse": "{count, plural, other {このホストを使うリモートプロジェクトが # 個あります。先にそれを削除してください。}}",
+    "ssh.removed": "{name} を削除しました。",
+    "ssh.retry": "再試行", // SHORT
+    "ssh.save": "保存", // SHORT
+    "ssh.saved": "{name} を保存しました。",
+    "ssh.stale": "確認中に設定が変わりました。新しい内容で確認してください。",
+    "ssh.st.off": "オフ", // SHORT
+    "ssh.st.idle": "未接続", // SHORT
+    "ssh.st.connecting": "接続中…", // SHORT
+    "ssh.st.auth": "ログインの答えを待っています",
+    "ssh.st.ready": "接続済み", // SHORT
+    "ssh.st.failed": "失敗", // SHORT
+    "ssh.st.latched": "停止中", // SHORT
+    "ssh.st.retryAt": "{time} に再試行",
+    "ssh.fix.host_key_unknown": "[ホスト鍵を確認] で指紋を確認してください。またはサーバーのターミナルで ssh {dest} で一度接続して鍵を確認してください。",
+    "ssh.fix.host_key_changed": "ホスト鍵が変わりました。サーバーのターミナルで確認してから known_hosts を直してください。",
+    "ssh.fix.auth_failed": "鍵(ssh-agent を含む)かパスワードが合いません。鍵を確認するか、[再試行] でパスワードをもう一度入力してください。",
+    "ssh.fix.runtime_missing": "ホストに bun か node 20 以上をインストールするか、[編集] でランタイムのパスを指定してください。",
+    "ssh.fix.remote_is_server": "このサーバー自身です。フォルダーをローカルプロジェクトとして開いてください。",
+    "ssh.fix.config_changed": "~/.ssh/config が変わりました。[新しい設定を承認] で新しい要約を確認してください。",
+    "ssh.fix.auth_needed": "認証が必要です。[接続] を押して質問に答えてください。",
+    "ssh.fix.config_error": "サーバーのターミナルで ssh -G {dest} で設定を確認してください。",
+    "ssh.fix.sftp_unavailable": "ホストの sshd で SFTP サブシステムを有効にしてください。",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
