@@ -1,0 +1,446 @@
+#!/usr/local/bin/bun
+// A fake OpenSSH client for piayn's SSH tests (Stage 3.9a, D167; the wiki's SSH remote projects design §10). It never
+// opens a network connection and never reads ~/.ssh: the "remote host" is this machine, a remote command runs here with
+// /bin/sh -c (or bash) in a fake remote home. The server runs it as its ssh (PIAYN_SSH=<a wrapper from
+// tests/helpers/ssh.ts that sets the FAKE_SSH_* variables and execs this file).
+//
+// Modes, picked like ssh does:
+// - `-V`: the version line on stderr (FAKE_SSH_VERSION, default 10.2p1).
+// - `-G dest`: the effective config, lowercase `key value` lines (the -F file's Host / Match blocks, then defaults; ~
+//   and %-tokens are not expanded, as ssh -G). `Match exec` runs its command with /bin/sh -c (as ssh does).
+// - `-M` with SessionType=none (or -N; both together is ssh's own error), ControlMaster=yes and a ControlPath: a master. It "connects" (failure injection, the host key check,
+//   authentication, a ProxyCommand / ProxyJump chain), then listens on a unix socket at ControlPath and writes
+//   <ControlPath>.fake (its state, for the channels); it stays until -O exit, SIGTERM or drop_after.
+// - ControlMaster=no with a live ControlPath: a channel (a mux client). The command runs in the fake remote home with
+//   the remote environment, in its own session (detached): killing the client leaves it running with its stdin closed,
+//   as on a real remote (the watchdog's case); when the master goes away the client exits 255 and the command's stdin
+//   closes. No live master: with ProxyCommand=/bin/false the "new connection" fails (exit 255, as ssh); without it the
+//   fake falls back to a direct connection (logged as fallback: piayn must never do this).
+// - `-O check|exit`: the master's socket.
+// - `-W host:port dest`: a hop (ProxyJump): connects to dest, prints `fake-ssh-forward host:port`, stays until stdin ends.
+// - anything else with a command: a direct connection (connect, authenticate, run the command): the scan connection.
+// Unknown flags and -o options are refused (exit 255): piayn's fixed argv is checked twice.
+//
+// Settings (environment; the wrapper sets them, the server's made env does not carry them otherwise):
+// - FAKE_SSH_DIR: a state folder: `log` (one JSON line per call: mode, argv, cwd, the env's names, HOME, PATH), `fail`
+//   (read on every call, same syntax as FAKE_SSH_FAIL), `config` (the config when no -F is given), `client` (what ~
+//   expands to), `remote/<host>` (the default remote home).
+// - FAKE_SSH_FAIL: items separated by commas, blanks or newlines: kind[=value][@host]. Kinds: dns, unreachable,
+//   timeout, closed, auth, hostkey_unknown, hostkey_changed, badconfig (connection failures, ssh's messages, exit 255);
+//   refuse_after=N (the master refuses a channel when N are open: "Session open refused by peer"), delay=ms (connect
+//   takes that long), drop_after=ms (the master's connection drops after that long), motd (a channel prints junk on
+//   stdout before the command, as a .bashrc may), rotate (the host's key is another one).
+// - FAKE_SSH_HOSTKEYS=check: check the host key against the UserKnownHostsFile list (as StrictHostKeyChecking says;
+//   accept-new appends to the first file). The key of host:port is a fixed ed25519 key derived from them.
+// - FAKE_SSH_AUTH: key (default) | password:<s> | kbd:<s> | passphrase:<s>: what the host takes; the last three ask
+//   SSH_ASKPASS (with SSH_ASKPASS_REQUIRE=force and BatchMode=no) up to NumberOfPasswordPrompts times.
+// - FAKE_SSH_HOME (the remote home for every host), FAKE_SSH_USER, FAKE_SSH_PATH (the remote PATH, default
+//   /usr/local/bin:/usr/bin:/bin), FAKE_SSH_SHELL: sh (default) | bash | cmd | powershell (the account's login shell;
+//   cmd / powershell answer `echo ...` as those shells do — %VAR% / $PSVersionTable — and run anything else with /bin/sh).
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { connect, createServer } from "node:net";
+import { dirname, join } from "node:path";
+
+const env = process.env;
+const DIR = env.FAKE_SSH_DIR || "";
+const SELF = process.argv[1];
+const args = process.argv.slice(2);
+
+const out = (fd, s) => { try { writeSync(fd, s); } catch {} };
+function die(msg, code = 255) { out(2, msg.endsWith("\n") ? msg : `${msg}\n`); process.exit(code); }
+
+// ---- argv ---------------------------------------------------------------------------------------------------------
+const FLAGS = new Set(["M", "N", "T", "G", "V"]);
+const WITH_ARG = new Set(["F", "o", "l", "p", "O", "W"]);
+const OPTIONS = new Set([
+  "batchmode", "stricthostkeychecking", "updatehostkeys", "forwardagent", "forwardx11", "clearallforwardings",
+  "permitlocalcommand", "requesttty", "tunnel", "escapechar", "loglevel", "passwordauthentication",
+  "kbdinteractiveauthentication", "connecttimeout", "serveraliveinterval", "serveralivecountmax", "forkafterauthentication",
+  "remotecommand", "stdinnull", "sessiontype", "verifyhostkeydns", "userknownhostsfile", "globalknownhostsfile",
+  "controlpath", "controlmaster", "controlpersist", "proxycommand", "proxyjump", "hashknownhosts", "pubkeyauthentication",
+  "gssapiauthentication", "hostbasedauthentication", "numberofpasswordprompts",
+]);
+const flags = new Set();
+const one = {}; // F l p O W
+const cli = new Map(); // -o key -> value (first wins)
+const positional = [];
+let dashdash = false;
+const optValue = (s) => {
+  const m = /^\s*([A-Za-z0-9]+)\s*(?:=|\s)\s*(.*)$/.exec(s);
+  if (!m) die(`command-line: line 0: bad -o option "${s}"`);
+  let v = m[2].trim();
+  if (/^"[^"]*"$/.test(v)) v = v.slice(1, -1);
+  return [m[1].toLowerCase(), v];
+};
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (dashdash || positional.length > 1 || !a.startsWith("-") || a === "-") { positional.push(a); continue; }
+  if (a === "--") { dashdash = true; continue; }
+  for (let j = 1; j < a.length; j++) {
+    const c = a[j];
+    if (FLAGS.has(c)) { flags.add(c); continue; }
+    if (!WITH_ARG.has(c)) die(`fake-ssh: option -${c} is not one piayn uses\nusage: ssh [-46AaCfGgKkMNnqsTtVvXxYy] ...`);
+    const v = j + 1 < a.length ? a.slice(j + 1) : args[++i];
+    if (v === undefined) die(`option requires an argument -- ${c}`);
+    if (c === "o") {
+      const [k, val] = optValue(v);
+      if (!OPTIONS.has(k)) die(`command-line line 0: fake-ssh does not take the option "${k}" (not one piayn uses)`);
+      if (!cli.has(k)) cli.set(k, val);
+    } else if (!(c in one)) one[c] = v;
+    break;
+  }
+}
+const destArg = positional[0];
+const command = positional.slice(1).join(" ");
+
+// ---- the log ------------------------------------------------------------------------------------------------------
+function log(mode, extra = {}) {
+  if (!DIR) return;
+  const names = Object.keys(env).filter((k) => !k.startsWith("FAKE_SSH_")).sort();
+  try { appendFileSync(join(DIR, "log"), `${JSON.stringify({ t: Date.now(), pid: process.pid, mode, argv: args, cwd: process.cwd(), env: names, home: env.HOME ?? null, path: env.PATH ?? null, ...extra })}\n`); } catch {}
+}
+
+// ---- failure injection --------------------------------------------------------------------------------------------
+function failItems() {
+  let text = env.FAKE_SSH_FAIL || "";
+  if (DIR && existsSync(join(DIR, "fail"))) text += `\n${readFileSync(join(DIR, "fail"), "utf8")}`;
+  return text.split(/[\s,]+/).filter(Boolean).map((s) => {
+    const m = /^([a-z_]+)(?:=([^@]*))?(?:@(.+))?$/.exec(s);
+    return m ? { kind: m[1], value: m[2], host: m[3] } : { kind: s };
+  });
+}
+const failFor = (names) => failItems().filter((f) => !f.host || names.includes(f.host));
+
+// ---- config ---------------------------------------------------------------------------------------------------------
+const clientHome = DIR ? join(DIR, "client") : "/nonexistent/fake-ssh-client";
+const tilde = (p) => (p === "~" ? clientHome : p.startsWith("~/") ? join(clientHome, p.slice(2)) : p);
+const glob = (pat, s) => new RegExp(`^${pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i").test(s);
+function patterns(list, s) {
+  let hit = false;
+  for (const p of list.split(/[\s,]+/).filter(Boolean)) {
+    if (p.startsWith("!")) { if (glob(p.slice(1), s)) return false; } else if (glob(p, s)) hit = true;
+  }
+  return hit;
+}
+/** The config's options for a host (first value wins; identityfile accumulates), as ssh reads one file. */
+function readConfig(host) {
+  const file = one.F ?? (DIR ? join(DIR, "config") : undefined);
+  const opts = new Map();
+  const ids = [];
+  if (!file || file === "/dev/null" || !existsSync(file)) return { opts, ids, file };
+  let on = true;
+  const lines = readFileSync(file, "utf8").split("\n");
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n].trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = /^([A-Za-z0-9]+)\s*(?:=\s*|\s+)(.*)$/.exec(line);
+    if (!m) die(`${file}: line ${n + 1}: Bad configuration option: ${line}\n${file}: terminating, 1 bad configuration options`);
+    const k = m[1].toLowerCase(), v = m[2].trim();
+    if (k === "host") { on = patterns(v, host); continue; }
+    if (k === "match") {
+      const mm = /^(all|host\s+(.+)|exec\s+(.+))$/i.exec(v);
+      if (!mm) die(`${file}: line ${n + 1}: Unsupported Match attribute in the fake: ${v}`);
+      if (/^all$/i.test(v)) on = true;
+      else if (mm[2] !== undefined) on = patterns(mm[2], host);
+      else on = spawnSync("/bin/sh", ["-c", mm[3].replace(/^"(.*)"$/, "$1").replace(/%h/g, host)], { stdio: "ignore" }).status === 0;
+      continue;
+    }
+    if (!on) continue;
+    if (k === "include") continue; // the fake reads one file (config-scan reads Include statically)
+    if (k === "identityfile") { ids.push(v); continue; }
+    if (!opts.has(k)) opts.set(k, v.replace(/^"(.*)"$/, "$1"));
+  }
+  return { opts, ids, file };
+}
+/** The effective options for a destination: command line first, then the config, then defaults (read once per call). */
+const resolved = new Map();
+function resolve(dest) {
+  if (!resolved.has(dest)) resolved.set(dest, resolveOnce(dest));
+  return resolved.get(dest);
+}
+function resolveOnce(dest) {
+  const at = dest.lastIndexOf("@");
+  const destUser = at > 0 ? dest.slice(0, at) : undefined;
+  const host = at > 0 ? dest.slice(at + 1) : dest;
+  const { opts, ids } = readConfig(host);
+  const get = (k, d) => cli.get(k) ?? opts.get(k) ?? d;
+  return {
+    host,
+    hostname: opts.get("hostname") ?? host,
+    user: destUser ?? one.l ?? opts.get("user") ?? env.FAKE_SSH_USER ?? env.USER ?? "user",
+    port: Number(one.p ?? opts.get("port") ?? 22),
+    get,
+    opts,
+    identityfiles: ids.length ? ids : ["~/.ssh/id_rsa", "~/.ssh/id_ecdsa", "~/.ssh/id_ecdsa_sk", "~/.ssh/id_ed25519", "~/.ssh/id_ed25519_sk"],
+  };
+}
+
+// ---- host keys -------------------------------------------------------------------------------------------------------
+const keyName = (h, p) => (p === 22 ? h : `[${h}]:${p}`);
+function hostKey(h, p, rotate) {
+  const raw = createHash("sha256").update(`fake-ssh host key ${h}:${p}${rotate ? " rotated" : ""}`).digest();
+  const str = (b) => { const l = Buffer.alloc(4); l.writeUInt32BE(b.length); return Buffer.concat([l, b]); };
+  return `ssh-ed25519 ${Buffer.concat([str(Buffer.from("ssh-ed25519")), str(raw)]).toString("base64")}`;
+}
+function checkHostKey(r, fails) {
+  if (env.FAKE_SSH_HOSTKEYS !== "check") return;
+  const name = keyName(r.hostname, r.port);
+  const key = hostKey(r.hostname, r.port, fails.some((f) => f.kind === "rotate"));
+  const files = r.get("userknownhostsfile", "~/.ssh/known_hosts ~/.ssh/known_hosts2").split(/\s+/).filter(Boolean).map(tilde);
+  const global = r.get("globalknownhostsfile", "/etc/ssh/ssh_known_hosts").split(/\s+/).filter(Boolean);
+  let seen = "";
+  for (const f of [...files, ...global.filter((g) => !g.startsWith("/etc/"))]) {
+    if (!existsSync(f)) continue;
+    for (const line of readFileSync(f, "utf8").split("\n")) {
+      const [names, type, b64] = line.trim().split(/\s+/);
+      if (!names || names.startsWith("#") || !b64) continue;
+      if (!names.split(",").includes(name)) continue;
+      if (`${type} ${b64}` === key) return;
+      seen = f;
+    }
+  }
+  const strict = r.get("stricthostkeychecking", "ask").toLowerCase();
+  if (seen) die(`@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nOffending ED25519 key in ${seen}\nHost key for ${name} has changed and you have requested strict checking.\nHost key verification failed.`);
+  if (strict === "accept-new" || strict === "no" || strict === "off") {
+    if (files[0]) { mkdirSync(dirname(files[0]), { recursive: true }); appendFileSync(files[0], `${name} ${key}\n`); }
+    out(2, `Warning: Permanently added '${name}' (ED25519) to the list of known hosts.\n`);
+    return;
+  }
+  die(`No ED25519 host key is known for ${name} and you have requested strict checking.\nHost key verification failed.`);
+}
+
+// ---- connect -------------------------------------------------------------------------------------------------------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let proxy;
+/** The connection phase of a master, a hop or a direct connection: failures, the proxy, the host key, the login. */
+async function connectTo(r) {
+  const fails = failFor([r.host, r.hostname]);
+  const delay = fails.find((f) => f.kind === "delay");
+  if (delay) await sleep(Number(delay.value) || 0);
+  const kinds = new Set(fails.map((f) => f.kind));
+  const where = `${r.hostname} port ${r.port}`;
+  if (kinds.has("badconfig")) die(`${one.F ?? "config"}: line 1: Bad configuration option: fakebad\n${one.F ?? "config"}: terminating, 1 bad configuration options`);
+  if (kinds.has("dns")) die(`ssh: Could not resolve hostname ${r.hostname}: Name or service not known`);
+  if (kinds.has("unreachable")) die(`ssh: connect to host ${where}: Connection refused`);
+  if (kinds.has("timeout")) die(`ssh: connect to host ${where}: Connection timed out`);
+  if (kinds.has("closed")) die(`Connection closed by ${where}`);
+  if (r.get("forkafterauthentication", "no").toLowerCase() === "yes") die("fake-ssh: ForkAfterAuthentication is on (piayn turns it off)", 254);
+  const pc = r.get("proxycommand", "none");
+  const pj = r.get("proxyjump", "none");
+  const via = pc !== "none" ? pc : pj !== "none" ? `${SELF}${one.F ? ` -F ${one.F}` : ""} -W [%h]:%p ${pj}` : "";
+  if (via) await openProxy(via, r);
+  if (kinds.has("hostkey_unknown")) die(`No ED25519 host key is known for ${keyName(r.hostname, r.port)} and you have requested strict checking.\nHost key verification failed.`);
+  if (kinds.has("hostkey_changed")) die(`@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nHost key for ${keyName(r.hostname, r.port)} has changed and you have requested strict checking.\nHost key verification failed.`);
+  checkHostKey(r, fails);
+  if (kinds.has("auth")) die(`${r.user}@${r.hostname}: Permission denied (publickey).`);
+  await login(r);
+}
+async function openProxy(cmd, r) {
+  const line = cmd.replace(/%(.)/g, (_, c) => (c === "h" ? r.hostname : c === "p" ? String(r.port) : c === "r" ? r.user : c === "n" ? r.host : c === "%" ? "%" : `%${c}`));
+  proxy = spawn("/bin/sh", ["-c", line], { stdio: ["pipe", "pipe", "inherit"] });
+  const want = `fake-ssh-forward ${r.hostname}:${r.port}`;
+  const got = await new Promise((res) => {
+    let buf = "";
+    const t = setTimeout(() => res(null), Number(r.get("connecttimeout", "10")) * 1000);
+    proxy.stdout.on("data", (d) => { buf += d; const nl = buf.indexOf("\n"); if (nl >= 0) { clearTimeout(t); res(buf.slice(0, nl)); } });
+    proxy.on("exit", () => { clearTimeout(t); res(null); });
+  });
+  if (got !== want) die("kex_exchange_identification: Connection closed by remote host\nConnection closed by UNKNOWN port 65535");
+}
+async function askpass(prompt) {
+  if (!env.SSH_ASKPASS || env.SSH_ASKPASS_REQUIRE !== "force") return null;
+  const p = spawnSync(env.SSH_ASKPASS, [prompt], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  return p.status === 0 ? p.stdout.replace(/\r?\n$/, "") : null;
+}
+async function login(r) {
+  const [how, ...rest] = (env.FAKE_SSH_AUTH || "key").split(":");
+  const secret = rest.join(":");
+  const batch = r.get("batchmode", "no").toLowerCase() === "yes";
+  const off = (k) => r.get(k, "yes").toLowerCase() === "no";
+  const tries = Math.max(1, Number(r.get("numberofpasswordprompts", "3")) || 3);
+  const denied = (methods) => die(`${r.user}@${r.hostname}: Permission denied (${methods}).`);
+  if (how === "key") { if (off("pubkeyauthentication")) denied("publickey"); return; }
+  const prompt = how === "password" ? `${r.user}@${r.hostname}'s password: ` : how === "kbd" ? `(${r.user}@${r.hostname}) Verification code: ` : `Enter passphrase for key '${r.identityfiles[0]}': `;
+  const allowed = how === "password" ? !off("passwordauthentication") : how === "kbd" ? !off("kbdinteractiveauthentication") : !off("pubkeyauthentication");
+  if (!allowed || batch) denied(how === "passphrase" ? "publickey" : how === "kbd" ? "publickey,keyboard-interactive" : "publickey,password");
+  for (let i = 0; i < tries; i++) {
+    const a = await askpass(prompt);
+    if (a === null) break;
+    if (a === secret) return;
+    out(2, "Permission denied, please try again.\n");
+  }
+  denied(how === "passphrase" ? "publickey" : how === "kbd" ? "publickey,keyboard-interactive" : "publickey,password");
+}
+
+// ---- the remote side -----------------------------------------------------------------------------------------------
+function remoteOf(r, master) {
+  const home = env.FAKE_SSH_HOME || (DIR ? join(DIR, "remote", r.hostname) : "/nonexistent/fake-ssh-remote");
+  if (master) mkdirSync(home, { recursive: true });
+  return { home, user: r.user, shell: env.FAKE_SSH_SHELL || "sh", path: env.FAKE_SSH_PATH || "/usr/local/bin:/usr/bin:/bin", host: r.hostname, dir: DIR, motd: failFor([r.host, r.hostname]).some((f) => f.kind === "motd") };
+}
+/** cmd / powershell answer `echo ...` as those shells do; everything else runs with /bin/sh (the fake is Linux). */
+function windowsEcho(st, cmd) {
+  const m = /^echo (.*)$/s.exec(cmd);
+  if (!m) return null;
+  const vars = { COMSPEC: "C:\\Windows\\system32\\cmd.exe", USERPROFILE: `C:\\Users\\${st.user}`, PROCESSOR_ARCHITECTURE: "AMD64", OS: "Windows_NT" };
+  if (st.shell === "cmd") return `${m[1].replace(/%([A-Za-z_]+)%/g, (all, v) => vars[v.toUpperCase()] ?? all)}\r\n`;
+  const words = [...m[1].matchAll(/"([^"]*)"|(\S+)/g)].map((w) => (w[1] ?? w[2]).replace(/\$PSVersionTable\b/g, "System.Management.Automation.PSVersionHashTable").replace(/\$env:([A-Za-z_]+)/g, (_, v) => vars[v.toUpperCase()] ?? "").replace(/\$[A-Za-z_]+/g, ""));
+  return words.map((w) => `${w}\r\n`).join("");
+}
+/** Runs a remote command; resolves with the client's exit code. `sock`: the master connection (its end drops the channel). */
+function runRemote(st, cmd, sock) {
+  if (!cmd) die("fake-ssh: no remote command (piayn never opens a shell)");
+  if (st.motd) out(1, "Welcome to the fake host!\nLast login: never\n");
+  if (st.shell === "cmd" || st.shell === "powershell") {
+    const echo = windowsEcho(st, cmd);
+    if (echo !== null) { out(1, echo); return Promise.resolve(0); }
+  }
+  const sh = st.shell === "bash" ? "/bin/bash" : "/bin/sh";
+  const renv = { HOME: st.home, USER: st.user, LOGNAME: st.user, SHELL: sh, PATH: st.path, SSH_CONNECTION: "127.0.0.1 50022 127.0.0.1 22" };
+  const child = spawn(sh, ["-c", cmd], { cwd: st.home, env: renv, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+  return new Promise((resolve) => {
+    let pending = 0, ended = 0, code = null, done = false;
+    const finish = (c) => { if (done) return; done = true; const go = () => (pending ? setTimeout(go, 5) : resolve(c)); go(); };
+    const pipe = (from, to) => {
+      from.on("data", (d) => { pending++; to.write(d, () => pending--); });
+      from.on("close", () => { if (++ended === 2 && code !== null) finish(code); });
+    };
+    pipe(child.stdout, process.stdout);
+    pipe(child.stderr, process.stderr);
+    child.stdin.on("error", () => {});
+    process.stdin.on("data", (d) => child.stdin.write(d));
+    process.stdin.on("end", () => child.stdin.end());
+    child.on("exit", (c, sig) => { code = sig ? 255 : c ?? 255; if (ended === 2) finish(code); });
+    sock?.on("close", () => {
+      // the connection dropped: the remote side sees its stdin end and its output go nowhere; the client exits 255
+      child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+      out(2, "Connection to piayn closed by remote host.\n");
+      finish(255);
+    });
+  });
+}
+
+// ---- modes ---------------------------------------------------------------------------------------------------------
+async function master() {
+  const r = resolve(destArg);
+  const ctl = tilde(r.get("controlpath", "none"));
+  if (ctl === "none") die("fake-ssh: a master needs a ControlPath");
+  if (existsSync(ctl)) die(`ControlSocket ${ctl} already exists, disabling multiplexing`);
+  log("master", { dest: destArg });
+  await connectTo(r);
+  const st = remoteOf(r, true);
+  const fails = failFor([r.host, r.hostname]);
+  const refuse = fails.find((f) => f.kind === "refuse_after");
+  const drop = fails.find((f) => f.kind === "drop_after");
+  let live = 0;
+  const cleanup = (code) => { try { rmSync(ctl, { force: true }); rmSync(`${ctl}.fake`, { force: true }); } catch {} try { proxy?.kill("SIGKILL"); } catch {} process.exit(code); };
+  const server = createServer((c) => {
+    let buf = "", said = false;
+    c.on("error", () => {});
+    c.on("data", (d) => {
+      if (said) return;
+      buf += d;
+      if (!buf.includes("\n")) return;
+      said = true;
+      const word = buf.slice(0, buf.indexOf("\n"));
+      if (word === "check") { c.end(`pid ${process.pid}\n`); return; }
+      if (word === "exit") { c.end("ok\n", () => cleanup(0)); return; }
+      if (word === "chan") {
+        if (refuse && live >= Number(refuse.value)) { c.end("refused\n"); return; }
+        live++;
+        c.on("close", () => live--);
+        c.write("ok\n");
+      }
+    });
+  });
+  server.on("error", (e) => die(`unix_listener: cannot bind to path ${ctl}: ${e.message}`));
+  server.listen(ctl, () => writeFileSync(`${ctl}.fake`, JSON.stringify({ pid: process.pid, ...st })));
+  for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => cleanup(255));
+  if (drop) setTimeout(() => { out(2, `Connection to ${r.hostname} closed by remote host.\n`); cleanup(255); }, Number(drop.value) || 0);
+  proxy?.on("exit", () => { out(2, "Connection closed by UNKNOWN port 65535\n"); cleanup(255); });
+}
+/** Connects to a master's socket and says `word`; resolves with {sock, reply} or null when no master answers. */
+function mux(ctl, word) {
+  return new Promise((res) => {
+    const s = connect(ctl);
+    let buf = "";
+    s.on("error", () => res(null));
+    s.on("connect", () => s.write(`${word}\n`));
+    s.on("data", (d) => { buf += d; const nl = buf.indexOf("\n"); if (nl >= 0) { s.removeAllListeners("data"); res({ sock: s, reply: buf.slice(0, nl) }); } });
+  });
+}
+async function control() {
+  const ctl = tilde(cli.get("controlpath") ?? "none");
+  log("control", { op: one.O });
+  if (one.O !== "check" && one.O !== "exit") die(`fake-ssh: -O ${one.O} is not one piayn uses`);
+  const m = ctl === "none" ? null : await mux(ctl, one.O);
+  if (!m) die(`Control socket connect(${ctl}): No such file or directory`);
+  if (one.O === "check") { out(2, `Master running (${m.reply})\n`); process.exit(0); }
+  out(2, "Exit request sent.\n");
+  process.exit(0);
+}
+async function channel(ctl) {
+  const m = await mux(ctl, "chan");
+  const r = resolve(destArg);
+  const noFallback = r.get("proxycommand", "none") === "/bin/false";
+  if (!m) {
+    if (noFallback) die(`Control socket connect(${ctl}): No such file or directory\nkex_exchange_identification: Connection closed by remote host\nConnection closed by UNKNOWN port 65535`);
+    log("fallback", { dest: destArg });
+    return direct();
+  }
+  if (m.reply !== "ok") {
+    if (noFallback) die("channel 0: open failed: administratively prohibited: open failed\nmux_client_request_session: session request failed: Session open refused by peer\nkex_exchange_identification: Connection closed by remote host");
+    log("fallback", { dest: destArg });
+    return direct();
+  }
+  const st = JSON.parse(readFileSync(`${ctl}.fake`, "utf8"));
+  if (r.get("remotecommand", "none") !== "none" && command) die("Cannot execute command-line and remote command.");
+  log("channel", { dest: destArg, command });
+  process.exit(await runRemote(st, command, m.sock));
+}
+async function direct() {
+  const r = resolve(destArg);
+  log("direct", { dest: destArg, command });
+  await connectTo(r);
+  process.exit(await runRemote(remoteOf(r, true), command));
+}
+async function hop() {
+  const r = resolve(destArg);
+  log("hop", { dest: destArg, forward: one.W });
+  await connectTo(r);
+  out(1, `fake-ssh-forward ${one.W.replace(/^\[([^\]]+)\]:/, "$1:")}\n`);
+  process.stdin.on("data", () => {});
+  process.stdin.on("end", () => process.exit(0));
+}
+
+if (flags.has("V")) { log("version"); out(2, `OpenSSH_${env.FAKE_SSH_VERSION || "10.2p1"} fake-ssh, OpenSSL 3.5.5 27 Jan 2026\n`); process.exit(0); }
+if (one.O) await control();
+else {
+  if (!destArg) die("usage: ssh [-46AaCfGgKkMNnqsTtVvXxYy] [-F configfile] [-o option] destination [command [argument ...]]");
+  if (flags.has("G")) {
+    log("resolve", { dest: destArg });
+    const r = resolve(destArg);
+    const lines = [`host ${r.host}`, `user ${r.user}`, `hostname ${r.hostname}`, `port ${r.port}`];
+    const keys = new Map([["batchmode", "no"], ["stricthostkeychecking", "ask"], ["controlmaster", "false"], ["controlpath", "none"],
+      ["userknownhostsfile", "~/.ssh/known_hosts ~/.ssh/known_hosts2"], ["globalknownhostsfile", "/etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2"]]);
+    for (const [k, v] of r.opts) if (!["hostname", "user", "port"].includes(k)) keys.set(k, v);
+    for (const [k, v] of cli) keys.set(k, v);
+    for (const k of [...keys.keys()].sort()) lines.push(`${k} ${keys.get(k)}`);
+    for (const f of r.identityfiles) lines.push(`identityfile ${f}`);
+    out(1, `${lines.join("\n")}\n`);
+    process.exit(0);
+  }
+  if (one.W) await hop();
+  else {
+    const cm = (cli.get("controlmaster") ?? resolve(destArg).opts.get("controlmaster") ?? "no").toLowerCase();
+    const ctl = tilde(cli.get("controlpath") ?? resolve(destArg).opts.get("controlpath") ?? "none");
+    const session = (cli.get("sessiontype") ?? "").toLowerCase();
+    if (flags.has("N") && session) die("Cannot specify -N with -s/SessionType"); // ssh's own refusal (piayn's master says SessionType=none)
+    if (flags.has("M") || cm === "yes") { if (!flags.has("N") && session !== "none") die("fake-ssh: a master runs with SessionType=none (or -N)"); await master(); }
+    else if (ctl !== "none" && existsSync(ctl)) await channel(ctl);
+    else if (ctl !== "none" && (cli.get("proxycommand") ?? "") === "/bin/false") await channel(ctl);
+    else await direct();
+  }
+}

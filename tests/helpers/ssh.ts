@@ -1,0 +1,101 @@
+// SSH for tests (Stage 3.9a, D167; the wiki's SSH remote projects design §10): the fake ssh (tests/fixtures/fake-ssh)
+// behind a wrapper that carries its settings, and the one place a test server gets PIAYN_SSH / PIAYN_SSH_CONFIG /
+// PIAYN_SSH_SELF (sshEnv). A test never reaches ~/.ssh or a real host: the fake runs every "remote" command on this
+// machine in a fake remote home, and the private sshd (tests/helpers/sshd.ts) listens on 127.0.0.1 only with its own
+// keys and config. tests/helpers.test.ts checks that no other test file gives these variables a value.
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ROOT } from "./env.ts";
+
+/** The fake ssh client (a bun script; run it through fakeSsh's wrapper so that its settings reach it from a server). */
+export const FAKE_SSH = join(ROOT, "tests", "fixtures", "fake-ssh");
+/** The first line of every ssh config a test hands a server (sshEnv refuses any other file). */
+export const SSH_CONFIG_MARK = "# piayn test ssh config (tests/helpers/ssh.ts)";
+const WRAPPER_MARK = "# piayn fake ssh wrapper (tests/helpers/ssh.ts)";
+
+export type FakeSshOptions = {
+  /** FAKE_SSH_FAIL (see the fixture's header); fail() changes it while the test runs */
+  fail?: string;
+  /** check host keys against UserKnownHostsFile (FAKE_SSH_HOSTKEYS=check) */
+  hostKeys?: boolean;
+  /** FAKE_SSH_AUTH: key | password:<s> | kbd:<s> | passphrase:<s> */
+  auth?: string;
+  /** one remote home for every host (default <dir>/remote/<host>) */
+  home?: string;
+  /** the remote account's login shell: sh | bash | cmd | powershell */
+  shell?: "sh" | "bash" | "cmd" | "powershell";
+  /** the version -V prints */
+  version?: string;
+  user?: string;
+  /** the remote PATH (default /usr/local/bin:/usr/bin:/bin) */
+  path?: string;
+  /** the ssh config's body (after the marker line): Host blocks for the fake's -G and master */
+  config?: string;
+};
+
+export type FakeSshCall = { t: number; pid: number; mode: string; argv: string[]; cwd: string; env: string[]; home: string | null; path: string | null; dest?: string; command?: string; op?: string; forward?: string };
+
+export type FakeSsh = {
+  kind: "fake";
+  /** the wrapper to run as ssh (PIAYN_SSH) */
+  bin: string;
+  /** the fake's state folder (FAKE_SSH_DIR) */
+  dir: string;
+  /** the config (PIAYN_SSH_CONFIG) */
+  config: string;
+  /** what ~ means to the fake client */
+  clientHome: string;
+  /** the default remote home of a host name */
+  remoteHome: (host: string) => string;
+  /** every call so far (the fake's log) */
+  calls: () => FakeSshCall[];
+  /** replaces the failure list (read on every call) */
+  fail: (text: string) => void;
+};
+
+let n = 0;
+const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** A fake ssh in a fresh folder under `root` (a tmpHome): its wrapper, config, client and remote homes, log. */
+export function fakeSsh(root: string, o: FakeSshOptions = {}): FakeSsh {
+  const dir = join(root, `fake-ssh-${process.pid}-${++n}`);
+  for (const d of ["bin", "client", "remote"]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
+  const config = join(dir, "config");
+  writeFileSync(config, `${SSH_CONFIG_MARK}\n${o.config ?? ""}\n`, { mode: 0o600 });
+  const vars: Record<string, string | undefined> = {
+    FAKE_SSH_DIR: dir, FAKE_SSH_FAIL: o.fail, FAKE_SSH_HOSTKEYS: o.hostKeys ? "check" : undefined, FAKE_SSH_AUTH: o.auth,
+    FAKE_SSH_HOME: o.home, FAKE_SSH_SHELL: o.shell, FAKE_SSH_VERSION: o.version, FAKE_SSH_USER: o.user, FAKE_SSH_PATH: o.path,
+  };
+  const lines = Object.entries(vars).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${q(v!)}; export ${k}`);
+  const bin = join(dir, "bin", "ssh");
+  writeFileSync(bin, `#!/bin/sh\n${WRAPPER_MARK}\n${lines.join("\n")}\nexec ${q(FAKE_SSH)} "$@"\n`, { mode: 0o700 });
+  chmodSync(bin, 0o700);
+  return {
+    kind: "fake", bin, dir, config, clientHome: join(dir, "client"),
+    remoteHome: (host) => o.home ?? join(dir, "remote", host),
+    calls: () => existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [],
+    fail: (text) => writeFileSync(join(dir, "fail"), text),
+  };
+}
+
+/** What a test server needs to use an SSH test target: its ssh, its config, and PIAYN_SSH_SELF set to "allow" (the target is this machine). */
+export type SshTarget = { kind: "fake" | "sshd"; bin: string; config: string };
+
+/**
+ * The server environment for an SSH test target (the only place a test sets these variables). Refuses a config that
+ * is not one of the test helpers' files under the OS temp folder, and an ssh that is neither a fake's wrapper nor the
+ * system ssh with a private sshd's config.
+ */
+export function sshEnv(t: SshTarget): Record<string, string> {
+  const tmp = tmpdir();
+  if (!t.config.startsWith(`${tmp}/`) || !readFileSync(t.config, "utf8").startsWith(`${SSH_CONFIG_MARK}\n`)) throw new Error(`sshEnv: ${t.config} is not a test ssh config`);
+  if (t.kind === "fake" && !(t.bin.startsWith(`${tmp}/`) && readFileSync(t.bin, "utf8").split("\n")[1] === WRAPPER_MARK)) throw new Error(`sshEnv: ${t.bin} is not a fake ssh wrapper`);
+  if (t.kind === "sshd" && t.bin !== "/usr/bin/ssh") throw new Error(`sshEnv: a private sshd runs with /usr/bin/ssh, not ${t.bin}`);
+  return { PIAYN_SSH: t.bin, PIAYN_SSH_CONFIG: t.config, PIAYN_SSH_SELF: "allow" };
+}
+
+/** The environment of a test's own ssh call (no agent, a fixed PATH): the server's made env has the same shape (§5.1). */
+export function sshCallEnv(home: string): Record<string, string> {
+  return { HOME: home, USER: process.env.USER ?? "user", LOGNAME: process.env.USER ?? "user", PATH: "/usr/bin:/bin", LANG: "C" };
+}

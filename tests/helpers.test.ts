@@ -11,7 +11,9 @@
 // on a one-line function and Page.key's typed text (Stage 3.5x); launchBrowser's navigation-rate-limit flag (Stage 3.6c:
 // with Page.key, the two tests here that use Chrome, sharing one launch, skipped without it; Stage 3.7r: a TMPDIR too long
 // for Chrome's singleton socket, its own launch); NO_MCP (Stage 3.7a: every
-// test server's MCP runtimes do not exist, remote MCP loopback only, no registry; what a test may give instead).
+// test server's MCP runtimes do not exist, remote MCP loopback only, no registry; what a test may give instead);
+// NO_SSH (Stage 3.9a: every test server's ssh and sftp do not exist, no agent socket; only tests/helpers/ssh.ts sshEnv
+// gives a server an ssh, and PIAYN_SSH_SELF stays out of the CLI and the UI).
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -19,7 +21,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, NO_MCP, NO_PRICES, NO_PUSH, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
+import { freePort, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
@@ -267,7 +269,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
     // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:
     // URL written out in full (http://127.0.0.1 / localhost / [::1], a template literal may put ${port} after the host; no
     // userinfo `@`; a variable such as fx.url is not read, write `http://127.0.0.1:${fx.port}/api.json`). Never undefined:
@@ -387,6 +389,39 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(own).toBe(1);
     expect(seen).toBeGreaterThanOrEqual(3); // NO_PUSH, the push HTTP test's and the e2e module's remotes: the scan reaches them
     expect(bad).toEqual([]);
+  });
+
+  test("NO_SSH (Stage 3.9a, D167): every test server's ssh and sftp do not exist and it gets no agent socket; only tests/helpers/ssh.ts gives a server an ssh, a config or PIAYN_SSH_SELF", () => {
+    expect(NO_SSH).toEqual({ PIAYN_SSH: "/nonexistent/piayn-test-ssh", PIAYN_SFTP: "/nonexistent/piayn-test-sftp", PIAYN_SSH_CONFIG: undefined, PIAYN_SSH_SELF: undefined, SSH_AUTH_SOCK: undefined });
+    // every place a test file or shared helper gives PIAYN_SSH / PIAYN_SFTP / PIAYN_SSH_CONFIG / PIAYN_SSH_SELF a value
+    // (object key or assignment, read as in the NO_PRICES test): only NO_SSH (tests/helpers/server.ts) and sshEnv
+    // (tests/helpers/ssh.ts, which checks at run time that the target is a fake ssh's wrapper or a private sshd and its
+    // config a test file under the OS temp folder). A test takes sshEnv(target) and never names its own ssh: a config
+    // of the developer's or the system ssh pointed at a real host cannot slip in.
+    const values = (src: string) => [...src.matchAll(/(PIAYN_SSH(?:_CONFIG|_SELF)?|PIAYN_SFTP)["']?\]?\s*(?:[:=](?!=)|,)\s*((?:(["'])(?:\\.|(?!\3)[^\\\n])*\3|`(?:\$\{[^}]*\}|[^`\\])*`|[\w.]+\([^()\n]*\))(?=\s*(?:[,;)}\]]|$))|[^,;)}]+)/g)].map((m) => [m[1]!, m[2]!.trim()] as const);
+    for (const [src, want] of [
+      ['{ PIAYN_SSH: "/usr/bin/ssh" }', [["PIAYN_SSH", '"/usr/bin/ssh"']]], ["env.PIAYN_SSH_CONFIG = cfg;", [["PIAYN_SSH_CONFIG", "cfg"]]],
+      ['{ PIAYN_SSH_SELF: "allow", PIAYN_SFTP: x }', [["PIAYN_SSH_SELF", '"allow"'], ["PIAYN_SFTP", "x"]]], ['env["PIAYN_SSH"] = b;', [["PIAYN_SSH", "b"]]],
+      ["expect(e.PIAYN_SSH).toBe(f.bin);", []], ["const { PIAYN_SSH_CONFIG } = sshEnv(f);", []],
+    ] as const) expect(values(src)).toEqual(want.map(([k, v]) => [k, v]));
+    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    const where = new Map<string, number>();
+    for (const f of sources) for (const _ of values(readFileSync(join(ROOT, "tests", f), "utf8"))) where.set(f, (where.get(f) ?? 0) + 1);
+    expect([...where.keys()].sort()).toEqual(["helpers/server.ts", "helpers/ssh.ts"]);
+    expect(where.get("helpers/server.ts")).toBe(4); // NO_SSH itself
+    expect(where.get("helpers/ssh.ts")).toBe(3); // sshEnv's answer
+    // PIAYN_SSH_SELF (the target may be this machine: the fake and the private sshd are) is for tests only: named by
+    // src/ssh/ alone, never by the CLI (bin/), the UI (public/) or the rest of src/
+    const named: string[] = [];
+    const walk = (d: string) => {
+      for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) {
+        const p = `${d}/${e.name}`;
+        if (e.isDirectory()) { if (e.name !== "node_modules") walk(p); continue; }
+        if (/\.(ts|js|html|css|md)$/.test(e.name) && readFileSync(join(ROOT, p), "utf8").includes("PIAYN_SSH_SELF")) named.push(p);
+      }
+    };
+    for (const d of ["bin", "public", "src"]) walk(d);
+    expect(named.filter((p) => !p.startsWith("src/ssh/"))).toEqual([]);
   });
 
   test("package.json test: the bun that ran it, --parallel with tests/timings.json and no pinned port, then the *.serial.test.ts files on their own", () => {
