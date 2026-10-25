@@ -18,25 +18,30 @@ const MEASURE = `(() => {
     overflow: bar.scrollWidth > bar.clientWidth + 1, bad };
 })()`;
 
+/** Shows every optional part with sample text, as a session with all of them would (each part's own hidden flag kept
+    once, for the finally). */
+const SHOW = `(() => {
+  document.getElementById("title").textContent = "A long session title that keeps going past the edge of a phone";
+  for (const id of ${JSON.stringify(PARTS)}) { const e = document.getElementById(id); if (e.dataset.e2eHidden === undefined) e.dataset.e2eHidden = e.hidden ? "1" : ""; e.hidden = false; }
+  document.getElementById("wt-branch").textContent = "feature/header";
+  document.getElementById("goal-chip-text").textContent = "bun test";
+  document.getElementById("sched-chip-text").textContent = "2";
+  document.getElementById("meter-pct").textContent = "12%";
+})()`;
+
 export default [
   {
     name: "phone header: the title keeps its room at 390 and 320 px, every control reachable (Stage 3.6e)",
     run: async (ctx) => {
       const { page } = ctx;
       await freshSession(ctx);
-      await page.eval(`(() => {
-        document.getElementById("title").textContent = "A long session title that keeps going past the edge of a phone";
-        for (const id of ${JSON.stringify(PARTS)}) { const e = document.getElementById(id); e.dataset.e2eHidden = e.hidden ? "1" : ""; e.hidden = false; }
-        document.getElementById("wt-branch").textContent = "feature/header";
-        document.getElementById("goal-chip-text").textContent = "bun test";
-        document.getElementById("sched-chip-text").textContent = "2";
-        document.getElementById("meter-pct").textContent = "12%";
-      })()`);
       try {
         for (const [width, min] of [[390, 120], [320, 72]] as const) {
           await page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: true });
           await page.until(`innerWidth === ${width} && document.getElementById("sidebar").inert`, `${width} px, the phone layout`);
-          const m = await page.eval<{ title: number; firstRow: number[]; belowTitle: boolean; overflow: boolean; bad: string[] }>(MEASURE);
+          // (Stage 3.8l: the parts are shown and measured in one evaluation: the new session's first state can land after
+          // freshSession and draw its own title ("New session", ~46 px) and hidden flags over parts shown earlier)
+          const m = await page.eval<{ title: number; firstRow: number[]; belowTitle: boolean; overflow: boolean; bad: string[] }>(`(() => { ${SHOW}; return ${MEASURE}; })()`);
           expect(m.title).toBeGreaterThanOrEqual(min);
           expect(Math.max(...m.firstRow) - Math.min(...m.firstRow)).toBeLessThanOrEqual(2); // menu, title and + on one row
           expect(m.belowTitle).toBe(true);
